@@ -186,17 +186,18 @@ export const WeekOfAsking: Story = {
   args: {
     chats: EVERY_STATE,
     measures: [
-      { plane: "/p/purlis", asks: 12, median_secs: 150, saved: 3 },
-      { plane: "/p/docs", asks: 1, median_secs: null, saved: 0 },
-      { plane: "/p/quiet", asks: 0, median_secs: null, saved: 0 },
+      { plane: "/p/purlis", asks: 12, median_secs: 150, waited_secs: 3900, saved: 3 },
+      { plane: "/p/docs", asks: 1, median_secs: null, waited_secs: null, saved: 0 },
+      { plane: "/p/quiet", asks: 0, median_secs: null, waited_secs: null, saved: 0 },
     ],
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(
-      canvas.getByText("· 12 asks this week · answered in 2 min at the median · 3 saved by rules", {
-        exact: false,
-      }),
+      canvas.getByText(
+        "· 12 asks this week · answered in 2 min at the median · waited 1 h 5 min in all · 3 saved by rules",
+        { exact: false },
+      ),
     ).toBeVisible();
     await expect(canvas.getByText("· 1 ask this week", { exact: false })).toBeVisible();
     await expect(canvas.queryByText("quiet")).toBeNull();

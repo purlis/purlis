@@ -384,6 +384,148 @@ pub(crate) fn list_for_chat(
     }
 }
 
+/// **The app's log line for a vault read a sandboxed chat says it made in its own process**
+/// ([`purlis_core::hookwire::Ask::VaultReadHere`], #9897): a `secret exec` no app took for it,
+/// which its sandbox may deny. **The chat's claim, never a fact**: the line says that the chat
+/// says so, under this app's record of the open chat whose token the line carries, and whether
+/// that chat's persona may use the vault (`brokered::authorise`, logged, never refused: a claim
+/// outside the persona is itself worth seeing). **Only names the vault holds**: a value typed
+/// where a key belongs can pass the key-name rule, so the line names those of the chat's key
+/// names the vault's own listing holds and counts the others
+/// (`purlis_core::secrets::brokered::names_the_vault_holds`), and the log's own check holds
+/// every line it writes.
+///
+/// Refused, with nothing written, for a chat this app does not hold open, more key names than
+/// [`purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST`], a name the key-name rule refuses
+/// (`purlis_core::secrets::needs::is_key`, which also bounds its length), or a vault the
+/// project does not register; each checked before the line is counted, so a refused line spends
+/// no slot. A chat that sends lines faster than [`A_READ_HERE_IS_LOGGED_EVERY`] has the ones
+/// between counted, unread, and the count said on its next line.
+pub(crate) fn read_here_for_chat(
+    held: &crate::planes::Held,
+    read: &purlis_core::hookwire::VaultReadHereAsk,
+) -> purlis_core::hookwire::Answer {
+    use purlis_core::hookwire::Answer;
+    let no = |why: &str| Answer::No {
+        why: format!("purlis kept no log line: {why}"),
+    };
+    let Some(open) = held
+        .chats()
+        .open_now()
+        .into_iter()
+        .find(|open| open.session == read.chat)
+    else {
+        return no(&format!("chat {} is not open in this project", read.chat));
+    };
+    if let Err(why) = names_a_line_may_carry(&read.keys) {
+        return no(&why);
+    }
+    let ctx = Ctx::new(held.root(), Env::from_process());
+    if registry::vault(&ctx, &read.vault).is_err() {
+        return no("it names no vault this project registers");
+    }
+    let Some(also) = READS_HERE.say(read.chat, std::time::Instant::now()) else {
+        return said();
+    };
+    let (keys, others) =
+        purlis_core::secrets::brokered::names_the_vault_holds(&ctx, &read.vault, &read.keys);
+    let persona_may_use =
+        purlis_core::secrets::brokered::authorise(&ctx, open.persona.as_deref(), &read.vault)
+            .is_ok();
+    tracing::warn!(
+        target: "purlis::vaults",
+        chat = read.chat,
+        chat_id = ?held.chats().id_of(read.chat),
+        persona = ?open.persona,
+        vault = %read.vault,
+        keys = ?keys,
+        names_the_vault_does_not_hold = others,
+        persona_may_use,
+        "chat {} says it read vault '{}' in its own process: no app took its secret exec, so \
+         the read ran where the chat's sandbox may deny the vault's storage{also}",
+        read.chat,
+        read.vault,
+    );
+    said()
+}
+
+/// The answer to a line the app took: said, with nothing to say.
+fn said() -> purlis_core::hookwire::Answer {
+    purlis_core::hookwire::Answer::Said {
+        lines: Vec::new(),
+        code: 0,
+    }
+}
+
+/// Whether `keys` may stand in a read-here log line: at most
+/// [`purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST`] of them, each a key name
+/// (`purlis_core::secrets::needs::is_key`: ASCII letters, digits, `_`, `-` and `.`, within its
+/// length), so nothing a chat sends can put a control or a direction mark in the log, or fill it.
+fn names_a_line_may_carry(keys: &[String]) -> Result<(), String> {
+    let most = purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST;
+    if keys.len() > most {
+        return Err(format!(
+            "it names {} keys, and a line names at most {most}",
+            keys.len()
+        ));
+    }
+    if keys
+        .iter()
+        .any(|key| !purlis_core::secrets::needs::is_key(key))
+    {
+        return Err("it names something that is not a key name".to_owned());
+    }
+    Ok(())
+}
+
+/// How often one chat's read-here line is written at most (#9897): a chat may connect in a
+/// loop, and its lines must not push the person's other lines out of the log. A boundary, never
+/// raised; the lines between are counted and the count said on the next.
+const A_READ_HERE_IS_LOGGED_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Each chat's read-here lines, limited apart, so one chat cannot spend another's.
+static READS_HERE: PerChat = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
+
+/// **A log line limited per chat**: at most one each `every`, the ones between counted.
+struct PerChat {
+    every: std::time::Duration,
+    /// Each chat's last line written, and how many were counted since.
+    chats: std::sync::Mutex<std::collections::BTreeMap<u32, (std::time::Instant, u64)>>,
+}
+
+impl PerChat {
+    const fn new(every: std::time::Duration) -> Self {
+        PerChat {
+            every,
+            chats: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+        }
+    }
+
+    /// `Some` with what to add to chat `chat`'s line when it is to be written at `now` (how
+    /// many were not since its last), and `None` when it is one of the ones counted instead.
+    /// A chat with nothing counted and no line within `every` is forgotten, so the record holds
+    /// only chats that wrote lately.
+    fn say(&self, chat: u32, now: std::time::Instant) -> Option<String> {
+        let mut chats = self
+            .chats
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let every = self.every;
+        chats.retain(|_, (last, held)| *held > 0 || now.duration_since(*last) < every);
+        if let Some((last, held)) = chats.get_mut(&chat)
+            && now.duration_since(*last) < every
+        {
+            *held += 1;
+            return None;
+        }
+        let held = chats.insert(chat, (now, 0)).map_or(0, |(_, held)| held);
+        Some(match held {
+            0 => String::new(),
+            n => format!(" ({n} more such lines from this chat since its last, not written)"),
+        })
+    }
+}
+
 /// Answers `purlis secret list <vault>` for chat `chat` of `held` (qw385): the vault's key
 /// names, where the persona this app started the chat as may use it
 /// (`purlis_core::secrets::brokered::keys_for`, the authorisation a brokered `secret exec`
@@ -618,17 +760,36 @@ pub(crate) struct VaultContents {
     /// token however it was moved — the tab warns to relaunch charter without the export
     /// (#271 review, U3). Names only.
     pub identity_in_app_env: Vec<String>,
-    /// How many tokens a store replaced could not be removed from the keyring (#1528): only on
-    /// the answer to a token stored ([`put_identity`], [`move_identity`]), and only when some
-    /// were left. The new token is in place; nothing refers to these any more, and the tab says
-    /// so rather than leaving it to the log.
-    #[specta(optional)]
-    pub left: Option<u32>,
+    /// The keyring items a store replaced and could not remove (#1528), from purlis's record of
+    /// them, so the tab says so each time it opens until they are removed. Read with no keyring
+    /// question.
+    pub left_behind: Vec<VaultLeftItem>,
     /// The one note that purlis moved this vault's items under its access rule (ruling V90d,
     /// #1180), in the window's words ([`moved_note`]): carried by the first answer that reads
     /// the vault after a move, and by none after it.
     #[specta(optional)]
     pub note: Option<String>,
+}
+
+/// One keyring item a store replaced and could not remove: where it is, and the store's
+/// reason. Never a value.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub(crate) struct VaultLeftItem {
+    pub service: String,
+    pub account: String,
+    pub why: String,
+}
+
+/// What purlis has written down as still to remove for `vault` ([`identity::left_behind`]).
+fn left_of(ctx: &Ctx, vault: &str) -> Vec<VaultLeftItem> {
+    identity::left_behind(ctx, vault)
+        .into_iter()
+        .map(|one| VaultLeftItem {
+            service: one.service,
+            account: one.account,
+            why: one.why,
+        })
+        .collect()
 }
 
 /// The one-time note that `vault`'s items were moved under purlis's access rule, as the window
@@ -805,7 +966,7 @@ pub(crate) fn open(ctx: &Ctx, vault: &str) -> Result<VaultContents, String> {
     // Taken once, under the vault's lock: the first answer after a move says it (#1180).
     let note = cmd::held_note(ctx, &v).map(|_| moved_note(&v.name));
     Ok(VaultContents {
-        left: None,
+        left_behind: left_of(ctx, &v.name),
         note,
         count: counted(secrets.len()),
         health,
@@ -1100,16 +1261,34 @@ pub(crate) fn clear_now(pasting: &std::sync::Mutex<Pasting>) -> Result<bool, Str
 }
 
 /// Put a token the operator pasted into the keyring for the vault's identity
-/// ([`identity::put_in_keyring`]), and answer with the vault as it now is. The token comes in
+/// ([`identity::put_in_keyring`], or [`identity::put_in_keyring_for`] where `variable` names
+/// one of several), and answer with the vault as it now is. The token comes in
 /// here and goes straight to the keyring: it never sits in the app's environment, so no chat can
 /// read it from there. The preferred path (#271 review, U3).
 pub(crate) fn put_identity(
     ctx: &Ctx,
     vault: &str,
+    variable: Option<&str>,
     token: &SecretValue,
 ) -> Result<VaultContents, String> {
     let v = cmd::provider(ctx, vault).map_err(message_of)?;
-    stored(ctx, vault, identity::put_in_keyring(ctx, &v, &token.0))
+    let kept = match variable {
+        Some(source) => identity::put_in_keyring_for(ctx, &v, source, &token.0),
+        None => identity::put_in_keyring(ctx, &v, &token.0),
+    };
+    stored(ctx, vault, kept)
+}
+
+/// Remove again the one item `(service, account)` a store replaced and could not remove
+/// ([`identity::remove_left`]), and answer with the vault as it now is.
+pub(crate) fn remove_left_item(
+    ctx: &Ctx,
+    vault: &str,
+    service: &str,
+    account: &str,
+) -> Result<VaultContents, String> {
+    identity::remove_left(ctx, vault, service, account).map_err(message_of)?;
+    open(ctx, vault)
 }
 
 /// Move the vault's identity token from charter's environment into the keyring
@@ -1122,17 +1301,15 @@ pub(crate) fn move_identity(ctx: &Ctx, vault: &str) -> Result<VaultContents, Str
     stored(ctx, vault, identity::move_to_keyring(ctx, &v))
 }
 
-/// The vault as it now is, after a token was stored for it, with how many of the tokens it
-/// replaced could not be removed from the keyring ([`VaultContents::left`], #1528).
+/// The vault as it now is, after a token was stored for it. What it replaced and could not
+/// remove is in [`VaultContents::left_behind`] (#1528).
 fn stored(
     ctx: &Ctx,
     vault: &str,
     answer: Result<identity::Stored, VaultError>,
 ) -> Result<VaultContents, String> {
-    let left = answer.map_err(message_of)?.left;
-    let mut contents = open(ctx, vault)?;
-    contents.left = (left > 0).then(|| u32::try_from(left).unwrap_or(u32::MAX));
-    Ok(contents)
+    answer.map_err(message_of)?;
+    open(ctx, vault)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1654,8 +1831,8 @@ impl Io for Kept {
     fn stdin_is_terminal(&self) -> bool {
         false
     }
-    fn read_stdin(&mut self) -> String {
-        String::new()
+    fn read_stdin(&mut self) -> purlis_core::secrets::Zeroizing<String> {
+        purlis_core::secrets::Zeroizing::default()
     }
     fn read_hidden(&mut self, _prompt: &str) -> String {
         String::new()
@@ -1907,11 +2084,32 @@ pub(crate) async fn vault_identity_put(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
+    variable: Option<String>,
     token: SecretValue,
 ) -> Result<VaultContents, String> {
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
-        put_identity(ctx, &vault, &token)
+        put_identity(ctx, &vault, variable.as_deref(), &token)
     })
+    .await
+}
+
+/// Remove again a keyring item a store replaced and could not remove ([`remove_left_item`]).
+/// Names cross, never a value, and only an item purlis wrote down is removed.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn vault_identity_remove_left(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    vault: String,
+    service: String,
+    account: String,
+) -> Result<VaultContents, String> {
+    let ctx = ctx_of(&planes, &plane)?;
+    crate::answer(
+        "vault_identity_remove_left",
+        "removing the old token",
+        move || remove_left_item(&ctx, &vault, &service, &account),
+    )
     .await
 }
 

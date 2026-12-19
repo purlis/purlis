@@ -45,7 +45,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc};
 
 use super::World;
-use crate::hostedsessions::RunnerStands;
+use crate::hostedsessions::{HostedSessions, RunnerStands};
 
 /// **How the runner's container stands, as its connector reads it** (`docker inspect`'s
 /// `State`): what P2 asks at a link's end, before any wait.
@@ -408,38 +408,39 @@ async fn a_line(
     }
 }
 
-/// **2026-12-09's failure, as it is today** (D9.4 of #9337): the relay's link to the runner
-/// ends while the runner takes the code it had whole, and the window's send says the code did
-/// not reach the runner, as the relay was not answered. P2's pull request turns this over.
+/// **A send that waits for the link is still at work after a second of real time** (#9347): the
+/// window's own thread waits there, and paused time stands still meanwhile.
+async fn still_waits<T>(sending: &tokio::task::JoinHandle<T>) {
+    tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(1)))
+        .await
+        .unwrap();
+    assert!(!sending.is_finished(), "it waits for the link");
+}
+
+/// **2026-12-09's failure, turned over** (#9347, R-039 of #9337): the relay's link to the runner
+/// ends while the runner takes the code it had whole. The window waits for the link, asks the
+/// runner what it holds, and never sends the bundle again.
 #[tokio::test(start_paused = true)]
-async fn today_a_link_ended_under_take_code_says_not_answered() {
+async fn a_link_ended_under_take_code_waits_and_asks_what_the_runner_holds() {
     let world = World::on_paused_time().await;
     world.taken.hold();
 
     let mut sending = world.on_the_window(|world| world.sessions.hold_with_the_code());
     world.taken.taking(&mut sending).await;
     world.faults.cuts_the_link();
-    let said = sending
-        .await
-        .unwrap()
-        .expect_err("the link ended under the take");
+    still_waits(&sending).await;
+    world.taken.let_go();
+    world.faults.links_again().await;
 
-    assert_eq!(
-        said,
-        format!(
-            "the code of the project did not reach the runner: the host this one relays to did \
-             not answer: the link ended before the host answered: the host closed the link ({})",
-            session::NOT_ANSWERED
-        )
-    );
-    assert_eq!(world.taken.bundles(), 1, "the runner had it all");
+    sending.await.unwrap().expect("the runner holds it");
+    assert_eq!(world.taken.bundles(), 1, "the bundle went once");
 }
 
-/// **A link cut part way through a send** (#9344): the relay's link to the runner ends once
-/// 16 KiB more have gone toward it, under a start's send of a bundle larger than that. Today
-/// the window says the code did not reach the runner, and the runner takes nothing.
+/// **A link cut part way through a send** (#9344, #9347): the relay's link to the runner ends
+/// once 16 KiB more have gone toward it, under a start's send of a bundle larger than that. The
+/// runner takes nothing of it, and the window waits for the link and sends it again.
 #[tokio::test(start_paused = true)]
-async fn a_link_cut_part_way_through_a_send_takes_nothing_and_says_not_answered() {
+async fn a_link_cut_part_way_through_a_send_takes_nothing_until_link_back() {
     let world = World::on_paused_time().await;
     world.holds_bytes_that_do_not_compress(256 * 1024);
     world
@@ -448,22 +449,20 @@ async fn a_link_cut_part_way_through_a_send_takes_nothing_and_says_not_answered(
         .unwrap();
     world.faults.cuts_after(16 * 1024);
 
-    let said = world
-        .on_the_window(|world| world.sessions.hold_with_the_code())
+    let sending = world.on_the_window(|world| world.sessions.hold_with_the_code());
+    still_waits(&sending).await;
+    assert_eq!(world.taken.bundles(), 0, "the runner took nothing");
+    world.faults.links_again().await;
+
+    sending
         .await
         .unwrap()
-        .expect_err("cut part way");
-
-    assert!(said.contains("did not reach the runner"), "{said}");
-    assert!(
-        said.ends_with(&format!("({})", session::NOT_ANSWERED)),
-        "{said}"
-    );
-    assert_eq!(world.taken.bundles(), 0, "the runner took nothing");
+        .expect("sent again over the new link");
+    assert_eq!(world.taken.bundles(), 1, "the runner took the code once");
 }
 
-/// **A cut by bytes is spent once it ends a link** (#9344): after a send cut part way, the link
-/// brought up again carries the next send whole, as the line it is on is cut by nothing.
+/// **A cut by bytes is spent once it ends a link** (#9344): the link brought up again after it
+/// carries the send it cut, and the next one, as the line it is on is cut by nothing.
 #[tokio::test(start_paused = true)]
 async fn a_link_cut_part_way_links_again_and_the_next_send_lands_whole() {
     let world = World::on_paused_time().await;
@@ -473,25 +472,30 @@ async fn a_link_cut_part_way_links_again_and_the_next_send_lands_whole() {
         .await
         .unwrap();
     world.faults.cuts_after(16 * 1024);
-    world
-        .on_the_window(|world| world.sessions.hold_with_the_code())
-        .await
-        .unwrap()
-        .expect_err("cut part way");
-
+    let sending = world.on_the_window(|world| world.sessions.hold_with_the_code());
+    still_waits(&sending).await;
     world.faults.links_again().await;
+    sending.await.unwrap().expect("the send that was cut");
+
+    super::committed(&world.root, "second", "two\n");
+    let other = Arc::new(world.on_the_window(World::another_window).await.unwrap());
     world
-        .on_the_window(|world| world.sessions.hold_with_the_code())
+        .on_the_window(move |_| other.hold_with_the_code())
         .await
         .unwrap()
-        .expect("sent whole over the new link");
-    assert_eq!(world.taken.bundles(), 1, "the runner took the code once");
+        .expect("the next send");
+    assert_eq!(world.taken.bundles(), 2);
 }
 
 /// **The relay's refusal of the window's `heads_held` of `web`**, its code and data as the
 /// window's link was told them (#9345).
 fn refused_heads_held(world: &World) -> Refusal {
-    let (link, project) = world.sessions.link_in_a_test().expect("held");
+    refused_heads_held_of(&world.sessions)
+}
+
+/// [`refused_heads_held`], as the window `sessions` is told it.
+fn refused_heads_held_of(sessions: &HostedSessions) -> Refusal {
+    let (link, project) = sessions.link_in_a_test().expect("held");
     link.call_refused_within(
         Command::HeadsHeld {
             project,
@@ -643,7 +647,9 @@ async fn the_window_learns_the_runners_abilities_from_heads_held_and_none_throug
         world.on_the_window(abilities).await.unwrap(),
         [
             session::Ability::TypedRefusals,
-            session::Ability::FetchForge
+            session::Ability::FetchForge,
+            session::Ability::Resumes,
+            session::Ability::CutsShallow
         ]
     );
 
@@ -659,11 +665,11 @@ async fn the_window_learns_the_runners_abilities_from_heads_held_and_none_throug
     assert!(older.on_the_window(abilities).await.unwrap().is_empty());
 }
 
-/// **The relay held linking again, then `link_back`** (#9344): while no link is up the window's
-/// send is refused as one nothing was started for, in the relay's words with the last reason it
-/// was told; once a new link is up the window's send lands.
+/// **The relay held linking again, then `link_back`** (#9344, R-037 of #9337): while no link is
+/// up the relay refuses in its words with the last reason it was told, nothing reaches the
+/// runner, and the window's send waits; once a new link is up that send lands.
 #[tokio::test(start_paused = true)]
-async fn a_relay_linking_again_refuses_until_link_back_and_then_answers() {
+async fn a_relay_linking_again_holds_a_send_until_link_back() {
     let world = World::on_paused_time().await;
     world
         .on_the_window(|world| world.sessions.hold().expect("held"))
@@ -675,27 +681,23 @@ async fn a_relay_linking_again_refuses_until_link_back_and_then_answers() {
         .still_linking_because("the runner's machine did not answer")
         .await;
 
-    let said = world
-        .on_the_window(|world| world.sessions.hold_with_the_code())
-        .await
-        .unwrap()
-        .expect_err("no link to the runner");
+    let refused = world.on_the_window(refused_heads_held).await.unwrap();
     assert!(
-        said.contains("Runner not linked (the runner's machine did not answer)"),
-        "{said}"
+        refused
+            .why
+            .contains("Runner not linked (the runner's machine did not answer)"),
+        "{refused:?}"
     );
-    assert!(
-        said.ends_with(&format!("({})", session::NOT_LINKED)),
-        "{said}"
-    );
+    // Over the link already held: a hold made while the link is down is refused at once.
+    let (link, project) = world.sessions.link_in_a_test().expect("held");
+    let sending = world.on_the_window(move |world| {
+        crate::runnercode::send(&link, &project, &world.root, "", &Default::default())
+    });
+    still_waits(&sending).await;
     assert_eq!(world.taken.bundles(), 0);
 
     world.faults.links_again().await;
-    world
-        .on_the_window(|world| world.sessions.hold_with_the_code())
-        .await
-        .unwrap()
-        .expect("sent once the link is back");
+    sending.await.unwrap().expect("sent once the link is back");
     assert_eq!(world.taken.bundles(), 1);
 }
 
@@ -738,9 +740,20 @@ async fn a_runner_that_exited_ends_the_next_send_and_its_connector_says_how() {
         .expect("sent");
     assert_eq!(world.faults.asked(), 0, "a send that landed asks nothing");
 
+    let (link, project) = world.sessions.link_in_a_test().expect("held");
     world.faults.runner_stops(Stands::Exited(143)).await;
+    // Over the link already held: a start would first hold the project again, or not, by
+    // whether the window had heard yet that the link was down.
     let said = world
-        .on_the_window(|world| World::starts_in_app(&world.sessions))
+        .on_the_window(move |world| {
+            crate::runnercode::send_workspace(
+                &link,
+                &project,
+                &world.root,
+                "app",
+                &Default::default(),
+            )
+        })
         .await
         .unwrap()
         .expect_err("the runner's link ended");
@@ -860,21 +873,15 @@ async fn one_relay_holds_two_windows_and_a_cut_ends_both() {
         .faults
         .still_linking_because("the runner's machine did not answer")
         .await;
-    let first = world
-        .on_the_window(|world| World::starts_in_app(&world.sessions))
-        .await
-        .unwrap();
+    let first = world.on_the_window(refused_heads_held).await.unwrap();
     let again = Arc::clone(&other);
     let second = world
-        .on_the_window(move |_| World::starts_in_app(&again))
+        .on_the_window(move |_| refused_heads_held_of(&again))
         .await
         .unwrap();
 
-    let not_linked = "Runner not linked (the runner's machine did not answer)";
-    let first = first.expect_err("the first window's link was cut");
-    assert!(first.contains(not_linked), "the first window: {first}");
-    let second = second.expect_err("the second window's link was cut");
-    assert!(second.contains(not_linked), "the second window: {second}");
+    assert_eq!(first.code, session::NOT_LINKED, "the first: {first:?}");
+    assert_eq!(second.code, session::NOT_LINKED, "the second: {second:?}");
 }
 
 /// **An older peer** (#9344): the runner answers the relay's link as the version it speaks,
@@ -906,7 +913,7 @@ async fn a_runner_answers_an_older_peer_as_that_version() {
 /// **An older relay reads a dropped link its own way** (#9344): through a relay before 1.101,
 /// whose link to the window speaks 1.100, the same link ended under `take_code` is said as a
 /// command that was not started, which the window takes at its word; through this build's relay
-/// it is `not_answered` ([`today_a_link_ended_under_take_code_says_not_answered`]).
+/// it is `not_answered` ([`a_link_ended_under_take_code_waits_and_asks_what_the_runner_holds`]).
 #[tokio::test(start_paused = true)]
 async fn an_older_relay_says_a_link_ended_under_take_code_was_not_started() {
     let world = World::speaking(Versions {

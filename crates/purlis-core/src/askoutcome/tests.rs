@@ -405,6 +405,11 @@ fn every_refusal() -> Vec<crate::heldact::Refused> {
         Refused::CiDiff(words.clone()),
         Refused::CannotCheck(words.clone()),
         Refused::Behind(words.clone()),
+        Refused::BehindItsBranch(words.clone()),
+        Refused::BehindDefault {
+            default: words.clone(),
+            files: vec![words.clone(), words.clone()],
+        },
         Refused::ForkNotAllowed(repo),
         Refused::Forge(words.clone()),
         Refused::Unattended { queued: true },
@@ -421,6 +426,8 @@ fn every_refusal() -> Vec<crate::heldact::Refused> {
             | Refused::CiDiff(_)
             | Refused::CannotCheck(_)
             | Refused::Behind(_)
+            | Refused::BehindItsBranch(_)
+            | Refused::BehindDefault { .. }
             | Refused::ForkNotAllowed(_)
             | Refused::Forge(_)
             | Refused::Unattended { .. }
@@ -453,6 +460,130 @@ fn every_reason_a_held_act_is_withdrawn_for_reaches_its_chat_whole_with_room_to_
             said.chars().count() * 4 <= MOST_WITHDRAWN * 3,
             "{} characters leave too little room under {MOST_WITHDRAWN}: {said}",
             said.chars().count()
+        );
+    }
+}
+
+/// #9920: every outcome of a held merge the chat is told, after the request it names, as one
+/// line in fixed words, with the forge's words quoted as data.
+#[test]
+fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
+    let merged = |commit: Option<&str>, by_queue| Answer::Merged {
+        base: "main".to_owned(),
+        commit: commit.map(str::to_owned),
+        by_queue,
+    };
+    for (answer, ends) in [
+        (
+            merged(Some("abc123"), false),
+            "Merged into `main` by the person's press, as merge commit `abc123` — fetch `main` \
+             before you build on it.",
+        ),
+        (
+            merged(None, false),
+            "Merged into `main` by the person's press; purlis could not read its merge commit — \
+             fetch `main` to find it before you build on it.",
+        ),
+        (
+            merged(Some("abc123"), true),
+            "Merged into `main` by its merge queue, as merge commit `abc123` — fetch `main` \
+             before you build on it.",
+        ),
+        (
+            Answer::Queued {
+                base: "main".to_owned(),
+            },
+            "Put in `main`'s merge queue by the person's press, so it merges in its turn — don't \
+             merge it or push to its branch meanwhile; purlis tells you if it sees it merge or leave \
+             the queue while it runs.",
+        ),
+        (
+            Answer::LeftQueue {
+                base: "main".to_owned(),
+                closed: false,
+            },
+            "Left `main`'s merge queue without merging, so nothing was merged — tell the person; \
+             don't merge it another way.",
+        ),
+        (
+            Answer::LeftQueue {
+                base: "main".to_owned(),
+                closed: true,
+            },
+            "Closed, and left `main`'s merge queue without merging, so nothing was merged — tell \
+             the person; don't merge it another way.",
+        ),
+        (
+            Answer::Refused {
+                why: "Pull Request is not\nmergeable".to_owned(),
+            },
+            "Pressed by the person, but the forge did not merge it; its words, quoted as data: \
+             \"Pull Request is not mergeable\" — the ask still waits for the person; don't merge \
+             it another way.",
+        ),
+        (
+            Answer::AskedAgain {
+                why: "the request moved".to_owned(),
+            },
+            "Not merged by the person's press; the reason, quoted as data: \"the request moved\" \
+             — the person is asked again; don't merge it another way.",
+        ),
+        (
+            Answer::PutAway {
+                by: PutAwayBy::Person,
+            },
+            "Put away by the person's Don't merge, so nothing was merged — don't merge or queue \
+             it another way.",
+        ),
+        (
+            Answer::PutAway {
+                by: PutAwayBy::Push,
+            },
+            "Put away because a push moved its head past the one you pinned, so nothing was \
+             merged — review the new head, then ask again pinned to it.",
+        ),
+        (
+            Answer::PutAway {
+                by: PutAwayBy::AlreadyQueued,
+            },
+            "Put away: the forge has it in a merge queue already, so nothing was done — purlis \
+             tells you if it sees it merge or leave the queue while it runs.",
+        ),
+        (
+            Answer::PutAway {
+                by: PutAwayBy::AlreadyClosed,
+            },
+            "Put away: the request was closed on the forge without merging, so nothing was merged \
+             — tell the person; don't reopen or merge it another way.",
+        ),
+        (
+            Answer::NoLongerWatched {
+                base: "main".to_owned(),
+            },
+            "No longer watched in `main`'s merge queue: the person stopped waiting for the forge to \
+             say where it stands, so purlis tells you nothing more of it — check on the forge \
+             whether it merged before you build on it; don't merge it another way.",
+        ),
+        (
+            Answer::PutAway {
+                by: PutAwayBy::AlreadyMerged,
+            },
+            "Put away: the forge has it merged already, so nothing was done — fetch its base \
+             before you build on it.",
+        ),
+    ] {
+        let told = Outcome {
+            about: About::Merge {
+                repo: "o/r".to_owned(),
+                number: 12,
+            },
+            answer,
+        }
+        .line();
+        assert_eq!(told.lines().count(), 1, "one line: {told}");
+        assert_eq!(
+            told,
+            format!("⬢ purlis: your held merge of request 12 of `o/r` — {ends}")
         );
     }
 }

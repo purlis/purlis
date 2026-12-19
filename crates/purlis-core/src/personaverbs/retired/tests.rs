@@ -79,14 +79,11 @@ fn a_marker_that_is_not_where_the_generator_wrote_it_is_somebody_s_edit() {
 }
 
 #[test]
-fn every_retired_key_has_a_sentence_that_names_its_ticket_and_no_other_key_has_one() {
+fn every_retired_key_has_a_sentence_that_names_no_ticket_and_no_other_key_has_one() {
     for key in KEYS {
         let said = key_notice(key, "x").expect(key);
         assert!(said.starts_with(&format!("`{key}:` is no longer read: ")));
-        assert!(
-            said.contains("(#1460)") || said.contains("(#1453)"),
-            "{said}"
-        );
+        assert!(!said.contains('#'), "{said}");
     }
     for kept in [
         "model",

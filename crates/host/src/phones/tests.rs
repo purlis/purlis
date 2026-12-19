@@ -1,0 +1,1217 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! The phone records, and a paired phone served on an in-memory link (#9758, ADR 0136): what it
+//! is shown, what it may do, and how its removal ends it. The link's own handshake is the route's
+//! (#9759): here a phone is admitted as that handshake admits it, by its link key and its device
+//! key's signature.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::{SinkExt as _, StreamExt as _};
+use p256::ecdsa::signature::Signer as _;
+use p256::ecdsa::{Signature, SigningKey};
+use purlis_client_protocol::{
+    Act, Acted, AskShown as Seen, Cursor, Doing, Follow, FromClient, FromHome, MAGIC, Mark, Moved,
+    Outcome, Snapshot, VERSION, signed,
+};
+use purlis_session_protocol::asks::{AskChoice, AskOutcome, AskShown};
+use purlis_session_protocol::auth::{Credentials, Scope};
+use purlis_session_protocol::link;
+use purlis_session_protocol::phones::{MOST_MESSAGE_BYTES, MessageToDeliver};
+use purlis_session_protocol::session::{self, Client, Events, Pushed, Since, StartProgram, Told};
+use purlis_session_protocol::version::{self, Negotiated, Speaks, Version};
+use purlis_terminal::session::Spec;
+use tokio::io::{DuplexStream, duplex};
+use tokio::task::JoinHandle;
+use tokio_util::codec::{Framed, LengthDelimitedCodec};
+
+use super::serving::SETTLES_FOR;
+use super::*;
+use crate::standin::StandIns;
+use crate::{Compose, Ended, Hosting, PhoneEvent, Record, ToCompose};
+
+const HOME: &str = "01J9HME0000000000000000000";
+const PROJECT: &str = "01J9PRJCT00000000000000000";
+const PHONE: &str = "01JB2Z3V5K7M9P1R3T5W7Y9A2A";
+const OTHER: &str = "01JB2Z3V5K7M9P1R3T5W7Y9A2B";
+const RUN: &str = "01J9ZQ3V7K8M2N4P6R8T0V2X5A";
+const CHAT: u32 = 3;
+const HASH: [u8; 32] = [9; 32];
+const PATIENCE: Duration = Duration::from_secs(10);
+
+static HELD: std::sync::LazyLock<Credentials> =
+    std::sync::LazyLock::new(|| Credentials::mint().unwrap());
+
+/// A phone's own keys, as its secure hardware holds them.
+struct Keys {
+    device: &'static str,
+    link: [u8; 32],
+    device_key: SigningKey,
+    signing_key: SigningKey,
+}
+
+impl Keys {
+    fn of(device: &'static str, seed: u8) -> Self {
+        let key = |add| SigningKey::from_slice(&[seed + add; 32]).unwrap();
+        Self {
+            device,
+            link: [seed; 32],
+            device_key: key(1),
+            signing_key: key(2),
+        }
+    }
+
+    fn record(&self) -> PhoneRecord {
+        let public = |key: &SigningKey| hex(key.verifying_key().to_sec1_point(true).as_bytes());
+        PhoneRecord {
+            device: self.device.into(),
+            name: "Sam's iPhone".into(),
+            link_key: hex(&self.link),
+            device_key: public(&self.device_key),
+            signing_key: public(&self.signing_key),
+            paired_at: 5,
+            last_seen: None,
+        }
+    }
+
+    /// Its device key's signature over a handshake's hash.
+    fn proof(&self, hash: &[u8]) -> Vec<u8> {
+        let signature: Signature = self.device_key.sign(&signed::link_bytes(hash));
+        signature.to_der().as_bytes().to_vec()
+    }
+
+    /// `act`, signed as the person unlocks the phone for it.
+    fn unlocked(&self, mut act: Act) -> Act {
+        let signature: Signature = self.signing_key.sign(&signed::bytes(HOME, &act));
+        act.signature = Some(hex(signature.to_der().as_bytes()));
+        act
+    }
+}
+
+fn proved<'a>(keys: &'a Keys, signature: &'a [u8]) -> Proved<'a> {
+    Proved {
+        link_key: &keys.link,
+        hash: &HASH,
+        signature,
+    }
+}
+
+fn phone() -> Keys {
+    Keys::of(PHONE, 10)
+}
+
+/// What the host wrote in the event log of its phones, each as one line.
+#[derive(Clone, Default)]
+pub(super) struct Log(Arc<Mutex<Vec<String>>>);
+
+impl Log {
+    pub(super) fn said(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Record for Log {
+    fn record(&self, _entry: serde_json::Value) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn ended(&self, _ended: &Ended<'_>) {}
+
+    fn phone(&self, event: &PhoneEvent<'_>) -> Result<(), String> {
+        self.0.lock().unwrap().push(match event {
+            PhoneEvent::Paired { device } => format!("paired {device}"),
+            PhoneEvent::Removed { device, by } => format!("removed {device} by {}", by.word()),
+            PhoneEvent::Linked { device } => format!("linked {device}"),
+            PhoneEvent::Did {
+                device,
+                act,
+                on,
+                choice,
+                outcome,
+                ..
+            } => format!(
+                "{device} {act} {} {} {:?}",
+                choice.map_or("-", crate::Choice::word),
+                on.unwrap_or("-"),
+                outcome.class()
+            ),
+            PhoneEvent::Refused {
+                device,
+                why,
+                unwritten,
+            } => format!("{device} refused {} after {unwritten}", why.word()),
+            PhoneEvent::NotPaired { why, tried } => {
+                format!("not paired {} of {tried}", why.word())
+            }
+        });
+        Ok(())
+    }
+}
+
+struct Echoes;
+
+impl Compose for Echoes {
+    fn compose(&self, starting: &ToCompose<'_>) -> Result<Spec, String> {
+        Ok(Spec::new("/bin/echo", starting.size))
+    }
+}
+
+/// Hears a project's hooks by a channel that says each chat has begun as many turns as it holds.
+struct CountsTurns(Arc<AtomicU64>);
+
+impl crate::Hear for CountsTurns {
+    fn open(
+        &self,
+        _project: &str,
+        _path: &std::path::Path,
+        _hand_on: crate::HandOn,
+    ) -> Result<Option<Arc<dyn crate::Channel>>, String> {
+        Ok(Some(Arc::new(TurnsOf(Arc::clone(&self.0)))))
+    }
+}
+
+struct TurnsOf(Arc<AtomicU64>);
+
+impl crate::Channel for TurnsOf {
+    fn report_to(&self, number: u32) -> Result<session::Reporting, String> {
+        Ok(session::Reporting {
+            socket: "/the/project/hooks.sock".into(),
+            token: format!("token-{number}"),
+        })
+    }
+
+    fn bind(&self, _number: u32, _pid: u32) {}
+
+    fn ended(&self, _number: u32, _pid: u32) {}
+
+    fn forget(&self, _number: u32) {}
+
+    fn replied(&self, _id: u64, _reply: serde_json::Value) {}
+
+    fn turns_begun(&self, _number: u32) -> Option<u64> {
+        Some(self.0.load(Ordering::SeqCst))
+    }
+}
+
+/// A host with its phones, one of them paired, and a window that gave it the asks of a project.
+struct Home {
+    folder: tempfile::TempDir,
+    host: Hosting,
+    log: Log,
+    window: Arc<Client>,
+    told: Events,
+}
+
+fn choice(id: &str, allows: bool, in_the_window: bool) -> AskChoice {
+    AskChoice {
+        id: id.into(),
+        label: id.into(),
+        allows,
+        in_the_window,
+    }
+}
+
+fn an_ask(ask: &str) -> AskShown {
+    AskShown {
+        ask: ask.into(),
+        chat: CHAT,
+        chain: Vec::new(),
+        says: "Run a command: ls".into(),
+        choices: vec![
+            choice("allow", true, false),
+            choice("always", true, true),
+            choice("deny", false, false),
+        ],
+        risk: None,
+        since: None,
+        expires: None,
+        timed_out: None,
+        elicits_a_secret: false,
+    }
+}
+
+async fn linked_to(host: &Hosting, scope: Scope) -> (Client, Events) {
+    let (ours, theirs) = duplex(1 << 16);
+    let (linked, served) = tokio::join!(
+        link::connect(ours, session::speaks(), scope, HELD.of(scope)),
+        link::serve_any(theirs, session::speaks(), &HELD),
+    );
+    tokio::spawn(session::serve(served.unwrap(), host.clone(), None));
+    let (client, _views, events) = Client::new(linked.unwrap());
+    client.subscribe(Since::new()).await.unwrap();
+    (client, events)
+}
+
+impl Home {
+    async fn with(asks: Vec<AskShown>) -> Home {
+        let folder = tempfile::tempdir().unwrap();
+        let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default());
+        Self::of(folder, host, asks).await
+    }
+
+    /// A home whose held project's channel says its chats have each begun `turns` turns.
+    async fn hearing(asks: Vec<AskShown>, turns: Arc<AtomicU64>) -> Home {
+        let folder = tempfile::tempdir().unwrap();
+        let host = Hosting::kept(
+            folder.path(),
+            Echoes,
+            StandIns::default(),
+            CountsTurns(turns),
+            crate::ConfinesNothing,
+        );
+        Self::of(folder, host, asks).await
+    }
+
+    async fn of(folder: tempfile::TempDir, host: Hosting, asks: Vec<AskShown>) -> Home {
+        let log = Log::default();
+        let host = host
+            .recording_with(log.clone())
+            .keeping_phones_in(folder.path(), HOME);
+        host.phones().unwrap().add(phone().record()).unwrap();
+        let (window, told) = linked_to(&host, Scope::LocalUi).await;
+        window
+            .hold_project(PROJECT, folder.path().to_str().unwrap())
+            .await
+            .unwrap();
+        window.hold_asks(PROJECT, asks).await.unwrap();
+        Home {
+            folder,
+            host,
+            log,
+            window: Arc::new(window),
+            told,
+        }
+    }
+
+    fn admitted(&self, keys: &Keys) -> Option<Linked> {
+        self.host
+            .phones()
+            .unwrap()
+            .admit(&proved(keys, &keys.proof(&HASH)), 7)
+    }
+
+    async fn linked(&self) -> OnThePhone {
+        let linked = self.admitted(&phone()).expect("a paired phone is admitted");
+        let (ours, theirs) = duplex(1 << 20);
+        let served = tokio::spawn(serving::serve(self.host.clone(), linked, theirs));
+        let speaks = Speaks::new([Version {
+            major: VERSION.0,
+            minor: VERSION.1,
+        }]);
+        let (_, io) = version::offer_to(ours, &speaks, MAGIC).await.unwrap();
+        OnThePhone {
+            io: Framed::new(io, LengthDelimitedCodec::new()),
+            served,
+            acts: 0,
+        }
+    }
+
+    /// Waits for the answer the host hands the window, and says it was carried out.
+    async fn carries(&mut self) -> purlis_session_protocol::asks::AnswerToCarry {
+        loop {
+            let told = tokio::time::timeout(PATIENCE, self.told.recv()).await;
+            if let Ok(Some(Told::Pushed(Pushed::CarryAnswer(carry)))) = told {
+                self.window
+                    .answer_carried(carry.question, AskOutcome::Done {})
+                    .await
+                    .unwrap();
+                return carry;
+            }
+            assert!(matches!(told, Ok(Some(_))), "no answer was handed over");
+        }
+    }
+}
+
+/// The phone's end of its link.
+struct OnThePhone {
+    io: Framed<Negotiated<DuplexStream>, LengthDelimitedCodec>,
+    served: JoinHandle<Result<(), version::Refused>>,
+    acts: u64,
+}
+
+impl OnThePhone {
+    async fn says(&mut self, frame: &FromClient) {
+        let said = serde_json::to_vec(frame).unwrap();
+        self.io.send(bytes::Bytes::from(said)).await.unwrap();
+    }
+
+    /// The next frame from the home, or none where the link ended.
+    async fn hears(&mut self) -> Option<FromHome> {
+        let frame = tokio::time::timeout(PATIENCE, self.io.next())
+            .await
+            .expect("the home said nothing, and did not end the link")?
+            .ok()?;
+        Some(serde_json::from_slice(&frame).unwrap())
+    }
+
+    async fn reads(&mut self) -> Snapshot {
+        self.says(&FromClient::Follow(Follow::default())).await;
+        match self.hears().await {
+            Some(FromHome::Snapshot(snapshot)) => *snapshot,
+            other => panic!("not a snapshot: {other:?}"),
+        }
+    }
+
+    /// Asks for `act`, without waiting for what it comes to.
+    async fn asks_for(&mut self, act: serde_json::Value) -> u64 {
+        self.acts += 1;
+        self.says(&FromClient::Act { id: self.acts, act }).await;
+        self.acts
+    }
+
+    async fn outcome(&mut self, of: u64) -> Outcome {
+        loop {
+            match self.hears().await {
+                Some(FromHome::Acted { id, acted }) if id == of => {
+                    let Acted { class, outcome } = *acted;
+                    assert_eq!(class, outcome.class());
+                    return outcome;
+                }
+                Some(_) => {}
+                None => panic!("the link ended before the outcome"),
+            }
+        }
+    }
+
+    async fn does(&mut self, act: Act) -> Outcome {
+        let id = self.asks_for(serde_json::to_value(act).unwrap()).await;
+        self.outcome(id).await
+    }
+
+    /// Waits for the home to end the link.
+    async fn ends(mut self) {
+        while self.hears().await.is_some() {}
+        self.served.await.unwrap().unwrap();
+    }
+}
+
+/// `doing`, as the phone `device` does it on what `snapshot` showed.
+fn act(snapshot: &Snapshot, doing: Doing) -> Act {
+    Act {
+        action: ulid::Ulid::generate().to_string(),
+        store: snapshot.store.clone(),
+        device: PHONE.into(),
+        seen_at: snapshot.now,
+        doing,
+        signature: None,
+    }
+}
+
+fn answer(to: &Seen, answer: &str) -> Doing {
+    Doing::Answer {
+        project: to.project.clone(),
+        chat: to.chat,
+        ask: to.ask.clone(),
+        digest: to.digest.clone(),
+        answer: answer.into(),
+    }
+}
+
+/// Waits until an Allow of what was just shown is taken.
+async fn settled() {
+    tokio::time::sleep(SETTLES_FOR + Duration::from_millis(100)).await;
+}
+
+fn is_refused(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Refused { .. })
+}
+
+#[test]
+fn a_phones_record_is_read_by_the_next_host() {
+    let folder = tempfile::tempdir().unwrap();
+    let phones = Phones::kept_in(folder.path(), HOME);
+    phones.add(phone().record()).unwrap();
+
+    let next = Phones::kept_in(folder.path(), HOME).now().unwrap();
+
+    assert_eq!(next.phones.len(), 1);
+    assert_eq!(next.phones[0].device, PHONE);
+    assert!(!next.phones[0].linked);
+    assert_eq!(names_kept_in(folder.path()), ["Sam's iPhone"]);
+}
+
+#[test]
+fn records_that_cannot_be_read_admit_nobody_and_are_never_written_over() {
+    for said in [
+        "{\"version\":1,\"phones\":[{",
+        "{\"version\":2,\"phones\":[]}",
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(PHONES);
+        purlis_same_user::PrivateDirectory::open(folder.path())
+            .unwrap()
+            .replace_file(PHONES, said.as_bytes())
+            .unwrap();
+        let phones = Arc::new(Phones::kept_in(folder.path(), HOME));
+        let keys = phone();
+
+        assert!(phones.now().is_err());
+        assert!(phones.add(keys.record()).is_err());
+        assert!(phones.remove(PHONE).is_err());
+        assert!(
+            phones
+                .admit(&proved(&keys, &keys.proof(&HASH)), 7)
+                .is_none()
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), said);
+    }
+}
+
+#[test]
+fn a_key_already_paired_is_refused() {
+    let phones = Phones::in_memory(HOME);
+    phones.add(phone().record()).unwrap();
+    let another = Keys::of(OTHER, 40);
+
+    for of in 0..3 {
+        let mut record = another.record();
+        match of {
+            0 => record.link_key = phone().record().link_key,
+            1 => record.device_key = phone().record().device_key,
+            _ => record.signing_key = phone().record().signing_key,
+        }
+        assert!(phones.add(record).is_err(), "key {of}");
+    }
+    phones.add(another.record()).unwrap();
+}
+
+#[test]
+fn a_link_key_without_its_device_keys_signature_is_refused() {
+    let phones = Arc::new(Phones::in_memory(HOME));
+    let keys = phone();
+    phones.add(keys.record()).unwrap();
+    let signing: Signature = keys.signing_key.sign(&signed::link_bytes(&HASH));
+    let proof = keys.proof(&HASH);
+
+    for not_its in [
+        Vec::new(),
+        Keys::of(PHONE, 40).proof(&HASH),
+        // Of another handshake, and by the key that signs actions.
+        keys.proof(&[8; 32]),
+        signing.to_der().as_bytes().to_vec(),
+    ] {
+        assert!(phones.admit(&proved(&keys, &not_its), 7).is_none());
+    }
+    let an_unpaired_key = Proved {
+        link_key: &[1; 32],
+        ..proved(&keys, &proof)
+    };
+    assert!(phones.admit(&an_unpaired_key, 7).is_none());
+    assert!(phones.admit(&proved(&keys, &proof), 7).is_some());
+}
+
+#[test]
+fn a_removed_phones_proof_admits_nothing_and_its_signing_key_is_gone() {
+    let phones = Arc::new(Phones::in_memory(HOME));
+    let keys = phone();
+    phones.add(keys.record()).unwrap();
+    let proof = keys.proof(&HASH);
+
+    assert!(phones.remove(PHONE).unwrap());
+
+    assert!(phones.admit(&proved(&keys, &proof), 7).is_none());
+    assert!(phones.signing_key(PHONE).is_none());
+    assert!(phones.while_paired(PHONE, || ()).is_none());
+}
+
+#[tokio::test]
+async fn a_phone_reads_a_snapshot_then_each_change_and_continues_from_its_cursor() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    let mut phone = home.linked().await;
+    let snapshot = phone.reads().await;
+    assert_eq!((snapshot.home.as_str(), snapshot.asks.len()), (HOME, 1));
+
+    home.window
+        .hold_asks(PROJECT, vec![an_ask("B")])
+        .await
+        .unwrap();
+    let (mut gone, mut came) = (false, false);
+    while !(gone && came) {
+        match phone.hears().await {
+            Some(FromHome::Change(change)) => match change.moved {
+                Moved::AskGone { ask, by: None, .. } if ask == "A" => gone = true,
+                Moved::Ask(ask) if ask.ask == "B" => came = true,
+                _ => {}
+            },
+            other => panic!("not a change: {other:?}"),
+        }
+    }
+
+    let mut again = home.linked().await;
+    again
+        .says(&FromClient::Follow(Follow {
+            since: Some(Cursor {
+                home: HOME.into(),
+                epoch: snapshot.epoch.clone(),
+                revision: snapshot.revision,
+            }),
+        }))
+        .await;
+    assert!(matches!(again.hears().await, Some(FromHome::Change(_))));
+
+    again
+        .says(&FromClient::Follow(Follow {
+            since: Some(Cursor {
+                home: HOME.into(),
+                epoch: "another life".into(),
+                revision: snapshot.revision,
+            }),
+        }))
+        .await;
+    loop {
+        match again.hears().await {
+            Some(FromHome::Snapshot(_)) => break,
+            Some(_) => {}
+            None => panic!("the link ended"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_phone_is_never_offered_or_granted_an_always_choice() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let ask = &snapshot.asks[0];
+    let offered: Vec<&str> = ask.choices.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(offered, ["allow", "deny"]);
+    assert!(ask.answer_on_your_computer);
+    settled().await;
+
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, answer(ask, "always"))))
+        .await;
+
+    assert!(is_refused(&outcome), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn an_allow_signed_by_the_phone_lands_once_and_names_its_phone() {
+    let mut home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    settled().await;
+    let allow = phone().unlocked(act(&snapshot, answer(&snapshot.asks[0], "allow")));
+
+    let id = on.asks_for(serde_json::to_value(&allow).unwrap()).await;
+    let carried = home.carries().await;
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+    assert_eq!(carried.by, format!("phone:{PHONE}"));
+    // Sent again, it is told what the first came to, and nothing is done.
+    assert_eq!(on.does(allow).await, Outcome::Done {});
+
+    assert_eq!(
+        home.log.said(),
+        [
+            format!("linked {PHONE}"),
+            format!("{PHONE} answer allow A Done")
+        ],
+        "each action is recorded once, with its phone"
+    );
+}
+
+#[tokio::test]
+async fn an_allow_reply_start_or_send_without_a_valid_signature_is_refused() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    settled().await;
+    let ask = &snapshot.asks[0];
+    let word = || "w".to_owned();
+    let needs = [
+        answer(ask, "allow"),
+        Doing::Reply {
+            project: word(),
+            chat: CHAT,
+            ask: word(),
+            digest: word(),
+            words: word(),
+        },
+        Doing::Send {
+            chat: word(),
+            run: word(),
+            last_turn: word(),
+            words: word(),
+        },
+        Doing::Start {
+            project: word(),
+            workspace: word(),
+            persona: word(),
+        },
+        Doing::RemoveThisPhone {},
+    ];
+    for doing in needs {
+        let outcome = on.does(act(&snapshot, doing.clone())).await;
+        let Outcome::Refused { why } = &outcome else {
+            panic!("{}: {outcome:?}", doing.kind());
+        };
+        assert!(why.contains("unlock"), "{}: {why}", doing.kind());
+
+        // Signed by another key, and signed for another time.
+        let by_another = Keys::of(PHONE, 40).unlocked(act(&snapshot, doing.clone()));
+        let mut later = phone().unlocked(act(&snapshot, doing));
+        later.seen_at -= 1;
+        for act in [by_another, later] {
+            let outcome = on.does(act).await;
+            let Outcome::Refused { why } = &outcome else {
+                panic!("{outcome:?}");
+            };
+            assert!(why.contains("signature"), "{why}");
+        }
+    }
+    assert_eq!(home.host.phones().unwrap().now().unwrap().phones.len(), 1);
+}
+
+#[tokio::test]
+async fn a_deny_lands_without_a_signature_and_at_once() {
+    let mut home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let deny = act(&snapshot, answer(&snapshot.asks[0], "deny"));
+    let id = on.asks_for(serde_json::to_value(deny).unwrap()).await;
+
+    assert_eq!(home.carries().await.answer, "deny");
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+}
+
+#[tokio::test]
+async fn an_allow_of_an_ask_only_just_shown_is_refused() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, answer(&snapshot.asks[0], "allow"))))
+        .await;
+
+    assert!(is_refused(&outcome), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn a_phone_allow_on_a_secret_ask_is_refused_and_its_deny_lands() {
+    let secret = AskShown {
+        elicits_a_secret: true,
+        ..an_ask("A")
+    };
+    let mut home = Home::with(vec![secret]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let ask = &snapshot.asks[0];
+    let offered: Vec<&str> = ask.choices.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(offered, ["deny"]);
+    settled().await;
+
+    let allowed = on
+        .does(phone().unlocked(act(&snapshot, answer(ask, "allow"))))
+        .await;
+    assert!(is_refused(&allowed), "{allowed:?}");
+
+    let deny = act(&snapshot, answer(ask, "deny"));
+    let id = on.asks_for(serde_json::to_value(deny).unwrap()).await;
+    home.carries().await;
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+}
+
+#[tokio::test]
+async fn a_frame_naming_another_device_id_is_refused() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let mut deny = act(&snapshot, answer(&snapshot.asks[0], "deny"));
+    deny.device = OTHER.into();
+
+    let outcome = on.does(deny).await;
+
+    assert!(is_refused(&outcome), "{outcome:?}");
+}
+
+/// Whatever it is refused for, with its phone and why, and nothing that it said.
+#[tokio::test]
+async fn an_action_refused_for_any_reason_is_recorded_with_the_phone_whose_link_it_came_on() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let deny = || act(&snapshot, answer(&snapshot.asks[0], "deny"));
+    let mut no_id = deny();
+    no_id.action = "words of the phone".into();
+    let mut another_phone = deny();
+    another_phone.device = OTHER.into();
+    let mut another_store = deny();
+    another_store.store = "words of the phone".into();
+    let mut signature = deny();
+    signature.signature = Some("00".into());
+    let mut no_choice = deny();
+    if let Doing::Answer { answer, .. } = &mut no_choice.doing {
+        *answer = "words of the phone".into();
+    }
+    let locked = act(&snapshot, Doing::RemoveThisPhone {});
+
+    let id = on.asks_for(serde_json::json!("words of the phone")).await;
+    assert!(is_refused(&on.outcome(id).await));
+    for act in [
+        no_id,
+        another_phone,
+        another_store,
+        signature,
+        no_choice,
+        locked,
+    ] {
+        assert_ne!(on.does(act).await, Outcome::Done {});
+    }
+
+    let said = home.log.said();
+    assert_eq!(
+        said[1..],
+        [
+            format!("{PHONE} refused unreadable after 0"),
+            format!("{PHONE} refused no_id after 0"),
+            format!("{PHONE} refused another_phone after 0"),
+            format!("{PHONE} refused another_store after 0"),
+            format!("{PHONE} refused signature after 0"),
+            format!("{PHONE} answer - - NothingDone"),
+            format!("{PHONE} remove_this_phone - - NothingDone"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn one_phones_refusals_past_the_most_a_minute_are_counted_and_not_written() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    // On two links: the count is its phone's.
+    let (mut one, mut two) = (home.linked().await, home.linked().await);
+    for _ in 0..MOST_REFUSALS {
+        for on in [&mut one, &mut two] {
+            let id = on.asks_for(serde_json::json!("none")).await;
+            assert!(is_refused(&on.outcome(id).await));
+        }
+    }
+    let refused = home
+        .log
+        .said()
+        .iter()
+        .filter(|one| one.contains("refused"))
+        .count();
+    assert_eq!(refused, MOST_REFUSALS as usize);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_refusal_written_after_some_that_were_not_says_how_many() {
+    let phones = Phones::in_memory(HOME);
+    for _ in 0..MOST_REFUSALS {
+        assert_eq!(phones.writes_a_refusal(PHONE), Some(0));
+    }
+    assert_eq!(phones.writes_a_refusal(PHONE), None);
+    assert_eq!(phones.writes_a_refusal(PHONE), None);
+    assert_eq!(phones.writes_a_refusal(OTHER), Some(0));
+    tokio::time::advance(REFUSALS_EVERY).await;
+    assert_eq!(phones.writes_a_refusal(PHONE), Some(2));
+    assert_eq!(phones.writes_a_refusal(PHONE), Some(0));
+}
+
+#[tokio::test]
+async fn an_action_of_an_unknown_kind_or_field_is_refused_and_the_link_goes_on() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let mut beside =
+        serde_json::to_value(act(&snapshot, answer(&snapshot.asks[0], "deny"))).unwrap();
+    beside["for_ever"] = true.into();
+    let mut a_kind = serde_json::to_value(act(&snapshot, Doing::RemoveThisPhone {})).unwrap();
+    a_kind["doing"] = serde_json::json!({"write_terminal": {"chat": "C"}});
+
+    for said in [beside, a_kind] {
+        let id = on.asks_for(said).await;
+        assert!(is_refused(&on.outcome(id).await));
+    }
+}
+
+#[tokio::test]
+async fn a_phone_start_under_the_kill_switch_is_refused_as_not_done_from_a_phone() {
+    let home = Home::with(Vec::new()).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    home.window.stop_all().await.unwrap();
+
+    let starts = [
+        Doing::StartAgain {
+            chat: "C".into(),
+            run: "R".into(),
+        },
+        a_start(),
+    ];
+    for start in starts {
+        let outcome = on.does(phone().unlocked(act(&snapshot, start))).await;
+
+        let Outcome::Refused { why } = outcome else {
+            panic!("{outcome:?}");
+        };
+        // Never "stopped": that would say a start works once every chat starts again.
+        assert!(why.contains("from a phone"), "{why}");
+        assert!(!why.contains("stopped"), "{why}");
+    }
+    assert!(on.reads().await.chats.is_empty(), "nothing was started");
+}
+
+fn a_start() -> Doing {
+    Doing::Start {
+        project: PROJECT.into(),
+        workspace: "app".into(),
+        persona: "steward".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_phone_start_is_refused_as_not_done_from_a_phone_and_starts_nothing() {
+    let home = Home::with(Vec::new()).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let outcome = on.does(phone().unlocked(act(&snapshot, a_start()))).await;
+
+    assert!(is_refused(&outcome), "{outcome:?}");
+    assert!(on.reads().await.chats.is_empty(), "nothing was started");
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_run_the_phone_saw_and_never_a_later_one() {
+    let home = Home::with(Vec::new()).await;
+    let start = StartProgram {
+        run: Some(RUN.into()),
+        ..StartProgram::of(PROJECT, session::ProgramKind::Harness)
+    };
+    let program = home.window.start_program(start).await.unwrap();
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let chat = snapshot.chats[0].chat.clone();
+    assert_eq!(snapshot.chats[0].run.as_deref(), Some(RUN), "{program:?}");
+    let stop = |run: &str| Doing::Stop {
+        chat: chat.clone(),
+        run: run.into(),
+    };
+
+    let late = on.does(act(&snapshot, stop("another run"))).await;
+    assert_eq!(late, Outcome::Gone {});
+
+    assert_eq!(on.does(act(&snapshot, stop(RUN))).await, Outcome::Done {});
+}
+
+/// A chat of the project's, numbered as the asks are, in the run [`RUN`].
+async fn a_chat_runs(home: &Home) {
+    let start = StartProgram {
+        run: Some(RUN.into()),
+        number: Some(CHAT),
+        ..StartProgram::of(PROJECT, session::ProgramKind::Harness)
+    };
+    home.window.start_program(start).await.unwrap();
+}
+
+/// The phone's message `words` to the chat `snapshot` shows, at the last turn it shows.
+fn a_message(snapshot: &Snapshot, words: &str) -> Doing {
+    let chat = &snapshot.chats[0];
+    Doing::Send {
+        chat: chat.chat.clone(),
+        run: chat.run.clone().expect("the chat runs"),
+        last_turn: chat.turn.clone().expect("the home counts its turns"),
+        words: words.into(),
+    }
+}
+
+impl Home {
+    /// Waits for the message the host hands the window, and says it was kept.
+    async fn delivers(&mut self) -> MessageToDeliver {
+        loop {
+            let told = tokio::time::timeout(PATIENCE, self.told.recv()).await;
+            if let Ok(Some(Told::Pushed(Pushed::DeliverMessage(message)))) = told {
+                self.window
+                    .message_delivered(message.question, AskOutcome::Done {})
+                    .await
+                    .unwrap();
+                return message;
+            }
+            assert!(matches!(told, Ok(Some(_))), "no message was handed over");
+        }
+    }
+
+    /// Whether the window was handed any message within a moment.
+    async fn was_handed_a_message(&mut self) -> bool {
+        loop {
+            match tokio::time::timeout(Duration::from_millis(300), self.told.recv()).await {
+                Ok(Some(Told::Pushed(Pushed::DeliverMessage(_)))) => return true,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_message_is_handed_to_the_window_as_the_phones_once() {
+    let mut home = Home::hearing(Vec::new(), Arc::new(AtomicU64::new(2))).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(
+        &snapshot,
+        a_message(&snapshot, "Carry on.\nThen stop."),
+    ));
+
+    let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    let message = home.delivers().await;
+
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+    assert_eq!(message.project, PROJECT);
+    assert_eq!(message.chat, CHAT);
+    assert_eq!(message.program, snapshot.chats[0].chat);
+    assert_eq!(message.run, RUN);
+    assert_eq!(message.by, format!("phone:{PHONE}"));
+    assert_eq!(message.words, "Carry on.\nThen stop.");
+
+    // The same action again comes to what it came to, and hands nothing more over.
+    assert_eq!(on.does(sent).await, Outcome::Done {});
+    assert!(!home.was_handed_a_message().await);
+    // Recorded once, with the phone and the chat, and never with the words.
+    let chat = &snapshot.chats[0].chat;
+    assert_eq!(
+        home.log.said(),
+        [
+            format!("linked {PHONE}"),
+            format!("{PHONE} send - {chat} Done")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_message_written_before_the_chats_last_turn_is_changed_and_not_handed_over() {
+    let turns = Arc::new(AtomicU64::new(2));
+    let mut home = Home::hearing(Vec::new(), Arc::clone(&turns)).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    turns.store(3, Ordering::SeqCst);
+
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, a_message(&snapshot, "Carry on."))))
+        .await;
+
+    assert_eq!(outcome, Outcome::Changed { ask: None });
+    assert!(!home.was_handed_a_message().await);
+}
+
+#[tokio::test]
+async fn a_message_to_a_chat_that_waits_on_an_ask_is_refused_and_answers_nothing() {
+    let mut home = Home::hearing(vec![an_ask("A")], Arc::new(AtomicU64::new(1))).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, a_message(&snapshot, "yes"))))
+        .await;
+
+    let Outcome::Refused { why } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(why.contains("question"), "{why}");
+    assert!(!home.was_handed_a_message().await);
+}
+
+#[tokio::test]
+async fn a_message_that_is_empty_too_long_or_holds_a_control_character_is_refused() {
+    let mut home = Home::hearing(Vec::new(), Arc::new(AtomicU64::new(0))).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let too_long = "a".repeat(MOST_MESSAGE_BYTES + 1);
+
+    let refused = [
+        " \n",
+        too_long.as_str(),
+        "ok\u{1b}[2J",
+        "ok\r",
+        // Words shown in another order than the chat reads them, and a break no line's end is.
+        "ok \u{202E}dne\u{202C}",
+        "ok \u{2067}x\u{2069}",
+        "ok\u{2028}then",
+        "ok\u{2029}then",
+    ];
+    for words in refused {
+        let outcome = on
+            .does(phone().unlocked(act(&snapshot, a_message(&snapshot, words))))
+            .await;
+
+        assert!(is_refused(&outcome), "{words:?}: {outcome:?}");
+    }
+    assert!(!home.was_handed_a_message().await);
+}
+
+#[tokio::test]
+async fn a_mark_needs_no_signature_and_says_this_version_does_not_do_it() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let mark = Doing::Mark {
+        project: PROJECT.into(),
+        item: "A".into(),
+        digest: snapshot.asks[0].digest.clone(),
+        mark: Mark::Seen {},
+    };
+
+    let Outcome::Refused { why } = on.does(act(&snapshot, mark)).await else {
+        panic!("a mark was done that nothing keeps");
+    };
+
+    assert!(!why.contains("unlock"), "{why}");
+}
+
+#[tokio::test]
+async fn removing_a_phone_ends_its_open_links_and_refuses_its_action_in_flight() {
+    let mut home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let quiet = home.linked().await;
+    let snapshot = on.reads().await;
+
+    home.window.remove_phone(PHONE).await.unwrap();
+
+    tokio::time::timeout(PATIENCE, on.ends()).await.unwrap();
+    tokio::time::timeout(PATIENCE, quiet.ends()).await.unwrap();
+    assert!(home.admitted(&phone()).is_none());
+    // Its action, begun before and carried out after.
+    let deny = act(&snapshot, answer(&snapshot.asks[0], "deny"));
+    let outcome = home
+        .host
+        .act_of_a_phone(PHONE, serde_json::to_value(deny).unwrap(), |_| false)
+        .await;
+    assert!(is_refused(&outcome), "{outcome:?}");
+    assert!(home.window.phones().await.unwrap().phones.is_empty());
+    assert!(names_kept_in(home.folder.path()).is_empty());
+    assert!(
+        home.log
+            .said()
+            .contains(&format!("removed {PHONE} by window"))
+    );
+    let mut changed = false;
+    while let Ok(Some(told)) =
+        tokio::time::timeout(Duration::from_millis(200), home.told.recv()).await
+    {
+        assert!(!matches!(told, Told::Pushed(Pushed::CarryAnswer(_))));
+        changed |= matches!(told, Told::Pushed(Pushed::PhonesChanged {}));
+    }
+    assert!(changed, "the window is told its phones changed");
+}
+
+#[tokio::test]
+async fn a_phone_may_remove_itself_signed_and_not_another_phone() {
+    let home = Home::with(Vec::new()).await;
+    let other = Keys::of(OTHER, 40);
+    home.host.phones().unwrap().add(other.record()).unwrap();
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    // It names the other phone, signed by its own key.
+    let mut of_the_other = act(&snapshot, Doing::RemoveThisPhone {});
+    of_the_other.device = OTHER.into();
+    let outcome = on.does(phone().unlocked(of_the_other)).await;
+    assert!(is_refused(&outcome), "{outcome:?}");
+
+    let itself = phone().unlocked(act(&snapshot, Doing::RemoveThisPhone {}));
+    on.asks_for(serde_json::to_value(itself).unwrap()).await;
+    tokio::time::timeout(PATIENCE, on.ends()).await.unwrap();
+
+    let said = home.log.said();
+    assert!(said.contains(&format!("{PHONE} refused another_phone after 0")));
+    assert!(said.contains(&format!("removed {PHONE} by phone")));
+    let left = home.window.phones().await.unwrap().phones;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].device, OTHER);
+}
+
+#[tokio::test]
+async fn a_phone_link_that_opens_with_the_session_protocols_magic_is_ended() {
+    let home = Home::with(Vec::new()).await;
+    let linked = home.admitted(&phone()).unwrap();
+    let (ours, theirs) = duplex(1 << 16);
+    let served = tokio::spawn(serving::serve(home.host.clone(), linked, theirs));
+
+    let offered = version::offer(ours, &session::speaks()).await;
+
+    assert!(offered.is_err());
+    assert!(matches!(
+        served.await.unwrap(),
+        Err(version::Refused::NotThisProtocol)
+    ));
+}
+
+#[tokio::test]
+async fn a_terminal_removes_a_phone_and_a_host_given_no_phones_pairs_none() {
+    let home = Home::with(Vec::new()).await;
+    let (terminal, _told) = linked_to(&home.host, Scope::Terminal).await;
+    assert_eq!(terminal.phones().await.unwrap().phones.len(), 1);
+    terminal.remove_phone(PHONE).await.unwrap();
+    terminal.remove_phone(PHONE).await.unwrap();
+    assert_eq!(home.log.said(), [format!("removed {PHONE} by terminal")]);
+    assert!(terminal.phones().await.unwrap().phones.is_empty());
+
+    let folder = tempfile::tempdir().unwrap();
+    let none = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default());
+    let (window, _told) = linked_to(&none, Scope::LocalUi).await;
+    let refusal = window.phones().await.unwrap_err();
+    assert_eq!(refusal.refusal().unwrap().code, session::NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn a_message_to_a_chat_whose_turns_the_home_never_heard_is_refused() {
+    let mut home = Home::with(Vec::new()).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let chat = &snapshot.chats[0];
+    assert_eq!(chat.turn, None, "no turn is shown where none is counted");
+    let sent = Doing::Send {
+        chat: chat.chat.clone(),
+        run: chat.run.clone().expect("the chat runs"),
+        last_turn: format!("{}.0", snapshot.epoch),
+        words: "Carry on.".into(),
+    };
+
+    let outcome = on.does(phone().unlocked(act(&snapshot, sent))).await;
+
+    let Outcome::Refused { why } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(why.contains("hears no turns"), "{why}");
+    assert!(!home.was_handed_a_message().await);
+}
+
+#[tokio::test]
+async fn a_message_the_window_could_not_hand_the_chat_comes_to_what_the_window_said() {
+    let mut home = Home::hearing(Vec::new(), Arc::new(AtomicU64::new(1))).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_message(&snapshot, "Carry on.")));
+
+    let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    let message = loop {
+        let told = tokio::time::timeout(PATIENCE, home.told.recv()).await;
+        if let Ok(Some(Told::Pushed(Pushed::DeliverMessage(message)))) = told {
+            break message;
+        }
+        assert!(matches!(told, Ok(Some(_))), "no message was handed over");
+    };
+    let at_work = AskOutcome::Refused {
+        why: "this chat is at work, so nothing was sent".into(),
+    };
+    home.window
+        .message_delivered(message.question, at_work)
+        .await
+        .unwrap();
+
+    let Outcome::Refused { why } = on.outcome(id).await else {
+        panic!("the window's refusal is the phone's");
+    };
+    assert!(why.contains("at work"), "{why}");
+}

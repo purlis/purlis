@@ -10,7 +10,6 @@ import {
   type GrantWhat,
   type KubeContext,
   type Offered,
-  type OpenChat,
   type Shown,
 } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
@@ -30,6 +29,7 @@ import {
 } from "./sandboxBlocks";
 import { SandboxChoose, chooseSaid, mayChoose } from "./SandboxChoose";
 import { useLevelWhys } from "./SandboxChanged";
+import { SAID } from "./menuWords";
 import { SETTLE_MS } from "./TaskBlocksNotice";
 import { moreRefusedSaid, useRefusedMore } from "./refusedMore";
 import { RestartEndsLine } from "./RestartEnds";
@@ -53,7 +53,8 @@ import { Card } from "./ui/card/Card";
  * whole first. The core judges it again and audits it; the window then restarts the chat on its
  * conversation once its turn has ended (`onAllowed`, driven by `PlaneView`), and it is told what
  * was allowed. What is never granted says the way that works; what purlis grants nothing for
- * offers **Start without the sandbox for this chat**, the person's own choice.
+ * offers **Restart without the sandbox…**, the person's own choice, which asks first in the one
+ * dialog every place the chat is shown opens (#7612).
  *
  * **Several hosts refused at once are one Notice** (#1637): each host is listed whole, and one
  * Allow allows each of them, every one judged by the core on its own as a single host is, with
@@ -99,7 +100,7 @@ import { Card } from "./ui/card/Card";
  * chat by itself, so the press puts a fixed line in its prompt for the person to send.
  *
  * **A socket or a service the block did not name is the person's to choose** (#1884,
- * `block.choose`): **Choose the socket…** stands beside Start without the sandbox and opens the
+ * `block.choose`): **Choose the socket…** stands beside Restart without the sandbox… and opens the
  * app's own list and a box for a path (`SandboxChoose`). What they choose is judged as a named
  * one is, and the Notice that names it then offers Allow once, for this chat and always.
  *
@@ -119,7 +120,7 @@ export function SandboxBlockNotice({
   onDismiss,
   onAllowed,
   onAnswered,
-  onRestarted,
+  onWithoutSandbox,
   onWay,
 }: {
   block: HeldBlock;
@@ -132,13 +133,13 @@ export function SandboxBlockNotice({
   onAllowed: () => void;
   /** Something was allowed here, taken live or not: what it said stands though its ask goes. */
   onAnswered?: () => void;
-  /** The chat started again in its place, without the sandbox. */
-  onRestarted: (chat: OpenChat) => void;
+  /** Opens the one question that restarts the chat without the sandbox (#7612). */
+  onWithoutSandbox: () => void;
   /**
    * **An answer was pressed** (#1700, 2026-10-10 21:09 item 2): its words, once for each of the
    * registry's asks it answers, so the pane can list the answer once that ask goes
    * (`useAnsweredWhenGone`). Said by an Allow and by Keep blocked as they send, never by a press
-   * that sends nothing, nor by Report, Restart, Retry or Start without the sandbox, which come
+   * that sends nothing, nor by Report, Restart, Retry or Restart without the sandbox, which come
    * after an answer rather than being one.
    */
   onWay?: (words: string, ask: Shown) => void;
@@ -245,7 +246,7 @@ export function SandboxBlockNotice({
         onDismiss={onDismiss}
         onAllowed={onAllowed}
         onAnswered={onAnswered}
-        onRestarted={onRestarted}
+        onWithoutSandbox={onWithoutSandbox}
         onWay={onWay}
       />
     );
@@ -465,7 +466,7 @@ function AllowNotice({
   onDismiss,
   onAllowed,
   onAnswered,
-  onRestarted,
+  onWithoutSandbox,
   onWay,
 }: {
   block: HeldBlock;
@@ -475,7 +476,7 @@ function AllowNotice({
   onDismiss: () => void;
   onAllowed: () => void;
   onAnswered?: () => void;
-  onRestarted: (chat: OpenChat) => void;
+  onWithoutSandbox: () => void;
   onWay?: (words: string, ask: Shown) => void;
 }) {
   const id = useId();
@@ -737,18 +738,6 @@ function AllowNotice({
   const [chooseIt] = choose;
   const chooseUnder =
     choosing && chooseIt !== undefined ? <SandboxChoose block={block} id={id} /> : undefined;
-  const withoutSandbox = () => {
-    setBusy(true);
-    setSaid(undefined);
-    void commands
-      .restartChatWithoutSandbox(block.plane, block.session, 80, 24)
-      .then((done) => {
-        if (done.status === "error") setSaid(done.error);
-        else onRestarted(done.data);
-      })
-      .catch((err: unknown) => setSaid(`purlis could not start the chat again: ${String(err)}`))
-      .finally(() => setBusy(false));
-  };
 
   if (block.offer === "allowed")
     return (
@@ -829,11 +818,10 @@ function AllowNotice({
     );
   }
   if (block.offer === "unsandboxed") {
-    const startWithout: NoticeAction = {
-      label: "Start without the sandbox for this chat",
-      onPress: () => {
-        if (!busy) withoutSandbox();
-      },
+    // It asks before it does anything, in the dialog every place a chat is shown opens (#7612).
+    const restartWithout: NoticeAction = {
+      label: SAID.restartWithoutSandbox,
+      onPress: onWithoutSandbox,
     };
     return (
       <Notice
@@ -842,7 +830,7 @@ function AllowNotice({
         tone="trouble"
         label="Sandbox block"
         consent
-        fixes={chooseIt === undefined ? [startWithout] : [chooseIt, startWithout]}
+        fixes={chooseIt === undefined ? [restartWithout] : [chooseIt, restartWithout]}
         onDismiss={onDismiss}
         under={chooseUnder}
       >
@@ -854,9 +842,8 @@ function AllowNotice({
             <code className="block-allow-target">{inertly(block.target)}</code>
           </>
         )}
-        . {block.route} Only you can choose to start this chat again without the sandbox: it
-        restarts now, even mid-turn, on the same conversation, and nothing it runs is confined until
-        it next starts. Anything allowed for it that it has not yet taken is dropped.
+        . {block.route} Only you can choose to restart this chat without the sandbox. purlis asks
+        before it does.
         {said !== undefined && ` ${said}`}
         {behind}
       </Notice>

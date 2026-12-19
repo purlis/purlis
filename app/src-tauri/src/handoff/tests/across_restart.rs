@@ -2331,7 +2331,7 @@ fn a_restart_without_the_sandbox_on_a_chat_waiting_on_its_own_shell_tells_it_the
         });
 
     let again = held
-        .restart_chat_without_sandbox(steward, A_SIZE)
+        .restart_chat_without_sandbox(steward, None, A_SIZE)
         .expect("it starts again without the sandbox, now");
 
     told_its_shell_ended(&host, steward, again);

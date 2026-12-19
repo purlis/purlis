@@ -2811,12 +2811,26 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::machine::PEERS_FILE),
                 Access::ReadWrite,
             );
+            // The phones paired with this machine and the route they come in on (ADR 0136 §7,
+            // #9758, #9759): they say who is a phone and what listens for one, so chats neither
+            // read nor write them.
+            for file in [crate::machine::PHONES_FILE, crate::machine::ROUTE_FILE] {
+                deny(Class::HumanPowers, home.join(file), Access::ReadWrite);
+            }
             // The runners this desktop pinned (ADR 0078 §8, #2525): denied to chats.
             deny(
                 Class::HumanPowers,
                 home.join(crate::machine::RUNNERS_FILE),
                 Access::ReadWrite,
             );
+            // The kept answers about those pools (#3409), and their lock: a chat neither reads
+            // nor changes what was allowed.
+            for kept in [
+                crate::poollogins::IN_CONFIG.to_owned(),
+                format!("{}.lock", crate::poollogins::IN_CONFIG),
+            ] {
+                deny(Class::HumanPowers, home.join(kept), Access::ReadWrite);
+            }
             // Which of those pools warm as a project opens (#7866): denied as they are.
             deny(
                 Class::HumanPowers,
@@ -3095,6 +3109,21 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             paths.push(Denial {
                 class: Class::Integrity,
                 path: data.join(dir),
+                access: Access::ReadWrite,
+                named: None,
+                reach: Reach::AndBelow,
+                any_case: machine.os == Os::MacOs,
+            });
+        }
+    }
+    // ...and the bundles the desktop keeps of sends that did not land (#9356, ADR 0067 as
+    // amended 2026-12-16), in the app's data folder: a chat that wrote one would choose what a
+    // runner's clone holds. Held before the app first makes it.
+    for data in Homes::app_data_bases(machine) {
+        for id in crate::names::BUNDLE_ID.spellings() {
+            paths.push(Denial {
+                class: Class::Integrity,
+                path: data.join(id).join(crate::codelink::kept::DIR),
                 access: Access::ReadWrite,
                 named: None,
                 reach: Reach::AndBelow,
@@ -3818,20 +3847,21 @@ pub fn besides_read_as(
     };
     Besides {
         folders: granted_folders(root, machine, &grant::Grants::default(), plane, locks).len(),
-        ..counted_hosts(&granted_hosts(&policy, root, &[], &[], locks))
+        ..counted_hosts(&granted_hosts(&policy, root, &[], &[], locks).given)
     }
 }
 
 /// The hosts every level grants a chat in the project at `root`: the project's, this
 /// machine's with `chat`'s own, then `persona`'s, each held to `locks` and none an address of
-/// this machine. The one place a chat's start and Settings' count read them ([`besides`]).
+/// this machine; and those left out because its addresses could not be read. The one place a
+/// chat's start and Settings' count read them ([`besides`]).
 fn granted_hosts(
     policy: &Policy,
     root: &Path,
     persona: &[hosts::Host],
     chat: &[hosts::Host],
     locks: &policy::Locks,
-) -> Vec<hosts::Granted> {
+) -> hosts::OffThisMachine {
     // What an Allow kept, for the person or for the project, only at a scope policy leaves
     // open (#1927); a line someone wrote stays its file's.
     let made = local::made(root);
@@ -3844,7 +3874,7 @@ fn granted_hosts(
     }
     hosts::off_this_machine(
         hosts::in_force(&project, &personal, persona, locks),
-        &hosts::own_addresses(),
+        hosts::own_addresses_read().as_deref(),
     )
 }
 
@@ -4315,6 +4345,9 @@ pub struct Compiled {
     /// eval's shell's (#4476, [`policy::holding_to_its_folder`]). A compiler denies them its
     /// harness's own shared temp folder ([`claude::SHARED_TEMP`]).
     pub own_temp_only: bool,
+    /// The hosts given as an address that are left out, since this machine's own addresses could
+    /// not be read to tell them apart ([`hosts::off_this_machine`]).
+    pub hosts_not_given: Vec<String>,
 }
 
 /// What a project's sandbox widens past the hosts it lets a chat reach (spec #1330's coupled
@@ -4555,6 +4588,22 @@ impl Homes {
         crate::datahome::root_with(&|name: &str| machine.env.get(name), system)
     }
 
+    /// **Every folder an app on `machine` keeps its data folder in**: the OS's data folder, the
+    /// one a variable names first.
+    pub(crate) fn app_data_bases(machine: &Machine) -> Vec<PathBuf> {
+        let named = machine
+            .env
+            .get("XDG_DATA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute() && machine.os != Os::MacOs);
+        let system = machine.home.as_ref().map(|home| match machine.os {
+            Os::MacOs => home.join("Library/Application Support"),
+            Os::Linux | Os::Windows | Os::Other => home.join(".local/share"),
+        });
+        named.into_iter().chain(system).collect()
+    }
+
     /// **Every folder the data home's ladder can name on `machine`**, there or not: the one in use
     /// ([`Self::charter_data`]) first, then what the variable names, and each spelling of its
     /// folder under `$XDG_DATA_HOME` and under the system's data directory.
@@ -4740,6 +4789,7 @@ impl Compiled {
                 ..Homes::of(machine)
             },
             own_temp_only: locks.holds_to_its_folder(),
+            hosts_not_given: Vec::new(),
         }
     }
 
@@ -4845,7 +4895,8 @@ impl Compiled {
         } else {
             &[]
         };
-        for one in granted_hosts(policy, root, &personas, held_hosts, &locks) {
+        let granted = granted_hosts(policy, root, &personas, held_hosts, &locks);
+        for one in granted.given {
             let spelled = one.host.to_string();
             let by = match one.level {
                 hosts::Level::Project => reach::By::Open,
@@ -4949,6 +5000,7 @@ impl Compiled {
                 ..Homes::of(machine)
             },
             own_temp_only: locks.holds_to_its_folder(),
+            hosts_not_given: granted.not_given,
         }
     }
 }
@@ -5015,6 +5067,9 @@ pub struct Applied {
     /// What [`Self::answered`] found to say once about an older Claude Code, and the version it
     /// names, marked said once a tab shows it ([`older_shown`]).
     older: Option<(String, ClaudeCodeVersion)>,
+    /// The hosts its project or person listed that it was not given
+    /// ([`Compiled::hosts_not_given`]).
+    hosts_not_given: Vec<String>,
     /// The shared folders of the home a chat at the floor finds made ([`usual_home_folders`]).
     usual_folders: Vec<PathBuf>,
     /// gh's and glab's folders as the person's environment names them by a relative path, which
@@ -5107,6 +5162,20 @@ impl Applied {
         self.older
             .as_ref()
             .map(|(said, version)| (said.as_str(), *version))
+    }
+
+    /// **What a chat's tab says of the hosts it was not given** because this machine's own
+    /// addresses could not be read as it started; `None` where it was given them all.
+    pub fn said_of_hosts_not_given(&self) -> Option<String> {
+        if self.hosts_not_given.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "purlis could not read this machine's own network addresses, so this chat was not \
+             given the hosts listed as an address: {}. purlis reads them again as a chat starts, \
+             so start this chat again to give it those hosts.",
+            self.hosts_not_given.join(", ")
+        ))
     }
 
     /// Whether the chat's network goes through purlis's proxy (#1665): what
@@ -5566,6 +5635,11 @@ impl Applied {
             line.env
                 .retain(|(key, _)| !caches.env.iter().any(|(set, _)| set == key));
             line.env.extend(caches.env.iter().cloned());
+        }
+        // A wrapped chat at the floor on macOS connects over IPv4: asked for here, and set where
+        // its whole environment is known ([`ipv4`]).
+        if ipv4::wanted(self.level()) && !matches!(*self.form, Form::ClaudeCode(_)) {
+            line.env.push((ipv4::MARKER.to_owned(), "1".to_owned()));
         }
         // The persona's tools (#1407): their shims first on the chat's `PATH`.
         if let Some(resolved) = self.tools_for_line(at.confinement) {
@@ -7015,6 +7089,7 @@ fn never_with(compile: Option<Compiler>, held_back: Option<u32>, os: Os) -> Opti
         homes: Homes::default(),
         widened: Widened::default(),
         own_temp_only: false,
+        hosts_not_given: Vec::new(),
     };
     match compile(&nothing) {
         Err(Uncompilable {
@@ -8318,6 +8393,7 @@ pub(crate) fn applied_of(
         // Claude Code on its own sandbox waits for its program's answer ([`Applied::answered`]).
         through_proxy: harness != Harness::ClaudeCode || wrapped,
         older: None,
+        hosts_not_given: compiled.hosts_not_given.clone(),
         usual_folders: usual_home_folders(compiled.level, machine),
         forge_relative: forge_folders_relative(machine),
         forge: None,
@@ -8572,15 +8648,34 @@ pub struct OptOut {
 }
 
 impl OptOut {
-    /// The longest reason kept, in characters.
-    pub const MOST_REASON_CHARS: usize = 200;
+    /// The longest reason kept, in characters: what the window's Why box takes (#7612).
+    pub const MOST_REASON_CHARS: usize = 400;
+
+    /// Whether the reason holds a secret, by the rule a dispatch's messages are kept by
+    /// ([`crate::dispatchrecord::holds_a_secret`]): the window's restart refuses it, so the person
+    /// can take it out.
+    pub fn holds_a_secret(&self) -> bool {
+        self.reason
+            .as_deref()
+            .is_some_and(crate::dispatchrecord::holds_a_secret)
+    }
 
     /// The reason as the audit keeps it: one line, its whitespace runs made one space, clipped
-    /// to [`Self::MOST_REASON_CHARS`] with its ellipsis, and none when it is blank.
+    /// to [`Self::MOST_REASON_CHARS`] with its ellipsis, and none when it is blank. Any secret in
+    /// it is masked first, whole, as a dispatch's brief is drawn.
     fn kept_reason(&self) -> Option<String> {
         let words: Vec<&str> = self.reason.as_deref()?.split_whitespace().collect();
-        (!words.is_empty())
-            .then(|| crate::shown::one_line(&words.join(" "), Self::MOST_REASON_CHARS - 1))
+        if words.is_empty() {
+            return None;
+        }
+        let reason = crate::dispatchrecord::masked(&words.join(" "));
+        let whole = crate::shown::one_line(&reason, Self::MOST_REASON_CHARS);
+        // Clipped, it is one longer by its ellipsis, so it is clipped one shorter.
+        Some(if whole.chars().count() > Self::MOST_REASON_CHARS {
+            crate::shown::one_line(&reason, Self::MOST_REASON_CHARS - 1)
+        } else {
+            whole
+        })
     }
 }
 
@@ -8634,6 +8729,13 @@ impl Lifted {
         }
     }
 }
+
+/// **What a chat on a pool says at its start where your level here is no sandbox** (#9794): your
+/// level is about chats on this machine, and a runner starts every chat in its sandbox (ruled
+/// 2026-11-08).
+pub const IN_THE_RUNNERS_SANDBOX: &str = "This chat runs in its runner's sandbox. Your level for \
+     this project is no sandbox, which is about chats on this machine (Settings › Project › \
+     Sandbox › Your level).";
 
 /// A change to one chat's sandbox, as its trust event records it (ADR 0067 §7; ADR 0075 §4's
 /// `trust.sandbox.off` and `trust.sandbox.on`).
@@ -8727,7 +8829,7 @@ impl Change {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decided {
     /// The sandbox, compiled for its harness: the full sandbox or the floor ([`Applied::level`]).
-    Sandboxed(Applied),
+    Sandboxed(Box<Applied>),
     /// No sandbox, and why ([`Lifted`]): audited as `trust.sandbox.off`.
     Unsandboxed(Lifted),
     /// No sandbox in a project that has not turned it on, because the floor cannot be applied
@@ -9033,7 +9135,7 @@ pub fn decide_granted(
         // is refused with why, as in a project at the full sandbox, where the person may opt out.
         if at == Some(Level::Full) {
             return for_start_at(harness, root, machine, has, persona, chat, at)
-                .map(|applied| applied.map(Decided::Sandboxed));
+                .map(|applied| applied.map(|applied| Decided::Sandboxed(Box::new(applied))));
         }
         if !machine.os.has_backend() {
             return Ok(Some(Decided::Floorless(
@@ -9044,7 +9146,7 @@ pub fn decide_granted(
         }
         return Ok(Some(
             match for_start_at(harness, root, machine, has, persona, chat, at) {
-                Ok(Some(applied)) => Decided::Sandboxed(applied),
+                Ok(Some(applied)) => Decided::Sandboxed(Box::new(applied)),
                 // The floor is always compiled where no policy is in force, so this is not met;
                 // said all the same rather than started with nothing said.
                 Ok(None) => Decided::Floorless(
@@ -9087,7 +9189,7 @@ pub fn decide_granted(
         return Err(NotStarted::PlaneMissing);
     }
     for_start_at(harness, root, machine, has, persona, chat, yours_at(yours))
-        .map(|applied| applied.map(Decided::Sandboxed))
+        .map(|applied| applied.map(|applied| Decided::Sandboxed(Box::new(applied))))
 }
 
 /// The level `person`'s own setting starts the chat at, where it chose one: `on` the full
@@ -9214,12 +9316,14 @@ pub mod held;
 pub mod hosted;
 pub mod hosts;
 pub mod internal;
+pub mod ipv4;
 pub mod kubeconfig;
 pub mod level_why;
 pub mod local;
 pub mod localport;
 pub mod nat64;
 pub mod opencode;
+pub mod passon;
 pub mod persona;
 pub mod personal;
 pub mod plan;

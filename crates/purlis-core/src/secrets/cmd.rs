@@ -47,8 +47,8 @@ pub trait Io {
     fn stdout_is_terminal(&self) -> bool;
     /// Whether stdin is a terminal.
     fn stdin_is_terminal(&self) -> bool;
-    /// All of stdin, for `secret set`.
-    fn read_stdin(&mut self) -> String;
+    /// All of stdin, for `secret set`, held where it is wiped as it is let go of (#9747).
+    fn read_stdin(&mut self) -> Zeroizing<String>;
     /// One line typed at the terminal with echo off, after `prompt` — `getpass.getpass`.
     fn read_hidden(&mut self, prompt: &str) -> String;
     /// Stdin as a stream, for a brokered `secret exec` to hand its child as it comes (#1407).
@@ -410,8 +410,15 @@ pub const HANDED_OUT: [&str; 7] = [
 ];
 
 /// `_trace_secret_use`: record that a credential was handed out — which command, which names,
-/// never a value. Best-effort and silent: the bookkeeping must never fail the delivery.
-pub fn trace_secret_use(ctx: &Ctx, event: &str, resolved: &[String], fields: &[(&str, Value)]) {
+/// never a value. Silent, and whether it was written is answered: most hand-outs go on either
+/// way, since the bookkeeping must never fail the delivery, and one nobody was asked about does
+/// not (#3409).
+pub fn trace_secret_use(
+    ctx: &Ctx,
+    event: &str,
+    resolved: &[String],
+    fields: &[(&str, Value)],
+) -> bool {
     debug_assert!(
         HANDED_OUT.contains(&event),
         "{event} is not in HANDED_OUT, so the retention sweep would collect it"
@@ -421,13 +428,13 @@ pub fn trace_secret_use(ctx: &Ctx, event: &str, resolved: &[String], fields: &[(
         .map(|(k, v)| (*k, value_free(v, resolved)))
         .collect();
     let session = crate::trace::bucket(&|name| ctx.env.get(name));
-    crate::trace::record_values(
+    crate::trace::record_values_written(
         &ctx.root,
         &session,
         event,
         &scrubbed,
         jiff::Zoned::now().datetime(),
-    );
+    )
 }
 
 // ---------------------------------------------------------------------------------------
@@ -685,9 +692,8 @@ pub fn read_value(
         let bytes = std::fs::File::open(&p)
             .and_then(super::wipe::read_whole_wiped)
             .map_err(|e| cannot(&e))?;
-        return std::str::from_utf8(&bytes)
-            .map(|text| Zeroizing::new(text.to_owned()))
-            .map_err(|_| cannot(&"stream did not contain valid UTF-8"));
+        return super::wipe::text_of(bytes)
+            .ok_or_else(|| cannot(&"stream did not contain valid UTF-8"));
     }
     if let Some(v) = &from.value {
         io.say(Say::Warn(
@@ -698,7 +704,7 @@ pub fn read_value(
         return Ok(Zeroizing::new(v.clone()));
     }
     if from.stdin || !io.stdin_is_terminal() {
-        let mut data = Zeroizing::new(io.read_stdin());
+        let mut data = io.read_stdin();
         if data.ends_with('\n') {
             data.pop();
         }

@@ -131,8 +131,10 @@ const tries = (set: Readonly<Record<string, number>>, code: CodeGroup): PoolCode
     plain: "Most tries of a code send",
     help: "How many times purlis sends a chat's code to this pool's runner before it gives up, when the link drops during a send. Each try waits for the link to be back first. All the tries together, waits included, fit within Longest code send.",
     value: String(origin === "you" ? mine : 3),
+    value_said: String(origin === "you" ? mine : 3),
     default_said: "3",
     choices: Array.from({ length: 10 }, (_, at) => String(at + 1)),
+    choices_said: Array.from({ length: 10 }, (_, at) => String(at + 1)),
     origin,
   };
 };

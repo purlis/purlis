@@ -209,6 +209,77 @@ fn each_kind_of_denial_names_exactly_what_a_grant_would() {
     }
 }
 
+/// A connection the kernel refused to another address of this machine, or to any over IPv6, is one
+/// no host's Allow lets through, so it is never sorted as a host.
+#[test]
+fn a_refused_address_of_this_machine_or_over_ipv6_is_never_a_host_to_allow() {
+    let own = || -> Option<Vec<std::net::IpAddr>> {
+        Some(vec![
+            "192.168.1.7".parse().unwrap(),
+            "2001:db8::7".parse().unwrap(),
+        ])
+    };
+    for (address, kind, target) in [
+        ("192.168.1.7:5432", Kind::OwnAddress, "192.168.1.7:5432"),
+        (
+            "[::ffff:192.168.1.7]:5432",
+            Kind::OwnAddress,
+            "[::ffff:192.168.1.7]:5432",
+        ),
+        (
+            "::ffff:127.0.0.1:5432",
+            Kind::OwnAddress,
+            "[::ffff:127.0.0.1]:5432",
+        ),
+        ("127.8.0.1:5432", Kind::OwnAddress, "127.8.0.1:5432"),
+        ("0.0.0.0:5432", Kind::OwnAddress, "0.0.0.0:5432"),
+        ("[2001:db8::7]:5432", Kind::OwnAddress, "[2001:db8::7]:5432"),
+        ("[2001:db8::8]:443", Kind::Address, "[2001:db8::8]:443"),
+        ("2001:db8::8:443", Kind::Address, "[2001:db8::8]:443"),
+        ("fe80::8%en0:443", Kind::Address, "[fe80::8]:443"),
+        (
+            "[::ffff:192.168.1.8]:443",
+            Kind::Address,
+            "[::ffff:192.168.1.8]:443",
+        ),
+        ("192.168.1.8:443", Kind::Host, "192.168.1.8:443"),
+        ("127.0.0.1:5432", Kind::LocalService, "5432"),
+        ("[::1]:5432", Kind::LocalService, "5432"),
+    ] {
+        let line = format!("psql(9) deny(1) network-outbound {address}");
+        assert_eq!(
+            Denial::of_line(&line).unwrap().block_from(&place(), own),
+            named(Operation::Connect, kind, target),
+            "{line}"
+        );
+    }
+    // Claude Code's proxy names what it was asked for, never a connection made past it.
+    let proxy = "deny network-outbound [2001:db8::8]:443 (host is not on the allow list)";
+    assert_eq!(
+        Denial::of_line(proxy).unwrap().block_from(&place(), own),
+        named(Operation::Connect, Kind::Host, "[2001:db8::8]:443")
+    );
+}
+
+/// Where this machine's addresses cannot be read, what needs no list is still told apart.
+#[test]
+fn a_refused_address_is_sorted_without_the_list_where_it_needs_none() {
+    for (address, kind) in [
+        ("[::ffff:127.0.0.1]:5432", Kind::OwnAddress),
+        ("[2001:db8::8]:443", Kind::Address),
+        ("192.168.1.8:443", Kind::Host),
+    ] {
+        let line = format!("psql(9) deny(1) network-outbound {address}");
+        assert_eq!(
+            Denial::of_line(&line)
+                .unwrap()
+                .block_from(&place(), || None),
+            named(Operation::Connect, kind, address),
+            "{line}"
+        );
+    }
+}
+
 /// #1927: only the certificate check's own service is the certificate check. A service that
 /// merely has its name in its own is a system service like any other, sorted and offered by
 /// its whole name, so nothing rides the certificate check's Notice under another name.

@@ -182,12 +182,32 @@ fn held_from_clusters(root: &Path, record: &Listed) -> bool {
 /// ([`crate::poolsetup::help::ready_held`]): held from every cluster, and refused where it
 /// would run without the sandbox.
 pub fn ready(root: &Path, path: &str, name: &str, after_failure: bool) -> Result<Resumed, String> {
+    ready_by(root, path, name, after_failure, &|start| {
+        start::ready(start, root)
+    })
+}
+
+/// [`ready`], its start readied by `readies`: the window's, which knows whether a pool's runner
+/// composes it (#9794). A help chat is readied as [`ready`] readies it.
+pub fn ready_by(
+    root: &Path,
+    path: &str,
+    name: &str,
+    after_failure: bool,
+    readies: &dyn Fn(&Start) -> Result<start::Ready, String>,
+) -> Result<Resumed, String> {
     let opened = sessionrecord::open(root, path)?;
     let place = opened.place.clone();
     let record = opened.listed;
     let (cwd, moved) = where_it_starts(root, &place, record.cwd.as_deref())?;
     let held = held_from_clusters(root, &record);
-    let ready_as = |start: &Start| crate::poolsetup::help::ready_held(held, start, root);
+    let ready_as = |start: &Start| {
+        if held {
+            crate::poolsetup::help::ready_held(held, start, root)
+        } else {
+            readies(start)
+        }
+    };
     let mut notes: Vec<String> = moved.into_iter().collect();
     let persona = record
         .persona

@@ -797,10 +797,28 @@ export async function answerTaken(
           return { status: "error", error: pressed.data.said };
         return { status: "ok" };
       }
+      case "pass-on":
+        // The question about a chat's tasks' sandbox (#9839): Run, pressed after its confirm, or
+        // Keep them sandboxed, each for the tasks the row listed. The core refuses an answer to a
+        // list that changed since, and the row is drawn again.
+        if (option === "run" || option === "keep") {
+          const done = await commands.answerPassOn(plane, path.root, option === "run", path.seen);
+          if (done.status === "error") return done;
+          // What the core said of it: how many tasks start, and how.
+          said = done.data;
+          return { status: "ok" };
+        }
+        break;
       case "pool-tool":
         // One run of a runner chat's declared tool (#2047): Allow this run has this desktop send
         // the tool its vault values on the pool's runner for that run alone; Keep off refuses it.
         // The command that waits goes on, or is refused, at once.
+        // Always allow hands back what it was shown to cover, which the core holds it to.
+        if (option === "always") {
+          const shown = ask.options.find((one) => one.id === option)?.confirm ?? "";
+          // An Allow held for this run of the app only went through, and says so (#9740).
+          return commands.alwaysAllowPoolTool(plane, ask.session, path.run, shown).then(saying);
+        }
         if (option === "allow") return commands.answerPoolTool(plane, ask.session, path.run, true);
         if (option === "keep") return commands.answerPoolTool(plane, ask.session, path.run, false);
         break;

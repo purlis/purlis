@@ -80,6 +80,85 @@ fn a_passed_on_question_is_one_ask_in_the_task_s_own_words_with_the_chat_s_note_
     ));
 }
 
+/// #8368: a pass-on the app carried out after its asker stopped waiting is asked again, and is
+/// answered as done, never as a refusal. The question is one ask still.
+#[test]
+fn a_question_passed_on_twice_is_answered_as_passed_on_both_times() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_a_working_task();
+    asks(
+        &held,
+        &id,
+        task,
+        What::Question {
+            text: "Which one?".to_owned(),
+        },
+    );
+    let pass = || {
+        asks(
+            &held,
+            &id,
+            steward,
+            What::PassOn {
+                to: task,
+                note: None,
+            },
+        )
+    };
+
+    let first = pass();
+    let again = pass();
+
+    assert!(matches!(first, Answer::Task(_)), "{first:?}");
+    assert_eq!(again, first);
+    assert_eq!(asks_of(&held, task).len(), 1);
+}
+
+/// #9770: a second pass-on with a note of its own is no retry. It is refused, since the person
+/// is sent nothing more, and the note they have is the first one.
+#[test]
+fn a_question_passed_on_again_with_another_note_is_refused_and_keeps_the_first_note() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_a_working_task();
+    asks(
+        &held,
+        &id,
+        task,
+        What::Question {
+            text: "Which one?".to_owned(),
+        },
+    );
+    let pass = |note: Option<&str>| {
+        asks(
+            &held,
+            &id,
+            steward,
+            What::PassOn {
+                to: task,
+                note: note.map(str::to_owned),
+            },
+        )
+    };
+
+    let first = pass(Some("It's your call."));
+    let retried = pass(Some("It's your call."));
+    let with_no_note = pass(None);
+    let with_another = pass(Some("The blue one is cheaper."));
+
+    assert!(matches!(first, Answer::Task(_)), "{first:?}");
+    assert_eq!(retried, first, "the same ask made again");
+    assert_eq!(with_no_note, first, "nothing is lost");
+    let Answer::No { why } = with_another else {
+        panic!("the new note was dropped unsaid: {with_another:?}");
+    };
+    assert!(why.contains("has already passed on the question"), "{why}");
+    assert!(why.contains("Nothing more was sent"), "{why}");
+    let listed = asks_of(&held, task);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert!(matches!(
+        &listed[0].answer,
+        AnswerPath::TaskQuestion { note: Some(note), .. } if note == "It's your call."
+    ));
+}
+
 #[test]
 fn only_a_task_s_asking_chat_may_pass_its_question_on() {
     let (plane, _host, _planes, id, held, _steward, task) = a_steward_and_a_working_task();

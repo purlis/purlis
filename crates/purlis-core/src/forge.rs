@@ -73,6 +73,7 @@ pub mod poll;
 pub mod pr;
 pub mod provision;
 pub mod proxy;
+pub mod publicread;
 pub mod readiness;
 pub mod recorded;
 pub mod refresh;

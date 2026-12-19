@@ -23,8 +23,8 @@
  *   `data-disabled`); inside it the slots of `Row.tsx` (`lead`, `label`, `description`, `trail`)
  *   and a section's `header`. `list.css` draws the family default and a theme's parts reach the
  *   same attributes.
- * - **Sizes**: `sm` (24 px, a side view's dense list), `md` (28, the default) and `lg` (32, a
- *   dialog's list beside its details). A list takes one size, so a list of mixed rows cannot be
+ * - **Sizes**: `sm` (24 px, a side view's dense list), `md` (28, the default), `lg` (32, a
+ *   dialog's list beside its details) and `touch` (at least 44, the phone layout's, #9763). A list takes one size, so a list of mixed rows cannot be
  *   built.
  * - **Nothing moves when a state changes** (#2800): the pointer's pill, the chosen row's wash and
  *   edge and the keyboard's ring, which is drawn inside the row (ADR 0104, 2026-10-22), change a

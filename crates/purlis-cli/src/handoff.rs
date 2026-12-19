@@ -291,7 +291,18 @@ pub fn handoff(here: &crate::Here, args: &Args) -> ExitCode {
 
     // ---- the host: the app that started this chat, if one did ---------------------------
     let create_vision = vision.filter(|_| args.create);
-    let refused = match in_the_app(ws, &msg, create_vision, persona, name) {
+    // A persona that isolates has its branch cut before its chat starts (#1472), which takes
+    // as long as a task's.
+    let runs_as = persona
+        .map(str::to_owned)
+        .or_else(|| here.active_persona(None));
+    let within = if crate::dispatch::may_cut_a_worktree(here.plane.root(), None, runs_as.as_deref())
+    {
+        crate::dispatch::A_WORKTREE_TAKES_AT_MOST
+    } else {
+        AN_OPEN_TAKES_AT_MOST
+    };
+    let refused = match in_the_app(ws, &msg, create_vision, persona, name, within) {
         Host::Opened(chat, note) => {
             record_opened(&Opened {
                 here,
@@ -654,6 +665,7 @@ fn in_the_app(
     create_vision: Option<&str>,
     persona: Option<&str>,
     name: Option<String>,
+    within: std::time::Duration,
 ) -> Host {
     use purlis_core::hookwire::{Answer, Ask, OpenChat};
 
@@ -674,7 +686,7 @@ fn in_the_app(
         // sent as a task ([`as_a_task`]), so what this opens owes no report.
         older_report: false,
     };
-    match asking.ask(&Ask::Open(Box::new(open)), AN_OPEN_TAKES_AT_MOST) {
+    match asking.ask(&Ask::Open(Box::new(open)), within) {
         Ok(Answer::Opened { chat, note }) => Host::Opened(chat, note),
         Ok(Answer::NeedsGrant {
             from,
@@ -715,6 +727,7 @@ fn in_the_app(
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
             | Answer::HeldToMove { .. }
+            | Answer::HeldForTheSandbox { .. }
             | Answer::Task(_),
         )
         | Err(_) => Host::None,
@@ -789,6 +802,7 @@ pub(crate) fn ticketed_within(within: std::time::Duration) -> Ticketed {
             | Answer::Dispatched { .. }
             | Answer::NeedsGrant { .. }
             | Answer::HeldToMove { .. }
+            | Answer::HeldForTheSandbox { .. }
             | Answer::WaitingOnMemory { .. }
             | Answer::Task(_),
         )

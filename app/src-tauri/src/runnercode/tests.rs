@@ -64,6 +64,10 @@ struct Taken {
     claimed: Arc<std::sync::Mutex<Option<CodeRefs>>>,
     /// How many times the runner was asked which heads it holds.
     heads_asked: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many bundles the runner was asked for, to fetch back (#9793).
+    gives: Arc<std::sync::atomic::AtomicUsize>,
+    /// The most bytes the runner gives in one bundle, where a test sets it.
+    gives_at_most: Arc<std::sync::Mutex<Option<u64>>>,
     /// How long each take of a bundle took the runner's git (#3070).
     took: Arc<std::sync::Mutex<Vec<std::time::Duration>>>,
     /// Told each time a take begins, its bundle wholly read (#9344).
@@ -142,6 +146,26 @@ impl Counting {
             self.taken.bundles.lock().unwrap().push(bytes);
         }
     }
+
+    /// `gave`, refused as a host refuses a bundle past its bound, where a test set one.
+    fn given(
+        &self,
+        into: &Path,
+        gave: Result<(CodeRefs, bool), Refusal>,
+    ) -> Result<(CodeRefs, bool), Refusal> {
+        self.taken
+            .gives
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let bytes = std::fs::metadata(into).map_or(0, |file| file.len());
+        match *self.taken.gives_at_most.lock().unwrap() {
+            Some(most) if gave.is_ok() && bytes > most => Err(Refusal {
+                code: purlis_host::protocol::session::TOO_LARGE.into(),
+                why: format!("the bundle is larger than {most} bytes"),
+                data: None,
+            }),
+            _ => gave,
+        }
+    }
 }
 
 type CodeRefs = Vec<purlis_host::protocol::session::CodeRef>;
@@ -168,6 +192,33 @@ impl purlis_host::Code for Counting {
         took
     }
 
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[purlis_host::protocol::session::CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<CodeRefs, Refusal> {
+        self.count(bundle);
+        self.taken
+            .begun
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.taken.began.notify_one();
+        self.taken.gate.wait();
+        let began = std::time::Instant::now();
+        let took = self
+            .moves
+            .take_cut(project, repo, bundle, refs, checkout, shallow);
+        self.taken.took.lock().unwrap().push(began.elapsed());
+        took
+    }
+
+    fn records_cuts(&self) -> bool {
+        self.moves.records_cuts()
+    }
+
     fn give(
         &self,
         project: &Path,
@@ -175,7 +226,7 @@ impl purlis_host::Code for Counting {
         have: &[String],
         into: &Path,
     ) -> Result<(CodeRefs, bool), Refusal> {
-        self.moves.give(project, repo, have, into)
+        self.given(into, self.moves.give(project, repo, have, into))
     }
 
     fn take_work(
@@ -225,7 +276,7 @@ impl purlis_host::Code for Counting {
         have: &[String],
         into: &Path,
     ) -> Result<(CodeRefs, bool), Refusal> {
-        self.moves.give_with_turns(project, repo, have, into)
+        self.given(into, self.moves.give_with_turns(project, repo, have, into))
     }
 
     fn clones_of(&self, project: &Path, workspace: &str) -> Result<Vec<String>, Refusal> {
@@ -351,6 +402,8 @@ struct World {
     /// runner for each.
     relay: faults::Answering,
     versions: faults::Versions,
+    /// The pool its links name, where they name one.
+    pool: Option<&'static str>,
     /// A take held as the test ends is let go, so the runtime's end does not wait on it.
     _lets_go: OpensAtTheEnd,
     runs: Runs,
@@ -375,7 +428,17 @@ impl World {
             .enable_all()
             .build()
             .unwrap();
-        World::on(Runs::Own(runtime), faults::Versions::default())
+        World::on(Runs::Own(runtime), faults::Versions::default(), None)
+    }
+
+    /// [`World::new`], its links to a runner of `pool`, as the window's own name one.
+    fn of_pool(pool: &'static str) -> World {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        World::on(Runs::Own(runtime), faults::Versions::default(), Some(pool))
     }
 
     /// [`World::new`], on the test's own runtime, whose clock is paused (#9344): a test of
@@ -388,12 +451,14 @@ impl World {
     /// [`World::on_paused_time`], its links speaking `versions`.
     async fn speaking(versions: faults::Versions) -> Arc<World> {
         let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || Arc::new(World::on(Runs::Paused(handle), versions)))
-            .await
-            .expect("the world is made")
+        tokio::task::spawn_blocking(move || {
+            Arc::new(World::on(Runs::Paused(handle), versions, None))
+        })
+        .await
+        .expect("the world is made")
     }
 
-    fn on(runs: Runs, versions: faults::Versions) -> World {
+    fn on(runs: Runs, versions: faults::Versions, pool: Option<&'static str>) -> World {
         let dir = tempfile::tempdir().unwrap();
         let top = std::fs::canonicalize(dir.path()).unwrap();
         let root = top.join("project");
@@ -422,6 +487,7 @@ impl World {
             StandIns::default(),
         )
         .keeping_projects_in(projects.clone())
+        .keeping_partials_in(top.join("runner/code-store/partials"))
         .moving_code_with(Counting {
             moves: purlis_core::codelink::Moves::in_home(top.join("runner")),
             taken: taken.clone(),
@@ -432,7 +498,7 @@ impl World {
             Runs::Own(runtime) => runtime.handle().clone(),
             Runs::Paused(handle) => handle.clone(),
         };
-        let sessions = World::window_through(&relay, &faults, versions, &root, &handle);
+        let sessions = World::window_through(&relay, &faults, versions, &root, pool, &handle);
         World {
             _dir: dir,
             root,
@@ -444,6 +510,7 @@ impl World {
             faults,
             relay,
             versions,
+            pool,
             runs,
         }
     }
@@ -455,6 +522,7 @@ impl World {
         faults: &Arc<faults::Faults>,
         versions: faults::Versions,
         root: &Path,
+        pool: Option<&'static str>,
         runtime: &tokio::runtime::Handle,
     ) -> HostedSessions {
         let connector = faults.connector();
@@ -462,6 +530,7 @@ impl World {
             relay.clone(),
             purlis_session_protocol::version::Speaks::new([versions.relay]),
             move |link| link.asking_the_connector(Arc::clone(&connector)),
+            pool,
             runtime,
         );
         HostedSessions::on_a_pools_runner(connection, root)
@@ -475,6 +544,7 @@ impl World {
             &self.faults,
             self.versions,
             &self.root,
+            self.pool,
             &self.handle(),
         )
     }
@@ -718,6 +788,122 @@ fn a_workspaces_clones_reach_the_runner_before_a_chat_starts_there_and_its_commi
         "fn log_in() {}\n",
         "the work tree here is untouched"
     );
+}
+
+/// #9929: **a first send is the branch's tip alone**, which the runner holds as a shallow clone,
+/// and a commit made there on it still comes home.
+#[test]
+fn a_first_send_to_a_runner_is_the_branchs_tip_alone_and_its_commits_still_come_home() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    committed(&web, "login.rs", "fn log_in() {}\n");
+    let here = git(&web, &["rev-parse", "fix-login"]);
+
+    world.sends_its_clones();
+
+    let there = world.kept().join("workspaces/app/web");
+    assert_eq!(git(&there, &["rev-parse", "refs/heads/fix-login"]), here);
+    assert_eq!(
+        git(&there, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+    assert_eq!(git(&there, &["rev-list", "--count", "fix-login"]), "1");
+    let on_the_runner = committed(&there, "login.rs", "fn log_in() { done() }\n");
+    assert_eq!(
+        world.sessions.fetch_back("app", "builds"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        git(&web, &["rev-parse", "refs/remotes/builds/fix-login"]),
+        on_the_runner
+    );
+}
+
+impl World {
+    /// The clone `web` of `app` holds 256 KiB that does not compress and is sent to the runner,
+    /// whose chat then commits there: the clone here, the one there, and that commit.
+    fn a_large_clone_worked_in_there(&self) -> (PathBuf, PathBuf, String) {
+        let web = self.root.join("workspaces/app/web");
+        let mut seed: u64 = 9793;
+        let noise: Vec<u8> = (0..256 * 1024)
+            .map(|_| {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                (seed >> 56) as u8
+            })
+            .collect();
+        std::fs::write(web.join("noise.bin"), noise).unwrap();
+        git(&web, &["add", "noise.bin"]);
+        git(&web, &["commit", "-q", "-m", "noise"]);
+        self.sends_its_clones();
+        let there = self.kept().join("workspaces/app/web");
+        let made = committed(&there, "login.rs", "fn log_in() {}\n");
+        *self.taken.gives_at_most.lock().unwrap() = Some(64 * 1024);
+        (web, there, made)
+    }
+
+    /// How many times the runner was asked to bundle its code for a fetch.
+    fn gives(&self) -> usize {
+        self.taken.gives.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// #9793: **a chat dispatched to a pool its workspace does not run on brings its one commit home
+/// on the first fetch**, from a repository whose whole history is past what a fetch carries.
+#[test]
+fn a_pool_runs_one_commit_comes_home_on_the_first_fetch_from_a_history_past_the_bound() {
+    let world = World::of_pool("builds");
+    let (web, _, made) = world.a_large_clone_worked_in_there();
+
+    let failed = world.sessions.fetch_back_left("app", "builds");
+
+    assert_eq!(failed, Vec::<String>::new());
+    assert_eq!(
+        git(&web, &["rev-parse", "refs/remotes/builds/fix-login"]),
+        made
+    );
+    assert_eq!(world.gives(), 1);
+}
+
+/// #9793: **a fetch refused as too large is not asked again while nothing changes**, and the
+/// Inbox says it once, until the work comes home.
+#[test]
+fn a_fetch_refused_as_too_large_is_not_asked_again_on_the_same_heads_and_is_said_once() {
+    let world = World::of_pool("builds");
+    let (web, there, _) = world.a_large_clone_worked_in_there();
+    *world.taken.gives_at_most.lock().unwrap() = Some(1);
+
+    for _ in 0..3 {
+        let failed = world.sessions.fetch_back_left("app", "builds");
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(failed[0].contains("the runner says"), "{failed:?}");
+        assert!(
+            failed[0].contains("Largest code sent to a runner"),
+            "{failed:?}"
+        );
+    }
+    assert_eq!(world.gives(), 1, "the runner bundled once");
+    let said = super::too_large_to_fetch(&world.root);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("pool builds"), "{said:?}");
+    assert!(said[0].contains("push its branch"), "{said:?}");
+
+    // A commit made there since is a change, so it is asked for again.
+    let made = committed(&there, "login.rs", "fn log_in() { done() }\n");
+    assert_eq!(world.sessions.fetch_back_left("app", "builds").len(), 1);
+    assert_eq!(world.gives(), 2);
+
+    *world.taken.gives_at_most.lock().unwrap() = None;
+    let last = committed(&there, "login.rs", "fn log_in() { done(); }\n");
+    assert_eq!(
+        world.sessions.fetch_back_left("app", "builds"),
+        Vec::<String>::new()
+    );
+    assert_ne!(made, last);
+    assert_eq!(
+        git(&web, &["rev-parse", "refs/remotes/builds/fix-login"]),
+        last
+    );
+    assert_eq!(super::too_large_to_fetch(&world.root), Vec::<String>::new());
 }
 
 /// #5427: **a runner chat's turns come back with its code**, over the link, as its runner's host
@@ -1822,6 +2008,7 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
     let have = vec!["953ec40d20f02dbd1883899814e3e72e185f24b7".to_owned()];
     let refused = |why: &str| NotSent {
         refused: true,
+        code: "missing_base".to_owned(),
         ..NotSent::from(why.to_owned())
     };
 
@@ -2511,4 +2698,35 @@ fn a_hold_made_again_during_a_code_send_is_sent_the_code_again() {
         world.taken.heads_asked() > asked,
         "the code was not sent again to the hold made after the send began"
     );
+}
+
+/// R-037, R-042 (#9347): a send made while the runner's link is down waits for `link_back`, and
+/// the code is taken over the new link, with nothing sent again by the person.
+#[tokio::test(start_paused = true)]
+async fn a_send_made_while_the_link_is_down_waits_for_link_back_and_is_taken() {
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| World::starts_in_app(&world.sessions))
+        .await
+        .unwrap()
+        .expect("sent");
+    let before = world.taken.bundles();
+    committed(&world.root.join("workspaces/app/web"), "new", "one\n");
+
+    // Over the link already held: a hold made while the link is down is refused at once, so a
+    // start made here would pass or fail by whether the window had heard yet.
+    let (link, project) = world.sessions.link_in_a_test().expect("held");
+    world.faults.cuts_the_link();
+    let sending = world.on_the_window(move |world| {
+        super::send_workspace(&link, &project, &world.root, "app", &Default::default())
+    });
+    // Real time, as the window's own thread waits in it: paused time stands still meanwhile.
+    tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(1)))
+        .await
+        .unwrap();
+    assert!(!sending.is_finished(), "it waits for the link");
+    world.faults.links_again().await;
+
+    sending.await.unwrap().expect("sent");
+    assert!(world.taken.bundles() > before);
 }

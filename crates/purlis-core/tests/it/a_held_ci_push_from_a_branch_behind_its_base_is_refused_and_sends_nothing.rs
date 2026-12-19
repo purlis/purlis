@@ -10,7 +10,9 @@
 use std::path::{Path, PathBuf};
 
 use purlis_core::forge::Kind;
-use purlis_core::heldact::{Asked, GitTrees, HeldActs, NotDone, Pressed, Requested, TipFiles};
+use purlis_core::heldact::{
+    Asked, GitTrees, HeldActs, NotDone, Pressed, Refused, Requested, TipFiles,
+};
 use purlis_core::mergehold::HeadSha;
 
 use crate::support::git;
@@ -18,8 +20,11 @@ use crate::support::held_acts::{Fake, Rec, Second, base, press, repo, world};
 
 const WORKFLOW: &str = ".github/workflows/ci.yml";
 const PIPELINE: &str = ".gitlab-ci.yml";
-const BEHIND: &str =
-    "the branch is behind main: run `purlis worktree update --merge` and push again";
+/// What the chat is told of a push behind main (#9746): that it is, why nobody is asked, and the
+/// way through.
+const BEHIND: &str = "the branch is behind \"main\", so a push would undo what it gained since. \
+                      Merge it in from a branch folder (`purlis worktree update --merge`), then \
+                      push.";
 
 fn write(root: &Path, file: &str, text: &str) {
     let at = root.join(file);
@@ -227,10 +232,18 @@ fn a_branch_the_forge_has_at_a_commit_the_tip_lacks_is_refused() {
         let Asked::Refused(why) = &asked else {
             panic!("{kind:?}: refused, never asked: {asked:?}")
         };
-        assert!(
-            why.to_string()
-                .contains("the branch is behind work on the forge"),
-            "{kind:?}: {why}"
+        // #9782: what the CI files are compared with is said as it is, and the remedy brings
+        // this branch's commits in, not the base's.
+        assert_eq!(
+            why,
+            &Refused::BehindItsBranch("work".to_owned()),
+            "{kind:?}"
+        );
+        assert_eq!(
+            why.to_string(),
+            "the branch is behind \"work\" on the forge (CI files are compared with the default \
+             branch's tip): run `purlis worktree update --merge --base origin/<branch>`, then push.",
+            "{kind:?}"
         );
         assert!(forge.log().is_empty(), "{kind:?}: {:?}", forge.log());
     }

@@ -14,26 +14,39 @@ fn git(dir: &Path, args: &[&str]) -> String {
     done.out.trim().to_string()
 }
 
+/// A test's own identity, as git is given it, signing nothing.
+const AS_THE_TEST: [&str; 8] = [
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "tag.gpgsign=false",
+];
+
+/// `git <args>` in `dir`, by a test's own identity.
+fn as_the_test(dir: &Path, args: &[&str]) -> String {
+    let mut all = AS_THE_TEST.to_vec();
+    all.extend(args);
+    git(dir, &all)
+}
+
 /// A commit in `dir` with `file` holding `text`, by a test's own identity, never signed.
 fn commit(dir: &Path, file: &str, text: &str) -> String {
     std::fs::write(dir.join(file), text).unwrap();
     git(dir, &["add", file]);
-    git(
-        dir,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-q",
-            "-m",
-            text,
-        ],
-    );
+    as_the_test(dir, &["commit", "-q", "-m", text]);
     git(dir, &["rev-parse", "HEAD"])
+}
+
+/// An annotated tag object in `dir` of the commit `at`, which no ref of `dir` names.
+fn a_tag_object(dir: &Path, at: &str) -> String {
+    as_the_test(dir, &["tag", "-a", "-m", "a note", "noted", at]);
+    let tag = git(dir, &["rev-parse", "refs/tags/noted"]);
+    git(dir, &["tag", "-d", "noted"]);
+    tag
 }
 
 struct World {
@@ -1397,8 +1410,15 @@ fn a_clone_is_sent_on_its_branch_with_its_work_and_its_runner_commits_come_back(
     std::fs::write(world.desktop.join("fix.txt"), "half done\n").unwrap();
     let runner = world.runner_repo();
 
-    let (held, left_out) =
-        send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    let (held, left_out) = send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
     assert_eq!(left_out, Vec::<String>::new());
     assert!(named(&held, "refs/heads/fix").is_some());
     assert_eq!(
@@ -1449,7 +1469,15 @@ fn a_clone_is_sent_on_its_branch_with_its_work_and_its_runner_commits_come_back(
 fn a_pool_a_workspace_left_is_told_only_what_came_back_from_it() {
     let world = World::new();
     let runner = world.runner_repo();
-    send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
     let back = commit(&runner, "fix.txt", "done on the runner\n");
     let scratch = world.scratch();
     fetch_back(&world.desktop, "builds", &scratch, |have, into| {
@@ -1473,13 +1501,969 @@ fn a_pool_a_workspace_left_is_told_only_what_came_back_from_it() {
     assert!(!told.borrow().contains(&since), "{told:?}");
 }
 
+/// The commits [`fetch_back_left`] tells `runner` the desktop has, and how many bytes came back.
+fn told_to_a_left_pool(world: &World, runner: &Path) -> (Vec<String>, u64) {
+    let told = std::cell::RefCell::new(Vec::new());
+    let bytes = std::cell::Cell::new(0);
+    let scratch = world.scratch();
+    fetch_back_left(&world.desktop, "builds", false, &scratch, |have, into| {
+        told.borrow_mut().clone_from(&have);
+        let gave = give(runner, &have, into)
+            .map(|(heads, bundled)| (heads, bundled == Bundled::Wrote))
+            .map_err(|why| why.to_string())?;
+        bytes.set(std::fs::metadata(into).map_or(0, |file| file.len()));
+        Ok(gave)
+    })
+    .unwrap();
+    (told.into_inner(), bytes.get())
+}
+
+/// A desktop with 256 KiB of history that does not compress, sent to a runner, with the one
+/// commit a chat then made there: the runner, what it said it held, and that commit.
+fn a_large_history_sent(world: &World) -> (PathBuf, Vec<Ref>, String) {
+    let mut seed: u64 = 9793;
+    let noise: Vec<u8> = (0..256 * 1024)
+        .map(|_| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 56) as u8
+        })
+        .collect();
+    std::fs::write(world.desktop.join("noise.bin"), noise).unwrap();
+    git(&world.desktop, &["add", "noise.bin"]);
+    commit(&world.desktop, "fix.txt", "fixed again\n");
+    let runner = world.runner_repo();
+    let (held, _) = send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
+    let made = commit(&runner, "fix.txt", "done on the runner\n");
+    (runner, held, made)
+}
+
+/// #9793: a chat dispatched to a pool its workspace does not run on. Nothing has come back from
+/// there yet, so the first fetch says what was sent there, and one commit comes home, not the
+/// whole history: while the chat runs, after it ended, and where no branch was marked as run.
+#[test]
+fn the_first_fetch_from_a_pool_not_run_on_leaves_out_what_was_sent_there() {
+    for prefix in [AT_RUNNER, RAN_AT_RUNNER, SENT_TO] {
+        let world = World::new();
+        let (runner, _, made) = a_large_history_sent(&world);
+        let sent = git(&world.desktop, &["rev-parse", "fix"]);
+        let marked = |pool: &str, at: &str| {
+            git(
+                &world.desktop,
+                &["update-ref", &format!("{prefix}{pool}/fix"), at],
+            );
+        };
+        marked("builds", &sent);
+        marked("other", "main");
+        let since = commit(&world.desktop, "since.txt", "made here since\n");
+
+        let (told, bytes) = told_to_a_left_pool(&world, &runner);
+
+        assert!(!told.contains(&since), "{prefix}");
+        assert_eq!(told, [sent], "{prefix}: what was sent there alone");
+        assert!(bytes < 64 * 1024, "{prefix}: {bytes} bytes came back");
+        assert_eq!(
+            git(&world.desktop, &["rev-parse", "refs/remotes/builds/fix"]),
+            made
+        );
+    }
+}
+
+/// The notes of what pools were sent, one `<ref> <commit>` each.
+fn notes(repo: &Path) -> Vec<String> {
+    git(
+        repo,
+        &["for-each-ref", "--format=%(refname) %(objectname)", SENT_TO],
+    )
+    .lines()
+    .map(str::to_owned)
+    .collect()
+}
+
+fn noted(pool: &str, oid: &str) -> String {
+    format!("{SENT_TO}{pool}/{oid} {oid}")
+}
+
+fn branch_at(branch: &str, oid: &str) -> Ref {
+    Ref {
+        name: format!("{HEADS}{branch}"),
+        oid: oid.to_owned(),
+    }
+}
+
+/// #9793.
+#[test]
+fn a_fetch_from_a_pool_offers_only_what_was_sent_there() {
+    let world = World::new();
+    let (runner, _, _) = a_large_history_sent(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+    let since = commit(&world.desktop, "since.txt", "made here since\n");
+
+    let refused = |other: &str| {
+        fetch_back_left(&world.desktop, "builds", false, &world.scratch(), |_, _| {
+            Ok((
+                vec![branch_at("fix", &sent), branch_at("other", other)],
+                false,
+            ))
+        })
+        .expect_err("a branch that neither came nor was sent there")
+        .to_string()
+    };
+
+    let nowhere = "1".repeat(40);
+    assert_eq!(refused(&since), refused(&nowhere));
+    assert!(refused(&since).contains("refs/heads/other"));
+    assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+    assert_eq!(notes(&world.desktop), [noted("builds", &sent)]);
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+    assert_eq!(told, [sent]);
+}
+
+/// #9793: a runner leaves a branch out of its bundle where the offer reaches it, so one at an
+/// earlier commit than was sent is kept.
+#[test]
+fn a_pools_branch_at_an_earlier_commit_than_was_sent_is_kept() {
+    let world = World::new();
+    let (runner, _, _) = a_large_history_sent(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    let earlier = git(&world.desktop, &["rev-parse", "fix~1"]);
+    git(&runner, &["branch", "earlier", &earlier]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+
+    assert_eq!(told, [sent]);
+    assert_eq!(
+        git(
+            &world.desktop,
+            &["rev-parse", "refs/remotes/builds/earlier"]
+        ),
+        earlier
+    );
+}
+
+/// A desktop that sent `fix` to the pool `builds` and has made a commit on it since, which the
+/// pool was never offered, and the runner it sent to: the desktop's commit since, and the runner.
+/// What was sent is the desktop's `fix~1` after it, never its `fix`.
+fn sent_and_moved_on(world: &World) -> (String, PathBuf) {
+    let runner = world.runner_repo();
+    send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+    let since = commit(&world.desktop, "since.txt", "made here since\n");
+    (since, runner)
+}
+
+/// The runner's branch `other` at a commit made on `base`, as `runner` holds it.
+fn other_made_on(runner: &Path, base: &str) -> String {
+    git(runner, &["checkout", "-q", "-b", "other", base]);
+    commit(runner, "other.txt", "made on the runner\n")
+}
+
+/// What [`fetch_back_left`] from `builds` answers when the runner gives the bundle at `bundle`
+/// and names `heads`.
+fn left_fetch_given(world: &World, bundle: &Path, heads: Vec<Ref>) -> Result<Vec<Ref>, Refused> {
+    fetch_back_left(
+        &world.desktop,
+        "builds",
+        false,
+        &world.scratch(),
+        |_, into| {
+            std::fs::copy(bundle, into).map_err(|why| why.to_string())?;
+            Ok((heads, true))
+        },
+    )
+}
+
+/// A fetch from a pool keeps to what was offered: a bundle cut against a commit the pool was not
+/// offered is refused in the same words whether or not this machine holds that commit.
+#[test]
+fn a_bundle_cut_against_a_commit_not_offered_is_refused_whether_or_not_it_is_held_here() {
+    let refused = |held_here: bool| {
+        let world = World::new();
+        let (since, runner) = sent_and_moved_on(&world);
+        let base = if held_here {
+            // The runner came by the desktop's commit some other way.
+            git(
+                &runner,
+                &["fetch", "-q", &world.desktop.to_string_lossy(), &since],
+            );
+            since
+        } else {
+            git(&runner, &["checkout", "-q", "fix"]);
+            commit(&runner, "elsewhere.txt", "made on the runner alone\n")
+        };
+        let other = other_made_on(&runner, &base);
+        let bundle = world.top.join("other.bundle");
+        git(
+            &runner,
+            &[
+                "bundle",
+                "create",
+                "-q",
+                &bundle.to_string_lossy(),
+                "refs/heads/other",
+                "--not",
+                &base,
+            ],
+        );
+
+        let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
+
+        assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+        answer
+            .expect_err("cut against a commit not offered")
+            .to_string()
+    };
+
+    assert_eq!(refused(true), refused(false));
+}
+
+/// A bundle at `into`, as git's format writes one, that names `base` as its one prerequisite and
+/// `other` at `head`, and holds the pack `pack-objects` makes in `runner` of `listed` with `args`.
+fn a_bundle_made_by_hand(
+    runner: &Path,
+    into: &Path,
+    base: &str,
+    head: &str,
+    args: &[&str],
+    listed: &str,
+) {
+    a_bundle_by_hand(
+        runner,
+        into,
+        &[base],
+        &[(head, "refs/heads/other")],
+        args,
+        listed,
+    );
+}
+
+/// A bundle at `into`, as git's format writes one, whose header names `bases` as prerequisites
+/// and `heads` (each a commit and a ref's name) as what it carries, whatever the pack holds: the
+/// pack `pack-objects` makes in `runner` of `listed` with `args`.
+fn a_bundle_by_hand(
+    runner: &Path,
+    into: &Path,
+    bases: &[&str],
+    heads: &[(&str, &str)],
+    args: &[&str],
+    listed: &str,
+) {
+    let mut asked = vec!["pack-objects", "--quiet", "--stdout"];
+    asked.extend(args);
+    let packed = crate::worktree::git::run_with_input(
+        runner,
+        &asked,
+        listed.as_bytes().to_vec(),
+        crate::worktree::git::READ,
+    )
+    .unwrap();
+    assert_eq!(packed.code, Some(0), "{packed:?}");
+    let mut header = String::from("# v2 git bundle\n");
+    for base in bases {
+        header.push_str(&format!("-{base}\n"));
+    }
+    for (oid, name) in heads {
+        header.push_str(&format!("{oid} {name}\n"));
+    }
+    header.push('\n');
+    let mut bytes = header.into_bytes();
+    bytes.extend(packed.out);
+    std::fs::write(into, bytes).unwrap();
+}
+
+/// What a fetch keeps is held to what was offered: a bundle whose prerequisite is a tree, a
+/// commit's files and no commit, is refused, in the same words whether or not this machine holds
+/// that tree.
+#[test]
+fn a_bundle_cut_against_a_tree_is_refused_whether_or_not_it_is_held_here() {
+    let refused = |held_here: bool| {
+        let world = World::new();
+        let (since, runner) = sent_and_moved_on(&world);
+        let made = if held_here {
+            // The runner came by the desktop's commit some other way.
+            git(
+                &runner,
+                &["fetch", "-q", &world.desktop.to_string_lossy(), &since],
+            );
+            since
+        } else {
+            git(&runner, &["checkout", "-q", "fix"]);
+            commit(&runner, "elsewhere.txt", "made on the runner alone\n")
+        };
+        let tree = git(&runner, &["rev-parse", &format!("{made}^{{tree}}")]);
+        // A commit of that tree with no parent: all the pack holds.
+        let other = as_the_test(&runner, &["commit-tree", "-m", "other", &tree]);
+        let bundle = world.top.join("other.bundle");
+        a_bundle_made_by_hand(&runner, &bundle, &tree, &other, &[], &format!("{other}\n"));
+
+        let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
+
+        assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+        answer.expect_err("cut against a tree").to_string()
+    };
+
+    assert_eq!(refused(true), refused(false));
+}
+
+/// What a fetch keeps is held to what was offered: a bundle whose prerequisite is a tag, though
+/// of a commit the pool was offered, is refused, in the same words whether or not this machine
+/// holds that tag.
+#[test]
+fn a_bundle_cut_against_a_tag_of_what_was_offered_is_refused_whether_or_not_it_is_held_here() {
+    let refused = |held_here: bool| {
+        let world = World::new();
+        let (_, runner) = sent_and_moved_on(&world);
+        let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
+        let tag = a_tag_object(if held_here { &world.desktop } else { &runner }, &sent);
+        git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
+        let other = commit(&runner, "other.txt", "made on the runner\n");
+        let bundle = world.top.join("other.bundle");
+        a_bundle_made_by_hand(
+            &runner,
+            &bundle,
+            &tag,
+            &other,
+            &["--revs"],
+            &format!("{other}\n^{sent}\n"),
+        );
+
+        let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
+
+        assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+        answer.expect_err("cut against a tag").to_string()
+    };
+
+    assert_eq!(refused(true), refused(false));
+}
+
+/// What a fetch keeps is held to what was offered: a branch the runner names at a tag, though of
+/// a commit the pool was offered, is no commit, and refuses the fetch, from a pool left or one
+/// run on, in the same words whether or not this machine holds that tag.
+#[test]
+fn a_branch_named_at_a_tag_of_what_was_offered_is_refused_whether_or_not_it_is_held_here() {
+    let world = World::new();
+    sent_and_moved_on(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
+    let tag = a_tag_object(&world.desktop, &sent);
+    let said = |oid: &str| -> [String; 2] {
+        let heads = || Ok((vec![branch_at("other", oid)], false));
+        let scratch = world.scratch();
+        [
+            fetch_back_left(&world.desktop, "builds", false, &scratch, |_, _| heads()),
+            fetch_back(&world.desktop, "builds", &scratch, |_, _| heads()),
+        ]
+        .map(|answer| answer.expect_err("a tag is no commit").to_string())
+    };
+
+    assert_eq!(said(&tag), said(&"1".repeat(40)));
+    assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+}
+
+/// What a fetch keeps is held to what was offered: a bundle that leaves out a file its branch
+/// needs is refused, in the same words whether or not this machine holds that file elsewhere.
+#[test]
+fn a_bundle_that_leaves_out_a_file_its_branch_needs_is_refused_whether_or_not_it_is_held_here() {
+    let refused = |held_here: bool| {
+        let world = World::new();
+        let (_, runner) = sent_and_moved_on(&world);
+        let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
+        git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
+        // The desktop made since.txt so, on a commit it never offered.
+        let text = if held_here {
+            "made here since\n"
+        } else {
+            "made on the runner alone\n"
+        };
+        let other = commit(&runner, "since.txt", text);
+        let tree = git(&runner, &["rev-parse", "other^{tree}"]);
+        let bundle = world.top.join("other.bundle");
+        a_bundle_made_by_hand(
+            &runner,
+            &bundle,
+            &sent,
+            &other,
+            &[],
+            &format!("{other}\n{tree}\n"),
+        );
+
+        let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
+
+        assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+        answer.expect_err("a file left out").to_string()
+    };
+
+    assert_eq!(refused(true), refused(false));
+}
+
+/// What a fetch keeps is held to what was offered: a pack thin against a file the pool was not
+/// offered is refused, though this machine holds that file.
+#[test]
+fn a_bundle_thin_against_a_file_not_offered_is_refused() {
+    let world = World::new();
+    let (_, runner) = sent_and_moved_on(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
+    let long: String = (0..400)
+        .map(|n| format!("line {n} of a text no other file of the test shares\n"))
+        .collect();
+    let private = commit(&world.desktop, "private.txt", &long);
+    git(
+        &runner,
+        &["fetch", "-q", &world.desktop.to_string_lossy(), &private],
+    );
+    git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
+    let other = commit(
+        &runner,
+        "private.txt",
+        &long.replacen("line 7 ", "line seven ", 1),
+    );
+    let bundle = world.top.join("other.bundle");
+    // Its one delta's base is the desktop's file, which only a commit not offered holds.
+    a_bundle_made_by_hand(
+        &runner,
+        &bundle,
+        &sent,
+        &other,
+        &["--thin", "--shallow", "--revs"],
+        &format!("{other}\n^{sent}\n^{private}\n"),
+    );
+
+    let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
+
+    answer.expect_err("thin against a file not offered");
+    assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+}
+
+/// A runner's honest bundle still comes home: one whose branch takes back a file from before
+/// what was sent, which the bundle carries, and one where the runner has nothing new to send.
+#[test]
+fn a_runners_branch_back_to_an_older_file_or_with_nothing_new_still_comes_home() {
+    let world = World::new();
+    let (runner, _, _) = a_large_history_sent(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+    git(&runner, &["checkout", "-q", "-b", "older", &sent]);
+    let older = commit(&runner, "fix.txt", "fixed\n");
+    git(&runner, &["branch", "same", &sent]);
+
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+
+    assert_eq!(told, std::slice::from_ref(&sent));
+    let at = |branch: &str| {
+        git(
+            &world.desktop,
+            &["rev-parse", &format!("refs/remotes/builds/{branch}")],
+        )
+    };
+    assert_eq!(at("older"), older);
+    assert_eq!(at("same"), sent);
+
+    // And where the runner sends no bundle at all.
+    let nothing = fetch_back_left(&world.desktop, "builds", false, &world.scratch(), |_, _| {
+        Ok((vec![branch_at("same", &sent)], false))
+    })
+    .unwrap();
+    assert!(nothing.contains(&Ref {
+        name: "refs/remotes/builds/same".into(),
+        oid: sent,
+    }));
+}
+
+/// A runner's honest merge of two branches the pool was sent comes home from a pool left: a
+/// bundle with two prerequisites, each offered.
+#[test]
+fn a_runners_merge_of_two_branches_sent_comes_home_from_a_pool_left() {
+    let world = World::new();
+    let runner = world.runner_repo();
+    git(&world.desktop, &["checkout", "-q", "-b", "two", "main"]);
+    let two = commit(&world.desktop, "two.txt", "the second\n");
+    git(&world.desktop, &["checkout", "-q", "fix"]);
+    send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
+    git(
+        &runner,
+        &["fetch", "-q", &world.desktop.to_string_lossy(), "two"],
+    );
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(
+        &world.desktop,
+        "builds",
+        &[branch_at("fix", &sent), branch_at("two", &two)],
+    )
+    .unwrap();
+    git(&runner, &["checkout", "-q", "-b", "other", &sent]);
+    as_the_test(&runner, &["merge", "-q", "--no-ff", "--no-edit", &two]);
+    let merged = git(&runner, &["rev-parse", "HEAD"]);
+    let bundle = world.top.join("other.bundle");
+    git(
+        &runner,
+        &[
+            "bundle",
+            "create",
+            "-q",
+            &bundle.to_string_lossy(),
+            "refs/heads/other",
+            "--not",
+            &sent,
+            &two,
+        ],
+    );
+    assert_eq!(prerequisites_of(&bundle).unwrap().len(), 2);
+
+    left_fetch_given(&world, &bundle, vec![branch_at("other", &merged)]).unwrap();
+
+    assert_eq!(
+        git(&world.desktop, &["rev-parse", "refs/remotes/builds/other"]),
+        merged
+    );
+}
+
+/// From a pool left, a branch the runner forced back onto what was sent comes home where the
+/// runner has it now, and a branch it deleted goes.
+#[test]
+fn a_runners_branch_forced_back_and_one_deleted_come_home_from_a_pool_left() {
+    let world = World::new();
+    let (_, runner) = sent_and_moved_on(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
+    git(&runner, &["checkout", "-q", "-b", "other", &sent]);
+    let first = commit(&runner, "other.txt", "first\n");
+    git(&runner, &["branch", "doomed", &first]);
+    let at = |branch: &str| {
+        git(
+            &world.desktop,
+            &["rev-parse", &format!("refs/remotes/builds/{branch}")],
+        )
+    };
+    told_to_a_left_pool(&world, &runner);
+    assert_eq!(at("other"), first);
+    assert_eq!(at("doomed"), first);
+
+    git(&runner, &["reset", "-q", "--hard", &sent]);
+    let second = commit(&runner, "other.txt", "second\n");
+    git(&runner, &["branch", "-q", "-D", "doomed"]);
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+
+    assert!(told.contains(&first), "{told:?}");
+    assert_eq!(at("other"), second);
+    assert_eq!(
+        ref_names(&world.desktop, "refs/remotes/builds/doomed"),
+        Vec::<String>::new()
+    );
+}
+
+/// What a fetch keeps is held to what was offered on a pool the workspace runs on too: a branch
+/// the runner names at a commit it neither carried nor was offered is refused before anything is
+/// kept, in the same words whether or not this machine holds that commit.
+#[test]
+fn a_branch_at_a_commit_neither_carried_nor_offered_is_refused_on_every_fetch_of_a_pool_run_on() {
+    let world = World::new();
+    // A commit this machine holds that no branch reaches: the branch it was made on is gone.
+    git(&world.desktop, &["checkout", "-q", "-b", "gone"]);
+    let held = commit(&world.desktop, "gone.txt", "gone\n");
+    git(&world.desktop, &["checkout", "-q", "fix"]);
+    git(&world.desktop, &["branch", "-q", "-D", "gone"]);
+    let said = |oid: &str| -> [String; 3] {
+        let heads = || Ok((vec![branch_at("other", oid)], false));
+        let scratch = world.scratch();
+        [
+            fetch_back(&world.desktop, "builds", &scratch, |_, _| heads()),
+            fetch_back_beside(&world.desktop, "builds", &scratch, |_, _| heads()),
+            fetch_back_with_turns(&world.desktop, "builds", &scratch, |_, _| heads()),
+        ]
+        .map(|answer| {
+            answer
+                .expect_err("a commit neither carried nor offered")
+                .to_string()
+        })
+    };
+
+    assert_eq!(said(&held), said(&"1".repeat(40)));
+    assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+}
+
+/// What a fetch keeps is held to what was offered on a pool run on: a bundle whose header names
+/// a branch at a commit its pack does not hold is refused, in the same words whether or not this
+/// machine holds that commit.
+#[test]
+fn a_bundle_naming_a_branch_its_pack_does_not_hold_is_refused_on_a_pool_run_on() {
+    let refused = |held_here: bool| {
+        let world = World::new();
+        let runner = world.runner_repo();
+        send(
+            &world.desktop,
+            &[],
+            &[],
+            &world.scratch(),
+            Cut::Whole,
+            sent_to(&runner),
+        )
+        .unwrap();
+        // A commit this machine holds that no branch reaches: the branch it was made on is gone.
+        git(&world.desktop, &["checkout", "-q", "-b", "gone"]);
+        let held = commit(&world.desktop, "gone.txt", "gone\n");
+        git(&world.desktop, &["checkout", "-q", "fix"]);
+        git(&world.desktop, &["branch", "-q", "-D", "gone"]);
+        let named = if held_here {
+            held
+        } else {
+            git(&runner, &["checkout", "-q", "-b", "apart", "fix"]);
+            commit(&runner, "apart.txt", "made on the runner alone\n")
+        };
+        git(&runner, &["checkout", "-q", "--orphan", "unrelated"]);
+        let unrelated = commit(&runner, "unrelated.txt", "nothing to do with it\n");
+        let bundle = world.top.join("other.bundle");
+        a_bundle_by_hand(
+            &runner,
+            &bundle,
+            &[],
+            &[(&named, "refs/heads/other")],
+            &["--revs"],
+            &format!("{unrelated}\n"),
+        );
+
+        let answer = fetch_back(&world.desktop, "builds", &world.scratch(), |_, into| {
+            std::fs::copy(&bundle, into).map_err(|why| why.to_string())?;
+            Ok((vec![branch_at("other", &named)], true))
+        });
+
+        assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+        answer
+            .expect_err("a branch its pack does not hold")
+            .to_string()
+    };
+
+    assert_eq!(refused(true), refused(false));
+}
+
+/// The names of `repo`'s refs under `prefix`.
+fn ref_names(repo: &Path, prefix: &str) -> Vec<String> {
+    git(repo, &["for-each-ref", "--format=%(refname)", prefix])
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A pool forgotten takes its notes, its marks and the branches that came back from it. A branch
+/// whose commits no local branch has is kept apart, listed as forgotten, and a pool added again
+/// under the name is offered none of it.
+#[test]
+fn a_forgotten_pools_branches_are_kept_apart_where_nothing_here_has_them_and_never_offered() {
+    let world = World::new();
+    let runner = world.runner_repo();
+    send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+    note_sent(&world.desktop, "tests", &[branch_at("fix", &sent)]).unwrap();
+    sent_to_run(&world.desktop, "builds", "fix").unwrap();
+    let made = commit(&runner, "fix.txt", "done on the runner\n");
+    // A branch of the runner's that this machine's own `fix` reaches.
+    git(&runner, &["branch", "reached", &sent]);
+    fetch_back(&world.desktop, "builds", &world.scratch(), |have, into| {
+        give(&runner, &have, into)
+            .map(|(heads, bundled)| (heads, bundled == Bundled::Wrote))
+            .map_err(|why| why.to_string())
+    })
+    .unwrap();
+    assert_eq!(on_a_runner(&world.desktop, "builds").len(), 2);
+
+    let kept = forget_pool(&world.desktop, "builds").unwrap();
+
+    assert_eq!(kept, ["fix"]);
+    for gone in [
+        "refs/remotes/builds/".to_owned(),
+        format!("{AT_RUNNER}builds/"),
+        format!("{RAN_AT_RUNNER}builds/"),
+        format!("{SENT_TO}builds/"),
+    ] {
+        assert_eq!(
+            ref_names(&world.desktop, &gone),
+            Vec::<String>::new(),
+            "{gone}"
+        );
+    }
+    assert_eq!(notes(&world.desktop), [noted("tests", &sent)]);
+    let left = ref_names(&world.desktop, &format!("{LEFT}builds/"));
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].ends_with("/fix"), "{left:?}");
+    assert_eq!(git(&world.desktop, &["rev-parse", &left[0]]), made);
+    let listed = left_by_pools_forgotten(&world.desktop);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].pool, "builds");
+    assert_eq!(
+        listed[0].on,
+        OnARunner {
+            branch: "fix".into(),
+            oid: made,
+            ahead: 1,
+        }
+    );
+
+    // A pool added again under the name is offered none of it.
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+    assert_eq!(told, Vec::<String>::new());
+}
+
+/// A pool forgotten where the clone has a remote of its name leaves the remote's branches alone,
+/// and its own notes still go.
+#[test]
+fn a_forgotten_pool_named_as_a_remote_leaves_the_remotes_branches_alone() {
+    let world = World::new();
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+    git(
+        &world.desktop,
+        &["remote", "add", "builds", "https://example.invalid/app.git"],
+    );
+    git(
+        &world.desktop,
+        &["update-ref", "refs/remotes/builds/main", "main"],
+    );
+
+    assert_eq!(
+        forget_pool(&world.desktop, "builds").unwrap(),
+        Vec::<String>::new()
+    );
+
+    assert_eq!(
+        ref_names(&world.desktop, "refs/remotes/builds/"),
+        ["refs/remotes/builds/main"]
+    );
+    assert_eq!(notes(&world.desktop), Vec::<String>::new());
+    assert_eq!(ref_names(&world.desktop, LEFT), Vec::<String>::new());
+}
+
+/// A bundle whose header names a ref no transfer carries is refused as one, before git is asked
+/// anything of it.
+#[test]
+fn a_bundle_naming_no_branch_is_refused_as_one_before_its_pack_is_checked() {
+    let world = World::new();
+    let (_, runner) = sent_and_moved_on(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
+    git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
+    let other = commit(&runner, "other.txt", "made on the runner\n");
+    let bundle = world.top.join("other.bundle");
+    a_bundle_by_hand(
+        &runner,
+        &bundle,
+        &[&sent],
+        &[(&other, "refs/heads/a:b")],
+        &["--revs"],
+        &format!("{other}\n^{sent}\n"),
+    );
+
+    let answer = left_fetch_given(
+        &world,
+        &bundle,
+        vec![Ref {
+            name: "refs/heads/a:b".into(),
+            oid: other,
+        }],
+    );
+
+    assert_eq!(
+        answer.expect_err("no branch").to_string(),
+        "the runner sent `refs/heads/a:b`, which is not a branch, so nothing was fetched"
+    );
+    assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+}
+
+/// A pool forgotten takes the turns that came back from its runner too, and leaves another
+/// pool's.
+#[test]
+fn a_forgotten_pools_turns_go_with_it() {
+    let world = World::new();
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    for pool in ["builds", "tests"] {
+        git(
+            &world.desktop,
+            &[
+                "update-ref",
+                &format!("{}chat/1/start", crate::files::turns::copies_of(pool)),
+                &sent,
+            ],
+        );
+    }
+
+    forget_pool(&world.desktop, "builds").unwrap();
+
+    assert_eq!(
+        ref_names(&world.desktop, &crate::files::turns::copies_of("builds")),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        ref_names(&world.desktop, &crate::files::turns::copies_of("tests")).len(),
+        1
+    );
+}
+
+/// A pool forgotten twice under one name keeps a commit once: one a forget before kept is not
+/// kept again.
+#[test]
+fn a_commit_kept_from_a_pool_forgotten_before_is_not_kept_again() {
+    let world = World::new();
+    git(&world.desktop, &["checkout", "-q", "-b", "gone"]);
+    let made = commit(&world.desktop, "gone.txt", "made on the runner\n");
+    git(&world.desktop, &["checkout", "-q", "fix"]);
+    git(&world.desktop, &["branch", "-q", "-D", "gone"]);
+    let came_back = || {
+        git(
+            &world.desktop,
+            &["update-ref", "refs/remotes/builds/fix", &made],
+        );
+    };
+    came_back();
+    assert_eq!(forget_pool(&world.desktop, "builds").unwrap(), ["fix"]);
+
+    came_back();
+
+    assert_eq!(
+        forget_pool(&world.desktop, "builds").unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        ref_names(&world.desktop, &format!("{LEFT}builds/")).len(),
+        1
+    );
+    assert_eq!(
+        ref_names(&world.desktop, "refs/remotes/builds/"),
+        Vec::<String>::new()
+    );
+}
+
+/// #9793: a pool whose branches can't be kept here is not asked for them.
+#[test]
+fn a_pool_named_as_a_remote_of_the_clone_is_not_asked() {
+    let world = World::new();
+    git(
+        &world.desktop,
+        &["remote", "add", "builds", "https://example.invalid/app.git"],
+    );
+    let asked = std::cell::Cell::new(0);
+    let ask = |_: Vec<String>, _: &Path| {
+        asked.set(asked.get() + 1);
+        Ok((Vec::new(), false))
+    };
+
+    let scratch = world.scratch();
+    let answers = [
+        fetch_back_left(&world.desktop, "builds", false, &scratch, ask),
+        fetch_back(&world.desktop, "builds", &scratch, ask),
+        fetch_back_with_turns(&world.desktop, "builds", &scratch, ask),
+        fetch_back_left(&world.desktop, "not/a pool", false, &scratch, ask),
+    ];
+
+    assert!(answers.iter().all(Result::is_err), "{answers:?}");
+    assert_eq!(asked.get(), 0);
+}
+
+/// #9793: with nothing recorded of a send, a pool is offered nothing.
+#[test]
+fn a_pool_with_no_record_of_a_send_is_offered_nothing() {
+    let world = World::new();
+    let (runner, _, _) = a_large_history_sent(&world);
+
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+
+    assert_eq!(told, Vec::<String>::new());
+}
+
+/// #9793: what a pool was sent is kept until every runner of the pool has answered a fetch.
+#[test]
+fn what_a_pool_was_sent_is_kept_until_every_runner_of_it_has_answered_a_fetch() {
+    let world = World::new();
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+
+    assert_eq!(notes(&world.desktop), [noted("builds", &sent)]);
+    let spent = ended_runs(&world.desktop, "builds").unwrap();
+    retire_runs(&world.desktop, &spent);
+    assert_eq!(notes(&world.desktop), Vec::<String>::new());
+}
+
+/// #9793: a later send takes the place of the notes its commits reach, and of no other: work
+/// made on a branch rewritten since still has its base.
+#[test]
+fn a_send_replaces_the_notes_it_reaches_and_keeps_the_rest() {
+    let world = World::new();
+    let first = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &first)]).unwrap();
+
+    let second = commit(&world.desktop, "fix.txt", "fixed again\n");
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &second)]).unwrap();
+    assert_eq!(notes(&world.desktop), [noted("builds", &second)]);
+
+    git(&world.desktop, &["reset", "-q", "--soft", "HEAD~"]);
+    let rewritten = commit(&world.desktop, "fix.txt", "rewritten\n");
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &rewritten)]).unwrap();
+    let mut both = [noted("builds", &second), noted("builds", &rewritten)];
+    both.sort();
+    assert_eq!(notes(&world.desktop), both);
+}
+
+/// #9793: branches whose names could not stand side by side as refs are both noted, nothing but
+/// a branch is, and a pool forgotten takes its own notes and no other pool's.
+#[test]
+fn every_branch_sent_is_noted_whatever_its_name_and_a_forgotten_pools_notes_go() {
+    let world = World::new();
+    let fix = git(&world.desktop, &["rev-parse", "fix"]);
+    git(&world.desktop, &["checkout", "-q", "-b", "apart", "main"]);
+    let apart = commit(&world.desktop, "apart.txt", "apart\n");
+    let unnamed = Ref {
+        name: "refs/purlis/other".into(),
+        oid: git(&world.desktop, &["rev-parse", "main"]),
+    };
+
+    let sent = [branch_at("a", &fix), branch_at("a/b", &apart), unnamed];
+    note_sent(&world.desktop, "builds", &sent).unwrap();
+    note_sent(&world.desktop, "tests", &[branch_at("a", &fix)]).unwrap();
+
+    let mut both = [noted("builds", &fix), noted("builds", &apart)];
+    both.sort();
+    assert_eq!(notes(&world.desktop)[..2], both);
+    forget_sent(&world.desktop, "builds").unwrap();
+    assert_eq!(notes(&world.desktop), [noted("tests", &fix)]);
+}
+
 #[test]
 fn a_folder_that_is_not_a_repository_sends_and_fetches_nothing_and_one_on_no_branch_says_so() {
     let world = World::new();
     let plain = world.top.join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     assert_eq!(
-        send(&plain, &[], &[], &world.scratch(), |_| panic!(
+        send(&plain, &[], &[], &world.scratch(), Cut::Whole, |_| panic!(
             "nothing is sent"
         ))
         .unwrap(),
@@ -1495,9 +2479,14 @@ fn a_folder_that_is_not_a_repository_sends_and_fetches_nothing_and_one_on_no_bra
     let main = git(&world.desktop, &["rev-parse", "main"]);
     git(&world.desktop, &["checkout", "-q", "--detach", &main]);
     assert!(matches!(
-        send(&world.desktop, &[], &[], &world.scratch(), |_| panic!(
-            "nothing is sent"
-        )),
+        send(
+            &world.desktop,
+            &[],
+            &[],
+            &world.scratch(),
+            Cut::Whole,
+            |_| panic!("nothing is sent")
+        ),
         Err(Refused::NotAllowed(_))
     ));
 }

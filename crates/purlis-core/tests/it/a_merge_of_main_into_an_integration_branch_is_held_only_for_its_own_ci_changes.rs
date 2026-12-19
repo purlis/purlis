@@ -530,6 +530,41 @@ fn an_integration_branch_the_forge_does_not_protect_vouches_for_nothing() {
     }
 }
 
+/// A branch cut from `stale`, whose CI files are only `main`'s older ones (#8377).
+fn cut_from_stale(s: &Scene) -> HeadSha {
+    git(
+        &s.chat,
+        &["checkout", "-q", "-B", "from-stale", s.stale.as_str()],
+    );
+    write(&s.chat, "src/mine.txt", "mine\n");
+    commit(&s.chat, "work on it")
+}
+
+#[test]
+fn a_branch_cut_from_a_protected_branch_that_is_behind_main_is_not_held_for_mains_newer_ci_files() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let tip = cut_from_stale(&s);
+    let (merged, checked) = through_the_gate_protecting(&s, &tip, Some(&["stale"]));
+    assert_eq!(merged, vec![s.stale.clone()]);
+    assert!(matches!(checked, PushCheck::NoCiFiles), "{checked:?}");
+}
+
+#[test]
+fn a_branch_behind_main_that_no_protected_branch_vouches_for_is_told_to_merge_main() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let tip = cut_from_stale(&s);
+    for protected in [None, Some(PROTECTED)] {
+        match through_the_gate_protecting(&s, &tip, protected) {
+            (_, PushCheck::BehindDefault(files)) => {
+                assert_eq!(files, vec![SHARED.to_owned(), GATE.to_owned()]);
+            }
+            other => panic!("behind main, got {other:?}"),
+        }
+    }
+}
+
 /// [`check_push_since`] alone, as the gate read a push before #8588.
 fn quarantine_free_check(s: &Scene, tip: &HeadSha) -> PushCheck {
     let forge = LocalForge {

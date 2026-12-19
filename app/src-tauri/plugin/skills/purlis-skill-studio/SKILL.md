@@ -1,6 +1,6 @@
 ---
 name: purlis-skill-studio
-description: When purlis's Skill studio typed this chat's prompt — draft a skill, its trigger tests or evals, or improve it from its grades — follow its steps, each file a draft. Use when a prompt names this skill. Not for a Curate menu entry (purlis-curation-action) or a persona's skills (purlis-persona).
+description: When purlis's Skill studio typed this chat's prompt — draft a skill, its trigger tests or evals, or improve it from its grades — follow its steps. Use when a prompt names this skill. Not for a Curate menu entry (purlis-curation-action) or a persona's skills (purlis-persona).
 ---
 
 # Writing for the Skill studio

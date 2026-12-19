@@ -45,8 +45,9 @@ use super::notify;
 use super::terminal::OwnTerminals;
 use super::walk::{self, Chat, Found, World, named, named_in};
 use crate::loopback::{self, Picked, PoolPort};
+use crate::own::{OwnAddresses, RefusedOn};
 use crate::profile::{FileOp, Kind, Op, Profile, Remote};
-use crate::refusal::{SOCKET_NOT_TAKEN, Teller};
+use crate::refusal::{ADDRESSES_NOT_READ, OWN_ADDRESS, SOCKET_NOT_TAKEN, Teller};
 
 /// What a call is answered with.
 enum Answer {
@@ -102,6 +103,8 @@ pub(super) struct Supervisor {
     told: Option<Arc<Teller>>,
     /// The ports picked for the chat's test servers, and the socket made on each (#3396).
     picked: Picked,
+    /// This machine's own addresses, which a rule on `localhost` is read against.
+    own: OwnAddresses,
 }
 
 impl Supervisor {
@@ -119,6 +122,7 @@ impl Supervisor {
             changing: Mutex::new(()),
             told,
             picked,
+            own: OwnAddresses::read_by(Box::new(own_addresses)),
         })
     }
 
@@ -896,10 +900,12 @@ impl Supervisor {
             }
             libc::AF_INET | libc::AF_INET6 => {
                 let remote = ip_of(&bytes)?;
-                let allowed = self.profile.allows(&Op::Connect(Remote::Ip {
-                    ip: remote.ip(),
-                    port: remote.port(),
-                }));
+                let (ip, port) = (remote.ip(), remote.port());
+                let judged = self.own.judge(ip, std::time::Instant::now(), |here| {
+                    self.profile
+                        .allows(&Op::Connect(Remote::Ip { ip, port, here }))
+                });
+                let allowed = judged.allowed;
                 // A port picked for the chat's test servers (#3396): reached while the socket
                 // made for it is the one listening there, read again once connected; otherwise
                 // refused, and never told, so no Notice offers to allow a port the system picked.
@@ -916,17 +922,28 @@ impl Supervisor {
                 }
                 let own = pool == PoolPort::Own;
                 if !allowed && !own {
-                    // A service on this machine; an internet address dialled past the proxy,
-                    // told apart, once a minute (#2423): the proxy tells each host by name.
-                    if is_this_machine(remote.ip()) {
-                        self.tell(chat, CONNECT, remote.to_string());
-                    } else if let Some(told) = &self.told {
-                        let tgid = chat.tgid;
-                        told.past_the_proxy(
-                            remote.to_string(),
-                            || process_name(tgid),
-                            std::time::Instant::now(),
-                        );
+                    // A service on this machine, by its loopback address or another of its own;
+                    // an address that could not be judged; or an internet address dialled past
+                    // the proxy, told apart, once a minute (#2423): the proxy tells each host by
+                    // name.
+                    match judged.refused_on() {
+                        RefusedOn::Service => self.tell(chat, CONNECT, remote.to_string()),
+                        RefusedOn::Unread => {
+                            self.tell(chat, CONNECT, ADDRESSES_NOT_READ.to_owned());
+                        }
+                        RefusedOn::OwnAddress => {
+                            self.tell(chat, CONNECT, format!("{OWN_ADDRESS}{remote}"));
+                        }
+                        RefusedOn::Elsewhere => {
+                            if let Some(told) = &self.told {
+                                let tgid = chat.tgid;
+                                told.past_the_proxy(
+                                    remote.to_string(),
+                                    || process_name(tgid),
+                                    std::time::Instant::now(),
+                                );
+                            }
+                        }
                     }
                     return Err(REFUSED);
                 }
@@ -1326,9 +1343,19 @@ fn outside_process_stat_only(chat: &Chat<'_>, path: &Path) -> bool {
     }
 }
 
-/// Whether `ip` is this machine's own loopback address, as a grant of a service here names it.
-fn is_this_machine(ip: IpAddr) -> bool {
-    ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
+/// This machine's interface addresses, as the system lists them now; `None` where it cannot.
+fn own_addresses() -> Option<Vec<IpAddr>> {
+    let found = nix::ifaddrs::getifaddrs().ok()?;
+    Some(
+        found
+            .filter_map(|one| {
+                let at = one.address?;
+                at.as_sockaddr_in()
+                    .map(|v4| IpAddr::V4(v4.ip()))
+                    .or_else(|| at.as_sockaddr_in6().map(|v6| IpAddr::V6(v6.ip())))
+            })
+            .collect(),
+    )
 }
 
 /// The name the kernel keeps for process `tgid` (its `comm`), where it can be read.

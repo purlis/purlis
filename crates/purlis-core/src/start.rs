@@ -204,6 +204,9 @@ pub struct Ready {
     /// ([`crate::handoff::first_message_argv`]): what a session host that composes the chat
     /// itself is handed in its place (#2446). `None` from [`ready`].
     pub first_message: Option<String>,
+    /// It was readied for a pool's runner to compose ([`ready_for_a_runner`], #9794), by the
+    /// rules that hold there: a start readied for a runner is started only there.
+    pub for_a_runner: bool,
 }
 
 /// A branch whose `AGENTS.md` is the operator's and hidden from `git status` by charter's line:
@@ -313,6 +316,24 @@ pub fn ready_for_a_runner(start: &Start, root: &Path) -> Result<Ready, String> {
         &declared,
         &crate::sandbox::Machine::this(),
         &crate::sandbox::backend::installed,
+    )
+}
+
+/// [`ready_for_a_runner`] from a launch read the caller already made, as [`ready_read`] is
+/// [`ready`].
+pub fn ready_read_for_a_runner(
+    start: &Start,
+    root: &Path,
+    declared: &crate::harness_declaration::Declarations,
+    launch: &(profiles::ProfileSet, profiles::IgnoreCheck),
+) -> Result<Ready, String> {
+    ready_given_on(
+        start,
+        root,
+        declared,
+        (&crate::sandbox::Machine::this(), Composed::OnARunner),
+        &crate::sandbox::backend::installed,
+        launch,
     )
 }
 
@@ -506,6 +527,7 @@ fn ready_given_on(
     // chat that cannot be confined never reaches the program. A person's opt-out, or a system
     // with no backend, starts it unsandboxed instead, and the tab says so for the chat's whole
     // life (§7).
+    let mut sandboxed_there = false;
     let (mut sandbox, unsandboxed) = match harness {
         Some(harness) => match crate::opening::phase("sandbox_compile", || {
             crate::sandbox::decide_granted(
@@ -531,7 +553,19 @@ fn ready_given_on(
         // Under a policy that forbids the opt-out, no refusal sends the person to it (#1423).
         .map_err(|refused| refused.said_on(&crate::sandbox::policy::Locks::of(root), on_a_runner))?
         {
-            Some(crate::sandbox::Decided::Sandboxed(applied)) => (Some(applied), None),
+            Some(crate::sandbox::Decided::Sandboxed(applied)) => (Some(*applied), None),
+            // Your level, and a sandbox this machine can't apply, are about this machine (#9794):
+            // the runner sandboxes what it composes, or refuses it itself.
+            Some(crate::sandbox::Decided::Unsandboxed(lifted))
+                if composed == Composed::OnARunner && lifted.by != crate::sandbox::By::Person =>
+            {
+                sandboxed_there = true;
+                (None, Some(lifted))
+            }
+            Some(crate::sandbox::Decided::Floorless(_)) if composed == Composed::OnARunner => {
+                sandboxed_there = true;
+                (None, None)
+            }
             Some(crate::sandbox::Decided::Unsandboxed(lifted)) => {
                 notices.push(lifted.notice());
                 (None, Some(lifted))
@@ -583,16 +617,17 @@ fn ready_given_on(
     // sandboxed Codex chat on a profile for every chat, or a Claude Code one on Linux, leaves
     // one wait for the project and harness, the Ask that makes a sandbox-only one.
     let sandbox_only = profiles::sandbox_only(profile);
+    let sandboxed = sandbox.is_some() || sandboxed_there;
     if let Some(why) = profile_refusal(
         harness,
         name,
         sandbox_only,
-        sandbox.is_some(),
+        sandboxed,
         on_a_runner,
         machine.os,
     ) {
         if let Some(harness) = harness
-            && sandbox.is_some()
+            && sandboxed
             && !sandbox_only
             && wants_a_sandbox_only_profile(harness, machine.os, on_a_runner)
         {
@@ -769,6 +804,7 @@ fn ready_given_on(
         agents_md,
         sign_in,
         first_message: None,
+        for_a_runner: composed == Composed::OnARunner,
     })
 }
 

@@ -38,6 +38,211 @@ pub const AT_RUNNER: &str = "refs/purlis/at-runner/";
 /// [`AT_RUNNER`] once the chat that ran there has ended: the branch may be moved once more.
 pub const RAN_AT_RUNNER: &str = "refs/purlis/ran-at-runner/";
 
+/// **What this desktop sent to a pool** (#9793), each commit under its own name: the base a fetch
+/// back from there leaves out, where nothing came back from it yet. It moves no branch, and no
+/// reading of what is safe to delete counts it.
+pub const SENT_TO: &str = "refs/purlis/sent-to/";
+
+/// The most commits one send notes. A send names the branch it is for, and seldom more.
+const MOST_NOTED: usize = 64;
+
+/// **Notes the branches a send to pool `pool` carried**, `refs`, as this desktop named them, once
+/// it landed ([`SENT_TO`]): a fetch from a pool offers only what was sent there. A note an
+/// earlier send left is dropped only where a new one reaches its commit, so no base goes while
+/// work made on it may still be there.
+pub fn note_sent(repo: &Path, pool: &str, refs: &[Ref]) -> Result<(), Refused> {
+    if !super::pool_ok(pool) {
+        return Err(not_allowed(format!("{pool} is no name a pool can have")));
+    }
+    let under = format!("{SENT_TO}{pool}/");
+    let mut oids: Vec<&str> = refs
+        .iter()
+        .filter(|one| one.name.starts_with(HEADS) && an_oid(&one.oid))
+        .map(|one| one.oid.as_str())
+        .collect();
+    oids.sort_unstable();
+    oids.dedup();
+    oids.truncate(MOST_NOTED);
+    if oids.is_empty() {
+        return Ok(());
+    }
+    // Named by commit, so no two names can conflict, as branches `a` and `a/b` would.
+    let updates: String = oids
+        .iter()
+        .map(|oid| format!("update {under}{oid} {oid}\n"))
+        .collect();
+    let ran = super::git::run_with_input(
+        repo,
+        &["update-ref", "--stdin"],
+        updates.into_bytes(),
+        super::git::READ,
+    )
+    .map_err(super::git_missing)?;
+    if ran.code != Some(0) {
+        return Err(Refused::Git(format!(
+            "git could not note what the pool was sent: {}",
+            String::from_utf8_lossy(&ran.err).trim()
+        )));
+    }
+    for oid in oids {
+        let own = format!("{under}{oid}");
+        let merged = run(
+            repo,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                &format!("--merged={oid}"),
+                &under,
+            ],
+        )?;
+        let reached: Vec<String> = merged
+            .out
+            .lines()
+            .filter(|name| *name != own)
+            .map(str::to_owned)
+            .collect();
+        retire_runs(repo, &reached);
+    }
+    Ok(())
+}
+
+/// **Pool `pool` is forgotten**: the clone at `repo` keeps no note of what it was sent, so a pool
+/// added again under its name is offered nothing.
+pub fn forget_sent(repo: &Path, pool: &str) -> Result<(), Refused> {
+    if super::pool_ok(pool) {
+        let noted = super::refs_under(repo, &[&format!("{SENT_TO}{pool}/")])?;
+        retire_runs(
+            repo,
+            &noted.into_iter().map(|one| one.name).collect::<Vec<_>>(),
+        );
+    }
+    Ok(())
+}
+
+/// **What came back from a pool forgotten since** (#9793): a branch of `refs/remotes/<pool>/`
+/// that no local branch reached as the pool was forgotten, kept as
+/// `refs/purlis/left/<pool>/<forget>/<branch>`. No fetch offers it to any pool.
+pub const LEFT: &str = "refs/purlis/left/";
+
+/// One branch kept from a pool forgotten since ([`LEFT`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftBehind {
+    /// The pool it came back from.
+    pub pool: String,
+    /// The forget that kept it, a ULID: two forgets of one pool's name keep theirs apart.
+    pub forget: String,
+    /// The branch as the pool named it, its commit, and what it has that this machine does not.
+    pub on: super::OnARunner,
+}
+
+/// **Pool `pool` is forgotten in the clone at `repo`**: its notes ([`SENT_TO`]), its marks
+/// ([`AT_RUNNER`], [`RAN_AT_RUNNER`]), its runner's turns and the branches that came back from it
+/// go, and each branch whose commit neither a local branch nor an earlier forget of the name
+/// reaches is kept under [`LEFT`]. Answers those kept.
+///
+/// Where the clone has a remote of the pool's own name, `refs/remotes/<pool>/` is the remote's,
+/// and nothing of it is touched. All of it is one git transaction: a branch a fetch moved since
+/// it was read fails the whole of it, and nothing is lost.
+pub fn forget_pool(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
+    // A pool's own name holds no `/`: a chat's fresh runner's, which does, is no pool to forget.
+    if pool.contains('/') || !super::pool_ok(pool) || !super::a_repository(repo) {
+        return Ok(Vec::new());
+    }
+    let mut updates = String::new();
+    for mark in super::refs_under(
+        repo,
+        &[
+            &format!("{AT_RUNNER}{pool}/"),
+            &format!("{RAN_AT_RUNNER}{pool}/"),
+            &format!("{SENT_TO}{pool}/"),
+            &crate::files::turns::copies_of(pool),
+        ],
+    )? {
+        updates.push_str(&format!("delete {} {}\n", mark.name, mark.oid));
+    }
+    let mut kept = Vec::new();
+    if !super::a_remote_of(repo, pool) {
+        let came = format!("refs/remotes/{pool}/");
+        let forget = ulid::Ulid::generate().to_string();
+        for one in super::refs_under(repo, &[&came])? {
+            let Some(branch) = one.name.strip_prefix(&came) else {
+                continue;
+            };
+            if !already_kept(repo, pool, &one.oid)? {
+                updates.push_str(&format!(
+                    "create {LEFT}{pool}/{forget}/{branch} {}\n",
+                    one.oid
+                ));
+                kept.push(branch.to_owned());
+            }
+            updates.push_str(&format!("delete {} {}\n", one.name, one.oid));
+        }
+    }
+    if updates.is_empty() {
+        return Ok(kept);
+    }
+    let ran = super::git::run_with_input(
+        repo,
+        &["update-ref", "--stdin"],
+        updates.into_bytes(),
+        super::git::READ,
+    )
+    .map_err(super::git_missing)?;
+    if ran.code != Some(0) {
+        return Err(Refused::Git(format!(
+            "git could not forget what came back from {pool}: {}",
+            String::from_utf8_lossy(&ran.err).trim()
+        )));
+    }
+    Ok(kept)
+}
+
+/// Whether commit `oid` is kept in `repo` with no copy: a local branch reaches it, or what an
+/// earlier forget of `pool`'s name kept does.
+fn already_kept(repo: &Path, pool: &str, oid: &str) -> Result<bool, Refused> {
+    let ran = run(
+        repo,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            &format!("--contains={oid}"),
+            HEADS,
+            &format!("{LEFT}{pool}/"),
+        ],
+    )?;
+    if !ran.ok() {
+        return Err(git_failed(
+            "read which branches reach a pool's branch",
+            &ran,
+        ));
+    }
+    Ok(!ran.out.trim().is_empty())
+}
+
+/// **What [`forget_pool`] kept in the clone at `repo`**, each with the pool it came from and
+/// what it has that this machine's branch of its name, or what is checked out, does not.
+pub fn left_by_pools_forgotten(repo: &Path) -> Vec<LeftBehind> {
+    if !super::a_repository(repo) {
+        return Vec::new();
+    }
+    let Ok(kept) = super::refs_under(repo, &[LEFT]) else {
+        return Vec::new();
+    };
+    kept.into_iter()
+        .filter_map(|one| {
+            let (pool, rest) = one.name.strip_prefix(LEFT)?.split_once('/')?;
+            let (forget, branch) = rest.split_once('/')?;
+            let (pool, forget, branch) = (pool.to_owned(), forget.to_owned(), branch.to_owned());
+            Some(LeftBehind {
+                pool,
+                forget,
+                on: super::on_a_runner_as(repo, branch, one)?,
+            })
+        })
+        .collect()
+}
+
 /// Marks `branch` of the clone at `repo` as sent to run on pool `pool`'s runner
 /// ([`AT_RUNNER`]).
 pub fn sent_to_run(repo: &Path, pool: &str, branch: &str) -> Result<(), Refused> {
@@ -106,15 +311,21 @@ pub fn run_ended(root: &Path, cwd: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
-/// **The moves still owed to ended runs on pool `pool`** in the clone at `repo`, listed before
-/// any of its runners is asked for code: a chat that ends while they answer keeps its own.
+/// **What one fetch every runner of pool `pool` answers spends** in the clone at `repo`: the
+/// moves still owed to ended runs, and what it was sent ([`SENT_TO`]), which what came back
+/// stands for from then on. Listed before any of its runners is asked for code: a chat that ends,
+/// or a send that lands, while they answer keeps its own.
 pub fn ended_runs(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
-    Ok(
-        super::refs_under(repo, &[&format!("{RAN_AT_RUNNER}{pool}/")])?
-            .into_iter()
-            .map(|mark| mark.name)
-            .collect(),
-    )
+    Ok(super::refs_under(
+        repo,
+        &[
+            &format!("{RAN_AT_RUNNER}{pool}/"),
+            &format!("{SENT_TO}{pool}/"),
+        ],
+    )?
+    .into_iter()
+    .map(|mark| mark.name)
+    .collect())
 }
 
 /// **What [`ended_runs`] listed is spent**, once every runner of the pool has answered and

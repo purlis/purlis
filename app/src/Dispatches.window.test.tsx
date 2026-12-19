@@ -18,6 +18,7 @@ import App from "./App";
 import type {
   BranchMerge,
   DispatchRow,
+  LevelWhy,
   NotStartedRow,
   OpenChat,
   RowWorktree,
@@ -203,6 +204,8 @@ function core(
     discardRefused?: string;
     /** What the core says a merge would do now (#1534). */
     merge?: BranchMerge;
+    /** Why each open chat runs at its level, and what holds its sandbox (#7612). */
+    levels?: LevelWhy[];
   } = {},
 ) {
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
@@ -242,6 +245,7 @@ function core(
         if (rows instanceof Error) throw rows.message;
         return { rows, undrawn: on.undrawn ?? 0, not_started: on.notStarted ?? [] };
       }
+      if (cmd === "chats_level_why") return on.levels ?? [];
       if (cmd === "dispatch_worktree_loss") {
         if (on.loss === undefined) throw "no worktree was asked about";
         if (on.loss instanceof Error) throw on.loss.message;
@@ -1268,6 +1272,37 @@ describe("a dispatch's own branch", () => {
 
     const question = await screen.findByRole("alertdialog", { name: ASKS });
     expect(question).not.toHaveTextContent(/worktree/i);
+  });
+});
+
+describe("a dispatch's …, while its chat is open (#7612)", () => {
+  const IN_IT: LevelWhy = { session: 7, why: null, unsandboxed: false, switch_held: null };
+  const more = (row: HTMLElement) => within(row).queryByRole("button", { name: /^More for / });
+
+  it("offers the chat's restart without the sandbox, which asks before it does anything", async () => {
+    const { asked } = core({ levels: [IN_IT] });
+    render(<App />);
+    await opened();
+
+    await userEvent.click(more(screen.getByTestId("dispatch-01K6C")) as HTMLElement);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Restart" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Restart without the sandbox…" }),
+    );
+
+    expect(
+      await screen.findByRole("alertdialog", { name: /without the sandbox\?$/ }),
+    ).toBeVisible();
+    expect(asked.filter((one) => one.cmd === "restart_chat_without_sandbox")).toEqual([]);
+  });
+
+  it("is on no dispatch whose chat is not open", async () => {
+    core({ levels: [IN_IT] });
+    render(<App />);
+    await opened();
+
+    expect(more(screen.getByTestId("dispatch-01K6B"))).toBeNull();
+    expect(more(screen.getByTestId("dispatch-01K6A"))).toBeNull();
   });
 });
 

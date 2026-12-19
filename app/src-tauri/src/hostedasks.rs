@@ -1,0 +1,528 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A project's permission asks, held by this machine's session host** (#9756): the window gives
+//! its host each ask as it shows it, for a chat on this machine and for one on a runner alike,
+//! answers through it, and carries out on the chat's own hook each answer the host took.
+//!
+//! The window stays where an ask is held for its hook: only it knows what to mask, and the
+//! hook's answer goes back through it. The host is where every client reads the ask, and where
+//! the first answer wins. With a host before session protocol 1.115, or one that cannot be
+//! reached, the window answers its chat's ask itself, as it did before.
+
+use std::collections::HashMap;
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use purlis_session_protocol::asks::{
+    AnswerOnce, AnswerToCarry, AskAnswered, AskChoice, AskOutcome, AskShown, AsksNowHeld,
+    OutcomeClass,
+};
+use purlis_session_protocol::auth::Scope;
+use purlis_session_protocol::session::{self, Answer, Command};
+
+use purlis_core::harness::asks::{Admitted, Answerer, Raised};
+use purlis_core::harness::hooked::HookAsks;
+use purlis_core::harness::model::{Action, Choice, ChoiceKind, ChoiceScope, Risk};
+
+/// How long the host has to take a project's asks.
+const TAKEN_WITHIN: Duration = Duration::from_secs(5);
+
+/// How long the host has to say what an answer came to, before the window gives the answer
+/// itself. The window carries its own answer out, which takes a moment, so a host that is at work
+/// says so well within it, and the person never waits on one that is not.
+const ANSWERED_WITHIN: Duration = Duration::from_secs(5);
+
+/// How long until a host that was not reached is given the asks again.
+const GIVEN_AGAIN_AFTER: Duration = Duration::from_secs(1);
+
+/// What the person reads where nobody knows whether their answer landed.
+const NOT_KNOWN: &str = "purlis's session host did not say whether this answer reached the \
+                         chat. Look at the chat before you answer again.";
+
+/// The window's side of a project's asks: what it shows, and what carries an answer out.
+pub(crate) trait AsksHere: Send + Sync {
+    /// Every permission ask open in the project now, as a client is shown it: none where the
+    /// project is let go of.
+    fn shown(&self) -> Option<Vec<AskShown>>;
+
+    /// Carries out the answer the host took, on the chat's own hook.
+    fn carry(&self, answer: &AnswerToCarry) -> AskOutcome;
+
+    /// **Hands a chat a message the person sent it from their phone** (#9764), where that chat
+    /// is still the one the phone saw, waits on no ask and is not at work: done once the chat
+    /// has it. A side that delivers none says the chat is gone.
+    fn deliver(&self, _message: &purlis_session_protocol::phones::MessageToDeliver) -> AskOutcome {
+        AskOutcome::Gone {}
+    }
+}
+
+/// What sends the host a command for the project held there, on one link.
+pub(crate) trait Host {
+    /// The project's id there.
+    fn project(&self) -> &str;
+
+    /// Whether it holds asks.
+    fn holds_asks(&self) -> bool;
+
+    /// Its answer, or why not, within `within`.
+    fn call(&self, command: Command, within: Duration) -> Result<Answer, session::Refusal>;
+}
+
+/// What giving the host a project's asks came to.
+pub(crate) enum Giving<H> {
+    /// It holds them, at `H`.
+    Held(H, AsksNowHeld),
+    /// It was not reached, or did not answer: the list is to be given again.
+    Unreached,
+    /// There was nothing to give, or it holds none for this window.
+    NotHeld,
+}
+
+/// One ask as the host was given it, and the digest it wrote over it.
+struct Given {
+    shown: AskShown,
+    digest: String,
+}
+
+#[derive(Default)]
+struct GivenNow {
+    /// Whether the host may hold any.
+    some: bool,
+    asks: HashMap<String, Given>,
+}
+
+/// The project's asks, as the host holds them for this window.
+#[derive(Default)]
+pub(crate) struct AsksInTheHost {
+    here: Mutex<Option<Arc<dyn AsksHere>>>,
+    /// What the host was given: held while a list is made and sent, so a later list is never
+    /// overtaken by the one before it, and an answer is carried out on the list it was taken on.
+    given: Mutex<GivenNow>,
+    /// What wakes the thread that gives the host them, once it runs.
+    moved: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    /// The asks this window is answering through the host, and what each answer came to here
+    /// once it was carried out.
+    answering: Mutex<HashMap<String, Option<AskOutcome>>>,
+}
+
+impl AsksInTheHost {
+    pub(crate) fn kept_by(&self, here: Arc<dyn AsksHere>) {
+        *lock(&self.here) = Some(here);
+    }
+
+    fn here(&self) -> Option<Arc<dyn AsksHere>> {
+        lock(&self.here).clone()
+    }
+
+    /// **The asks may have moved, or the host that held them went**: it is given them as they
+    /// are now, behind whoever says so. Nothing, where none was ever given.
+    pub(crate) fn given_again(&self) {
+        if let Some(moved) = &*lock(&self.moved) {
+            let _ = moved.send(());
+        }
+    }
+
+    /// [`Self::given_again`], on a thread of its own, started at the first: so nobody who says so
+    /// waits on the host, and a burst of moves is one list. Where the host is not reached the
+    /// list is given again until it is. The thread ends with this.
+    pub(crate) fn moved<H: Host>(
+        self: &Arc<Self>,
+        reach: impl Fn(&Arc<Self>) -> Option<H> + Send + 'static,
+    ) {
+        let mut moved = lock(&self.moved);
+        if let Some(moved) = &*moved
+            && moved.send(()).is_ok()
+        {
+            return;
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let _ = tell.send(());
+        let asks = Arc::downgrade(self);
+        let started = std::thread::Builder::new()
+            .name("asks-to-the-host".into())
+            .spawn(move || {
+                let mut unreached = false;
+                loop {
+                    let woken = if unreached {
+                        told.recv_timeout(GIVEN_AGAIN_AFTER)
+                    } else {
+                        told.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                    };
+                    if woken == Err(RecvTimeoutError::Disconnected) {
+                        return;
+                    }
+                    while told.try_recv().is_ok() {}
+                    let Some(asks) = asks.upgrade() else { return };
+                    let giving = asks.give(|| reach(&asks));
+                    let now = matches!(giving, Giving::Unreached);
+                    if now && !unreached {
+                        tracing::warn!(
+                            "purlis: the session host was not given this project's asks, and is \
+                             given them once it is reached"
+                        );
+                    }
+                    unreached = now;
+                }
+            });
+        match started {
+            Ok(_) => *moved = Some(tell),
+            Err(why) => tracing::warn!(
+                "purlis: this project's asks were not given to the session host: {why}"
+            ),
+        }
+    }
+
+    /// **Gives the host every ask open now**, reached by `host`, which is asked for only where
+    /// there is one to give or to take back.
+    pub(crate) fn give<H: Host>(&self, host: impl FnOnce() -> Option<H>) -> Giving<H> {
+        let Some(here) = self.here() else {
+            return Giving::NotHeld;
+        };
+        let mut given = lock(&self.given);
+        let Some(asks) = here.shown() else {
+            return Giving::NotHeld;
+        };
+        if asks.is_empty() && !given.some {
+            return Giving::NotHeld;
+        }
+        let Some(host) = host() else {
+            return Giving::Unreached;
+        };
+        if !host.holds_asks() {
+            return Giving::NotHeld;
+        }
+        let command = Command::HoldAsks {
+            project: host.project().to_owned(),
+            asks: asks.clone(),
+        };
+        match host.call(command, TAKEN_WITHIN) {
+            Ok(Answer::AsksHeld(held)) => {
+                let mut digests: HashMap<&str, &str> = held
+                    .asks
+                    .iter()
+                    .map(|one| (one.ask.as_str(), one.digest.as_str()))
+                    .collect();
+                given.some = !asks.is_empty();
+                given.asks = asks
+                    .into_iter()
+                    .filter_map(|shown| {
+                        let digest = digests.remove(shown.ask.as_str())?.to_owned();
+                        Some((shown.ask.clone(), Given { shown, digest }))
+                    })
+                    .collect();
+                Giving::Held(host, held)
+            }
+            Ok(_) => Giving::NotHeld,
+            Err(refused) => {
+                // It may hold the list before: the next one is sent whatever it holds.
+                given.some = true;
+                // No code is a host that did not answer, or a link that ended.
+                if refused.code.is_empty() {
+                    return Giving::Unreached;
+                }
+                tracing::warn!(
+                    "purlis: the session host did not take this project's asks: {}",
+                    refused.why
+                );
+                Giving::NotHeld
+            }
+        }
+    }
+
+    /// **Hands on the message from a phone the host handed this window** (#9764), on the
+    /// project's own side ([`AsksHere::deliver`]).
+    pub(crate) fn deliver(
+        &self,
+        message: &purlis_session_protocol::phones::MessageToDeliver,
+    ) -> AskOutcome {
+        match self.here() {
+            Some(here) => here.deliver(message),
+            None => AskOutcome::Gone {},
+        }
+    }
+
+    /// **Carries out `answer`, which the host took**, on the chat's own hook, where the ask still
+    /// shows what the host was given when it wrote the digest the answer names. The host is given
+    /// the asks again where it does not.
+    pub(crate) fn carry(&self, answer: &AnswerToCarry) -> AskOutcome {
+        let Some(here) = self.here() else {
+            return AskOutcome::Gone {};
+        };
+        // Waits for a list on its way to the host: the answer may have been taken on it.
+        let given = lock(&self.given)
+            .asks
+            .get(&answer.ask)
+            .map(|given| (given.digest.clone(), given.shown.clone()));
+        let now = here
+            .shown()
+            .and_then(|asks| asks.into_iter().find(|one| one.ask == answer.ask));
+        let Some(now) = now else {
+            return AskOutcome::Gone {};
+        };
+        let as_given = given
+            .is_some_and(|(digest, shown)| digest == answer.digest && shows_the_same(shown, now));
+        if !as_given {
+            self.given_again();
+            return AskOutcome::Changed { ask: None };
+        }
+        let outcome = written_inertly(here.carry(answer));
+        if answer.by == Scope::LocalUi.word()
+            && let Some(mine) = lock(&self.answering).get_mut(&answer.ask)
+        {
+            *mine = Some(outcome.clone());
+        }
+        outcome
+    }
+
+    /// **Answers chat `session`'s ask `ask` with `option` through the host**, as the person in
+    /// this window. `None` where the window answers it itself, on the chat's own hook: the host
+    /// is not reached by `host`, holds no such ask, or does not say in time what the answer came
+    /// to. The hook takes one answer, the first, so one the host hands over later does nothing.
+    pub(crate) fn answer<H: Host>(
+        &self,
+        host: impl FnOnce() -> Option<H>,
+        session: u32,
+        ask: &str,
+        option: &str,
+    ) -> Option<Result<(), String>> {
+        // Reached first: with no host there, nobody waits for a list on its way to one.
+        let host = host()?;
+        let Giving::Held(host, held) = self.give(|| Some(host)) else {
+            return None;
+        };
+        let digest = held.asks.into_iter().find(|one| one.ask == ask)?.digest;
+        let command = Command::Answer {
+            chat: session.to_string(),
+            ask: ask.to_owned(),
+            answer: option.to_owned(),
+            once: Some(Box::new(AnswerOnce {
+                action: ulid::Ulid::generate().to_string(),
+                store: held.store,
+                project: host.project().to_owned(),
+                digest,
+                seen_at: held.now,
+            })),
+        };
+        lock(&self.answering).insert(ask.to_owned(), None);
+        let answered = host.call(command, ANSWERED_WITHIN);
+        let carried = lock(&self.answering).remove(ask).flatten();
+        match answered {
+            Ok(Answer::AskAnswered(answered)) => Some(said(*answered)),
+            // The host never said, and this window carried the answer out: it knows itself.
+            Ok(_) | Err(_) => carried.map(|outcome| said(outcome.into())),
+        }
+    }
+}
+
+/// `outcome` with its words written out inertly, as every word of an ask is before the host is
+/// given it: other clients read them, and the host sends them on as they are.
+fn written_inertly(outcome: AskOutcome) -> AskOutcome {
+    match outcome {
+        AskOutcome::Refused { why } => AskOutcome::Refused {
+            why: crate::asking::said_inertly(&why),
+        },
+        AskOutcome::AnsweredElsewhere { by } => AskOutcome::AnsweredElsewhere {
+            by: crate::asking::said_inertly(&by),
+        },
+        outcome => outcome,
+    }
+}
+
+/// Whether `given` and `now` show the same ask, whether or not its wait has ended since.
+fn shows_the_same(given: AskShown, now: AskShown) -> bool {
+    let but_its_wait = |shown: AskShown| AskShown {
+        timed_out: None,
+        ..shown
+    };
+    but_its_wait(given) == but_its_wait(now)
+}
+
+fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the person is told of `outcome`: nothing, where their answer was taken.
+fn said(answered: AskAnswered) -> Result<(), String> {
+    Err(match answered.outcome {
+        AskOutcome::Done {} | AskOutcome::KeptForTheRetry {} => return Ok(()),
+        AskOutcome::AnsweredElsewhere { by } => format!(
+            "This ask was answered first from {}, so your answer was not used.",
+            named(&by)
+        ),
+        AskOutcome::Changed { .. } => {
+            "What this ask shows has changed, so your answer was not used. Read it again, then \
+             answer it."
+                .to_owned()
+        }
+        AskOutcome::Gone {} => {
+            "This ask is no longer waiting, so your answer was not used.".to_owned()
+        }
+        AskOutcome::TooOld {} => {
+            "This answer was given too long ago, so it was not used. Answer the ask again."
+                .to_owned()
+        }
+        AskOutcome::Refused { why } => why,
+        AskOutcome::NotKnown {} => NOT_KNOWN.to_owned(),
+        // A later host's outcome: its class says whether anything was done.
+        AskOutcome::Unknown {} => match answered.class {
+            OutcomeClass::Done => return Ok(()),
+            OutcomeClass::NothingDone => {
+                "Your answer was not used. Look at the ask, then answer it again.".to_owned()
+            }
+            OutcomeClass::NotKnown => NOT_KNOWN.to_owned(),
+        },
+    })
+}
+
+/// Where an answer by a client of the scope `by` came from, as the person is told it: a scope
+/// says what a client may do, and only the window's says which client it is.
+fn named(by: &str) -> &'static str {
+    match scope_of(by) {
+        Some(Scope::LocalUi) => "a purlis window",
+        Some(Scope::Phone) => "a paired phone",
+        _ => "another client",
+    }
+}
+
+/// The scope `by` names: its word, which for a phone has the phone's device id behind it.
+fn scope_of(by: &str) -> Option<Scope> {
+    match by.split_once(':') {
+        Some((word, _)) => Scope::from_word(word).filter(|scope| *scope == Scope::Phone),
+        None => Scope::from_word(by),
+    }
+}
+
+/// Who answers, for an answer the host took from a client of the scope `by`.
+pub(crate) fn answerer(by: &str) -> Option<Answerer> {
+    Answerer::admitted(match scope_of(by)? {
+        Scope::LocalUi => Admitted::LocalUi,
+        Scope::Approval => Admitted::Approval,
+        Scope::Phone => Admitted::Phone,
+        _ => return None,
+    })
+}
+
+/// **Every permission ask `hooks` holds, as a client is shown it**: those that wait on their
+/// hook, and those whose wait ended, which an answer still reaches. `chain` says who asks, for
+/// the chat that does ([`crate::asking::chain`]).
+pub(crate) fn shown(
+    hooks: &HookAsks,
+    now: std::time::Instant,
+    chain: &dyn Fn(u32) -> Vec<String>,
+) -> Vec<AskShown> {
+    let waiting = hooks
+        .pending(now)
+        .into_iter()
+        .filter_map(|raised| one(raised, false, chain));
+    let lapsed = hooks
+        .lapsed(now)
+        .into_iter()
+        .filter_map(|lapsed| one(lapsed.raised, true, chain));
+    waiting.chain(lapsed).collect()
+}
+
+/// **Whether the window carries out `answer`**, read from the ask as it holds it and never from
+/// what the host says: one that did not come from the window itself is only what a client other
+/// than the window is offered ([`in_the_window`]).
+pub(crate) fn may_carry(
+    hooks: &HookAsks,
+    now: std::time::Instant,
+    answer: &AnswerToCarry,
+) -> Result<(), AskOutcome> {
+    if Scope::from_word(&answer.by) == Some(Scope::LocalUi) {
+        return Ok(());
+    }
+    let raised = hooks
+        .pending(now)
+        .into_iter()
+        .chain(hooks.lapsed(now).into_iter().map(|lapsed| lapsed.raised))
+        .find(|raised| raised.id.to_string() == answer.ask)
+        .ok_or(AskOutcome::Gone {})?;
+    let from_a_phone = scope_of(&answer.by) == Some(Scope::Phone);
+    let given_here_alone = raised
+        .ask
+        .options
+        .iter()
+        .find(|option| option.id == answer.answer)
+        .is_none_or(|option| {
+            // Of an ask that elicits a secret, a phone gives a deny alone (ADR 0136 §6).
+            let secret =
+                raised.ask.elicits_secret && !(from_a_phone && option.kind != ChoiceKind::Allow);
+            secret || in_the_window(option, shown_whole(&raised))
+        });
+    if given_here_alone {
+        return Err(AskOutcome::Refused {
+            why: "this answer is given in purlis's window only".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn one(raised: Raised, timed_out: bool, chain: &dyn Fn(u32) -> Vec<String>) -> Option<AskShown> {
+    let whole = shown_whole(&raised);
+    let ask = raised.id.to_string();
+    // When it was raised is in its id, so it is the same each time the ask is given.
+    let since = purlis_core::eventlog::written_at_ms(&ask).map(|at| at / 1000);
+    let ends = since
+        .zip(raised.ask.deadline.duration())
+        .map(|(since, within)| since.saturating_add(within.as_secs()));
+    let (risk, elicits_a_secret) = (raised.ask.risk, raised.ask.elicits_secret);
+    let choices = raised
+        .ask
+        .options
+        .iter()
+        .map(|option| AskChoice {
+            id: option.id.clone(),
+            // The harness's words, masked and drawn inertly as the ask's own line is.
+            label: crate::asking::said_inertly(&option.label),
+            allows: option.kind == ChoiceKind::Allow,
+            in_the_window: in_the_window(option, whole),
+        })
+        .collect();
+    let drawn = crate::asking::permission(raised)?;
+    Some(AskShown {
+        ask,
+        chat: drawn.session,
+        chain: chain(drawn.session)
+            .iter()
+            .map(|name| crate::asking::said_inertly(name))
+            .collect(),
+        says: drawn.says,
+        choices,
+        risk: risk_said(risk).map(str::to_owned),
+        since,
+        expires: ends,
+        timed_out: ends.filter(|_| timed_out),
+        elicits_a_secret,
+    })
+}
+
+/// **Whether only the window gives `option`** (ADR 0135 §5): one that lasts past this one call,
+/// and an allow of anything but a command shown `whole`.
+fn in_the_window(option: &Choice, whole: bool) -> bool {
+    option.scope != ChoiceScope::Once || (option.kind == ChoiceKind::Allow && !whole)
+}
+
+/// Whether the ask's one line is the whole of the command it would run: not cut, put on one
+/// line, masked or escaped.
+fn shown_whole(raised: &Raised) -> bool {
+    let said = raised.ask.action.said();
+    matches!(raised.ask.action, Action::Command { .. })
+        && raised.ask.summary.as_str() == said
+        && crate::asking::said_inertly(&said) == said
+}
+
+fn risk_said(risk: Risk) -> Option<&'static str> {
+    match risk {
+        Risk::Normal => None,
+        Risk::ProtectedPush => Some("Pushes to a protected branch"),
+        Risk::Delete => Some("Deletes something"),
+        Risk::SecretUse => Some("Uses a secret"),
+        Risk::ProductionHost => Some("Acts on a production host"),
+    }
+}
+
+#[cfg(test)]
+mod tests;

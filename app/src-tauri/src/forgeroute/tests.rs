@@ -114,6 +114,8 @@ struct FakeRecorded {
     /// Reads of repos under way now, and the most there were at once.
     reading: AtomicUsize,
     most_reading: AtomicUsize,
+    /// What each project's read leaves out, as a forge that did not answer it does.
+    left_out: Mutex<HashMap<PathBuf, Vec<LeftOut>>>,
     /// The clone each served repo of a project is confirmed for: host, path and clone.
     clones: Mutex<HashMap<PathBuf, Vec<ServedClone>>>,
     /// The ended chats each sweep was told of ([`Recorded::free_ended`]).
@@ -231,21 +233,22 @@ impl Recorded for FakeRecorded {
             }
         }
     }
-    fn name_held_by_another(
+    fn name_hold(
         &self,
         project: &Path,
         chat: &str,
         _host: &str,
         _repo_id: u64,
         branch: &str,
-    ) -> bool {
+    ) -> Option<purlis_core::forge::createdbranches::NameHold> {
         lock(&self.cut)
             .iter()
             .rev()
             .find(|(_, _, b, _)| b == branch)
             .is_some_and(|(of, by, _, _)| !by.is_empty() && (of != project || by != chat))
+            .then_some(purlis_core::forge::createdbranches::NameHold::AnothersRecord)
     }
-    fn repos(&self, project: &Path) -> Vec<AllowedRepo> {
+    fn repos(&self, project: &Path) -> Repos {
         let slow = *lock(&self.reads_for);
         if let Some(read) = slow {
             let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
@@ -253,7 +256,7 @@ impl Recorded for FakeRecorded {
             std::thread::sleep(read);
             self.reading.fetch_sub(1, Ordering::SeqCst);
         }
-        lock(&self.repos)
+        let allowed = lock(&self.repos)
             .get(project)
             .into_iter()
             .flatten()
@@ -265,7 +268,14 @@ impl Recorded for FakeRecorded {
                         7_000 + u64::from(*kind == Kind::GitLab),
                     ))
             })
-            .collect()
+            .collect();
+        Repos {
+            allowed,
+            left_out: lock(&self.left_out)
+                .get(project)
+                .cloned()
+                .unwrap_or_default(),
+        }
     }
     fn serving(&self, project: &Path) -> Vec<(String, String)> {
         lock(&self.repos)
@@ -428,13 +438,26 @@ impl Scene {
     }
 
     fn with_seams(gate: Option<Arc<dyn Gate>>, pin: PinOf, merges: MergesOf) -> Self {
-        Self::made(gate, pin, merges, Arc::new(NoHeldSinks))
+        let protection = Seams::stubs().protection;
+        Self::made(gate, pin, merges, Arc::new(NoHeldSinks), protection)
     }
 
     /// A scene whose held acts and merge holds are `held`'s.
     fn with_held(held: Arc<dyn HeldSinks>) -> Self {
         let stubs = Seams::stubs();
-        Self::made(None, stubs.pin, stubs.merges, held)
+        Self::made(None, stubs.pin, stubs.merges, held, stubs.protection)
+    }
+
+    /// A scene whose routes read the forge's branch protection through `protection` (#9296).
+    fn with_protection(protection: ProtectionOf) -> Self {
+        let stubs = Seams::stubs();
+        Self::made(
+            None,
+            stubs.pin,
+            stubs.merges,
+            Arc::new(NoHeldSinks),
+            protection,
+        )
     }
 
     fn made(
@@ -442,6 +465,7 @@ impl Scene {
         pin: PinOf,
         merges: MergesOf,
         held: Arc<dyn HeldSinks>,
+        protection: ProtectionOf,
     ) -> Self {
         let root = tempfile::tempdir().expect("a temp dir");
         let dir = root.path().join("purlis-forge");
@@ -479,6 +503,7 @@ impl Scene {
                 gate,
                 pin,
                 merges,
+                protection,
             },
         );
         Self {
@@ -638,6 +663,31 @@ fn send(
         host,
         target,
     )
+}
+
+/// What the chat holding `sentinel` is sent when [`comment`] is refused with no sign-in: sent
+/// once more, the sentence that comes with that request's refusal (#9729, #9840), as the listener
+/// answers it, or `None` for the general advice.
+fn no_sign_in_said(scene: &Scene, run: &str, sentinel: &str) -> Option<String> {
+    let host = "api.github.com";
+    let head = RequestHead::new("POST", host, 443, "/repos/acme/app/issues/7/comments")
+        .with_content_type(Some("application/json"));
+    let headers = vec![
+        ("Host".to_owned(), host.to_owned()),
+        ("Authorization".to_owned(), format!("Bearer {sentinel}")),
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+    ];
+    let proxy = scene.listener.proxy_of(run);
+    let chat = ChatId::new(run);
+    let (_, told) = proxy.handle_told(
+        &chat,
+        &Inbound {
+            head: &head,
+            headers: &headers,
+            body: b"{\"body\":\"hello\"}",
+        },
+    );
+    proxy.no_sign_in_said(&chat, &headers, told)
 }
 
 fn comment(scene: &Scene, run: &str, sentinel: &str) -> Outcome {
@@ -1304,7 +1354,7 @@ fn a_missing_sign_in_is_refused_in_words_that_name_the_sign_in_step_and_noticed_
         );
     }
 
-    let said = scene.routes.refusal_message("run-1", Refusal::NoCredential);
+    let said = no_sign_in_said(&scene, "run-1", &params.sentinel).unwrap_or_default();
     assert!(
         said.contains("github.com") && said.contains("Sign in") && said.contains("Accounts"),
         "{said}"
@@ -1490,10 +1540,8 @@ fn an_ended_sign_in_says_it_ended_and_a_host_with_no_bound_account_is_missing() 
         Outcome::Refused(Refusal::NoCredential)
     ));
     assert!(
-        scene
-            .routes
-            .refusal_message("run-1", Refusal::NoCredential)
-            .contains("has ended")
+        no_sign_in_said(&scene, "run-1", &params.sentinel)
+            .is_some_and(|said| said.contains("has ended"))
     );
 
     lock(&scene.recorded.accounts).clear();
@@ -1503,16 +1551,107 @@ fn an_ended_sign_in_says_it_ended_and_a_host_with_no_bound_account_is_missing() 
         Outcome::Refused(Refusal::NoCredential)
     ));
     assert!(
-        scene
-            .routes
-            .refusal_message("run-2", Refusal::NoCredential)
-            .contains("no sign-in")
+        no_sign_in_said(&scene, "run-2", &other.sentinel)
+            .is_some_and(|said| said.contains("no sign-in"))
     );
     assert_eq!(
         lock(&scene.notices.needed).len(),
         2,
         "each chat is told once"
     );
+}
+
+#[test]
+fn why_there_is_no_sign_in_is_told_only_to_the_chat_itself_and_never_after_a_sign_in() {
+    let scene = Scene::new();
+    scene
+        .sign_ins
+        .fail("github.com", "alice", SignInState::Ended);
+    let params = scene.start("chat-1", "run-1", "/p/one");
+    assert!(matches!(
+        comment(&scene, "run-1", &params.sentinel),
+        Outcome::Refused(Refusal::NoCredential)
+    ));
+
+    assert_eq!(
+        no_sign_in_said(&scene, "run-1", "not-this-chats-sentinel"),
+        None,
+        "a caller that does not prove the chat is told the general advice alone"
+    );
+    let told = no_sign_in_said(&scene, "run-1", &params.sentinel);
+    assert!(told.is_some(), "the chat itself is told why");
+    assert_eq!(
+        scene.listener.proxy_of("run-1").no_sign_in_said(
+            &ChatId::new("run-1"),
+            &[(
+                "Authorization".to_owned(),
+                "Bearer not-this-chats-sentinel".to_owned()
+            )],
+            told
+        ),
+        None,
+        "nor is its sentence told to a caller that does not prove it"
+    );
+
+    lock(&scene.sign_ins.failing).clear();
+    assert!(matches!(
+        comment(&scene, "run-1", &params.sentinel),
+        Outcome::Forward(_)
+    ));
+    assert_eq!(
+        no_sign_in_said(&scene, "run-1", &params.sentinel),
+        None,
+        "a sign-in had since leaves no old reason to tell"
+    );
+}
+
+#[test]
+fn a_chat_is_never_told_a_sign_in_failure_that_names_a_file_of_the_config_folder() {
+    use purlis_core::forge::credential::CredentialError as Why;
+    let unreadable = Why::Unusable {
+        host: "github.com".into(),
+        said: "purlis cannot read /Users/someone/.config/purlis/forge-accounts.json: denied".into(),
+    };
+    let told = failure_of("github.com", &unreadable);
+    assert!(!told.said.contains('/'), "{}", told.said);
+    assert_eq!(told.said, sign_in_words("github.com", told.state));
+
+    let ended = Why::SignInAgain {
+        host: "github.com".into(),
+        said: "The sign-in for github.com has ended. Sign in again.".into(),
+    };
+    assert_eq!(
+        failure_of("github.com", &ended).said,
+        "The sign-in for github.com has ended. Sign in again.",
+        "a sentence written for its reader is told as it is"
+    );
+}
+
+/// The rest of #9729: an account on a forge host that is not built in reads its client id from
+/// the pinned-hosts file of the config folder, and a renewal that could not read it is
+/// Unreachable with that file's path and a fragment of it. The chat is told purlis's own
+/// sentence for a forge out of reach, never the path.
+#[test]
+fn a_chat_is_never_told_the_path_of_an_unreadable_pinned_hosts_file_of_a_ghes_account() {
+    use purlis_core::forge::credential::CredentialError as Why;
+    for said in [
+        "purlis cannot read /Users/someone/.config/purlis/forge-hosts.json: Permission denied",
+        "/Users/someone/.config/purlis/forge-hosts.json is not a list of pinned forge hosts: \
+         expected value at line 1 column 1",
+    ] {
+        let unreachable = Why::Unreachable {
+            host: "git.example.com".into(),
+            said: said.into(),
+        };
+        let told = failure_of("git.example.com", &unreachable);
+        assert_eq!(told.state, SignInState::Unavailable);
+        assert!(!told.said.contains('/'), "{}", told.said);
+        assert!(!told.said.contains("forge-hosts"), "{}", told.said);
+        assert_eq!(
+            told.said,
+            sign_in_words("git.example.com", SignInState::Unavailable)
+        );
+    }
 }
 
 #[test]
@@ -1526,7 +1665,7 @@ fn a_forge_that_could_not_be_reached_is_unreachable_not_ended_and_raises_no_noti
     let outcome = comment(&scene, "run-1", &params.sentinel);
 
     assert!(matches!(outcome, Outcome::Refused(Refusal::NoCredential)));
-    let said = scene.routes.refusal_message("run-1", Refusal::NoCredential);
+    let said = no_sign_in_said(&scene, "run-1", &params.sentinel).unwrap_or_default();
     assert!(
         said.contains("could not reach") && !said.contains("ended"),
         "{said}"
@@ -1920,6 +2059,83 @@ fn the_doctor_lists_only_the_newest_refusals_and_says_how_many_it_left_out() {
     );
 }
 
+fn slow_api() -> LeftOut {
+    LeftOut {
+        repo: "git.slow.example/team/api".to_owned(),
+        why: "git.slow.example asked purlis to slow down (HTTP 429) when it read team/api. Try \
+              again in a minute."
+            .to_owned(),
+    }
+}
+
+/// #8432: a repo a run's start left out of its route is named by the doctor's row, as a problem,
+/// until that run starts again with it read.
+#[test]
+fn the_doctor_row_names_a_repo_a_runs_start_left_out_until_that_run_starts_again() {
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    // What a start read is kept whether or not its route is made after.
+    let _ = scene.routes.start("chat-1", "run-1", project);
+    // The forge answers the doctor's own read, but the chat started without the repo.
+    lock(&scene.recorded.left_out).clear();
+
+    let row = scene.routes.row(project);
+    assert!(row.problem, "{row:?}");
+    assert!(
+        row.detail.contains("git.slow.example/team/api") && row.detail.contains("HTTP 429"),
+        "{row:?}"
+    );
+    // The why's own closing stop is not doubled by the list.
+    assert!(
+        !row.detail.contains(".;") && !row.detail.ends_with('.'),
+        "{row:?}"
+    );
+    assert!(row.hint.contains("start the chat again"), "{row:?}");
+
+    // The same run starting again, with every repo read, clears it.
+    let _ = scene.routes.start("chat-1", "run-1", project);
+    assert!(!scene.routes.row(project).problem);
+}
+
+#[test]
+fn one_chats_clean_start_never_hides_another_chats_left_out_repo_and_a_stop_forgets_it() {
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    let _ = scene.routes.start("chat-a", "run-a", project);
+    lock(&scene.recorded.left_out).clear();
+    let _ = scene.routes.start("chat-b", "run-b", project);
+
+    let row = scene.routes.row(project);
+    assert!(row.problem && row.detail.contains("team/api"), "{row:?}");
+
+    // B stopping changes nothing of A's; A stopping forgets it.
+    scene.routes.stop("run-b");
+    assert!(scene.routes.row(project).problem);
+    scene.routes.stop("run-a");
+    assert!(!scene.routes.row(project).problem);
+}
+
+#[test]
+fn the_doctor_row_names_a_repo_its_own_read_left_out_even_when_no_repo_was_given() {
+    let scene = Scene::new();
+    let project = Path::new("/p/none");
+    lock(&scene.recorded.left_out).insert(
+        project.to_path_buf(),
+        vec![LeftOut {
+            repo: "git.slow.example/team/api".to_owned(),
+            why: "purlis could not reach git.slow.example: timed out".to_owned(),
+        }],
+    );
+
+    let row = scene.routes.row(project);
+    assert!(
+        row.problem && row.detail.contains("could not reach git.slow.example"),
+        "{row:?}"
+    );
+}
+
 #[test]
 fn the_doctor_row_says_proxy_up_and_a_sign_in_for_every_recorded_host() {
     let scene = Scene::new();
@@ -2235,10 +2451,8 @@ fn a_gate_that_serves_the_repo_decides_the_credential_and_one_that_does_not_give
         "{refused:?}"
     );
     assert!(
-        scene
-            .routes
-            .refusal_message("run-1", Refusal::NoCredential)
-            .contains("confirmed"),
+        no_sign_in_said(&scene, "run-1", &params.sentinel)
+            .is_some_and(|said| said.contains("confirmed")),
         "the sentence names what to check"
     );
 
@@ -2590,6 +2804,105 @@ fn a_branch_is_recorded_only_when_the_forge_confirms_the_chat_made_it_and_only_f
     assert!(
         matches!(refused, Outcome::Refused(Refusal::NotYourBranch)),
         "{refused:?}"
+    );
+}
+
+/// The forge's own branch protection, as a test's forge answers it (#9296): `hotfix/1` is
+/// protected, `broken` cannot be read, the sign-in may not read the rules for `unread/new`, and
+/// every other branch is protected by no rule. Each ask is noted, with the credential's terms it
+/// came with.
+struct ForgeRulesOf(Arc<Mutex<Vec<(String, String, String)>>>);
+
+impl protection::ProtectionReads for ForgeRulesOf {
+    fn protects(
+        &self,
+        request: &purlis_core::forge::proxy::CredentialRequest,
+        branch: &str,
+    ) -> Result<purlis_core::forge::backend::BranchRules, String> {
+        use purlis_core::forge::backend::BranchRules;
+        lock(&self.0).push((
+            request.chat.as_str().to_owned(),
+            request.repo.clone(),
+            branch.to_owned(),
+        ));
+        match branch {
+            "hotfix/1" => Ok(BranchRules::Protected),
+            "broken" => Err("the forge answered 503".to_owned()),
+            "unread/new" => Ok(BranchRules::Unreadable),
+            _ => Ok(BranchRules::Open),
+        }
+    }
+}
+
+/// #9296: a run's proxy asks the forge, with the run's own credential terms, whether its rules
+/// protect a branch a push makes: one a rule covers is refused, one whose rules cannot be read is
+/// refused too, and one no rule covers is made.
+#[test]
+fn a_push_making_a_branch_the_forges_own_rules_protect_is_refused_and_a_failed_read_refuses_too() {
+    let asked: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+    let rules = asked.clone();
+    let scene = Scene::with_protection(Arc::new(move |_| {
+        Arc::new(ForgeRulesOf(rules.clone())) as Arc<dyn protection::ProtectionReads>
+    }));
+    let params = scene.start("chat-1", "run-1", "/p/one");
+
+    let refused = push_create(&scene, "run-1", &params.sentinel, "hotfix/1");
+    assert!(
+        matches!(refused, Outcome::Refused(Refusal::ForgeProtected)),
+        "{refused:?}"
+    );
+    let unread = push_create(&scene, "run-1", &params.sentinel, "broken");
+    assert!(
+        matches!(unread, Outcome::Refused(Refusal::ForgeRulesUnread(_))),
+        "{unread:?}"
+    );
+    let made = push_create(&scene, "run-1", &params.sentinel, "task/new");
+    assert!(matches!(made, Outcome::Forward(_)), "{made:?}");
+    assert!(
+        scene
+            .routes
+            .forge_rules_unread(Path::new("/p/one"))
+            .is_empty()
+    );
+    // A second push of the protected name is answered from what the forge said a moment ago.
+    push_create(&scene, "run-1", &params.sentinel, "hotfix/1");
+    assert_eq!(
+        *lock(&asked),
+        [
+            ("run-1".into(), "acme/app".into(), "hotfix/1".into()),
+            ("run-1".into(), "acme/app".into(), "broken".into()),
+            ("run-1".into(), "acme/app".into(), "task/new".into()),
+        ]
+    );
+}
+
+/// #9851: where the sign-in may not read the forge's rules (GitLab below Maintainer), a new name
+/// is refused though purlis's own list leaves it open: a rule may cover the name and admit the
+/// sign-in's role, and the push would then make a protected branch. The repo is marked as one
+/// whose forge rules are unread, for the doctor's `forge route` row.
+#[test]
+fn a_new_name_where_the_sign_in_may_not_read_the_forges_rules_is_refused_and_the_repo_marked() {
+    let asked: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+    let rules = asked.clone();
+    let scene = Scene::with_protection(Arc::new(move |_| {
+        Arc::new(ForgeRulesOf(rules.clone())) as Arc<dyn protection::ProtectionReads>
+    }));
+    let params = scene.start("chat-1", "run-1", "/p/one");
+
+    let refused = push_create(&scene, "run-1", &params.sentinel, "unread/new");
+    assert!(
+        matches!(refused, Outcome::Refused(Refusal::ForgeRulesUnread(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        scene.routes.forge_rules_unread(Path::new("/p/one")),
+        ["github.com/acme/app"]
+    );
+    assert!(
+        scene
+            .routes
+            .forge_rules_unread(Path::new("/p/two"))
+            .is_empty()
     );
 }
 

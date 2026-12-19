@@ -4055,3 +4055,70 @@ fn sandbox_state_once_reads_the_project_again_for_an_ask_after_a_change() {
     .unwrap();
     assert!(state_once(&held).on, "an answer from before the ask");
 }
+
+/// #3409: a tool's standing Allow is listed for its project, says where what it was given for no
+/// longer holds, and Remove audits it and takes it away.
+#[test]
+fn a_tools_standing_allow_is_listed_says_when_it_no_longer_holds_and_remove_takes_it_away() {
+    let (root, config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let browsers = crate::chatbrowsers::ChatBrowsers::default()
+        .keeping_answers(root.path(), Some(config.path()));
+    let kept = browsers.pool_opt_ins().allow_tool(
+        &purlis_core::poollogins::ToolUse {
+            project: root.path(),
+            persona: "devops",
+            tool: "kubectl",
+            vault: "cluster",
+            declared: "digest",
+        },
+        purlis_core::poollogins::Bound {
+            pool: "ci".into(),
+            definition: "d".into(),
+            image: "i".into(),
+            runner: "01JB0RUNNER0000000000000000".into(),
+            runner_key: "ab".repeat(32),
+            runner_image: "i".into(),
+            pod: String::new(),
+            engine: "this machine's Docker".into(),
+            marked: false,
+        },
+        1_800_000_000,
+    );
+    assert_eq!(kept, purlis_core::poollogins::ToolAllow::Kept);
+
+    let rows = pool_tool_rows(root.path(), &browsers);
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].what, GrantWhat::PoolTool);
+    assert_eq!(rows[0].target, "kubectl on ci");
+    assert_eq!(rows[0].persona.as_deref(), Some("devops"));
+    assert_eq!(
+        rows[0].waiting.as_deref(),
+        Some(
+            "No longer holds: the tool is not declared and allowed here any more. The next use \
+             asks again."
+        )
+    );
+
+    let (persona, tool, pool) = pool_tool_of(&rows[0].id).expect("its id names it");
+    let seen = std::sync::Mutex::new(Vec::new());
+    let audit = |_: Option<u32>, audited: &sandbox::grant::Audited<'_>| {
+        seen.lock().unwrap().push((
+            audited.granted,
+            audited.what.to_owned(),
+            audited.target.to_owned(),
+        ));
+        Ok(())
+    };
+    revoke_pool_tool(root.path(), &browsers, persona, tool, pool, &audit).expect("removed");
+
+    assert!(pool_tool_rows(root.path(), &browsers).is_empty());
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![(
+            false,
+            "pool-tool".to_owned(),
+            "devops: kubectl on ci".to_owned()
+        )]
+    );
+}

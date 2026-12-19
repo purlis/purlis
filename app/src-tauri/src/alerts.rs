@@ -394,6 +394,28 @@ pub async fn put_away_arrived_files(
     .await
 }
 
+/// What the Inbox calls [`not_fetched`].
+pub(crate) const NOT_FETCHED: &str = "work still on a runner";
+
+/// **One Notice for each repository whose commits did not come back from a pool for their size**
+/// (#9793): there until they do. Its way out is where the project's chats run.
+fn not_fetched(root: &Path) -> Vec<AlertRow> {
+    crate::runnercode::too_large_to_fetch(root)
+        .into_iter()
+        .map(|detail| AlertRow {
+            severity: "warn".to_owned(),
+            subject: NOT_FETCHED.to_owned(),
+            detail,
+            workspaces: Vec::new(),
+            since: None,
+            way: AlertWay::Settings {
+                group: "project.runs".to_owned(),
+                setting: None,
+            },
+        })
+        .collect()
+}
+
 /// Seconds since the epoch, as the journal writes them.
 fn now() -> f64 {
     std::time::SystemTime::now()
@@ -435,6 +457,7 @@ fn rows(root: &Path) -> (Vec<AlertRow>, Option<String>) {
             .chain(requests_red(root))
             .chain(left_messages(root))
             .chain(arrived_files(root))
+            .chain(not_fetched(root))
             .collect(),
         reading.stopped,
     )

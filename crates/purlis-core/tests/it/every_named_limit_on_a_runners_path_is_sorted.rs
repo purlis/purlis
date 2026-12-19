@@ -46,6 +46,7 @@ const TREES: &[&str] = &[
     "app/src-tauri/src/runnerlinks.rs",
     "app/src-tauri/src/poolprofiles.rs",
     "app/src-tauri/src/runnercode.rs",
+    "app/src-tauri/src/routedsessions.rs",
     "app/src-tauri/src/forgeroute/forwarded.rs",
     "crates/session-protocol/src/code.rs",
     "crates/session-protocol/src/forge.rs",
@@ -62,10 +63,52 @@ const TREES: &[&str] = &[
 /// Every one: its file, its name, its group, and why.
 const SORTED: &[(&str, &str, Group, &str)] = &[
     (
+        "app/src-tauri/src/routedsessions.rs",
+        "FETCH_BACK_AT_MOST_EVERY",
+        Internal,
+        "how purlis waits or looks: the gap between the fetches the window's focus asks for",
+    ),
+    (
+        "app/src-tauri/src/routedsessions.rs",
+        "COMMITS_FETCHED_AT_MOST_EVERY",
+        Internal,
+        "how purlis waits or looks: the gap between the fetches a pool's commits ask for, the last of them always fetched (#9796)",
+    ),
+    (
         "crates/host/src/code.rs",
         "TRANSFER_WITHIN",
         Security,
         "how long a send that names no bounds of its own holds a runner's transfer; a pool's codeSendTime is given with each send (1.65), up to LONGEST_TRANSFER_SECS",
+    ),
+    (
+        "crates/host/src/code/partials.rs",
+        "KEPT_FOR",
+        Internal,
+        "how long a runner keeps a cut-off send's bytes after its last one: all of them can be sent again (#9353)",
+    ),
+    (
+        "crates/host/src/code/partials.rs",
+        "SWEPT_EVERY",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
+        "crates/host/src/code/partials.rs",
+        "MOST_OF_A_REPOSITORY",
+        Security,
+        "bounds what a peer can make a runner's disk hold of one repository: two partial sends, each held to the send's own size limit",
+    ),
+    (
+        "crates/purlis-core/src/codelink/kept.rs",
+        "KEPT_FOR",
+        Internal,
+        "how long the desktop keeps a send's bundle: all of it can be made again (#9356)",
+    ),
+    (
+        "crates/purlis-core/src/codelink/kept.rs",
+        "MOST_BYTES",
+        Internal,
+        "what the desktop's kept bundles take on disk, the oldest going first (#9356)",
     ),
     (
         "crates/purlis-core/src/codelink.rs",
@@ -90,6 +133,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "ATTR_SOURCE_SINCE",
         Internal,
         "what the format or a tool holds: the first git with --attr-source",
+    ),
+    (
+        "crates/purlis-core/src/codelink/moving.rs",
+        "MOST_NOTED",
+        Internal,
+        "how many branch tips one send notes as a fetch's base: past it, a fetch back only carries more (#9793)",
+    ),
+    (
+        "crates/session-protocol/src/session.rs",
+        "MOST_SHALLOW",
+        Security,
+        "how many commits one send may have a runner record as cut: each is a line the host writes into a repository's shallow file (#9929)",
     ),
     (
         "crates/purlis-core/src/codelink/seed.rs",
@@ -132,6 +187,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "MOST_PARTS",
         Security,
         "bounds what a window's address can make a runner's host name and make: the most parts of a repository's path",
+    ),
+    (
+        "crates/purlis-core/src/codelink/choice.rs",
+        "MIB",
+        Internal,
+        "what a format or tool holds: the bytes of a MiB, to read a floor given in MiB (#9364)",
+    ),
+    (
+        "crates/purlis-core/src/codelink/wants.rs",
+        "PROOF_WITHIN",
+        Internal,
+        "how purlis waits or looks: how long git may take to read one want's history whole in the desktop's own clone (#9363)",
     ),
     (
         "crates/purlis-core/src/codelink/held.rs",

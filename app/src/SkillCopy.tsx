@@ -100,7 +100,8 @@ export function SkillCopy({
   const reserved = isReservedName(wanted);
   const describedAs = description.trim();
   const same = name !== "" && describedAs === descriptionOf(name).trim();
-  const ready = !busy && name !== "" && wanted !== "" && !reserved && describedAs !== "" && !same;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = name !== "" && wanted !== "" && !reserved && describedAs !== "" && !same;
   const levelPicker = picking(
     levels.map((one) => one.level),
     (one) => labelOf(levels, one),
@@ -126,8 +127,10 @@ export function SkillCopy({
         children: busy ? "Copying…" : "Make the copy",
         reserve: ["Make the copy", "Copying…"],
         isDisabled: !ready,
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
         onPress: () => {
-          if (ready) onCopy(name, level, wanted, describedAs);
+          if (ready && !busy) onCopy(name, level, wanted, describedAs);
         },
       }}
       data-testid="skill-copy"

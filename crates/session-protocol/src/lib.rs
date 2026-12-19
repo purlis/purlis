@@ -78,6 +78,7 @@
 //! terminal's from `Engine::snapshot` and the session's output), and a [`session::Host`]. What each scope may call is [`grants`]' one table (FD-27), which
 //! [`session::serve`] checks before any host hears of a command.
 
+pub mod asks;
 pub mod auth;
 pub mod browsing;
 pub mod code;
@@ -88,6 +89,7 @@ pub mod hostlink;
 pub mod link;
 #[cfg(unix)]
 pub mod local;
+pub mod phones;
 mod priority;
 pub mod probe;
 pub mod session;

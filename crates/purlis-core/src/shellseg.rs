@@ -68,6 +68,7 @@
 
 use crate::guardcaps::MAX_NESTING;
 use crate::memstore::is_python_space;
+use crate::shellsubst::Hashes;
 
 /// The characters [`Lexer`] treats as punctuation, and which it emits as a glued RUN.
 ///
@@ -202,9 +203,6 @@ fn opens_equals_substitution(prev: &Tok, paren: &Tok) -> bool {
 /// them quoting starts again from nothing — so they are on the stack but are not "quoted".
 /// `$"…"` is not here because it opens the same `"` context an ordinary double quote does.
 const QUOTED_CONTEXTS: [&str; 3] = ["'", "\"", "$'"];
-
-/// What may stand in front of the `#` that begins a comment.
-const BEFORE_COMMENT: &str = " \t\n;|&()<>";
 
 /// One token, plus whether the shell would INTERPRET its text as punctuation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -424,6 +422,8 @@ const SPLIT_CFG: Cfg = Cfg {
 struct Lexer {
     cfg: Cfg,
     instream: NewlineKeepingStream,
+    /// Which `#` go on with a word, where the lexer stands between words (#9791).
+    hashes: Hashes,
     state: St,
     /// The token being read. One buffer for the whole line, cleared at each token's end, so a
     /// token costs one allocation, its own text, rather than one for each time it grows (#8790).
@@ -533,12 +533,15 @@ struct BraceMark {
 
 impl Lexer {
     fn new(cmd: &str, cfg: Cfg) -> Self {
+        let s: Vec<char> = cmd.chars().collect();
         Self {
             cfg,
-            instream: NewlineKeepingStream {
-                s: cmd.chars().collect(),
-                i: 0,
+            hashes: if cfg.comments {
+                Hashes::of(&s)
+            } else {
+                Hashes::default()
             },
+            instream: NewlineKeepingStream { s, i: 0 },
             state: St::Space,
             token: String::new(),
             pushback_chars: Vec::new(),
@@ -668,7 +671,15 @@ impl Lexer {
                             // is the shell's, so no guard can read the line (#8598 round 2).
                             met_an_unreadable_line();
                         }
-                        self.instream.readline();
+                        // The last character read, and not one of those still pushed back.
+                        let at = self.instream.i - 1 - self.pushback_chars.len();
+                        if self.hashes.in_a_word(at) {
+                            self.token.clear();
+                            self.token.push(c);
+                            self.set_state(St::Word);
+                        } else {
+                            self.instream.readline();
+                        }
                     } else if c == ESCAPE {
                         escapedstate = St::Word;
                         self.before_esc = (self.bare, self.start);
@@ -1397,6 +1408,12 @@ std::thread_local! {
     /// Whether a walk has read a `case` as the shell does since the innermost
     /// [`on_either_reading`] began ([`met_a_case`]).
     static READ_A_CASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether every `#` is read as before #9791, a comment wherever what stands right before it
+    /// looks like a word's end: the second reading of [`on_either_hash_reading`].
+    static HASHES_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a reader has read such a `#` as word text since the innermost
+    /// [`on_either_hash_reading`] began ([`met_a_hash_in_a_word`]).
+    static READ_A_HASH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether the line being judged may define a function anywhere
     /// ([`reading_as_before_where_a_function_may_be_defined`]): every text of it is read as
     /// before O5 (round 5).
@@ -1449,6 +1466,9 @@ pub(crate) fn reading_as_before() -> bool {
 /// read** (#9273 round 2): as every guard read the line before #9267, so that reading the
 /// `case` only ever adds to what is refused. A `case` misread, one in a heredoc body or one
 /// never closed, can hide no command that reading finds.
+///
+/// **And where a `#` was read as word text that was a comment before #9791, all of that again
+/// with it read as a comment** ([`on_either_hash_reading`]).
 pub fn on_either_reading<T>(judge: impl FnMut() -> Option<T>) -> Option<T> {
     read_twice(judge, Option::is_some, Option::or)
 }
@@ -1462,25 +1482,71 @@ pub fn on_both_readings<T>(judge: impl FnMut() -> T, both: impl Fn(T, T) -> T) -
     read_twice(judge, |_| false, both)
 }
 
-/// `judge`, and again with no `case` read where a walk read one ([`CasesOff`]) and the first
-/// answer is not `settled`, each reading in turn [`read_twice_braces`], the answers put together
-/// by `both`.
+/// **`judge`, and, where a reader in it read a `#` as word text that looks like a comment's
+/// ([`crate::shellsubst::Hashes`]), `judge` again with each such `#` read as a comment** (#9791),
+/// as every reader but the substitutions' read it before. So reading one as text only ever adds
+/// to what is refused, and where bash reads one as text and zsh as a comment (`x=(a)#b`), what
+/// either runs is judged.
+pub fn on_either_hash_reading<T>(judge: impl FnMut() -> Option<T>) -> Option<T> {
+    read_twice_hashes(judge, &Option::is_some, &Option::or)
+}
+
+/// `judge` on every reading of [`on_either_reading`], the answers put together by `both`, until
+/// one is `settled`.
 fn read_twice<T>(
     mut judge: impl FnMut() -> T,
     settled: impl Fn(&T) -> bool,
     both: impl Fn(T, T) -> T,
 ) -> T {
+    read_twice_hashes(
+        || read_twice_cases(&mut judge, &settled, &both),
+        &settled,
+        &both,
+    )
+}
+
+/// `judge`, and again with every `#` read as before ([`HashesOff`]) where a reader read one as
+/// word text and the first answer is not `settled`, the two put together by `both`. Inside
+/// another second reading it is read once: the reading around that one reads it both ways.
+fn read_twice_hashes<T>(
+    mut judge: impl FnMut() -> T,
+    settled: &impl Fn(&T) -> bool,
+    both: &impl Fn(T, T) -> T,
+) -> T {
+    if HASHES_OFF.get() || CASES_OFF.get() || BRACES_OFF.get() {
+        return judge();
+    }
+    let _restore = KeepsOuter::new(&READ_A_HASH);
+    let first = judge();
+    if !READ_A_HASH.get() || settled(&first) {
+        return first;
+    }
+    let second = {
+        let _as_before = HashesOff::on();
+        judge()
+    };
+    both(first, second)
+}
+
+/// `judge`, and again with no `case` read where a walk read one ([`CasesOff`]) and the first
+/// answer is not `settled`, each reading in turn [`read_twice_braces`], the answers put together
+/// by `both`.
+fn read_twice_cases<T>(
+    mut judge: impl FnMut() -> T,
+    settled: &impl Fn(&T) -> bool,
+    both: &impl Fn(T, T) -> T,
+) -> T {
     if BRACES_OFF.get() || CASES_OFF.get() {
-        return read_twice_braces(judge, &settled, &both);
+        return read_twice_braces(judge, settled, both);
     }
     let _restore = KeepsOuter::new(&READ_A_CASE);
-    let first = read_twice_braces(&mut judge, &settled, &both);
+    let first = read_twice_braces(&mut judge, settled, both);
     if !READ_A_CASE.get() || settled(&first) {
         return first;
     }
     let second = {
         let _no_case = CasesOff::on();
-        read_twice_braces(&mut judge, &settled, &both)
+        read_twice_braces(&mut judge, settled, both)
     };
     both(first, second)
 }
@@ -1509,24 +1575,69 @@ fn read_twice_braces<T>(
 }
 
 /// Which of [`on_either_reading`]'s readings is read now: whether [`lex`] reads every `${` the
-/// old way, and whether [`walk_segments`] reads no `case`. A cache of what a text reads as keys
-/// on it, since the text alone no longer says.
-pub(crate) fn reading_now() -> (bool, bool, bool) {
-    (BRACES_OFF.get(), CASES_OFF.get(), AS_BEFORE.get())
+/// old way, whether [`walk_segments`] reads no `case`, whether the line is read as before O5,
+/// and whether every `#` is read as before #9791. A cache of what a text reads as keys on it,
+/// since the text alone no longer says.
+pub(crate) type ReadingNow = (bool, bool, bool, bool);
+
+/// The [`ReadingNow`].
+pub(crate) fn reading_now() -> ReadingNow {
+    (
+        BRACES_OFF.get(),
+        CASES_OFF.get(),
+        AS_BEFORE.get(),
+        HASHES_OFF.get(),
+    )
+}
+
+/// Whether every `#` is read now as before #9791 ([`on_either_hash_reading`]).
+pub(crate) fn hashes_read_as_before() -> bool {
+    HASHES_OFF.get()
+}
+
+/// Reports to the innermost [`on_either_hash_reading`] that a reader read a `#` as word text
+/// that it read as a comment before #9791 ([`crate::shellsubst::Hashes::in_a_word`]).
+pub(crate) fn met_a_hash_in_a_word() {
+    READ_A_HASH.set(true);
 }
 
 /// Reports to the innermost [`on_either_reading`] that a walk read a `case` as the shell does
-/// ([`walk_segments`]), as a reading kept from before does again on a hit.
-pub(crate) fn met_a_case() {
+/// ([`walk_segments`]).
+fn met_a_case() {
     READ_A_CASE.set(true);
 }
 
-/// `read`, and whether a walk inside it read a `case` as the shell does ([`met_a_case`]): what
-/// a cache keeps with a reading, to report it again on a hit.
-pub(crate) fn case_read_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
-    let _restore = KeepsOuter::new(&READ_A_CASE);
+/// What a reading met that [`on_either_reading`] reads twice: what a cache keeps with a
+/// reading, to report it again on a hit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Met {
+    /// A `case` read as the shell does ([`met_a_case`]).
+    pub(crate) a_case: bool,
+    /// A `#` read as word text ([`met_a_hash_in_a_word`]).
+    pub(crate) a_hash: bool,
+}
+
+impl Met {
+    /// Reports it again, as the reading it was kept with did.
+    pub(crate) fn report(self) {
+        if self.a_case {
+            met_a_case();
+        }
+        if self.a_hash {
+            met_a_hash_in_a_word();
+        }
+    }
+}
+
+/// `read`, and what a reader inside it [`Met`].
+pub(crate) fn met_within<T>(read: impl FnOnce() -> T) -> (T, Met) {
+    let _restore = (KeepsOuter::new(&READ_A_CASE), KeepsOuter::new(&READ_A_HASH));
     let answer = read();
-    (answer, READ_A_CASE.get())
+    let met = Met {
+        a_case: READ_A_CASE.get(),
+        a_hash: READ_A_HASH.get(),
+    };
+    (answer, met)
 }
 
 /// `read`, and whether [`lex`] split a word inside a `${…}` while it ran: what
@@ -1553,6 +1664,23 @@ impl CasesOff {
 impl Drop for CasesOff {
     fn drop(&mut self) {
         CASES_OFF.set(false);
+    }
+}
+
+/// **Every `#` is read as before #9791 while this lives** ([`on_either_hash_reading`]), and as
+/// the shell reads it again once it is dropped, a panic's unwinding included.
+struct HashesOff;
+
+impl HashesOff {
+    fn on() -> Self {
+        HASHES_OFF.set(true);
+        Self
+    }
+}
+
+impl Drop for HashesOff {
+    fn drop(&mut self) {
+        HASHES_OFF.set(false);
     }
 }
 
@@ -1731,25 +1859,23 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
     // function of the text, so the last few large ones are kept; the one effect it has, the
     // report of a reading nested too deep, is made again on a hit.
     let reading = reading_now();
-    if let Some((unread, cased, readings)) = LARGE_READINGS.with(|kept| {
+    if let Some((unread, met, readings)) = LARGE_READINGS.with(|kept| {
         kept.borrow()
             .iter()
             .find(|(text, read, ..)| text == cmd && *read == reading)
-            .map(|(_, _, unread, cased, readings)| (*unread, *cased, readings.clone()))
+            .map(|(_, _, unread, met, readings)| (*unread, *met, readings.clone()))
     }) {
         report(unread);
-        if cased {
-            met_a_case();
-        }
+        met.report();
         return readings;
     }
-    let ((readings, unread), cased) = case_read_within(|| unread_within(|| read_segments(cmd)));
+    let ((readings, unread), met) = met_within(|| unread_within(|| read_segments(cmd)));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
         if kept.len() >= LARGE_READINGS_KEPT {
             kept.remove(0);
         }
-        kept.push((cmd.to_owned(), reading, unread, cased, readings.clone()));
+        kept.push((cmd.to_owned(), reading, unread, met, readings.clone()));
     });
     readings
 }
@@ -1760,16 +1886,10 @@ const LARGE_READING: usize = 4096;
 /// body, with room for the merge reading's.
 const LARGE_READINGS_KEPT: usize = 4;
 
-/// A large text [`segment_readings`] kept: the text, whether every `${` in it was read the old
-/// way and whether no `case` was read ([`reading_now`]), whether its walk met a nesting past
-/// [`MAX_NESTING`], whether it read a `case` ([`met_a_case`]), and its readings.
-type KeptReading = (
-    String,
-    (bool, bool, bool),
-    Option<Unread>,
-    bool,
-    Vec<Reading>,
-);
+/// A large text [`segment_readings`] kept: the text, the reading it was read on
+/// ([`reading_now`]), whether its walk met a nesting past [`MAX_NESTING`], what it met that is
+/// read twice ([`Met`]), and its readings.
+type KeptReading = (String, ReadingNow, Option<Unread>, Met, Vec<Reading>);
 
 std::thread_local! {
     /// The large texts [`segment_readings`] has read on this thread, each with whether it was
@@ -2481,6 +2601,7 @@ fn scan(line: &str) -> (Vec<bool>, Vec<(usize, Backtick)>) {
 pub fn splice_continuations(cmd: &str) -> String {
     let chars: Vec<char> = cmd.chars().collect();
     let q = quote_map(cmd);
+    let hashes = Hashes::of(&chars);
     let n = chars.len();
     let mut out = String::new();
     let mut in_comment = false;
@@ -2496,7 +2617,8 @@ pub fn splice_continuations(cmd: &str) -> String {
         if !in_comment
             && c == '#'
             && !q[i]
-            && (i == 0 || (BEFORE_COMMENT.contains(chars[i - 1]) && !q[i - 1]))
+            && (i == 0 || !q[i - 1])
+            && hashes.begins_a_comment(&chars, i)
         {
             in_comment = true;
         }
@@ -2769,6 +2891,51 @@ mod tests {
                 segment_argv_as_a_reader_of_no_case(&cmd),
                 "round {round}"
             );
+        }
+    }
+
+    /// #9791: a `#` that goes on with a word hides nothing, and the line is judged again with it
+    /// read as a comment, so that no line is refused less than it was.
+    #[test]
+    fn a_hash_that_goes_on_with_a_word_is_read_both_ways() {
+        let segments = |cmd: &str| {
+            let mut readings = Vec::new();
+            let _: Option<()> = on_either_reading(|| {
+                readings.push(segment_argv(cmd));
+                None
+            });
+            readings
+        };
+        let holds = |segs: &[Vec<String>], program: &str| segs.iter().any(|s| s[0] == program);
+        for cmd in [
+            "echo $(a)#b; run it",
+            "echo `a`#b; run it",
+            "echo $(a)#$(run it)",
+            "x=(a)#b; run it",
+            "echo $(a)#b \"; run it",
+        ] {
+            let read = segments(cmd);
+            assert_eq!(read.len(), 2, "{cmd:?}");
+            assert!(holds(&read[0], "run"), "{cmd:?}: {read:?}");
+            assert!(!holds(&read[1], "run"), "{cmd:?}: {read:?}");
+        }
+        for cmd in ["(a)#b; run it", "echo $(a) #b; run it", "echo a#b; c"] {
+            assert_eq!(segments(cmd).len(), 1, "{cmd:?}");
+        }
+    }
+
+    /// What a cached reading met is reported again on a hit, or a long line would be read once.
+    #[test]
+    fn a_long_line_with_such_a_hash_is_read_both_ways_each_time() {
+        let cmd = format!("echo $(a)#b; run it; echo {}", "x ".repeat(LARGE_READING));
+        for _ in 0..2 {
+            let mut readings = 0;
+            let _: Option<()> = on_either_reading(|| {
+                readings += 1;
+                let _ = segment_readings(&cmd);
+                None
+            });
+            assert_eq!(readings, 2);
         }
     }
 }

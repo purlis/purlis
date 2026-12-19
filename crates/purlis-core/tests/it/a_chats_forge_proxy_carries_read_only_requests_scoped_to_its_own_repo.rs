@@ -219,6 +219,62 @@ fn a_group_that_holds_the_repo_or_could_widen_the_search_is_refused() {
     }
 }
 
+/// A query as `GET /search/issues?q=` carries it: every byte but a letter or a digit escaped.
+fn search_target(q: &str) -> String {
+    let escaped: String = url::form_urlencoded::byte_serialize(q.as_bytes()).collect();
+    format!("/search/issues?q={escaped}")
+}
+
+/// #7689 (items 2 and 4): a qualifier that says which repos is refused in any case and after any
+/// leading punctuation, on GraphQL and on REST alike, and nothing beyond ASCII outside a quoted
+/// value is read.
+#[test]
+fn a_scope_qualifier_in_any_case_or_after_any_punctuation_is_refused_on_graphql_and_rest() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for q in [
+        // Any case, beside a valid `repo:`.
+        "repo:acme/app -REPO:acme/other",
+        "repo:acme/app USER:acme",
+        "repo:acme/app Owner:acme",
+        "repo:acme/app rEpO:acme/other",
+        "repo:acme/app ORG:acme",
+        "REPO:\"acme/app\"",
+        "repo:acme/app REPO:\"acme/other\"",
+        // Any leading punctuation, not only `(`, `-`, `+` and `!`.
+        "repo:acme/app ,org:acme",
+        "repo:acme/app #org:acme",
+        "repo:acme/app .user:acme",
+        "repo:acme/app ~owner:acme",
+        "repo:acme/app *team:acme/core",
+        "repo:acme/app @enterprise:acme",
+        "repo:acme/app ;repo:acme/other",
+        "repo:acme/app #ORG:\"acme\"",
+        // Beyond ASCII outside a quote: a full-width colon, a Kelvin sign, a long s.
+        "repo:acme/app org\u{FF1A}acme",
+        "repo:acme/app \u{212A}:x org:acme",
+        "repo:acme/app u\u{017F}er:acme",
+    ] {
+        let out = issue_search(&s, q);
+        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        let target = search_target(q);
+        let out = get(&s, &target);
+        assert!(is_refused(&out, Refusal::OtherRepo), "{target}: {out:?}");
+    }
+    // Beyond ASCII inside a quoted value with a colon: never carried, whatever it is told.
+    for q in [
+        "repo:acme/app label:\"\u{212A}: x\"",
+        "repo:acme/app label:\"u\u{017F}er: acme\"",
+        "repo:acme/app label:\"type\u{FF1A} bug\"",
+    ] {
+        let out = issue_search(&s, q);
+        assert!(!forwarded(&out), "{q}: {out:?}");
+        let target = search_target(q);
+        let out = get(&s, &target);
+        assert!(!forwarded(&out), "{target}: {out:?}");
+    }
+}
+
 #[test]
 fn a_group_that_holds_an_operator_is_refused_as_the_operator() {
     purlis_core::unsteered!();

@@ -3,7 +3,8 @@
 
 //! **The week's measures of asking** (ADR 0121 decision 18, #6021): for one project on this
 //! machine, how many asks the person answered in Asks in the last seven days, the median time
-//! from an ask being raised to its answer, and how many asks its rules saved.
+//! from an ask being raised to its answer, how long those asks waited for the person in all
+//! (#9766), and how many asks its rules saved. They are counted on this machine and sent nowhere.
 //!
 //! Each is read from what is kept already, and nothing is kept for them: the answers in
 //! [`super::Record`], and for the asks saved, the connections purlis's own proxy carried for the
@@ -38,6 +39,9 @@ pub struct Measures {
     /// The median time from raised to answered, in seconds, over the asks whose raising is known;
     /// none where none is.
     pub median_secs: Option<u64>,
+    /// **How long the week's asks waited for the person in all** (#9766): the sum of the times
+    /// from raised to answered, over the asks whose raising is known; none where none is.
+    pub waited_secs: Option<u64>,
     /// The asks its rules saved in the last seven days.
     pub saved: u32,
 }
@@ -63,6 +67,7 @@ pub fn measures(record: &Record, project: &str, connections: &[Entry], now: u64)
         .fold(0_u32, u32::saturating_add);
     Measures {
         asks: u32::try_from(week.len()).unwrap_or(u32::MAX),
+        waited_secs: total(&waits),
         median_secs: median(waits),
         saved,
     }
@@ -127,6 +132,15 @@ fn chat_of(line: &Entry) -> String {
         (None, None, Some(name)) => format!("name:{name}"),
         (None, None, None) => String::new(),
     }
+}
+
+/// The sum of `values`, held at `u64::MAX`; none where there are none.
+pub fn total(values: &[u64]) -> Option<u64> {
+    (!values.is_empty()).then(|| {
+        values
+            .iter()
+            .fold(0_u64, |all, one| all.saturating_add(*one))
+    })
 }
 
 /// The median of `values`: the mean of the middle two where there are an even number.

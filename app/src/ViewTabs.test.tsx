@@ -151,6 +151,7 @@ const vaultOf = (name: string): VaultContents => ({
   identity_unset_elsewhere: [],
   identity: [],
   identity_in_app_env: [],
+  left_behind: [],
 });
 const vaultList = () =>
   ["ops", ...made].map((name) => {

@@ -654,7 +654,7 @@ fn identity_unset(
     if identity::kept(source) {
         return kept_token_missing(ctx, vault, target, keyring);
     }
-    if identity::in_keyring(ctx, vault) {
+    if identity::holds(ctx, vault, source) {
         let why = keyring.map_or_else(
             || Markup::from(format!("{} holds no token for it", keyring::STORE_NAME)),
             |e| e.message,

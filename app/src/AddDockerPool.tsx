@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from "react";
+import { useRefusalFocus } from "./refusalFocus";
 import {
   commands,
   type ClusterPoolKey,
@@ -240,6 +241,8 @@ function AddDockerPool({
   const [width, setWidth] = useDrafted("docker", "width");
   const [trouble, setTrouble] = useState<string | undefined>();
   const [adding, setAdding] = useState(false);
+  // Its fields are disabled while it works: a refusal gives the keyboard back (#9850).
+  const keyboard = useRefusalFocus(adding);
   const named =
     releaseImage?.state === "ours" || releaseImage?.state === "newer"
       ? releaseImage.image
@@ -271,10 +274,14 @@ function AddDockerPool({
       width: widthPixels,
     };
     setTrouble(undefined);
+    keyboard.hold();
     setAdding(true);
     const refused = await addPool(asked);
     setAdding(false);
-    if (refused !== undefined) setTrouble(refused);
+    if (refused !== undefined) {
+      setTrouble(refused);
+      keyboard.give();
+    }
   };
 
   const limit = (
@@ -316,7 +323,10 @@ function AddDockerPool({
       main={{
         children: adding ? "Making its runner…" : "Add pool",
         reserve: ["Add pool", "Making its runner…"],
-        isDisabled: adding,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal,
+        // or goes back to the field Return was pressed in. `add` refuses a second press.
+        "aria-disabled": adding || undefined,
+        "aria-busy": adding,
         onPress: () => void add(),
       }}
     >
@@ -438,6 +448,8 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
   const [checked, setChecked] = useState<ClusterPoolKey | undefined>();
   const [trouble, setTrouble] = useState<string | undefined>();
   const [busy, setBusy] = useState<"checking" | "adding" | undefined>();
+  // Its fields are disabled while it works: a refusal gives the keyboard back (#9850).
+  const keyboard = useRefusalFocus(busy !== undefined);
   const [limitOffer, setLimitOffer] = useState<PoolLimitOffer | undefined>();
 
   useEffect(() => {
@@ -487,19 +499,27 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       return;
     }
     setTrouble(undefined);
+    keyboard.hold();
     setBusy("checking");
     const read = await checkClusterPoolKey(kubeconfig, context, pool, pasted);
     setBusy(undefined);
-    if ("trouble" in read) setTrouble(read.trouble);
-    else if (keyNotConfirmed(read, pool.trim()) !== undefined)
-      setTrouble(keyNotConfirmed(read, pool.trim()));
-    else setChecked(read);
+    if ("trouble" in read) {
+      setTrouble(read.trouble);
+      keyboard.give();
+      return;
+    }
+    const unconfirmed = keyNotConfirmed(read, pool.trim());
+    if (unconfirmed !== undefined) {
+      setTrouble(unconfirmed);
+      keyboard.give();
+    } else setChecked(read);
   };
 
   const add = async (vouchWait: number | null = null) => {
     if (busy !== undefined || checked === undefined || context === undefined) return;
     setTrouble(undefined);
     setLimitOffer(undefined);
+    keyboard.hold();
     setBusy("adding");
     const refused = await addClusterPool({
       name,
@@ -512,6 +532,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
     setBusy(undefined);
     if (refused === undefined) return;
     setTrouble(refused.words);
+    keyboard.give();
     // Out of the wait for its runner, what to raise it to came with the refusal (spec #4275).
     setLimitOffer(refused.limit ?? undefined);
   };
@@ -537,7 +558,10 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       main={{
         children: main,
         reserve: ["Check its key", "Reading its key…", "Add pool", "Claiming its runner…"],
-        isDisabled: busy !== undefined,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
+        // `check` and `add` each refuse a second press.
+        "aria-disabled": busy !== undefined || undefined,
+        "aria-busy": busy !== undefined,
         onPress: () => void (checked === undefined ? check() : add()),
       }}
     >

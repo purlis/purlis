@@ -133,7 +133,7 @@ fn generated_files_go_and_every_other_file_is_named_as_left_alone() {
              writes it, so somebody edited it by hand. Remove it yourself if it is not wanted.",
             "• left alone .claude/agents/runner.md: hand-written (it does not carry purlis's \
              marker).",
-            "✓ removed 2 generated sub-agent files and rewrote 0 persona keys. Nothing is \
+            "✓ removed 2 generated sub-agent files and changed 0 persona keys. Nothing is \
              committed: the change is in the working tree for the project's next save. To take \
              it back before then: `git restore -- .claude/agents personas`.",
         ]
@@ -181,7 +181,7 @@ fn model_becomes_profile_only_where_the_project_offers_a_profile_of_that_name() 
         "---\nname: ops\nprofile: codex\nrole: Ops\n---\n\n# Ops\n\nmodel: codex stays in \
          prose.\n"
     );
-    assert_eq!(p.read("personas/qa/persona.md"), "---\nmodel: opus\n---\n");
+    assert_eq!(p.read("personas/qa/persona.md"), "---\n---\n");
     assert_eq!(
         p.read("personas/web/persona.md"),
         "---\nprofile: claude\nmodel: codex\n---\n"
@@ -190,14 +190,13 @@ fn model_becomes_profile_only_where_the_project_offers_a_profile_of_that_name() 
         said,
         [
             "✓ personas/ops/persona.md: `model: codex` is now `profile: codex`.",
-            "• personas/qa/persona.md: `model: opus` is no longer read: it named a model for \
-             the generated sub-agent, and this project offers no profile called that on this \
-             machine. A chat as this persona runs on the asking chat's profile, with that \
-             profile's model and its cost, not on `opus`. Name the profile this persona's \
-             chats start on with `profile:`, or delete the line.",
+            "✓ personas/qa/persona.md: removed `model: opus`. It named no profile this machine \
+             offers or the project carries: a chat as this persona runs on the asking chat's \
+             profile, with that profile's model and its cost. Name one with `profile:` to \
+             choose.",
             "• personas/web/persona.md: `model: codex` is no longer read: this persona's \
              profile is named with `profile:`. Delete the line.",
-            "✓ removed 0 generated sub-agent files and rewrote 1 persona key. Nothing is \
+            "✓ removed 0 generated sub-agent files and changed 2 persona keys. Nothing is \
              committed: the change is in the working tree for the project's next save. To take \
              it back before then: `git restore -- .claude/agents personas`.",
         ]
@@ -289,58 +288,61 @@ fn a_harness_colour_purlis_spells_otherwise_is_rewritten_and_any_other_is_report
 }
 
 #[test]
-fn a_key_nothing_reads_is_reported_with_what_widened_and_its_line_is_kept() {
+fn a_key_nothing_reads_is_removed_with_what_widened_said() {
     let p = project();
-    let ops = "---\nrole: Ops\nagent-tools: Read, Bash\ndisallowed-tools: WebFetch\nskills: \
-               deploy\nmemory: project\ndispatch-isolation: worktree\ndescription: Runs the \
-               clusters\n---\n\n# Ops\n";
-    p.write("personas/ops/persona.md", ops);
+    p.write(
+        "personas/ops/persona.md",
+        "---\nrole: Ops\nagent-tools: Read, Bash\ndisallowed-tools: WebFetch\nskills: \
+         deploy\nmemory: project\ndispatch-isolation: worktree\ndescription: Runs the \
+         clusters\n---\n\n# Ops\n",
+    );
     p.write(
         "personas/ops/mcp.json",
         r#"{"mcpServers": {"status": {"type": "http", "url": "https://s.example.com/mcp"}}}"#,
     );
-    p.write("personas/kid/persona.md", "---\nextends: ops\n---\n");
+    // A block list goes with its key, so no item of it is read as another key's.
+    p.write(
+        "personas/kid/persona.md",
+        "---\nextends: ops\nagent-tools:\n  - Read\n---\n",
+    );
 
     let said = p.fix(&[]);
 
-    assert_eq!(p.read("personas/ops/persona.md"), ops);
-    let about = |key: &str| {
+    assert_eq!(
+        p.read("personas/ops/persona.md"),
+        "---\nrole: Ops\ndisallowed-tools: WebFetch\nskills: deploy\ndispatch-isolation: \
+         worktree\ndescription: Runs the clusters\n---\n\n# Ops\n"
+    );
+    assert_eq!(
+        p.read("personas/kid/persona.md"),
+        "---\nextends: ops\n---\n"
+    );
+    let about = |start: &str| {
         said.iter()
-            .find(|line| line.starts_with(&format!("• personas/ops/persona.md: `{key}:`")))
-            .unwrap_or_else(|| panic!("{key}: {said:#?}"))
+            .find(|line| line.starts_with(start))
+            .unwrap_or_else(|| panic!("{start}: {said:#?}"))
             .clone()
     };
-    for key in ["agent-tools", "memory"] {
-        let line = about(key);
-        assert!(
-            line.starts_with(&format!(
-                "• personas/ops/persona.md: `{key}:` is no longer read: "
-            )),
-            "{line}"
-        );
-        assert!(line.contains("(#1460)"), "{line}");
-        assert!(line.ends_with("The line is left where it is."), "{line}");
-    }
-    // D-1451-19: what widened, in the persona's own line of the report.
+    // D-1451-19: what widened, in the persona's own line of the report, with what it held.
+    let tools = about("✓ personas/ops/persona.md: removed `agent-tools: Read, Bash`.");
     assert!(
-        about("agent-tools")
-            .contains("As a sub-agent this persona could not edit files; as a chat it can"),
-        "{}",
-        about("agent-tools")
+        tools.contains("As a sub-agent this persona could not edit files; as a chat it can"),
+        "{tools}"
     );
-    // `dispatch-isolation` is read again (#1453), and so is `skills` (#2768; `persona lint`
-    // checks it, #2934), so the fix says nothing of either.
+    about("✓ personas/ops/persona.md: removed `memory: project`.");
+    // `skills` and `dispatch-isolation` are read again, so nothing is said of them.
     assert!(
-        !said.iter().any(|line| line.contains("`skills:`")),
+        !said.iter().any(|line| line.contains("`skills:")),
         "{said:#?}"
     );
     assert!(
         !said.iter().any(|line| line.contains("dispatch-isolation")),
         "{said:#?}"
     );
-    // `disallowed-tools` is not retired: it says where it holds.
+    assert!(!said.iter().any(|line| line.contains("#1460")), "{said:#?}");
+    // `disallowed-tools` is not retired: it says where it holds, and its line stays.
     assert_eq!(
-        about("disallowed-tools"),
+        about("• personas/ops/persona.md: `disallowed-tools:`"),
         "• personas/ops/persona.md: `disallowed-tools:` is honoured on Claude Code: a chat as \
          this persona is started with those tools denied. On Codex and opencode purlis cannot \
          deny them, so a chat as this persona is refused there, and so is a dispatch to it."
@@ -360,10 +362,120 @@ fn a_key_nothing_reads_is_reported_with_what_widened_and_its_line_is_kept() {
           `purlis persona lint` says which of them wait for an approval."
         ]
     );
+    assert!(
+        said.last()
+            .unwrap()
+            .starts_with("✓ removed 0 generated sub-agent files and changed 3 persona keys."),
+        "{said:#?}"
+    );
+}
+
+#[test]
+fn a_model_that_names_no_profile_is_removed() {
+    let p = project();
+    p.write(
+        "personas/ops/persona.md",
+        "---\nrole: Ops\nmodel: opus\n---\n",
+    );
+    // Beside a `profile:` line `model:` is never read, whatever the chain above it names.
+    p.write(
+        "personas/named/persona.md",
+        "---\nextends: base\nprofile: codex\nmodel: haiku\n---\n",
+    );
+    p.write(
+        "personas/base/persona.md",
+        "---\nrole: Base\nmodel: codex\n---\n",
+    );
+
+    let said = p.fix(&["codex"]);
+
+    assert_eq!(p.read("personas/ops/persona.md"), "---\nrole: Ops\n---\n");
     assert_eq!(
-        said.last().unwrap(),
-        "✓ no generated persona sub-agent file to remove and no persona key to carry over: \
-         nothing was changed."
+        p.read("personas/named/persona.md"),
+        "---\nextends: base\nprofile: codex\n---\n"
+    );
+    assert!(
+        said.iter().any(|line| line
+            .starts_with("✓ personas/ops/persona.md: removed `model: opus`. It named no profile")),
+        "{said:#?}"
+    );
+}
+
+#[test]
+fn a_model_that_stands_in_front_of_a_parent_s_profile_is_kept_and_said() {
+    // Removing it would move this persona's chats onto the parent's profile.
+    let p = project();
+    p.write(
+        "personas/base/persona.md",
+        "---\nrole: Base\nmodel: work\n---\n",
+    );
+    let kid = "---\nextends: base\nmodel: opus\n---\n";
+    p.write("personas/kid/persona.md", kid);
+
+    let said = p.fix_where(&["work"], &[], &|_| true);
+
+    assert_eq!(p.read("personas/kid/persona.md"), kid);
+    assert!(
+        said.iter().any(
+            |line| line.starts_with("• personas/kid/persona.md: `model: opus`")
+                && line.contains("`base`")
+        ),
+        "{said:#?}"
+    );
+}
+
+#[test]
+fn a_parent_s_model_is_left_while_a_child_s_own_model_hides_it() {
+    // #9731. The kid's `model: opus` names no profile, so its chats start on the asking chat's
+    // profile. A `profile: work` line in its parent would move them onto `work`.
+    let p = project();
+    let base = "---\nrole: Base\nmodel: work\n---\n";
+    p.write("personas/base/persona.md", base);
+    let kid = "---\nextends: base\nmodel: opus\n---\n";
+    p.write("personas/kid/persona.md", kid);
+    // A child with no `model:` of its own already starts on `work`: no move for it.
+    p.write("personas/heir/persona.md", "---\nextends: base\n---\n");
+
+    let said = p.fix_where(&["work"], &["work"], &|_| true);
+
+    assert_eq!(p.read("personas/base/persona.md"), base);
+    assert_eq!(p.read("personas/kid/persona.md"), kid);
+    assert!(
+        said.iter().any(|line| line
+            == "• personas/base/persona.md: `model: work` names a profile, and it is left as \
+                it is: `kid` extends this persona and its own `model:` hides this one, so a \
+                `profile:` line here would move its chats onto `work`."),
+        "{said:#?}"
+    );
+
+    // Once the child names its profile, nothing hides the parent's line, and it is carried
+    // over.
+    p.write(
+        "personas/kid/persona.md",
+        "---\nextends: base\nprofile: work\n---\n",
+    );
+    p.fix_where(&["work"], &["work"], &|_| true);
+    assert_eq!(
+        p.read("personas/base/persona.md"),
+        "---\nrole: Base\nprofile: work\n---\n"
+    );
+}
+
+#[test]
+fn a_built_in_profile_this_machine_does_not_offer_is_still_a_profile() {
+    // A teammate's machine offers it, so the line is not profile-less.
+    let p = project();
+    let ops = "---\nrole: Ops\nmodel: codex\n---\n";
+    p.write("personas/ops/persona.md", ops);
+
+    let said = p.fix_where(&["claude"], &["claude", "codex"], &|_| true);
+
+    assert_eq!(p.read("personas/ops/persona.md"), ops);
+    assert_eq!(
+        said[0],
+        "• personas/ops/persona.md: `model: codex` names a profile the project carries and \
+         this machine does not offer, so the line is left as it is. On this machine its chats \
+         start on the asking chat's profile."
     );
 }
 
@@ -387,7 +499,7 @@ fn a_generated_file_git_cannot_give_back_is_left_and_named() {
              track it or it has changes that are not committed, so removing it could not be \
              undone. \
              Commit it or remove it yourself, then run this again.",
-            "✓ removed 1 generated sub-agent file and rewrote 0 persona keys. Nothing is \
+            "✓ removed 1 generated sub-agent file and changed 0 persona keys. Nothing is \
              committed: the change is in the working tree for the project's next save. To take \
              it back before then: `git restore -- .claude/agents personas`.",
         ]
@@ -470,18 +582,12 @@ fn a_second_run_changes_nothing_and_says_again_what_it_left() {
     let second = p.fix(&["codex"]);
 
     assert_eq!(tree(&p.root), after, "the second run wrote something");
-    assert_eq!(first.iter().filter(|line| line.starts_with('✓')).count(), 4);
+    assert_eq!(first.iter().filter(|line| line.starts_with('✓')).count(), 5);
     assert_eq!(
         second,
         [
             "• left alone .claude/agents/runner.md: hand-written (it does not carry purlis's \
              marker).",
-            "• personas/ops/persona.md: `agent-tools:` is no longer read: it was the tool \
-             list of the generated sub-agent. As a sub-agent this persona could not edit \
-             files; as a chat it can, and it has every other tool of its harness too. Tool \
-             rules that allow one persona's chats only some tools are not in this version yet \
-             (#1460); `disallowed-tools:` denies a chat the ones it names. The line is left \
-             where it is.",
             "✓ no generated persona sub-agent file to remove and no persona key to carry \
              over: nothing was changed.",
         ]
@@ -610,4 +716,141 @@ fn a_leftover_that_is_a_link_or_holds_something_else_is_left_and_named() {
                 .to_owned(),
         ]
     );
+}
+
+/// The line a parent `base` holds in the #9841 cases: `model: work`, a profile.
+const BASE: &str = "---\nrole: Base\nmodel: work\n---\n";
+const BASE_CARRIED: &str = "---\nrole: Base\nprofile: work\n---\n";
+
+#[test]
+fn a_persona_called_readme_that_extends_a_parent_is_seen_as_its_descendant() {
+    // #9841. `persona names` leaves a flat README out, but it loads as the persona `readme`, and
+    // a chat can be dispatched to it: its own `model: opus` hides the parent's line.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/readme.md",
+        "---\nextends: base\nmodel: opus\n---\n",
+    );
+
+    let said = p.fix_where(&["work"], &["work"], &|_| true);
+
+    assert_eq!(p.read("personas/base/persona.md"), BASE);
+    assert!(
+        said.iter()
+            .any(|line| line.starts_with("• personas/base/persona.md:")
+                && line.contains("`readme` extends this persona")),
+        "{said:#?}"
+    );
+}
+
+#[test]
+fn a_grandchild_that_inherits_a_middle_persona_s_model_names_the_middle_one() {
+    // #9841. `aaa` sorts first and only inherits `mid`'s line: the note names whose line it is.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/mid/persona.md",
+        "---\nextends: base\nmodel: opus\n---\n",
+    );
+    p.write("personas/aaa/persona.md", "---\nextends: mid\n---\n");
+
+    let said = p.fix_where(&["work"], &["work"], &|_| true);
+
+    assert_eq!(p.read("personas/base/persona.md"), BASE);
+    assert!(
+        said.iter().any(|line| line
+            == "• personas/base/persona.md: `model: work` names a profile, and it is left as \
+                it is: `mid` extends this persona and its own `model:` hides this one, so a \
+                `profile:` line here would move its chats onto `work`."),
+        "{said:#?}"
+    );
+}
+
+#[test]
+fn one_run_settles_a_parent_whether_it_sorts_before_or_after_its_child() {
+    // #9841. The child's `model:` names another profile. Once it is carried over, nothing hides
+    // the parent's line, so a run that decides the child first carries both.
+    for (parent, child) in [("base", "kid"), ("zed", "able")] {
+        let p = project();
+        p.write(&format!("personas/{parent}/persona.md"), BASE);
+        p.write(
+            &format!("personas/{child}/persona.md"),
+            &format!("---\nextends: {parent}\nmodel: codex\n---\n"),
+        );
+
+        p.fix(&["work", "codex"]);
+
+        assert_eq!(
+            p.read(&format!("personas/{parent}/persona.md")),
+            BASE_CARRIED,
+            "{parent} before {child}"
+        );
+        assert_eq!(
+            p.read(&format!("personas/{child}/persona.md")),
+            format!("---\nextends: {parent}\nprofile: codex\n---\n")
+        );
+    }
+}
+
+#[test]
+fn a_child_with_profile_none_does_not_hold_its_parent_s_line() {
+    // Its chain's `profile: none` is read and no `model:` is: the parent's line moves no chat.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/kid/persona.md",
+        "---\nextends: base\nprofile: none\nmodel: opus\n---\n",
+    );
+
+    p.fix(&["work"]);
+
+    assert_eq!(p.read("personas/base/persona.md"), BASE_CARRIED);
+}
+
+#[test]
+fn a_child_whose_own_model_is_its_parent_s_does_not_hold_the_parent_s_line() {
+    // Its chats start on `work` before and after: the rewrite goes ahead.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/kid/persona.md",
+        "---\nextends: base\nmodel: work\n---\n",
+    );
+
+    p.fix(&["work"]);
+
+    assert_eq!(p.read("personas/base/persona.md"), BASE_CARRIED);
+    assert_eq!(
+        crate::personaprofile::named_by(&p.root, "kid")
+            .profile
+            .as_deref(),
+        Some("work")
+    );
+}
+
+#[test]
+fn a_readme_spelled_in_capitals_is_a_descendant_where_the_disk_reads_it_as_readme() {
+    // #9841. On a disk that does not tell case apart, `personas/README.md` loads as `readme`,
+    // a persona a chat can be dispatched to. Elsewhere it is no persona, and holds nothing.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/README.md",
+        "---\nextends: base\nmodel: opus\n---\n",
+    );
+    let case_blind = p.has("personas/readme.md");
+
+    let said = p.fix_where(&["work"], &["work"], &|_| true);
+
+    if case_blind {
+        assert_eq!(p.read("personas/base/persona.md"), BASE);
+        assert!(
+            said.iter()
+                .any(|line| line.contains("`readme` extends this persona")),
+            "{said:#?}"
+        );
+    } else {
+        assert_eq!(p.read("personas/base/persona.md"), BASE_CARRIED);
+    }
 }

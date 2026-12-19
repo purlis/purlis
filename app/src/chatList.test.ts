@@ -103,6 +103,7 @@ function world(over: Partial<Now> = {}): { now: Now; offers: Catalogued; palette
     skillStudio: true,
     askable: (session) => session !== 6,
     restartable: (session) => session !== 6,
+    sandboxSwitch: (session) => (session === 6 ? undefined : { to: "without" }),
     linkable: () => true,
     movesTo: (session) => (session === 6 ? [] : ["builds"]),
     workItems: { 1: "PRJ-1" },

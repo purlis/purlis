@@ -154,6 +154,9 @@ pub enum What {
     /// next turn. By number, so what the person said since the list was read is never counted
     /// as had.
     HasFromThePerson { numbers: Vec<u32> },
+    /// **Which of the reports `names` in `folder` the app wrote** (#8411), with nothing
+    /// taken: what a hook asks before it prints them.
+    OwnHandbacks { folder: String, names: Vec<String> },
     /// **The turn has read the reports named `names` in `folder`** ([`crate::handback::waiting`]):
     /// the app takes them off disk, and says which it took and which of those it wrote. Asked by
     /// the chat's own hook as its turn begins, of its own folder, or of its place's at its start.
@@ -305,6 +308,22 @@ pub enum Waited {
 /// one through it; a list row and a turn's roster say "under a chat number no longer known".
 pub const NO_NUMBER_KNOWN: u32 = 0;
 
+/// **What a wait or a cancel of chat 0 is told** (#9842): 0 is no chat's number. A task listed
+/// with no chat yet waits on its chat's question about running without the sandbox and is dealt
+/// one when it starts, and one whose number is no longer known is reached by no number.
+pub fn no_chat_yet() -> String {
+    "chat 0 is no chat yet: a task listed without a number either waits on its chat's question \
+     about running its tasks without the sandbox, and is given a number when it starts, or \
+     finished under a number no longer known. Nothing was done; list your tasks again to find \
+     its number once it has started."
+        .to_owned()
+}
+
+/// Whether `chat` is no chat's number, so a list row leaves it out (#9842).
+fn no_number(chat: &u32) -> bool {
+    *chat == NO_NUMBER_KNOWN
+}
+
 /// **A task's progress notes that wait for the app** (#8260): [`Row::notes_waiting`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NotesWaiting {
@@ -343,7 +362,9 @@ impl NotesWaiting {
 /// One task in a chat's list of the tasks it dispatched.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Row {
-    /// The app's number for the persona chat: what `wait` and `cancel` take.
+    /// The app's number for the persona chat: what `wait` and `cancel` take. Left out, and read
+    /// as [`NO_NUMBER_KNOWN`], where it has none: no chat yet, or none known (#9842).
+    #[serde(default, skip_serializing_if = "no_number")]
     pub chat: u32,
     /// The task's name.
     pub name: String,
@@ -391,6 +412,10 @@ pub struct Row {
     /// How long ago that note was sent, in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noted_secs: Option<u64>,
+    /// **No chat has started for it yet** (#9842): it waits on the person's answer about the
+    /// sandbox, so `chat` is 0, and there is nothing yet to wait on or cancel by a number.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_to_start: bool,
     /// **Whether it is alive** (#3900): its program running, when it last ran a command or
     /// sent a note, and how it stands across the app's restart, or that it is orphaned by one.
     /// None for a finished task, whose program has ended and is said to have, and on a row
@@ -895,6 +920,8 @@ pub enum Landed {
     ReportOwed,
     /// purlis's note that this task, which the chat dispatched, has gone quiet (#1981).
     Quiet(u32),
+    /// A message the person sent this chat from their paired phone (#9764).
+    FromAPhone,
 }
 
 /// What the app does as a task's turn ends while it still owes its report (#1981,
@@ -1299,6 +1326,7 @@ pub fn nudge(landed: &[Landed]) -> String {
         .filter(|one| matches!(one, Landed::FollowUp | Landed::Answer))
         .count();
     let person_answered = landed.contains(&Landed::PersonAnswered);
+    let from_a_phone = landed.contains(&Landed::FromAPhone);
     let answered_for = chats(|one| match one {
         Landed::PersonAnsweredFor(chat) => Some(*chat),
         _ => None,
@@ -1350,6 +1378,9 @@ pub fn nudge(landed: &[Landed]) -> String {
     if person_answered {
         said.push("the person has answered this chat's question".to_owned());
     }
+    if from_a_phone {
+        said.push("the person has sent this chat a message from their phone".to_owned());
+    }
     match answered_for.as_slice() {
         [] => {}
         [one] => said.push(format!(
@@ -1377,6 +1408,7 @@ pub fn nudge(landed: &[Landed]) -> String {
         + questions.len()
         + from_above
         + usize::from(person_answered)
+        + usize::from(from_a_phone)
         + answered_for.len()
         + quiet.len()
         == 1;
@@ -1387,6 +1419,7 @@ pub fn nudge(landed: &[Landed]) -> String {
         && questions.is_empty()
         && from_above == 0
         && !person_answered
+        && !from_a_phone
         && answered_for.is_empty();
     let attached = match (one, only_quiet) {
         (true, true) => "It is attached to this turn as context.",
@@ -1441,6 +1474,19 @@ pub fn told_by_a_line(harness: Option<crate::harness::Harness>) -> bool {
 pub fn interrupted_by_escape(harness: Option<crate::harness::Harness>) -> bool {
     use crate::harness::Harness;
     matches!(harness, Some(Harness::ClaudeCode | Harness::Codex))
+}
+
+/// **What a message from a phone came to** once its wait for the chat's hook is over (#9764):
+/// [`Ledger::phone_message_taken_back`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhoneMessage {
+    /// The chat's hook read it: the chat has it.
+    Handed,
+    /// Taken back, nothing of it handed over: a later try is a message of its own.
+    TakenBack,
+    /// Kept: a line of purlis's is typed into the chat and its turn will hand it over. Whether
+    /// the chat takes that line is not known yet.
+    OnItsWay,
 }
 
 impl Ledger {
@@ -1542,7 +1588,8 @@ impl Ledger {
                 | Landed::Answer
                 | Landed::PersonAnswered
                 | Landed::PersonAnsweredFor(_)
-                | Landed::ReportOwed => true,
+                | Landed::ReportOwed
+                | Landed::FromAPhone => true,
                 Landed::Quiet(of) => *of != chat,
             });
         }
@@ -1625,6 +1672,51 @@ impl Ledger {
         if !told.contains(&what) {
             told.push(what);
         }
+    }
+
+    /// **Keeps a message the person sent chat `chat` from their paired phone** for its next
+    /// turn (#9764), and says the number it is kept under.
+    pub fn from_a_phone(&mut self, chat: u32, text: String) -> u32 {
+        let number = self.talk.from_a_phone(chat, text);
+        self.landed(chat, Landed::FromAPhone);
+        number
+    }
+
+    /// **Takes back the message from a phone kept for chat `chat` as `number`**, where nothing
+    /// is under way that would hand it over (#9764). purlis's line for it goes with the last
+    /// such message.
+    ///
+    /// **Never once a line of purlis's is typed into the chat** and its turn has not begun: that
+    /// turn begins all the same, and its hook hands the message over then. Taken back, the turn
+    /// would run on nothing, and the turn the phone saw would have moved under it.
+    ///
+    /// **Handed only where the chat's hook read it.** One that is no longer kept for any other
+    /// reason (a line typed for it that no turn took, or its chat closed) was never handed
+    /// over, and is said to be taken back.
+    pub fn phone_message_taken_back(&mut self, chat: u32, number: u32) -> PhoneMessage {
+        if self.talk.phone_wait_ended(number) {
+            return PhoneMessage::Handed;
+        }
+        if self.typed.contains(&chat) && self.talk.holds(chat, number) {
+            return PhoneMessage::OnItsWay;
+        }
+        if self.talk.take_back(chat, number)
+            && !self.talk.holds_from_a_phone(chat)
+            && let Some(told) = self.landed.get_mut(&chat)
+        {
+            told.retain(|one| *one != Landed::FromAPhone);
+        }
+        PhoneMessage::TakenBack
+    }
+
+    /// **What the message from a phone kept for chat `chat` as `number` has come to so far**
+    /// (#9764): nothing while it is kept for the chat's hook, and otherwise its end, as
+    /// [`Self::phone_message_taken_back`] says it.
+    pub fn phone_message_looked_at(&mut self, chat: u32, number: u32) -> Option<PhoneMessage> {
+        if self.talk.holds(chat, number) {
+            return None;
+        }
+        Some(self.phone_message_taken_back(chat, number))
     }
 
     /// Chat `chat`'s harness said its turn ended on `text` (#1981), masked by the app already.
@@ -2184,7 +2276,8 @@ impl Ledger {
                 | Landed::PersonAnswered
                 | Landed::PersonAnsweredFor(_)
                 | Landed::ReportOwed
-                | Landed::Quiet(_) => true,
+                | Landed::Quiet(_)
+                | Landed::FromAPhone => true,
             });
         }
         report.into_iter().chain(question).collect()
@@ -2251,6 +2344,32 @@ impl Ledger {
                 told.retain(|one| *one != Landed::Question(task));
             }
             self.landed(asker, Landed::PersonAnsweredFor(task));
+        }
+    }
+
+    /// **Chat `chat`'s turn has every message that waited for it** (#8411): it is typed no line
+    /// about one. A message that landed as the turn began was read by that turn, and the line
+    /// typed for it after would say something is attached where nothing is.
+    ///
+    /// **`none_waiting` is asked here, with the ledger held**: every writer leaves its file and
+    /// then records it here, so one that arrives meanwhile is recorded after this and keeps its
+    /// line. Asked before the ledger was taken, it would be forgotten and never typed.
+    pub fn handed_messages(&mut self, chat: u32, none_waiting: impl FnOnce() -> bool) {
+        if let Some(told) = self.landed.get_mut(&chat)
+            && none_waiting()
+        {
+            told.retain(|one| {
+                !matches!(one, Landed::FollowUp | Landed::Answer | Landed::Question(_))
+            });
+        }
+    }
+
+    /// [`Self::handed_messages`], for the reports of tasks chat `chat` dispatched.
+    pub fn handed_reports(&mut self, chat: u32, none_waiting: impl FnOnce() -> bool) {
+        if let Some(told) = self.landed.get_mut(&chat)
+            && none_waiting()
+        {
+            told.retain(|one| !matches!(one, Landed::Report(_) | Landed::Ended(_)));
         }
     }
 
@@ -2427,8 +2546,18 @@ impl Ledger {
     /// The line purlis typed into chat `chat` was not taken: no turn began on it in the time a
     /// prompt is heard within ([`A_LINE_IS_TAKEN_WITHIN`]). The chat is no longer about to
     /// work. Answers whether a line was waited on.
+    ///
+    /// **A message from a phone it was typed for and has not read is taken back** (#9764): what
+    /// the phone was told may still reach the chat reaches it within that time, or never.
     pub fn line_not_taken(&mut self, chat: u32) -> bool {
-        self.typed.remove(&chat)
+        let waited = self.typed.remove(&chat);
+        if waited
+            && self.talk.take_back_from_phones(chat)
+            && let Some(told) = self.landed.get_mut(&chat)
+        {
+            told.retain(|one| *one != Landed::FromAPhone);
+        }
+        waited
     }
 
     /// **Whether a line of purlis's own is about to start a turn of chat `chat`** (#1491):
@@ -2550,6 +2679,7 @@ pub fn list_text(rows: &[Row]) -> String {
         };
         let age = match row.age_secs {
             Some(secs) => format!("started {} ago", age_word(Duration::from_secs(secs))),
+            None if row.waits_to_start => "not started yet".to_owned(),
             None => "started before this app did".to_owned(),
         };
         // Where it works in a worktree of its own: the branch purlis cut, and how it stands.
@@ -2567,6 +2697,8 @@ pub fn list_text(rows: &[Row]) -> String {
         // A finished task's program has ended, and that is said: nothing can be sent to it.
         // One that finished before this app was started has no number to be asked after by.
         let chat = match (row.finished, row.chat) {
+            // No chat has started for it yet, so it has no number (#9842).
+            (false, _) if row.waits_to_start => "no chat yet".to_owned(),
             (true, NO_NUMBER_KNOWN) => {
                 "finished earlier, under a chat number no longer known".to_owned()
             }

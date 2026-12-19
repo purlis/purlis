@@ -14,7 +14,7 @@ import { inTheWindow } from "./personaHostsAllow";
 
 /**
  * **The person names what a sandbox block did not** (#1884): the Notice of a socket or a
- * service the sandbox did not name offers the choice beside Start without the sandbox, lists
+ * service the sandbox did not name offers the choice beside Restart without the sandbox…, lists
  * what the app found and nothing a chat wrote, and sends the choice down the window's own
  * route. And a block a chat only read back is a quiet line that asks nothing.
  */
@@ -109,7 +109,7 @@ function drawn(
       more={0}
       onDismiss={onDismiss}
       onAllowed={vi.fn()}
-      onRestarted={vi.fn()}
+      onWithoutSandbox={vi.fn()}
     />,
   );
   return {
@@ -126,11 +126,7 @@ describe("a socket the sandbox did not name", () => {
     const buttons = within(notice())
       .getAllByRole("button")
       .map((one) => one.textContent);
-    expect(buttons).toEqual([
-      "Choose the socket…",
-      "Start without the sandbox for this chat",
-      "Dismiss",
-    ]);
+    expect(buttons).toEqual(["Choose the socket…", "Restart without the sandbox…", "Dismiss"]);
     expect(notice()).toHaveTextContent("so you can choose it");
     expect(notice()).not.toHaveTextContent("there is no socket to allow");
     // Nothing is looked for, and nothing is drawn to choose, before the press.
@@ -316,16 +312,14 @@ describe("the choice is the window's alone", () => {
     drawn({ ...UNNAMED, choose: null });
     expect(screen.queryByRole("button", { name: "Choose the socket…" })).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Start without the sandbox for this chat" }),
+      screen.getByRole("button", { name: "Restart without the sandbox…" }),
     ).toBeInTheDocument();
   });
 
   it("still offers the choice where policy forbids starting without the sandbox", () => {
     drawn({ ...UNNAMED, offer: "policy" });
     expect(screen.getByRole("button", { name: "Choose the socket…" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Start without the sandbox for this chat" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Restart without the sandbox…" })).toBeNull();
   });
 });
 
@@ -412,7 +406,7 @@ describe("a block the chat only read back", () => {
     const { sent } = drawn({ ...QUIET, choose: null });
     await userEvent.click(screen.getByRole("button", { name: "Show what you can do" }));
     expect(
-      await screen.findByRole("button", { name: "Start without the sandbox for this chat" }),
+      await screen.findByRole("button", { name: "Restart without the sandbox…" }),
     ).toBeInTheDocument();
     expect(sent("take_up_sandbox_block")).toEqual([]);
   });

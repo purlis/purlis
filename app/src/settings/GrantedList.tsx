@@ -56,6 +56,8 @@ const ALLOWS: Record<SandboxGrant["what"], (one: SandboxGrant) => string> = {
   "run-grant": (one) => `Run ${one.target}, in the chat's own sandbox`,
   "pool-login": (one) =>
     `Chats as ${one.persona ?? "a persona"} may have their browser logins filled on the pool's runner: ${one.target}. Asks again if the pool, its image or its pin changes`,
+  "pool-tool": (one) =>
+    `Chats as ${one.persona ?? "a persona"} run ${one.target} with their vault's values, with no Ask. Asks again if the pool, its runner or engine, your This is my own mark, or the tool's declaration or vault changes`,
 };
 
 /** One Allow, as a sentence: what it allows, at which scope, who allowed it and when. */
@@ -86,6 +88,8 @@ function removed(one: SandboxGrant): string {
   if (one.what === "run-grant") return `running ${one.target}`;
   if (one.what === "pool-login")
     return `${one.persona ?? "a persona"}'s browser login ${one.target}`;
+  if (one.what === "pool-tool")
+    return `${one.persona ?? "a persona"}'s standing Allow of ${one.target}`;
   return `writing ${one.target}`;
 }
 
@@ -185,7 +189,8 @@ export function AllowedRows({ plane, file, ids }: { plane: PlaneId; file: string
               {(one.what === "vault" ||
                 one.what === "persona-hosts" ||
                 one.what === "browser" ||
-                one.what === "pool-login") &&
+                one.what === "pool-login" ||
+                one.what === "pool-tool") &&
                 one.persona !== null && (
                   <OutLink plane={plane} action={showPersona(one.persona)}>
                     {`Show ${one.persona}`}

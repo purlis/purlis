@@ -305,6 +305,35 @@ fn a_refused_connection_to_an_internet_address_is_one_past_the_proxy_that_names_
 }
 
 #[test]
+fn a_refused_connection_to_this_machine_s_own_address_is_said_as_this_machine_s() {
+    let connect = |kind| Block {
+        operation: Operation::Connect,
+        kind,
+        ours: false,
+    };
+    for (named, kind, target, said) in [
+        (
+            "(this machine) 192.168.1.7:5432",
+            Kind::OwnAddress,
+            Some("192.168.1.7:5432"),
+            "a connection to one of this machine's own network addresses",
+        ),
+        (
+            "(this machine's addresses could not be read)",
+            Kind::UnreadAddresses,
+            None,
+            "a connection to an address purlis could not check, because it could not read this \
+             machine's own network addresses",
+        ),
+    ] {
+        let told = block_of(&refused("network-outbound", named, "psql"), &place());
+        assert_eq!(told, Some((connect(kind), target.map(str::to_owned))));
+        assert!(tells(&connect(kind)));
+        assert_eq!(connect(kind).said(), said);
+    }
+}
+
+#[test]
 fn a_refused_socket_of_the_system_s_name_lookup_is_a_lookup_past_the_proxy() {
     // On a host whose lookups go through a local socket, a program's own lookup is refused at
     // that socket: the block a lookup past the proxy is, with no host, since the supervisor

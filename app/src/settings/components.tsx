@@ -1031,6 +1031,8 @@ export type ChoiceProps = Tied &
         onValueChange: (to: string) => void;
         /** The select's own `disabled`: out of reach while there is nothing to pick. */
         disabled?: boolean;
+        /** A pick has to be made before the form can go on: the select says so (#9812). */
+        required?: boolean;
       }
     | ({ kind: "switch" } & OnOff)
     | ({ kind: "toggle" } & OnOff)
@@ -1161,6 +1163,7 @@ export function Choice(props: ChoiceProps) {
           })),
         ]}
         isDisabled={props.disabled}
+        isRequired={props.required}
         // Named by its row's label, which React Aria says after what it holds.
         aria-label={ids.label}
         aria-labelledby={ids.label === undefined ? ids.labelledBy : undefined}

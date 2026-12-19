@@ -1,0 +1,278 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **One phone's admitted link, served the client protocol and nothing else** (#9758, ADR 0136
+//! §2): what it reads of the host, and each action it sends.
+//!
+//! **The link's first bytes are the client protocol's magic**, and a link that opens with any
+//! other ends. There is no way from here to the session protocol.
+//!
+//! **The link ends at once as its phone is removed**: that is waited for beside everything else,
+//! so a link whose phone reads nothing, or whose host is writing to it, ends all the same. An
+//! action it had begun is judged again as it is carried out, and finds no record.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use futures::{SinkExt as _, StreamExt as _};
+use purlis_client_protocol::{
+    Acted, Cursor, FromClient, FromHome, MAGIC, MOST_CLIENT_FRAME_BYTES, Moved, VERSION,
+};
+use purlis_session_protocol::version::{self, Refused, Speaks, Version};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::task::JoinSet;
+use tokio_util::codec::{Framed, LengthDelimitedCodec};
+
+use super::{Linked, Phones};
+use crate::hosting::Hosting;
+use crate::recording::PhoneEvent;
+
+/// How long after an ask is sent to a phone an Allow of it does nothing: the window's own settle
+/// time (`docs/ui-primitives.md`).
+pub(crate) const SETTLES_FOR: Duration = Duration::from_millis(1500);
+
+/// How often the host looks whether a chat moved while a phone follows. An ask wakes the link by
+/// itself.
+const LOOKED_EVERY: Duration = Duration::from_secs(1);
+
+/// How often a quiet link is told the host's time.
+const TOLD_EVERY: Duration = Duration::from_secs(30);
+
+/// The most actions of one link at work at once: past it no more is read of the link.
+const MOST_AT_WORK: usize = 8;
+
+/// The most bytes one frame to a phone is: above the most the host holds of every project's asks,
+/// and its chats.
+const MOST_HOME_FRAME_BYTES: usize = 4 * 1024 * 1024;
+
+/// **Serves `linked` over `io`** until either side ends it or its phone is removed.
+pub(crate) async fn serve<S>(hosting: Hosting, linked: Linked, io: S) -> Result<(), Refused>
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin,
+{
+    let device = linked.device.clone();
+    seen(&hosting, &device, true).await;
+    let served = tokio::select! {
+        biased;
+        () = linked.ended() => Ok(()),
+        served = follow_and_act(&hosting, &device, io) => served,
+    };
+    drop(linked);
+    seen(&hosting, &device, false).await;
+    served
+}
+
+/// Keeps when `device` was linked, and tells who reads the phones that it came or went.
+async fn seen(hosting: &Hosting, device: &str, came: bool) {
+    let (hosting, device) = (hosting.clone(), device.to_owned());
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Some(phones) = hosting.phones() {
+            phones.keep_last_seen(&device, hosting.phones_clock());
+        }
+        if came {
+            hosting.recorded(&PhoneEvent::Linked { device: &device });
+        }
+        hosting.phones_changed();
+    })
+    .await;
+}
+
+/// What a link that follows was last sent.
+struct Following {
+    revision: u64,
+    told_at: Instant,
+}
+
+async fn follow_and_act<S>(hosting: &Hosting, device: &str, io: S) -> Result<(), Refused>
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin,
+{
+    let Some(phones) = hosting.phones().cloned() else {
+        return Ok(());
+    };
+    let speaks = Speaks::new([Version {
+        major: VERSION.0,
+        minor: VERSION.1,
+    }]);
+    let (_, io) = version::answer_to(io, &speaks, MAGIC).await?;
+    // The codec's one limit is both ways': a client's own, far lower, is checked as it is read.
+    let mut codec = LengthDelimitedCodec::new();
+    codec.set_max_frame_length(MOST_HOME_FRAME_BYTES);
+    let mut io = Framed::new(io, codec);
+    let mut following: Option<Following> = None;
+    let mut shown: HashMap<String, Instant> = HashMap::new();
+    let mut at_work: JoinSet<FromHome> = JoinSet::new();
+    let mut woken = hosting.asks_woken();
+    let mut look = tokio::time::interval(LOOKED_EVERY);
+    look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            frame = io.next(), if at_work.len() < MOST_AT_WORK => {
+                let Some(frame) = frame else { return Ok(()) };
+                let frame = frame?;
+                if frame.len() > MOST_CLIENT_FRAME_BYTES {
+                    return Err(Refused::TooLong { most: MOST_CLIENT_FRAME_BYTES });
+                }
+                match serde_json::from_slice(&frame) {
+                    Ok(FromClient::Follow(follow)) => {
+                        following = None;
+                        let sent = first(hosting, &phones, follow.since.as_ref());
+                        following.replace(send(&mut io, &mut shown, sent).await?);
+                    }
+                    Ok(FromClient::Act { id, act }) => {
+                        let (hosting, device) = (hosting.clone(), device.to_owned());
+                        let just_shown: Vec<String> = shown
+                            .iter()
+                            .filter(|(_, at)| at.elapsed() < SETTLES_FOR)
+                            .map(|(digest, _)| digest.clone())
+                            .collect();
+                        at_work.spawn(async move {
+                            let outcome = hosting
+                                .act_of_a_phone(&device, act, |digest| {
+                                    just_shown.iter().any(|one| one == digest)
+                                })
+                                .await;
+                            FromHome::Acted { id, acted: Box::new(Acted::from(outcome)) }
+                        });
+                    }
+                    Err(why) => return Err(Refused::Malformed(why.to_string())),
+                }
+            }
+            Some(done) = at_work.join_next() => {
+                if let Ok(acted) = done {
+                    write(&mut io, &acted).await?;
+                }
+            }
+            _ = woken.changed(), if following.is_some() => {
+                moved(hosting, &phones, &mut io, &mut following, &mut shown).await?;
+            }
+            _ = look.tick(), if following.is_some() => {
+                moved(hosting, &phones, &mut io, &mut following, &mut shown).await?;
+            }
+        }
+    }
+}
+
+/// What is sent at once, and the revision it brings the phone to.
+struct Sent {
+    frames: Vec<FromHome>,
+    revision: u64,
+}
+
+/// What a follow from `since` is sent first: the changes after it and the host's time, or a new
+/// snapshot where the host cannot continue from it.
+fn first(hosting: &Hosting, phones: &Phones, since: Option<&Cursor>) -> Sent {
+    let now = hosting.phones_clock();
+    hosting.phones_view(phones, |view| {
+        let changes = since
+            .and_then(|cursor| view.continues(phones.home(), cursor))
+            .and_then(|revision| view.since(revision, now));
+        let frames = match changes {
+            Some(changes) => changes
+                .into_iter()
+                .chain([view.nothing(now)])
+                .map(|change| FromHome::Change(Box::new(change)))
+                .collect(),
+            None => vec![FromHome::Snapshot(Box::new(view.snapshot(
+                phones.home(),
+                &hosting.outcomes_store(),
+                now,
+            )))],
+        };
+        Sent {
+            frames,
+            revision: view.revision(),
+        }
+    })
+}
+
+/// Sends a phone that follows what moved since it was last sent anything, or the host's time
+/// where nothing has for a while.
+async fn moved<S>(
+    hosting: &Hosting,
+    phones: &Arc<Phones>,
+    io: &mut Framed<S, LengthDelimitedCodec>,
+    following: &mut Option<Following>,
+    shown: &mut HashMap<String, Instant>,
+) -> Result<(), Refused>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Some(last) = following.as_ref() else {
+        return Ok(());
+    };
+    let now = hosting.phones_clock();
+    let quiet = last.told_at.elapsed() >= TOLD_EVERY;
+    let (after, sent) = (
+        last.revision,
+        hosting.phones_view(phones, |view| {
+            if view.revision() == last.revision {
+                return quiet.then(|| Sent {
+                    frames: vec![FromHome::Change(Box::new(view.nothing(now)))],
+                    revision: view.revision(),
+                });
+            }
+            view.since(last.revision, now).map(|changes| Sent {
+                frames: changes
+                    .into_iter()
+                    .map(|change| FromHome::Change(Box::new(change)))
+                    .collect(),
+                revision: view.revision(),
+            })
+        }),
+    );
+    let sent = match sent {
+        Some(sent) => sent,
+        // Nothing moved, and it is not quiet for long.
+        None if hosting.phones_view(phones, |view| view.revision() == after) => return Ok(()),
+        // More moved than the host keeps.
+        None => first(hosting, phones, None),
+    };
+    *following = Some(send(io, shown, sent).await?);
+    Ok(())
+}
+
+/// Sends `sent`, and notes when each ask in it was: what an Allow of it is judged by.
+async fn send<S>(
+    io: &mut Framed<S, LengthDelimitedCodec>,
+    shown: &mut HashMap<String, Instant>,
+    sent: Sent,
+) -> Result<Following, Refused>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    for frame in &sent.frames {
+        write(io, frame).await?;
+        let at = Instant::now();
+        match frame {
+            FromHome::Snapshot(snapshot) => {
+                *shown = snapshot
+                    .asks
+                    .iter()
+                    .map(|ask| (ask.digest.clone(), at))
+                    .collect();
+            }
+            FromHome::Change(change) => {
+                if let Moved::Ask(ask) = &change.moved {
+                    shown.retain(|_, sent| sent.elapsed() < SETTLES_FOR);
+                    shown.insert(ask.digest.clone(), at);
+                }
+            }
+            FromHome::Acted { .. } => {}
+        }
+    }
+    Ok(Following {
+        revision: sent.revision,
+        told_at: Instant::now(),
+    })
+}
+
+async fn write<S>(io: &mut Framed<S, LengthDelimitedCodec>, frame: &FromHome) -> Result<(), Refused>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let said = serde_json::to_vec(frame).map_err(|why| Refused::Malformed(why.to_string()))?;
+    io.send(bytes::Bytes::from(said)).await?;
+    Ok(())
+}

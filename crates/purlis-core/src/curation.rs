@@ -192,6 +192,10 @@ pub struct Resolved {
     /// The skill it exists to start, where it is one of purlis's own (#5186). A persona's prompt
     /// is that persona's own words, one text for every harness, and is typed as written.
     pub skill: Option<crate::skillprompt::SkillPrompt>,
+    /// Words drawn under its row, where the label alone would not say what a press does.
+    pub says: Option<String>,
+    /// The one repo it is about, for an action offered a row per repo ([`EXPLAIN_REPO`]).
+    pub repo: Option<String>,
 }
 
 impl Resolved {
@@ -249,7 +253,7 @@ pub struct Builtin {
 /// ADR 0061 amended 2026-09-27). A chat is typed its harness's own start of the skill, with
 /// [`Builtin::job`] as its arguments, and the [`Builtin::template`] sentence where that harness
 /// has none (ADR 0061 amended 2026-11-05).
-pub const BUILTINS: [Builtin; 4] = [
+pub const BUILTINS: [Builtin; 5] = [
     Builtin {
         id: "safe-remove",
         label: "Safe remove",
@@ -289,7 +293,26 @@ pub const BUILTINS: [Builtin; 4] = [
         template: "Use the purlis-theme skill to create a theme for the {subject.kind} {subject.name}.",
         job: "create a theme for the {subject.kind} {subject.name}",
     },
+    // A tour of a repo (#616). Offered per clone, and after every persona's actions, so it moves
+    // no row that was there: [`explain_rows`], not the loop over the rest.
+    Builtin {
+        id: EXPLAIN_REPO,
+        label: "Explain this repo",
+        skill: "purlis-explain-repo",
+        on: &[Kind::Workspace],
+        at_plane_root: false,
+        template: "Use the purlis-explain-repo skill to explain the repo <repo> in the workspace {subject.name}.",
+        job: "explain the repo <repo> in the workspace {subject.name}",
+    },
 ];
+
+/// The id of purlis's own "Explain this repo" (#616).
+pub const EXPLAIN_REPO: &str = "explain-repo";
+
+/// What stands under its row. It says what the chat is asked, and promises nothing purlis does
+/// not enforce: the chat runs at the project's sandbox level and can write its workspace.
+pub const EXPLAIN_SAYS: &str = "A tour in the chat. It is asked to change nothing, and asks you \
+                                before it saves what it learned.";
 
 /// The id of purlis's own "Create a theme" (#2333), which Settings › Theme's New theme opens too.
 pub const CREATE_THEME: &str = "create-theme";
@@ -444,6 +467,21 @@ pub fn parse(persona: &str, id: &str, text: &str) -> Parsed {
                 "the label '{label}' is purlis's own ({}), which a persona cannot \
                  take — choose another",
                 crate::names::own_id(builtin.id)
+            ),
+        );
+    } else if first_word_reads_as(&label, "explain")
+        && on
+            .as_ref()
+            .is_some_and(|kinds| kinds.contains(&Kind::Workspace))
+    {
+        // Purlis's own rows there read "Explain this repo" or "Explain <repo>" (`explain_rows`),
+        // so any label that starts so could pass for one (#9770).
+        error(
+            &mut issues,
+            format!(
+                "the label '{label}' starts with Explain, which on a workspace is purlis's own \
+                 ({}) — choose another",
+                crate::names::own_id(EXPLAIN_REPO)
             ),
         );
     }
@@ -845,7 +883,10 @@ fn resolved(offers: &Offers, subject: &Subject) -> Result<Resolution, String> {
         Kind::Persona => Some(name.clone()),
         _ => offers.builtin_runner.clone(),
     };
-    for builtin in BUILTINS.iter().filter(|b| b.on.contains(&subject.kind)) {
+    for builtin in BUILTINS
+        .iter()
+        .filter(|b| b.on.contains(&subject.kind) && b.id != EXPLAIN_REPO)
+    {
         let cwd = if builtin.at_plane_root {
             root.to_path_buf()
         } else {
@@ -863,6 +904,8 @@ fn resolved(offers: &Offers, subject: &Subject) -> Result<Resolution, String> {
                 render(builtin.job)?,
                 render(builtin.template)?,
             )),
+            says: None,
+            repo: None,
         });
     }
 
@@ -879,6 +922,8 @@ fn resolved(offers: &Offers, subject: &Subject) -> Result<Resolution, String> {
                         cwd: cwd(root, subject.kind, &dir, action.runs_in),
                         prompt: render(&action.template)?,
                         skill: None,
+                        says: None,
+                        repo: None,
                     });
                 }
                 Some(_) => {}
@@ -899,7 +944,92 @@ fn resolved(offers: &Offers, subject: &Subject) -> Result<Resolution, String> {
             }
         }
     }
+    if subject.kind == Kind::Workspace {
+        actions.extend(explain_rows(
+            root,
+            &name,
+            &dir,
+            builtin_runner.as_deref(),
+            &render,
+        )?);
+    }
     Ok(Resolution { actions, warnings })
+}
+
+/// **Whether `label`'s first word reads as `word` to a person** (#9813): what they do not see
+/// left out, case and accents folded, a letter written in another script taken for the one it
+/// looks like, and the marks around the word (`Explain:`, `«Explain»`, `Explain…`) not part of
+/// it. Only the whole word: `Explainer` is a word of its own.
+fn first_word_reads_as(label: &str, word: &str) -> bool {
+    use unicode_normalization::char::is_combining_mark;
+    let seen: String = label
+        .chars()
+        // A space or a tab still ends the word: only what takes no room goes.
+        .filter(|c| {
+            c.is_whitespace()
+                || !(purlis_unicode::invisible(*c) || purlis_unicode::default_ignorable(*c))
+        })
+        .collect();
+    let folded: String = crate::casefold::folded(&seen)
+        .chars()
+        .filter(|c| !is_combining_mark(*c))
+        .collect();
+    let first: String = folded
+        .chars()
+        .skip_while(|c| !c.is_alphanumeric())
+        .take_while(|c| c.is_alphanumeric())
+        .collect();
+    let skeleton = |text: &str| unicode_security::skeleton(text).collect::<String>();
+    !first.is_empty() && skeleton(&first) == skeleton(word)
+}
+
+/// **"Explain this repo"** (#616) for workspace `ws`: none where it holds no clone, one row for
+/// one, and a row per repo for several, so the chat does not open with a question. Each row's id
+/// is `charter/explain-repo`, with `:<repo>` where there are several.
+fn explain_rows(
+    root: &Path,
+    ws: &str,
+    dir: &Path,
+    runner: Option<&str>,
+    render: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<Vec<Resolved>, String> {
+    let Some(builtin) = BUILTINS.iter().find(|b| b.id == EXPLAIN_REPO) else {
+        return Ok(Vec::new());
+    };
+    // A workspace whose clones cannot be listed offers no tour; the Explorer says why.
+    let repos = crate::repos::clones(root, ws)
+        .map(|found| found.repos)
+        .unwrap_or_default();
+    let several = repos.len() > 1;
+    repos
+        .iter()
+        .map(|repo| {
+            let repo = repo.name.clone();
+            // The repo's name goes in after the render, so braces in a folder's name are text.
+            let template = render(builtin.template)?.replace("<repo>", &repo);
+            let job = render(builtin.job)?.replace("<repo>", &repo);
+            let id = crate::names::own_id(builtin.id);
+            Ok(Resolved {
+                id: if several { format!("{id}:{repo}") } else { id },
+                label: if several {
+                    format!("Explain {repo}")
+                } else {
+                    builtin.label.to_string()
+                },
+                source: Source::Charter,
+                runner: runner.map(str::to_owned),
+                cwd: cwd(root, Kind::Workspace, dir, None),
+                prompt: template.clone(),
+                skill: Some(crate::skillprompt::SkillPrompt::built_in(
+                    builtin.skill,
+                    job,
+                    template,
+                )),
+                says: Some(EXPLAIN_SAYS.to_string()),
+                repo: Some(repo),
+            })
+        })
+        .collect()
 }
 
 /// A new action for [`add`].

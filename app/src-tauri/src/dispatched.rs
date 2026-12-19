@@ -568,6 +568,18 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
     // delivers what the task it waits on queued, and a task's wait for its answer what its
     // asking chat queued, each time it looks again ([`wait`], [`await_answer`]).
 
+    // **Chat 0 is no chat** (#9842): a task waiting on its chat's question about the sandbox is
+    // listed under no number, and a wait on 0 would read an older task's report instead.
+    if let What::Wait {
+        of: dispatched::NO_NUMBER_KNOWN,
+        ..
+    }
+    | What::Cancel {
+        of: dispatched::NO_NUMBER_KNOWN,
+    } = &asked.what
+    {
+        return no(dispatched::no_chat_yet());
+    }
     match &asked.what {
         What::Wait { .. } => wait(&held.weak(), asked, connection),
         What::AwaitAnswer { .. } => await_answer(&held.weak(), asked, connection),
@@ -624,7 +636,7 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         // What the person said to the chat that asks (#1496), and to no other: the chat is
         // the one whose token the line carried. Read, and kept until it says it has it.
         What::FromThePerson => task(Answered::FromThePerson {
-            said: held.tasks().ledger().talk.from_person(asker),
+            said: held.tasks().ledger().talk.read_from_person(asker),
         }),
         // Its turn has those: by the number of the question each is about, never by how
         // many, so what the person said since it read its list stays for the next turn.
@@ -638,7 +650,8 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }),
         // The reports this chat's turn read, in its own folder or its place's, and no other:
         // taken off disk here, where the folder is the app's to write (#3718's first slice).
-        What::TookHandbacks { folder, names } => {
+        What::OwnHandbacks { folder, names } | What::TookHandbacks { folder, names } => {
+            let take = matches!(asked.what, What::TookHandbacks { .. });
             let place = held
                 .chats()
                 .chat_at(asker)
@@ -658,17 +671,29 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             if !its_own.iter().flatten().any(|own| own == folder) {
                 return no("those reports are not this chat's to take".to_owned());
             }
-            task(Answered::Took {
-                taken: purlis_core::handback::took_waiting(held.root(), folder, names),
-            })
+            if !take {
+                return task(Answered::Took {
+                    taken: purlis_core::handback::own_waiting(held.root(), folder, names),
+                });
+            }
+            let taken = purlis_core::handback::took_waiting(held.root(), folder, names);
+            let own = purlis_core::handback::For::Chat(asker);
+            ledger(held).handed_reports(asker, || {
+                purlis_core::handback::waiting(held.root(), own).is_empty()
+            });
+            task(Answered::Took { taken })
         }
         // The messages waiting for this chat that its turn read, and no other chat's.
         What::TookMessages { names } => {
             let taken = purlis_core::dispatchtalk::took(held.root(), asker, names);
             // A question among them has been seen by its asking chat: its time starts (#4556).
-            ledger(held)
-                .talk
-                .handed(&taken, now_secs(SystemTime::now()));
+            {
+                let mut ledger = ledger(held);
+                ledger.talk.handed(&taken, now_secs(SystemTime::now()));
+                ledger.handed_messages(asker, || {
+                    purlis_core::dispatchtalk::waiting(held.root(), asker).is_empty()
+                });
+            }
             written_trail(held);
             task(Answered::TookMessages { taken })
         }
@@ -2095,9 +2120,29 @@ fn pass_on(held: &Held, asker: u32, to: u32, note: Option<&str>) -> Result<Answe
         if !talks(held, to, &from) {
             return Err(ledger.talk.nothing_to_answer(&name, to));
         }
-        ledger
-            .talk
-            .pass_on(to, asker, &name, note, now_secs(SystemTime::now()))?;
+        // **One passed on already is answered as passed on** (#8368): the ask is made again
+        // where the app answered the first too late, and it did reach the person. One with
+        // another note is no such retry (#9770): the person has the first, and is sent no
+        // second, so it is refused and never answered as done.
+        let passed_on_with = match ledger.talk.standing(to) {
+            Some(dispatchtalk::Standing::ReachedPerson {
+                why: dispatchtalk::Reached::PassedOn,
+                note,
+                ..
+            }) => Some(note.clone()),
+            _ => None,
+        };
+        match passed_on_with {
+            Some(first) if note.is_some() && note != first => {
+                return Err(dispatchtalk::passed_on_already(&name, to));
+            }
+            Some(_) => {}
+            None => {
+                ledger
+                    .talk
+                    .pass_on(to, asker, &name, note, now_secs(SystemTime::now()))?;
+            }
+        }
     }
     written_trail(held);
     held.rows_changed();
@@ -2894,6 +2939,7 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
                 long: from.long,
                 last_note: last_note.and_then(|note| note.text.clone()),
                 noted_secs: last_note.map(|note| note.ago(now).as_secs()),
+                waits_to_start: false,
                 liveness: Some(ledger.liveness(listed.session, running, now)),
             })
         })
@@ -2915,6 +2961,9 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
     // **And the ones whose start is under way** (#8371): what a dispatch of the same name
     // is refused for, so listed by the number a cancel takes, never hidden.
     rows.extend(starting_rows(held, asker));
+    // **And the ones waiting on the person's answer about the sandbox** (#9842): no chat yet,
+    // so no number, but never hidden from the chat that asked for them.
+    rows.extend(waiting_on_the_sandbox_rows(held, asker));
     // And the ones nothing brought back at all, orphaned by a restart (#3900), marked so.
     let orphaning = std::time::Instant::now();
     rows.extend(crate::finished::orphans_listed_for(held, asker));
@@ -2951,6 +3000,45 @@ fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
+            liveness: None,
+        })
+        .collect()
+}
+
+/// What a task waiting on the person's answer about the sandbox is said to be doing (#9842).
+pub(crate) fn waiting_on_the_sandbox(root: u32) -> String {
+    format!(
+        "waiting on the person's answer about the sandbox, asked on chat {root}'s pane: it has \
+         no chat yet, so no number, and starts on their answer, or sandboxed once nobody has \
+         answered for {} minutes",
+        purlis_core::sandbox::passon::WAITS_FOR.as_secs() / 60
+    )
+}
+
+/// **The rows of chat `asker`'s tasks waiting on a question about the sandbox** (#9842), each
+/// under chat 0: no chat has started for it, so a wait or a cancel has no number to take.
+fn waiting_on_the_sandbox_rows(held: &Held, asker: u32) -> Vec<Row> {
+    held.chats()
+        .pass_on()
+        .waiting_of(asker)
+        .into_iter()
+        .map(|waiting| Row {
+            chat: 0,
+            name: waiting.name,
+            persona: waiting.persona,
+            place: Place::PlaneRoot.word().to_owned(),
+            state: waiting_on_the_sandbox(waiting.root),
+            age_secs: None,
+            by_person: false,
+            branch: None,
+            branch_stands: None,
+            notes_waiting: None,
+            finished: false,
+            long: false,
+            last_note: None,
+            noted_secs: None,
+            waits_to_start: true,
             liveness: None,
         })
         .collect()
@@ -3434,6 +3522,63 @@ pub fn settle_above(held: &Held, chat: u32) {
             .map(|from| from.chat);
     }
 }
+
+/// **Hands chat `chat` a message the person sent it from their paired phone** (#9764), at the
+/// turn purlis's own line starts, by the chat's own hook, as the person's words in the window
+/// are: quoted as data inside purlis's own words. Nothing of the message is ever typed.
+///
+/// **Done only once the chat has it.** A chat at work, or showing a prompt, is sent nothing,
+/// since the turn the phone saw is not the one it would reach. A message the chat has not taken
+/// within [`HANDED_WITHIN`] is taken back, so nothing kept only in this window's memory is ever
+/// said to be sent, and a later try is a message of its own.
+pub fn from_a_phone(
+    held: &Held,
+    chat: u32,
+    text: String,
+) -> purlis_session_protocol::asks::AskOutcome {
+    use purlis_session_protocol::asks::AskOutcome;
+    let glance = held.board().glance(chat);
+    if glance.in_its_turn() || glance.asking {
+        return AskOutcome::Refused {
+            why: "this chat is at work, so nothing was sent. Send it once the chat waits for you"
+                .to_owned(),
+        };
+    }
+    let number = held.tasks().ledger().from_a_phone(chat, text);
+    tell_the_chat(held, chat);
+    let until = std::time::Instant::now() + HANDED_WITHIN;
+    // Done only where the chat's hook read it: one no longer kept for another reason (its line
+    // not taken, its chat closed) was never handed over.
+    let came_to = loop {
+        if let Some(came_to) = held.tasks().ledger().phone_message_looked_at(chat, number) {
+            break came_to;
+        }
+        if std::time::Instant::now() >= until {
+            // Taken back under the hold the hook hands it under: the chat has it, it never
+            // will, or the line typed for it is still to start its turn, which then hands it
+            // over.
+            break held.tasks().ledger().phone_message_taken_back(chat, number);
+        }
+        std::thread::sleep(HANDED_LOOKED_AT_EVERY);
+    };
+    match came_to {
+        purlis_core::dispatched::PhoneMessage::Handed => AskOutcome::Done {},
+        purlis_core::dispatched::PhoneMessage::TakenBack => AskOutcome::Refused {
+            why: "the chat did not take the message in time, so nothing was sent. Send it again \
+                  once the chat waits for you"
+                .to_owned(),
+        },
+        // Neither sent nor refused: the phone looks at the chat before it sends again.
+        purlis_core::dispatched::PhoneMessage::OnItsWay => AskOutcome::NotKnown {},
+    }
+}
+
+/// How long a message from a phone waits for its chat's hook to take it: well inside the host's
+/// own wait for the window's answer, so the window's answer is always the one the phone hears.
+const HANDED_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// How often a message from a phone is looked at while it waits to be taken.
+const HANDED_LOOKED_AT_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// **Chat `chat` may now be told what was left for its next turn**: typed purlis's one line,
 /// where it may be sent one. Never called under `Chats::deciding()`.

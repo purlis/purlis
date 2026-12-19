@@ -100,6 +100,7 @@ fn pool_code_lists_every_value_with_its_origin() {
         lines,
         [
             "codeTries\t3\tthe default\tMost tries of a code send\tset with `purlis pool code`",
+            "codeSource\tlink\tthe default\tWhere history comes from\tset with `purlis pool code`",
             "codeSize\t2048 MiB\tset by you\tLargest code sent to a runner\tset with `purlis pool limit`",
             "codeSendTime\t10 minutes\tthe default\tLongest code send\tset with `purlis pool limit`",
         ],
@@ -426,6 +427,7 @@ fn pool_code_in_a_chat_shows_defaults_and_says_so() {
         lines,
         [
             "codeTries\t3\tthe default\tMost tries of a code send\tset with `purlis pool code`",
+            "codeSource\tlink\tthe default\tWhere history comes from\tset with `purlis pool code`",
             "codeSize\t1024 MiB\tthe default\tLargest code sent to a runner\tset with `purlis pool limit`",
             "codeSendTime\t10 minutes\tthe default\tLongest code send\tset with `purlis pool limit`",
         ],

@@ -532,6 +532,41 @@ fn a_caller_that_did_not_prove_itself_is_told_nothing_of_where_its_request_went(
     );
 }
 
+#[test]
+fn a_refusal_with_no_sign_in_tells_the_chat_its_requests_reason_and_an_unproven_caller_none() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let head = RequestHead::new(
+        "POST",
+        "api.github.com",
+        443,
+        "/repos/acme/app/issues/7/comments",
+    );
+    let proven = headers(Auth::Bearer(s.a_sentinel.expose()));
+    let told = Some("purlis has no sign-in for github.com.".to_owned());
+
+    assert_eq!(
+        s.proxy.no_sign_in_said(&s.a, &proven, told.clone()),
+        told,
+        "the chat is told why its request had no sign-in (#9729)"
+    );
+    assert_eq!(
+        s.proxy.no_sign_in_said(
+            &s.a,
+            &headers(Auth::Bearer("not-the-sentinel")),
+            told.clone()
+        ),
+        None,
+        "an unproven caller is told the general advice alone"
+    );
+    assert_eq!(
+        s.proxy
+            .refused_said(&s.a, &head, &proven, Refusal::NoCredential),
+        None,
+        "the refusal alone names no reason: the request's own travels with it (#9840)"
+    );
+}
+
 type Counted = Arc<Mutex<Vec<(String, Refused)>>>;
 
 fn counting() -> (Scene, Counted) {

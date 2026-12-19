@@ -500,6 +500,7 @@ fn the_refusal_comes_before_any_compiler_is_asked() {
         homes: Homes::default(),
         widened: Widened::default(),
         own_temp_only: false,
+        hosts_not_given: Vec::new(),
     };
     for harness in HARNESSES {
         let compile = compiler(harness).expect("a compiler");

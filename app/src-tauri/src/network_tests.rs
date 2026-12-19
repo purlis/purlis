@@ -760,6 +760,7 @@ fn a_chat_that_is_not_open_has_nothing_to_say() {
             browser_sites: Vec::new(),
             refused: Vec::new(),
             local_ports: None,
+            standing_sends: None,
         }
     );
 }

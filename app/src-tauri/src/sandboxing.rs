@@ -1494,6 +1494,9 @@ const RUN_GRANT: &str = "run-grant";
 /// How a pool login opt-in is named in the Granted list's ids.
 const POOL_LOGIN: &str = "pool-login";
 
+/// How a tool's standing Allow on a pool is named in the Granted list's ids, and in its audit.
+pub(crate) const POOL_TOOL: &str = "pool-tool";
+
 /// What a grant names, as the window sends it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
@@ -1534,6 +1537,10 @@ pub enum GrantWhat {
     /// kept on this machine across a restart and bound to the pool's definition and image. Given
     /// from its own Ask (`answer_pool_login`), never from a block's Allow.
     PoolLogin,
+    /// A persona's declared tool sent its vault values on a pool's runner with no Ask (#3409):
+    /// this project's, on this machine. Given from the tool's own Ask
+    /// (`always_allow_pool_tool`), never from a block's Allow.
+    PoolTool,
 }
 
 impl GrantWhat {
@@ -1561,6 +1568,7 @@ impl GrantWhat {
             Self::BrowserSite => sandbox::local::BROWSER_SITE,
             Self::RunGrant => RUN_GRANT,
             Self::PoolLogin => POOL_LOGIN,
+            Self::PoolTool => POOL_TOOL,
         }
     }
 
@@ -1578,6 +1586,7 @@ impl GrantWhat {
             Self::BrowserSite,
             Self::RunGrant,
             Self::PoolLogin,
+            Self::PoolTool,
         ]
         .into_iter()
         .find(|what| what.word() == word)
@@ -1830,6 +1839,12 @@ pub(crate) fn judged(
         );
     }
     let what = match what {
+        GrantWhat::PoolTool => {
+            return refused(
+                "purlis allows a tool on a pool from the ask it raises, not from a block's."
+                    .to_owned(),
+            );
+        }
         GrantWhat::PoolLogin => {
             return refused(
                 "purlis allows a browser login on a pool from the ask it raises, not from a \
@@ -2723,6 +2738,7 @@ fn pool_login_id(one: &purlis_core::poollogins::Granted) -> String {
 /// **The opt-ins kept for browser logins on a pool's runner** (#7190), as the Granted list shows
 /// them: this machine's alone, each with the persona it is for.
 fn pool_login_rows(browsers: &crate::chatbrowsers::ChatBrowsers) -> Vec<SandboxGrant> {
+    let config = browsers.pool_opt_ins().config_root();
     browsers
         .pool_login_grants()
         .into_iter()
@@ -2737,12 +2753,137 @@ fn pool_login_rows(browsers: &crate::chatbrowsers::ChatBrowsers) -> Vec<SandboxG
             at: None,
             chat: None,
             locked: None,
-            waiting: None,
+            waiting: config
+                .and_then(|config| {
+                    purlis_core::poollogins::pool_no_longer_holds(config, &one.bound)
+                })
+                .map(no_longer_holds),
             for_no_persona: false,
             expected: false,
             cautions: None,
         })
         .collect()
+}
+
+/// What a pool row says where what it was given for no longer holds.
+fn no_longer_holds(why: String) -> String {
+    format!("No longer holds: {why}. The next use asks again.")
+}
+
+/// Why the standing Allow `one` of the project at `root` no longer holds, where it doesn't.
+fn pool_tool_stale(
+    root: &std::path::Path,
+    config: Option<&std::path::Path>,
+    one: &purlis_core::poollogins::ToolGranted,
+) -> Option<String> {
+    let (_, allowed) = sandbox::tools::declared_and_allowed_here(root, &one.persona);
+    let Some(tool) = allowed.iter().find(|tool| tool.name == one.tool) else {
+        return Some("the tool is not declared and allowed here any more".to_owned());
+    };
+    if tool.vault != one.vault {
+        return Some("the tool's vault changed".to_owned());
+    }
+    if purlis_core::poollogins::declaration_digest(tool) != one.declared {
+        return Some("the tool's declaration changed".to_owned());
+    }
+    config.and_then(|config| purlis_core::poollogins::pool_no_longer_holds(config, &one.bound))
+}
+
+/// **The standing Allows of tools on pools** (#3409), as the Granted list shows them: this
+/// project's, each with the persona it is for.
+fn pool_tool_rows(
+    root: &std::path::Path,
+    browsers: &crate::chatbrowsers::ChatBrowsers,
+) -> Vec<SandboxGrant> {
+    let allows = browsers.pool_opt_ins();
+    allows
+        .tool_grants(root)
+        .into_iter()
+        .map(|one| {
+            let stale = pool_tool_stale(root, allows.config_root(), &one);
+            // By its name, with the program it runs where that is another (#6966), as its
+            // declaration says now; by the name it was allowed under where it says none.
+            let (declared, _) = sandbox::tools::declared_and_allowed_here(root, &one.persona);
+            let named = declared
+                .iter()
+                .find(|tool| tool.name == one.tool)
+                .map_or_else(|| one.tool.clone(), sandbox::tools::Tool::named);
+            SandboxGrant {
+                id: format!(
+                    "machine{SEP}{POOL_TOOL}{SEP}{}{SEP}{}{SEP}{}",
+                    one.persona, one.tool, one.pool
+                ),
+                what: GrantWhat::PoolTool,
+                target: format!("{named} on {}", one.pool),
+                persona: Some(one.persona),
+                level: GrantLevel::Machine,
+                by: None,
+                at: u32::try_from(one.at).ok(),
+                chat: None,
+                locked: None,
+                // Held in memory where the store could not take it, and said so (#9740).
+                waiting: stale
+                    .map(no_longer_holds)
+                    .or_else(|| (!one.lasting).then(|| HELD_FOR_THIS_RUN.to_owned())),
+                for_no_persona: false,
+                expected: false,
+                cautions: None,
+            }
+        })
+        .collect()
+}
+
+/// What a pool tool's row says where its Allow could not be kept on this machine (#9740).
+const HELD_FOR_THIS_RUN: &str = "Holds for this run of the app only: purlis could not keep it on \
+     this machine. After a restart the next run asks again.";
+
+/// The standing Allow a Granted list's `id` names, where it names one: the persona, the tool
+/// and the pool.
+fn pool_tool_of(id: &str) -> Option<(&str, &str, &str)> {
+    match id.split(SEP).collect::<Vec<_>>().as_slice() {
+        ["machine", POOL_TOOL, persona, tool, pool] => Some((persona, tool, pool)),
+        _ => None,
+    }
+}
+
+/// **Takes back the standing Allow** of `persona`'s tool `tool` on `pool` (#3409): checked to be
+/// there, audited first (`trust.sandbox.revoke`), then taken out. A run already under way
+/// finishes; the next one asks.
+fn revoke_pool_tool(
+    root: &std::path::Path,
+    browsers: &crate::chatbrowsers::ChatBrowsers,
+    persona: &str,
+    tool: &str,
+    pool: &str,
+    audit: Audit<'_>,
+) -> Result<(), String> {
+    let gone = || "purlis did not remove it: it is no longer there.".to_owned();
+    let allows = browsers.pool_opt_ins();
+    if !allows
+        .tool_grants(root)
+        .iter()
+        .any(|one| one.persona == persona && one.tool == tool && one.pool == pool)
+    {
+        return Err(gone());
+    }
+    audit(
+        None,
+        &sandbox::grant::Audited {
+            granted: false,
+            what: POOL_TOOL,
+            target: &format!("{persona}: {tool} on {pool}"),
+            level: sandbox::grant::Level::Machine,
+        },
+    )?;
+    match allows.remove_tool(root, persona, tool, pool) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(gone()),
+        Err(not) if not.lasting => Ok(()),
+        Err(_) => Err(format!(
+            "purlis could not remove the Allow of {tool} on pool {pool} from this machine. It is \
+             off until purlis restarts: press Remove again."
+        )),
+    }
 }
 
 /// **Takes back the pool login opt-in** of `persona`'s login `login` on `pool` (#7190): checked
@@ -2820,6 +2961,7 @@ pub(crate) fn all_grants_of(held: &crate::planes::Held) -> Vec<SandboxGrant> {
         })
         .collect();
     out.extend(pool_login_rows(held.browsers()));
+    out.extend(pool_tool_rows(held.root(), held.browsers()));
     out.extend(grants_of(held.root(), held.chats(), held.browsers()));
     out
 }
@@ -3121,6 +3263,7 @@ fn grants_of(
             | GrantWhat::Browser
             | GrantWhat::BrowserSite
             | GrantWhat::PoolLogin
+            | GrantWhat::PoolTool
             | GrantWhat::RunGrant => one.locked.take(),
             // Only hosts a chat would reach are listed for a persona (#1362).
             GrantWhat::PersonaHosts => None,
@@ -3218,6 +3361,7 @@ fn revoke(
         | GrantWhat::Browser
         | GrantWhat::BrowserSite
         | GrantWhat::PoolLogin
+        | GrantWhat::PoolTool
         | GrantWhat::RunGrant => return Err(gone()),
         GrantWhat::Host => What::Host(sandbox::hosts::Host::parse(target).map_err(|_| gone())?),
         GrantWhat::Write => What::Write(std::path::PathBuf::from(target)),
@@ -3479,6 +3623,9 @@ pub(crate) fn revoke_granted(
     let audit = held.audit_then_record(network);
     if let Some((persona, login, pool)) = pool_login_of(id) {
         return revoke_pool_login(held.browsers(), persona, login, pool, &audit);
+    }
+    if let Some((persona, tool, pool)) = pool_tool_of(id) {
+        return revoke_pool_tool(root, held.browsers(), persona, tool, pool, &audit);
     }
     if let Some(number) = run_grant_of(id) {
         return revoke_run_grant(held, number);

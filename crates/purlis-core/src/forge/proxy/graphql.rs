@@ -1188,8 +1188,11 @@ pub(crate) fn search_repos(query: &str, repos: &[&AllowedRepo]) -> Option<Vec<us
                 at.push(one);
             }
         } else {
+            // Any leading punctuation is left out of this reading (#7689): whether the forge
+            // drops `#` or `,` before a qualifier is not known, so `#org:a` beside a `repo:`
+            // is refused as `org:a` would be.
             let lower = token
-                .trim_start_matches(['(', '-', '+', '!'])
+                .trim_start_matches(|c: char| c.is_ascii_punctuation())
                 .to_ascii_lowercase();
             if SCOPES.iter().any(|q| lower.starts_with(q)) {
                 return None;

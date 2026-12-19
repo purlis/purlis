@@ -95,6 +95,24 @@ fn purlis_patient(
     stdin: &str,
     patience_ms: Option<u64>,
 ) -> Output {
+    finished(purlis_command(root, app, chat, args, patience_ms), stdin)
+}
+
+/// What `command` came to, with `stdin` on its pipe.
+fn finished(mut command: std::process::Command, stdin: &str) -> Output {
+    let mut child = command.spawn().expect("the binary runs");
+    stand_in::feed(&mut child, stdin.as_bytes());
+    child.wait_with_output().expect("the binary finishes")
+}
+
+/// The command [`purlis_patient`] runs.
+fn purlis_command(
+    root: &Path,
+    app: Option<&App>,
+    chat: u32,
+    args: &[&str],
+    patience_ms: Option<u64>,
+) -> std::process::Command {
     let mut command = support::purlis();
     match patience_ms {
         Some(ms) => command.env("PURLIS_TEST_APP_PATIENCE_MS", ms.to_string()),
@@ -140,9 +158,7 @@ fn purlis_patient(
             .env(CHAT_ENV, chat.to_string())
             .env(TOKEN_ENV, app.token(chat).expose());
     }
-    let mut child = command.spawn().expect("the binary runs");
-    stand_in::feed(&mut child, stdin.as_bytes());
-    child.wait_with_output().expect("the binary finishes")
+    command
 }
 
 /// `purlis dispatch <args>` with [`BRIEF`] on stdin, from the asking chat.
@@ -408,15 +424,15 @@ fn a_place_that_is_neither_word_is_refused_before_the_app_is_asked() {
     for (place, said) in [
         (
             "beta",
-            "✗ purlis dispatch: --in is `worktree`, `worktree:<repo>` or `workspace:<name>`, \
-             not 'beta'. Leave it out and the new chat works in this chat's folder. Nothing was \
-             started.\n",
+            "✗ purlis dispatch: --in is `here`, `worktree`, `worktree:<repo>` or \
+             `workspace:<name>`, not 'beta'. With `--in here` the new chat works in this \
+             chat's folder. Nothing was started.\n",
         ),
         (
             "worktree=main",
-            "✗ purlis dispatch: --in is `worktree`, `worktree:<repo>` or `workspace:<name>`, \
-             not 'worktree=main'. Leave it out and the new chat works in this chat's folder. \
-             Nothing was started.\n",
+            "✗ purlis dispatch: --in is `here`, `worktree`, `worktree:<repo>` or \
+             `workspace:<name>`, not 'worktree=main'. With `--in here` the new chat works in \
+             this chat's folder. Nothing was started.\n",
         ),
         (
             "worktree:../api",
@@ -1843,6 +1859,7 @@ fn the_list_prints_each_task_s_persona_name_place_state_and_age() {
                 long: false,
                 last_note: None,
                 noted_secs: None,
+                waits_to_start: false,
                 finished: false,
                 liveness: None,
             }],
@@ -2398,6 +2415,7 @@ fn the_list_marks_a_task_the_person_asked_for_as_theirs() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
         finished: false,
         liveness: None,
     };
@@ -3111,9 +3129,9 @@ fn a_dispatch_that_timed_out_is_found_by_its_token_and_is_not_dispatched_twice()
 }
 
 /// #8267: `list`, which may be asked twice, is asked again when the app does not answer in
-/// time, and succeeds; `cancel`, which may not, is asked once.
+/// time, and succeeds. `tell`, which may not, is the test below.
 #[test]
-fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds_and_any_other_is_asked_once() {
+fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds() {
     purlis_core::unsteered!();
     let tmp = daily();
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -3147,25 +3165,40 @@ fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds_and_any_other_is_a
         text(&out.stdout)
     );
     assert_eq!(the_task_asks(&asked).len(), 2, "asked twice");
+}
 
-    // A cancel the app answers later than its two seconds is asked once, and said unanswered.
-    late.store(2_500, Ordering::SeqCst);
+/// #8267, #9770: a follow-up the app answers too late is asked once. Asked again, the task could
+/// be told the same thing twice.
+#[test]
+fn an_ask_that_may_not_be_asked_twice_is_asked_once_though_the_app_answers_late() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |_| {
+        std::thread::sleep(std::time::Duration::from_millis(PATIENCE_MS * 2));
+        sent(Kind::FollowUp, "check the queue")
+    });
+
     let out = purlis_patient(
         &root(&tmp),
         Some(&app),
         ASKING,
-        &["dispatch", "cancel", "9"],
+        &["dispatch", "tell", "9", "Also count the retries."],
         "",
         Some(PATIENCE_MS),
     );
 
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
     assert!(
-        text(&out.stderr).contains("did not answer within 2 seconds"),
+        text(&out.stderr).contains("the purlis app did not answer"),
         "{}",
         text(&out.stderr)
     );
-    assert_eq!(the_task_asks(&asked).len(), 3, "asked once");
+    // The stand-in may still be reading the line the command gave up on.
+    let until = Instant::now() + std::time::Duration::from_secs(10);
+    while the_task_asks(&asked).is_empty() && Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(the_task_asks(&asked).len(), 1, "asked once");
 }
 
 /// #8370: a wait the app answers later than the command waits, while it answers other asks at
@@ -3261,5 +3294,177 @@ fn a_cancel_of_a_task_whose_chat_never_started_says_its_dispatch_ended() {
         "purlis dispatch: cancelled 'tidy up' (chat 77): its chat never started, so purlis \
          ended its dispatch as one that did not start. No report comes from it. A branch \
          folder cut for it can be removed now.\n"
+    );
+}
+
+// ----- a follow-up is never taken before the turn has it (#8411) ----------------------------
+
+/// A follow-up left for the task, as the app leaves one.
+fn a_follow_up_waits(root: &Path) {
+    dispatchtalk::leave(
+        root,
+        STARTED,
+        &Message {
+            kind: Kind::FollowUp,
+            from: "steward 1".to_owned(),
+            chat: ASKING,
+            text: "Check your build.".to_owned(),
+            instruction: Some(496),
+        },
+    )
+    .expect("left");
+}
+
+/// #8411, #8617, #9012: a busy app takes the message off disk and answers after the turn's
+/// hook has stopped waiting. The turn is handed the text all the same: it is read and printed
+/// first, and only then said to be had.
+#[test]
+fn a_follow_up_reaches_its_turn_with_its_text_though_the_app_answers_late() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    a_follow_up_waits(&root);
+    let at = root.clone();
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::TookMessages { names } => {
+            let taken = dispatchtalk::took(&at, STARTED, names);
+            std::thread::sleep(A_BUSY_APP_TAKES);
+            Answer::Task(Box::new(Answered::TookMessages { taken }))
+        }
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+
+    let told = told_by_the_app_on_its_next_turn(&root, &app, STARTED);
+
+    assert!(told.contains("> Check your build."), "{told}");
+    assert!(told.contains("instruction 496"), "{told}");
+}
+
+/// #7178, #9770: a hook inside the chat's sandbox with no app to reach could not say the turn
+/// had the follow-up, so it prints none and leaves the file for a turn the app answers. The same
+/// hook outside the sandbox prints it, which shows it was there to print.
+#[test]
+fn a_sandboxed_hook_with_no_app_prints_no_follow_up_and_leaves_it_waiting() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    a_follow_up_waits(&root);
+    let turn = |harness: &str| {
+        let args = ["hook", "userpromptsubmit"];
+        let mut command = purlis_command(&root, None, STARTED, &args, None);
+        command
+            .env(SOCKET_ENV, tmp.path().join("no-app").join("hooks.sock"))
+            .env(CHAT_ENV, STARTED.to_string())
+            .env(purlis_core::hookwire::HARNESS_ENV, harness)
+            .env(purlis_core::hookwire::SANDBOXED_ENV, "1")
+            .env_remove(purlis_core::hookwire::WRAPPED_ENV);
+        let out = finished(command, r#"{"session_id":"s-1","prompt":"carry on"}"#);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+
+    // Codex runs its hooks inside the chat's sandbox.
+    let inside = turn("codex");
+    assert!(!inside.contains("Check your build."), "{inside}");
+    assert_eq!(dispatchtalk::waiting(&root, STARTED).len(), 1, "it stays");
+
+    // Claude Code runs them outside it.
+    let outside = turn("claude-code");
+    assert!(outside.contains("Check your build."), "{outside}");
+}
+
+/// An app that never takes it, as one restarting: the next turn is handed it again, never a
+/// message with no text.
+#[test]
+fn a_follow_up_the_app_did_not_take_is_handed_to_the_next_turn_again() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    a_follow_up_waits(&root);
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| {
+        std::thread::sleep(A_BUSY_APP_TAKES);
+        Answer::No {
+            why: "not taken in this test".to_owned(),
+        }
+    });
+
+    for turn in 1..=2 {
+        let told = told_by_the_app_on_its_next_turn(&root, &app, STARTED);
+        assert!(told.contains("> Check your build."), "turn {turn}: {told}");
+    }
+}
+
+/// #8411: a task's report is read, printed and only then taken, as a message is. An app that
+/// takes it and answers late loses nothing.
+#[test]
+fn a_report_reaches_its_asking_chat_though_the_app_takes_it_and_answers_late() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    handback::leave(&root, For::Chat(ASKING), &the_report()).expect("left");
+    let at = root.clone();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::OwnHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::own_waiting(&at, folder, names),
+        })),
+        What::TookHandbacks { folder, names } => {
+            let taken = handback::took_waiting(&at, folder, names);
+            std::thread::sleep(A_BUSY_APP_TAKES);
+            Answer::Task(Box::new(Answered::Took { taken }))
+        }
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+
+    let told = told_by_the_app_on_its_next_turn(&root, &app, ASKING);
+
+    assert!(told.contains("Forty are stuck."), "{told}");
+    let takes: Vec<bool> = the_task_asks(&asked)
+        .into_iter()
+        .filter_map(|(_, ask)| match ask.what {
+            What::OwnHandbacks { .. } => Some(false),
+            What::TookHandbacks { .. } => Some(true),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(takes, [false, true], "judged, then taken");
+    assert!(!told_by_the_app_on_its_next_turn(&root, &app, ASKING).contains("Forty are stuck."));
+}
+
+/// #8368: a cancel the app answers late is asked again, and says what happened. A cancel
+/// asked twice is one cancel.
+#[test]
+fn a_cancel_a_busy_app_answers_late_is_asked_again_and_says_it_is_cancelling() {
+    purlis_core::unsteered!();
+    let tmp = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root(&tmp)).expect("a project");
+    let tries = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, move |_| {
+        if tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(PATIENCE_MS * 3));
+        }
+        Answer::Task(Box::new(Answered::Cancelling {
+            of: STARTED,
+            name: "check the queue".to_owned(),
+        }))
+    });
+
+    let out = purlis_patient(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "cancel", "9"],
+        "",
+        Some(PATIENCE_MS),
+    );
+
+    assert_eq!(text(&out.stderr), "");
+    assert!(
+        text(&out.stdout).starts_with("purlis dispatch: cancelling 'check the queue' (chat 9)."),
+        "{}",
+        text(&out.stdout)
     );
 }

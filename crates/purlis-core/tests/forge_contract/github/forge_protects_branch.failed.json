@@ -1,0 +1,22 @@
+{
+  "source": "GitHub REST API version 2022-11-28, docs.github.com/en/rest, repos/rules: Get rules for a branch, failing (503)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/rules/branches/task?per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 1,
+        "out": "{\"message\": \"Service Unavailable\", \"documentation_url\": \"https://docs.github.com/rest\", \"status\": \"503\"}",
+        "err": "gh: Service Unavailable (HTTP 503)",
+        "status": 503
+      }
+    }
+  ]
+}

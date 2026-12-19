@@ -107,6 +107,7 @@ const RUN: Shown = { ...runAsk({}, FILL_ONLY), session: 4, chain: ["claude 4"], 
 const SENT = new Set([
   "answer_pool_login",
   "answer_pool_tool",
+  "always_allow_pool_tool",
   "answer_secret_ask",
   "answer_run_grant",
 ]);
@@ -179,6 +180,48 @@ describe("a chat's pool and secret asks on its own pane", () => {
     await waitFor(() =>
       expect(sent).toEqual([
         { cmd: "answer_pool_tool", args: { plane: PLANE, session: 4, run: 12, allow: false } },
+      ]),
+    );
+  });
+
+  it("keeps Always allow under Other scopes, and sends it only once asked again", async () => {
+    const covers = "Always allow gh on pool builds for devops? Remove it in Settings";
+    const { sent } = await aPane([
+      {
+        ...POOL_TOOL,
+        options: [
+          { id: "allow", label: "Allow this run", allows: true },
+          {
+            id: "always",
+            label: "Always allow gh on pool builds for devops",
+            allows: true,
+            confirm: covers,
+          },
+          { id: "keep", label: "Keep off", allows: false },
+        ],
+      },
+    ]);
+    const row = await within(frame()).findByRole("status", { name: "Tool run on a pool" });
+    expect(within(row).queryByRole("button", { name: /^Always allow/ })).toBeNull();
+
+    await userEvent.click(within(frame()).getByRole("button", { name: "Other scopes…" }));
+    await userEvent.click(within(frame()).getByRole("button", { name: /^Always allow/ }));
+
+    const again = await within(frame()).findByRole("group", { name: covers });
+    expect(sent).toEqual([]);
+    // The grant never takes the keyboard as it is drawn (#2980).
+    expect(document.activeElement).not.toBe(
+      within(again).getByRole("button", { name: /^Always allow/ }),
+    );
+
+    await userEvent.click(within(again).getByRole("button", { name: /^Always allow/ }));
+
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          cmd: "always_allow_pool_tool",
+          args: { plane: PLANE, session: 4, run: 12, shown: covers },
+        },
       ]),
     );
   });

@@ -55,6 +55,7 @@ mod listen;
 mod mcp;
 mod memory;
 mod permission;
+mod phone;
 mod piece;
 mod policy;
 mod pool;
@@ -506,6 +507,10 @@ enum Command {
         from: std::path::PathBuf,
     },
 
+    /// The phones paired with this computer: list them, or remove one.
+    #[command(subcommand)]
+    Phone(phone::PhoneCommand),
+
     /// A pool's limits: list them, set one, or return one to the default.
     #[command(subcommand)]
     Pool(pool::PoolCommand),
@@ -706,6 +711,8 @@ enum Command {
         /// for a new worktree on its own branch (default: this chat's folder, or a worktree
         /// where the persona's definition says `dispatch-isolation: worktree`). From a
         /// workspace whose folder holds several clones, `worktree:<repo>` names the clone.
+        /// `workspace:<name>:worktree` (or `...:worktree:<repo>`) is a branch of its own in
+        /// that workspace. `here` is this chat's folder, whatever the persona's default is.
         #[arg(long = "in", value_name = "WHERE")]
         place: Option<String>,
         /// A long-running task, which works through many pieces and sends `purlis dispatch
@@ -1533,7 +1540,8 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
 }
 
 /// `purlis serve`'s host, keeping the projects it holds for its desktop in `<data>/projects`
-/// (#2046), where there is a data home.
+/// (#2046), and what a send of code brought before it was cut off in its code store (#9353),
+/// where there is a data home.
 #[cfg(unix)]
 fn kept_in_the_data_home(hosting: purlis_host::Hosting) -> purlis_host::Hosting {
     let Some(data) = purlis_core::datahome::root() else {
@@ -1544,7 +1552,22 @@ fn kept_in_the_data_home(hosting: purlis_host::Hosting) -> purlis_host::Hosting 
         voice::err(format!("this host keeps no projects of its own: {why}"));
         return hosting;
     }
-    hosting.keeping_projects_in(data.join(purlis_core::datahome::PROJECTS))
+    hosting
+        .keeping_projects_in(data.join(purlis_core::datahome::PROJECTS))
+        .keeping_partials_in(partials_folder(&data))
+}
+
+/// Where a host keeps its partials under the data home at `data`, with the code store marked as
+/// its host's before any is kept: the first forge fetch clears an unmarked one whole. The store
+/// is [`purlis_core::codelink::store`]'s to make, which the host does not link.
+#[cfg(unix)]
+fn partials_folder(data: &std::path::Path) -> std::path::PathBuf {
+    use purlis_core::codelink::store;
+    let root = data.join(store::DIR);
+    store::made(&root, store::PARTIALS).unwrap_or_else(|why| {
+        voice::err(format!("this host's code store could not be made: {why}"));
+        root.join(store::PARTIALS)
+    })
 }
 
 /// **How `purlis serve` starts a chat's confinement** (#2217): the core's start of the plan it
@@ -1651,6 +1674,8 @@ fn read_only_standing(command: &Command) -> ReadOnly {
         )
         // This machine's pools, in its config home: nothing of a project's.
         | Command::Pool(_)
+        // The phones paired with this machine, which its session host keeps.
+        | Command::Phone(_)
         // This machine's signing key, in its keychain: nothing of a project's.
         | Command::Signing(_)
         // This machine's themes and the theme folders of the plane and its workspaces: read
@@ -4038,6 +4063,7 @@ fn run(command: Command) -> Result<u8, clierror::CliError> {
             | ProfileCommand::Authenticate { .. }
             | ProfileCommand::SignOut { .. },
         )
+        | Command::Phone(_)
         | Command::Pool(_)
         | Command::Signing(_)
         | Command::Vault(_) => {
@@ -6103,6 +6129,8 @@ fn main() -> ExitCode {
         Command::Stop { .. } => return stop_every_agent(),
         // A pool is this machine's, kept in its config home: no project is looked for.
         Command::Pool(command) => return pool::run(command),
+        // The phones are this machine's, kept by its session host: no project is looked for.
+        Command::Phone(command) => return phone::run(command),
         // The signing key is this machine's, kept in its keychain: no project is looked for.
         Command::Signing(command) => return signing::run(command),
         // `theme` reads this machine's themes, and the plane's when it runs in one, and needs
@@ -6613,6 +6641,10 @@ fn home_spelled(folder: &std::path::Path) -> String {
 }
 
 #[cfg(test)]
+#[path = "main/tests/parsing.rs"]
+mod parsing;
+
+#[cfg(test)]
 #[path = "main/tests/core_words.rs"]
 mod core_word_tests;
 
@@ -6634,4 +6666,25 @@ fn turn_output_of(payload: &str) -> Option<hookwire::Output> {
         payload,
         purlis_core::skills::grade::outcomes::MOST_ANSWER_BYTES,
     )
+}
+
+#[cfg(all(test, unix))]
+mod partials_folder_tests {
+    use super::partials_folder;
+    use purlis_core::codelink::store;
+
+    #[test]
+    fn a_partial_survives_the_first_forge_fetch_on_a_fresh_data_home() {
+        let data = tempfile::tempdir().expect("a data home");
+        let partials = partials_folder(data.path());
+        // As `purlis_host` makes it: emptied as the host starts, then made where it is not there.
+        let _ = std::fs::remove_dir_all(&partials);
+        std::fs::create_dir_all(&partials).expect("the folder");
+        let arriving = partials.join("arriving");
+        std::fs::write(&arriving, b"half a bundle").expect("a partial");
+
+        store::made(&data.path().join(store::DIR), store::QUARANTINE).expect("a quarantine");
+
+        assert!(arriving.exists(), "the forge fetch removed a partial");
+    }
 }

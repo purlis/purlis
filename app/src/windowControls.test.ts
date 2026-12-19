@@ -43,6 +43,8 @@ const ENDS = new Set(
 );
 /** After "in" or "on", a word that says where the control stands, so the label ended before. */
 const PLACES = new Set(["the", "a", "an", "its", "their", "this", "Settings"]);
+/** Labels with a word in them that would end another label. */
+const WHOLE: readonly string[] = ["Remove it again"];
 /** Keys of a keyboard, which a terminal's prompt names: not the window's controls. */
 const KEYS = new Set(["Return", "Enter", "Esc", "Tab", "Space"]);
 const NAMES =
@@ -56,8 +58,9 @@ function controlsSaid(literal: string): string[] {
   const named: string[] = [];
   for (const found of literal.matchAll(NAMES)) {
     const words = found[1].split(" ");
-    const label = [words[0]];
-    for (let at = 1; at < words.length; at++) {
+    const whole = WHOLE.find((one) => found[1].startsWith(one));
+    const label = whole === undefined ? [words[0]] : [whole];
+    for (let at = whole?.split(" ").length ?? 1; at < words.length; at++) {
       const word = words[at];
       if (ENDS.has(word)) break;
       const next = words[at + 1] ?? "";
@@ -230,6 +233,15 @@ describe("the window controls the core's messages name", () => {
     ],
     ["Remove", "or use Remove on the pool in Settings › You › This machine › Pools."],
   ];
+
+  it("goes to Remove it again in the tab of the vault the Doctor's row names (#9770)", () => {
+    const message = "Open the tab of vault 'kept' in the app and press Remove it again.";
+    expect(controlsSaid(message)).toEqual(["Remove it again"]);
+    const [control] = placedControlsNamedIn(message);
+    expect(control.words).toBe("Remove it again");
+    expect(control.at).toEqual({ view: "vault" });
+    expect(control.about?.exec(message)?.[1]).toBe("kept");
+  });
 
   it("gives no Go to Open in terminal, which only a terminal prints (Q246)", () => {
     expect(

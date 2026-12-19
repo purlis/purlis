@@ -16,6 +16,29 @@
 //! text, go silent, answer 429 with `Retry-After`, and answer 503. Each is off until a test turns
 //! it on, so a forge left alone serves what its branches reach and nothing else.
 //!
+//! # What github.com was seen to do (R-011, R-013; #9341)
+//!
+//! One fetch of an exact oid of `purlis/purlis` (2947 MiB by the forge's size) into an empty
+//! repository, in the runner image with 4 GiB, on a GitHub-hosted runner on 2026-12-16
+//! (<https://github.com/purlis/purlis/actions/runs/49773484891>):
+//!
+//! - The oid was served: 105.3 s, 2770.4 MiB kept, 26.3 MiB/s; the container's peak memory
+//!   2975 MiB.
+//! - Phases: connecting and negotiating 18.7 s, counting and compressing 8.5 s, receiving 68.7 s,
+//!   resolving deltas 8.8 s, checking 0.8 s (git's peak memory 254 MiB).
+//! - The longest quiet stretch was those 18.7 s, before the first line. A bound on a forge
+//!   fetch's silence, or on the wait for its first byte, must allow them.
+//! - An oid the forge does not hold was refused in 0.20 s, `not our ref`: [`Switches::refused`]
+//!   answers as it does.
+//! - The same fetch again took 0.01 s, too short for a round trip, so it does not measure
+//!   connecting and negotiating where there is nothing to download.
+//!
+//! **Open, not measured.** The run did not try an oid force-pushed away, a sibling fork's oid
+//! through the parent, or a 429 or 5xx answer, and nothing here says what a real forge does in
+//! those. [`Switches::serves_force_pushed_away`] and [`Switches::serves_forks_through_parent`]
+//! stay off, so a test that relies on either says so. Also unmeasured: a fetch onto history
+//! already held, and gitlab.com.
+//!
 //! The crate is a dev-dependency only: `tools/release-features.mjs` fails a build that ships and
 //! resolves it. Its binary serves a folder of bare repositories the same way, for a rig whose
 //! runner container reaches it over the network.

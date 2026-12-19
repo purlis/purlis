@@ -1738,6 +1738,35 @@ pub enum Ask {
     /// diagnostics` asks in a chat. The app answers [`Answer::PoolStandings`], as it answers
     /// [`Ask::PoolStatus`] for each pool. No ticket: it reads.
     PoolStandings(PoolStandingsAsk),
+    /// **This sandboxed chat's word that it read a vault in its own process** (#9897): a
+    /// `secret exec` that no app took for it, so the chat's own process read the vault, which
+    /// its sandbox may deny. The app writes one line in its log, as the chat's claim, under its
+    /// own record of the chat, naming the vault, those of the key names the vault holds (and how
+    /// many others there were) and whether the chat's persona may use that vault, and nothing
+    /// else. It answers [`Answer::Said`] with no lines.
+    /// No ticket, for a record's reason: it changes nothing but the app's log.
+    VaultReadHere(VaultReadHereAsk),
+}
+
+/// **The most key names one [`VaultReadHereAsk`] may carry** (#9897): the app refuses a line
+/// with more, so a chat cannot fill its log through one. A boundary, never raised: a `secret
+/// exec` that hands over more keys than this is told in its first ones.
+pub const A_READ_HERE_NAMES_AT_MOST: usize = 64;
+
+/// **A sandboxed chat's word that it read a vault in its own process** ([`Ask::VaultReadHere`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultReadHereAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The vault, as the command named it.
+    pub vault: String,
+    /// The keys the command named, sorted, once each: only names that pass the key-name rule
+    /// (`secrets::needs::is_key`, at most its `MOST_KEY_BYTES`), at most
+    /// [`A_READ_HERE_NAMES_AT_MOST`] of them. What the chat typed for a key, so a value typed
+    /// there can pass that rule: the app names only those the vault holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
 }
 
 /// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
@@ -2830,6 +2859,12 @@ pub enum Answer {
     /// put it. Nothing has started; the person approves or refuses it in the window. `to` is the
     /// persona it is for.
     HeldToMove { to: String, runs_on: String },
+    /// **Held for the person's answer on the sandbox** (#7612 part 2; ADR 0067 §7 as amended
+    /// 2026-12-18): the asking chat runs without the sandbox, the person started it so, and the
+    /// task is for its own persona, so the person is asked once whether its tasks of `to` run
+    /// without the sandbox too. Nothing has started. It starts on their answer, or sandboxed once
+    /// nobody has answered for [`crate::sandbox::passon::WAITS_FOR`].
+    HeldForTheSandbox { to: String },
 }
 
 /// How long a ticket lives unspent.
@@ -3044,6 +3079,7 @@ impl Ask {
             Self::Prerequisites(asked) => asked.chat,
             Self::PoolStatus(asked) => asked.chat,
             Self::PoolStandings(asked) => asked.chat,
+            Self::VaultReadHere(read) => read.chat,
         }
     }
 }
@@ -3152,6 +3188,15 @@ pub struct CommitRefused {
 /// only an `Ok` is told to the hook as taken, so a line the host could not record is spooled
 /// (FD-30).
 pub type Refused = Box<dyn Fn(CommitRefused) -> std::io::Result<()> + Send + Sync + 'static>;
+
+/// **A runner's host made a commit for a chat it composed in a branch folder** (#9796): a prompt
+/// to fetch, with the chat still open, and no more. It names no commit, branch or folder, since
+/// the window takes none of them from a runner: what came is what its own fetch brought.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommitMade {
+    /// The app's number for the chat it was made for.
+    pub chat: u32,
+}
 
 /// A tool hook ran: what the host's event log records of it (FD-9, #649).
 ///
@@ -4214,7 +4259,56 @@ pub const A_TOOL_HOOK_TELLS_WITHIN: std::time::Duration = std::time::Duration::f
 pub struct Asking {
     stream: std::io::BufReader<std::os::unix::net::UnixStream>,
     token: Option<ChatToken>,
+    /// Where [`Asking::on`] connected: where a connection turned away is made again. `None`
+    /// over a connection the caller made.
+    path: Option<std::path::PathBuf>,
 }
+
+/// The longest a connection the app turned away as full is made again for (#8558).
+#[cfg(unix)]
+const A_FULL_APP_IS_WAITED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether `why` is what [`turn_away`] says: the app is full, and **read nothing** of the
+/// connection, so what was sent on it can be sent again.
+#[cfg(unix)]
+fn turned_away(why: &str) -> bool {
+    [Busy::Peer, Busy::Channel]
+        .iter()
+        .any(|busy| why == busy.to_string())
+}
+
+/// **How long to sleep for a back-off's `pause`** (#9770): somewhere in its second half, drawn
+/// anew each time. Commands a busy app turned away together would otherwise all come back
+/// together, every time. Never longer than `pause`, so a bound reckoned with it still holds.
+pub fn jittered(pause: std::time::Duration) -> std::time::Duration {
+    use std::hash::{BuildHasher, RandomState};
+    let half = pause / 2;
+    // Seeded by the system for each process, and different at each draw.
+    let drawn = RandomState::new().hash_one(0_u8);
+    let spread = u64::try_from(half.as_nanos()).unwrap_or(u64::MAX).max(1);
+    half + std::time::Duration::from_nanos(drawn % spread)
+}
+
+/// Sleeps `pause`, [jittered], which then doubles up to a second, and answers whether a
+/// connection turned away may be made again: not once the wait since `began` would pass
+/// `within`, or [`A_FULL_APP_IS_WAITED_FOR`].
+#[cfg(unix)]
+fn waited_for_a_place(
+    began: std::time::Instant,
+    pause: &mut std::time::Duration,
+    within: std::time::Duration,
+) -> bool {
+    if began.elapsed() + *pause >= within.min(A_FULL_APP_IS_WAITED_FOR) {
+        return false;
+    }
+    std::thread::sleep(jittered(*pause));
+    *pause = (*pause * 2).min(std::time::Duration::from_secs(1));
+    true
+}
+
+/// The first pause before a connection turned away is made again.
+#[cfg(unix)]
+const A_PLACE_IS_LOOKED_FOR_AFTER: std::time::Duration = std::time::Duration::from_millis(50);
 
 #[cfg(unix)]
 impl Asking {
@@ -4226,7 +4320,10 @@ impl Asking {
     ///
     /// `token` is the asking chat's own, carried on every line this writes.
     pub fn on(path: &std::path::Path, token: Option<ChatToken>) -> io::Result<Self> {
-        std::os::unix::net::UnixStream::connect(path).map(|stream| Self::over(stream, token))
+        let stream = std::os::unix::net::UnixStream::connect(path)?;
+        let mut asking = Self::over(stream, token);
+        asking.path = Some(path.to_path_buf());
+        Ok(asking)
     }
 
     /// [`Asking::on`], over a connection to the app already made.
@@ -4234,6 +4331,7 @@ impl Asking {
         Self {
             stream: std::io::BufReader::new(stream),
             token,
+            path: None,
         }
     }
 
@@ -4243,30 +4341,63 @@ impl Asking {
     /// Every way this fails is an `Err` and never a wait: a handoff whose app did not answer
     /// prints the command to run in a terminal, which is a handoff the operator can still
     /// carry out, where a hang is a Bash tool call that never ends.
+    ///
+    /// **A connection the app turned away as full is made again** (#8558), where this made it
+    /// ([`Asking::on`]): the app read none of it, so the ask is sent once however often the
+    /// connection is made. For at most `within`, and at most [`A_FULL_APP_IS_WAITED_FOR`].
     pub fn ask(&mut self, ask: &Ask, within: std::time::Duration) -> io::Result<Answer> {
+        let line = line_with(self.token.as_ref(), ask)?;
+        let began = std::time::Instant::now();
+        let mut pause = A_PLACE_IS_LOOKED_FOR_AFTER;
+        loop {
+            let answer = self.ask_on_this_connection(&line, within);
+            let Ok(Answer::No { why }) = &answer else {
+                return answer;
+            };
+            let Some(path) = self.path.as_ref().filter(|_| turned_away(why)) else {
+                return answer;
+            };
+            if !waited_for_a_place(began, &mut pause, within) {
+                return answer;
+            }
+            match std::os::unix::net::UnixStream::connect(path) {
+                Ok(stream) => self.stream = std::io::BufReader::new(stream),
+                Err(_) => return answer,
+            }
+        }
+    }
+
+    fn ask_on_this_connection(
+        &mut self,
+        line: &[u8],
+        within: std::time::Duration,
+    ) -> io::Result<Answer> {
         use std::io::{BufRead, Read, Write};
 
-        let line = line_with(self.token.as_ref(), ask)?;
         let socket = self.stream.get_mut();
         socket.set_write_timeout(Some(within))?;
         socket.set_read_timeout(Some(within))?;
-        socket.write_all(&line)?;
-        socket.flush()?;
+        // An app that turned the connection away may have closed it before the line was
+        // written: what it said is still there to read.
+        let written = socket.write_all(line).and_then(|()| socket.flush());
         // A line saying the ask is still alive is read past, and the wait starts again (#4080):
         // `within` bounds each line, so only a silence that long ends it.
         loop {
             let mut said = String::new();
             // The same cap the app holds a report to, turned round: an answer is a ticket or a
             // sentence, and something that writes for ever without a newline is not the app.
-            (&mut self.stream)
+            let read = (&mut self.stream)
                 .take(A_REPORT_IS_AT_MOST)
-                .read_line(&mut said)?;
+                .read_line(&mut said);
             if said.is_empty() {
+                written?;
+                read?;
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
                     "the app closed the connection without answering",
                 ));
             }
+            read?;
             match serde_json::from_str(&said).map_err(io::Error::other)? {
                 Answer::Alive {} => {}
                 answer => return Ok(answer),

@@ -229,6 +229,7 @@ impl Transport for Cli {
             }
             Err(
                 NoAnswer::Missing(why)
+                | NoAnswer::Unsent(why)
                 | NoAnswer::Refused(why)
                 | NoAnswer::HeldBack { said: why, .. },
             ) => {

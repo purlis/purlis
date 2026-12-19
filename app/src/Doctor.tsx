@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { askVaultBox } from "./vaultBoxAsk";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, LoaderCircle, Stethoscope, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { Notice } from "./Notice";
@@ -98,6 +99,8 @@ export type DoctorState = {
   running: boolean;
   /** Why the last ask did not come back with a report, in the core's words. */
   trouble?: string;
+  /** The project it is of: what a row's **Open <vault>** asks in (#1528). */
+  plane?: PlaneId;
   /** Ask again — `full` probes the harness profiles. */
   run: (full: boolean) => void;
   /** Apply the fix a row carries, by its id, then check again (the full doctor: the dialog
@@ -278,6 +281,7 @@ export function useDoctor(plane: PlaneId): DoctorState {
   // One object while none of it moved (FS-W3, #7911): the Notices it is handed to are held on it.
   return useMemo(
     () => ({
+      plane,
       report,
       running,
       trouble,
@@ -293,6 +297,7 @@ export function useDoctor(plane: PlaneId): DoctorState {
       forget,
     }),
     [
+      plane,
       report,
       running,
       trouble,
@@ -448,16 +453,25 @@ export function useFixForm(fix: DoctorFix | undefined, fixer: Fixer) {
     else if (open) setCurrent(undefined);
     else void (fixer.identityNow?.() ?? Promise.resolve({ name: "", email: "" })).then(setCurrent);
   };
+  // **The form's own send is not another fix at work** (#9850): its fixer counts it busy while
+  // it runs, and the form's main action stays where the keyboard is through a refusal only if it
+  // is not disabled for its own act.
+  const [sending, setSending] = useState(false);
   const form = withForm && current !== undefined && fixer.identity && (
     <GitIdentityForm
       id={id}
       current={current}
-      busy={fixer.busy}
+      anotherAtWork={fixer.busy && !sending}
       onCancel={() => setCurrent(undefined)}
       submit={async (name, email) => {
-        const refused = await fixer.identity?.(name, email);
-        if (refused === undefined) setCurrent(undefined);
-        return refused;
+        setSending(true);
+        try {
+          const refused = await fixer.identity?.(name, email);
+          if (refused === undefined) setCurrent(undefined);
+          return refused;
+        } finally {
+          setSending(false);
+        }
       }}
     />
   );
@@ -694,7 +708,12 @@ export function DoctorNotices({
       under={
         open ? (
           <div id={listId}>
-            <Rows rows={shown} fixer={fixer} label="Doctor findings" />
+            <Rows
+              rows={shown}
+              fixer={fixer}
+              label="Doctor findings"
+              onOpenVault={opensVaults(doctor.plane)}
+            />
           </div>
         ) : undefined
       }
@@ -720,11 +739,14 @@ function Rows({
   rows,
   fixer,
   onOpenSettings,
+  onOpenVault,
   label,
 }: {
   rows: readonly DoctorRow[];
   fixer?: Fixer;
   onOpenSettings?: (group: string) => void;
+  /** Opens a vault's tab, for the row that names the vaults lacking a token (#1528). */
+  onOpenVault?: (vault: string) => void;
   /** The list's name, where nothing above it names it: the doctor's Notice line's (#5645). */
   label?: string;
 }) {
@@ -752,6 +774,17 @@ function Rows({
               Fix it in Settings
             </Button>
           )}
+          {onOpenVault &&
+            row.vaults?.map((vault) => (
+              <Button
+                key={vault}
+                size="sm"
+                onPress={() => onOpenVault(vault)}
+                className="doctor-settings"
+              >
+                {`Open ${vault}`}
+              </Button>
+            ))}
           {row.status !== "ok" && row.fix && fixer && (
             <FixButton row={{ ...row, fix: row.fix }} fixer={fixer} />
           )}
@@ -759,6 +792,11 @@ function Rows({
       ))}
     </ul>
   );
+}
+
+/** **Open <vault>** in the project `plane` (`vaultBoxAsk.ts`), or nothing without one. */
+function opensVaults(plane: PlaneId | undefined) {
+  return plane === undefined ? undefined : (vault: string) => askVaultBox(plane, vault);
 }
 
 /**
@@ -787,6 +825,13 @@ export function Health({
     ((group: string) => {
       setOpen(false);
       onOpenSettings(group);
+    });
+  const asks = opensVaults(doctor.plane);
+  const vaults =
+    asks &&
+    ((vault: string) => {
+      setOpen(false);
+      asks(vault);
     });
   // Where the keyboard goes when a fix answers: the button it was pressed on is gone once the
   // row is clean, and focus left on nothing falls back to the page.
@@ -851,9 +896,14 @@ export function Health({
         cancel={{ children: "Close" }}
         main={{
           children: "Check again",
+          working: "Checking again…",
           variant: "secondary",
-          isDisabled: running,
-          onPress: () => run(true),
+          // Unavailable while it checks, never disabled: the keyboard stays on it.
+          "aria-disabled": running || undefined,
+          "aria-busy": running,
+          onPress: () => {
+            if (!running) run(true);
+          },
         }}
       >
         <p className="honest" id="doctor-depth">
@@ -910,13 +960,23 @@ export function Health({
             {groups.blockers.length > 0 && (
               <section aria-label="Blockers">
                 <h3 className="ui-text-secondary ui-text-strong">Blockers</h3>
-                <Rows rows={groups.blockers} fixer={fixer} onOpenSettings={settings} />
+                <Rows
+                  rows={groups.blockers}
+                  fixer={fixer}
+                  onOpenSettings={settings}
+                  onOpenVault={vaults}
+                />
               </section>
             )}
             {groups.warnings.length > 0 && (
               <section aria-label="Warnings">
                 <h3 className="ui-text-secondary ui-text-strong">Warnings</h3>
-                <Rows rows={groups.warnings} fixer={fixer} onOpenSettings={settings} />
+                <Rows
+                  rows={groups.warnings}
+                  fixer={fixer}
+                  onOpenSettings={settings}
+                  onOpenVault={vaults}
+                />
               </section>
             )}
             {groups.passed.length > 0 && (

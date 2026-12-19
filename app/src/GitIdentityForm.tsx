@@ -39,7 +39,7 @@ export function GitIdentityForm({
   current,
   submit,
   onCancel,
-  busy,
+  anotherAtWork,
 }: {
   /** The form's id, for the control that opened it (`aria-controls`). */
   id?: string;
@@ -49,8 +49,9 @@ export function GitIdentityForm({
    *  fix was applied (its outcome is the caller's to say). A locked field is sent empty. */
   submit: (name: string, email: string) => Promise<IdentityRefused | undefined>;
   onCancel: () => void;
-  /** Out of reach while something else is being fixed or checked. */
-  busy?: boolean;
+  /** Another fix or a check is at work: out of reach until it ends. Never this form's own send,
+   *  which keeps the main action where the keyboard is (#9850); the caller leaves it out. */
+  anotherAtWork?: boolean;
 }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -86,7 +87,7 @@ export function GitIdentityForm({
   const locked = "Already set in git's global config; this fix leaves it as it is.";
 
   const send = () => {
-    if (busy || sending) return;
+    if (anotherAtWork || sending) return;
     setSending(true);
     void submit(nameSet ? "" : name, emailSet ? "" : email)
       .then((answer) => {
@@ -167,7 +168,11 @@ export function GitIdentityForm({
           main={{
             children: sending ? "Setting…" : "Set identity",
             reserve: ["Set identity", "Setting…"],
-            isDisabled: busy || sending,
+            // Out of reach while another fix works; unavailable, never disabled, while this one
+            // does: the keyboard stays on it, for a refusal. `send` refuses a second press.
+            isDisabled: anotherAtWork,
+            "aria-disabled": sending || undefined,
+            "aria-busy": sending,
             onPress: send,
           }}
         />
@@ -190,7 +195,13 @@ export function GitIdentityForm({
       {rows}
       <SettingActions>
         <Button onPress={onCancel}>Cancel</Button>
-        <Button type="submit" variant="primary" isDisabled={busy || sending}>
+        <Button
+          type="submit"
+          variant="primary"
+          isDisabled={anotherAtWork}
+          aria-disabled={sending || undefined}
+          aria-busy={sending}
+        >
           {sending ? "Setting…" : "Set identity"}
         </Button>
       </SettingActions>

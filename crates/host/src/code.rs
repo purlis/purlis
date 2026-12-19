@@ -31,11 +31,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use purlis_session_protocol::code::{self, Header};
+use purlis_session_protocol::auth::Scope;
+use purlis_session_protocol::code::{self, BundleSha256, Header, SendId};
 use purlis_session_protocol::session::{self, Answer, CodeHeld, CodeRef, Peer, Refusal};
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use crate::hosting::Hosting;
+
+mod partials;
+pub(crate) use partials::Partials;
+use partials::{Cut, Partial, Receiving};
 
 /// The longest one transfer of code may take, its bytes and its git calls together.
 pub const TRANSFER_WITHIN: Duration = Duration::from_secs(600);
@@ -110,6 +116,35 @@ pub trait Code: Send + Sync + 'static {
         refs: &[CodeRef],
         checkout: Option<&str>,
     ) -> Result<Vec<CodeRef>, Refusal>;
+
+    /// [`Code::take`], first recording `shallow`, the commits the bundle carries without their
+    /// parents, in the repository's `shallow` file (1.118, #9929). A binary that records none
+    /// takes only a send that names none.
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        if !shallow.is_empty() {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: "this session host keeps no shallow history, so the send was not taken".into(),
+                data: None,
+            });
+        }
+        self.take(project, repo, bundle, refs, checkout)
+    }
+
+    /// Whether [`Code::take_cut`] records a cut (#9929): the host says it cuts
+    /// ([`session::Ability::CutsShallow`]) only where it does, so a window sends a binary that
+    /// records none the whole history, as before 1.118.
+    fn records_cuts(&self) -> bool {
+        false
+    }
 
     /// Bundle the branches of the repository at `repo` in the project at `project` into `into`,
     /// leaving out what `have` reaches. Answers the branches, and whether it wrote a bundle.
@@ -372,6 +407,17 @@ struct Room {
 }
 
 impl Room {
+    /// The room for a send that names `held`, only its rest where it goes on from a partial.
+    fn needed_by(held: Option<CodeHeld>, free: Option<u64>) -> Room {
+        Room {
+            needs: held.and_then(|held| {
+                held.bytes
+                    .map(|bytes| bytes.saturating_sub(held.from.unwrap_or(0)))
+            }),
+            free,
+        }
+    }
+
     /// Refused [`session::NO_ROOM`], in `why`, with its numbers as data.
     fn refused(self, why: impl std::fmt::Display) -> Refusal {
         Refusal {
@@ -422,7 +468,7 @@ struct Sends {
     /// The number the last one was given.
     last: u64,
     /// Each, by its number, with the id its client named it by.
-    taking: BTreeMap<u64, Option<u64>>,
+    taking: BTreeMap<u64, Option<SendId>>,
 }
 
 impl Orders {
@@ -443,7 +489,7 @@ impl Order {
     /// **A send of this repository**, named `send_id` by its client, held until the claim is
     /// dropped. One that `waits` is refused while another is held; one that doesn't is not, and
     /// waits its turn when it takes ([`Claim::turn`]).
-    fn claim(self: Arc<Self>, send_id: Option<u64>, waits: bool) -> Result<Claim, Refusal> {
+    fn claim(self: Arc<Self>, send_id: Option<SendId>, waits: bool) -> Result<Claim, Refusal> {
         let mut sends = self.sends();
         if waits {
             sends.refuse_while_taking(send_id)?;
@@ -481,7 +527,7 @@ fn waits_on_busy(waits: bool, peer: &Peer) -> bool {
 impl Sends {
     /// [`session::BUSY`] while any send is held: naming `send_id` where that send is one of
     /// them, else the first that named itself.
-    fn refuse_while_taking(&self, send_id: Option<u64>) -> Result<(), Refusal> {
+    fn refuse_while_taking(&self, send_id: Option<SendId>) -> Result<(), Refusal> {
         if self.taking.is_empty() {
             return Ok(());
         }
@@ -593,6 +639,102 @@ pub(crate) struct FetchAsked {
 /// **How often a fetch's progress is told** at most: a phase that changes is told at once.
 pub const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
+/// **A send that can be resumed** (#9353): one its client named with its length, its SHA-256
+/// and its id.
+#[derive(Clone, Copy)]
+struct Resumable {
+    id: SendId,
+    bytes: u64,
+    sha256: BundleSha256,
+    from: Option<u64>,
+}
+
+impl Resumable {
+    fn of(held: Option<CodeHeld>) -> Option<Resumable> {
+        let held = held?;
+        Some(Resumable {
+            id: held.send_id?,
+            bytes: held.bytes?,
+            sha256: held.sha256?,
+            from: held.from,
+        })
+    }
+}
+
+fn wrong_offset(bytes_held: u64) -> Refusal {
+    Refusal {
+        code: session::WRONG_OFFSET.into(),
+        why: format!(
+            "this runner holds {bytes_held} bytes of this send, so nothing was taken; send the \
+             rest from there"
+        ),
+        data: session::RefusalData {
+            bytes_held: Some(bytes_held),
+            ..session::RefusalData::default()
+        }
+        .held(),
+    }
+}
+
+/// A send that did not bring what it named, so nothing was taken.
+fn came_short(why: String) -> Refusal {
+    Refusal {
+        code: session::CAME_SHORT.into(),
+        why,
+        data: None,
+    }
+}
+
+/// A send ended while it was still coming, by `code_resume` or `code_drop`.
+fn stopped() -> Refusal {
+    came_short("the send was ended before all of it had arrived, so nothing was taken".to_owned())
+}
+
+/// Whether a take refused so would be refused again however it was sent, so nothing of the
+/// send is worth keeping.
+fn no_resume_mends(refusal: &Refusal) -> bool {
+    [session::MISSING_BASE, session::TOO_LARGE, session::NO_ROOM].contains(&refusal.code.as_str())
+}
+
+/// **Reads the rest of a resumable send from `stream` into its partial**, and answers only once
+/// the partial holds what the send named.
+async fn take_rest(
+    stream: &mut purlis_session_protocol::link::Stream,
+    receiving: &mut Receiving,
+    named: Resumable,
+    partials: &Partials,
+    room: Room,
+) -> Result<u64, Refusal> {
+    let cut = receiving.read(stream, named.bytes).await;
+    let partial = receiving.partial();
+    let (held, sha256) = partial.so_far();
+    let whole = named.bytes;
+    let refused = match cut {
+        Cut::Ended if held < whole => {
+            return Err(came_short(format!(
+                "the bundle came short: {held} of its {whole} bytes arrived, so nothing was taken"
+            )));
+        }
+        Cut::Ended if sha256 == named.sha256 => return Ok(held),
+        Cut::Ended => came_short(
+            "the bytes that arrived are not the bundle the send named, so nothing was taken"
+                .to_owned(),
+        ),
+        Cut::Longer => came_short(format!(
+            "more arrived than the {whole} bytes the send named, so nothing was taken"
+        )),
+        Cut::Stopped => return Err(stopped()),
+        Cut::Read(why) => return Err(not_started(format!("the code stream broke: {why}"))),
+        Cut::Write(why) if why.kind() == std::io::ErrorKind::StorageFull => room.refused(why),
+        Cut::Write(why) => {
+            return Err(not_started(format!("the bundle could not be kept: {why}")));
+        }
+    };
+    // What did not match, or does not fit, no resume mends.
+    partials.remove(partial);
+    Err(refused)
+}
+
 /// Which way a transfer's bundle goes.
 pub(crate) enum Way {
     /// The client writes it: `take_code`, taking a moving chat's work tree over where `moving`.
@@ -603,6 +745,8 @@ pub(crate) enum Way {
         held: Option<CodeHeld>,
         /// Whether its client waits on [`session::BUSY`] itself (1.110, #9352).
         waits: bool,
+        /// The commits the bundle carries without their parents, recorded first (1.118, #9929).
+        shallow: Vec<String>,
     },
     /// The host writes it: `give_code`, with the work tree's work where `with_work`, and the
     /// repository's turns where `with_turns` (1.78, #5427).
@@ -687,6 +831,16 @@ impl Hosting {
     ) -> Result<Answer, Refusal> {
         let code = self.code();
         let kept_in = self.code_scratch(&at);
+        let (most, within) = way.held_to(self.most_bundle());
+        let held = match &way {
+            Way::In { held, .. } => *held,
+            _ => None,
+        };
+        let resumable = Resumable::of(held);
+        let partials = self.partials();
+        // Declared before the claim, so a send that fails lets its claim go first: whoever
+        // waited for this stream to stop then finds its repository free.
+        let mut receiving: Option<Receiving> = None;
         // Held before a byte is asked for, so a second sender that waits is told at once
         // (#9352).
         let claim = match &way {
@@ -698,36 +852,72 @@ impl Hosting {
         };
         // Measured before a byte is kept, so a send that cannot fit is refused with its numbers,
         // never part way through (#9345).
-        let room = Room {
-            needs: match &way {
-                Way::In {
-                    held: Some(held), ..
-                } => held.bytes,
-                _ => None,
-            },
-            free: self.free_at(&kept_in),
-        };
-        if let Some(refused) = room.short() {
-            return Err(refused);
+        let free_in = partials
+            .as_ref()
+            .filter(|_| resumable.is_some())
+            .map_or(kept_in.as_path(), |partials| partials.folder());
+        let room = Room::needed_by(held, self.free_at(free_in));
+        match (resumable, &partials) {
+            (Some(named), Some(partials)) => {
+                if named.bytes > most {
+                    partials.drop_send(named.id).await;
+                    return Err(Refusal {
+                        code: session::TOO_LARGE.into(),
+                        why: code::Unread::TooLarge { most }.to_string(),
+                        data: None,
+                    });
+                }
+                let began = partials
+                    .receiving(named.id, &at.join(&repo), named.from)
+                    .await
+                    .map_err(|why| match why {
+                        partials::Refused::Offset(held) => wrong_offset(held),
+                        partials::Refused::Kept(why) => {
+                            room.or_not_started("the bundle could not be kept", &why)
+                        }
+                    })?;
+                if let Some(refused) = room.short() {
+                    partials.remove(began.partial());
+                    return Err(refused);
+                }
+                receiving = Some(began);
+            }
+            _ => {
+                // Nothing is held of a send this host keeps no partial of.
+                if held.is_some_and(|held| held.from.is_some_and(|from| from > 0)) {
+                    return Err(wrong_offset(0));
+                }
+                if let Some(refused) = room.short() {
+                    return Err(refused);
+                }
+            }
         }
         let scratch = tempfile::Builder::new()
             .prefix(".code-")
             .tempdir_in(&kept_in)
             .map_err(|why| room.or_not_started("there is no room for the bundle", &why))?;
         let file = scratch.path().join("transfer.bundle");
-        let (most, within) = way.held_to(self.most_bundle());
         // Set while a take waits its turn, so a send out of time there says what it waited on.
         let queued = AtomicBool::new(false);
         let moved = tokio::time::timeout(within, async {
-            let mut stream = peer
-                .opener()
-                .open()
-                .await
-                .map_err(|why| not_started(format!("the code stream did not open: {why}")))?;
-            stream
-                .write_all(&Header { transfer }.to_bytes())
-                .await
-                .map_err(|why| not_started(format!("the code stream broke: {why}")))?;
+            let opening = async {
+                let mut stream =
+                    peer.opener().open().await.map_err(|why| {
+                        not_started(format!("the code stream did not open: {why}"))
+                    })?;
+                stream
+                    .write_all(&Header { transfer }.to_bytes())
+                    .await
+                    .map_err(|why| not_started(format!("the code stream broke: {why}")))?;
+                Ok::<_, Refusal>(stream)
+            };
+            let mut stream = match &receiving {
+                Some(receiving) => tokio::select! {
+                    () = receiving.told_to_stop() => return Err(stopped()),
+                    opened = opening => opened?,
+                },
+                None => opening.await?,
+            };
             let (at, file) = (at.clone(), file.clone());
             match way {
                 Way::In {
@@ -736,8 +926,21 @@ impl Hosting {
                     moving,
                     held,
                     waits: _,
+                    shallow,
                 } => {
-                    let read = take_in(&mut stream, &file, most, room).await?;
+                    // The partial the take reads, where this send is resumable.
+                    let mut partial: Option<(Arc<Partials>, Arc<Partial>)> = None;
+                    let read = match (&mut receiving, resumable, &partials) {
+                        (Some(coming), Some(named), Some(partials)) => {
+                            let read =
+                                take_rest(&mut stream, coming, named, partials, room).await?;
+                            partial = Some((Arc::clone(partials), Arc::clone(coming.partial())));
+                            read
+                        }
+                        _ => take_in(&mut stream, &file, most, room).await?,
+                    };
+                    // Every byte is here, so nothing of it is still coming.
+                    receiving = None;
                     tracing::info!(
                         target: CODE_TRANSFER_LOG,
                         transfer,
@@ -746,7 +949,8 @@ impl Hosting {
                     );
                     // A send given up on resets its stream, which reads as its end: what came
                     // short of the length its client named is never taken (1.103, #3070).
-                    if let Some(named) = held.and_then(|held| held.bytes)
+                    if partial.is_none()
+                        && let Some(named) = held.and_then(|held| held.bytes)
                         && read != named
                     {
                         return Err(Refusal {
@@ -775,7 +979,12 @@ impl Hosting {
                     let taken = blocking(move || {
                         // Held by the take itself, which runs on where its link ends.
                         let _turn = turn;
-                        let came = (read > 0).then_some(file.as_path());
+                        let kept = partial.as_ref().map(|(_, partial)| partial);
+                        if kept.is_some_and(|partial| partial.is_dropped()) {
+                            return Err(stopped());
+                        }
+                        let bundle = kept.map_or(file.as_path(), |partial| partial.file());
+                        let came = (read > 0).then_some(bundle);
                         let heads = match (moving, checkout) {
                             (true, Some(checkout)) => {
                                 code.take_work(&at, &repo, came, &refs, &checkout)
@@ -785,12 +994,22 @@ impl Hosting {
                                 why: "a move names the branch its work tree goes onto".into(),
                                 data: None,
                             }),
-                            (false, checkout) => {
-                                code.take(&at, &repo, came, &refs, checkout.as_deref())
-                            }
-                        }?;
+                            (false, checkout) => code.take_cut(
+                                &at,
+                                &repo,
+                                came,
+                                &refs,
+                                checkout.as_deref(),
+                                &shallow,
+                            ),
+                        };
+                        if let Some((partials, partial)) = &partial
+                            && heads.as_ref().err().is_none_or(no_resume_mends)
+                        {
+                            partials.remove(partial);
+                        }
                         Ok(Answer::Code {
-                            heads,
+                            heads: heads?,
                             abilities: Vec::new(),
                         })
                     })
@@ -888,8 +1107,12 @@ impl Hosting {
         // Registered first, so a `code_drop` that arrives while this waits is not lost.
         let running = self.fetches().running(send_id);
         // Both held before anything is fetched, so a second sender that waits is told at once.
-        let claim = self.order_of(at.join(&repo)).claim(Some(send_id), waits)?;
-        let quarantined = self.order_of(forge).claim(Some(send_id), waits)?;
+        let claim = self
+            .order_of(at.join(&repo))
+            .claim(Some(SendId(send_id.into())), waits)?;
+        let quarantined = self
+            .order_of(forge)
+            .claim(Some(SendId(send_id.into())), waits)?;
         let within = Duration::from_secs(asked.within_secs.min(code::LONGEST_TRANSFER_SECS));
         let until = std::time::Instant::now() + within;
         tracing::info!(
@@ -959,17 +1182,45 @@ impl Hosting {
         Ok(Answer::ForgeFetched { held })
     }
 
-    /// **Ends the forge fetch of send `send_id`**, where one runs (1.113, #9362): it ends and is
-    /// refused, what it was bringing removed. Nothing where none runs.
-    pub(crate) fn code_drop(&self, send_id: u64) -> Answer {
-        if self.fetches().end(send_id) {
+    /// **How much of the send `id` is held here** (#9353): any stream still bringing it is
+    /// ended first, and then it is answered in its repository's order, `busy` while a send
+    /// holds that repository.
+    pub(crate) async fn code_resume(&self, id: SendId, peer: &Peer) -> Result<Answer, Refusal> {
+        for_the_link_alone(peer)?;
+        let partial = match self.partials() {
+            Some(partials) => partials.stopped(id).await,
+            None => None,
+        };
+        let (bytes_held, sha256) = match &partial {
+            Some(partial) => {
+                self.order_of(partial.repo().to_path_buf())
+                    .refuse_if_held(true)?;
+                partial.so_far()
+            }
+            None => (0, BundleSha256(Sha256::digest(b"").into())),
+        };
+        Ok(Answer::Resume { bytes_held, sha256 })
+    }
+
+    /// **Lets go of the send `id`**, ending it if it is still coming: its forge fetch (1.113,
+    /// #9362), refused with what it was bringing removed, and what is held of it (#9353).
+    /// Nothing where there is neither.
+    pub(crate) async fn code_drop(&self, id: SendId, peer: &Peer) -> Result<Answer, Refusal> {
+        for_the_link_alone(peer)?;
+        // A forge fetch's send id is a number (1.113), so no wider id names one.
+        if let Ok(send_id) = u64::try_from(id.0)
+            && self.fetches().end(send_id)
+        {
             tracing::info!(
                 target: CODE_TRANSFER_LOG,
                 send = send_id,
                 "purlis: a forge fetch was dropped"
             );
         }
-        Answer::Done
+        if let Some(partials) = self.partials() {
+            partials.drop_send(id).await;
+        }
+        Ok(Answer::Done)
     }
 
     /// **The clones a project the host keeps holds in `workspace`** (1.51, #3811): no stream,
@@ -1013,10 +1264,15 @@ impl Hosting {
         let heads = blocking(move || code.heads_held(&at, &repo)).await?;
         // What this host can do: a link that does not know the words is told none, where the
         // answer is written to it (`Answer::said_to`, #9345).
-        Ok(Answer::Code {
-            heads,
-            abilities: session::ABILITIES.to_vec(),
-        })
+        let keeps_partials = self.partials().is_some();
+        let records_cuts = self.code().records_cuts();
+        let abilities = session::ABILITIES
+            .iter()
+            .filter(|ability| keeps_partials || **ability != session::Ability::Resumes)
+            .filter(|ability| records_cuts || **ability != session::Ability::CutsShallow)
+            .copied()
+            .collect();
+        Ok(Answer::Code { heads, abilities })
     }
 
     /// **Every repository in the projects the host keeps** (1.69, #4569): no stream, only what
@@ -1083,6 +1339,19 @@ impl Told {
             },
         );
     }
+}
+
+/// What a partial is asked about is another host's link's to ask, never a client of this
+/// host's own: nothing running on a runner learns of a send, or ends one.
+fn for_the_link_alone(peer: &Peer) -> Result<(), Refusal> {
+    if peer.scope() == Scope::RemoteLink {
+        return Ok(());
+    }
+    Err(Refusal {
+        code: session::NOT_ALLOWED.into(),
+        why: "what a runner holds of a send is asked over its link alone".into(),
+        data: None,
+    })
 }
 
 /// Runs `work`, the binary's git or file work, off the link's threads.

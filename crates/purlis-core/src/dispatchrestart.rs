@@ -673,7 +673,12 @@ pub fn end_at_launch(
         return Ok(None);
     }
     if let Some(conversation) = chat.resume.as_ref() {
-        dispatchrecord::ended_in(root, &dispatch.id, conversation.as_str())?;
+        dispatchrecord::ended_in(
+            root,
+            &dispatch.id,
+            conversation.as_str(),
+            chat.runs_on.as_ref(),
+        )?;
     }
     let name = reopen::shown_name(chat, dispatch.worker.harness.as_deref());
     let by_person = dispatch.asker.by_person;
@@ -740,6 +745,7 @@ fn branch_of(dispatch: &dispatchrecord::Record) -> Option<handback::Branch> {
     Some(handback::Branch {
         name: tree.branch.clone()?,
         repo: tree.repo.clone(),
+        home: None,
     })
 }
 

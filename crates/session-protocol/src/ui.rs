@@ -207,6 +207,14 @@ pub const WINDOW_ONLY: &[&str] = &[
     // of its own session host, which refuses a remote link the same question. A link's window
     // asks its own machine's host.
     "build_slots",
+    // The phones paired with this machine, the route they come in on and pairing one (#9759,
+    // #9760): the person's at this machine alone. Its session host takes them from no other link.
+    "phones_shown",
+    "remove_phone",
+    "set_phone_route",
+    "pair_phone",
+    "confirm_phone",
+    "cancel_phone_pairing",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.
@@ -394,6 +402,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     "artifact_discuss",
     // Starts again.
     "restart_chat_without_sandbox",
+    // The person's answer on whether a chat's tasks are passed its start without the sandbox
+    // (#7612 part 2): it starts the tasks waiting on it, so only their press in the window.
+    "answer_pass_on",
+    // The person's Cancel of one task waiting on that question (#9842): only their press.
+    "cancel_pass_on_task",
     "restart_chat",
     "resume_ended_chat",
     // A chat moved to or from a pool's runner (#2048): a new run where it moves.
@@ -472,6 +485,7 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Whether this desktop sends a persona's tool its vault values on a pool's runner (#2047):
     // the person's answer alone. No chat allows its own tool.
     "answer_pool_tool",
+    "always_allow_pool_tool",
     // A Secret ask (#5068, ADR 0109): only the person, in the window, fills a secret or
     // declines it. No chat, relayed link or other client answers one.
     "answer_secret_ask",
@@ -885,6 +899,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Why each open chat runs at its level (#5207): it says which levels wait, and the Confirm
     // it names is the window's alone.
     "chats_level_why",
+    // What each chat the person runs without the sandbox passes on (#7612 part 2): the question
+    // whose answer is the window's alone.
+    "chats_pass_on",
     // A browser started, watched and ended (#2012): a program started as the person, in their
     // own window. Chats get browser tools of their own later (#2013).
     "open_browser",
@@ -1102,7 +1119,6 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_name",
     "pool_setup_pool",
     "pool_setup_add",
-    "pool_setup_start_over",
     "pool_setup_command",
     "pool_setup_create",
     "pool_setup_sign_ins_by_hand",
@@ -1111,6 +1127,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // moves the runner, which is the window's alone as above.
     "pool_setup_runner_update",
     "pool_setup_sizes",
+    // This workspace's code against a pool's limit, read for Try it (#9925): it changes nothing.
+    "pool_setup_code_size",
     "pool_setup_skip",
     "pool_setup_wake",
     // Try it starts a real chat on a pool on the person's press, and keeps that it started.
@@ -1240,12 +1258,18 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Where a new chat would run and why, for Start chat's Runs on row (#4536): this machine's
     // pools and settings, read for the person's own start in their window.
     "start_runs_on",
+    // Where a task asked from a chat's tab could work (#9733): which folders and repos, read for
+    // the person's own ask in their window, as `ask_persona_chat` is theirs alone.
+    "ask_places",
     // A pool's held runners (#4860): named in the person's question before Remove pool discards
     // their chats' conversations, in their window.
     "pool_held_runners",
     // What a workspace's sends to a runner leave out (#2046): the person's list, in their window.
     "send_leaves_out",
     "set_send_leaves_out",
+    // Where a workspace's history may come from on a runner (#9364), in the same settings.
+    "send_from_forge",
+    "set_send_from_forge",
     // A runner chat's held change to the project (#2046): only the person's press applies it,
     // and the change whole, for its own tab, is the person's to read.
     "apply_runner_write",
@@ -1464,6 +1488,8 @@ pub const WINDOW_ONLY_CREDENTIALS: &[&str] = &[
     "vault_secret_rename",
     "vault_identity_put",
     "vault_identity_move",
+    // A replaced token's keyring item, removed again (#1528).
+    "vault_identity_remove_left",
     "finish_moving_vaults",
     // A plain-file vault's values moved into the keychain (#2071).
     "move_vault_to_keychain",

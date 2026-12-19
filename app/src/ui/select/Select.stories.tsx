@@ -365,6 +365,57 @@ export const InASettingsRow: Story = {
   },
 };
 
+/** **A required select** (#9812): the button says it must be picked in its description, after
+ *  its row's help, and draws nothing more. Tab reaches it, Enter opens it, the arrows move and
+ *  Enter picks. */
+export const Required: Story = {
+  render: () => (
+    <div style={{ display: "grid", gap: "var(--space-2)", inlineSize: "20rem" }}>
+      <p id="repo-help" style={{ margin: 0, color: "var(--text-quiet)" }}>
+        Cut from the branch its remote names as the default.
+      </p>
+      <Held
+        aria-label="Repo"
+        aria-describedby="repo-help"
+        placeholder="Choose a repo"
+        options={[
+          { value: "purlis", label: "purlis" },
+          { value: "runner-image", label: "runner-image" },
+        ]}
+        isRequired
+      />
+    </div>
+  ),
+  play: async ({ canvas, userEvent }) => {
+    const select = theSelect(canvas, "Repo");
+    await expect(select).toHaveAccessibleDescription(
+      "Cut from the branch its remote names as the default. Required",
+    );
+    await userEvent.tab();
+    await untilFocused(() => select, "Required: Tab onto the select");
+    await userEvent.keyboard("{Enter}");
+    const list = await screen.findByRole("listbox");
+    await untilFocused(
+      () => within(list).getByRole("option", { name: "purlis" }),
+      "Required: Enter opens it on its first option, as it holds none",
+    );
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(
+      () => within(list).getByRole("option", { name: "runner-image" }),
+      "Required: the arrows move in its list",
+    );
+    await userEvent.keyboard("{ArrowUp}");
+    await untilFocused(
+      () => within(list).getByRole("option", { name: "purlis" }),
+      "Required: back on the first option",
+    );
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull(), CLOSES);
+    await expect(canvas.getByRole("status")).toHaveTextContent("Holds purlis");
+    await untilFocused(() => select, "Required: the keyboard is back on the select");
+  },
+};
+
 /** **A combobox**: typing opens what it suggests and narrows it; ↓ moves into it, Enter writes the
  *  one the keyboard is on into the box. */
 export const Suggestions: Story = {

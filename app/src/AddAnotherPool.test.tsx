@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -108,7 +108,7 @@ const NAMING: PoolSetupShown = {
 /** A new pool's setup left on the Pool step with a name typed. */
 const UNFINISHED: PoolSetupShown = { ...NAMING, name: "builds" };
 
-/** The core as Pool setup's commands reach it: what it reads, and what Add and Start over do. */
+/** The core as Pool setup's commands reach it: what it reads, and what Add does. */
 function core(start: PoolSetupShown) {
   let now = start;
   const calls: string[] = [];
@@ -116,11 +116,7 @@ function core(start: PoolSetupShown) {
     calls.push(cmd);
     if (cmd === "pool_setup") return now;
     if (cmd === "pool_setup_add") {
-      // A finished setup is never resumed by Add; an unfinished new one is.
-      if (now.at === null) now = NEW;
-      return now !== NEW && now.pool === null && now.name !== null;
-    }
-    if (cmd === "pool_setup_start_over") {
+      // Add always starts a new pool, whatever setup was left unfinished (#9925).
       now = NEW;
       return null;
     }
@@ -169,7 +165,6 @@ describe("Add a pool… with a pool already made (#6256)", () => {
       await screen.findByRole("heading", { name: "Where should your chats run?" }),
     ).toBeTruthy();
     expect(calls).toContain("pool_setup_add");
-    expect(screen.queryByText("Continuing the pool you started")).toBeNull();
   });
 
   it("leaves the name empty and recommends one no pool has", async () => {
@@ -185,25 +180,18 @@ describe("Add a pool… with a pool already made (#6256)", () => {
     expect(screen.getByText(/Recommended: docker-2\./)).toBeTruthy();
   });
 
-  it("continues a new pool's unfinished setup, says so, and starts over on a press", async () => {
+  it("opens step 1 even while another setup is unfinished, never that setup (#9925)", async () => {
     const calls = core(UNFINISHED);
     render(<Window open />);
     await screen.findByRole("heading", { name: "Name your pool" });
 
     act(() => startAddingAPool());
 
-    expect(await screen.findByText("Continuing the pool you started")).toBeTruthy();
-    expect(((await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement).value).toBe(
-      "builds",
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Start over" }));
-
     expect(
       await screen.findByRole("heading", { name: "Where should your chats run?" }),
     ).toBeTruthy();
-    expect(calls).toContain("pool_setup_start_over");
-    await waitFor(() => expect(screen.queryByText("Continuing the pool you started")).toBeNull());
+    expect(calls).toContain("pool_setup_add");
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
   });
 
   it("ends a finished setup with Add another pool, which starts a new one", async () => {

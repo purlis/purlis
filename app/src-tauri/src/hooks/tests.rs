@@ -597,19 +597,24 @@ fn a_permission_prompt_is_told_to_the_window_and_the_window_s_answer_goes_back_o
     assert_eq!(labels, ["Allow", "Deny"]);
 
     assert_eq!(
-        hooks.answer(4, &shown.ask, "allow"),
+        hooks.answer(4, &shown.ask, "allow", crate::asking::the_window()),
         Err("no such ask is waiting".to_owned()),
         "another chat's answer never lands on it"
     );
     hooks
-        .answer(3, &shown.ask, "allow")
+        .answer(3, &shown.ask, "allow", crate::asking::the_window())
         .expect("the window's answer applies");
 
     assert_eq!(
         hook.join().expect("the hook").expect("a reply"),
         Some("allow".to_owned())
     );
-    assert!(hooks.answer(3, &shown.ask, "allow").is_err(), "once");
+    assert!(
+        hooks
+            .answer(3, &shown.ask, "allow", crate::asking::the_window())
+            .is_err(),
+        "once"
+    );
 }
 
 /// R-229, Q261: **a harness's permission prompt is written raised, and answered with who
@@ -668,7 +673,7 @@ fn a_harness_prompt_is_written_raised_and_answered_with_the_answer_the_registry_
         .find(|option| !option.allows)
         .expect("a Deny");
     hooks
-        .answer(3, &shown.ask, &deny.id)
+        .answer(3, &shown.ask, &deny.id, crate::asking::the_window())
         .expect("the window's answer applies");
     hook.join().expect("the hook").expect("a reply");
 
@@ -1145,6 +1150,43 @@ fn an_address_dialled_past_the_proxy_is_a_quiet_line_that_names_it_and_offers_no
         .into(),
     );
     assert_eq!(said.target, None);
+}
+
+/// A connection to another of this machine's addresses, and one purlis could not judge, each say
+/// what to do, offer no Allow and are no quiet line.
+#[test]
+fn a_connection_to_this_machine_s_own_address_or_an_unchecked_one_says_what_to_do() {
+    use purlis_core::sandboxblock::{Block, Kind, Operation};
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path().canonicalize().expect("real");
+    let plane: PlaneId =
+        serde_json::from_value(serde_json::json!(root.display().to_string())).expect("an id");
+    for (kind, target, way) in [
+        (Kind::OwnAddress, Some("192.168.1.7:5432"), "127.0.0.1"),
+        (Kind::UnreadAddresses, None, "have the chat try again"),
+    ] {
+        let said = blocked(
+            &plane,
+            &purlis_core::hookwire::SandboxBlocked {
+                chat: 3,
+                sandbox_blocked: Block {
+                    operation: Operation::Connect,
+                    kind,
+                    ours: false,
+                },
+                harness: Some("codex".to_owned()),
+                target: target.map(str::to_owned),
+                read_back: false,
+                suggested: None,
+                purlis_command: None,
+            }
+            .into(),
+        );
+        assert_eq!(said.offer, BlockOffer::Unsandboxed);
+        assert_eq!(said.target.as_deref(), target);
+        assert!(said.route.expect("what to do").contains(way));
+        assert!(said.quiet.is_none());
+    }
 }
 
 #[test]
@@ -3730,6 +3772,27 @@ fn exec_through(
         }
     }
     all
+}
+
+/// A runner's host says the commit it made for a chat of its own (#9796), and no other host says
+/// one of it.
+#[test]
+fn a_commit_is_heard_from_the_runner_its_chat_is_on_alone_and_at_once() {
+    use purlis_core::hookwire::{CommitMade, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<CommitMade>>> = Arc::default();
+    hooks.when_committed({
+        let told = Arc::clone(&told);
+        Arc::new(move |made| told.lock().unwrap().push(made))
+    });
+    let made = CommitMade { chat: 7 };
+
+    here.take(1, 1, Heard::Committed(made.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::Committed(made.clone()), Arc::new(|_| {}));
+    // Told as the line is taken, so a report taken after it knows of the commit.
+    assert_eq!(*told.lock().unwrap(), [made]);
 }
 
 #[test]

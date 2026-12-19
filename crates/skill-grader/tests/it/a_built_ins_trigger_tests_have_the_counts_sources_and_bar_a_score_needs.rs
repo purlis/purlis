@@ -102,4 +102,5 @@ const STANDARD: &[&str] = &[
     "purlis-skill-studio",
     "purlis-change",
     "purlis-remember",
+    "purlis-explain-repo",
 ];

@@ -55,6 +55,7 @@ export const WAITS_BY_DESIGN: ReadonlySet<string> = new Set([
   "vaultSecretReveal",
   "vaultSecretCopy",
   "vaultIdentityPut",
+  "vaultIdentityRemoveLeft",
   // The network.
   "getProject",
   "openRepo",

@@ -76,6 +76,7 @@ import {
 import { forgetViewHistory, openViewAt } from "../ui/panel/viewHistory";
 import { complaints } from "./complaints.testkit";
 import { forgetProjectsBrowsers, tellProjectBrowsers } from "../browsersGrid";
+import { QR_INK, QR_PAPER } from "./qr";
 import { BUILT_IN, DEFAULT_THEME, drawIn } from "./theme";
 import { forgetGroups } from "../settings/links";
 import { forgetDevicesForTests } from "../devices";
@@ -136,6 +137,16 @@ describe("the token test", () => {
     expect(check(`<svg><path fill="#000"></path></svg>`)).toEqual([
       '<path> fill="#000" is not a token',
     ]);
+  });
+
+  it("passes a QR code's own paper and ink, and no other paint in it or outside it", () => {
+    const paper = `<rect fill="${QR_PAPER}"></rect>`;
+    const ink = `<path fill="${QR_INK}"></path>`;
+    expect(check(`<svg class="qr-code">${paper}${ink}</svg>`)).toEqual([]);
+    expect(check(`<svg>${paper}${ink}</svg>`)).toHaveLength(2);
+    expect(check(`<svg class="qr-code"><rect fill="${QR_INK}"></rect></svg>`)).toHaveLength(1);
+    expect(check(`<svg class="qr-code"><path fill="#123456"></path></svg>`)).toHaveLength(1);
+    expect(check(`<svg class="qr-code"><path stroke="${QR_INK}"></path></svg>`)).toHaveLength(1);
   });
 
   it("refuses an arbitrary-value class", () => {
@@ -446,6 +457,7 @@ const VAULT: VaultContents = {
   identity_unset_elsewhere: [],
   identity: [],
   identity_in_app_env: [],
+  left_behind: [],
 };
 
 /** A vault that cannot be read, read through an identity still in purlis's environment. */

@@ -1700,7 +1700,7 @@ fn a_sandboxed_chat_is_told_how_to_get_unblocked_under_purlis() {
         "Allow for this chat",
         "Always allow",
         "Keep blocked",
-        "Start without the sandbox",
+        "Restart without the sandbox",
         "`/sandbox`",
         "`excludedCommands`",
         "purlis secret exec",
@@ -1888,7 +1888,7 @@ fn only_the_exact_mark_the_app_sets_reads_as_a_sandboxed_chat() {
     for said in [
         "`/sandbox exclude`",
         "`excludedCommands`",
-        "Start without the sandbox",
+        "Restart without the sandbox",
         // D-PE-browser-1, #5722 (a): a website login is the browser login tool.
         "`browser_login` tool",
         // #3798: git work in a sandboxed chat goes through branch folders purlis cuts.

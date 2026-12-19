@@ -911,6 +911,49 @@ fn the_wrap_allows_codex_no_unix_socket_but_the_hook_socket() {
     );
 }
 
+/// At the floor on macOS a wrapped chat's line asks for what makes Java and .NET connect over
+/// IPv4, and its composed environment has it; the full sandbox's line asks for nothing.
+#[test]
+fn a_wrapped_chat_at_the_floor_on_macos_is_started_with_the_ipv4_settings() {
+    for (toml, floor) in [("schema = 1\n", true), (ON, false)] {
+        let plane = plane_saying(toml);
+        let cwd = plane.path().join("w");
+        std::fs::create_dir(&cwd).expect("a workspace");
+        let home = tempfile::tempdir().expect("a home");
+        let applied = codex_start(plane.path(), &machine_at(home.path(), Os::MacOs))
+            .expect("starts")
+            .expect("sandboxed");
+        assert_eq!(applied.level() == Level::Floor, floor);
+        let confinement = applied.confine().expect("confined").expect("a wrap");
+        let line = line_reporting_on(&applied, &cwd, None, &confinement);
+        let env = crate::chatenv::compose(
+            Vec::new(),
+            &crate::chatenv::Starting {
+                harness: None,
+                operator: &[],
+                strip: &[],
+                set: &line.env,
+                git_hooks: None,
+                declared: &[],
+            },
+        );
+        let read = |name: &str| {
+            env.iter()
+                .rev()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.to_string_lossy().into_owned())
+        };
+        let set = floor && cfg!(target_os = "macos");
+        assert_eq!(
+            read(ipv4::JAVA).as_deref(),
+            set.then_some(ipv4::JAVA_OPTION),
+            "{toml}"
+        );
+        assert_eq!(read(ipv4::DOTNET).as_deref(), set.then_some("1"), "{toml}");
+        assert_eq!(read(ipv4::MARKER), None, "{toml}");
+    }
+}
+
 /// #1408: a `purlis` command a Codex chat runs hands its write to the app over the chat's hook
 /// socket, with the chat number and token the app put in the chat's environment, as in a
 /// Claude Code chat. The wrap only adds to that environment: it names none of the hook

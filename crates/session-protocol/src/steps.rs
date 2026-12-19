@@ -125,12 +125,16 @@ pub enum Name {
     /// A runner image's download by its digest, where the engine lacks it (#8489): as a runner is
     /// made, and in doctor's fix (`dockerpool.rs`, `Docker::declared` and `Docker::pull`).
     ImagePull,
+    /// A send of code waiting for the link to its runner to come back (#9347).
+    LinkWait,
+    /// A send of code starting over, what the runner held of it being of no use (#9355).
+    CodeResend,
 }
 
 impl Name {
     /// Every step of the contract: those of a start in the order it meets them, then each added
     /// since at the end, as the contract grows.
-    pub const ALL: [Name; 24] = [
+    pub const ALL: [Name; 26] = [
         Name::SshForwardOpen,
         Name::EnginePinCheck,
         Name::ContainerCheck,
@@ -155,6 +159,8 @@ impl Name {
         Name::ProfileSignInAddress,
         Name::ProfileSignInDone,
         Name::ImagePull,
+        Name::LinkWait,
+        Name::CodeResend,
     ];
 
     /// The step's word, as its line says it.
@@ -184,6 +190,8 @@ impl Name {
             Name::ProfileSignInAddress => "profile_sign_in_address",
             Name::ProfileSignInDone => "profile_sign_in_done",
             Name::ImagePull => "image_pull",
+            Name::LinkWait => "link_wait",
+            Name::CodeResend => "code_resend",
         }
     }
 }

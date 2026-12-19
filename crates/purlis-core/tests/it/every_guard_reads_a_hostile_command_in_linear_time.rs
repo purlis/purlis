@@ -43,6 +43,37 @@ fn fill(unit: &str, bytes: usize) -> String {
 fn shapes(deep: usize) -> Vec<Shape> {
     vec![
         (
+            // Every word of a program that is no reader is opened from the place (#8627).
+            "a long place in the state folder before many words",
+            Box::new(|b| {
+                format!(
+                    "cd .charter/{}; cp {}x\n",
+                    "a".repeat(b / 2),
+                    "w ".repeat(b / 4)
+                )
+            }),
+        ),
+        (
+            "one word of many blanks handed to a program",
+            Box::new(|b| format!("cp \"{}\" .charter/x\n", "a ".repeat(b / 2))),
+        ),
+        (
+            "many environment evals before a read",
+            Box::new(|b| {
+                let unit = "eval \"$(ssh-agent -s)\"; ";
+                format!("{}cat README.md\n", unit.repeat(b / unit.len()))
+            }),
+        ),
+        (
+            "nested substitutions that each name the state folder",
+            Box::new(|b| {
+                let unit = (0..8).fold("ls .charter".to_string(), |inner, _| {
+                    format!("cp .charter/x $({inner})")
+                });
+                fill(&format!("{unit}\n"), b)
+            }),
+        ),
+        (
             "a chain of wrappers on every line",
             Box::new(|b| {
                 fill(
@@ -50,6 +81,16 @@ fn shapes(deep: usize) -> Vec<Shape> {
                     b,
                 )
             }),
+        ),
+        (
+            // Whether a `#` begins a comment is read off one pass of the text, and each such line
+            // is judged on both readings (#9791).
+            "a hash that goes on with a word past a close on every line",
+            Box::new(|b| fill("echo $(a)#b 'c' $(d)#e; x=(f)#g; ls\n", b)),
+        ),
+        (
+            "a hash after a blank in patterns left open",
+            Box::new(|b| fill("echo a(b|c #d; ls\n", b)),
         ),
         (
             // Each word after a `secret exec` is asked once whether the shell may fill it in as

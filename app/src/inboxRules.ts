@@ -124,6 +124,9 @@ const ON_A_PANE: ReadonlySet<Shown["source"]> = new Set([
   // A push its chat was refused for a branch it has no record of (ADR 0128, amended 2026-11-23):
   // Allow and Keep blocked, on its pane too.
   "let-chat-push",
+  // The question about a chat's tasks' sandbox (#9839): its own Notice on its pane
+  // (`PassOnNotice`), with the tasks it answers for.
+  "pass-on",
 ]);
 
 /**

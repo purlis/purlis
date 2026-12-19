@@ -239,6 +239,77 @@ fn a_file_whose_label_is_a_builtins_in_any_case_is_refused() {
     );
 }
 
+#[test]
+fn a_workspace_action_labelled_as_a_tour_of_a_repo_is_refused() {
+    // #9770: purlis's own rows read "Explain this repo", or "Explain <repo>" for several.
+    for label in [
+        "Explain web",
+        "explain the backlog",
+        "EXPLAIN\tweb",
+        "Explain",
+    ] {
+        let parsed = parse(
+            "ops",
+            "tour",
+            &format!("---\nlabel: {label}\non: persona, workspace\n---\n\nDo it.\n"),
+        );
+        assert!(parsed.action.is_none(), "{label}");
+        assert_eq!(
+            errors(&parsed),
+            vec![format!(
+                "the label '{label}' starts with Explain, which on a workspace is purlis's own \
+                 (charter/explain-repo) — choose another"
+            )],
+        );
+    }
+}
+
+#[test]
+fn a_workspace_action_whose_label_reads_as_explain_however_written_is_refused() {
+    // #9813: the first word as a person reads it, not as its bytes are.
+    for label in [
+        "Explain: web",
+        "«Explain» web",
+        "Explain… web",
+        "  explain web",
+        "\u{200b}Explain web",
+        "Ex\u{200b}plain web",
+        "\u{c9}xplain web",
+        "E\u{301}xplain web",
+        "\u{415}xplain web",
+    ] {
+        let parsed = parse(
+            "ops",
+            "tour",
+            &format!("---\nlabel: \"{label}\"\non: persona, workspace\n---\n\nDo it.\n"),
+        );
+        assert!(parsed.action.is_none(), "{label:?}");
+        assert!(
+            errors(&parsed)
+                .iter()
+                .any(|said| said.contains("starts with Explain")),
+            "{label:?}: {:?}",
+            errors(&parsed)
+        );
+    }
+}
+
+#[test]
+fn explain_is_a_label_s_own_word_off_a_workspace_and_inside_another_word() {
+    for (label, on) in [
+        ("Explain this role", "persona, plane"),
+        ("Explainer notes", "workspace"),
+        ("Plan and explain", "workspace"),
+    ] {
+        let parsed = parse(
+            "ops",
+            "tour",
+            &format!("---\nlabel: {label}\non: {on}\n---\n\nDo it.\n"),
+        );
+        assert!(parsed.action.is_some(), "{label}: {:?}", errors(&parsed));
+    }
+}
+
 // ------------------------------------------------------------------------------------------
 // Rendering
 
@@ -838,6 +909,8 @@ fn each_builtin_prompt_reads_whole_in_every_harness_it_can_be_typed_into() {
     // Rendered for a subject with a long name, on every kind it is offered on.
     let dir = plane(&[LONG_SUBJECT_NAME], &[LONG_SUBJECT_NAME], None);
     let root = dir.path();
+    // "Explain this repo" is offered only where the workspace holds a clone.
+    a_clone(root, LONG_SUBJECT_NAME, "api");
     let long_root = root.join(LONG_SUBJECT_NAME);
     std::fs::create_dir_all(&long_root).unwrap();
     std::fs::write(long_root.join("charter.toml"), "").unwrap();
@@ -1342,4 +1415,64 @@ fn every_built_in_curation_prompt_names_a_skill_by_the_name_it_has_now_5724() {
             builtin.skill
         );
     }
+}
+
+/// A clone of `repo` in workspace `ws`: a folder with a `.git` of its own.
+fn a_clone(root: &Path, ws: &str, repo: &str) {
+    std::fs::create_dir_all(root.join("workspaces").join(ws).join(repo).join(".git")).unwrap();
+}
+
+#[test]
+fn a_tour_is_offered_on_a_workspace_with_a_clone_last_and_never_without_one() {
+    let dir = plane(&["ops"], &["alpha", "bare"], None);
+    a_clone(dir.path(), "alpha", "web");
+    declare(
+        dir.path(),
+        "ops",
+        "pl",
+        "---\nlabel: P\non: workspace\n---\n\nRead {subject.name}.\n",
+    );
+    let on = |ws: &str| {
+        resolve(
+            dir.path(),
+            &Subject::parse(&format!("workspace:{ws}")).unwrap(),
+        )
+        .unwrap()
+    };
+
+    assert!(on("bare").actions.iter().all(|a| a.repo.is_none()));
+    let offered = on("alpha").actions;
+    let tour = offered.last().unwrap();
+    assert_eq!(tour.id, "charter/explain-repo");
+    assert_eq!(tour.label, "Explain this repo");
+    assert_eq!(tour.repo.as_deref(), Some("web"));
+    assert_eq!(tour.says.as_deref(), Some(EXPLAIN_SAYS));
+    assert_eq!(
+        tour.prompt,
+        "Use the purlis-explain-repo skill to explain the repo web in the workspace alpha."
+    );
+    assert_eq!(offered[offered.len() - 2].id, "ops/pl");
+}
+
+#[test]
+fn several_clones_get_a_tour_row_each() {
+    let dir = plane(&[], &["alpha"], None);
+    a_clone(dir.path(), "alpha", "api");
+    a_clone(dir.path(), "alpha", "web");
+
+    let offered = resolve(dir.path(), &Subject::parse("workspace:alpha").unwrap()).unwrap();
+
+    let tours: Vec<(&str, &str)> = offered
+        .actions
+        .iter()
+        .filter(|a| a.repo.is_some())
+        .map(|a| (a.id.as_str(), a.label.as_str()))
+        .collect();
+    assert_eq!(
+        tours,
+        [
+            ("charter/explain-repo:api", "Explain api"),
+            ("charter/explain-repo:web", "Explain web"),
+        ]
+    );
 }

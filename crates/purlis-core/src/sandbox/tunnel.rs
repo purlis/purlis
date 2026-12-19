@@ -587,6 +587,9 @@ pub enum Route {
     Refused(Pointed),
     /// It points at this machine, a link-local address or a cloud metadata service.
     Local(Pointed),
+    /// It points at another host, while this machine's own addresses cannot be read to tell it
+    /// apart from this machine: handed as it is.
+    Unread(Pointed),
     /// Its client checks the server's certificate against a name it cannot keep through a
     /// tunnel (#1708): handed as it is, and never refused, since allowing it would not help.
     ByName(Pointed),
@@ -596,10 +599,16 @@ pub enum Route {
 
 /// **Whether a value is carried through a tunnel**, by the core decision module: only where it
 /// points at a host and that exact port is listed for the chat (no default port), with the
-/// local-address check, `own` being this machine's interface addresses.
-pub fn route(value: &str, client: &Client, reach: &Reach, own: &[IpAddr]) -> Route {
+/// local-address check, `own` being this machine's interface addresses, or `None` where they
+/// could not be read: then only a port of its loopback is.
+pub fn route(value: &str, client: &Client, reach: &Reach, own: Option<&[IpAddr]>) -> Route {
     let Some(pointed) = pointed_for(value, client) else {
         return Route::Untouched;
+    };
+    let own = match own {
+        Some(own) => own,
+        None if super::localport::names_loopback(pointed.host(), pointed.port()) => &[],
+        None => return Route::Unread(pointed),
     };
     match reach.decide(pointed.host(), pointed.port(), &[], own) {
         Decision::Refused(Refused::LocalAddress) => Route::Local(pointed),
@@ -772,9 +781,14 @@ fn carry(client: TcpStream, carrying: &Carrying) {
         }
     }
     let _held = Held(carrying, id);
-    let own = super::hosts::own_addresses();
+    let own = super::hosts::own_addresses_read();
     let target = egress::host_and_port(&carrying.host, carrying.port);
-    let upstream = match egress::connect(&carrying.host, carrying.port, &carrying.reach, &own) {
+    let upstream = match egress::connect(
+        &carrying.host,
+        carrying.port,
+        &carrying.reach,
+        own.as_deref(),
+    ) {
         egress::Connected::To(upstream) => upstream,
         egress::Connected::OnlyLocal
         | egress::Connected::OnlyForge

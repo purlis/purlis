@@ -959,6 +959,9 @@ pub struct Chats {
     /// ten times in 48 seconds, each ask compiling every chat's sandbox beside the others.
     older_asks: purlis_core::burst::Burst<Option<OlderSandbox>>,
     level_asks: purlis_core::burst::Burst<Vec<LevelWhy>>,
+    /// **What each chat the person runs without the sandbox passes on to its own persona's
+    /// tasks** (#7612 part 2): in memory with each root's run, and forgotten as it ends.
+    pass_on: crate::passon::PassOn,
     /// The skills each chat's persona names that it started without (SK-5, #2768), by session:
     /// what its tab's Notice says until it is put away ([`Self::skills_missing`]).
     skills_missing: Mutex<HashMap<u32, SkillsMissing>>,
@@ -988,6 +991,12 @@ pub struct Chats {
     /// ([`Chats::start_ready_instead_of`]), its ids and where it stood in a lineage, and for
     /// Resume on its ended band ([`Chats::resume_ended`]), the whole of it.
     let_go: Mutex<HashMap<u32, Chat>>,
+    /// When each open chat's runner last said it made a commit for it (#9796), which only a fetch
+    /// begun since can have brought. In memory alone: a window started since knows of none.
+    made_there: Mutex<HashMap<u32, std::time::Instant>>,
+    /// The chats a thread is about to ask a fetch for ([`Chats::bring_home_soon`]): one at a time
+    /// for each, however fast its runner says it committed.
+    asking_home: Mutex<std::collections::BTreeSet<u32>>,
     /// Told when a chat that was announced turned out not to start.
     #[allow(clippy::type_complexity)]
     never_started: Mutex<Option<Box<dyn Fn(u32) + Send + Sync>>>,
@@ -1157,6 +1166,10 @@ pub struct Chats {
     /// The chats being started again in their place right now (#1342): one restart at a time
     /// per chat, whichever asked for it.
     restarting: Mutex<std::collections::HashSet<u32>>,
+    /// **The chats whose program ended while a restart of them was claimed** (#9842): where that
+    /// restart then fails before it takes the chat's place, the run is over all the same, and
+    /// what it passed on ends with it ([`Self::unclaim`]).
+    ended_in_restart: Mutex<std::collections::HashSet<u32>>,
     /// The chats being started again on their conversation right now, by their ULIDs (#7145): a
     /// closed chat's Reopen (#6485) and a just-ended chat's Resume both hold it here, so one of
     /// either, never both, starts it at a time (#7149's review). Never by number, which two
@@ -1288,11 +1301,31 @@ impl OlderSandbox {
 }
 
 /// **Why one open chat runs at its level** (#5207), in the core's words
-/// ([`purlis_core::sandbox::level_why`]): what its sandbox mark and its block's Notice say.
+/// ([`purlis_core::sandbox::level_why`]): what its sandbox mark and its block's Notice say. And
+/// which way a restart could switch its sandbox (#7612): what the chat's list offers.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct LevelWhy {
     pub session: u32,
-    pub why: String,
+    /// Null for a chat held by a sandbox this window has no compile of, whose level no reason
+    /// here describes.
+    pub why: Option<String>,
+    /// Whether it runs without the sandbox now, so what it is offered is a restart in it.
+    pub unsandboxed: bool,
+    /// What holds it where it is, so no restart switches it. Null where a restart would.
+    pub switch_held: Option<SwitchHeld>,
+}
+
+/// **What holds a chat in its sandbox, or out of it** (#7612): why a restart would not switch it.
+/// A policy that forbids a chat without the sandbox; the pool whose runner it runs on, where every
+/// chat is sandboxed; the person's own level, which is no sandbox, so a restart starts it
+/// without one again; or no conversation to start again on, where every restart is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchHeld {
+    Policy,
+    Pool,
+    YourLevel,
+    NoConversation,
 }
 
 /// One chat still running under an older sandbox ([`OlderSandbox`]).
@@ -1724,10 +1757,20 @@ fn no_conversation(session: u32) -> String {
     )
 }
 
-/// What a chat that ran without the sandbox is told on its tab when a restart puts it back in
-/// one (#1428): a person's opt-out is for one start, never inherited (ADR 0067 §7).
-pub const SANDBOXED_AGAIN: &str = "This chat ran without the sandbox until this restart. It runs \
-                                   in the sandbox now, because that choice lasts for one start.";
+/// Why a chat on a pool is not started again without the sandbox (#7612): its runner sandboxes
+/// every chat. Its host refuses the start too.
+fn sandboxed_on_its_pool(session: u32) -> String {
+    format!(
+        "purlis did not restart chat {session} without the sandbox: a chat on a pool always runs \
+         sandboxed."
+    )
+}
+
+/// What a chat that ran without the sandbox is told on its tab when a restart (#1428) or a wake
+/// puts it back in one: a person's opt-out is for one start, never inherited (ADR 0067 §7).
+pub const SANDBOXED_AGAIN: &str = "This chat ran without the sandbox before it started again. It \
+                                   runs in the sandbox now, because that choice lasts for one \
+                                   start.";
 
 /// What a chat put back after an app restart is told when it is started again on its
 /// conversation to be handed a forge route (#7962): its program's route went with the app that
@@ -1988,6 +2031,7 @@ impl Chats {
             left_out_told: Mutex::new(std::collections::HashSet::new()),
             older_asks: purlis_core::burst::Burst::default(),
             level_asks: purlis_core::burst::Burst::default(),
+            pass_on: crate::passon::PassOn::default(),
             skills_missing: Mutex::new(HashMap::new()),
             project_settings: crate::projectsettings::Watch::new(),
             sizes: Mutex::new(HashMap::new()),
@@ -2004,6 +2048,8 @@ impl Chats {
             pools_in: None,
             profiles_on_pools: None,
             let_go: Mutex::new(HashMap::new()),
+            made_there: Mutex::default(),
+            asking_home: Mutex::default(),
             never_started: Mutex::new(None),
             shipped: crate::Shipped::default(),
             open: Default::default(),
@@ -2054,6 +2100,7 @@ impl Chats {
             stops_below: Mutex::new(std::collections::HashSet::new()),
             owed: Mutex::new(HashMap::new()),
             restarting: Mutex::new(std::collections::HashSet::new()),
+            ended_in_restart: Mutex::new(std::collections::HashSet::new()),
             reopening: Mutex::new(std::collections::HashSet::new()),
             told: Mutex::new(HashMap::new()),
             models: Mutex::new(HashMap::new()),
@@ -2229,30 +2276,82 @@ impl Chats {
     /// pool's runner composes by its names (#2446), as that runner judges its profile
     /// ([`purlis_core::start::ready_for_a_runner`]), so a rule of this machine's alone, such as a
     /// Linux desktop's sandbox-only profile for a sandboxed Claude Code chat, refuses no chat that
-    /// runs on a runner. Else as this machine starts it ([`purlis_core::start::ready`]).
+    /// runs on a runner. Else as this machine starts it ([`purlis_core::start::ready`]). `id` is
+    /// the chat's, where it has one already: a runner of its own composes it (#4569).
     pub(crate) fn ready_where_composed(
         &self,
         asked: &purlis_core::start::Start,
         runs_on: Option<&purlis_core::machine::StartChoice>,
+        id: Option<&str>,
     ) -> Result<purlis_core::start::Ready, String> {
-        purlis_core::opening::phase("ready", || self.ready_where_composed_now(asked, runs_on))
+        purlis_core::opening::phase("ready", || {
+            self.ready_where_composed_now(asked, runs_on, id)
+        })
     }
 
     fn ready_where_composed_now(
         &self,
         asked: &purlis_core::start::Start,
         runs_on: Option<&purlis_core::machine::StartChoice>,
+        id: Option<&str>,
     ) -> Result<purlis_core::start::Ready, String> {
-        let workspace = workspace_at_start(Some(&self.project), asked.cwd.as_deref());
-        if self
-            .sessions
-            .pool_for(workspace.as_deref(), runs_on)
-            .is_some()
-        {
+        if self.starts_on_a_pool(asked, runs_on, id)? {
             purlis_core::start::ready_for_a_runner(asked, &self.project)
         } else {
             purlis_core::start::ready(asked, &self.project)
         }
+    }
+
+    /// [`Self::ready_where_composed`], from one read of the project's profiles
+    /// ([`purlis_core::start::ready_read`]): a dispatch's chat.
+    pub(crate) fn ready_read_where_composed(
+        &self,
+        asked: &purlis_core::start::Start,
+        runs_on: Option<&purlis_core::machine::StartChoice>,
+        (declared, launch): (
+            &purlis_core::harness_declaration::Declarations,
+            &(
+                purlis_core::profiles::ProfileSet,
+                purlis_core::profiles::IgnoreCheck,
+            ),
+        ),
+    ) -> Result<purlis_core::start::Ready, String> {
+        use purlis_core::start;
+        if self.starts_on_a_pool(asked, runs_on, None)? {
+            start::ready_read_for_a_runner(asked, &self.project, declared, launch)
+        } else {
+            start::ready_read(asked, &self.project, declared, launch)
+        }
+    }
+
+    /// Whether a pool's runner composes `asked`, started where `runs_on` chose, or the chat `id`'s
+    /// own runner does, wherever its workspace runs since (#4569). A person's own
+    /// lift of the sandbox is refused there (#9794), before anything else of the start is read:
+    /// a profile not signed in would raise its Ask for a start that can't be.
+    /// **Whether a chat started in `workspace`, asked to run on `runs_on`, starts on a pool**:
+    /// the one reading the start holds a start to, and a dispatch asks before it passes a task a
+    /// start without the sandbox (#7612 part 2), so the two never disagree.
+    pub(crate) fn starts_on_a_runner(
+        &self,
+        workspace: Option<&str>,
+        runs_on: Option<&purlis_core::machine::StartChoice>,
+    ) -> bool {
+        self.sessions.pool_for(workspace, runs_on).is_some()
+    }
+
+    fn starts_on_a_pool(
+        &self,
+        asked: &purlis_core::start::Start,
+        runs_on: Option<&purlis_core::machine::StartChoice>,
+        id: Option<&str>,
+    ) -> Result<bool, String> {
+        let workspace = workspace_at_start(Some(&self.project), asked.cwd.as_deref());
+        let on_a_pool = self.starts_on_a_runner(workspace.as_deref(), runs_on)
+            || id.is_some_and(|id| self.own_runner_of(id).is_some());
+        if on_a_pool && asked.without_sandbox.is_some() {
+            return Err(crate::hostedsessions::SANDBOXED_ON_A_RUNNER.to_owned());
+        }
+        Ok(on_a_pool)
     }
 
     /// **A runner's refusal of a signed-out profile, in its pool's words** (#4233): a start let
@@ -2280,6 +2379,18 @@ impl Chats {
             Err(words) => words,
             Ok(_) => purlis_core::profilestore::onrunner::signed_out_on_the_runner(&pool, profile),
         }
+    }
+
+    /// The id of chat `session`, open or closed a moment ago ([`Self::start_ready_instead_of`]).
+    pub(crate) fn id_it_had(&self, session: u32) -> Option<String> {
+        let open = lock(&self.open)
+            .get(&session)
+            .map(|one| one.chat.identity.id.clone());
+        open.or_else(|| {
+            lock(&self.let_go)
+                .get(&session)
+                .map(|chat| chat.identity.id.clone())
+        })?
     }
 
     /// The fresh runner the chat `id` keeps, by the name a link reaches it by, with the workspace
@@ -2884,7 +2995,7 @@ impl Chats {
             grants,
         )?;
         let (applied, lifted, floorless) = match decided {
-            Some(purlis_core::sandbox::Decided::Sandboxed(applied)) => (Some(applied), None, None),
+            Some(purlis_core::sandbox::Decided::Sandboxed(applied)) => (Some(*applied), None, None),
             Some(purlis_core::sandbox::Decided::Unsandboxed(lifted)) => (None, Some(lifted), None),
             // Where the floor cannot be applied the chat starts as before, and says why (#2071,
             // Q2).
@@ -3053,6 +3164,7 @@ impl Chats {
                 &ready.plugins,
                 ready.sandbox.as_ref(),
                 ready.unsandboxed.as_ref(),
+                ready.for_a_runner,
                 size,
                 // A chat on a profile is an agent, never the operator's shell.
                 false,
@@ -3064,6 +3176,35 @@ impl Chats {
         self.floorless_at(session, ready.floorless.clone());
         Ok(session)
     }
+
+    /// **A chat started on a runner counts its pool as tried** (#9925), as Try it's own chat
+    /// does: the pool chat `session` reached keeps the proof, so Pools offers no Finish setup on
+    /// it. Off the start's path, on a thread of its own, so a start never waits on the file or
+    /// the pools' lock; kept only the first time. What can't be kept is logged.
+    #[cfg(unix)]
+    fn its_pool_was_tried(&self, session: u32) {
+        let (Some(config), Some(pool)) = (self.pools_in.clone(), self.sessions.pool_of(session))
+        else {
+            return;
+        };
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let kept = std::thread::Builder::new()
+            .name("pool tried".to_owned())
+            .spawn(move || {
+                if let Err(why) = purlis_core::poolsetup::chat_started_on(&config, &pool, at) {
+                    tracing::warn!("purlis: pool {pool} was not kept as tried ({why})");
+                }
+            });
+        if let Err(why) = kept {
+            tracing::warn!("purlis: chat {session}'s pool was not kept as tried ({why})");
+        }
+    }
+
+    /// [`Self::its_pool_was_tried`]: pools run on Unix alone.
+    #[cfg(not(unix))]
+    fn its_pool_was_tried(&self, _session: u32) {}
 
     /// **What the window says where `chat` may not start in its branch folder** (A2.3, R-127,
     /// UI.8): purlis is removing it, or whether it is cannot be told (fail closed). `None` for a
@@ -3191,6 +3332,7 @@ impl Chats {
             &Default::default(),
             None,
             None,
+            false,
             size,
             false,
             why,
@@ -3238,7 +3380,12 @@ impl Chats {
         };
         // **Pool setup's Get help chat is held from every cluster at each start** (#4497,
         // story 60), as at its first: a relaunch, a restart and a move all come through here.
-        let ready = purlis_core::poolsetup::help::ready_again(chat, &start, &self.project)?;
+        // One a pool's runner composes is readied as that runner judges it (#9794).
+        let ready = if chat.held_from_clusters {
+            purlis_core::poolsetup::help::ready_again(chat, &start, &self.project)?
+        } else {
+            self.ready_where_composed(&start, chat.runs_on.as_ref(), chat.identity.id.as_deref())?
+        };
         // The core's start knows no chat, so it says "nothing recorded"; this chat may know
         // better — a workspace rename left it without its conversation (charter#367).
         let ready = purlis_core::start::Ready {
@@ -4234,6 +4381,42 @@ impl Chats {
         self.sessions.pool_of(session)
     }
 
+    /// Notes that chat `session`'s runner said it made a commit for it just now (#9796): whether
+    /// [`Self::bring_home_soon`] is to be called for it, as it is not where a call is on its way.
+    /// Waits on no lock a link may be waited on under.
+    pub fn committed_there(&self, session: u32) -> bool {
+        lock(&self.made_there).insert(session, std::time::Instant::now());
+        lock(&self.asking_home).insert(session)
+    }
+
+    /// No call of [`Self::bring_home_soon`] is on its way for chat `session`.
+    pub fn asks_home_no_more(&self, session: u32) {
+        lock(&self.asking_home).remove(&session);
+    }
+
+    /// Where what chat `session` last committed on its runner is: `None` where this window heard
+    /// of no commit, and else whether a fetch begun since has finished.
+    pub fn fetched_since_its_commit(&self, session: u32) -> Option<bool> {
+        let made = lock(&self.made_there).get(&session).copied()?;
+        let workspace = self.workspace_of(session)??;
+        Some(self.sessions.fetched_since(session, &workspace, made))
+    }
+
+    /// **Asks for what chat `session` committed on a pool's runner, with the chat still open**
+    /// (#9796), and waits for no fetch. Nothing, for a chat of this machine or of no workspace.
+    pub fn bring_home_soon(&self, session: u32) {
+        // First, so a commit said from here on asks again.
+        self.asks_home_no_more(session);
+        match self.workspace_of(session) {
+            Some(Some(workspace)) => self.sessions.bring_home_soon(session, &workspace),
+            // Each skip says why (#9931).
+            _ => tracing::info!(
+                "purlis: chat {session}'s commit is not fetched yet: it works in no workspace \
+                 this window knows"
+            ),
+        }
+    }
+
     /// Whether Move here brings back a clone the runner chat `session` runs on made (#3811).
     pub fn clones_come_back(&self, session: u32) -> bool {
         self.sessions.clones_come_back(session)
@@ -4389,12 +4572,7 @@ impl Chats {
             };
             let started =
                 self.start_recorded_told(&again, size, Why::Relaunch, first.as_deref(), None)?;
-            if again.unsandboxed && self.confines_of(started).is_some() {
-                lock(&self.late_notes)
-                    .entry(started)
-                    .or_default()
-                    .push(SANDBOXED_AGAIN.to_owned());
-            }
+            self.says_sandboxed_again(&again, started);
             Ok((started, woke))
         });
         #[cfg(feature = "forge-wiring")]
@@ -4475,7 +4653,10 @@ impl Chats {
             // the own work the person was asked about, each piece by name. None for a chat
             // whose hibernation ended nothing of its own, and then nothing is typed.
             let first = self.told_woken(session, ended);
-            self.start_recorded_told(&again, size, Why::Wake, first.as_deref(), None)
+            let started =
+                self.start_recorded_told(&again, size, Why::Wake, first.as_deref(), None)?;
+            self.says_sandboxed_again(&again, started);
+            Ok(started)
         });
         match started {
             Ok(started) => {
@@ -4487,6 +4668,14 @@ impl Chats {
                 self.unclaim(session);
                 Err(why)
             }
+        }
+    }
+
+    /// Says [`SANDBOXED_AGAIN`] on the tab of `started`, where its last run, `again`, ran without
+    /// the sandbox and this one runs in it.
+    fn says_sandboxed_again(&self, again: &Chat, started: u32) {
+        if again.unsandboxed && self.confines_of(started).is_some() {
+            self.note_on_its_tab(started, SANDBOXED_AGAIN.to_owned());
         }
     }
 
@@ -4521,19 +4710,38 @@ impl Chats {
     }
 
     /// **Starts chat `session` again without the sandbox** (#1342): the person's own choice, from
-    /// a block's Notice that purlis grants nothing for. It is the picker's opt-out (ADR 0067 §7),
-    /// for this one chat and this one run: audited as `trust.sandbox.off` by the start, never
-    /// recorded, so a later start of the chat is sandboxed again. Its conversation is resumed
-    /// where it has one. It restarts now, mid-turn or not: the person pressed for it.
-    pub fn restart_without_sandbox(&self, session: u32, size: Size) -> Result<u32, String> {
+    /// the one dialog every place a chat is shown opens (#7612). It is the picker's opt-out (ADR
+    /// 0067 §7), for this one chat and this one run: audited as `trust.sandbox.off` by the start,
+    /// with the `reason` the person typed where they typed one, and never recorded, so a later
+    /// start of the chat is sandboxed again. It restarts now, mid-turn or not: the person was told
+    /// so and pressed for it.
+    ///
+    /// **Refused, with the chat left running as it was**: a chat with no conversation to resume,
+    /// as [`Self::restart`] refuses it; one on a pool, whose runner sandboxes every chat; and a
+    /// reason that holds a secret, by the rule a dispatch's messages are kept by, since the
+    /// record keeps it as typed.
+    pub fn restart_without_sandbox(
+        &self,
+        session: u32,
+        reason: Option<String>,
+        size: Size,
+    ) -> Result<u32, String> {
+        let opt_out = purlis_core::sandbox::OptOut { reason };
+        if opt_out.holds_a_secret() {
+            return Err(format!(
+                "purlis did not restart chat {session}: what you typed as the reason looks like it \
+                 holds a secret, and the reason is kept on this machine. Take it out and try again."
+            ));
+        }
         self.claim(session)?;
-        let opt_out = purlis_core::sandbox::OptOut {
-            reason: Some(
-                "started again without the sandbox from a sandbox block's Notice".to_owned(),
-            ),
-        };
         let first = self.told_with_its_wake_line(session, &[]);
         let started = self.again_on_its_conversation(session).and_then(|again| {
+            if again.resume.is_none() {
+                return Err(no_conversation(session));
+            }
+            if self.pool_of(session).is_some() {
+                return Err(sandboxed_on_its_pool(session));
+            }
             self.start_recorded_told(&again, size, Why::Relaunch, first.as_deref(), Some(opt_out))
         });
         match started {
@@ -4668,6 +4876,12 @@ impl Chats {
 
     fn unclaim(&self, session: u32) {
         lock(&self.restarting).remove(&session);
+        // Its program ended under the claim (#9842): a restart that took its place ended its
+        // answer already, and one that failed leaves a chat with no run, so it ends here too.
+        let ended = lock(&self.ended_in_restart).remove(&session);
+        if ended {
+            self.pass_on.ended(session);
+        }
     }
 
     /// Marks the chat whose ULID is `id`, numbered `number`, as starting again on its
@@ -4771,7 +4985,11 @@ impl Chats {
                     ..was
                 }
                 .renumbered();
-                self.start_recorded_told(&again, size, Why::Relaunch, None, None)
+                self.ready_where_it_ran(&again, session)
+                    .map_err(|why| format!("purlis did not resume chat {session}: {why}"))
+                    .and_then(|()| {
+                        self.start_recorded_told(&again, size, Why::Relaunch, None, None)
+                    })
             }
         };
         if started.is_ok() {
@@ -4818,10 +5036,80 @@ impl Chats {
                 "purlis did not reopen chat {number}: it is open again under another number."
             ))
         } else {
-            self.start_recorded_told(&again, size, Why::Relaunch, None, None)
+            self.ready_where_it_ran(&again, number)
+                .map_err(|why| format!("purlis did not reopen chat {number}: {why}"))
+                .and_then(|()| self.start_recorded_told(&again, size, Why::Relaunch, None, None))
         };
         self.unclaim_conversation(&record.id);
         started
+    }
+
+    /// **Readies the pool `chat` ran on, as chat `number`, for it to start there again on its
+    /// conversation** (#9798, [`crate::runnerresume`]): its profile kept there, and its
+    /// conversation on the pool's runner now. Nothing for a chat that ran on this machine, has a
+    /// runner of its own, which holds its conversation, or has no conversation to start on. A
+    /// chat with no profile or workspace is still asked of its pool, which no runner can look
+    /// for its conversation by: it starts where the pool runs it now. Refused, in a sentence that
+    /// names the pool, where that can't be shown, and then nothing is to be started.
+    pub(crate) fn ready_where_it_ran(&self, chat: &Chat, number: u32) -> Result<(), String> {
+        let Some(purlis_core::machine::StartChoice::Pool(pool)) = &chat.runs_on else {
+            return Ok(());
+        };
+        if let Some(id) = chat.identity.id.as_deref()
+            && self.own_runner_of(id).is_some()
+        {
+            return Ok(());
+        }
+        let Some(conversation) = chat.resume.as_ref() else {
+            return Ok(());
+        };
+        if let Some(profile) = &chat.profile {
+            self.ready_profile_on(pool, profile).map_err(|not_yet| {
+                use purlis_core::profilestore::onrunner::NotYet;
+                match not_yet {
+                    NotYet::SignIn(_) => format!(
+                        "its profile '{profile}' is not signed in on pool {pool}. Sign it in \
+                         there, then try again."
+                    ),
+                    NotYet::Refused(why) => {
+                        format!("its profile '{profile}' is not ready on pool {pool}: {why}")
+                    }
+                }
+            })?;
+        }
+        let workspace = workspace_at_start(Some(&self.project), chat.cwd.as_deref());
+        let folder = workspace.as_deref().and_then(|workspace| {
+            chat.cwd
+                .as_deref()
+                .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.project, cwd))
+                .map(|(_, folder)| crate::runnerresume::InAFolder {
+                    path: format!(
+                        "workspaces/{workspace}/.worktrees/{}/{}",
+                        folder.repo, folder.piece
+                    ),
+                    repo: folder.repo,
+                    branch: folder.branch,
+                })
+        });
+        let looked_for = workspace
+            .zip(chat.profile.clone())
+            .map(|(workspace, profile)| crate::host::Moving {
+                workspace,
+                profile,
+                conversation: conversation.as_str().to_owned(),
+            });
+        let can_be_carried = looked_for.as_ref().is_some_and(|moving| {
+            purlis_core::conversationmove::moves(&self.project, &moving.profile)
+        });
+        self.sessions.ready_to_resume(
+            pool,
+            &crate::runnerresume::Resuming {
+                number,
+                looked_for,
+                can_be_carried,
+                folder,
+            },
+        )
     }
 
     /// Chat `session` as it would start again on its conversation: the same chat under its id,
@@ -4868,6 +5156,8 @@ impl Chats {
 
     /// `started` takes the place of `session` in the strip's order, and the record says so.
     fn took_the_place_of(&self, session: u32, started: u32) {
+        // The run replaced ends what it passed on: a restart is a new run (#7612 part 2).
+        self.pass_on.ended(session);
         for placed in lock(&self.order).iter_mut() {
             if *placed == session {
                 *placed = started;
@@ -5057,10 +5347,10 @@ impl Chats {
     ///
     /// These have no answer, since anything said of them would be false: a chat whose mark
     /// already says why it runs with no sandbox ([`Open::floorless`]); any chat on a system with
-    /// no backend, where no level holds it; a chat held by a sandbox this window has no compile
-    /// of (one its host composed, or reattached under a sandbox that changed), whose run no
-    /// reason here describes; and any chat where the project's manifest cannot be read, where a
-    /// start is refused.
+    /// no backend, where no level holds it; and any chat where the project's manifest cannot be
+    /// read, where a start is refused. A chat held by a sandbox this window has no compile of (one
+    /// its host composed, or reattached under a sandbox that changed) has no reason, since none
+    /// here describes its run; what a restart could switch is still said ([`SwitchHeld`], #7612).
     ///
     /// Each distinct start is read once per ask, as in [`Self::on_older_sandbox`] (#2157): the
     /// window asks whenever a chat opens or closes, and on every focus.
@@ -5075,6 +5365,12 @@ impl Chats {
         })
     }
 
+    /// **What the chats the person runs without the sandbox pass on to their tasks** (#7612
+    /// part 2), in this app's memory alone.
+    pub fn pass_on(&self) -> &crate::passon::PassOn {
+        &self.pass_on
+    }
+
     /// [`Self::level_whys`], on `machine`.
     fn level_whys_on(&self, machine: &purlis_core::sandbox::Machine) -> Vec<LevelWhy> {
         use purlis_core::sandbox::personal::Choice;
@@ -5087,17 +5383,18 @@ impl Chats {
         let running: Vec<_> = lock(&self.open)
             .iter()
             .filter(|(session, one)| one.harness.is_some() && !floorless.contains_key(session))
-            .filter_map(|(session, one)| {
+            .map(|(session, one)| {
                 let level = match one.confines.as_ref().map(|confines| confines.level) {
-                    Some(Level::Full) => Choice::On,
-                    Some(Level::Floor) => Choice::Floor,
-                    None if one.chat.unsandboxed => Choice::Off,
-                    None => return None,
+                    Some(Level::Full) => Some(Choice::On),
+                    Some(Level::Floor) => Some(Choice::Floor),
+                    None if one.chat.unsandboxed => Some(Choice::Off),
+                    None => None,
                 };
-                Some((*session, one.chat.clone(), level))
+                (*session, one.chat.clone(), level)
             })
             .collect();
         let locks = purlis_core::sandbox::policy::Locks::of(&self.project);
+        let no_opt_out = locks.opt_out_refused().is_some();
         type Start = (Option<String>, Made);
         let mut read: Vec<(Start, Option<level_why::NextStart>)> = Vec::new();
         let mut whys = Vec::new();
@@ -5116,12 +5413,22 @@ impl Chats {
                 read.push((start, next.clone()));
                 next
             });
-            if let Some(next) = next {
-                whys.push(LevelWhy {
-                    session,
-                    why: next.said(level),
-                });
+            let Some(next) = next else { continue };
+            let unsandboxed = level == Some(Choice::Off);
+            let switch_held = if unsandboxed {
+                (next.level == Choice::Off).then_some(SwitchHeld::YourLevel)
+            } else if self.pool_of(session).is_some() {
+                Some(SwitchHeld::Pool)
+            } else {
+                no_opt_out.then_some(SwitchHeld::Policy)
             }
+            .or_else(|| chat.resume.is_none().then_some(SwitchHeld::NoConversation));
+            whys.push(LevelWhy {
+                session,
+                why: level.map(|level| next.said(level)),
+                unsandboxed,
+                switch_held,
+            });
         }
         whys.sort_unstable_by_key(|one| one.session);
         whys
@@ -5179,21 +5486,27 @@ impl Chats {
                 (session, (workspace, persona, harness, start))
             })
             .collect();
-        // Looked for only where a stamp is read: a chat whose stamp is kept reads nothing.
-        let built_in = std::cell::OnceCell::new();
-        let now = self
-            .skills_now
-            .of(chats, |(workspace, persona, harness, start)| {
-                purlis_core::skills::stamp_of(&purlis_core::skills::Running {
-                    plane: &self.project,
-                    workspace: workspace.as_deref(),
-                    persona: persona.as_deref(),
-                    harness: *harness,
-                    built_in: built_in.get_or_init(built_in_skills_here).as_deref(),
-                    plane_skills: true,
-                    start: Some(start),
-                })
-            });
+        // Every chat whose stamp is not kept is read in one go, so the chats that read the plane
+        // the same way share its read (#8320); a chat whose stamp is kept reads nothing, and the
+        // built-in skills are looked for only where one is read.
+        let now = self.skills_now.of(chats, |unkept| {
+            let built_in = built_in_skills_here();
+            let running: Vec<purlis_core::skills::Running<'_>> = unkept
+                .iter()
+                .map(
+                    |(workspace, persona, harness, start)| purlis_core::skills::Running {
+                        plane: &self.project,
+                        workspace: workspace.as_deref(),
+                        persona: persona.as_deref(),
+                        harness: *harness,
+                        built_in: built_in.as_deref(),
+                        plane_skills: true,
+                        start: Some(start),
+                    },
+                )
+                .collect();
+            purlis_core::skills::stamps_of(&running)
+        });
         let mut changed: Vec<(u32, purlis_core::skills::SkillsChanged)> = now
             .into_iter()
             .filter_map(|(session, now)| {
@@ -5247,6 +5560,12 @@ impl Chats {
                 lock(&self.ended).insert(session);
                 self.studio_job_stopped(session);
             }
+            // Its run without the sandbox is over, and what it passed on to its tasks with it
+            // (#7612 part 2): a restart's end is its new run's to say.
+            self.pass_on.ended(session);
+        } else {
+            // Unless that restart fails: then the claim's end says it (#9842).
+            lock(&self.ended_in_restart).insert(session);
         }
         self.project_settings.forget(session);
         // Its forge route goes with its program, whether or not it was a restart's.
@@ -5371,6 +5690,8 @@ impl Chats {
             &purlis_core::harness_plugin::Chosen::new(),
             sandbox.as_ref(),
             unsandboxed.as_ref(),
+            // Readied here, by this machine's own rules.
+            false,
             size,
             operator_shell,
             why,
@@ -5479,6 +5800,7 @@ impl Chats {
         plugins: &purlis_core::harness_plugin::Chosen,
         sandbox: Option<&purlis_core::sandbox::Applied>,
         unsandboxed: Option<&purlis_core::sandbox::Lifted>,
+        for_a_runner: bool,
         size: Size,
         operator_shell: bool,
         why: Why,
@@ -5505,6 +5827,7 @@ impl Chats {
             plugins,
             sandbox,
             unsandboxed,
+            for_a_runner,
             size,
             operator_shell,
             why,
@@ -5540,6 +5863,7 @@ impl Chats {
         plugins: &purlis_core::harness_plugin::Chosen,
         sandbox: Option<&purlis_core::sandbox::Applied>,
         unsandboxed: Option<&purlis_core::sandbox::Lifted>,
+        for_a_runner: bool,
         size: Size,
         operator_shell: bool,
         why: Why,
@@ -5567,6 +5891,7 @@ impl Chats {
             plugins,
             sandbox,
             unsandboxed,
+            for_a_runner,
             size,
             operator_shell,
             why,
@@ -5615,6 +5940,7 @@ impl Chats {
             plugins,
             sandbox,
             unsandboxed,
+            for_a_runner,
             size,
             operator_shell,
             why,
@@ -5643,6 +5969,7 @@ impl Chats {
         plugins: &purlis_core::harness_plugin::Chosen,
         sandbox: Option<&purlis_core::sandbox::Applied>,
         unsandboxed: Option<&purlis_core::sandbox::Lifted>,
+        for_a_runner: bool,
         size: Size,
         operator_shell: bool,
         why: Why,
@@ -5717,6 +6044,26 @@ impl Chats {
                     .id
                     .as_deref()
                     .is_some_and(|id| self.own_runner_of(id).is_some()));
+        // **A start readied for a runner is started only there** (#9794): where it runs was read
+        // as it was readied too, and may have changed since.
+        if for_a_runner && !on_the_runner && !reattaching {
+            return Err(READIED_FOR_A_RUNNER.to_owned());
+        }
+        // **A chat started on a runner runs in the runner's sandbox** (#9794): your level, and
+        // this machine's want of a sandbox, are about this machine. A person's own lift of this
+        // one chat is refused here, before its runner or the person is asked for anything.
+        let your_level_is_off = matches!(
+            unsandboxed.map(|lifted| lifted.by),
+            Some(purlis_core::sandbox::By::YourLevel(_))
+        );
+        let unsandboxed = if on_the_runner {
+            if unsandboxed.is_some_and(|by| by.by == purlis_core::sandbox::By::Person) {
+                return Err(crate::hostedsessions::SANDBOXED_ON_A_RUNNER.to_owned());
+            }
+            None
+        } else {
+            unsandboxed
+        };
         // Who the chat is, and the run this start begins (ADR 0066). **The id is minted once**
         // per clone and device (V43: a copy's was minted again before `put_back` got it),
         // when no record holds one, on this device, and a chat put back or started again keeps
@@ -6027,9 +6374,6 @@ impl Chats {
                 })
             })
             .unwrap_or_default();
-        // Whether this window's own reading of the chat's start compiled a sandbox for it, which
-        // a runner's record of its run is held to below (#2692).
-        let compiled_here = sandbox.is_some();
         let sandbox = sandbox.filter(|_| !on_the_runner);
         // What it is armed with, never written by it, and never where it writes. A chat
         // reattached is not started, so it is never refused here: it is compared with the
@@ -6148,6 +6492,9 @@ impl Chats {
             )
         };
         let mut late: Vec<String> = Vec::new();
+        if on_the_runner && your_level_is_off {
+            late.push(purlis_core::sandbox::IN_THE_RUNNERS_SANDBOX.to_owned());
+        }
         // An older Claude Code keeps its own proxy, and its first chat says so (#1665), marked
         // said once its tab shows it (#1699).
         let older = sandbox
@@ -6155,6 +6502,8 @@ impl Chats {
             .map(|(said, version)| (said.to_owned(), version));
         let older_version = older.as_ref().map(|(_, version)| *version);
         late.extend(older.map(|(said, _)| said));
+        // The hosts given as an address that this start left out, and why.
+        late.extend(sandbox.and_then(purlis_core::sandbox::Applied::said_of_hosts_not_given));
         // What the project expects and this machine has not allowed (ADR 0093): said in the
         // chat's pane from its start, never first by a tool that failed.
         late.extend(sandbox.and_then(|applied| {
@@ -6468,7 +6817,13 @@ impl Chats {
         // record of is taken as sandboxed, with no sandbox of now standing in for it, so it is
         // offered a restart (#1428); a run that started without the sandbox has none.
         let mut ran = match (reattaching, chat.number) {
-            (true, Some(number)) => self.sessions.ran_in(number),
+            // What a runner says of its run is held to what was asked of it (#9794): off, for a
+            // chat started in its sandbox, is no record.
+            (true, Some(number)) => self.sessions.ran_in(number).filter(|ran| {
+                *ran != purlis_session_protocol::session::RunSandbox::Off
+                    || chat.unsandboxed
+                    || !armed_by_its_runner
+            }),
             // The runner composes it, with the sandbox it compiles there: its record is the
             // runner's, which its start answers, below (#2692).
             _ if on_the_runner => None,
@@ -6956,16 +7311,23 @@ impl Chats {
                     composed_hearing.unwrap_or_default(),
                     &announce,
                 )
-                .map(|composed| {
+                .and_then(|composed| {
                     // How the runner applied the sandbox to the run it composed, by the runner
                     // host's own record as its start answered it (#2692): none from a runner
-                    // that keeps no such record, which is taken as sandboxed. Its word that the
-                    // run is off is taken only where this window's own reading starts the chat
-                    // without a sandbox too: any other is no record, so this window never
-                    // allows a chat more on a runner's word alone.
-                    ran = composed.ran.filter(|ran| {
-                        *ran != purlis_session_protocol::session::RunSandbox::Off || !compiled_here
-                    });
+                    // that keeps no such record, which is taken as sandboxed. What it says is
+                    // held to what was asked (#9794): every start on a runner is asked for in
+                    // its sandbox, so one it says is off is ended and did not start.
+                    if composed.ran == Some(purlis_session_protocol::session::RunSandbox::Off) {
+                        if let Err(why) = self.sessions.close(composed.number) {
+                            tracing::warn!(
+                                "purlis: chat {}, not started as it was asked for, did not end: \
+                                 {why}",
+                                composed.number
+                            );
+                        }
+                        return Err(NOT_IN_ITS_RUNNERS_SANDBOX.to_owned());
+                    }
+                    ran = composed.ran;
                     confinement = composed.confinement;
                     prompt_key = composed.prompt_key;
                     armed_skills = composed.armed_skills;
@@ -6980,7 +7342,8 @@ impl Chats {
                             runner_or_its_pool(composed.runner),
                         )
                     });
-                    composed.number
+                    self.its_pool_was_tried(composed.number);
+                    Ok(composed.number)
                 })
                 .map_err(|why| {
                     self.in_the_pools_words(
@@ -7198,6 +7561,14 @@ impl Chats {
             },
         );
         drop(open);
+        // **A root** (#7612 part 2): this run starts without the sandbox on the person's own word
+        // (the picker, or a restart without it). A task that inherited it is never one, and a
+        // chat reattached is none: what it passed on was the app's memory of a run it held.
+        if !reattaching
+            && unsandboxed.is_some_and(|lifted| lifted.by == purlis_core::sandbox::By::Person)
+        {
+            self.pass_on.person_started(session, runs_as.as_deref());
+        }
         // Its routing record, after its run began (SK-15b), where its router was asked now. A chat
         // reattached began no run here: one that kept its start's routing is in its run's record
         // already (#3578), and one whose record kept none had its router asked again, an answer
@@ -7299,7 +7670,17 @@ impl Chats {
         lock(&self.starting_at).remove(&session);
         lock(&self.untaken).remove(&session);
         lock(&self.ended).remove(&session);
-        let gone = lock(&self.open).remove(&session);
+        // What it passed on ends with its run (#7612 part 2).
+        self.pass_on.ended(session);
+        lock(&self.made_there).remove(&session);
+        let mut gone = lock(&self.open).remove(&session);
+        // **Its conversation is on the pool it ran on, so its Resume and its Reopen start it
+        // there** (#9798), wherever its workspace runs its chats by then.
+        if let Some(gone) = gone.as_mut()
+            && let Some(pool) = self.sessions.pool_of(session)
+        {
+            gone.chat.runs_on = Some(purlis_core::machine::StartChoice::Pool(pool));
+        }
         if let Some(id) = gone.as_ref().and_then(|one| one.chat.identity.id.as_ref()) {
             lock(&self.one_jobs).remove(id);
         }
@@ -10195,6 +10576,10 @@ impl Chats {
         session: u32,
         mark: Option<purlis_core::reopen::Hibernation>,
     ) {
+        // A hibernation ends the run, and what it passed on with it (#7612 part 2).
+        if mark.is_some() {
+            self.pass_on.ended(session);
+        }
         let changed = lock(&self.open).get_mut(&session).is_some_and(|running| {
             let changed = running.chat.hibernated != mark;
             running.chat.hibernated = mark;
@@ -11255,15 +11640,19 @@ fn refused_by_the_proxy(
             // Block names none, and its Notice offers what a local socket's does.
             // A name of this Mac is that port too (qw384b), from a fixed list, never looked up.
             let target = purlis_core::sandbox::egress::host_and_port(host, port);
+            let host = host.to_owned();
             let _ = std::thread::Builder::new()
                 .name("purlis-refused".into())
                 .spawn(move || {
                     let local = purlis_core::sandbox::localport::named_port(&target);
+                    let unread = host == purlis_core::sandbox::egress::UNREAD_HOST;
                     let block = purlis_core::hookwire::SandboxBlocked {
                         chat,
                         sandbox_blocked: Block {
                             operation: Operation::Connect,
-                            kind: if local.is_some() {
+                            kind: if unread {
+                                Kind::UnreadAddresses
+                            } else if local.is_some() {
                                 Kind::LocalService
                             } else {
                                 Kind::LocalSocket
@@ -11845,9 +12234,18 @@ fn start_named_or_minted() -> Option<purlis_session_protocol::steps::Starting> {
         .then(|| steps::starting(steps::StartId::mint()))
 }
 
+/// Why a start readied for a runner was not started on this machine (#9794).
+const READIED_FOR_A_RUNNER: &str = "this chat was made ready to run on a pool, and where it runs \
+     changed as it started, so nothing was started; start it again";
+
+/// Why a chat its runner says is in no sandbox was ended as it started (#9794).
+const NOT_IN_ITS_RUNNERS_SANDBOX: &str = "the runner says this chat runs without the sandbox, and \
+     a chat on a runner runs only in its sandbox, so purlis ended it; update the pool's runner, \
+     then start it again";
+
 /// **Whether a chat's runner runs it without the sandbox** (#2446, #8734): at a start, where the
-/// person lifted it, by their own hand or their level, which the runner is told; never where only
-/// this machine has no sandbox, which the runner's own does not share. A chat put back is the
+/// person lifted it by their own hand; never where only their level is no sandbox (#9794) or this
+/// machine has none, which are this machine's and not the runner's. A chat put back is the
 /// run it was, so `recorded`, what that run started under, says, whatever a start would
 /// decide now.
 fn runner_runs_it_without_sandbox(
@@ -11862,7 +12260,7 @@ fn runner_runs_it_without_sandbox(
         let only_here = lifted.is_some_and(|lifted| matches!(lifted.by, By::NoBackend(_)));
         return recorded && !only_here;
     }
-    lifted.is_some_and(|lifted| matches!(lifted.by, By::Person | By::YourLevel(_)))
+    lifted.is_some_and(|lifted| lifted.by == By::Person)
 }
 
 #[cfg(test)]
@@ -11879,6 +12277,10 @@ mod letting_go_tests;
 #[cfg(test)]
 #[path = "chats/tests/windows.rs"]
 mod windows_tests;
+
+#[cfg(test)]
+#[path = "chats/tests/skills_read.rs"]
+mod skills_read_tests;
 
 #[cfg(test)]
 #[path = "chats/tests/switching.rs"]

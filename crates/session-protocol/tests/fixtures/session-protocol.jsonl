@@ -319,3 +319,68 @@
 {"reply":{"re":239,"ok":"done"}}
 {"call":{"id":240,"command":"fetch_forge","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","address":"https://github.com/acme/app.git","wants":[{"role":"default","oid":"1111111111111111111111111111111111111111"}],"most_bytes":1000,"within_secs":600,"send_id":43}}
 {"reply":{"re":240,"refused":{"code":"over_size","why":"the forge sent more than the 1000 bytes it was given, so the fetch was ended and nothing it brought was kept"}}}
+{"call":{"id":241,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":18,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"held":{"most_bytes":1073741824,"within_secs":600,"bytes":9,"send_id":"0123456789abcdef0123456789abcdef","sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","from":4},"waits":true}}
+{"reply":{"re":241,"refused":{"code":"wrong_offset","why":"the runner holds another part of this send, so nothing was taken","data":{"bytes_held":7}}}}
+{"call":{"id":242,"command":"code_resume","send_id":"0123456789abcdef0123456789abcdef"}}
+{"reply":{"re":242,"ok":{"resume":{"bytes_held":4,"sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}}}}
+{"call":{"id":243,"command":"code_drop","send_id":"0123456789abcdef0123456789abcdef"}}
+{"call":{"id":244,"command":"hold_asks","project":"01J9PRJCT00000000000000000","asks":[{"ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","chat":3,"chain":["fix login"],"says":"Run npm install","choices":[{"id":"allow","label":"Allow once","allows":true,"in_the_window":false},{"id":"deny","label":"Deny","allows":false,"in_the_window":false}],"risk":"high","since":1797500000,"expires":1797500600,"elicits_a_secret":false}]}}
+{"reply":{"re":244,"ok":{"asks_held":{"store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","now":1797500001,"asks":[{"ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}}}}
+{"call":{"id":245,"command":"follow_asks"}}
+{"pushed":{"asks":{"store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":1,"now":1797500001,"asks":[{"project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","chat":3,"chain":["fix login"],"says":"Run npm install","choices":[{"id":"allow","label":"Allow once","allows":true,"in_the_window":false},{"id":"deny","label":"Deny","allows":false,"in_the_window":false}],"risk":"high","since":1797500000,"expires":1797500600,"elicits_a_secret":false}]}}}
+{"reply":{"re":245,"ok":"done"}}
+{"call":{"id":246,"command":"answer","chat":"3","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","answer":"allow","once":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","seen_at":1797500010}}}
+{"pushed":{"carry_answer":{"question":1,"project":"01J9PRJCT00000000000000000","chat":3,"ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","answer":"allow","by":"approval"}}}
+{"call":{"id":247,"command":"answer_carried","question":1,"outcome":{"done":{}}}}
+{"reply":{"re":247,"ok":"done"}}
+{"pushed":{"ask_changed":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":2,"now":1797500011,"closed":{"project":"01J9PRJCT00000000000000000","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","by":"approval"}}}}
+{"reply":{"re":246,"ok":{"ask_answered":{"class":"done","outcome":{"done":{}}}}}}
+{"call":{"id":248,"command":"answer","chat":"3","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","answer":"deny","once":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","seen_at":1797500010}}}
+{"reply":{"re":248,"ok":{"ask_answered":{"class":"nothing_done","outcome":{"answered_elsewhere":{"by":"approval"}}}}}}
+{"call":{"id":249,"command":"answer","chat":"3","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","answer":"allow","once":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","seen_at":1797500010}}}
+{"reply":{"re":249,"ok":{"ask_answered":{"class":"nothing_done","outcome":{"changed":{"ask":{"project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","chat":3,"chain":["fix login"],"says":"Run npm install","choices":[{"id":"allow","label":"Allow once","allows":true,"in_the_window":false},{"id":"deny","label":"Deny","allows":false,"in_the_window":false}],"risk":"high","since":1797500000,"expires":1797500600,"elicits_a_secret":false}}}}}}}
+{"call":{"id":250,"command":"answer","chat":"3","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","answer":"allow","once":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","seen_at":1797500010}}}
+{"reply":{"re":250,"ok":{"ask_answered":{"class":"nothing_done","outcome":{"gone":{}}}}}}
+{"call":{"id":251,"command":"answer","chat":"3","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","answer":"allow","once":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","seen_at":1797500010}}}
+{"reply":{"re":251,"ok":{"ask_answered":{"class":"nothing_done","outcome":{"too_old":{}}}}}}
+{"call":{"id":252,"command":"answer","chat":"3","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","answer":"allow","once":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","seen_at":1797500010}}}
+{"reply":{"re":252,"ok":{"ask_answered":{"class":"nothing_done","outcome":{"refused":{"why":"this answer is given in purlis's window only"}}}}}}
+{"call":{"id":253,"command":"answer","chat":"3","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","answer":"allow","once":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","seen_at":1797500010}}}
+{"reply":{"re":253,"ok":{"ask_answered":{"class":"not_known","outcome":{"not_known":{}}}}}}
+{"call":{"id":254,"command":"answer","chat":"3","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","answer":"allow","once":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","seen_at":1797500010}}}
+{"reply":{"re":254,"ok":{"ask_answered":{"class":"done","outcome":{"kept_for_the_retry":{}}}}}}
+{"call":{"id":255,"command":"follow_asks","since":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":1}}}
+{"pushed":{"ask_changed":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":2,"now":1797500020,"set":{"project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","chat":3,"chain":["fix login"],"says":"Run npm install","choices":[{"id":"allow","label":"Allow once","allows":true,"in_the_window":false},{"id":"deny","label":"Deny","allows":false,"in_the_window":false}],"risk":"high","since":1797500000,"expires":1797500600,"elicits_a_secret":false}}}}
+{"pushed":{"ask_changed":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":2,"now":1797500080,"nothing":{}}}}
+{"reply":{"re":255,"ok":"done"}}
+{"call":{"id":256,"command":"phones"}}
+{"reply":{"re":256,"ok":{"phones":{"phones":[{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2A","name":"Sam's iPhone","paired_at":1797500000,"last_seen":1797500090,"linked":true},{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2B","name":"Old phone","paired_at":1797400000,"linked":false}]}}}}
+{"call":{"id":257,"command":"remove_phone","device":"01JB2Z3V5K7M9P1R3T5W7Y9A2B"}}
+{"pushed":{"phones_changed":{}}}
+{"reply":{"re":257,"ok":"done"}}
+{"call":{"id":258,"command":"set_route","on":true,"network":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","port":47810}}
+{"reply":{"re":258,"ok":"done"}}
+{"call":{"id":259,"command":"phones"}}
+{"reply":{"re":259,"ok":{"phones":{"phones":[],"route":{"on":true,"port":47810,"network":{"id":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","kind":"local","interface":"en0","range":"192.168.8.0/24"},"networks":[{"id":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","kind":"local","interface":"en0","range":"192.168.8.0/24"},{"id":"utun4 100.64.0.0/10","kind":"private","interface":"utun4","range":"100.64.0.0/10"}],"listening":["192.168.8.23:47810"]}}}}}
+{"call":{"id":260,"command":"set_route","on":false}}
+{"reply":{"re":260,"ok":"done"}}
+{"call":{"id":261,"command":"pair_phone"}}
+{"reply":{"re":261,"ok":{"pairing_code":{"text":"PURLIS-PAIR-1:AAAAAAAAAAAAAAAAAAAAAA;01J9HME0000000000000000000;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA;192.168.8.23;47810"}}}}
+{"call":{"id":262,"command":"phones"}}
+{"reply":{"re":262,"ok":{"phones":{"phones":[],"pairing":{"seconds_left":97,"used":true,"waiting":"Sam's iPhone","tried":1}}}}}
+{"call":{"id":263,"command":"confirm_phone","number":"123456"}}
+{"reply":{"re":263,"ok":"done"}}
+{"call":{"id":264,"command":"phones"}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":{"paired":{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2A"}}}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"code_expired"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"not_confirmed"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"wrong_number"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"cancelled"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"phone_left"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"refused"}}}}}
+{"call":{"id":265,"command":"cancel_pairing"}}
+{"reply":{"re":265,"ok":"done"}}
+{"pushed":{"deliver_message":{"question":1,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","words":"Carry on with the tests."}}}
+{"call":{"id":266,"command":"message_delivered","question":1,"outcome":{"done":{}}}}
+{"reply":{"re":266,"ok":"done"}}
+{"call":{"id":267,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":15,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"checkout":"refs/heads/fix-login","shallow":["4e90af629364f93a93f7ad38f3c4d02189bc5dcc"]}}

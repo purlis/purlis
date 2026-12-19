@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useId, useState } from "react";
+import { useContext, useId, useRef, useState } from "react";
 import { commands, type GrantLevel, type PlaneId, type SeenBlock, type Shown } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
 import { sandboxCommandReturned } from "./sandboxAsked";
@@ -10,6 +10,8 @@ import { asksOf, inertly } from "./sandboxBlocks";
 import { NoticeWayGuard, SETTLE_MS } from "./noticeSettle";
 import { listed, type Member, type TaskBlockGroup } from "./taskAsks";
 import { Button, ButtonRow } from "./ui/button/Button";
+import { TextField } from "./ui/field/Field";
+import { REASON_TYPED_MOST } from "./AskDecision";
 
 // How long a press on a question just formed or changed does nothing: `noticeSettle.ts` holds
 // it, beside the Notice's own settle, so a Notice imports nothing of this file's.
@@ -56,6 +58,11 @@ function seenOf(members: readonly Member[]): SeenBlock[] {
  *   that block now and is recorded as a task of this session. A task that hits the same block
  *   later joins the question visibly ("probe joined this question"). For {@link SETTLE_MS}
  *   after the question forms or changes, a press does nothing and says why.
+ * - **A reason, where the person wants to give one** (#2088): Keep blocked stays one press and
+ *   sends none (D-1987-4). **Say why…** beside it opens a box under the answers, so no answer
+ *   moves, and puts the keyboard in it; with it open, Keep blocked and Return in the box send what
+ *   was typed, to each task. Only Escape closes the box and clears it: Say why… pressed again goes
+ *   back to the box, and a task that joins keeps the typed text (#9770).
  */
 export function TaskBlocksNotice({
   plane,
@@ -87,6 +94,11 @@ export function TaskBlocksNotice({
   const [alwaysOpen, setAlways] = useState(false);
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
+  /** What is typed in the reason box, or nothing while it is closed (#2088). */
+  const [why, setWhy] = useState<string>();
+  const whyButton = useRef<HTMLButtonElement>(null);
+  const whyBox = useRef<HTMLInputElement>(null);
+  const whyId = `${id}-why`;
   const count = group.members.length;
   const listing = group.members.map((one) => `${one.session}:${one.block.target ?? ""}`).join(",");
   /**
@@ -151,7 +163,7 @@ export function TaskBlocksNotice({
     setBusy(true);
     setSaid(undefined);
     void commands
-      .keepSandboxBlockForTasks(plane, group.session, seenOf(members), null)
+      .keepSandboxBlockForTasks(plane, group.session, seenOf(members), why?.trim() || null)
       .then((done) => {
         if (done.status === "error") setSaid(done.error);
         else onKeepBlocked(members.filter((one) => done.data.includes(one.session)));
@@ -182,8 +194,14 @@ export function TaskBlocksNotice({
   const keepSaid = offered.find((option) => option.id === "keep")?.label;
   // The folder or host as the tasks' sandbox met it, drawn safely (I-1): a task named it.
   const target = <code className="block-allow-target">{inertly(group.target)}</code>;
-  /** The tasks whose connection is held while the person answers (#1666): set by the app. */
-  const held = group.members.filter((one) => one.block.held);
+  /** The tasks whose connection is held while the person answers (#1666): the registry says
+   *  which are still held. */
+  const heldNow = (one: Member) =>
+    asksOf(one.block, asks ?? []).some((ask) => typeof ask.held_until === "number");
+  const held = group.members.filter((one) => one.block.held && heldNow(one));
+  /** Held when the block arrived and held no more: its minute ran out while the person was
+   *  answering (#2088). The block stays, so the answer still reaches the task. */
+  const ranOut = group.members.filter((one) => one.block.held && !heldNow(one));
   /** What policy ruled out here, once each (#1666). */
   const ruled = [
     ...new Set(group.members.flatMap((one) => (one.block.ruled ? [one.block.ruled] : []))),
@@ -191,6 +209,33 @@ export function TaskBlocksNotice({
 
   const under = (
     <div className="block-allow" id={id}>
+      {/* First, so it stands right under the answers and moves none of them. */}
+      {why !== undefined && (
+        <div id={whyId} className="block-allow-why">
+          <TextField
+            inputRef={whyBox}
+            autoFocus
+            className="inbox-reason"
+            // All in the label, which reads on the Notice's wash where a field's quiet help does not.
+            label="Why keep it blocked? (optional, each task is told)"
+            value={why}
+            maxLength={REASON_TYPED_MOST}
+            spellCheck
+            onChange={setWhy}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                keepBlocked();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setWhy(undefined);
+                whyButton.current?.focus();
+              }
+            }}
+          />
+        </div>
+      )}
       <ul aria-label="Tasks this answers">
         {group.members.map((one) => (
           <li key={one.session}>{one.whose}</li>
@@ -242,7 +287,16 @@ export function TaskBlocksNotice({
         ]
       : []),
   ];
-  const [first, ...rest] = [...allows, keep];
+  const sayWhy: NoticeAction = {
+    label: "Say why…",
+    onPress: () => {
+      if (why === undefined) setWhy("");
+      else whyBox.current?.focus();
+    },
+    opens: { id: whyId, open: why !== undefined },
+    button: whyButton,
+  };
+  const [first, ...rest] = [...allows, keep, sayWhy];
   const fixes: readonly [NoticeAction, ...NoticeAction[]] = [first ?? keep, ...rest];
   /** What allowing a held folder means, which its block says. */
   const means = group.members[0]?.block.route;
@@ -261,7 +315,7 @@ export function TaskBlocksNotice({
       {listed(group.members.map((one) => one.whose))}.{" "}
       {group.offer === "write" && means != null && `${means} `}
       {held.length === 0 ? (
-        <>The sandbox blocked {group.said} in each.</>
+        ranOut.length === 0 && <>The sandbox blocked {group.said} in each.</>
       ) : (
         <>
           {held.length === count
@@ -270,9 +324,13 @@ export function TaskBlocksNotice({
           on {group.said}: purlis holds the connection while you answer, and an Allow lets the same
           command carry on. If nobody answers within a minute it is refused, and an Allow after that
           tells the task to run it again.
-          {held.length < count && ` The sandbox blocked it in the others.`}
+          {held.length + ranOut.length < count && ` The sandbox blocked it in the others.`}
         </>
       )}{" "}
+      {ranOut.length > 0 &&
+        `Nobody answered for ${listed(ranOut.map((one) => one.whose))} within a minute, so ` +
+          `${ranOut.length === 1 ? "its connection was" : "their connections were"} refused. ` +
+          `Your answer still reaches ${ranOut.length === 1 ? "it" : "them"}. `}
       One answer applies to each task listed, and to no other chat.
       {ruled.length > 0 && ` ${ruled.join(" ")}`}
       {joined.length > 0 && ` ${listed(joined)} joined this question after it was first shown.`}

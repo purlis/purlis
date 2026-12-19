@@ -98,6 +98,14 @@ export type DialogAction = Omit<ButtonProps, "size" | "type" | "onPress" | "vari
    * an act that cannot be taken back is never pressed by it.
    */
   byChord?: boolean;
+  /**
+   * **What it is doing while it works**, said to a screen reader as it starts (#9850, WCAG
+   * 4.1.3): a present participle with an ellipsis (`docs/ui-copy.md`, *Work in progress*). Only
+   * for an answer whose words stay the same while it is `aria-busy` (Open, Send); one whose words
+   * become their own participle (`Deleting…`) says it in them. An answer that shares its busy
+   * flag with another says what either does (`Leaving…`).
+   */
+  working?: string;
 } & (
     | {
         variant?: Exclude<ButtonVariant, "grants">;
@@ -624,6 +632,14 @@ const FooterPlace = createContext<Place | null>(null);
 export const returnFinds = (main: DialogAction | undefined): boolean =>
   main !== undefined && main.variant !== "grants" && (main.byReturn ?? main.variant !== "danger");
 
+/**
+ * **Whether `main` can be pressed now** (#9835): not disabled, and not made unavailable by hand
+ * (`aria-disabled`, the button family's busy answer, #3522). A key the dialog answers itself
+ * (Return in a field, ⌘⏎) presses it no more than the button would.
+ */
+export const pressesNow = (main: DialogAction): boolean =>
+  main.isDisabled !== true && String(main["aria-disabled"]) !== "true";
+
 /** The room of a grant's lock, held and never drawn, on an answer that may be a grant. */
 function LockRoom() {
   return <LockOpen aria-hidden="true" focusable="false" data-scope="reserved" data-part="lock" />;
@@ -637,7 +653,15 @@ function buttonOf(action: Partial<DialogAction> | undefined): Omit<ButtonProps, 
   delete props.reserveGrant;
   delete props.byChord;
   delete props.byReturn;
+  delete props.working;
   return props as Omit<ButtonProps, "onPress">;
+}
+
+/** What an answer at work says it is doing (#9850): its `working`, while it is `aria-busy`. */
+export function saidAtWork(action: DialogAction | undefined): string | undefined {
+  return action !== undefined && String(action["aria-busy"]) === "true"
+    ? action.working
+    : undefined;
 }
 
 /**
@@ -658,30 +682,39 @@ export function DialogAnswerRow({
   const otherRest = buttonOf(alternative);
   const submitting = returnFinds(main);
   return (
-    <ButtonRow size="md">
-      {cancel !== false && (
-        <Button {...outRest} data-dialog-action="cancel" onPress={out?.onPress ?? onClose}>
-          {out?.children !== undefined ? words(out as DialogAction) : "Cancel"}
-        </Button>
-      )}
-      {alternative !== undefined && (
-        <Button {...otherRest} data-dialog-action="alternative" onPress={alternative.onPress}>
-          {words(alternative)}
-        </Button>
-      )}
-      {main !== undefined && (
-        <Button
-          variant="primary"
-          {...mainRest}
-          data-dialog-action="main"
-          type={submitting ? "submit" : "button"}
-          onPress={submitting ? undefined : main.onPress}
-          icon={main.reserveGrant && main.variant !== "grants" ? <LockRoom /> : mainRest.icon}
-        >
-          {words(main)}
-        </Button>
-      )}
-    </ButtonRow>
+    <>
+      {/* **Busy, said in words** (#9850): `aria-busy` on a button is announced unreliably, so
+          what the answer at work is doing is said here, politely, as it starts. Always drawn, so
+          a screen reader is listening before the words arrive; a live line, not a status, so a
+          dialog's own status line is still the one `role="status"` finds. */}
+      <span aria-live="polite" className="sr-only">
+        {saidAtWork(main) ?? saidAtWork(alternative)}
+      </span>
+      <ButtonRow size="md">
+        {cancel !== false && (
+          <Button {...outRest} data-dialog-action="cancel" onPress={out?.onPress ?? onClose}>
+            {out?.children !== undefined ? words(out as DialogAction) : "Cancel"}
+          </Button>
+        )}
+        {alternative !== undefined && (
+          <Button {...otherRest} data-dialog-action="alternative" onPress={alternative.onPress}>
+            {words(alternative)}
+          </Button>
+        )}
+        {main !== undefined && (
+          <Button
+            variant="primary"
+            {...mainRest}
+            data-dialog-action="main"
+            type={submitting ? "submit" : "button"}
+            onPress={submitting ? undefined : main.onPress}
+            icon={main.reserveGrant && main.variant !== "grants" ? <LockRoom /> : mainRest.icon}
+          >
+            {words(main)}
+          </Button>
+        )}
+      </ButtonRow>
+    </>
   );
 }
 
@@ -702,7 +735,7 @@ export function DialogAnswers(answers: Answers) {
   useLayoutEffect(() => {
     if (!place) return;
     place.setSubmit(
-      main !== undefined && returnFinds(main) && !main.isDisabled ? main.onPress : undefined,
+      main !== undefined && returnFinds(main) && pressesNow(main) ? main.onPress : undefined,
     );
   });
   if (!place) return null;
@@ -807,7 +840,7 @@ function DialogRows({
     if (event.target !== event.currentTarget) return;
     event.preventDefault();
     if (inside) submitFromInside.current?.();
-    else if (main !== undefined && returnFinds(main) && !main.isDisabled) main.onPress?.();
+    else if (main !== undefined && returnFinds(main) && pressesNow(main)) main.onPress?.();
   };
   const chord = (event: ReactKeyboardEvent<HTMLFormElement>) => {
     if (!chordSends(event.nativeEvent) || !event.currentTarget.contains(event.target as Node))
@@ -815,7 +848,7 @@ function DialogRows({
     if (
       inside ||
       main?.byChord !== true ||
-      main.isDisabled === true ||
+      !pressesNow(main) ||
       main.variant === "grants" ||
       main.variant === "danger"
     )
