@@ -33,6 +33,8 @@ pub struct Seen {
     pub sizes: Vec<Size>,
     pub stopped: bool,
     pub written: Vec<u8>,
+    /// What its terminal shows, line by line, where a test gives it one: it has none otherwise.
+    pub screen: Option<Vec<String>>,
     /// What it writes just as a view of it is attached, ahead of that view's snapshot: output
     /// that arrives between a view being asked for and its snapshot being taken.
     pub before_a_view: Vec<u8>,
@@ -162,6 +164,18 @@ impl Source for Paged {
 }
 
 impl Running for StandIn {
+    fn screen(&self) -> Option<purlis_terminal::engine::Screen> {
+        let lines = self.seen().screen.clone()?;
+        Some(purlis_terminal::engine::Screen {
+            size: Size {
+                columns: 80,
+                rows: 24,
+            },
+            lines,
+            cursor: (0, 0),
+        })
+    }
+
     fn write(&self, bytes: &[u8]) -> Result<(), String> {
         self.seen().typed.extend_from_slice(bytes);
         self.writes(bytes);

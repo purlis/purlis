@@ -20,6 +20,7 @@ use purlis_session_protocol::asks::{
     OutcomeClass,
 };
 use purlis_session_protocol::auth::Scope;
+use purlis_session_protocol::phones::{PhoneRead, PhoneSummary, ReadForAPhone};
 use purlis_session_protocol::session::{self, Answer, Command};
 
 use purlis_core::harness::asks::{Admitted, Answerer, Raised};
@@ -56,7 +57,26 @@ pub(crate) trait AsksHere: Send + Sync {
     fn deliver(&self, _message: &purlis_session_protocol::phones::MessageToDeliver) -> AskOutcome {
         AskOutcome::Gone {}
     }
+
+    /// **What a paired phone's screens show of the project** (#9913): names, finished work and
+    /// the person's marks. None where the project is let go of.
+    fn summary(&self) -> Option<PhoneSummary> {
+        None
+    }
+
+    /// **A phone's read of a chat, masked**, or nothing where it cannot be masked for sure
+    /// (#9913). A side that reads none says the chat is gone.
+    fn read_for_a_phone(&self, _read: &ReadForAPhone) -> PhoneRead {
+        PhoneRead::Gone {}
+    }
 }
+
+/// How often what a phone's screens show is looked at, and given again where it moved.
+const SUMMARY_LOOKED_EVERY: Duration = Duration::from_secs(2);
+
+/// How long a summary the host was given stands before it is given again all the same: a host
+/// that started again since holds none.
+const SUMMARY_GIVEN_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
 /// What sends the host a command for the project held there, on one link.
 pub(crate) trait Host {
@@ -105,6 +125,8 @@ pub(crate) struct AsksInTheHost {
     /// The asks this window is answering through the host, and what each answer came to here
     /// once it was carried out.
     answering: Mutex<HashMap<String, Option<AskOutcome>>>,
+    /// What the host was last given of a phone's screens, and when (#9913).
+    summary_given: Mutex<Option<(PhoneSummary, std::time::Instant)>>,
 }
 
 impl AsksInTheHost {
@@ -119,6 +141,8 @@ impl AsksInTheHost {
     /// **The asks may have moved, or the host that held them went**: it is given them as they
     /// are now, behind whoever says so. Nothing, where none was ever given.
     pub(crate) fn given_again(&self) {
+        // A host that comes after one that went holds no summary either (#9913).
+        *lock(&self.summary_given) = None;
         if let Some(moved) = &*lock(&self.moved) {
             let _ = moved.send(());
         }
@@ -145,16 +169,22 @@ impl AsksInTheHost {
             .spawn(move || {
                 let mut unreached = false;
                 loop {
-                    let woken = if unreached {
-                        told.recv_timeout(GIVEN_AGAIN_AFTER)
+                    let woken = told.recv_timeout(if unreached {
+                        GIVEN_AGAIN_AFTER
                     } else {
-                        told.recv().map_err(|_| RecvTimeoutError::Disconnected)
-                    };
+                        SUMMARY_LOOKED_EVERY
+                    });
                     if woken == Err(RecvTimeoutError::Disconnected) {
                         return;
                     }
                     while told.try_recv().is_ok() {}
                     let Some(asks) = asks.upgrade() else { return };
+                    // What a phone's screens show is looked at each time; the asks only when
+                    // they moved, or the host was not reached (#9913).
+                    asks.give_summary(|| reach(&asks));
+                    if woken.is_err() && !unreached {
+                        continue;
+                    }
                     let giving = asks.give(|| reach(&asks));
                     let now = matches!(giving, Giving::Unreached);
                     if now && !unreached {
@@ -228,6 +258,41 @@ impl AsksInTheHost {
                 );
                 Giving::NotHeld
             }
+        }
+    }
+
+    /// **Gives the host what a phone's screens show of the project** (#9913), where it moved
+    /// since it was last given, or that was a while ago. Nothing where the project shows none.
+    fn give_summary<H: Host>(&self, host: impl FnOnce() -> Option<H>) {
+        let Some(summary) = self.here().and_then(|here| here.summary()) else {
+            return;
+        };
+        let mut given = lock(&self.summary_given);
+        let stands = given
+            .as_ref()
+            .is_some_and(|(was, at)| *was == summary && at.elapsed() < SUMMARY_GIVEN_AGAIN_AFTER);
+        if stands {
+            return;
+        }
+        let Some(host) = host() else { return };
+        if !host.holds_asks() {
+            return;
+        }
+        let command = Command::PhoneSummary {
+            project: host.project().to_owned(),
+            summary: summary.clone(),
+        };
+        if host.call(command, TAKEN_WITHIN).is_ok() {
+            *given = Some((summary, std::time::Instant::now()));
+        }
+    }
+
+    /// **Reads for a phone what the host asked this window to** (#9913), on the project's own
+    /// side ([`AsksHere::read_for_a_phone`]).
+    pub(crate) fn read_for_a_phone(&self, read: &ReadForAPhone) -> PhoneRead {
+        match self.here() {
+            Some(here) => here.read_for_a_phone(read),
+            None => PhoneRead::Gone {},
         }
     }
 

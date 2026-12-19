@@ -38,6 +38,149 @@ pub struct MessageToDeliver {
     pub words: String,
 }
 
+/// **What the window says of a project for a paired phone's screens** (1.119, #9913):
+/// [`crate::session::Command::PhoneSummary`], given again whenever it changes. Names, finished
+/// work and the person's marks: never a chat's words beyond the first line of what it said last,
+/// masked.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneSummary {
+    /// The project's name, as the window shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Each open chat's name, by its number in the project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chats: Vec<ChatNamed>,
+    /// Each chat that finished a turn and waits for the person, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub finished: Vec<ChatFinished>,
+    /// Quiet, and until when where it ends by itself, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<QuietUntil>,
+    /// Since when the person has been away from every window, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_since: Option<u64>,
+}
+
+/// One chat's name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatNamed {
+    pub chat: u32,
+    pub name: String,
+}
+
+/// One chat that finished a turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatFinished {
+    pub chat: u32,
+    /// The first line of what it said last, masked for a phone. None where it could not be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    /// When the window first saw it finished, in seconds since 1970.
+    pub at: u64,
+}
+
+/// Quiet, as the window has it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuietUntil {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+}
+
+/// **What a paired phone asked to read of a chat, for the window to mask and answer** (1.119,
+/// #9913): [`crate::session::Pushed::ReadForAPhone`], answered with
+/// [`crate::session::Command::PhoneRead`]. Pushed only when the phone asks, never kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadForAPhone {
+    pub question: u64,
+    /// The project the chat is in, by its id.
+    pub project: String,
+    /// The chat's number in its project.
+    pub chat: u32,
+    /// The id this host lists the chat by, and the run the phone saw it in: the window reads no
+    /// other.
+    pub program: String,
+    pub run: String,
+    /// Who asked: `phone:<its device id>`.
+    pub by: String,
+    pub what: PhoneReads,
+    /// For a screen, what the host holds of it: the window masks it before any of it is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<ScreenHeld>,
+}
+
+/// What a phone reads of a chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneReads {
+    Report,
+    Changes,
+    Screen,
+}
+
+/// A chat's terminal screen, as the host holds it: one line per row, trailing blanks removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenHeld {
+    pub cols: u16,
+    pub rows: u16,
+    pub lines: Vec<String>,
+}
+
+/// **What the window answers a phone's read with** (1.119, #9913).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneRead {
+    /// The chat's last message, masked. None where it has said nothing yet.
+    Report {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// What the chat's branch changed against `base`, every side masked.
+    Changes {
+        base: String,
+        files: Vec<PhoneFileChanged>,
+    },
+    /// The screen, masked, its lines joined by line ends.
+    Screen { text: String, cols: u16, rows: u16 },
+    /// Not sent: the window could not be sure every secret in it is masked.
+    OpenOnYourComputer {},
+    /// The chat, or the run the phone saw, is there no more.
+    Gone {},
+}
+
+/// One file a chat's branch changed, as a phone is shown it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneFileChanged {
+    pub path: String,
+    pub mark: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub diff: PhoneDiff,
+}
+
+/// One file's change, as a phone is shown it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum PhoneDiff {
+    Text {
+        base: String,
+        head: String,
+        hunks: Vec<PhoneHunk>,
+    },
+    Binary,
+    TooLarge {
+        bytes: u32,
+    },
+}
+
+/// One of git's hunks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneHunk {
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+}
+
 /// **The phones paired with this host, as it stands**: what `phones` answers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhonesNow {

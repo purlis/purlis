@@ -4452,8 +4452,9 @@ fn no_host_yet() -> Hosting {
     Arc::new(|reporting, _: &Path| Box::new(Sessions::reporting_to(reporting)))
 }
 
-/// A project's permission asks, for the session host that holds them (#9756).
-struct AsksOf(std::sync::Weak<Held>);
+/// A project's permission asks, for the session host that holds them (#9756), and what a paired
+/// phone's screens show of it (#9913).
+struct AsksOf(std::sync::Weak<Held>, crate::phonereads::FirstSeen);
 
 impl crate::hostedasks::AsksHere for AsksOf {
     fn shown(&self) -> Option<Vec<purlis_session_protocol::asks::AskShown>> {
@@ -4541,6 +4542,25 @@ impl crate::hostedasks::AsksHere for AsksOf {
             };
         }
         crate::dispatched::from_a_phone(&held, message.chat, message.words.clone())
+    }
+
+    fn summary(&self) -> Option<purlis_session_protocol::phones::PhoneSummary> {
+        let held = self.0.upgrade()?;
+        Some(crate::phonereads::summary(
+            &held,
+            &self.1,
+            crate::sandboxing::now_secs(),
+        ))
+    }
+
+    fn read_for_a_phone(
+        &self,
+        read: &purlis_session_protocol::phones::ReadForAPhone,
+    ) -> purlis_session_protocol::phones::PhoneRead {
+        match self.0.upgrade() {
+            Some(held) => crate::phonereads::read(&held, read),
+            None => purlis_session_protocol::phones::PhoneRead::Gone {},
+        }
     }
 }
 
@@ -5172,9 +5192,10 @@ impl Planes {
         let _ = held.me.set(Arc::downgrade(&held));
         // This machine's session host is given its permission asks each time they move, and has
         // this window carry out each answer it takes (#9756).
-        held.chats
-            .sessions()
-            .keeps_asks_of(Arc::new(AsksOf(Arc::downgrade(&held))));
+        held.chats.sessions().keeps_asks_of(Arc::new(AsksOf(
+            Arc::downgrade(&held),
+            crate::phonereads::FirstSeen::default(),
+        )));
         held.hooks.tell_asks_to(Arc::new({
             let (asks, held) = (Arc::clone(&self.asks), Arc::downgrade(&held));
             move |asking| {

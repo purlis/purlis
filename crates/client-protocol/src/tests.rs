@@ -93,7 +93,10 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
     let mut said = String::new();
     for line in RECORDED.lines() {
         let value: serde_json::Value = serde_json::from_str(line).expect("JSON");
-        let back = if value.get("follow").is_some() || value.get("act").is_some() {
+        let from_client = ["follow", "act", "read"]
+            .iter()
+            .any(|word| value.get(word).is_some());
+        let back = if from_client {
             let frame: FromClient = serde_json::from_value(value.clone()).expect(line);
             if let FromClient::Act { act, .. } = &frame {
                 let read = read_act(act.clone()).expect(line);
@@ -129,6 +132,16 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
         "too_old",
         "refused",
         "not_known",
+        "finished",
+        "finished_gone",
+        "marks",
+        "read",
+        "read_answer",
+        "shown",
+        "report",
+        "changes",
+        "screen",
+        "open_on_your_computer",
     ] {
         assert!(
             said.contains(&format!("{{\"{word}\":")),

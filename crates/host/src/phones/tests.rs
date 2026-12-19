@@ -1215,3 +1215,282 @@ async fn a_message_the_window_could_not_hand_the_chat_comes_to_what_the_window_s
     };
     assert!(why.contains("at work"), "{why}");
 }
+
+// What a phone's screens show, and a phone's read of a chat (#9913).
+
+impl Home {
+    /// Waits for the read the host hands the window, and answers it with `answer`.
+    async fn reads_for_a_phone(
+        &mut self,
+        answer: purlis_session_protocol::phones::PhoneRead,
+    ) -> purlis_session_protocol::phones::ReadForAPhone {
+        loop {
+            let told = tokio::time::timeout(PATIENCE, self.told.recv()).await;
+            if let Ok(Some(Told::Pushed(Pushed::ReadForAPhone(read)))) = told {
+                self.window.phone_read(read.question, answer).await.unwrap();
+                return read;
+            }
+            assert!(matches!(told, Ok(Some(_))), "no read was handed over");
+        }
+    }
+
+    /// Whether the window was handed any read within a moment.
+    async fn was_handed_a_read(&mut self) -> bool {
+        loop {
+            match tokio::time::timeout(Duration::from_millis(300), self.told.recv()).await {
+                Ok(Some(Told::Pushed(Pushed::ReadForAPhone(_)))) => return true,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        }
+    }
+}
+
+impl OnThePhone {
+    /// Asks to read `what` of the chat `snapshot` shows, in the run `run`.
+    async fn asks_to_read(
+        &mut self,
+        snapshot: &Snapshot,
+        run: &str,
+        what: purlis_client_protocol::Reads,
+    ) -> u64 {
+        self.acts += 1;
+        let read = purlis_client_protocol::ReadOf {
+            chat: snapshot.chats[0].chat.clone(),
+            run: run.into(),
+            what,
+        };
+        self.says(&FromClient::Read {
+            id: self.acts,
+            read,
+        })
+        .await;
+        self.acts
+    }
+
+    async fn reading(&mut self, of: u64) -> purlis_client_protocol::Reading {
+        loop {
+            match self.hears().await {
+                Some(FromHome::ReadAnswer { id, read }) if id == of => return *read,
+                Some(_) => {}
+                None => panic!("the link ended before the read's answer"),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_read_is_handed_to_the_window_and_what_it_masked_reaches_the_phone() {
+    use purlis_client_protocol::{ReadShown, Reading, Reads};
+    use purlis_session_protocol::phones::{PhoneRead, PhoneReads};
+    let mut home = Home::with(Vec::new()).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let id = on.asks_to_read(&snapshot, RUN, Reads::Report).await;
+    let handed = home
+        .reads_for_a_phone(PhoneRead::Report {
+            text: Some("All tests pass. The token is ***.".into()),
+        })
+        .await;
+
+    assert_eq!(
+        on.reading(id).await,
+        Reading::Shown(ReadShown::Report {
+            text: Some("All tests pass. The token is ***.".into())
+        })
+    );
+    assert_eq!(handed.project, PROJECT);
+    assert_eq!(handed.chat, CHAT);
+    assert_eq!(handed.program, snapshot.chats[0].chat);
+    assert_eq!(handed.run, RUN);
+    assert_eq!(handed.by, format!("phone:{PHONE}"));
+    assert_eq!(handed.what, PhoneReads::Report);
+    assert_eq!(
+        handed.screen, None,
+        "only a screen's read carries the screen"
+    );
+    // A read is not an action: nothing of it is recorded.
+    assert_eq!(home.log.said(), [format!("linked {PHONE}")]);
+}
+
+#[tokio::test]
+async fn a_read_the_window_could_not_mask_reaches_the_phone_as_nothing_to_open_on_the_computer() {
+    use purlis_client_protocol::{Reading, Reads};
+    use purlis_session_protocol::phones::PhoneRead;
+    let mut home = Home::with(Vec::new()).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let id = on.asks_to_read(&snapshot, RUN, Reads::Changes).await;
+    home.reads_for_a_phone(PhoneRead::OpenOnYourComputer {})
+        .await;
+
+    assert_eq!(on.reading(id).await, Reading::OpenOnYourComputer {});
+}
+
+#[tokio::test]
+async fn an_answer_of_another_kind_than_the_phone_asked_for_shows_nothing() {
+    use purlis_client_protocol::{Reading, Reads};
+    use purlis_session_protocol::phones::PhoneRead;
+    let mut home = Home::with(Vec::new()).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let id = on.asks_to_read(&snapshot, RUN, Reads::Report).await;
+    home.reads_for_a_phone(PhoneRead::Screen {
+        text: "$ ls".into(),
+        cols: 80,
+        rows: 24,
+    })
+    .await;
+
+    assert_eq!(on.reading(id).await, Reading::OpenOnYourComputer {});
+}
+
+#[tokio::test]
+async fn a_screen_the_host_cannot_read_is_not_sent_and_no_window_is_asked() {
+    use purlis_client_protocol::{Reading, Reads};
+    let mut home = Home::with(Vec::new()).await;
+    // A stand-in, which has no terminal of its own.
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let id = on.asks_to_read(&snapshot, RUN, Reads::Screen).await;
+
+    assert_eq!(on.reading(id).await, Reading::OpenOnYourComputer {});
+    assert!(!home.was_handed_a_read().await);
+}
+
+#[tokio::test]
+async fn a_screens_read_hands_the_window_what_the_terminal_shows_and_the_phone_its_masked_text() {
+    use purlis_client_protocol::{ReadShown, Reading, Reads};
+    use purlis_session_protocol::phones::{PhoneRead, PhoneReads, ScreenHeld};
+    let folder = tempfile::tempdir().unwrap();
+    let stand_ins = StandIns::default();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, stand_ins.clone());
+    let mut home = Home::of(folder, host, Vec::new()).await;
+    a_chat_runs(&home).await;
+    stand_ins.last().seen().screen = Some(vec!["$ deploy".into(), "token abc".into()]);
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let id = on.asks_to_read(&snapshot, RUN, Reads::Screen).await;
+    let handed = home
+        .reads_for_a_phone(PhoneRead::Screen {
+            text: "$ deploy\ntoken ***".into(),
+            cols: 80,
+            rows: 24,
+        })
+        .await;
+
+    assert_eq!(handed.what, PhoneReads::Screen);
+    assert_eq!(
+        handed.screen,
+        Some(ScreenHeld {
+            cols: 80,
+            rows: 24,
+            lines: vec!["$ deploy".into(), "token abc".into()],
+        }),
+        "the window is handed the screen to mask"
+    );
+    assert_eq!(
+        on.reading(id).await,
+        Reading::Shown(ReadShown::Screen {
+            text: "$ deploy\ntoken ***".into(),
+            cols: 80,
+            rows: 24,
+        }),
+        "the phone is sent what the window masked, and never what the terminal showed"
+    );
+}
+
+#[tokio::test]
+async fn a_read_of_another_run_than_the_chats_is_gone_and_no_window_is_asked() {
+    use purlis_client_protocol::{Reading, Reads};
+    let mut home = Home::with(Vec::new()).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let id = on
+        .asks_to_read(&snapshot, "another run", Reads::Report)
+        .await;
+
+    assert_eq!(on.reading(id).await, Reading::Gone {});
+    assert!(!home.was_handed_a_read().await);
+}
+
+#[tokio::test]
+async fn the_snapshot_names_each_chat_and_carries_finished_work_and_the_marks_the_window_said() {
+    use purlis_session_protocol::phones::{ChatFinished, ChatNamed, PhoneSummary, QuietUntil};
+    let home = Home::with(Vec::new()).await;
+    a_chat_runs(&home).await;
+    home.window
+        .phone_summary(
+            PROJECT,
+            PhoneSummary {
+                name: Some("purlis".into()),
+                chats: vec![ChatNamed {
+                    chat: CHAT,
+                    name: "Fix the flaky test".into(),
+                }],
+                finished: vec![ChatFinished {
+                    chat: CHAT,
+                    says: Some("All tests pass.".into()),
+                    at: 1_797_500_008,
+                }],
+                quiet: Some(QuietUntil {
+                    until: Some(1_797_503_600),
+                }),
+                away_since: Some(1_797_500_000),
+            },
+        )
+        .await
+        .unwrap();
+    let mut on = home.linked().await;
+
+    let snapshot = on.reads().await;
+
+    let chat = &snapshot.chats[0];
+    assert_eq!(chat.name.as_deref(), Some("Fix the flaky test"));
+    assert_eq!(chat.project_name.as_deref(), Some("purlis"));
+    assert_eq!(
+        snapshot.finished,
+        [purlis_client_protocol::FinishedShown {
+            chat: chat.chat.clone(),
+            says: Some("All tests pass.".into()),
+            at: 1_797_500_008,
+        }]
+    );
+    assert_eq!(
+        snapshot.marks,
+        purlis_client_protocol::Marks {
+            quiet: Some(purlis_client_protocol::Quiet {
+                until: Some(1_797_503_600)
+            }),
+            away: Some(purlis_client_protocol::Away {
+                since: 1_797_500_000
+            }),
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_summary_of_a_project_the_window_does_not_hold_is_refused() {
+    let home = Home::with(Vec::new()).await;
+
+    let refused = home
+        .window
+        .phone_summary(
+            "01J9OTHER0000000000000000",
+            purlis_session_protocol::phones::PhoneSummary::default(),
+        )
+        .await;
+
+    assert!(refused.is_err());
+}
