@@ -48,15 +48,20 @@ fn a_clone(project: &Path, workspace: &str, name: &str, mib: usize) {
 }
 
 #[test]
-fn a_workspaces_code_is_measured_as_what_its_clones_keep() {
+fn the_largest_clone_of_a_workspace_is_measured_and_named() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().canonicalize().unwrap();
     a_clone(&project, "app", "web", 3);
     a_clone(&project, "app", "api", 1);
 
-    let measured = of_workspace(&project, "app").unwrap();
+    let largest = largest_clone(&project, "app").unwrap().expect("a clone");
 
-    assert!((4..=5).contains(&measured), "measured {measured} MiB");
+    assert_eq!(largest.clone, "web");
+    assert!(
+        (3..=4).contains(&largest.mib),
+        "measured {} MiB",
+        largest.mib
+    );
 }
 
 #[test]
@@ -65,14 +70,46 @@ fn a_workspace_with_no_clone_measures_nothing() {
     let project = dir.path().canonicalize().unwrap();
     std::fs::create_dir_all(project.join("workspaces/app")).unwrap();
 
-    assert_eq!(of_workspace(&project, "app").unwrap(), 0);
+    assert_eq!(largest_clone(&project, "app").unwrap(), None);
 }
 
 #[test]
-fn what_git_counts_is_added_up_from_its_loose_and_packed_sizes() {
-    let said = "count: 3\nsize: 1500\nin-pack: 9\npacks: 1\nsize-pack: 2548\nprune-packable: 0\n\
-                garbage: 0\nsize-garbage: 0\n";
-    assert_eq!(counted(said), 4048);
+fn what_no_ref_reaches_is_not_measured() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().canonicalize().unwrap();
+    a_clone(&project, "app", "web", 1);
+    let web = project.join("workspaces/app/web");
+    // Garbage a chat can leave: an object no ref reaches, packed.
+    std::fs::write(web.join("loose"), noise(4)).unwrap();
+    git(&web, &["hash-object", "-w", "loose"]);
+    std::fs::remove_file(web.join("loose")).unwrap();
+    git(&web, &["repack", "-q"]);
+
+    let largest = largest_clone(&project, "app").unwrap().expect("a clone");
+
+    assert!(
+        (1..=2).contains(&largest.mib),
+        "measured {} MiB",
+        largest.mib
+    );
+}
+
+#[test]
+fn two_clones_each_under_the_limit_get_no_notice_though_together_they_are_over_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().canonicalize().unwrap();
+    a_clone(&project, "app", "web", 3);
+    a_clone(&project, "app", "api", 3);
+    let config = tempfile::tempdir().unwrap();
+    a_pool_kept(config.path(), "builds");
+    crate::runners::set_pool_limit(config.path(), "builds", LimitId::CodeSize, Some(5)).unwrap();
+
+    let largest = largest_clone(&project, "app").unwrap().expect("a clone");
+
+    assert_eq!(
+        over_the_limit(config.path(), "builds", largest.mib).unwrap(),
+        None
+    );
 }
 
 fn a_pool_kept(config: &Path, name: &str) {

@@ -7,7 +7,7 @@
  * boundary.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, waitFor, within } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupCheck, PoolSetupCodeSize, PoolSetupStep } from "../bindings";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
@@ -242,10 +242,12 @@ export const LinkRoundTrip: Story = {
   },
 };
 
-/** What the core measured of this workspace's code against dev-box's limit (#9925). */
+/** What the core measured of this workspace's largest clone against dev-box's limit (#9925). */
 const OVER: PoolSetupCodeSize = {
   workspace: "smart-ide",
+  clone: "purlis",
   mib: 2550,
+  limit_mib: 1024,
   over: {
     key: "codeSize",
     said: "it needs 2550 MiB, over this pool's limit of 1024 MiB (Largest code sent to a runner): raise it to 3200 MiB",
@@ -259,7 +261,8 @@ const measuring = (measured: PoolSetupCodeSize) => () => {
   let raised = false;
   mockIPC((cmd) => {
     if (cmd === "pool_setup_try") return new Promise(() => undefined);
-    if (cmd === "pool_setup_code_size") return raised ? { ...measured, over: null } : measured;
+    if (cmd === "pool_setup_code_size")
+      return raised ? { ...measured, limit_mib: null, over: null } : measured;
     if (cmd === "pool_limit_set") {
       raised = true;
       return null;
@@ -269,14 +272,15 @@ const measuring = (measured: PoolSetupCodeSize) => () => {
 };
 
 /**
- * **This workspace's code is over the pool's limit** (#9925): said before the try, with the limit
- * that holds it one press away, so the first chat isn't refused only once its code is sent.
+ * **This workspace's largest clone is over the pool's limit** (#9925): said before the try, by the
+ * clone's name, with the limit that holds it one press away, so the first chat isn't refused only
+ * once its code is sent.
  */
 export const TheCodeIsOverThePoolsLimit: Story = {
   beforeEach: measuring(OVER),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await canvas.findByText("smart-ide's code is over dev-box's limit");
+    await canvas.findByText("purlis is over dev-box's code limit");
     const raise = canvas.getByRole("button", { name: "Raise the limit to 3200 MiB" });
     raise.focus();
     await expect(raise).toHaveFocus();
@@ -284,7 +288,10 @@ export const TheCodeIsOverThePoolsLimit: Story = {
   },
 };
 
-/** The limit raised from Try it: the notice goes, and the try is next (#9925). */
+/**
+ * The limit raised from Try it: the notice and its button go, the line that says the new limit
+ * takes the keyboard, and Tab goes on to the try (#9925).
+ */
 export const TheLimitIsRaised: Story = {
   beforeEach: measuring(OVER),
   play: async ({ canvasElement, userEvent }) => {
@@ -292,12 +299,12 @@ export const TheLimitIsRaised: Story = {
     const raise = await canvas.findByRole("button", { name: "Raise the limit to 3200 MiB" });
     raise.focus();
     await userEvent.keyboard("{Enter}");
-    await waitFor(() =>
-      expect(canvas.queryByText("smart-ide's code is over dev-box's limit")).toBeNull(),
-    );
-    const start = canvas.getByRole("button", { name: "Start a test chat" });
-    start.focus();
-    await expect(start).toHaveFocus();
+    const said = await canvas.findByRole("status");
+    await expect(said).toHaveTextContent("dev-box's code limit is now 3200 MiB.");
+    await untilFocused(() => said, "the line that says the new limit, once raised");
+    await expect(canvas.queryByText("purlis is over dev-box's code limit")).toBeNull();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Start a test chat" })).toHaveFocus();
     await expectFocusInSight();
   },
 };
@@ -306,7 +313,9 @@ export const TheLimitIsRaised: Story = {
 export const TheCodeIsOverTheMostALimitCanBe: Story = {
   beforeEach: measuring({
     workspace: "smart-ide",
+    clone: "purlis",
     mib: 70000,
+    limit_mib: 1024,
     over: {
       key: "codeSize",
       said: "it needs 70000 MiB, over this pool's limit of 1024 MiB (Largest code sent to a runner), more than this limit can be: send less than 65536 MiB",
@@ -316,7 +325,7 @@ export const TheCodeIsOverTheMostALimitCanBe: Story = {
   }),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await canvas.findByText("smart-ide's code is over dev-box's limit");
+    await canvas.findByText("purlis is over dev-box's code limit");
     await expect(canvas.queryByRole("button", { name: /Raise the limit/ })).toBeNull();
     const start = canvas.getByRole("button", { name: "Start a test chat" });
     start.focus();

@@ -605,7 +605,7 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   },
   "poolsetup/TryStep.tsx": {
     count: 1,
-    why: "why a raise of the pool's code limit offered on Try it wasn't kept (#9925), inside the step's own notice, whose Raise is the way out",
+    why: "what a press of Try it's Raise the limit came to (#9925): the limit it is now, which takes the keyboard as the notice goes, or why it wasn't kept, beside the notice whose Raise is the way out",
   },
   "poolsetup/parts.tsx": {
     count: 1,

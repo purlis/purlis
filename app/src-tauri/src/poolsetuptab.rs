@@ -1883,10 +1883,10 @@ pub async fn pool_setup_sizes(
     }
 }
 
-/// **This workspace's code against pool `pool`'s limit** (#9925), Try it's: what the clones of
-/// `workspace` keep, or of the project's first workspace where the tab is filed in none, and,
-/// where that is over the pool's Largest code sent to a runner, the limit hit. None where the
-/// project has no workspace. It changes nothing.
+/// **This workspace's largest clone against pool `pool`'s limit** (#9925), Try it's: the clone
+/// of `workspace`, or of the project's first workspace where the tab is filed in none, whose refs
+/// reach the most, and, where that is over the pool's Largest code sent to a runner, the limit
+/// hit. None where the project has no workspace or no clone. It changes nothing.
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_code_size(
@@ -1902,14 +1902,22 @@ pub async fn pool_setup_code_size(
             let Some((workspace, _)) = workspace_to_try(&root, workspace.as_deref()) else {
                 return Ok(None);
             };
-            let mib = purlis_core::poolsetup::codesize::of_workspace(&root, &workspace)
-                .map_err(|why| why.to_string())?;
-            let over =
-                purlis_core::poolsetup::codesize::over_the_limit(&config_root()?, &pool, mib)
-                    .map_err(|why| why.to_string())?;
+            let Some(largest) = purlis_core::poolsetup::codesize::largest_clone(&root, &workspace)
+                .map_err(|why| why.to_string())?
+            else {
+                return Ok(None);
+            };
+            let over = purlis_core::poolsetup::codesize::over_the_limit(
+                &config_root()?,
+                &pool,
+                largest.mib,
+            )
+            .map_err(|why| why.to_string())?;
             Ok(Some(PoolSetupCodeSize {
                 workspace,
-                mib: small(mib),
+                clone: largest.clone,
+                mib: small(largest.mib),
+                limit_mib: over.as_ref().map(|hit| small(hit.in_force)),
                 over: over.map(|hit| PoolSetupOver {
                     key: hit.limit.limit().key.to_owned(),
                     said: hit.said(),
@@ -1927,14 +1935,18 @@ pub async fn pool_setup_code_size(
     }
 }
 
-/// **A workspace's code against a pool's limit** (#9925): what its clones keep, and the limit it
-/// is over, where it is.
+/// **A workspace's largest clone against a pool's limit** (#9925): a send checks each clone on
+/// its own, so the largest is the one named, with the limit it is over, where it is.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PoolSetupCodeSize {
     /// The workspace measured.
     pub workspace: String,
-    /// What its clones keep, in MiB: the most a send of their whole history carries.
+    /// Its largest clone, by name.
+    pub clone: String,
+    /// What that clone's refs reach, in MiB: the most a send of its whole history carries.
     pub mib: u32,
+    /// The pool's Largest code sent to a runner in force, where `mib` is over it.
+    pub limit_mib: Option<u32>,
     /// The pool's Largest code sent to a runner, where `mib` is over it.
     pub over: Option<PoolSetupOver>,
 }

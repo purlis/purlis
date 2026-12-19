@@ -143,6 +143,8 @@ fn the_pools_are_listed_with_a_new_pools_defaults() {
 #[test]
 fn a_pool_no_chat_has_started_on_is_listed_as_unfinished() {
     let config = tempfile::tempdir().unwrap();
+    // A machine that counts chats already: the pools below are kept since.
+    purlis_core::poolsetup::unfinished(config.path()).unwrap();
     for name in ["builds", "tests"] {
         purlis_core::runners::record_pool(config.path(), &pool_of(&adding(name)).unwrap()).unwrap();
     }

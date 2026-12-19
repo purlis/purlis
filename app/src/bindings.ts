@@ -4921,16 +4921,20 @@ export const commands = {
 	 */
 	poolSetupSizes: (plane: PlaneId, pool: string) => typedError<PoolSetupSizes, string>(__TAURI_INVOKE("pool_setup_sizes", { plane, pool })),
 	/**
-	 *  **This workspace's code against pool `pool`'s limit** (#9925), Try it's: what the clones of
-	 *  `workspace` keep, or of the project's first workspace where the tab is filed in none, and,
-	 *  where that is over the pool's Largest code sent to a runner, the limit hit. None where the
-	 *  project has no workspace. It changes nothing.
+	 *  **This workspace's largest clone against pool `pool`'s limit** (#9925), Try it's: the clone
+	 *  of `workspace`, or of the project's first workspace where the tab is filed in none, whose refs
+	 *  reach the most, and, where that is over the pool's Largest code sent to a runner, the limit
+	 *  hit. None where the project has no workspace or no clone. It changes nothing.
 	 */
 	poolSetupCodeSize: (plane: PlaneId, pool: string, workspace: string | null) => typedError<{
 	/**  The workspace measured. */
 	workspace: string,
-	/**  What its clones keep, in MiB: the most a send of their whole history carries. */
+	/**  Its largest clone, by name. */
+	clone: string,
+	/**  What that clone's refs reach, in MiB: the most a send of its whole history carries. */
 	mib: number,
+	/**  The pool's Largest code sent to a runner in force, where `mib` is over it. */
+	limit_mib: number | null,
 	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
 	over: PoolSetupOver | null,
 } | null, string>(__TAURI_INVOKE("pool_setup_code_size", { plane, pool, workspace })),
@@ -16532,14 +16536,18 @@ export type PoolSetupCheckTook = {
 };
 
 /**
- *  **A workspace's code against a pool's limit** (#9925): what its clones keep, and the limit it
- *  is over, where it is.
+ *  **A workspace's largest clone against a pool's limit** (#9925): a send checks each clone on
+ *  its own, so the largest is the one named, with the limit it is over, where it is.
  */
 export type PoolSetupCodeSize = {
 	/**  The workspace measured. */
 	workspace: string,
-	/**  What its clones keep, in MiB: the most a send of their whole history carries. */
+	/**  Its largest clone, by name. */
+	clone: string,
+	/**  What that clone's refs reach, in MiB: the most a send of its whole history carries. */
 	mib: number,
+	/**  The pool's Largest code sent to a runner in force, where `mib` is over it. */
+	limit_mib: number | null,
 	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
 	over: PoolSetupOver | null,
 };

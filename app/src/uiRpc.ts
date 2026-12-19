@@ -12869,14 +12869,18 @@ export type PoolSetupCheckTook = {
 };
 
 /**
- *  **A workspace's code against a pool's limit** (#9925): what its clones keep, and the limit it
- *  is over, where it is.
+ *  **A workspace's largest clone against a pool's limit** (#9925): a send checks each clone on
+ *  its own, so the largest is the one named, with the limit it is over, where it is.
  */
 export type PoolSetupCodeSize = {
 	/**  The workspace measured. */
 	workspace: string,
-	/**  What its clones keep, in MiB: the most a send of their whole history carries. */
+	/**  Its largest clone, by name. */
+	clone: string,
+	/**  What that clone's refs reach, in MiB: the most a send of its whole history carries. */
 	mib: number,
+	/**  The pool's Largest code sent to a runner in force, where `mib` is over it. */
+	limit_mib: number | null,
 	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
 	over: PoolSetupOver | null,
 };

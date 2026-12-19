@@ -28,10 +28,12 @@ type Failed = { why: string; step: string | null };
 const START_WORDS = ["Start a test chat", "Starting a test chat"] as const;
 
 /**
- * **Whether this workspace's code fits the pool** (#9925): measured as Try it opens, and, where it
- * is over the pool's Largest code sent to a runner, the limit that holds it offered, so a large
- * repository isn't refused only once a chat sends it. Nothing is drawn where it fits, or where it
- * couldn't be measured: a send still holds itself to the limit.
+ * **Whether this workspace's code fits the pool** (#9925): measured as Try it opens, and, where its
+ * largest clone is over the pool's Largest code sent to a runner, the limit that holds it offered,
+ * so a large repository isn't refused only once a chat sends it. A send checks each clone on its
+ * own, so the clone is named. Nothing is drawn where it fits, or where it couldn't be measured: a
+ * send still holds itself to the limit. Once raised, the line that says so takes the keyboard, as
+ * the notice and its button go.
  */
 export function CodeOverTheLimit({
   plane,
@@ -44,44 +46,71 @@ export function CodeOverTheLimit({
 }) {
   const [measured, setMeasured] = useState<PoolSetupCodeSize | null>(null);
   const [raising, setRaising] = useState(false);
-  const [refused, setRefused] = useState<string>();
+  /** What the last press of Raise came to: the limit it is now, or why it isn't. */
+  const [said, setSaid] = useState<{ text: string; raised: boolean }>();
+  const saying = useRef<HTMLParagraphElement>(null);
+  /** The newest measure asked for: an older one that answers later is dropped. */
+  const newest = useRef(0);
   const measure = useCallback(() => {
+    const asked = ++newest.current;
     void commands.poolSetupCodeSize(plane, pool, workspace ?? null).then((read) => {
+      if (asked !== newest.current) return;
       setMeasured(read.status === "ok" ? read.data : null);
     });
   }, [plane, pool, workspace]);
   useEffect(() => {
     measure();
   }, [measure]);
+  useEffect(() => {
+    if (said?.raised) saying.current?.focus();
+  }, [said]);
   const over = measured?.over;
-  if (!measured || !over) return null;
-  const raiseTo = over.raise_to;
+  const shown = measured !== null && over !== null && over !== undefined;
+  if (!shown && said === undefined) return null;
+  const raiseTo = shown ? over.raise_to : null;
   return (
-    <Say
-      tone="attention"
-      title={`${measured.workspace}'s code is over ${pool}'s limit`}
-      actions={
-        raiseTo !== null && (
-          <Button
-            variant="primary"
-            isDisabled={raising}
-            onPress={() => {
-              setRaising(true);
-              void saveLimits(pool, [[over.key, raiseTo]]).then((why) => {
-                setRaising(false);
-                setRefused(why);
-                measure();
-              });
-            }}
-          >
-            {`Raise the limit to ${raiseTo} MiB`}
-          </Button>
-        )
-      }
-    >
-      {`${ended(over.said)} That counts all of its history. Raising the limit only changes this pool, and applies from the next send.`}
-      {refused !== undefined && <p role="status">{ended(refused)}</p>}
-    </Say>
+    <>
+      {shown && (
+        <Say
+          tone="attention"
+          title={`${measured.clone} is over ${pool}'s code limit`}
+          actions={
+            raiseTo !== null && (
+              <Button
+                variant="primary"
+                isDisabled={raising}
+                onPress={() => {
+                  setRaising(true);
+                  void saveLimits(pool, [[over.key, raiseTo]]).then((why) => {
+                    setRaising(false);
+                    setSaid(
+                      why === undefined
+                        ? { text: `${pool}'s code limit is now ${raiseTo} MiB.`, raised: true }
+                        : { text: ended(why), raised: false },
+                    );
+                    measure();
+                  });
+                }}
+              >
+                {`Raise the limit to ${raiseTo} MiB`}
+              </Button>
+            )
+          }
+        >
+          {measured.limit_mib === null
+            ? `${measured.clone} holds ${measured.mib} MiB, over ${pool}'s limit. That counts all of its history.`
+            : `${measured.clone} holds ${measured.mib} MiB, over ${pool}'s limit of ${measured.limit_mib} MiB. That counts all of its history.`}
+          {over.raise_to === null
+            ? ` ${ended(over.said)}`
+            : " Raising the limit only changes this pool, and applies from the next send."}
+        </Say>
+      )}
+      {said !== undefined && (
+        <p ref={saying} role="status" tabIndex={-1} className="ui-setting-help ui-text-secondary">
+          {said.text}
+        </p>
+      )}
+    </>
   );
 }
 

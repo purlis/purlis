@@ -329,7 +329,9 @@ describe("TryStep", () => {
 describe("TryStep's measure of this workspace's code (#9925)", () => {
   const over = {
     workspace: "smart-ide",
+    clone: "purlis",
     mib: 2550,
+    limit_mib: 1024,
     over: {
       key: "codeSize",
       said: "it needs 2550 MiB, over this pool's limit of 1024 MiB (Largest code sent to a runner): raise it to 3200 MiB",
@@ -350,31 +352,46 @@ describe("TryStep's measure of this workspace's code (#9925)", () => {
     );
   });
 
-  it("says nothing where the code fits the pool's limit", async () => {
-    const calls = core({ pool_setup_code_size: () => ({ ...over, over: null }) });
+  it("says nothing where the largest clone fits the pool's limit", async () => {
+    const calls = core({
+      pool_setup_code_size: () => ({ ...over, mib: 900, limit_mib: null, over: null }),
+    });
     draw(READY);
     await waitFor(() =>
       expect(calls.some((call) => call.cmd === "pool_setup_code_size")).toBe(true),
     );
-    expect(screen.queryByText(/code is over/)).toBeNull();
+    expect(screen.queryByText(/is over/)).toBeNull();
   });
 
-  it("offers the limit that holds code over it, and raises it on a press", async () => {
+  it("names the clone over the limit, and says the raise only on its button", async () => {
+    core({ pool_setup_code_size: () => over });
+    draw(READY);
+    expect(await screen.findByText("purlis is over dev-box's code limit")).toBeTruthy();
+    expect(
+      screen.getByText(/purlis holds 2550 MiB, over dev-box's limit of 1024 MiB\./),
+    ).toBeTruthy();
+    expect(screen.queryByText(/raise it to/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Raise the limit to 3200 MiB" })).toBeTruthy();
+  });
+
+  it("raises the limit on a press, says so, and keeps the keyboard there", async () => {
     let raised = false;
     const calls = core({
-      pool_setup_code_size: () => (raised ? { ...over, over: null } : over),
+      pool_setup_code_size: () => (raised ? { ...over, limit_mib: null, over: null } : over),
       pool_limit_set: () => {
         raised = true;
         return null;
       },
     });
     draw(READY);
-    expect(await screen.findByText("smart-ide's code is over dev-box's limit")).toBeTruthy();
-    expect(screen.getByText(/It needs 2550 MiB, over this pool's limit of 1024 MiB/)).toBeTruthy();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Raise the limit to 3200 MiB" }),
+    );
 
-    await userEvent.click(screen.getByRole("button", { name: "Raise the limit to 3200 MiB" }));
-
-    await waitFor(() => expect(screen.queryByText(/code is over/)).toBeNull());
+    const said = await screen.findByRole("status");
+    expect(said.textContent).toBe("dev-box's code limit is now 3200 MiB.");
+    await waitFor(() => expect(document.activeElement).toBe(said));
+    expect(screen.queryByText(/is over/)).toBeNull();
     expect(calls.find((call) => call.cmd === "pool_limit_set")?.args).toEqual({
       pool: "dev-box",
       key: "codeSize",
@@ -382,12 +399,62 @@ describe("TryStep's measure of this workspace's code (#9925)", () => {
     });
   });
 
+  it("never lets an older measure that answers late cover a newer one", async () => {
+    let answerTheFirst: (measured: typeof over) => void = () => {};
+    let asked = 0;
+    core({
+      pool_setup_code_size: () => {
+        asked += 1;
+        if (asked === 1) return new Promise((answer) => (answerTheFirst = answer));
+        return { ...over, limit_mib: null, over: null };
+      },
+      pool_limit_set: () => null,
+    });
+    const { rerender } = render(
+      <TryStep
+        step={READY}
+        pool="dev-box"
+        plane="p"
+        changed={vi.fn()}
+        onGo={vi.fn()}
+        onOpenChat={vi.fn()}
+      />,
+    );
+    // A new workspace asks again; its answer comes first.
+    rerender(
+      <TryStep
+        step={READY}
+        pool="dev-box"
+        plane="p"
+        workspace="web"
+        changed={vi.fn()}
+        onGo={vi.fn()}
+        onOpenChat={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(asked).toBe(2));
+
+    answerTheFirst(over);
+
+    await new Promise((settle) => setTimeout(settle, 50));
+    expect(screen.queryByText(/is over/)).toBeNull();
+  });
+
   it("still says code over the most a limit can be, with nothing to raise it to", async () => {
     core({
-      pool_setup_code_size: () => ({ ...over, over: { ...over.over, raise_to: null } }),
+      pool_setup_code_size: () => ({
+        ...over,
+        mib: 70000,
+        over: {
+          ...over.over,
+          said: "it needs 70000 MiB, over this pool's limit of 1024 MiB (Largest code sent to a runner), more than this limit can be: send less than 65536 MiB",
+          raise_to: null,
+        },
+      }),
     });
     draw(READY);
-    expect(await screen.findByText("smart-ide's code is over dev-box's limit")).toBeTruthy();
+    expect(await screen.findByText("purlis is over dev-box's code limit")).toBeTruthy();
+    expect(screen.getByText(/more than this limit can be/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Raise the limit/ })).toBeNull();
   });
 });

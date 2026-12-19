@@ -6,9 +6,12 @@
 //! the limit that holds it before setup counts as done. A new pool's 1024 MiB otherwise refused
 //! the first chat of a large repository only once it was sent.
 //!
-//! **What is measured** ([`of_workspace`]): what each clone of the workspace keeps, loose and
-//! packed, as `git count-objects -v` counts it. That is about what a send of its whole history
-//! carries, and the most any send of it carries; a send that carries less (a shallow first send,
+//! **What is measured** ([`largest_clone`]): each clone of the workspace on its own, as a send
+//! checks each repository's bundle on its own against the limit, and the largest named. What a
+//! clone holds is what its refs reach on disk (`git rev-list --objects --all --disk-usage`), so
+//! garbage a chat leaves in a pack is not counted, and a linked worktree, whose refs are its
+//! repository's, measures as its repository does and is never added to it. That is about what a
+//! send of the clone's whole history carries; a send that carries less (a shallow first send,
 //! #9929) needs less. Measuring the send itself is a follow-up.
 
 use std::path::Path;
@@ -17,41 +20,49 @@ use std::time::Duration;
 use crate::poollimits::{LimitHit, LimitId};
 use crate::runners::{self, Refused};
 
-/// The longest one clone's count may take: git reads only its object folders' sizes.
-const COUNTED_WITHIN: Duration = Duration::from_secs(30);
+/// The longest one clone's measure may take: git walks its refs' objects, reading only sizes.
+const MEASURED_WITHIN: Duration = Duration::from_secs(60);
 
-/// **What the clones of `workspace` in `project` keep**, in MiB, rounded up: the code a send of
-/// their whole history carries at most. None measured is 0.
-pub fn of_workspace(project: &Path, workspace: &str) -> Result<u64, Refused> {
+/// The largest clone of a workspace: its name, and what its refs reach, in MiB, rounded up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Largest {
+    pub clone: String,
+    pub mib: u64,
+}
+
+/// **The largest clone of `workspace` in `project`**, by what its refs reach: the one a send is
+/// likeliest to find over a pool's limit. None where the workspace has no clone.
+pub fn largest_clone(project: &Path, workspace: &str) -> Result<Option<Largest>, Refused> {
     let clones = crate::codelink::clones_in(project, workspace)
         .map_err(|why| Refused::Other(why.to_string()))?;
-    let mut kib: u64 = 0;
+    let mut largest: Option<Largest> = None;
     for name in clones {
         let dir = crate::repofolder::folder(project, workspace, &name)
             .map_err(|why| Refused::Other(why.to_string()))?;
-        kib = kib.saturating_add(kept_kib(&dir, &name)?);
+        let mib = reached_bytes(&dir, &name)?.div_ceil(1 << 20);
+        if largest.as_ref().is_none_or(|was| mib > was.mib) {
+            largest = Some(Largest { clone: name, mib });
+        }
     }
-    Ok(kib.div_ceil(1024))
+    Ok(largest)
 }
 
-/// What the repository at `dir` keeps, in KiB, as git counts it.
-fn kept_kib(dir: &Path, name: &str) -> Result<u64, Refused> {
+/// What the refs of the repository at `dir` reach, in bytes on disk, as git counts it.
+fn reached_bytes(dir: &Path, name: &str) -> Result<u64, Refused> {
     let couldnt = |why: String| Refused::Other(format!("purlis couldn't measure {name}: {why}"));
-    let run = crate::worktree::git::run(dir, &["count-objects", "-v"], COUNTED_WITHIN)
-        .map_err(|why| couldnt(why.to_string()))?;
+    let run = crate::worktree::git::run(
+        dir,
+        &["rev-list", "--objects", "--all", "--disk-usage"],
+        MEASURED_WITHIN,
+    )
+    .map_err(|why| couldnt(why.to_string()))?;
     if !run.ok() {
         return Err(couldnt(run.err.trim().to_owned()));
     }
-    Ok(counted(&run.out))
-}
-
-/// `git count-objects -v`'s loose and packed sizes, added up, in KiB.
-fn counted(said: &str) -> u64 {
-    said.lines()
-        .filter_map(|line| line.split_once(':'))
-        .filter(|(key, _)| matches!(key.trim(), "size" | "size-pack"))
-        .filter_map(|(_, value)| value.trim().parse::<u64>().ok())
-        .fold(0, u64::saturating_add)
+    run.out
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| couldnt(format!("git said {:?}", run.out.trim())))
 }
 
 /// **Pool `pool`'s Largest code sent to a runner, hit by `needed` MiB**: the limit in force, and

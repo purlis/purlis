@@ -1359,6 +1359,7 @@ fn a_pool_whose_setup_was_left_unfinished_is_offered_to_finish_beside_a_new_setu
     let config = tempfile::tempdir().unwrap();
     a_pool_kept(config.path(), "dev-box");
     choose_pool(config.path(), "dev-box").unwrap();
+    start_adding(config.path()).unwrap();
     a_setup_finished_on(config.path(), "builds");
 
     start_adding(config.path()).unwrap();
@@ -1423,6 +1424,66 @@ fn a_chat_started_on_a_pool_this_machine_does_not_keep_records_nothing() {
     chat_started_on(config.path(), "gone", 9).unwrap();
 
     assert!(read_choices(config.path()).unwrap().tried.is_empty());
+}
+
+#[test]
+fn a_chat_started_on_a_pool_already_tried_waits_on_no_lock() {
+    let config = tempfile::tempdir().unwrap();
+    a_setup_finished_on(config.path(), "dev-box");
+    // An add or an update holds the pools' lock for minutes; a chat's start never waits on it.
+    let _held = runners::lock(config.path());
+    let (said, heard) = std::sync::mpsc::channel();
+    let path = config.path().to_owned();
+    std::thread::spawn(move || said.send(chat_started_on(&path, "dev-box", 9)));
+
+    let answer = heard.recv_timeout(std::time::Duration::from_secs(10));
+
+    assert!(matches!(answer, Ok(Ok(()))), "{answer:?}");
+}
+
+#[test]
+fn pools_kept_before_chats_counted_as_tried_are_counted_tried_once_but_the_one_being_set_up() {
+    let config = tempfile::tempdir().unwrap();
+    a_pool_kept(config.path(), "docker-local");
+    a_pool_kept(config.path(), "dev-box");
+    std::fs::create_dir_all(crate::machine::dir(config.path())).unwrap();
+    std::fs::write(
+        crate::machine::dir(config.path()).join(CHOICES_FILE),
+        r#"{"version": 1, "kind": "docker", "pool": "dev-box"}"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+        unfinished(config.path()).unwrap(),
+        BTreeSet::from(["dev-box".to_owned()]),
+        "docker-local ran chats before purlis counted them"
+    );
+    a_pool_kept(config.path(), "builds");
+    assert_eq!(
+        unfinished(config.path()).unwrap(),
+        BTreeSet::from(["builds".to_owned(), "dev-box".to_owned()]),
+        "a pool kept since is counted by its own chats"
+    );
+}
+
+#[test]
+fn a_new_setup_keeps_the_pool_it_left_unfinished_while_older_pools_are_counted_tried() {
+    let config = tempfile::tempdir().unwrap();
+    a_pool_kept(config.path(), "docker-local");
+    a_pool_kept(config.path(), "dev-box");
+    std::fs::create_dir_all(crate::machine::dir(config.path())).unwrap();
+    std::fs::write(
+        crate::machine::dir(config.path()).join(CHOICES_FILE),
+        r#"{"version": 1, "kind": "docker", "pool": "dev-box"}"#,
+    )
+    .unwrap();
+
+    start_adding(config.path()).unwrap();
+
+    assert_eq!(
+        unfinished(config.path()).unwrap(),
+        BTreeSet::from(["dev-box".to_owned()])
+    );
 }
 
 #[test]

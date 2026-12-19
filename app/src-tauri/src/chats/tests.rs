@@ -9454,6 +9454,9 @@ fn a_runner_chat_s_start_names_what_its_readying_said_the_runner_must_hold() {
 #[test]
 fn a_chat_started_on_a_pool_counts_the_pool_as_tried() {
     let config = tempfile::tempdir().expect("this machine's config");
+    let unfinished = || purlis_core::poolsetup::unfinished(config.path()).expect("read");
+    // A machine that counts chats already: the pool below is kept since.
+    assert!(unfinished().is_empty());
     purlis_core::runners::record_pool(
         config.path(),
         &purlis_core::runners::Pool::new(
@@ -9470,19 +9473,26 @@ fn a_chat_started_on_a_pool_counts_the_pool_as_tried() {
     .expect("kept");
     let host = Pretend::default();
     host.on_pool("builds");
+    // The first chat the host deals reaches the pool's runner.
+    host.runs_on_pool(1, "builds");
     let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host.clone()), no_project());
     chats.keeping_pools_in(Some(config.path().to_path_buf()));
     chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
-    let unfinished = || purlis_core::poolsetup::unfinished(config.path()).expect("read");
     assert!(
         unfinished().contains("builds"),
         "no chat has started there yet"
     );
 
-    chats
+    let started = chats
         .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
         .expect("it starts on the runner");
 
+    assert_eq!(started, 1);
+    // Kept off the start's path, so a moment later.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !unfinished().is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     assert!(unfinished().is_empty(), "{:?}", unfinished());
 }
 
