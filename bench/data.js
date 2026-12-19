@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797698596747,
+  "lastUpdate": 1797701914329,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81060,6 +81060,48 @@ window.BENCHMARK_DATA = {
             "value": 101.52168449999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.498, 100.968, 101.522, 101.731, 102.613 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "33c54b69dc4b44909398c1212f9b9e79fd7b0ae1",
+          "message": "T27: sandbox question lapse and named tools hardening, with review follow-ups (#9983, #9986) (#10021)\n\n* The sandbox question's lapse counts from its first task; a move's runner note is said as the new run takes its place\n\n#9983, two follow-ups after #9966:\n\n- The question's lapse clock counts from the question's first waiting\n  task, for the rest of the root's run (the steward's ruling). A cancel\n  that empties the question still asks the next task afresh, but the\n  root keeps first_asked, so cancelling and dispatching again cannot\n  keep the question up past its lapse. The next task starts sandboxed\n  at the first task's lapse.\n- The #9939 note (SANDBOXED_ON_ITS_RUNNER) is now said by\n  Chats::took_over, the step that puts the new run in the old one's\n  place, while the old run is still open. took_over takes the pool the\n  chat moved to. The test drives the move's own steps (start held,\n  take over, end the old run) instead of calling the helper.\n\nADR 0067 is amended (2026-12-19, the question's lapse counts from its\nfirst task).\n\nCloses #9983\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA75RNRGSHZBQXT39A6ZECK1\nPurlis-Persona: steward\n\n* Named tools: refuse two names one in case, and say a known program's name beside its Allow\n\n#9986, hardening after #9958:\n\n- Two tool names of one persona that fold to one name in ASCII case\n  (Curl and curl) are both left out when the line is read, each with a\n  sentence naming the other: their shims would be one file where case\n  is ignored, as on macOS. A name left out for its own fault writes no\n  shim, so the other is read.\n- A tool whose program is another and whose name is a program purlis\n  knows by that exact name (GENERAL_PURPOSE, NOT_FOR_A_RUN_GRANT: git,\n  npm, npx, cargo and the like, or a forge's) gets one more sentence\n  beside its Allow (caution): that name in the persona's chats runs its\n  program instead. Not refused, since the person declared it and the\n  line says \"git (runs curl)\". Exact names only, never name_forms, so\n  logs-make is no make. Beside the line, never in its digest, so no\n  Allow made before it is asked again.\n\nNo new numeric limit, so every_named_limit_on_a_runners_path_is_sorted\nis untouched. ADR 0067 is amended (2026-12-19, named tools refuse names\nthat are one in case, and say a known name); docs/plane-format.md's\ntools row says both.\n\nCloses #9986\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA75RNRGSHZBQXT39A6ZECK1\nPurlis-Persona: steward\n\n* A secret-fill line folds with no tool name, and Always takes a name free in any case (#9986)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7DHE5P7V7AP7VQX0K75Z98\nPurlis-Persona: steward\n\n* A pool tool's Ask and its standing Allow say the cautions beside its line (#9986)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7DHE5P7V7AP7VQX0K75Z98\nPurlis-Persona: steward\n\n* A moved chat's runner note goes by where its host says the new run runs (#9983)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7DHE5P7V7AP7VQX0K75Z98\nPurlis-Persona: steward\n\n* A task asked after its question lapsed starts sandboxed at once (#9983)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7DHE5P7V7AP7VQX0K75Z98\nPurlis-Persona: steward\n\n* Pin that a tool named GLAB never takes the place of the glab guard (#9986)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7DHE5P7V7AP7VQX0K75Z98\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T16:52:53Z",
+          "tree_id": "ca2656b5206083bdfd6e449713b858908e27a166",
+          "url": "https://github.com/purlis/purlis/commit/33c54b69dc4b44909398c1212f9b9e79fd7b0ae1"
+        },
+        "date": 1797701893860,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.570284,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.557, 0.569, 0.570, 0.581, 0.588 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.305068,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.253, 16.288, 16.305, 16.343, 16.344 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.574195,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.806, 101.019, 101.574, 101.902, 102.649 ms"
           }
         ]
       }
