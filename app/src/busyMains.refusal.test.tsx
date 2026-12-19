@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState, type ReactElement } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -33,23 +33,35 @@ const REFUSED = "The core said no.";
  */
 type Drawn = { busy: boolean; trouble?: string; press: () => void };
 
-let presses = 0;
+/** Each press the dialog made, as the window would be asked. */
+const pressed = vi.fn();
 let refuse: () => void = none;
+/** Where {@link Parent} hands over how the core refuses: outside the component, so nothing
+ *  inside it writes a variable of the module's. */
+const ready = (refused: () => void) => {
+  refuse = refused;
+};
 
-function Parent({ draw }: { draw: (drawn: Drawn) => ReactElement }) {
+function Parent({
+  draw,
+  onReady = ready,
+}: {
+  draw: (drawn: Drawn) => ReactElement;
+  onReady?: (refuse: () => void) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [trouble, setTrouble] = useState<string>();
   useEffect(() => {
-    refuse = () => {
+    onReady(() => {
       setBusy(false);
       setTrouble(REFUSED);
-    };
-  }, []);
+    });
+  }, [onReady]);
   return draw({
     busy,
     trouble,
     press: () => {
-      presses += 1;
+      pressed();
       setBusy(true);
       setTrouble(undefined);
     },
@@ -58,7 +70,7 @@ function Parent({ draw }: { draw: (drawn: Drawn) => ReactElement }) {
 
 /** Presses `name` from the keyboard, twice while it works, and has the core refuse. */
 async function pressedAndRefused(name: string, working: string = name) {
-  presses = 0;
+  pressed.mockClear();
   const answer = await screen.findByRole("button", { name });
   act(() => answer.focus());
   await waitFor(() => expect(answer).toHaveFocus());
@@ -68,7 +80,7 @@ async function pressedAndRefused(name: string, working: string = name) {
   expect(busy).toHaveAttribute("aria-busy", "true");
   expect(busy).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  expect(presses).toBe(1);
+  expect(pressed).toHaveBeenCalledTimes(1);
 
   act(() => refuse());
   expect(await screen.findByRole("alert")).toHaveTextContent(REFUSED);
