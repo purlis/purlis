@@ -327,11 +327,18 @@ impl PoolTools {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&session);
-        // A run tells its record before it ends; one that never did leaves nothing behind.
-        self.keeping
+        // Its presses of Always allow hear no more, and each run still tells its record what came
+        // of it (#9840): a run that took its answer always ends by telling it, or giving up.
+        for ((chat, _), telling) in self
+            .keeping
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(chat, _), _| *chat != session);
+            .iter_mut()
+        {
+            if *chat == session {
+                telling.tell = None;
+            }
+        }
         let mut asks = self.asks();
         let closed: Vec<(u32, u32)> = asks
             .keys()
@@ -345,10 +352,11 @@ impl PoolTools {
         }
     }
 
-    /// Run `run` of chat `session`'s waits no more: its asker went, or the time is up. Its Ask
-    /// goes.
-    pub fn gave_up(&self, session: u32, run: u32) {
+    /// Run `run` of chat `session`'s waits no more, for `why`: its asker went, or the time is up.
+    /// Its Ask goes, and an Always allow pressed as it gave up is told it was not kept (#9840).
+    pub fn gave_up(&self, session: u32, run: u32, why: &str) {
         self.asks().remove(&(session, run));
+        self.told_kept(session, run, Keeping::NotKept(why.to_owned()));
     }
 }
 
@@ -856,18 +864,20 @@ pub fn answered(
     // Kept only once the pool is seen to be as the Ask showed it (#3409), and the press told
     // whether it outlasts a restart (#9740).
     if let Some(run) = always {
-        let kept = waiting
+        use purlis_core::poollogins::ToolAllow;
+        let kept = match waiting
             .allows
-            .allow_tool(&used, checked.bound.clone(), waiting.now);
-        waiting.tools.told_kept(
-            ask.chat,
-            run,
-            if kept {
-                Keeping::Kept
-            } else {
-                Keeping::ForThisRun
-            },
-        );
+            .allow_tool(&used, checked.bound.clone(), waiting.now)
+        {
+            ToolAllow::Kept => Keeping::Kept,
+            ToolAllow::ForThisRun => Keeping::ForThisRun,
+            // The project was forgotten on this machine while it was kept (#9840).
+            ToolAllow::Forgotten => Keeping::NotKept(format!(
+                "this project was forgotten on this machine before {}'s Allow was kept",
+                checked.tool.name
+            )),
+        };
+        waiting.tools.told_kept(ask.chat, run, kept);
     }
     let values = (waiting.read)(&checked.persona, &checked.tool)?;
     // And once they are read: a vault may wait on a sign-in for as long as it takes (#4071).
@@ -934,7 +944,7 @@ fn asked_the_person(
     );
     let began = Instant::now();
     let gave_up = |why: String| {
-        waiting.tools.gave_up(ask.chat, run);
+        waiting.tools.gave_up(ask.chat, run, &why);
         (waiting.moved)();
         Err(why)
     };

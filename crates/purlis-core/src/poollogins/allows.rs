@@ -381,6 +381,26 @@ type ToolKey = (String, String, String, String);
 /// **The answers about pools**, by persona, login or tool, and pool. What cannot be kept is held
 /// in memory for this run; the rest is read afresh at each use.
 #[derive(Debug, Default)]
+/// **What came of an Always allow on a pool's tool** ([`OptIns::allow_tool`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolAllow {
+    /// Kept on this machine: it outlasts a restart.
+    Kept,
+    /// The store could not take it: held in memory for this run of the app only.
+    ForThisRun,
+    /// This machine forgot the project while it was being kept: it takes none.
+    Forgotten,
+}
+
+/// What came of keeping one answer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    Yes,
+    No,
+    /// Its condition did not hold once the file was held alone: nothing was written.
+    Refused,
+}
+
 pub struct OptIns {
     held: Mutex<HashMap<Key, Given>>,
     held_tools: Mutex<HashMap<ToolKey, Stored>>,
@@ -503,10 +523,24 @@ impl OptIns {
         keep: impl Fn(&str, &Stored) -> bool,
         add: Option<(&str, &Stored)>,
     ) -> std::io::Result<()> {
+        self.update_if(wait, keep, add, || true).map(|_| ())
+    }
+
+    /// [`Self::update`], done only where `may` holds once the file is held alone. Whether it was.
+    fn update_if(
+        &self,
+        wait: Duration,
+        keep: impl Fn(&str, &Stored) -> bool,
+        add: Option<(&str, &Stored)>,
+        may: impl Fn() -> bool,
+    ) -> std::io::Result<bool> {
         let (Some(root), Some(file)) = (self.stored.as_ref(), self.file()) else {
-            return Ok(());
+            return Ok(true);
         };
         let _alone = crate::filelock::beside(&file, wait, WHAT)?;
+        if !may() {
+            return Ok(false);
+        }
         let revoked = lock(&self.revoked).clone();
         let kept = |kind: &str, text: &str| {
             serde_json::from_str::<Stored>(text)
@@ -565,13 +599,24 @@ impl OptIns {
         {
             tracing::debug!("purlis: the kept pool answers stay on the new key's list ({why})");
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Keeps `one`, of `kind`, in place of every entry `replaces` names. Whether it was kept.
     fn keep(&self, kind: &str, one: &Stored, replaces: impl Fn(&str, &Stored) -> bool) -> bool {
+        self.keep_if(kind, one, replaces, || true) == Kept::Yes
+    }
+
+    /// [`Self::keep`], done only where `may` holds once the file is held alone.
+    fn keep_if(
+        &self,
+        kind: &str,
+        one: &Stored,
+        replaces: impl Fn(&str, &Stored) -> bool,
+        may: impl Fn() -> bool,
+    ) -> Kept {
         if self.stored.is_none() {
-            return false;
+            return Kept::No;
         }
         // A note that a new key broke an Allow is no answer, and never stands in the way of one
         // (#9840).
@@ -581,15 +626,45 @@ impl OptIns {
             .filter(|(of, other)| !a_note(of) && !replaces(of, other))
             .count();
         if others >= MOST_KEPT {
-            return false;
+            return Kept::No;
         }
-        match self.update(WAIT, |of, other| !replaces(of, other), Some((kind, one))) {
-            Ok(()) => true,
+        match self.update_if(
+            WAIT,
+            |of, other| !replaces(of, other),
+            Some((kind, one)),
+            may,
+        ) {
+            Ok(true) => Kept::Yes,
+            Ok(false) => Kept::Refused,
             Err(why) => {
                 tracing::warn!("purlis: an answer about a pool was not kept ({why})");
-                false
+                Kept::No
             }
         }
+    }
+
+    /// **Whether this machine forgot `project`** (You › This machine; #9840): its store is there
+    /// and names it nowhere. With no store, or one that cannot be read, nothing says it was.
+    fn forgot(&self, project: &Path) -> bool {
+        let Some(root) = self.stored.as_deref() else {
+            return false;
+        };
+        if !crate::machine::dir(root)
+            .join(crate::machine::FILE)
+            .exists()
+        {
+            return false;
+        }
+        let loaded = crate::machine::read(root);
+        if loaded.unreadable.is_some() {
+            return false;
+        }
+        let key = crate::sandbox::local::anchor_key(project);
+        !loaded
+            .store
+            .recents
+            .iter()
+            .any(|one| crate::sandbox::local::anchor_key(&one.plane) == key)
     }
 
     /// **Takes every entry `matching` names out of the store.** Where the store cannot be
@@ -838,9 +913,11 @@ impl OptIns {
     /// **The person allows `used` without an Ask**, on the pool as `bound` says, at `at`: in
     /// place of any standing Allow kept for that persona's tool on that pool. Whether it was kept
     /// on this machine: where the store could not take it, it is held for this run of the app
-    /// only, and the person is told so (#9740).
+    /// only, and the person is told so (#9740). A project this machine forgot while it was being
+    /// kept takes none (#9840): the store is asked once its file is held alone, which a forget's
+    /// own removal waits on, so no Allow comes back after the forget.
     #[must_use = "an Allow held for this run only is said to the person"]
-    pub fn allow_tool(&self, used: &ToolUse<'_>, bound: Bound, at: u64) -> bool {
+    pub fn allow_tool(&self, used: &ToolUse<'_>, bound: Bound, at: u64) -> ToolAllow {
         let project = crate::sandbox::local::anchor_key(used.project);
         let key = Self::tool_key(&project, used.persona, used.tool, &bound.pool);
         let stored = Stored {
@@ -862,11 +939,35 @@ impl OptIns {
                 && one.id == key.2
                 && one.bound.pool == key.3
         };
-        let kept = self.keep(TOOL, &stored, replaces);
-        if !kept {
-            lock(&self.held_tools).insert(key.clone(), stored);
+        let forgot = || self.forgot(used.project);
+        match self.keep_if(TOOL, &stored, replaces, || !forgot()) {
+            // A forget takes a project's Allows out only after this machine forgot it, so one
+            // that read the store just before this was written, and missed it, is seen here.
+            Kept::Yes if forgot() => {
+                let nonce = stored.nonce.as_str();
+                if let Err(why) =
+                    self.take_out(WAIT, |kind, one| of_a_tool(kind) && one.nonce == nonce)
+                {
+                    tracing::warn!(
+                        "purlis: an Allow of a forgotten project could not be taken out ({})",
+                        why.why
+                    );
+                }
+                ToolAllow::Forgotten
+            }
+            Kept::Yes => ToolAllow::Kept,
+            Kept::Refused => ToolAllow::Forgotten,
+            Kept::No => {
+                // Asked with the held Allows locked, which a forget clears after this machine
+                // forgot the project: either this sees it forgotten, or the forget clears this.
+                let mut held = lock(&self.held_tools);
+                if forgot() {
+                    return ToolAllow::Forgotten;
+                }
+                held.insert(key.clone(), stored);
+                ToolAllow::ForThisRun
+            }
         }
-        kept
     }
 
     /// Where `used` stands on the pool as `now` says it is.

@@ -1690,6 +1690,53 @@ fn keep_off_keeps_no_standing_allow_and_allow_this_run_keeps_none() {
     assert!(allows.tool_grants(a_project()).is_empty());
 }
 
+/// #9840: a chat that closes while its Always allow is kept stops its press hearing, and the
+/// run still tells the record what came of it; a run that gave up as the press came tells the
+/// record it was not kept.
+#[test]
+fn the_record_of_an_always_allow_hears_its_end_after_its_chat_closed_or_its_run_gave_up() {
+    let tools = PoolTools::default();
+    let heard: Arc<Mutex<Vec<Keeping>>> = Arc::default();
+    let recorder = || -> Recorder {
+        let heard = heard.clone();
+        Box::new(move |kept: &Keeping| heard.lock().unwrap().push(kept.clone()))
+    };
+    let (tell, told) = std::sync::mpsc::channel();
+    tools.keeping.lock().unwrap().insert(
+        (6, 1),
+        Telling {
+            tell: Some(tell),
+            record: recorder(),
+        },
+    );
+    tools.forget(6);
+    tools.told_kept(6, 1, Keeping::ForThisRun);
+    assert_eq!(*heard.lock().unwrap(), [Keeping::ForThisRun]);
+    assert!(
+        told.try_recv().is_err(),
+        "the closed chat's press hears nothing"
+    );
+
+    tools.keeping.lock().unwrap().insert(
+        (6, 2),
+        Telling {
+            tell: None,
+            record: recorder(),
+        },
+    );
+    tools.gave_up(6, 2, "the time is up");
+    assert_eq!(
+        heard.lock().unwrap().last(),
+        Some(&Keeping::NotKept("the time is up".to_owned()))
+    );
+    tools.gave_up(6, 3, "the time is up");
+    assert_eq!(
+        heard.lock().unwrap().len(),
+        2,
+        "a run with no press tells nothing"
+    );
+}
+
 #[test]
 fn the_runs_sent_under_a_standing_allow_are_listed_for_their_chat_until_it_closes() {
     let tools = PoolTools::default();
