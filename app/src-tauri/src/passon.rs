@@ -190,8 +190,10 @@ impl PassOn {
     /// **`wanted`, called `name`, waits on root `root`'s question**, asked now where it was not
     /// yet. True where it waits, already did (the same chat asking again for the same task, by
     /// its start token, or else its name and brief alike), and false where it is not held: the root's run has
-    /// ended meanwhile, or its question holds [`passon::MOST_WAITING`] tasks, and it then starts
-    /// sandboxed.
+    /// ended meanwhile, its question holds [`passon::MOST_WAITING`] tasks, or its question, counted
+    /// from its first task (#9983), had lapsed before this task asked, and it then starts
+    /// sandboxed. A lapsed question is kept then, so the tab says it lapsed and no later task
+    /// waits for it.
     pub fn wait(&self, root: u32, wanted: &Wanted, name: &str, now: i64) -> bool {
         let mut inner = crate::mainwatch::lock(&self.inner);
         let Some(ids) = inner.roots.get(&root).map(|one| one.waiting.ids()) else {
@@ -220,8 +222,14 @@ impl PassOn {
         }
         // Its lapse counts from the question's first task, whatever was cancelled since (#9983).
         let asked_at = *one.first_asked.get_or_insert(now);
-        one.question
+        let question = *one
+            .question
             .get_or_insert_with(|| Question::asked(asked_at));
+        // Lapsed before it asked: it is held not even for a moment, so no press can start it
+        // without the sandbox after the lapse.
+        if question.lapsed(now) {
+            return false;
+        }
         one.waiting.join(id, name, now);
         inner.next = inner.next.wrapping_add(1);
         inner.held.insert(id, wanted.clone());
