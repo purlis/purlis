@@ -17669,7 +17669,8 @@ fn a_move_to_a_pool_with_a_long_name_still_shows_its_persona_and_pool_in_its_car
         unreachable!("a dispatch");
     };
     ask.runs_on = Some("pool:builds".to_owned());
-    ask.name = "n".repeat(210);
+    // As long as a task's name may be: the ask is refused past it.
+    ask.name = "n".repeat(purlis_core::reopen::MOST_LABEL);
     answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {});
 
     let card = crate::asking::runner_dispatch(&held.runner_dispatches().every()[0]);

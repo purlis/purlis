@@ -64,10 +64,6 @@ fn refused_before_said(runs_on: &StartChoice) -> String {
 
 /// What an answer to a dispatch whose start is under way is told (#9606): Approve was pressed,
 /// here or in another window, and its card says the start's steps until it answers.
-/// **The most characters of a held dispatch's task name** (#9922 review): the chat's own words,
-/// so a longer one is cut where it is held, before any line or card says it.
-pub const MOST_TASK_NAME: usize = 120;
-
 pub(crate) const STARTING_ALREADY: &str = "That dispatch is starting already: its card says \
      each step until the runner answers.";
 
@@ -257,9 +253,15 @@ impl RunnerDispatches {
         wanted: Wanted,
         now: u64,
     ) -> Result<u32, NotHeld> {
+        // **A chat name's length at most** (#9922 review): the ask is held to it before it
+        // comes here, and a dispatch held some other way is held to it too.
         let mut wanted = wanted;
-        if wanted.name.chars().count() > MOST_TASK_NAME {
-            wanted.name = wanted.name.chars().take(MOST_TASK_NAME).collect();
+        if wanted.name.chars().count() > purlis_core::reopen::MOST_LABEL {
+            wanted.name = wanted
+                .name
+                .chars()
+                .take(purlis_core::reopen::MOST_LABEL)
+                .collect();
         }
         let mut inner = self.lock();
         // **One row per start token** (#8339): a try of the same dispatch asked again is the
@@ -1129,7 +1131,7 @@ fn kept(held: &Held, one: &HeldDispatch, keep: Keep) -> Result<(), String> {
         // no record of answers keeps the grant all the same: Settings lists the persona's.
         if let (Some(rule), Some(store)) = (
             kept_rule(held.root(), one, keep, crate::sandboxing::now_secs()),
-            purlis_core::askrules::Store::here(),
+            held.ask_rules(),
         ) && let Err(why) = store.make(rule)
         {
             tracing::warn!("purlis could not list the kept Approve in Rules I made: {why}");

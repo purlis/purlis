@@ -667,15 +667,18 @@ fn a_claimed_start_dropped_takes_the_dispatch_out_even_on_a_panic_and_one_releas
     );
 }
 
-/// **A held dispatch's name is held to [`MOST_TASK_NAME`]** (#9922 review): a chat's name for its
-/// task never pushes what the card says of it out of sight.
+/// **A held dispatch's name is held to a chat name's length** (#9922 review): a chat's name for
+/// its task never pushes what the card says of it out of sight.
 #[test]
 fn a_held_dispatchs_name_is_capped() {
     let held = RunnerDispatches::default();
     held.note(None, None, a_task(4, &"n".repeat(300), "b"), 100)
         .expect("held");
 
-    assert_eq!(held.every()[0].wanted.name.chars().count(), MOST_TASK_NAME);
+    assert_eq!(
+        held.every()[0].wanted.name.chars().count(),
+        purlis_core::reopen::MOST_LABEL
+    );
 }
 
 /// **A kept Approve's rule names its request** (#9922 review): the pool, as a host's rule

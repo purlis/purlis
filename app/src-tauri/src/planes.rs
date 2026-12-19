@@ -502,6 +502,8 @@ pub struct Held {
     removal_asks: crate::removalasks::Asked,
     /// The merges its chats' hooks held, each an ask until the person answers (R-114).
     merge_holds: crate::mergeholds::MergeHolds,
+    /// Where the rules the person made from their answers are kept, as [`Planes`] was told.
+    ask_rules: Option<purlis_core::askrules::Store>,
     /// Told the queued requests the forge does not say of, each time they change (#9491).
     queue_unread: crate::mergeholds::UnreadTeller,
     /// The tags, releases, CI-file pushes and forks its chats asked for, each an ask until the
@@ -1232,6 +1234,11 @@ impl Held {
     /// The opens and dispatches its runner chats asked for, held for the person.
     pub fn runner_dispatches(&self) -> &crate::runnerdispatches::RunnerDispatches {
         &self.runner_dispatches
+    }
+
+    /// Where the rules the person made from their answers are kept, if anywhere (#9922 review).
+    pub fn ask_rules(&self) -> Option<&purlis_core::askrules::Store> {
+        self.ask_rules.as_ref()
     }
 
     /// The persona MCP servers each chat could not start, for the Notice on its tab (qw381).
@@ -2170,7 +2177,7 @@ impl Held {
         // made with it (#9922 review).
         let ended = self.runner_dispatches.forget(session);
         if !ended.is_empty()
-            && let Some(store) = purlis_core::askrules::Store::here()
+            && let Some(store) = &self.ask_rules
             && let Err(why) = store.let_go_granting(&ended)
         {
             tracing::warn!("purlis could not let go of a closed chat's rules: {why}");
@@ -4185,6 +4192,9 @@ pub struct Planes {
     queue_unread: crate::mergeholds::UnreadTeller,
     /// Where each project's requests in a merge queue are kept (#9491); `None` keeps none.
     queued_merges: Option<purlis_core::mergequeued::Store>,
+    /// Where the rules the person made from their answers are kept (#9922 review): none in a
+    /// test that keeps none, so no test touches this machine's own.
+    ask_rules: Option<purlis_core::askrules::Store>,
     /// Told each plane's whole list of prerequisites each time it changes (ADR 0130 §2).
     prerequisites_told: crate::prerequisites::Teller,
     /// Told each project put back as it finishes opening: ready, or failed (#5322).
@@ -4565,6 +4575,7 @@ impl Planes {
             fresh_kept: Arc::new(|_| {}),
             queue_unread: Arc::new(|_| {}),
             queued_merges: None,
+            ask_rules: None,
             prerequisites_told: Arc::new(|_| {}),
             ready: Arc::new(|_| {}),
             smart: Arc::new(|_| {}),
@@ -4981,6 +4992,13 @@ impl Planes {
     /// Keeps each project's requests in a merge queue in `store` (#9491), read back as it opens.
     pub fn keeping_queued_merges(mut self, store: Option<purlis_core::mergequeued::Store>) -> Self {
         self.queued_merges = store;
+        self
+    }
+
+    /// Keeps the rules the person made from their answers in `store` (#9922 review), where a
+    /// kept Approve of a dispatch to a pool lists itself and a closed chat's keep lets go.
+    pub fn keeping_ask_rules(mut self, store: Option<purlis_core::askrules::Store>) -> Self {
+        self.ask_rules = store;
         self
     }
 
@@ -7609,6 +7627,7 @@ impl Planes {
             secret_fills: crate::secretfills::Fills::default(),
             removal_asks: crate::removalasks::Asked::default(),
             merge_holds,
+            ask_rules: self.ask_rules.clone(),
             queue_unread: Arc::clone(&self.queue_unread),
             held_acts: crate::heldacts::HeldActState::default(),
             browsers: crate::chatbrowsers::ChatBrowsers::default()

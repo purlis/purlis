@@ -6416,6 +6416,27 @@ export type DispatchDormant = {
 	was: string,
 };
 
+/**
+ *  **What a held dispatch would start, as its card lists it, never cut** (#9922 review): what
+ *  its own tab listed before its card took the ask.
+ */
+export type DispatchFacts = {
+	/**  The persona the new chat would run as, none for a chat on no persona. */
+	persona: string | null,
+	/**  The task's name; a handoff's may be empty. */
+	name: string,
+	/**  Where the new chat would work, in words. */
+	works: string,
+	/**  Where it would run, in words. */
+	runs_on: string,
+	/**  The profile it would start on, none where none is offered. */
+	profile: string | null,
+	/**  Whether it asks for a long-running task. */
+	long: boolean,
+	/**  Whether it hands the chat's work off, rather than asking for a task that reports back. */
+	handoff: boolean,
+};
+
 /**  One grant the person had accepted that the project took away, as the Notice says it. */
 export type DispatchGone = {
 	/**  What "told" is sent by. */
@@ -6753,41 +6774,6 @@ export type DispatchRow = {
 	 *  stands. `null` for a dispatch that worked in a folder that was already there.
 	 */
 	worktree: RowWorktree | null,
-};
-
-/**
- *  **What a held dispatch would start, as its card lists it, never cut** (#9922 review): what
- *  its own tab listed before its card took the ask.
- */
-export type DispatchFacts = {
-	/**
-	 *  The persona the new chat would run as, none for a chat on no persona.
-	 */
-	persona: string | null,
-	/**
-	 *  The task's name; a handoff's may be empty.
-	 */
-	name: string,
-	/**
-	 *  Where the new chat would work, in words.
-	 */
-	works: string,
-	/**
-	 *  Where it would run, in words.
-	 */
-	runs_on: string,
-	/**
-	 *  The profile it would start on, none where none is offered.
-	 */
-	profile: string | null,
-	/**
-	 *  Whether it asks for a long-running task.
-	 */
-	long: boolean,
-	/**
-	 *  Whether it hands the chat's work off, rather than asking for a task that reports back.
-	 */
-	handoff: boolean,
 };
 
 /**  **A held dispatch, as its card holds it** (#9922). */

@@ -426,7 +426,8 @@ fn a_runners_dispatch_with_a_long_name_still_shows_its_facts_in_its_card() {
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
     let asking = a_chat_as(&held, &plane.root, Some("devops"), &plane.root);
-    let name = "a task name that runs on and on ".repeat(8);
+    // As long as a task's name may be: the ask is refused past it.
+    let name = "n".repeat(purlis_core::reopen::MOST_LABEL);
     let (_, _) = dispatch_from_the_pool(&held, &id, asking, Some("devops"), &name);
 
     let card = crate::asking::runner_dispatch(&held.runner_dispatches().every()[0]);
