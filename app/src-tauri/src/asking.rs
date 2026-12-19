@@ -3338,10 +3338,16 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
              alone; the runner keeps none"
         )
     };
+    // The sentences beside its line (T-4, #9986) come after what Allow does, said in full, so
+    // the cut of a long context takes none of them.
+    let caution = waits
+        .caution
+        .as_deref()
+        .map_or_else(String::new, |said| format!(" {}", said_in_full(said)));
     Shown {
         session: waits.session,
         ask: pool_tool_key(waits.session, waits.run),
-        says: format!("{since}{}", said_inertly(&says)),
+        says: format!("{since}{}{caution}", said_inertly(&says)),
         options: vec![
             Offered {
                 id: POOL_TOOL_ALLOW.to_owned(),
@@ -3358,7 +3364,7 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
                 preselected: None,
                 scope: None,
                 confirm: Some(format!(
-                    "Always allow {tool} on pool {pool} for {persona}? Its line: {line}. It \
+                    "Always allow {tool} on pool {pool} for {persona}? Its line: {line}.{caution} It \
                      covers every run of it in this project on this machine, on this runner, with no Ask. purlis asks \
                      again when the pool, its runner or engine, your This is my own mark, or the \
                      tool's declaration or vault changes. Remove it in Settings › Project › \

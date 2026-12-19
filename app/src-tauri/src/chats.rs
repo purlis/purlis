@@ -4688,8 +4688,8 @@ impl Chats {
 
     /// **Says [`SANDBOXED_ON_ITS_RUNNER`] on the tab of `started`**, which took chat `was`'s place
     /// on a pool's runner (#9939), where `was` ran without the sandbox. Asked while `was` is still
-    /// open: before the move's caller ends it.
-    pub fn says_sandboxed_on_its_runner(&self, was: u32, started: u32) {
+    /// open, by [`Self::took_over`].
+    fn says_sandboxed_on_its_runner(&self, was: u32, started: u32) {
         let unsandboxed = lock(&self.open)
             .get(&was)
             .is_some_and(|running| running.chat.unsandboxed);
@@ -4797,8 +4797,20 @@ impl Chats {
 
     /// **`started`, held apart by [`Self::start_again_held`], takes chat `session`'s place**
     /// (#2048), as a restart's does; ending the old run is the caller's next step.
+    ///
+    /// **A chat that ran without the sandbox runs in its runner's** (#9939): where `started` runs
+    /// on a pool's runner, its tab says so ([`SANDBOXED_ON_ITS_RUNNER`]). Where it runs is what
+    /// its host says of it ([`Self::pool_of`]), which knows a run as the pool's before it starts,
+    /// never a value the move passes on, so no step of the move can say it wrongly. Said here, in
+    /// the step that takes the place and while `session` is still open, so no order of the move's
+    /// other steps can lose it.
     pub fn took_over(&self, session: u32, started: u32) -> Result<u32, String> {
-        self.restarted(session, started, true)
+        let on_a_runner = self.pool_of(started).is_some();
+        let started = self.restarted(session, started, true)?;
+        if on_a_runner {
+            self.says_sandboxed_on_its_runner(session, started);
+        }
+        Ok(started)
     }
 
     /// **`started`, held apart by [`Self::start_again_held`], ends**, and chat `session` runs on
