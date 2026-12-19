@@ -3156,17 +3156,29 @@ pub const POOL_LOGIN_ALLOW: &str = "allow";
 pub fn pool_login(waits: &crate::chatbrowsers::PoolLoginWaits) -> Shown {
     let pool = &waits.bound.pool;
     let (login, persona, engine) = (&waits.login, &waits.persona, &waits.bound.engine);
+    // Why it asks again, first: the pool changed, or purlis made a new seal key, which is no
+    // change to the pool and is said as itself (#9838).
+    let again = if waits.changed {
+        format!("Pool {pool} changed since you answered. ")
+    } else if waits.new_seal_key {
+        "You allowed this before. Since then purlis made a new seal key on this machine, so it \
+         cannot vouch for that answer and asks again. "
+            .to_owned()
+    } else {
+        String::new()
+    };
     // A cluster's words come last, so a long context cuts nothing of what Allow does.
     let says = if waits.bound.on_a_cluster() {
         format!(
-            "{}Wants its browser logged in with {login} on pool {pool}. Allow on pool {pool} \
+            "{again}Wants its browser logged in with {login} on pool {pool}. Allow on pool {pool} \
              fills {persona}'s {login} there from your vault; the runner is told to keep none. \
-             It runs on {engine}",
-            if waits.changed {
-                "Pool {pool} changed since you answered. ".replace("{pool}", pool)
-            } else {
-                String::new()
-            }
+             It runs on {engine}"
+        )
+    } else if waits.new_seal_key {
+        format!(
+            "{again}Wants its browser logged in with {login} on pool {pool}, which runs on \
+             {engine}. Allow on pool {pool} fills {persona}'s {login} there from your vault; the \
+             runner keeps none"
         )
     } else if waits.changed {
         format!(

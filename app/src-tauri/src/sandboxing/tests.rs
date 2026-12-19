@@ -4084,7 +4084,7 @@ fn a_tools_standing_allow_is_listed_says_when_it_no_longer_holds_and_remove_take
         },
         1_800_000_000,
     );
-    assert!(kept);
+    assert_eq!(kept, purlis_core::poollogins::ToolAllow::Kept);
 
     let rows = pool_tool_rows(root.path(), &browsers);
 

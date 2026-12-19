@@ -3760,10 +3760,18 @@ impl MachineStore {
     }
 
     /// Forgets a project on this machine (ST-2): its recent, approval, pins and tabs. A
-    /// project that is gone from the disk is forgotten the same way.
-    pub fn forget(&self, root: &Path) -> Result<(), String> {
+    /// project that is gone from the disk is forgotten the same way. `open` is the project,
+    /// where this process holds it open: its tools' Allows are taken out through its own holder
+    /// of the answers, so one it holds for this run only goes too (#9840).
+    pub fn forget(&self, root: &Path, open: Option<&Held>) -> Result<(), String> {
         let config = self.store_home("forget a project")?;
-        match machine::forget_project(config, root) {
+        let forgot = match open {
+            Some(held) => {
+                machine::forget_project_with(config, root, held.browsers().pool_opt_ins())
+            }
+            None => machine::forget_project(config, root),
+        };
+        match forgot {
             Ok(true) => {
                 // A forgotten project's mark that a runner would not hold it goes (#2846).
                 crate::notheld::held(root);
@@ -6762,10 +6770,11 @@ impl Planes {
         }
     }
 
-    /// [`MachineStore::forget`].
+    /// [`MachineStore::forget`], through the project's own holder where it is open here.
     #[cfg(test)]
     pub fn forget(&self, root: &Path) -> Result<(), String> {
-        self.machine_store().forget(root)
+        self.machine_store()
+            .forget(root, self.held_at(root).as_deref())
     }
 
     /// [`MachineStore::revoke`].

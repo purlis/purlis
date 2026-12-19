@@ -78,13 +78,20 @@ fn a_portless_host_on_the_socket_names_only_the_https_port_and_only_the_chats_ho
         let reply = plain(&w, &gh_run_view_jobs(&w, JOBS, host, ""));
         assert_eq!(reply.status, 403, "{host}: {}", reply.text());
     }
-    // A recorded host that is not GitHub's, without a port: the door is gh's alone, and only a
-    // GitHub API host's port is left out to mean 443.
-    let reply = plain(
-        &w,
-        &gh_run_view_jobs(&w, "/api/v4/projects/group%2Fproj", "gitlab.com", ""),
-    );
-    assert_eq!(reply.status, 403, "{}", reply.text());
+    // A recorded host that is not GitHub's, with its port or without: the door is gh's alone
+    // (#7689), and only a GitHub API host's port is left out to mean 443.
+    for host in ["gitlab.com", "gitlab.com:443", "GitLab.com:443"] {
+        let reply = plain(
+            &w,
+            &gh_run_view_jobs(&w, "/api/v4/projects/group%2Fproj", host, ""),
+        );
+        assert_eq!(reply.status, 403, "{host}: {}", reply.text());
+        assert!(
+            reply.text().contains("HostNotAllowed"),
+            "{host}: {}",
+            reply.text()
+        );
+    }
     // Another repo on the right host is still another repo.
     let reply = plain(
         &w,
