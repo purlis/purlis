@@ -648,7 +648,8 @@ async fn the_window_learns_the_runners_abilities_from_heads_held_and_none_throug
         [
             session::Ability::TypedRefusals,
             session::Ability::FetchForge,
-            session::Ability::Resumes
+            session::Ability::Resumes,
+            session::Ability::CutsShallow
         ]
     );
 

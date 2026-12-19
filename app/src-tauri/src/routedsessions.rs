@@ -828,7 +828,7 @@ impl RoutedSessions {
             host.fetch_back_left(workspace, pool)
         };
         said.into_iter()
-            .filter(|why| !why.contains(purlis_core::codelink::NO_REPOSITORY_THERE))
+            .filter(|why| not_held_there(why, pool, workspace))
             .collect()
     }
 
@@ -1565,6 +1565,13 @@ impl Fetches {
                     .unwrap_or_default(),
             );
         }
+        // A fetch that asks for nothing says so, so a commit that did not come home has a reason
+        // in the log (#9931).
+        if workspaces.is_empty() {
+            tracing::info!(
+                "purlis: nothing fetched back from pool {pool}: no workspace there is owed a fetch"
+            );
+        }
         for why in fetch_back_owed(
             shared,
             &self.to_a_pool,
@@ -1600,6 +1607,19 @@ impl Fetches {
                 .0;
         }
     }
+}
+
+/// **Whether a fetch back's failure `why` is one to say as a failure**: a runner that holds no
+/// repository there has nothing to fetch, which is no failure, and is logged as the reason nothing
+/// came (#9931).
+fn not_held_there(why: &str, pool: &str, workspace: &str) -> bool {
+    if why.contains(purlis_core::codelink::NO_REPOSITORY_THERE) {
+        tracing::info!(
+            "purlis: nothing fetched back of a clone of {workspace} from pool {pool}: {why}"
+        );
+        return false;
+    }
+    true
 }
 
 /// The branches of `workspaces` back from `pool`, each off what is owed once its fetch has no
@@ -1898,7 +1918,7 @@ fn fetch_back_pool(
         };
         failed.extend(
             said.into_iter()
-                .filter(|why| !why.contains(purlis_core::codelink::NO_REPOSITORY_THERE)),
+                .filter(|why| not_held_there(why, pool, workspace)),
         );
     }
     if let Some(root) = shared.root.get() {
@@ -2630,10 +2650,18 @@ impl SessionHost for RoutedSessions {
 
     fn bring_home_soon(&self, id: u32, workspace: &str) {
         let Some(pool) = lock(&self.shared.chats).get(&id).cloned() else {
+            // Each skip says why (#9931).
+            tracing::info!(
+                "purlis: chat {id}'s commit is not fetched yet: it runs on no pool this window \
+                 routes"
+            );
             return;
         };
         // A chat's own fresh runner gives back everything once, as its program ends (#4569).
         if pool.contains("/fresh-") {
+            tracing::info!(
+                "purlis: chat {id}'s commit comes back as its own runner ends, not before (#4569)"
+            );
             return;
         }
         self.fetches().soon(&self.shared, &pool, Some(workspace));

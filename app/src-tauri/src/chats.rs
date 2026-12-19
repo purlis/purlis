@@ -4407,8 +4407,13 @@ impl Chats {
     pub fn bring_home_soon(&self, session: u32) {
         // First, so a commit said from here on asks again.
         self.asks_home_no_more(session);
-        if let Some(Some(workspace)) = self.workspace_of(session) {
-            self.sessions.bring_home_soon(session, &workspace);
+        match self.workspace_of(session) {
+            Some(Some(workspace)) => self.sessions.bring_home_soon(session, &workspace),
+            // Each skip says why (#9931).
+            _ => tracing::info!(
+                "purlis: chat {session}'s commit is not fetched yet: it works in no workspace \
+                 this window knows"
+            ),
         }
     }
 

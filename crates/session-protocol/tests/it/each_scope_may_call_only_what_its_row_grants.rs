@@ -482,6 +482,7 @@ fn every_command() -> Vec<Command> {
             moving: false,
             held: None,
             waits: false,
+            shallow: Vec::new(),
         },
         Command::GiveCode {
             project: "01J9PRJCT00000000000000000".into(),
