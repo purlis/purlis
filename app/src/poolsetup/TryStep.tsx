@@ -11,7 +11,7 @@ import {
   type PoolSetupStep,
 } from "../bindings";
 import { ended } from "../coreSentence";
-import { saveLimits } from "../pools";
+import { rereadPools, saveLimits } from "../pools";
 import { Badge } from "../ui/badge/Badge";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { CheckLine, CheckList, type CheckVerdict } from "../ui/checks/Checks";
@@ -156,6 +156,11 @@ export function TryStep({
   const [forge, setForge] = useState<PoolSetupCheck[]>([]);
   const stepChecks = step.checks;
   const passed = step.state === "done";
+  // The proof is kept now, so Pools, open in another tab or not, reads its rows again: the pool's
+  // offers no Finish setup (#9925).
+  useEffect(() => {
+    if (passed) void rereadPools();
+  }, [passed]);
   // Anything that didn't pass, skipped or not done, keeps the end from reading as done. The
   // link's round trip is a measure, said beside them: a chat started over it.
   const except = [...stepChecks, ...forge].some((check) => check.verdict !== "ok");

@@ -326,6 +326,23 @@ describe("TryStep", () => {
   });
 });
 
+describe("TryStep's proof, in Pools (#9925)", () => {
+  it("has Pools read again once the try passes, so the pool's row offers no Finish setup", async () => {
+    const calls = core({ docker_pools: () => ({ pools: [] }) });
+    draw(PASSED);
+    await waitFor(() => expect(calls.some((call) => call.cmd === "docker_pools")).toBe(true));
+  });
+
+  it("leaves Pools as they are before the try passes", async () => {
+    const calls = core({ pool_setup_code_size: () => null });
+    draw(READY);
+    await waitFor(() =>
+      expect(calls.some((call) => call.cmd === "pool_setup_code_size")).toBe(true),
+    );
+    expect(calls.some((call) => call.cmd === "docker_pools")).toBe(false);
+  });
+});
+
 describe("TryStep's measure of this workspace's code (#9925)", () => {
   const over = {
     workspace: "smart-ide",
