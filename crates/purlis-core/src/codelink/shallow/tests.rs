@@ -353,15 +353,29 @@ fn a_link_in_place_of_the_shallow_lock_is_refused_and_what_it_names_is_untouched
 fn a_whole_send_to_a_runner_that_holds_the_tip_cut_fills_its_history_in() {
     let world = World::new();
     let runner = world.runner();
-    let (sent, into) = world.cut(&[], Cut::Tips);
+    // The runner holds `main` cut, one commit deep of its two.
+    let scratch = world.scratch("main");
+    let into = scratch.join("main.bundle");
+    let sent = bundle_branch_cut(
+        &world.desktop,
+        None,
+        "main",
+        &[],
+        &into,
+        &scratch,
+        Cut::Tips,
+    )
+    .unwrap();
     receive_cut(
         &runner,
         sent_bundle(&sent, &into).as_deref(),
         &sent.refs,
-        Some("refs/heads/fix"),
+        None,
         &sent.shallow,
     )
     .unwrap();
+    assert_eq!(git(&runner, &["rev-list", "--count", "main"]), "1");
+    // Then `fix` whole, on `main`, with all that `main` stands on.
     let scratch = world.scratch("whole");
     let whole = scratch.join("whole.bundle");
     let sent = bundle_branch_cut(
