@@ -115,9 +115,12 @@ fn serve<S: Read + Write>(w: &Wiring, framed: &mut Framed<S>, route: &Route<'_>)
             });
             // Only a GitHub host of the chat's is read on this door (#7689): any other, with a
             // port or without, is refused here, as the TLS door would refuse a host the chat
-            // has no repo on. A `Host` that cannot be read is left to be refused as malformed.
-            let only_gh = (!host.is_empty() && !w.proxy.is_github_place(&w.chat, &host, port))
-                .then_some(Err(Refusal::HostNotAllowed));
+            // has no repo on. A `Host` that cannot be read is left to be refused as malformed, and
+            // a pinned forge's to be refused with the pin's own sentence.
+            let elsewhere = !host.is_empty()
+                && !w.proxy.is_github_place(&w.chat, &host, port)
+                && !w.proxy.pinned(&host, port);
+            let only_gh = elsewhere.then_some(Err(Refusal::HostNotAllowed));
             match w.proxy.github_alias(&w.chat, &host).or(only_gh) {
                 Some(Ok(alias)) => {
                     let value = if alias.port == 443 {

@@ -782,7 +782,9 @@ impl ForgeProxy {
         }
     }
 
-    fn pinned(&self, host: &str, port: u16) -> bool {
+    /// Whether an administrator pinned the forge `host` at `port` belongs to: such a request is
+    /// refused with the pin's own sentence, wherever it arrives.
+    pub fn pinned(&self, host: &str, port: u16) -> bool {
         pin::pinned_forge(self.pin.as_ref(), host, port).is_some()
     }
 
