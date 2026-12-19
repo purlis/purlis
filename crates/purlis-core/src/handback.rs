@@ -439,6 +439,9 @@ pub fn leave_at(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Resu
         return Err(std::io::Error::other("that cannot name a workspace"));
     };
     let folder = held::Folder::make(root, &name)?;
+    if report.answered.is_some() {
+        folder_out_starting(&folder, &report.from);
+    }
     // Named by when it arrived, so a chat that is sent two reads them in the order they came.
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -449,6 +452,25 @@ pub fn leave_at(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Resu
     // reader from taking it before the rename.
     folder.write_new(&format!(".{file}"), &file, &text)?;
     Ok(dir(root).join(name).join(file))
+}
+
+/// **Takes out of `folder` every word that dispatch `task` is starting which is still unread**
+/// (#9928): a later word on the same dispatch, a later stage or its last word, takes its place,
+/// so a chat that has not had a turn is handed the latest alone and stages never pile up. Only
+/// a file that reads as such a word goes; a chat's report and every other word stay.
+fn folder_out_starting(folder: &held::Folder, task: &str) {
+    for name in folder.names() {
+        if name.starts_with('.') || !name.ends_with(".json") {
+            continue;
+        }
+        let starting = folder
+            .read(&name)
+            .and_then(|text| serde_json::from_str::<Handback>(&text).ok())
+            .is_some_and(|one| one.answered == Some(Answered::Starting) && one.from == task);
+        if starting {
+            folder.remove(&name);
+        }
+    }
 }
 
 /// The key a report's file carries its seal under ([`seal_of`]).
@@ -800,6 +822,9 @@ pub fn orphan(root: &Path, chat: u32) -> Vec<Handback> {
 /// [`orphan`], answering beside each report the file it is now kept in for its workspace,
 /// where it could be kept there (#1513): what a dispatch's record names it by.
 ///
+/// **The app's word that a dispatch is starting is not moved either** (#9928): its last word is,
+/// and the stage it was at says nothing to the next chat there.
+///
 /// **The app's word that a dispatch waits on memory is not moved** (#1617): it is dropped. The
 /// wait went with the chat that asked (`HeldDispatches::forget`), so the word would tell the
 /// next chat in that workspace of a dispatch that will never start and a later word that will
@@ -807,7 +832,12 @@ pub fn orphan(root: &Path, chat: u32) -> Vec<Handback> {
 pub fn orphan_kept(root: &Path, chat: u32) -> Vec<(Handback, Option<PathBuf>)> {
     take(root, For::Chat(chat))
         .into_iter()
-        .filter(|report| report.answered != Some(Answered::WaitingOnMemory))
+        .filter(|report| {
+            !matches!(
+                report.answered,
+                Some(Answered::WaitingOnMemory | Answered::Starting)
+            )
+        })
         .map(|report| {
             let kept = leave_at(root, For::Place(&report.to_workspace), &report).ok();
             (report, kept)
@@ -1453,7 +1483,16 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
              memory to spare.** This chat is told on a later turn when it starts or gives up; \
              there is nothing to dispatch again."
         ),
-        Answered::Starting | Answered::Lost => String::new(),
+        Answered::Starting => format!(
+            "⬢ **Your dispatch `{task}` is starting.** Where its start has got to is quoted \
+             below. This chat is told again when it starts or stops; there is nothing to \
+             dispatch again."
+        ),
+        Answered::Lost => format!(
+            "⬢ **purlis closed while your dispatch `{task}` waited or started, so it was \
+             lost.** Nothing of it runs. Dispatch it again if it is still wanted: the person is \
+             asked again where they were asked before."
+        ),
     };
     format!("{heading}\n{}", quoted.join("\n"))
 }
