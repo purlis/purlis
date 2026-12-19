@@ -23,6 +23,10 @@ fn a_root() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32) {
     )));
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
+    // A test settles what an answer let go itself (`settled`), so the app's own settle, on a
+    // thread of its own, is not wired: two settles would race for each task, and the one that
+    // took it would hide its start from the other (#9992).
+    held.chats().pass_on().settles_with(Arc::new(|| {}));
     let alpha = held.root().join("workspaces").join("alpha");
     let root = a_chat_without_sandbox_as(&held, &plane.root, Some("steward"), &alpha);
     (plane, host, planes, id, held, root)

@@ -1900,6 +1900,15 @@ impl Held {
         {
             self.chats.tell_outcome(session, lost.outcome());
         }
+        // And each whose dispatch waited on the person, or was starting, is told it was lost,
+        // and that dispatching it again asks again (#9928).
+        for (session, lost) in self
+            .runner_dispatches()
+            .told_lost(|id| self.chats.session_of_id(id))
+        {
+            let said = lost.said();
+            crate::handoff::tell_lost(self, session, lost.task, &said);
+        }
         self.chats.close_finished_left(screens);
         // What the session host still runs of this project from before this window and no
         // chat put back reattached ends now, so nothing runs with no tab (#2006).
@@ -6039,6 +6048,16 @@ impl Planes {
         // the handoff's reason.
         held.held_acts()
             .keep_record_in(Arc::new(crate::heldlost::Record::new(
+                held.root().to_path_buf(),
+                {
+                    let weak = Arc::downgrade(&held);
+                    Arc::new(move |session| weak.upgrade()?.chats().id_of(session))
+                },
+            )));
+        // Which dispatches wait on the person, or start, is kept the same way, for a restart to
+        // tell their chats they were lost (#9928).
+        held.runner_dispatches()
+            .keep_record_in(Arc::new(crate::dispatchlost::Record::new(
                 held.root().to_path_buf(),
                 {
                     let weak = Arc::downgrade(&held);

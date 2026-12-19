@@ -61,7 +61,7 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The target of every step's line, so a filter or a test finds them alone.
 pub const TARGET: &str = "purlis::step";
@@ -436,8 +436,14 @@ struct UnderWay {
     serial: u64,
     start: ForStart,
     name: &'static str,
-    /// What it has moved of how much, where it moves bytes (#3070).
-    moving: Option<(Moved, u64)>,
+    /// What it has moved of how much, where it moves bytes (#3070), and what it had moved and
+    /// when, as it was told so: what its rate is over (#9928), so a resumed send's earlier
+    /// bytes are no part of it.
+    moving: Option<(Moved, u64, u64, Instant)>,
+    /// When it began (#9928): what its rate is over.
+    began: Instant,
+    /// When its wait gives up, where it was told one (#9928, [`Step::gives_up_within`]).
+    gives_up: Option<Instant>,
 }
 
 /// **Where a Start has got to** (#3070): the step under way for it ([`under_way_for`]), and the
@@ -448,6 +454,31 @@ pub struct Now {
     pub name: &'static str,
     /// The bytes it has moved, and of how many.
     pub moved: Option<(u64, u64)>,
+    /// How long it has run so far (#9928).
+    pub took: Duration,
+    /// What it has moved since it began moving, and over how long (#9928): what its rate is
+    /// over, so a resumed send's bytes moved by the try before are no part of how fast it moves.
+    pub this_try: Option<(u64, Duration)>,
+    /// How long until its wait gives up, where it was told one (#9928): a send's share of its
+    /// pool's Code send time.
+    pub left: Option<Duration>,
+}
+
+impl Now {
+    /// **The bytes it moves a second**, over the time it has run (#9928): none for a step that
+    /// moves nothing, before a second has gone, or while nothing has moved.
+    pub fn per_second(&self) -> Option<u64> {
+        let (moved, took) = self.this_try?;
+        let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+        (ms >= 1000 && moved > 0).then(|| moved.saturating_mul(1000) / ms)
+    }
+
+    /// **How long it needs yet to move the rest**, at [`Self::per_second`] (#9928).
+    pub fn needs_yet(&self) -> Option<Duration> {
+        let (moved, of) = self.moved?;
+        let rate = self.per_second().filter(|rate| *rate > 0)?;
+        Some(Duration::from_secs(of.saturating_sub(moved).div_ceil(rate)))
+    }
 }
 
 /// The steps under way for a Start, in the order they began: held in this process alone, and only
@@ -475,7 +506,17 @@ pub fn now_for(id: &StartId) -> Option<Now> {
         .find(|one| one.start.id == *id && one.start.running().is_some())
         .map(|one| Now {
             name: one.name,
-            moved: one.moving.as_ref().map(|(moved, of)| (moved.bytes(), *of)),
+            moved: one
+                .moving
+                .as_ref()
+                .map(|(moved, of, ..)| (moved.bytes(), *of)),
+            took: one.began.elapsed(),
+            this_try: one.moving.as_ref().map(|(moved, _, from, since)| {
+                (moved.bytes().saturating_sub(*from), since.elapsed())
+            }),
+            left: one
+                .gives_up
+                .map(|at| at.saturating_duration_since(Instant::now())),
         })
 }
 
@@ -703,6 +744,8 @@ fn start(name: &'static str, pool: Option<String>, debug: bool) -> Step {
             start: start.clone(),
             name,
             moving: None,
+            began: Instant::now(),
+            gives_up: None,
         });
         serial
     });
@@ -776,7 +819,19 @@ impl Step {
                 .iter_mut()
                 .find(|one| one.serial == serial)
         {
-            one.moving = Some((moved.clone(), of));
+            one.moving = Some((moved.clone(), of, moved.bytes(), Instant::now()));
+        }
+    }
+
+    /// **Says this step's wait gives up `left` from now** (#9928): what a start's progress reads
+    /// its time left from ([`now_for`]). A wait past any clock says none.
+    pub fn gives_up_within(&self, left: Duration) {
+        if let Some(serial) = self.under_way
+            && let Some(one) = steps_under_way()
+                .iter_mut()
+                .find(|one| one.serial == serial)
+        {
+            one.gives_up = Instant::now().checked_add(left);
         }
     }
 
