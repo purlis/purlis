@@ -190,7 +190,7 @@ pub fn offer(record: &Record, asked: &Asked, now: u64) -> Option<Offer> {
     let since = record
         .rules
         .iter()
-        .filter(|rule| !rule.request.is_empty() && rule.request == asked.request)
+        .filter(|rule| rule.request == asked.request)
         .map(|rule| rule.at)
         .max()
         .unwrap_or(0);
