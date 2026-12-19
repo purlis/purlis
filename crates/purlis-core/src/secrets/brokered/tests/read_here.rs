@@ -196,7 +196,7 @@ fn a_key_shaped_value_typed_where_a_key_belongs_is_named_only_if_the_vault_holds
     for req in [
         Request {
             vault: "team".into(),
-            env: vec!["X=TOKEN".into(), format!("GITHUB_TOKEN={KEY_SHAPED}")],
+            env: vec!["X=TOKEN".into(), format!("DEPLOY_TOKEN={KEY_SHAPED}")],
             command: sh("true"),
             ..Request::default()
         },
