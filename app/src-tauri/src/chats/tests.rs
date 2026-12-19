@@ -9448,6 +9448,54 @@ fn a_runner_chat_s_start_names_what_its_readying_said_the_runner_must_hold() {
     assert_eq!(named_held(&host), None, "held to nothing more");
 }
 
+/// **A chat started on a pool's runner proves the pool's setup** (#9925), as Try it's chat does:
+/// a pool people already run chats on is offered no Finish setup in Pools.
+#[cfg(unix)]
+#[test]
+fn a_chat_started_on_a_pool_counts_the_pool_as_tried() {
+    let config = tempfile::tempdir().expect("this machine's config");
+    let unfinished = || purlis_core::poolsetup::unfinished(config.path()).expect("read");
+    // A machine that counts chats already: the pool below is kept since.
+    assert!(unfinished().is_empty());
+    purlis_core::runners::record_pool(
+        config.path(),
+        &purlis_core::runners::Pool::new(
+            "builds",
+            purlis_core::dockerpool::Image::pinned(&format!(
+                "localhost/runner@sha256:{}",
+                "0".repeat(64)
+            ))
+            .expect("an image"),
+            purlis_core::runners::Set::default(),
+        )
+        .expect("a pool"),
+    )
+    .expect("kept");
+    let host = Pretend::default();
+    host.on_pool("builds");
+    // The first chat the host deals reaches the pool's runner.
+    host.runs_on_pool(1, "builds");
+    let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host.clone()), no_project());
+    chats.keeping_pools_in(Some(config.path().to_path_buf()));
+    chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+    assert!(
+        unfinished().contains("builds"),
+        "no chat has started there yet"
+    );
+
+    let started = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+
+    assert_eq!(started, 1);
+    // Kept off the start's path, so a moment later.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !unfinished().is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(unfinished().is_empty(), "{:?}", unfinished());
+}
+
 /// What a runner's host answers a start with where it finds the profile signed out (#4233).
 const THE_RUNNERS_REFUSAL: &str = "the profile 'work' is not signed in on this computer. Nothing \
      was started. It waits in the Inbox as Sign in work, or run purlis profile sign-in work in \

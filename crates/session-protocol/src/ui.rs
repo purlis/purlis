@@ -1119,7 +1119,6 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_name",
     "pool_setup_pool",
     "pool_setup_add",
-    "pool_setup_start_over",
     "pool_setup_command",
     "pool_setup_create",
     "pool_setup_sign_ins_by_hand",
@@ -1128,6 +1127,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // moves the runner, which is the window's alone as above.
     "pool_setup_runner_update",
     "pool_setup_sizes",
+    // This workspace's code against a pool's limit, read for Try it (#9925): it changes nothing.
+    "pool_setup_code_size",
     "pool_setup_skip",
     "pool_setup_wake",
     // Try it starts a real chat on a pool on the person's press, and keeps that it started.
