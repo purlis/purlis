@@ -65,9 +65,10 @@ final class LinkerTests: XCTestCase {
         return pinned
     }
 
-    private func introducedAside() throws -> PinnedHome {
+    private func introducedAside(at: Date? = nil) throws -> PinnedHome {
         var pinned = try pin(device: nil)
         pinned.introduced = true
+        pinned.introducedAt = at
         try keys.pinAside(pinned)
         return pinned
     }
@@ -131,6 +132,28 @@ final class LinkerTests: XCTestCase {
             XCTAssertNotNil(keys.linkKey(aside.keys))
         }
         linker.ended(.notThisComputer)
+        XCTAssertTrue(keys.aside().isEmpty)
+        XCTAssertNil(keys.linkKey(aside.keys))
+    }
+
+    func testAnAsideIntroducedJustNowIsKeptAndTriedAgainWhenTheComputerSaysNotPairedYet() throws {
+        let aside = try introducedAside(at: Date())
+        let linker = linker()
+        linker.start()
+        XCTAssertEqual(linker.chosen()?.0.keys, aside.keys)
+        linker.ended(.noLongerPaired)
+        XCTAssertEqual(
+            keys.aside().map(\.keys), [aside.keys],
+            "an aside the computer may still confirm was forgotten")
+        XCTAssertNotNil(keys.linkKey(aside.keys))
+        XCTAssertNil(linker.said.ended)
+    }
+
+    func testAnAsideIntroducedLongerAgoThanAPairingWaitsIsForgottenWhenNotPaired() throws {
+        let aside = try introducedAside(at: Date(timeIntervalSinceNow: -600))
+        let linker = linker()
+        linker.start()
+        linker.ended(.noLongerPaired)
         XCTAssertTrue(keys.aside().isEmpty)
         XCTAssertNil(keys.linkKey(aside.keys))
     }

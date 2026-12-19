@@ -26,6 +26,8 @@ struct PinnedHome: Codable, Equatable {
     /// The phone introduced itself and did not hear whether it was paired: its keys are kept, so
     /// an ordinary link can find out (ADR 0136 §4, step 10).
     var introduced = false
+    /// When it introduced itself: the computer may still confirm it until its pairing times out.
+    var introducedAt: Date?
 }
 
 /// **The phone's keys for each computer, and what it pinned of it** (ADR 0136 §6 and §8).

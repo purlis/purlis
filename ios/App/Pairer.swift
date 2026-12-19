@@ -352,6 +352,7 @@ final class Going {
             guard let introduction else { return end(.ended("not_understood", said: nil)) }
             send(introduction)
             pinned.introduced = true
+            pinned.introducedAt = Date()
             try? keys.pinAside(pinned)
         case .failure(let failure):
             let cancelled = (failure as? Keys.Failure) == .unlockCancelled
