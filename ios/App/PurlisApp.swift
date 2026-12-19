@@ -13,6 +13,8 @@ struct PurlisApp: App {
         Keys.standard.wipeWhatAnOldInstallLeft()
         // A pairing a run of the app left unfinished, before the phone introduced itself.
         Keys.standard.forgetUnfinished()
+        // Linked while the app is in front (#9912).
+        Linker.shared.start()
     }
 
     var body: some Scene {

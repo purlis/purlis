@@ -25,6 +25,8 @@ final class Pairer {
         /// Not paired: why, as a word the page has words for, and what the computer said.
         case ended(String, said: String?)
         case cancelled
+        /// Another wait is under way: this one is answered at once, and the pairing goes on.
+        case alreadyWaiting
 
         var answer: [String: Any] {
             switch self {
@@ -38,13 +40,15 @@ final class Pairer {
                 return answer
             case .cancelled:
                 return ["says": "cancelled"]
+            case .alreadyWaiting:
+                return ["says": "waiting"]
             }
         }
 
         /// Whether nothing comes after it.
         var isLast: Bool {
             switch self {
-            case .number: return false
+            case .number, .alreadyWaiting: return false
             default: return true
             }
         }
@@ -190,10 +194,11 @@ final class Going {
     }
 
     /// The next thing the pairing came to. One step is waited for at a time: a second asking
-    /// while one waits is answered at once.
+    /// while one waits is answered at once that one waits, and ends nothing.
     func next() async -> Pairer.Outcome {
         if !outcomes.isEmpty { return outcomes.removeFirst() }
-        if over || waiting != nil { return .cancelled }
+        if waiting != nil { return .alreadyWaiting }
+        if over { return .cancelled }
         return await withCheckedContinuation { continuation in
             // Run at once, on the main actor this was called on.
             MainActor.assumeIsolated { waiting = continuation }

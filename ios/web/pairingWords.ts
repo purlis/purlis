@@ -43,8 +43,9 @@ export function endedSaid(why: PairingEnded, said: string | undefined, afterNumb
     return /[.?]$/.test(reason) ? reason : `${reason}.`;
   }
   if (why === "went_away") {
+    // The phone shows no pairing yet, so it never says it is paired: it checks by itself.
     return afterNumber
-      ? "The connection ended before your computer said whether this phone is paired. If your computer lists it under Paired phones, it is paired."
+      ? "The connection ended before your computer said whether pairing finished. This phone checks again when it next reaches your computer. If it still shows no pairing, remove it on your computer under Paired phones, then pair again."
       : "The connection to your computer ended before pairing finished. Make a new code on your computer and scan it.";
   }
   return WORDS[why];

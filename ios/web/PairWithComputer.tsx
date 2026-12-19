@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "../../app/src/ui/button/Button";
 import { AlertDialog } from "../../app/src/ui/dialog/Dialog";
 import { EmptyState } from "../../app/src/ui/empty-state/EmptyState";
-import type { PairedHome, Pairing, PairingSaid } from "./bridge";
+import type { PairedHome, Pairing, PairingSaid, Removed } from "./bridge";
 import { endedSaid } from "./pairingWords";
 
 type Step =
@@ -19,15 +19,29 @@ type Step =
   | { at: "unpaired"; said?: string }
   | { at: "pairing" }
   | { at: "number"; number: string }
-  | { at: "paired"; home: PairedHome };
+  | { at: "paired"; home: PairedHome; said?: string };
 
 const HOW_TO_PAIR =
   "On your computer, open Settings, Phones and choose Pair a phone. Then scan the code it shows.";
 
-const REMOVED =
-  "This phone forgot its pairing. Remove the phone on your computer too, under Settings, Phones, Paired phones.";
+/** What removing the pairing did, as the person is told it. */
+const REMOVED: Record<Exclude<Removed, "declined">, string> = {
+  removed: "This phone is no longer paired, and your computer removed it too.",
+  not_reached:
+    "This phone forgot its pairing, but couldn't reach your computer. Remove the phone there too, under Settings, Phones, Paired phones.",
+};
 
-export function PairWithComputer({ native }: { native: Pairing }) {
+export function PairWithComputer({
+  native,
+  onPaired,
+  onUnpaired,
+}: {
+  native: Pairing;
+  /** The phone is paired now. */
+  onPaired?: (home: PairedHome) => void;
+  /** The phone is paired with nothing now. */
+  onUnpaired?: () => void;
+}) {
   const [step, setStep] = useState<Step>({ at: "reading" });
   const [asking, setAsking] = useState(false);
   const gone = useRef(false);
@@ -58,6 +72,10 @@ export function PairWithComputer({ native }: { native: Pairing }) {
         return;
       case "paired":
         setStep({ at: "paired", home: said.home });
+        onPaired?.(said.home);
+        return;
+      case "waiting":
+        // Another wait is under way, and it says how the pairing ends.
         return;
       case "ended":
         setStep({ at: "unpaired", said: endedSaid(said.why, said.said, afterNumber) });
@@ -83,7 +101,16 @@ export function PairWithComputer({ native }: { native: Pairing }) {
   const remove = (home: PairedHome) => {
     setAsking(false);
     native.unpair(home.home).then(
-      () => setStep({ at: "unpaired", said: REMOVED }),
+      (removed) => {
+        if (removed === "declined")
+          return setStep({
+            at: "paired",
+            home,
+            said: "Your phone wasn't unlocked, so the pairing stays.",
+          });
+        setStep({ at: "unpaired", said: REMOVED[removed] });
+        onUnpaired?.();
+      },
       () => setStep({ at: "paired", home }),
     );
   };
@@ -137,7 +164,8 @@ export function PairWithComputer({ native }: { native: Pairing }) {
         <>
           <EmptyState
             headline="Paired with your computer"
-            body={`This phone is paired with the computer at ${step.home.address}.`}
+            body={step.said ?? `This phone is paired with the computer at ${step.home.address}.`}
+            role={step.said === undefined ? undefined : "status"}
             action={
               <Button size="touch" onPress={() => setAsking(true)}>
                 Remove pairing…
@@ -149,7 +177,7 @@ export function PairWithComputer({ native }: { native: Pairing }) {
             onClose={() => setAsking(false)}
             title="Remove this pairing?"
             initialFocus="cancel"
-            description={`This phone forgets its keys for the computer at ${step.home.address}, and pairs again only from a new code. Remove the phone on your computer too, under Settings, Phones, Paired phones.`}
+            description={`Your computer removes this phone, after you unlock it, and this phone forgets its keys for the computer at ${step.home.address}. It pairs again only from a new code.`}
             main={{
               children: "Remove pairing",
               variant: "danger",

@@ -113,8 +113,17 @@ pub struct Prepared {
     pub reason: String,
 }
 
+/// **What making an action came to**: the action, or a word for why none was made, which the
+/// page has words for (`nothing_shown`, `no_device`, `gone`, `changed`, `not_offered`,
+/// `unsigned`, `unknown`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Made {
+    pub prepared: Option<Prepared>,
+    pub refused: Option<String>,
+}
+
 /// Why an action was not made: nothing was sent.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NotMade {
     #[error("nothing has been read of the computer yet")]
     NothingShown,
@@ -130,6 +139,21 @@ pub enum NotMade {
     Unsigned,
     #[error("no action was made under that id")]
     Unknown,
+}
+
+impl NotMade {
+    /// The word the page is told.
+    fn word(&self) -> &'static str {
+        match self {
+            Self::NothingShown => "nothing_shown",
+            Self::NoDevice => "no_device",
+            Self::Gone => "gone",
+            Self::Changed => "changed",
+            Self::NotOffered => "not_offered",
+            Self::Unsigned => "unsigned",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 enum Stage {
@@ -302,8 +326,43 @@ impl Client {
 
     /// **Makes the action the page names** (the protocol's `Doing`, in JSON), from what the
     /// home showed. Nothing is sent until `act`.
-    pub fn prepare(&self, doing: String) -> Result<Prepared, NotMade> {
-        let doing: Doing = serde_json::from_str(&doing).map_err(|_| NotMade::NotOffered)?;
+    pub fn prepare(&self, doing: String) -> Made {
+        match self.make(&doing) {
+            Ok(prepared) => Made {
+                prepared: Some(prepared),
+                refused: None,
+            },
+            Err(why) => Made {
+                prepared: None,
+                refused: Some(why.word().to_owned()),
+            },
+        }
+    }
+
+    /// **Sends the action `action` made**, with the signing key's `signature` (DER) where it
+    /// needs one, now if the link is open and else on the next. One that cannot go is answered
+    /// at once as refused, under its id.
+    pub fn act(&self, action: String, signature: Option<Vec<u8>>) -> ClientStep {
+        self.send(action.clone(), signature).unwrap_or_else(|why| ClientStep {
+            send: Vec::new(),
+            events: vec![acted(
+                &action,
+                Outcome::Refused {
+                    why: why.to_string(),
+                },
+            )],
+        })
+    }
+
+    /// Forgets the action `action`, made and not sent: its unlock was declined.
+    pub fn forget(&self, action: String) {
+        self.state().prepared.remove(&action);
+    }
+}
+
+impl Client {
+    pub(crate) fn make(&self, doing: &str) -> Result<Prepared, NotMade> {
+        let doing: Doing = serde_json::from_str(doing).map_err(|_| NotMade::NotOffered)?;
         let device = self.device.clone().ok_or(NotMade::NoDevice)?;
         let mut state = self.state();
         let view = state.view.as_ref().ok_or(NotMade::NothingShown)?;
@@ -332,9 +391,11 @@ impl Client {
         Ok(prepared)
     }
 
-    /// **Sends the action `action` made**, with the signing key's `signature` (DER) where it
-    /// needs one, now if the link is open and else on the next.
-    pub fn act(&self, action: String, signature: Option<Vec<u8>>) -> Result<ClientStep, NotMade> {
+    pub(crate) fn send(
+        &self,
+        action: String,
+        signature: Option<Vec<u8>>,
+    ) -> Result<ClientStep, NotMade> {
         let mut state = self.state();
         let (mut act, allows) = state.prepared.remove(&action).ok_or(NotMade::Unknown)?;
         if act.doing.needs_the_unlock(allows) {
@@ -352,13 +413,6 @@ impl Client {
         Ok(step)
     }
 
-    /// Forgets the action `action`, made and not sent: its unlock was declined.
-    pub fn forget(&self, action: String) {
-        self.state().prepared.remove(&action);
-    }
-}
-
-impl Client {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }

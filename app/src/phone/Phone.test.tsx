@@ -9,7 +9,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWN_JUST_NOW } from "./AskPage";
 import type { Acted, Ask, Home, Shown, Unlock, Unlocked } from "./home";
 import { Phone } from "./Phone";
-import { INSTALL, NOT_WHOLE, sampleHome, sampleUnlock, SHOWN, withAsks } from "./sample";
+import {
+  INSTALL,
+  NOT_WHOLE,
+  ORDER_PAGE,
+  sampleHome,
+  sampleUnlock,
+  SHOWN,
+  withAsks,
+} from "./sample";
 import { NOT_KNOWN } from "./said";
 
 afterEach(cleanup);
@@ -108,6 +116,14 @@ describe("an ask's answers", () => {
     await user.click(button("Allow once"));
     expect(screen.getByText(DRAWN_JUST_NOW)).toBeInTheDocument();
     expect(unlock).not.toHaveBeenCalled();
+    expect(acts).not.toHaveBeenCalled();
+  });
+
+  it("sends no Deny pressed just after the card was drawn, so a second tap on the row sends nothing", async () => {
+    const { act: acts, user } = phone({ settleMs: 60_000 });
+    await openTheAsk(user);
+    await user.click(button("Deny"));
+    expect(screen.getByText(DRAWN_JUST_NOW)).toBeInTheDocument();
     expect(acts).not.toHaveBeenCalled();
   });
 
@@ -259,5 +275,79 @@ describe("what a chat made", () => {
     await screen.findByText("The report couldn't be read");
     await user.click(button("Try again"));
     await screen.findByText("This chat has reported nothing yet");
+  });
+});
+
+describe("a running chat", () => {
+  /** The home, with Order page in its run and the turn the phone last read. */
+  const running = (reached = true): Shown => ({
+    ...SHOWN,
+    reached,
+    snapshot: {
+      ...SHOWN.snapshot,
+      chats: SHOWN.snapshot.chats.map((one) =>
+        one.chat === ORDER_PAGE ? { ...one, run: "r4", turn: "t9" } : one,
+      ),
+    },
+  });
+  const openOrderPage = async (user: ReturnType<typeof userEvent.setup>) => {
+    const chats = screen.getByRole("grid", { name: "Chats" });
+    await user.click(within(chats).getByRole("row", { name: /^Order page/ }));
+    await screen.findByRole("heading", { level: 3, name: "Send this chat a message" });
+  };
+
+  it("sends a message only once the phone is unlocked, naming its run and the last turn read", async () => {
+    const unlock = vi.fn(sampleUnlock);
+    const { act: acts, user } = phone({ shown: running(), unlock });
+    await openOrderPage(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
+    await user.click(button("Send"));
+    await screen.findByText(/^Sent\./);
+    const doing = { send: { chat: ORDER_PAGE, run: "r4", last_turn: "t9", words: "Add the tests too" } };
+    expect(unlock).toHaveBeenCalledWith(doing);
+    expect(acts).toHaveBeenCalledWith(doing, "sample");
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  });
+
+  it("sends no message when the phone was not unlocked, and keeps the words", async () => {
+    const { act: acts, user } = phone({
+      shown: running(),
+      unlock: () => Promise.resolve<Unlocked>({ is: "declined" }),
+    });
+    await openOrderPage(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
+    await user.click(button("Send"));
+    await screen.findByText("Your phone wasn't unlocked, so nothing was sent.");
+    expect(acts).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Add the tests too");
+  });
+
+  it("says a chat that moved on got nothing", async () => {
+    const changed = () => Promise.resolve<Acted>({ class: "nothing_done", outcome: { changed: {} } });
+    const { user } = phone({ shown: running(), home: { act: changed } });
+    await openOrderPage(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
+    await user.click(button("Send"));
+    await screen.findByText(/moved on since you read it, so nothing was sent/);
+  });
+
+  it("stops the chat in the run it showed, once asked twice, with no unlock", async () => {
+    const unlock = vi.fn(sampleUnlock);
+    const { act: acts, user } = phone({ shown: running(), unlock });
+    await openOrderPage(user);
+    await user.click(button("Stop chat…"));
+    expect(acts).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Stop chat" }));
+    await screen.findByText(/^Stopped\./);
+    expect(acts).toHaveBeenCalledWith({ stop: { chat: ORDER_PAGE, run: "r4" } });
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it("offers neither while the computer is not reached", async () => {
+    const { user } = phone({ shown: running(false) });
+    const chats = screen.getByRole("grid", { name: "Chats" });
+    await user.click(within(chats).getByRole("row", { name: /^Order page/ }));
+    await screen.findByText(/can't be sent a message or stopped now/);
+    expect(screen.queryByRole("button", { name: "Stop chat…" })).toBeNull();
   });
 });

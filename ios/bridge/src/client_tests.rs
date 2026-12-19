@@ -311,9 +311,9 @@ async fn a_deny_goes_once_unsigned_and_its_outcome_comes_back_under_its_id() {
         act
     });
     carry(&client, &mut phone_end, connected(&client), linked).await;
-    let prepared = client.prepare(deny()).unwrap();
+    let prepared = client.make(&deny()).unwrap();
     assert!(!prepared.needs_unlock, "a Deny takes power away");
-    let step = client.act(prepared.action.clone(), None).unwrap();
+    let step = client.send(prepared.action.clone(), None).unwrap();
     let seen = carry(&client, &mut phone_end, step, |seen| acted_of(seen).is_some()).await;
     let act: Act = home.await.unwrap();
     assert_eq!(act.action, prepared.action);
@@ -341,17 +341,17 @@ async fn an_allow_is_signed_over_the_whole_action_and_asked_for_in_the_homes_wor
         purlis_client_protocol::read_act(act).unwrap()
     });
     carry(&client, &mut phone_end, connected(&client), linked).await;
-    let prepared = client.prepare(allow()).unwrap();
+    let prepared = client.make(&allow()).unwrap();
     assert!(prepared.needs_unlock, "an Allow needs the phone's unlock");
     assert_eq!(prepared.reason, "Allow once: Run cargo test in the repo");
     assert_eq!(
-        client.act(prepared.action.clone(), None),
+        client.send(prepared.action.clone(), None),
         Err(NotMade::Unsigned),
         "an Allow never goes unsigned"
     );
-    let prepared = client.prepare(allow()).unwrap();
+    let prepared = client.make(&allow()).unwrap();
     let signature_again = signed_by(&signing_key(), &prepared.signs);
-    let step = client.act(prepared.action.clone(), Some(signature_again)).unwrap();
+    let step = client.send(prepared.action.clone(), Some(signature_again)).unwrap();
     carry(&client, &mut phone_end, step, |_| true).await;
     let act = home.await.unwrap();
     let key = PhoneKey::read(
@@ -378,16 +378,16 @@ async fn an_answer_to_an_ask_as_it_no_longer_stands_is_not_made() {
     });
     carry(&client, &mut phone_end, connected(&client), linked).await;
     let stale = deny().replace("\"d1\"", "\"d0\"");
-    assert_eq!(client.prepare(stale), Err(NotMade::Changed));
+    assert_eq!(client.make(&stale), Err(NotMade::Changed));
     let elsewhere = deny().replace("\"a1\"", "\"a9\"");
-    assert_eq!(client.prepare(elsewhere), Err(NotMade::Gone));
+    assert_eq!(client.make(&elsewhere), Err(NotMade::Gone));
     let late_send = serde_json::json!({ "send": {
         "chat": "c1", "run": "r1", "last_turn": "t0", "words": "and the tests"
     }})
     .to_string();
-    assert_eq!(client.prepare(late_send), Err(NotMade::Changed), "a turn came since");
+    assert_eq!(client.make(&late_send), Err(NotMade::Changed), "a turn came since");
     let stop = serde_json::json!({ "stop": { "chat": "c1", "run": "r0" } }).to_string();
-    assert_eq!(client.prepare(stop), Err(NotMade::Gone), "a stop never ends a later run");
+    assert_eq!(client.make(&stop), Err(NotMade::Gone), "a stop never ends a later run");
 }
 
 #[tokio::test]
@@ -407,8 +407,8 @@ async fn an_action_with_no_outcome_goes_again_under_its_id_once_the_next_link_ha
         purlis_client_protocol::read_act(act).unwrap().action
     });
     carry(&client, &mut phone_end, connected(&client), linked).await;
-    let prepared = client.prepare(deny()).unwrap();
-    let step = client.act(prepared.action.clone(), None).unwrap();
+    let prepared = client.make(&deny()).unwrap();
+    let step = client.send(prepared.action.clone(), None).unwrap();
     carry(&client, &mut phone_end, step, |_| true).await;
     let sent_first = first.await.unwrap();
     drop(phone_end);
@@ -451,9 +451,9 @@ async fn an_allow_with_no_outcome_after_five_minutes_is_dropped_as_too_old() {
         io
     });
     carry(&client, &mut phone_end, connected(&client), linked).await;
-    let prepared = client.prepare(allow()).unwrap();
+    let prepared = client.make(&allow()).unwrap();
     let signature = signed_by(&signing_key(), &prepared.signs);
-    let step = client.act(prepared.action.clone(), Some(signature)).unwrap();
+    let step = client.send(prepared.action.clone(), Some(signature)).unwrap();
     carry(&client, &mut phone_end, step, |_| true).await;
     client.age_pending(Duration::from_secs(5 * 60));
     let seen = client.tick().events;

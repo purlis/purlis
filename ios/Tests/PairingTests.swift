@@ -162,6 +162,59 @@ final class PairingTests: XCTestCase {
         XCTAssertNotNil(keys.linkKey(introduced.keys))
     }
 
+    /// A pairing kept aside for a computer, as one that introduced itself and heard nothing.
+    private func introducedAside() throws -> PinnedHome {
+        var pinned = PinnedHome(
+            home: Self.home, key: Data(repeating: 9, count: 32), address: "192.168.8.23",
+            port: 47_810, keys: try keys.makeKeySet(linkKey: keys.makeLinkKey()))
+        pinned.introduced = true
+        try keys.pinAside(pinned)
+        return pinned
+    }
+
+    func testAPairingThatPairsForgetsEveryOtherKeptAsideForTheSameComputer() throws {
+        let leftOver = try introducedAside()
+        let paired = try pairedHome()
+        XCTAssertEqual(keys.homes(), [paired])
+        XCTAssertTrue(keys.aside().isEmpty, "a pairing kept aside could come back")
+        XCTAssertNil(keys.linkKey(leftOver.keys))
+    }
+
+    @MainActor
+    func testRemovingAPairingForgetsWhatWasKeptAsideForThatComputer() throws {
+        _ = try pairedHome()
+        let leftOver = try introducedAside()
+        Pairer(keys: keys).unpair(Self.home)
+        XCTAssertTrue(keys.homes().isEmpty)
+        XCTAssertTrue(keys.aside().isEmpty, "a removed pairing could come back")
+        XCTAssertNil(keys.linkKey(leftOver.keys))
+        XCTAssertEqual(enclave.count, 0)
+    }
+
+    func testAPairingKeptAsideNeverTakesThePlaceOfOneThePhoneHas() throws {
+        let working = try pairedHome()
+        let leftOver = try introducedAside()
+        XCTAssertFalse(try keys.promote(leftOver))
+        XCTAssertEqual(keys.homes(), [working], "an aside replaced a working pairing")
+        XCTAssertTrue(keys.aside().isEmpty)
+        XCTAssertNotNil(keys.linkKey(working.keys))
+    }
+
+    func testAPairingKeptAsideBecomesThePairingWhereThereIsNone() throws {
+        let leftOver = try introducedAside()
+        XCTAssertTrue(try keys.promote(leftOver))
+        XCTAssertEqual(keys.homes().map(\.keys), [leftOver.keys])
+        XCTAssertEqual(keys.homes().first?.introduced, false)
+        XCTAssertTrue(keys.aside().isEmpty)
+    }
+
+    func testKeepingAgainUpdatesTheItemInPlace() throws {
+        var pinned = try introducedAside()
+        pinned.address = "192.168.8.99"
+        try keys.pinAside(pinned)
+        XCTAssertEqual(keys.aside().map(\.address), ["192.168.8.99"])
+    }
+
     func testRustReadsTheCodeAndSaysWhatTheComputerIs() throws {
         XCTAssertThrowsError(try Pairing(scanned: "https://example.com", linkKey: keys.makeLinkKey()))
         let pairing = try Pairing(scanned: scanned(), linkKey: keys.makeLinkKey())
@@ -220,7 +273,7 @@ final class PairingTests: XCTestCase {
     }
 
     @MainActor
-    func testASecondWaitWhileOneWaitsIsAnsweredAtOnce() async throws {
+    func testASecondWaitWhileOneWaitsIsAnsweredAtOnceAndEndsNothing() async throws {
         let pairing = try Pairing(scanned: scanned(at: "10.255.255.1", port: 9), linkKey: keys.makeLinkKey())
         let id = try keys.makeKeySet(linkKey: keys.makeLinkKey())
         let pinned = PinnedHome(
@@ -230,7 +283,8 @@ final class PairingTests: XCTestCase {
         let first = Task { await going.next() }
         for _ in 0..<5 { await Task.yield() }
         let second = await going.next()
-        XCTAssertEqual(second, .cancelled)
+        XCTAssertEqual(second, .alreadyWaiting)
+        XCTAssertFalse(second.isLast, "a second wait would let the live pairing go")
         going.end(.ended("went_away", said: nil))
         let firstSaw = await first.value
         XCTAssertEqual(firstSaw, .ended("went_away", said: nil), "the first wait was dropped")

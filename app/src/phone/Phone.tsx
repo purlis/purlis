@@ -160,6 +160,9 @@ export function Phone({
             now={snapshot.now}
             back={back}
             report={home.report}
+            act={home.act}
+            unlock={unlock}
+            reached={shown.reached}
             onChanges={() => open({ at: "changes", chat: place.chat })}
             onScreen={() => open({ at: "screen", chat: place.chat })}
           />

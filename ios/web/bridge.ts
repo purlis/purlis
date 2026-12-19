@@ -7,6 +7,8 @@
  * question is refused.
  */
 
+import type { Acted, Doing, Proof, Unlocked } from "../../app/src/phone/home";
+
 /** What the native half answers `hello` with. */
 export interface Hello {
   /** The client protocol's version, as `major.minor`, answered by Rust. */
@@ -65,7 +67,14 @@ export type PairingSaid =
   | { says: "number"; number: string }
   | { says: "paired"; home: PairedHome }
   | { says: "ended"; why: PairingEnded; said?: string }
-  | { says: "cancelled" };
+  | { says: "cancelled" }
+  /** Another wait is under way: this one changes nothing. */
+  | { says: "waiting" };
+
+/** What removing a pairing did on the computer: removed this phone, could not reach it (so it
+ *  keeps the phone until the person removes it there), or nothing, as the phone wasn't unlocked
+ *  and the pairing stays. */
+export type Removed = "removed" | "not_reached" | "declined";
 
 /** **What the page may ask of pairing** (#9911). Every key stays in the native half. */
 export interface Pairing {
@@ -77,8 +86,9 @@ export interface Pairing {
   pairWait(): Promise<PairingSaid>;
   /** Ends the pairing under way. */
   cancel(): Promise<void>;
-  /** Forgets `home` on this phone: its keys and what was kept of it. */
-  unpair(home: string): Promise<void>;
+  /** Removes this phone from the computer `home`, signed after the phone's unlock, and forgets
+   *  it on this phone: its keys and what was kept of it. */
+  unpair(home: string): Promise<Removed>;
 }
 
 /** The native half's pairing. */
@@ -89,7 +99,42 @@ export const pairing: Pairing = {
   cancel: async () => {
     await ask({ ask: "pair_cancel" });
   },
-  unpair: async (home) => {
-    await ask({ ask: "unpair", home });
-  },
+  unpair: async (home) => ((await ask({ ask: "unpair", home })) as { computer: Removed }).computer,
+};
+
+/** Why the link will not come back by itself: the computer removed this phone, its keys are not
+ *  the ones this phone pinned, or it speaks no version this app does. */
+export type LinkEnded = "no_longer_paired" | "not_this_computer" | "outdated";
+
+/** **What the native half says of the live link** (#9912), each time it moves. */
+export interface LinkSaid {
+  /** Goes up with each move: a follow asks for one past it. */
+  version: number;
+  /** Whether the computer is reached now. */
+  reached: boolean;
+  ended?: LinkEnded;
+  /** What the computer last showed, as the client protocol's snapshot in JSON. */
+  snapshot?: string;
+}
+
+/** **What the page may ask of the live link** (#9912). The page names what it acts on; the native
+ *  half makes the act from what the computer showed, and asks for the phone's unlock in the
+ *  computer's own words. */
+export interface Link {
+  /** What the link says once it has moved past `after`. */
+  follow(after: number): Promise<LinkSaid>;
+  /** The phone's unlock for `doing`: its proof is the act, made and signed. */
+  unlock(doing: Doing): Promise<Unlocked>;
+  /** Sends `doing`, or the act its `proof` names, and answers what came of it. */
+  act(doing: Doing, proof?: Proof): Promise<Acted>;
+}
+
+/** The native half's live link. */
+export const link: Link = {
+  follow: async (after) => (await ask({ ask: "home_follow", after })) as LinkSaid,
+  unlock: async (doing) => (await ask({ ask: "home_unlock", doing })) as Unlocked,
+  act: async (doing, proof) =>
+    (await ask(
+      proof === undefined ? { ask: "home_act", doing } : { ask: "home_act", doing, proof },
+    )) as Acted,
 };

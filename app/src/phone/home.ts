@@ -53,6 +53,8 @@ export interface Chat {
   number?: number;
   run?: string;
   state: "running" | "ended";
+  /** The last turn it began, as the home names it: a message names it (protocol 1.1). */
+  turn?: string;
 }
 
 /** What the home holds, at one revision. */
@@ -93,10 +95,12 @@ export interface Shown extends NotYetSent {
   reached: boolean;
 }
 
-/** The acts this layout makes. */
-export type Doing = {
-  answer: { project: string; chat: number; ask: string; digest: string; answer: string };
-};
+/** The acts this layout makes. A stop and a message name the run they were made in, and a
+ *  message the last turn read, so neither lands on a later one. */
+export type Doing =
+  | { answer: { project: string; chat: number; ask: string; digest: string; answer: string } }
+  | { send: { chat: string; run: string; last_turn: string; words: string } }
+  | { stop: { chat: string; run: string } };
 
 /** What became of an act. */
 export type Outcome =
