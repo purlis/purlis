@@ -29,13 +29,8 @@ import { boxReached, useAskedVault } from "./vaultBoxAsk";
 import { forgetEntering, enterSettings, PATIENCE, useEnteringFocus } from "./settings/entering";
 import { Button } from "./ui/button/Button";
 import type { LiveSetting, SettingsGroup } from "./settings/groups";
-import {
-  linkToGroup,
-  SETTINGS_LINK,
-  settingsPlace,
-  type SettingsLink,
-  type SettingsLinkAsk,
-} from "./settings/links";
+import { linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
+import { hearSettingsShown } from "./settings/show";
 import { NEW_KEY_TOO_SOON, POLICY, policyGroup } from "./settings/policy";
 import { POOLS, poolsGroup } from "./settings/pools";
 import { profilesGroup } from "./settings/profiles";
@@ -297,8 +292,9 @@ describe("each window message that names a control links to it focused", () => {
       return null;
     });
     // The project's window follows a link a tab asks for (`PlaneView`).
-    const heard = (event: Event) => follow((event as CustomEvent<SettingsLinkAsk>).detail.link);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const heard = hearSettingsShown((at) => {
+      if (at.link !== undefined) follow(at.link);
+    });
     try {
       render(
         <>
@@ -315,7 +311,7 @@ describe("each window message that names a control links to it focused", () => {
         expect(screen.getByRole("button", { name: "Remove pool tests" })).toHaveFocus(),
       );
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
   });
 });

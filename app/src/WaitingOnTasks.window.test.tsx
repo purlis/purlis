@@ -26,6 +26,7 @@ import { tipOf } from "./ui/tooltip/tooltip.testkit";
 import { heard } from "./frame.testkit";
 import { aBatchOf } from "./chatEvents.testkit";
 import { CHAT_EVENTS } from "./chatEvents";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { findRow, findTree, keysOn, queryRow, rowAround, rowsOf } from "./ui/tree/tree.testkit";
 
 /**
@@ -516,18 +517,19 @@ describe("a limit, said where it binds (#1498)", () => {
     // The whole sentence, which says which limit and where it is changed.
     // On the words that say which limit binds.
     expect(tipOf(line.firstElementChild)).toBe(SAID);
-    const linked: unknown[] = [];
-    const heard = (event: Event) => linked.push((event as CustomEvent).detail);
-    window.addEventListener("charter-settings-link", heard);
+    const linked: SettingsAt[] = [];
+    const stop = hearSettingsShown((at) => linked.push(at));
     try {
       // A control of the row's (#3198), reached by → from it.
       await userEvent.click(
         within(line).getByRole("button", { name: "Dispatch settings", hidden: true }),
       );
     } finally {
-      window.removeEventListener("charter-settings-link", heard);
+      stop();
     }
-    expect(linked).toEqual([{ plane: PLANE, link: { group: "project.dispatch" } }]);
+    expect(linked).toEqual([
+      { level: "project", plane: PLANE, link: { group: "project.dispatch" } },
+    ]);
     // The row says the whole sentence, where a screen reader is (#3759): after its persona and
     // state (#3198), the line being one of the row's own.
     expect(rowAround(line)?.getAttribute("aria-description")).toContain(SAID);
