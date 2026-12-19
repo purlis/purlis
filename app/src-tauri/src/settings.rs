@@ -165,6 +165,21 @@ pub enum SettingsSaved {
     Refused { reasons: Vec<String> },
 }
 
+/// **The window check on a Project or Workspace settings write** (#10003, spec #9987 story 70):
+/// refused unless `window`, the window that asked, is one of `plane`'s window set, the window
+/// holding it or one of its tab windows ([`crate::planes::Showing::settings_written_from`]).
+/// Every command its tests' `WINDOW_CHECKED_WRITES` table names asks it before it writes
+/// anything.
+pub(crate) fn written_from<R: tauri::Runtime>(
+    window: &tauri::Window<R>,
+    plane: &PlaneId,
+) -> Result<(), String> {
+    use tauri::Manager as _;
+    window
+        .state::<crate::planes::Showing>()
+        .settings_written_from(window.label(), plane)
+}
+
 /// Both of this plane's settings files, and what charter says about each.
 ///
 /// On a blocking thread: the Local file's check asks git whether it is ignored.
@@ -189,15 +204,20 @@ pub async fn project_settings(
 ///
 /// `base` is the text the window read (`null`: the file was not there), so a file changed on
 /// disk since is refused rather than overwritten.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn save_project_settings(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     which: SettingsWhich,
     base: Option<String>,
     change: SettingsChange,
 ) -> Result<SettingsSaved, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     let root = held.root().to_path_buf();
     let saved =
@@ -350,9 +370,13 @@ pub enum SettingsMoved {
 ///
 /// `shared_base` and `local_base` are the texts the window read (`null`: not there), so a file
 /// changed on disk since is refused rather than overwritten.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn move_project_settings(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     to: SettingsWhich,
@@ -360,6 +384,7 @@ pub async fn move_project_settings(
     local_base: Option<String>,
     paths: Vec<Vec<SettingsStep>>,
 ) -> Result<SettingsMoved, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         move_keys(
@@ -503,14 +528,19 @@ pub struct ForgeEntry {
 ///
 /// `base` is the text the window read (`null`: not there), so a file changed on disk since is
 /// refused rather than overwritten.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn add_project_forge(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     base: Option<String>,
     entry: ForgeEntry,
 ) -> Result<EntryWritten, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || add_forge(&root, base.as_deref(), entry))
         .await
@@ -544,14 +574,19 @@ pub(crate) fn add_forge(
 ///
 /// `base` is the text the entries were drawn from, so an entry that moved or changed since is
 /// refused rather than another removed.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_project_forge(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     base: Option<String>,
     id: String,
 ) -> Result<EntryWritten, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || remove_forge(&root, base.as_deref(), &id))
         .await
@@ -594,14 +629,19 @@ pub struct ProfileEntry {
 ///
 /// `base` is the text the window read (`null`: not there), so a file changed on disk since is
 /// refused rather than overwritten.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn add_project_profile(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     base: Option<String>,
     entry: ProfileEntry,
 ) -> Result<EntryWritten, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || add_profile(&root, base.as_deref(), entry))
         .await
@@ -632,14 +672,19 @@ pub(crate) fn add_profile(
 /// Remove the profile called `id` (as the local file's `entries` list it) — refused, naming
 /// them, while a `[harness] default` uses it
 /// (`purlis_core::settings::harness_profiles::remove`).
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_project_profile(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     base: Option<String>,
     id: String,
 ) -> Result<EntryWritten, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || remove_profile(&root, base.as_deref(), &id))
         .await
@@ -672,9 +717,13 @@ pub(crate) fn remove_profile(
 /// follows in one write, and is refused the same way while one does not (#1380;
 /// `purlis_core::settings::harness_profiles::rename_everywhere`). Answers the renamed entry's
 /// identity as `added`: what its Undo renames back, the same way.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn rename_project_profile(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     base: Option<String>,
@@ -682,6 +731,7 @@ pub async fn rename_project_profile(
     to: String,
     everywhere: bool,
 ) -> Result<EntryWritten, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         rename_profile(&root, base.as_deref(), &id, &to, everywhere)
@@ -720,15 +770,20 @@ pub(crate) fn rename_profile(
 ///
 /// `base` is the text the window read (`null`: not there), so a file changed on disk since is
 /// refused rather than overwritten.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn add_sandbox_host(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     which: SettingsWhich,
     base: Option<String>,
     host: String,
 ) -> Result<EntryWritten, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     let network = planes.network().cloned();
     tauri::async_runtime::spawn_blocking(move || {
@@ -770,15 +825,20 @@ pub(crate) fn add_host(
 
 /// Remove the host called `id` (as the file's `entries` list it) from the sandbox's Internet
 /// access at `which`'s level (`purlis_core::settings::hosts::remove`).
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_sandbox_host(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     which: SettingsWhich,
     base: Option<String>,
     id: String,
 ) -> Result<EntryWritten, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     let network = planes.network().cloned();
     tauri::async_runtime::spawn_blocking(move || {
@@ -810,14 +870,19 @@ pub(crate) fn remove_host(
 /// Confirm your own host called `id` in `charter.local.toml` (#1341): one Settings did not add
 /// on this machine (a chat's edit, or a file from elsewhere) reaches nothing until it is
 /// confirmed here (`purlis_core::settings::hosts::confirm`).
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn confirm_sandbox_host(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     base: Option<String>,
     id: String,
 ) -> Result<EntryWritten, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     let network = planes.network().cloned();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1150,15 +1215,20 @@ pub async fn workspace_settings(
 ///
 /// `base` is the text the window read (`null`: the file was not there), so a file changed on
 /// disk since is refused rather than overwritten.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn save_workspace_settings(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     workspace: String,
     base: Option<String>,
     change: SettingsChange,
 ) -> Result<WorkspaceSettingsSaved, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         save_workspace(&root, &workspace, base.as_deref(), change)
@@ -1276,6 +1346,149 @@ fn value_to_core(value: SettingsValue) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **Every command that writes a Project or Workspace setting** (#10003), with the source file
+    /// it is defined in: each takes the calling window and asks [`written_from`] first, and none is
+    /// served over the session link (`purlis_session_protocol::ui::window_only`). The tests below
+    /// fail when one of them lacks the check, and when a command of this file that writes a
+    /// project's settings is missing here.
+    const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
+        ("settings.rs", "save_project_settings"),
+        ("settings.rs", "move_project_settings"),
+        ("settings.rs", "add_project_forge"),
+        ("settings.rs", "remove_project_forge"),
+        ("settings.rs", "add_project_profile"),
+        ("settings.rs", "remove_project_profile"),
+        ("settings.rs", "rename_project_profile"),
+        ("settings.rs", "add_sandbox_host"),
+        ("settings.rs", "remove_sandbox_host"),
+        ("settings.rs", "confirm_sandbox_host"),
+        ("settings.rs", "save_workspace_settings"),
+        ("sandboxing.rs", "revoke_sandbox_grant"),
+        ("personas.rs", "persona_set_profile"),
+        ("extensions.rs", "theme_choose"),
+        ("extensions.rs", "theme_levels_adopt"),
+        ("themegallery.rs", "theme_choose_option"),
+        ("dockerpools.rs", "set_project_chats_run_on"),
+        ("dockerpools.rs", "set_chats_run_on"),
+        ("dockerpools.rs", "follow_project_chats_run_on"),
+        ("dockerpools.rs", "set_send_leaves_out"),
+        ("dockerpools.rs", "set_send_from_forge"),
+        ("saving.rs", "choose_plane_mode"),
+    ];
+
+    /// The source of a file [`WINDOW_CHECKED_WRITES`] names.
+    fn source_of(file: &str) -> &'static str {
+        match file {
+            "settings.rs" => include_str!("settings.rs"),
+            "sandboxing.rs" => include_str!("sandboxing.rs"),
+            "personas.rs" => include_str!("personas.rs"),
+            "extensions.rs" => include_str!("extensions.rs"),
+            "themegallery.rs" => include_str!("themegallery.rs"),
+            "dockerpools.rs" => include_str!("dockerpools.rs"),
+            "saving.rs" => include_str!("saving.rs"),
+            other => panic!("the table names {other}, which this test does not read"),
+        }
+    }
+
+    /// The text of command `name` in `source`, from its `fn` line to its closing brace.
+    fn command_text<'a>(source: &'a str, name: &str) -> &'a str {
+        let start = source
+            .find(&format!("pub async fn {name}("))
+            .or_else(|| source.find(&format!("pub fn {name}(")))
+            .unwrap_or_else(|| panic!("no command {name} found"));
+        let rest = &source[start..];
+        let end = rest.find("\n}\n").unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    /// Every command declared in `source`, by name, with its parameter list.
+    fn commands_in(source: &str) -> Vec<(&str, &str)> {
+        source
+            // Spelled in two halves, so this line is no marker of its own.
+            .split(concat!("#[tauri::", "command]"))
+            .skip(1)
+            .filter_map(|after| {
+                let at = after.find("fn ")? + 3;
+                let rest = &after[at..];
+                let name = &rest[..rest.find('(')?];
+                let params = &rest[..rest.find(") ->").or_else(|| rest.find(")\n"))?];
+                Some((name, params))
+            })
+            .collect()
+    }
+
+    /// #10003: a Project or Workspace settings write that does not take the calling window, or
+    /// takes it and never asks the window check, is caught here.
+    #[test]
+    fn every_project_and_workspace_settings_write_takes_the_calling_window_and_checks_it() {
+        let unchecked: Vec<&str> = WINDOW_CHECKED_WRITES
+            .iter()
+            .filter(|(file, name)| {
+                let text = command_text(source_of(file), name);
+                !(text.contains("window: tauri::Window")
+                    && text.contains("settings::written_from(&window, "))
+            })
+            .map(|(_, name)| *name)
+            .collect();
+        assert!(
+            unchecked.is_empty(),
+            "these settings writes skip the window check: {unchecked:?}"
+        );
+    }
+
+    /// #10003: none of them is served over the session link either.
+    #[test]
+    fn every_project_and_workspace_settings_write_is_refused_over_the_session_link() {
+        let served: Vec<&str> = WINDOW_CHECKED_WRITES
+            .iter()
+            .map(|(_, name)| *name)
+            .filter(|name| !purlis_session_protocol::ui::window_only(name))
+            .collect();
+        assert!(
+            served.is_empty(),
+            "these settings writes are served over the session link: {served:?}"
+        );
+    }
+
+    /// #10003: a command of this file or of `dockerpools.rs` (where a workspace's pool settings
+    /// are written) that names a project is a read on the list below or a write the table names,
+    /// so a new write in either cannot skip the check unnoticed. Every project command of the
+    /// two files is a settings read or a settings write; the other files the table names hold
+    /// commands of other kinds too, so their writes are listed by hand.
+    #[test]
+    fn every_command_here_that_names_a_project_is_a_known_read_or_a_checked_write() {
+        const READS: &[&str] = &[
+            "project_settings",
+            "project_saving_in_force",
+            "workspace_settings",
+            "start_runs_on",
+            "chats_run_on",
+            "send_leaves_out",
+            "send_from_forge",
+            "project_chats_run_on",
+        ];
+        let unlisted: Vec<&str> = ["settings.rs", "dockerpools.rs"]
+            .into_iter()
+            .flat_map(|file| {
+                commands_in(source_of(file))
+                    .into_iter()
+                    .filter(|(_, params)| params.contains("PlaneId"))
+                    .map(move |(name, _)| (file, name))
+            })
+            .filter(|(file, name)| {
+                !READS.contains(name)
+                    && !WINDOW_CHECKED_WRITES
+                        .iter()
+                        .any(|(listed_file, listed)| listed_file == file && listed == name)
+            })
+            .map(|(_, name)| name)
+            .collect();
+        assert!(
+            unlisted.is_empty(),
+            "these commands name a project and are on neither list: {unlisted:?}"
+        );
+    }
 
     /// #1241: a referrer changed at another level carries that level and its target on the
     /// wire, and one changed at the entry's own level carries neither.

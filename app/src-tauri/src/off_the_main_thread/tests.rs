@@ -455,6 +455,18 @@ fn settings_reads_of_the_dispatch_grants_ask_git_off_the_thread_that_asked() {
     assert_eq!(kept.answered_on, asking);
 }
 
+/// The revoke as the window asks it, past its window check (#10003): the command takes the
+/// calling window, which only the app's own runtime hands it, so this stand-in under the same
+/// name asks what it does once the check has passed.
+#[tauri::command]
+async fn revoke_sandbox_grant(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    id: String,
+) -> Result<Vec<crate::sandboxing::SandboxGrant>, String> {
+    crate::sandboxing::revoke_and_list(&planes, plane, id).await
+}
+
 #[test]
 fn settings_reads_of_the_sandbox_grants_ask_git_off_the_thread_that_asked() {
     // #1543: the Granted list names who committed each of the project's hosts, which asks
@@ -467,7 +479,7 @@ fn settings_reads_of_the_sandbox_grants_ask_git_off_the_thread_that_asked() {
         .manage(planes)
         .invoke_handler(tauri::generate_handler![
             crate::sandboxing::sandbox_grants,
-            crate::sandboxing::revoke_sandbox_grant,
+            revoke_sandbox_grant,
         ])
         .build(tauri_context!(test = true))
         .expect("the app builds");

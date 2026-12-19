@@ -3588,10 +3588,25 @@ pub async fn sandbox_grants(
 
 /// **Revoke** on Settings' Granted list (#1348): the grant called `id` is taken out of every
 /// later start, and audited. Answers the list as it is now.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn revoke_sandbox_grant(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    id: String,
+) -> Result<Vec<SandboxGrant>, String> {
+    crate::settings::written_from(&window, &plane)?;
+    revoke_and_list(&planes, plane, id).await
+}
+
+/// [`revoke_sandbox_grant`]'s work once the window check has passed: the grant revoked, then
+/// the list as it is now.
+pub(crate) async fn revoke_and_list(
+    planes: &Planes,
     plane: PlaneId,
     id: String,
 ) -> Result<Vec<SandboxGrant>, String> {
