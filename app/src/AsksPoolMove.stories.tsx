@@ -105,7 +105,11 @@ const meta = {
     // The step a start is on, as the core answers it while the start runs (#9606).
     mockIPC((cmd) =>
       cmd === "start_chat_step"
-        ? { name: "code_send", sent: { mib: 120, of_mib: 412, all: false } }
+        ? {
+            name: "code_send",
+            sent: { mib: 120, of_mib: 412, all: false, kib_per_second: 2048, needs_secs: 146 },
+            gives_up_secs: 540,
+          }
         : null,
     );
     return () => clearMocks();
@@ -178,14 +182,18 @@ export const FromARunner: Story = {
 };
 
 /** **After Approve, the start's steps in its card** (#9606): what it is doing, in plain words,
- *  how much of the code has gone, and nothing to press until the runner answers. Tab reaches
+ *  how much of the code has gone, as a bar with its rate, the time it needs and when it gives up
+ *  (#9928), and nothing to press until the runner answers. Tab reaches
  *  Go to chat, past the step it reads. */
 export const Starting: Story = {
   args: { ask: starting },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByText("Sending the code to builds…")).toBeInTheDocument();
-    await expect(canvas.getByText(/120 of 412 MiB/)).toBeInTheDocument();
+    await expect(canvas.getByText(/120 of 412 MiB at 2\.0 MiB\/s/)).toBeInTheDocument();
+    // The code sent as a bar, and when the send gives up (#9928).
+    await expect(canvas.getByRole("progressbar", { name: "Code sent" })).toBeInTheDocument();
+    await expect(canvas.getByText(/gives up in 9 min/)).toBeInTheDocument();
     await expect(canvas.queryByRole("button", { name: "Approve" })).toBeNull();
     await expect(canvas.queryByRole("button", { name: "Refuse" })).toBeNull();
     const go = () => canvas.getByRole("button", { name: /Go to chat/ });

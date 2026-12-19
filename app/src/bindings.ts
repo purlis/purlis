@@ -4727,6 +4727,11 @@ export const commands = {
 	name: string,
 	/**  How much of its send has gone, where it is a send. */
 	sent: SentSoFar | null,
+	/**
+	 *  The seconds until its wait gives up, where it has one (#9928): a send's share of its
+	 *  pool's Longest code send.
+	 */
+	gives_up_secs: number | null,
 } | null>("start_chat_step", { start }),
 	/**
 	 *  **Forget the pool an add refused** (#7191), from the status bar: no pool was made, so the
@@ -20234,6 +20239,10 @@ export type SentSoFar = {
 	of_mib: number,
 	/**  Whether every byte of it has gone. */
 	all: boolean,
+	/**  The KiB it moves a second, over the time it has run, once that is known (#9928). */
+	kib_per_second: number | null,
+	/**  The seconds it needs yet to move the rest, at that rate (#9928). */
+	needs_secs: number | null,
 };
 
 /**  One session record, as the palette and the Sessions panel name it. */
@@ -22464,6 +22473,11 @@ export type StartStep = {
 	name: string,
 	/**  How much of its send has gone, where it is a send. */
 	sent: SentSoFar | null,
+	/**
+	 *  The seconds until its wait gives up, where it has one (#9928): a send's share of its
+	 *  pool's Longest code send.
+	 */
+	gives_up_secs: number | null,
 };
 
 /**  A chat that started: its session, and the name it was given as charter holds it. */

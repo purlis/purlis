@@ -419,7 +419,11 @@ describe("a start already running (GL-1)", () => {
   it("says the step a start is on in plain words, with the seconds since Start from the first", async () => {
     vi.useFakeTimers();
     try {
-      const readStep = vi.fn(async () => ({ name: "runner_start", sent: null }));
+      const readStep = vi.fn(async () => ({
+        name: "runner_start",
+        sent: null,
+        gives_up_secs: null,
+      }));
       render(
         <StartChat
           options={options()}
@@ -488,7 +492,11 @@ describe("a start already running (GL-1)", () => {
         <StartChat
           options={options()}
           starting
-          readStep={async () => ({ name: "a_step_from_a_newer_purlis", sent: null })}
+          readStep={async () => ({
+            name: "a_step_from_a_newer_purlis",
+            sent: null,
+            gives_up_secs: null,
+          })}
           onStart={vi.fn()}
           onApprove={vi.fn()}
           onCancel={vi.fn()}
@@ -509,12 +517,13 @@ describe("a start already running (GL-1)", () => {
     vi.useFakeTimers();
     try {
       const sent = [
-        { mib: 120, of_mib: 412, all: false },
-        { mib: 300, of_mib: 412, all: false },
+        { mib: 120, of_mib: 412, all: false, kib_per_second: null, needs_secs: null },
+        { mib: 300, of_mib: 412, all: false, kib_per_second: null, needs_secs: null },
       ];
       const readStep = vi.fn(async () => ({
         name: "code_send",
         sent: (sent.length > 1 ? sent.shift() : sent[0]) ?? null,
+        gives_up_secs: null,
       }));
       render(
         <StartChat

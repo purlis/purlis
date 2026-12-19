@@ -754,7 +754,7 @@ export const StartingOnAPool: Story = {
   args: {
     runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
     starting: true,
-    readStep: () => Promise.resolve({ name: "runner_start", sent: null }),
+    readStep: () => Promise.resolve({ name: "runner_start", sent: null, gives_up_secs: null }),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],
   play: async ({ userEvent }) => {
@@ -781,7 +781,11 @@ export const StartingWithALargeSend: Story = {
     runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
     starting: true,
     readStep: () =>
-      Promise.resolve({ name: "code_send", sent: { mib: 120, of_mib: 412, all: false } }),
+      Promise.resolve({
+        name: "code_send",
+        sent: { mib: 120, of_mib: 412, all: false, kib_per_second: null, needs_secs: null },
+        gives_up_secs: null,
+      }),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],
   play: async () => {
@@ -797,7 +801,8 @@ export const StartingOnAStepItHasNoWordsFor: Story = {
   args: {
     runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
     starting: true,
-    readStep: () => Promise.resolve({ name: "a_step_from_a_newer_purlis", sent: null }),
+    readStep: () =>
+      Promise.resolve({ name: "a_step_from_a_newer_purlis", sent: null, gives_up_secs: null }),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],
   play: async () => {

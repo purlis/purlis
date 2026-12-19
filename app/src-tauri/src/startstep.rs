@@ -16,6 +16,9 @@ pub struct StartStep {
     pub name: String,
     /// How much of its send has gone, where it is a send.
     pub sent: Option<SentSoFar>,
+    /// The seconds until its wait gives up, where it has one (#9928): a send's share of its
+    /// pool's Longest code send.
+    pub gives_up_secs: Option<u32>,
 }
 
 /// **How much of a step's send has gone** (#3070), in whole MiB.
@@ -27,6 +30,10 @@ pub struct SentSoFar {
     pub of_mib: u32,
     /// Whether every byte of it has gone.
     pub all: bool,
+    /// The KiB it moves a second, over the time it has run, once that is known (#9928).
+    pub kib_per_second: Option<u32>,
+    /// The seconds it needs yet to move the rest, at that rate (#9928).
+    pub needs_secs: Option<u32>,
 }
 
 /// **The step under way for the Start `start`**, or none: it has not begun one, has ended, or
@@ -35,16 +42,25 @@ pub struct SentSoFar {
 #[specta::specta]
 pub fn start_chat_step(start: String) -> Option<StartStep> {
     let start = purlis_session_protocol::steps::StartId::parse(&start)?;
-    let now = purlis_session_protocol::steps::now_for(&start)?;
-    let mib = |mib: u64| u32::try_from(mib).unwrap_or(u32::MAX);
-    Some(StartStep {
+    purlis_session_protocol::steps::now_for(&start).map(step_of)
+}
+
+/// **`now` as the window shows it** (#3070, #9928): whole MiB, and its rate and times in whole
+/// KiB and seconds.
+fn step_of(now: purlis_session_protocol::steps::Now) -> StartStep {
+    let whole = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+    let _ = whole;
+    StartStep {
         name: now.name.to_owned(),
         sent: now.moved.map(|(moved, of)| SentSoFar {
-            mib: mib(moved >> 20),
-            of_mib: mib(of.div_ceil(1 << 20)),
+            mib: whole(moved >> 20),
+            of_mib: whole(of.div_ceil(1 << 20)),
             all: moved >= of,
+            kib_per_second: None,
+            needs_secs: None,
         }),
-    })
+        gives_up_secs: None,
+    }
 }
 
 #[cfg(test)]
@@ -72,6 +88,7 @@ mod tests {
             Some(StartStep {
                 name: "runner_start".to_owned(),
                 sent: None,
+                gives_up_secs: None,
             })
         );
         assert_eq!(no_id, None);
@@ -103,6 +120,8 @@ mod tests {
                 mib: 412,
                 of_mib: 413,
                 all: false,
+                kib_per_second: None,
+                needs_secs: None,
             })
         );
         assert_eq!(
@@ -111,6 +130,8 @@ mod tests {
                 mib: 412,
                 of_mib: 413,
                 all: true,
+                kib_per_second: None,
+                needs_secs: None,
             })
         );
 
@@ -122,8 +143,38 @@ mod tests {
                     mib: 120,
                     of_mib: 413,
                     all: false,
+                    kib_per_second: None,
+                    needs_secs: None,
                 }),
+                gives_up_secs: None,
             })
+        );
+    }
+
+    /// **A send says its rate, the time it needs yet and when it gives up** (#9928), in whole KiB
+    /// and seconds, so the card reads them as Start chat reads the MiB.
+    #[test]
+    fn a_send_says_its_rate_the_time_it_needs_and_when_it_gives_up() {
+        use std::time::Duration;
+        let said = super::step_of(steps::Now {
+            name: "code_send",
+            moved: Some((120 << 20, 412 << 20)),
+            took: Duration::from_secs(60),
+            left: Some(Duration::from_millis(540_400)),
+        });
+        assert_eq!(
+            said,
+            StartStep {
+                name: "code_send".to_owned(),
+                sent: Some(SentSoFar {
+                    mib: 120,
+                    of_mib: 412,
+                    all: false,
+                    kib_per_second: Some(2048),
+                    needs_secs: Some(146),
+                }),
+                gives_up_secs: Some(540),
+            }
         );
     }
 }
