@@ -99,6 +99,14 @@ pub enum Answered {
     /// yet, and it starts by itself once memory frees. The chat is told again, in one of the
     /// words above, when it starts or gives up.
     WaitingOnMemory,
+    /// The person allowed it, or it needed no answer, and its start is under way (#9928):
+    /// [`Handback::summary`] is where it has got to. A later word on the same dispatch takes
+    /// the place of one its chat has not read ([`leave_at`]), so stages never pile up.
+    Starting,
+    /// **purlis closed while it waited on the person or started** (#9928): nothing of it runs,
+    /// and its chat may dispatch it again. Written at the next launch, from the record of what
+    /// waited.
+    Lost,
 }
 
 /// What purlis says of a chat the operator stopped ([`Handback::stopped`]).
@@ -1445,6 +1453,7 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
              memory to spare.** This chat is told on a later turn when it starts or gives up; \
              there is nothing to dispatch again."
         ),
+        Answered::Starting | Answered::Lost => String::new(),
     };
     format!("{heading}\n{}", quoted.join("\n"))
 }
@@ -1955,6 +1964,83 @@ mod tests {
         );
     }
 
+    // ----- a start under way, and one lost (#9928) -----------------------------------------
+
+    #[test]
+    fn a_start_under_way_is_told_in_purlis_s_words_with_where_it_has_got_to_quoted() {
+        let told = context(
+            &[answered(
+                Answered::Starting,
+                "sending the code to pool lab: 120 of 800 MiB",
+            )],
+            false,
+        )
+        .expect("context");
+        assert_eq!(
+            told,
+            "⬢ **Your dispatch `check the queue` is starting.** Where its start has got to is \
+             quoted below. This chat is told again when it starts or stops; there is nothing to \
+             dispatch again.\n\
+             > sending the code to pool lab: 120 of 800 MiB"
+        );
+    }
+
+    #[test]
+    fn a_dispatch_lost_as_purlis_closed_is_told_to_dispatch_it_again() {
+        let told = context(
+            &[answered(Answered::Lost, "it was sending the code to pool lab")],
+            false,
+        )
+        .expect("context");
+        assert_eq!(
+            told,
+            "⬢ **purlis closed while your dispatch `check the queue` waited or started, so it \
+             was lost.** Nothing of it runs. Dispatch it again if it is still wanted: the \
+             person is asked again where they were asked before.\n\
+             > it was sending the code to pool lab"
+        );
+    }
+
+    #[test]
+    fn a_later_word_on_a_start_takes_the_place_of_one_still_unread() {
+        // Notes never pile up for a chat that has not had a turn (#9928): the latest stage of a
+        // start is all it is handed, and the start's last word takes the place of every stage.
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        let stage = |detail: &str| answered(Answered::Starting, detail);
+        leave(root, For::Chat(3), &stage("holding the project")).unwrap();
+        leave(root, For::Chat(3), &stage("sending the code")).unwrap();
+        let other = Handback {
+            from: "another task".to_owned(),
+            ..stage("holding the project")
+        };
+        leave(root, For::Chat(3), &other).unwrap();
+        let report = a_report("a chat's report, never folded");
+        leave(root, For::Chat(3), &report).unwrap();
+        assert_eq!(
+            take(root, For::Chat(3)),
+            [stage("sending the code"), other.clone(), report.clone()]
+        );
+
+        leave(root, For::Chat(3), &stage("sending the code")).unwrap();
+        leave(root, For::Chat(3), &report).unwrap();
+        let started = answered(Answered::Started, "running as devops");
+        leave(root, For::Chat(3), &started).unwrap();
+        assert_eq!(take(root, For::Chat(3)), [report, started]);
+    }
+
+    #[test]
+    fn a_start_under_way_is_not_kept_for_the_workspace_once_its_chat_closes() {
+        // Its last word is, as any word on a dispatch is; the stage it was at says nothing to
+        // the next chat there.
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        let stage = answered(Answered::Starting, "sending the code");
+        leave(root, For::Chat(3), &stage).unwrap();
+        assert!(orphan(root, 3).is_empty());
+        assert!(take(root, For::Place(&Place::Workspace("ops".to_owned()))).is_empty());
+    }
+
     #[test]
     fn a_new_answer_reads_back_and_the_older_answers_keep_the_words_they_were_written_in() {
         // Each answer as it is written to the store; the older three as every file before the
@@ -1964,6 +2050,8 @@ mod tests {
             (Answered::KeptBlocked, "\"kept_blocked\""),
             (Answered::NotStarted, "\"not_started\""),
             (Answered::WaitingOnMemory, "\"waiting_on_memory\""),
+            (Answered::Starting, "\"starting\""),
+            (Answered::Lost, "\"lost\""),
         ] {
             assert_eq!(serde_json::to_string(&how).unwrap(), word);
             assert_eq!(serde_json::from_str::<Answered>(word).unwrap(), how);
@@ -2017,6 +2105,8 @@ mod tests {
                 Answered::KeptBlocked,
                 Answered::NotStarted,
                 Answered::WaitingOnMemory,
+                Answered::Starting,
+                Answered::Lost,
             ] {
                 let file = Handback {
                     from: forged.to_owned(),
