@@ -97,6 +97,8 @@ struct Desktop {
     decided: Arc<Mutex<Vec<crate::sandbox::reach::Decision>>>,
     relaying: Arc<Relaying>,
     numbers: Arc<Mutex<Vec<u64>>>,
+    /// Every line its host handed on, as the window read it.
+    told: Arc<Mutex<Vec<Heard>>>,
 }
 
 /// A host the person may allow the composed chat live.
@@ -145,8 +147,10 @@ fn a_desktop_saying(
     let ran: Arc<Mutex<Vec<String>>> = Arc::default();
     let decided: Arc<Mutex<Vec<crate::sandbox::reach::Decision>>> = Arc::default();
     let numbers: Arc<Mutex<Vec<u64>>> = Arc::default();
+    let told: Arc<Mutex<Vec<Heard>>> = Arc::default();
     let relaying = Relaying::new({
         let (host, there, numbers) = (Arc::clone(&host), Arc::clone(there), Arc::clone(&numbers));
+        let told = Arc::clone(&told);
         Box::new(move |id, heard| {
             if !there.load(Ordering::SeqCst) {
                 return false;
@@ -154,6 +158,7 @@ fn a_desktop_saying(
             numbers.lock().unwrap().push(id);
             let heard: Heard =
                 serde_json::from_str(&serde_json::to_string(heard).unwrap()).unwrap();
+            told.lock().unwrap().push(heard.clone());
             let host = Arc::clone(&host);
             let reply: Reply = Arc::new(move |replied: Replied| {
                 let replied: Replied =
@@ -208,6 +213,7 @@ fn a_desktop_saying(
         decided,
         relaying,
         numbers,
+        told,
     }
 }
 
@@ -621,6 +627,82 @@ fn a_command_its_host_armed_no_tool_for_is_refused_there_and_never_handed_on() {
         "the window was asked nothing"
     );
     assert!(desktop.ran.lock().unwrap().is_empty());
+}
+
+/// **A program its persona declares no tool for** (#9736): its host tells its desktop the names
+/// the window builds the declaring line from, never a value or an argument, and refuses the run
+/// as before, with nothing handed on to run.
+#[test]
+fn a_program_its_persona_declares_no_tool_for_is_told_to_its_desktop_by_name_and_refused() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(true));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let mut ask = kubectl_asked();
+    ask.secret_exec.vault = "db".into();
+    ask.secret_exec.env = vec!["PGPASSWORD=pass".into()];
+    ask.secret_exec.file = vec!["PGSSLCERT=cert".into()];
+    ask.secret_exec.command = vec![
+        "/usr/local/bin/psql".into(),
+        "--the-runs-own-argument".into(),
+    ];
+
+    let (written, _asker, done) = an_exec_through(desktop.host, ask);
+
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert!(
+        matches!(the_frame(&written), brokered::Frame::Refused { .. }),
+        "{}",
+        said(&written)
+    );
+    let told = desktop.told.lock().unwrap().clone();
+    assert_eq!(
+        told,
+        [Heard::Undeclared(crate::hookwire::UndeclaredProgram {
+            chat: COMPOSED,
+            persona: "devops".into(),
+            program: "psql".into(),
+            vault: "db".into(),
+            values: vec![
+                crate::hookwire::HandOver {
+                    var: "PGPASSWORD".into(),
+                    key: "pass".into(),
+                    handed: "env".into(),
+                },
+                crate::hookwire::HandOver {
+                    var: "PGSSLCERT".into(),
+                    key: "cert".into(),
+                    handed: "file".into(),
+                },
+            ],
+        })]
+    );
+    let line = serde_json::to_string(&told[0]).unwrap();
+    assert!(!line.contains("the-runs-own-argument"), "{line}");
+    assert!(desktop.heard.lock().unwrap().is_empty(), "nothing handed on");
+    assert!(desktop.ran.lock().unwrap().is_empty());
+}
+
+/// A tool its persona does declare, refused for another reason, is no undeclared program: its
+/// desktop is told nothing, since there is no line to add.
+#[test]
+fn a_declared_tool_refused_for_another_reason_tells_its_desktop_nothing() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(true));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let mut ask = kubectl_asked();
+    ask.secret_exec.vault = "another".into();
+
+    let (written, _asker, done) = an_exec_through(desktop.host, ask);
+
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert!(
+        matches!(the_frame(&written), brokered::Frame::Refused { .. }),
+        "{}",
+        said(&written)
+    );
+    assert!(desktop.told.lock().unwrap().is_empty());
 }
 
 #[test]
