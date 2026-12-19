@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797667744740,
+  "lastUpdate": 1797672831443,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80598,6 +80598,48 @@ window.BENCHMARK_DATA = {
             "value": 100.49936149999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.029, 100.071, 100.499, 101.221, 101.948 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f28b01003716f8761e68fb9e2434a443a8546ac0",
+          "message": "A persona may declare several named tools for one program, each allowed on its own (#6966) (#9958)\n\n* Test: several named tools for one program, each allowed on its own (#6966)\n\nRed until the next commit: a tool's key is its name and program = names what it\nruns. The tests pin each name's own line, Allow, caution and values; a bare\nprogram name and a shim's path; two names never sharing a credential; and a\npool's standing Allow never inherited by another name or program.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA67SMHFZ592WA68EHDM6PEY\nPurlis-Persona: steward\n\n* A persona may declare several named tools for one program (#6966)\n\nA tool's key is its name; program = \"<prog>\" names the program it runs where\nthat is another. Without it the name is the program, so every existing line\nreads, and is allowed, exactly as before.\n\nEach name is its own Allow line (\"sentry-read (runs curl) with ...\"), its own\npart of the persona's Allow digest, and its own caution, judged by its program\n(T-4). The program is checked as a name is (T-6: a plain name, no shell,\ninterpreter or forge, and found and resolved where no chat writes). A chat\nruns one by its name, through a shim of that name, with that tool's values\nalone; a shim's run by the program's path is the one tool of that program\nwhose values it asks for, since two names for one program never share a key\nof one vault. The program's bare name says which names run it. A Run grant is\nnever offered for a program a named tool runs, and a named tool's args hold\nover one. A pool's standing Allow stays keyed by name and bound to the whole\nline, so a rename or a new program asks again.\n\nCloses #6966\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA67SMHFZ592WA68EHDM6PEY\nPurlis-Persona: steward\n\n* Docs: named tools in the plane format, ADR 0067 and the changelog (#6966)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA67SMHFZ592WA68EHDM6PEY\nPurlis-Persona: steward\n\n* Review fixes: one program by the file found, the program on a runner, wording (#6966)\n\n- Two names for one program never share a credential when the program is\n  spelled in another case, or when both resolve to one file through a link.\n  This is checked when the chat starts.\n- A run that several armed names would take now runs none of them.\n- On a runner, a named tool whose program is absent names that program. Its\n  refusing shim never looks for the tool's name on PATH.\n- A program found to run whatever it is told is named in the refusal.\n- A forge name is refused as the name of a tool that sets program.\n- The plane format, ADR amendment and changelog now say each name is its own\n  line in the persona's Allow and its own standing Allow on a pool. The\n  changelog also covers pools that run mixed versions.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA67SMHFZ592WA68EHDM6PEY\nPurlis-Persona: steward\n\n* Test: a refusal through a link names the program found (#6966)\n\nTwo existing tests expected the tool's name in the sentence for a program\nthat runs whatever it is told. The review fix N1 changed that sentence on\npurpose: it now names the program found through the link.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA67SMHFZ592WA68EHDM6PEY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T08:51:00Z",
+          "tree_id": "433a9496dd27b2d6c60074c7f0664d10e69a9da5",
+          "url": "https://github.com/purlis/purlis/commit/f28b01003716f8761e68fb9e2434a443a8546ac0"
+        },
+        "date": 1797672813894,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6890210000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.671, 0.674, 0.689, 0.693, 0.713 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6696825,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.417, 16.572, 16.670, 16.675, 16.707 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.589132,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.915, 101.117, 101.589, 102.180, 102.317 ms"
           }
         ]
       }
