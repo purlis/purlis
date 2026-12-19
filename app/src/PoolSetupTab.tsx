@@ -24,7 +24,7 @@ import {
   InstallStep,
 } from "./poolsetup/ClusterSteps";
 import { ConnectStep } from "./poolsetup/ConnectStep";
-import { Action, Recommended, Say, SeeWhat, StepHead } from "./poolsetup/parts";
+import { Action, Recommended, SeeWhat, StepHead } from "./poolsetup/parts";
 import { GET_HELP_SAYS, GetHelp, PoolSetupPlane } from "./poolsetup/GetHelp";
 import { IdentityStep } from "./poolsetup/IdentityStep";
 import { NOTHING_CHOSEN, PoolStep, type Chosen } from "./poolsetup/PoolStep";
@@ -42,7 +42,6 @@ import {
   removePool,
   startANewPoolSetup,
   startPoolSetupOn,
-  startPoolSetupOver,
   usePools,
   usePoolSetupStart,
 } from "./pools";
@@ -69,11 +68,11 @@ import { STEP_STATES, StepList, type StepState } from "./ui/steps/Steps";
  * value marked, and See what this does, with the commands the button runs ({@link SeeWhat}). A pool
  * made by hand under the name typed is noticed, and setup follows it.
  *
- * **Add a pool… starts a new pool's setup** (#6256): from its first step, the name empty and one
- * no pool has recommended. A new pool's setup started and not finished is gone on with instead,
- * and the tab says so, with Start over. A finished pool's setup is reached only from its own Open
- * setup, and its last screen offers Add another pool. Each start draws the tab from its first
- * read ({@link usePoolSetupStart}).
+ * **Add a pool… starts a new pool's setup** (#6256, #9925): always from its first step, the name
+ * empty and one no pool has recommended. A setup left unfinished is never gone on with here: its
+ * pool's row in Pools offers Finish setup, which opens that pool's own setup, as Open setup does
+ * for a finished one. Its last screen offers Add another pool. Each start draws the tab from its
+ * first read ({@link usePoolSetupStart}).
  *
  * Every step has its screen. Forge sign-in signs the person in to their forge in place, as
  * Settings › Accounts does (#8244). Try it ends setup on a real chat started on the pool (#4483),
@@ -405,21 +404,12 @@ export function PoolSetupTab(props: TabProps) {
   const start = usePoolSetupStart();
   return (
     <PoolSetupPlane.Provider value={props.plane}>
-      <PoolSetupGuide key={start.count} {...props} continuing={start.continuing} />
+      <PoolSetupGuide key={start.count} {...props} />
     </PoolSetupPlane.Provider>
   );
 }
 
-function PoolSetupGuide({
-  plane,
-  workspace,
-  onOpenChat,
-  onOpenPools,
-  continuing,
-}: TabProps & {
-  /** Add went on with a new pool's unfinished setup: the tab says so, with Start over. */
-  continuing: boolean;
-}) {
+function PoolSetupGuide({ plane, workspace, onOpenChat, onOpenPools }: TabProps) {
   const [read, setRead] = useState<Read>({ state: "reading" });
   const [showing, setShowing] = useState<string>();
   const [trouble, setTrouble] = useState<string>();
@@ -643,26 +633,6 @@ function PoolSetupGuide({
               >
                 {trouble}
               </Notice>
-            )}
-            {continuing && setup.at !== null && (
-              <Say
-                tone="news"
-                title="Continuing the pool you started"
-                actions={
-                  <Button
-                    onPress={() => {
-                      setTrouble(undefined);
-                      void startPoolSetupOver().then((why) => why && setTrouble(why));
-                    }}
-                  >
-                    Start over
-                  </Button>
-                }
-              >
-                {madePool === null
-                  ? "Your choices so far are filled in. Start over to begin a new pool from the first step."
-                  : `Start over to begin a new pool from the first step. Pool ${madePool} stays, in Settings, under Pools.`}
-              </Say>
             )}
             {step?.id === "where" ? (
               <Where

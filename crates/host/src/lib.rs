@@ -110,7 +110,7 @@ pub use connector::{
     BeforeEach, BeforeEachChecked, CommandConnector, Connected, NotChecked, Prepare, Prepared,
 };
 #[cfg(unix)]
-pub use hearing::{Channel, HandOn, Hear, HearsNothing, TurnToUndo};
+pub use hearing::{Channel, HandOn, Hear, HearsNothing, InABranchFolder, TurnToUndo};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,

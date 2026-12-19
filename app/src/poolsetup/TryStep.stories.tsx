@@ -9,7 +9,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { PoolSetupCheck, PoolSetupStep } from "../bindings";
+import type { PoolSetupCheck, PoolSetupCodeSize, PoolSetupStep } from "../bindings";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { TryStep } from "./TryStep";
 
@@ -235,6 +235,98 @@ export const LinkRoundTrip: Story = {
         "A docker command on dev-box answers in 48 ms, from start to answer.",
       ),
     ).toBeVisible();
+    const start = canvas.getByRole("button", { name: "Start a test chat" });
+    start.focus();
+    await expect(start).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/** What the core measured of this workspace's largest clone against dev-box's limit (#9925). */
+const OVER: PoolSetupCodeSize = {
+  workspace: "smart-ide",
+  clone: "purlis",
+  mib: 2550,
+  limit_mib: 1024,
+  over: {
+    key: "codeSize",
+    said: "it needs 2550 MiB, over this pool's limit of 1024 MiB (Largest code sent to a runner): raise it to 3200 MiB",
+    raise_to: 3200,
+    older_runner: null,
+  },
+};
+
+/** The core of a pool whose limit holds `measured` until the limit is raised. */
+const measuring = (measured: PoolSetupCodeSize) => () => {
+  let raised = false;
+  mockIPC((cmd) => {
+    if (cmd === "pool_setup_try") return new Promise(() => undefined);
+    if (cmd === "pool_setup_code_size")
+      return raised ? { ...measured, limit_mib: null, over: null } : measured;
+    if (cmd === "pool_limit_set") {
+      raised = true;
+      return null;
+    }
+    return null;
+  });
+};
+
+/**
+ * **This workspace's largest clone is over the pool's limit** (#9925): said before the try, by the
+ * clone's name, with the limit that holds it one press away, so the first chat isn't refused only
+ * once its code is sent.
+ */
+export const TheCodeIsOverThePoolsLimit: Story = {
+  beforeEach: measuring(OVER),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText("purlis is over dev-box's code limit");
+    const raise = canvas.getByRole("button", { name: "Raise the limit to 3200 MiB" });
+    raise.focus();
+    await expect(raise).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/**
+ * The limit raised from Try it: the notice and its button go, the line that says the new limit
+ * takes the keyboard, and Tab goes on to the try (#9925).
+ */
+export const TheLimitIsRaised: Story = {
+  beforeEach: measuring(OVER),
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    const raise = await canvas.findByRole("button", { name: "Raise the limit to 3200 MiB" });
+    raise.focus();
+    await userEvent.keyboard("{Enter}");
+    const said = await canvas.findByRole("status");
+    await expect(said).toHaveTextContent("dev-box's code limit is now 3200 MiB.");
+    await untilFocused(() => said, "the line that says the new limit, once raised");
+    await expect(canvas.queryByText("purlis is over dev-box's code limit")).toBeNull();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Start a test chat" })).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/** Code past the most the limit can be: said, with no value to raise it to (#9925). */
+export const TheCodeIsOverTheMostALimitCanBe: Story = {
+  beforeEach: measuring({
+    workspace: "smart-ide",
+    clone: "purlis",
+    mib: 70000,
+    limit_mib: 1024,
+    over: {
+      key: "codeSize",
+      said: "it needs 70000 MiB, over this pool's limit of 1024 MiB (Largest code sent to a runner), more than this limit can be: send less than 65536 MiB",
+      raise_to: null,
+      older_runner: null,
+    },
+  }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText("purlis is over dev-box's code limit");
+    await expect(canvas.queryByRole("button", { name: /Raise the limit/ })).toBeNull();
     const start = canvas.getByRole("button", { name: "Start a test chat" });
     start.focus();
     await expect(start).toHaveFocus();

@@ -148,6 +148,7 @@ fn brokered() -> (Fixture, String, Left) {
             unsandboxed: false,
             open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
+            confined: false,
             policy: None,
             unreadable: Vec::new(),
             config: None,
