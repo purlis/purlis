@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797695555239,
+  "lastUpdate": 1797698596747,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81018,6 +81018,48 @@ window.BENCHMARK_DATA = {
             "value": 102.172235,
             "unit": "ms",
             "extra": "median of 5 runs: 101.508, 101.565, 102.172, 102.369, 102.614 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "724bca0285afe47bf6811e3174a48974c1cef664",
+          "message": "With no window, the host holds an end of turn for what it waits on (#2244) (#10014)\n\n* With no window, the host holds an end of turn for what it waits on (#2244)\n\nThe host's kept board read a turn's end with nothing said of what a chat\nwaits on, so every end of turn was raised while no window held the project.\nIt now reads each chat's task links from the project's reopen record, the\nrecord the window keeps them in: a turn that ends while a task below still\nowes its report and runs, or a task's turn while its dispatcher runs, is\nheld; a program that ends with no window settles each held end that waits\non nothing now. A window that comes back takes the held end whole.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA72EHMSJ1MV8133GD0HTFA3\nPurlis-Persona: steward\n\n* Tests: with no window, a task and its dispatcher never hold each other (#2244)\n\nThe tests first, with the seams they need and the behaviour as it was:\nwhich programs the host runs, and the window going. The mutual hold, a\ntask the host does not run and a task that reported as the window went\nare expected to fail here.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA78SAS32H74CNXZED7XJGVD\nPurlis-Persona: steward\n\n* With no window, a task and its dispatcher never hold each other (#2244)\n\nA task's end of turn now waits on its dispatcher only while that\ndispatcher is in a turn, never while its own end is held or waits on the\nperson: with no window nothing types it a line, so the two held ends\nwould never be raised. The host settles the board after each turn's end\nheard with no window and as the window goes, and counts only the chats\nwhose programs it runs, so a chat on a pool or one its vendor runs holds\nno turn. The ADR 0068 amendment says so, with a task that reported as\nthe window went and ends the window held for its own reasons.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA78SAS32H74CNXZED7XJGVD\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T15:55:00Z",
+          "tree_id": "62b522b6433204e6ce910ed2cbc267e33da91a9d",
+          "url": "https://github.com/purlis/purlis/commit/724bca0285afe47bf6811e3174a48974c1cef664"
+        },
+        "date": 1797698579815,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4567835,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.443, 0.449, 0.457, 0.459, 0.468 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.328167999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.271, 16.311, 16.328, 16.463, 16.558 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.52168449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.498, 100.968, 101.522, 101.731, 102.613 ms"
           }
         ]
       }
