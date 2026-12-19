@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import type { EntryReferrer } from "./driver";
 import { LEVELS, type GroupLink, type Level } from "./groups";
+import { leaveSettingsFor } from "./leaving";
 
 /**
  * **Deep links into Settings** (SE-22, #1172; the spec on #558, V89c). A group's stable id
@@ -129,11 +130,17 @@ export const SETTINGS_ACTION = "charter-settings-action";
 /** What a link out of Settings asked of a project's window: which project, and the row's id. */
 export type SettingsActionAsk = { plane: string; action: string };
 
-/** Asks the window of the project `plane` to run the catalogue's row `action`. */
+/** Asks the window of the project `plane` to run the catalogue's row `action`: from Settings,
+ *  once Settings has closed and the project offers it (`leaving.ts`). */
 export function askSettingsAction(plane: string, action: string): void {
-  window.dispatchEvent(
-    new CustomEvent<SettingsActionAsk>(SETTINGS_ACTION, { detail: { plane, action } }),
-  );
+  leaveSettingsFor({
+    plane,
+    row: action,
+    go: () =>
+      window.dispatchEvent(
+        new CustomEvent<SettingsActionAsk>(SETTINGS_ACTION, { detail: { plane, action } }),
+      ),
+  });
 }
 
 /**
@@ -155,9 +162,13 @@ export type ProfileSignOutAsk = { plane: string; profile: string; pool: string }
 
 /** Asks the window of the project `plane` to sign `profile` out on pool `pool`'s runner. */
 export function askProfileSignOut(plane: string, profile: string, pool: string): void {
-  window.dispatchEvent(
-    new CustomEvent<ProfileSignOutAsk>(PROFILE_SIGN_OUT, { detail: { plane, profile, pool } }),
-  );
+  leaveSettingsFor({
+    plane,
+    go: () =>
+      window.dispatchEvent(
+        new CustomEvent<ProfileSignOutAsk>(PROFILE_SIGN_OUT, { detail: { plane, profile, pool } }),
+      ),
+  });
 }
 
 /** What Sign in asked of a project's window: which project, the profile's name, the plan's
@@ -181,11 +192,15 @@ export function askProfileSignIn(
   pool?: string,
   device?: boolean,
 ): void {
-  window.dispatchEvent(
-    new CustomEvent<ProfileSignInAsk>(PROFILE_SIGN_IN, {
-      detail: { plane, profile, provider, pool, device },
-    }),
-  );
+  leaveSettingsFor({
+    plane,
+    go: () =>
+      window.dispatchEvent(
+        new CustomEvent<ProfileSignInAsk>(PROFILE_SIGN_IN, {
+          detail: { plane, profile, provider, pool, device },
+        }),
+      ),
+  });
 }
 
 /**
@@ -208,7 +223,10 @@ export type ThemeChatAsk = {
 
 /** Asks the window of the project `ask.plane` to open a theme chat. */
 export function askThemeChat(ask: ThemeChatAsk): void {
-  window.dispatchEvent(new CustomEvent<ThemeChatAsk>(THEME_CHAT, { detail: ask }));
+  leaveSettingsFor({
+    plane: ask.plane,
+    go: () => window.dispatchEvent(new CustomEvent<ThemeChatAsk>(THEME_CHAT, { detail: ask })),
+  });
 }
 
 /** The catalogue's rows a link out of Settings runs, by the ids `actions.ts` gives them. */

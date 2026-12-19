@@ -91,3 +91,10 @@ export function hearSettingsShown(hear: (at: SettingsAt) => void): () => void {
     hearing.delete(hear);
   };
 }
+
+/**
+ * **What the window holding a project hears a tab window of it ask** (#10012, spec #9987 §
+ * Windows): a tab window shows no Settings of its own, so its ways in reach the holder through
+ * `ask_settings_in_holder`, which brings that window forward and tells it this.
+ */
+export const SETTINGS_ASKED_HERE = "settings-asked-here";

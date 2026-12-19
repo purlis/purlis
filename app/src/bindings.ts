@@ -501,6 +501,7 @@ export const commands = {
 	 *  on a chat that is in another window, asks this rather than taking the project in twice.
 	 */
 	showWindowHolding: (plane: PlaneId) => __TAURI_INVOKE<string | null>("show_window_holding", { plane }),
+	askSettingsInHolder: (at: SettingsInHolder) => typedError<string, string>(__TAURI_INVOKE("ask_settings_in_holder", { at })),
 	/**
 	 *  **Move to new window** (`to` null) or **Move to window ▸** (`to` a window of the project,
 	 *  `0` the project window): the `tab`th tab of the asking window, or the pane at `pane` in it
@@ -23136,6 +23137,11 @@ export type SvgShape = {
 export type SwitchHeld = "policy" | "pool" | "your_level" | "no_conversation";
 
 /**  One tab window: the project it is of, and its number in that project's record. */
+export type SettingsInHolder = { level: SettingsLevel, plane: PlaneId, workspace: string | null, link: SettingsLinkAsked | null, origin: SettingsOriginAsked | null }
+export type SettingsLevel = "you" | "project" | "workspace" | "persona"
+export type SettingsLinkAsked = { group: string, workspace: string | null, setting: string | null, control: SettingsControl | null }
+export type SettingsControl = { words: string, about: string | null }
+export type SettingsOriginAsked = { plane: PlaneId, chat: number, window: number | null }
 export type TabWindow = {
 	plane: PlaneId,
 	/**  Never `0`, which is the project window. */

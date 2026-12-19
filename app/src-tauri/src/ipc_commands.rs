@@ -99,6 +99,7 @@ macro_rules! app_commands {
                 windows::projects_handed,
                 windows::charter_windows,
                 windows::show_window_holding,
+                windows::ask_settings_in_holder,
                 tabwindows::move_to_window,
                 tabwindows::pane_used,
                 tabwindows::press_elsewhere,

@@ -705,6 +705,7 @@ export const commands = {
 	removePhone: __WINDOW_ONLY_RESULT,
 	setPhoneRoute: __WINDOW_ONLY_RESULT,
 	pairPhone: __WINDOW_ONLY_RESULT,
+	askSettingsInHolder: __WINDOW_ONLY_RESULT,
 	confirmPhone: __WINDOW_ONLY_RESULT,
 	cancelPhonePairing: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */

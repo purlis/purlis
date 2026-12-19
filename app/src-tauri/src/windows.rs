@@ -383,6 +383,97 @@ pub fn show_window_holding(
     Some(label)
 }
 
+/// The event the window holding a project is sent to show Settings for it: what a tab window of
+/// the project asked ([`SettingsInHolder`]), through [`ask_settings_in_holder`].
+pub const SETTINGS_ASKED_HERE: &str = "settings-asked-here";
+
+/// The level Settings is asked at, as the window's own `Level` spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SettingsLevel {
+    You,
+    Project,
+    Workspace,
+    Persona,
+}
+
+/// A setting's control a link into Settings lands on: its label's words, and the one whose name
+/// holds `about` where several say them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct SettingsControl {
+    pub words: String,
+    pub about: Option<String>,
+}
+
+/// A link into Settings: the group, the workspace it is about, the setting and its control.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct SettingsLinkAsked {
+    pub group: String,
+    pub workspace: Option<String>,
+    pub setting: Option<String>,
+    pub control: Option<SettingsControl>,
+}
+
+/// The chat a way into Settings came from: its project, its number, and the tab window it is
+/// shown in.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct SettingsOriginAsked {
+    pub plane: PlaneId,
+    pub chat: u32,
+    pub window: Option<u32>,
+}
+
+/// **What a tab window asks the window holding its project to show** (spec #9987 § Windows):
+/// Settings at `level` for `plane`, with the workspace, the link and the origin a way in gave.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct SettingsInHolder {
+    pub level: SettingsLevel,
+    pub plane: PlaneId,
+    pub workspace: Option<String>,
+    pub link: Option<SettingsLinkAsked>,
+    pub origin: Option<SettingsOriginAsked>,
+}
+
+/// **Ask Settings in the holder** (#10012, spec #9987 § Windows): a tab window shows no Settings
+/// of its own, so ⌘, and every settings link in it bring the window holding `at.plane` to the
+/// front and tell it [`SETTINGS_ASKED_HERE`], and that window shows Settings at what was asked.
+/// Answers the holder's label.
+///
+/// **The window's alone** (`purlis_session_protocol::ui::WINDOW_ONLY`): Settings opens only on
+/// the person's press (story 17), so no link and no chat reaches it. And **refused from a window
+/// that does not show the project**: only the project's own windows (the holder and its tab
+/// windows) may ask Settings for it. Refused too where no window holds the project.
+#[tauri::command]
+#[specta::specta]
+pub fn ask_settings_in_holder(
+    app: AppHandle,
+    window: tauri::Window,
+    showing: tauri::State<'_, Showing>,
+    at: SettingsInHolder,
+) -> Result<String, String> {
+    asked_in_holder(&app, window.label(), &showing, at, |label| raise(&app, label))
+}
+
+/// [`ask_settings_in_holder`], with the raising handed in.
+fn asked_in_holder<R: Runtime>(
+    app: &AppHandle<R>,
+    asking: &str,
+    showing: &Showing,
+    at: SettingsInHolder,
+    raise: impl FnOnce(&str),
+) -> Result<String, String> {
+    if showing.window_of(asking, &at.plane).is_none() {
+        return Err("This window does not show that project.".to_owned());
+    }
+    let holder = showing
+        .holder(&at.plane)
+        .ok_or("No window holds that project.")?;
+    raise(&holder);
+    app.emit_to(holder.as_str(), SETTINGS_ASKED_HERE, at)
+        .map_err(|err| format!("the window holding the project was not told: {err}"))?;
+    Ok(holder)
+}
+
 /// A window said what it holds. **A split window that holds nothing goes**: it was made to hold
 /// the projects moved into it, and with the last of them moved or closed it has no reason to
 /// be there. The main window stays, and draws the opener.
@@ -473,6 +564,121 @@ mod tests {
         for stray in ["window-", "window-x", "windows-1", "other", "", "Main"] {
             assert!(!is_charter_window(stray), "{stray}");
         }
+    }
+
+    /// An app with the main window holding `/projects/one`, `window-2` a tab window of it, and
+    /// `window-3` holding another project; and how many [`SETTINGS_ASKED_HERE`] each heard.
+    fn holder_and_tab_window() -> (
+        tauri::App<tauri::test::MockRuntime>,
+        PlaneId,
+        std::collections::HashMap<&'static str, std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
+    ) {
+        use tauri::Listener;
+        let app = tauri::test::mock_builder()
+            .build(tauri_context!(test = true))
+            .expect("the app builds");
+        app.manage(Showing::default());
+        let one = PlaneId::for_tests(std::path::Path::new("/projects/one"));
+        let other = PlaneId::for_tests(std::path::Path::new("/projects/other"));
+        let showing = app.state::<Showing>();
+        showing.in_window(
+            MAIN,
+            Holding {
+                planes: vec![one.clone()],
+                active: Some(0),
+            },
+        );
+        showing.in_window(
+            "window-3",
+            Holding {
+                planes: vec![other],
+                active: Some(0),
+            },
+        );
+        showing.tab_window_made("window-2", &one, 1);
+        let mut heard = std::collections::HashMap::new();
+        for label in [MAIN, "window-2", "window-3"] {
+            let window = tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
+                .build()
+                .expect("a window");
+            let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let into = said.clone();
+            window.listen(SETTINGS_ASKED_HERE, move |event| {
+                into.lock().unwrap().push(event.payload().to_owned());
+            });
+            heard.insert(label, said);
+        }
+        (app, one, heard)
+    }
+
+    fn at_project(plane: &PlaneId) -> SettingsInHolder {
+        SettingsInHolder {
+            level: SettingsLevel::Project,
+            plane: plane.clone(),
+            workspace: None,
+            link: Some(SettingsLinkAsked {
+                group: "project.sandbox".to_owned(),
+                workspace: None,
+                setting: None,
+                control: None,
+            }),
+            origin: Some(SettingsOriginAsked {
+                plane: plane.clone(),
+                chat: 4,
+                window: Some(1),
+            }),
+        }
+    }
+
+    #[test]
+    fn asking_settings_in_the_holder_raises_the_holder_and_tells_it_alone() {
+        let (app, one, heard) = holder_and_tab_window();
+        let mut raised = Vec::new();
+
+        let answer = asked_in_holder(
+            app.handle(),
+            "window-2",
+            &app.state::<Showing>(),
+            at_project(&one),
+            |label| raised.push(label.to_owned()),
+        );
+
+        assert_eq!(answer.as_deref(), Ok(MAIN));
+        assert_eq!(raised, [MAIN]);
+        let told = heard[MAIN].lock().unwrap().clone();
+        assert_eq!(told.len(), 1, "the holder is told once");
+        let said: SettingsInHolder = serde_json::from_str(&told[0]).expect("what was asked");
+        assert_eq!(said, at_project(&one));
+        assert!(heard["window-2"].lock().unwrap().is_empty());
+        assert!(heard["window-3"].lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_window_that_does_not_show_the_project_cannot_ask_settings_for_it() {
+        let (app, one, heard) = holder_and_tab_window();
+        let mut raised = Vec::new();
+
+        let answer = asked_in_holder(
+            app.handle(),
+            "window-3",
+            &app.state::<Showing>(),
+            at_project(&one),
+            |label| raised.push(label.to_owned()),
+        );
+
+        assert!(answer.is_err());
+        assert!(raised.is_empty(), "no window is raised");
+        assert!(heard.values().all(|said| said.lock().unwrap().is_empty()));
+    }
+
+    #[test]
+    fn asking_settings_in_the_holder_is_the_windows_alone_never_a_chats_or_a_links() {
+        // Settings opens only on the person's press (spec #9987 story 17): a chat reaches the
+        // app through a session link, and a link is never served a window-only command.
+        let command = "ask_settings_in_holder";
+        assert!(purlis_session_protocol::ui::window_only(command));
+        assert!(!purlis_session_protocol::ui::served_on_a_link(command));
+        assert!(include_str!("ipc_commands.rs").contains("windows::ask_settings_in_holder"));
     }
 
     #[test]

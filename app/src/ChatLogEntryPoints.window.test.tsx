@@ -407,10 +407,9 @@ describe("the Chat log opens from each of its five entry points", () => {
     await landedOnTalksLog(asked, false);
   });
 
-  // The Blocked log is drawn in Settings, and its row's link leads out of it: that waits for the
-  // leaving queue, which closes Settings first and opens the log once the project has settled
-  // (spec #9987 T1, cutover 4c #10012).
-  it.skip("the Chat log opens from each of its five entry points: a Blocked log row", async () => {
+  // The Blocked log is drawn in Settings, and its row's link leads out of it: Settings closes
+  // first, and the log opens once the project has settled (the leaving queue, #10012).
+  it("the Chat log opens from each of its five entry points: a Blocked log row", async () => {
     const { asked } = core();
     render(<App />);
     await screen.findAllByTestId("pane");

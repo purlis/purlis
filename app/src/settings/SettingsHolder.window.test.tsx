@@ -1,0 +1,245 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import App from "../App";
+import type { LaidOut, OpenChat, SettingsInHolder } from "../bindings";
+import { aWindow, rootOf, settled, type Answers } from "../projectSwitch.testkit";
+import { stripNamed } from "../test-strips";
+import { forgetEntering } from "./entering";
+import { forgetGroups } from "./links";
+import { showSettingsLink } from "./show";
+
+/**
+ * **Settings is shown in one place per project** (#10012, spec #9987 § Windows, stories 66–67):
+ * a tab window shows no Settings of its own. Its ⌘, and every settings link in it ask the window
+ * holding the project (`ask_settings_in_holder`), which comes to the front and shows Settings at
+ * what was asked. Until T10, an ask that finds a dialog up there only raises the window.
+ */
+
+vi.mock("../SessionPane", () => ({
+  SessionPane: ({ session }: { session: number }) => (
+    <div data-testid="pane">session {session}</div>
+  ),
+}));
+
+beforeEach(() => {
+  forgetEntering();
+  forgetGroups();
+});
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+const ONE = "/home/dev/one";
+
+function chat(session: number): OpenChat {
+  return {
+    session,
+    name: String(session),
+    cwd: null,
+    harness: null,
+    in_front: false,
+    resumed: null,
+    fresh: null,
+    profile: null,
+    persona: null,
+    unreported: null,
+    card: null,
+    guessed: null,
+    pinned: false,
+    label: null,
+    from: null,
+  };
+}
+
+/** Tab window 1 of {@link ONE}, holding chat 2's tab; the project window holds chat 1's. */
+const LAYOUT: LaidOut = {
+  strip: null,
+  tabs: [1, 2].map((session) => ({
+    workspace: null,
+    pinned: false,
+    window: session - 1,
+    front: true,
+    focused: "",
+    tree: { kind: "chat" as const, chat: session },
+  })),
+};
+
+/** A tab window of {@link ONE}, as the core draws it, and what it asked. */
+async function aTabWindow() {
+  mockWindows("window-1");
+  const asked: { cmd: string; args: Record<string, unknown> }[] = [];
+  const listeners = new Map<string, number[]>();
+  mockIPC((cmd, args) => {
+    const given = (args ?? {}) as Record<string, unknown>;
+    asked.push({ cmd, args: given });
+    if (cmd === "plugin:event|listen") {
+      const { event, handler } = given as unknown as { event: string; handler: number };
+      listeners.set(event, [...(listeners.get(event) ?? []), handler]);
+      return handler;
+    }
+    if (cmd === "plane_at_launch") return { plane: ONE, from: ONE, why: null };
+    if (cmd === "planes_to_restore") return { windows: [], dropped: [] };
+    if (cmd === "tab_window_handed") return { plane: ONE, number: 1 };
+    if (cmd === "charter_windows") return ["main", "window-1"];
+    if (cmd === "plane_sidebar")
+      return {
+        root: ONE,
+        workspaces: [],
+        personas: [],
+        persona: null,
+        unfiled: [1, 2].map(chat),
+      };
+    if (cmd === "opened_chats") return [1, 2].map(chat);
+    if (cmd === "reopened_layout") return LAYOUT;
+    if (cmd === "chat_states") return [];
+    if (cmd === "chats_that_would_not_start") return [];
+    if (cmd === "recent_planes") return { planes: [], dropped: [], forgetful: null };
+    if (cmd === "extensions_on") return [];
+    if (cmd === "ask_settings_in_holder") return "main";
+    return null;
+  });
+  render(<App />);
+  await screen.findByText("session 2");
+  const say = (event: string, payload: unknown = null) =>
+    act(() => {
+      for (const handler of listeners.get(event) ?? [])
+        window.__TAURI_INTERNALS__.runCallback(handler, { event, id: 1, payload });
+    });
+  const holderAsked = () =>
+    asked
+      .filter((one) => one.cmd === "ask_settings_in_holder")
+      .map((one) => one.args.at as SettingsInHolder);
+  return { say, holderAsked };
+}
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__: { runCallback: (id: number, payload: unknown) => void };
+  }
+}
+
+const cover = () => screen.queryByRole("region", { name: "Settings" });
+
+describe("in a tab window", () => {
+  it("⌘, asks the window holding the project, and shows no Settings here", async () => {
+    const { say, holderAsked } = await aTabWindow();
+
+    say("settings-asked");
+
+    await waitFor(() =>
+      expect(holderAsked()).toEqual([
+        { level: "project", plane: ONE, workspace: null, link: null, origin: null },
+      ]),
+    );
+    expect(cover()).toBeNull();
+    expect(stripNamed("Tabs")).toBeInTheDocument();
+  });
+
+  it("a settings link asks the holder at its group, with the chat it came from in this window", async () => {
+    const { holderAsked } = await aTabWindow();
+
+    act(() => showSettingsLink({ group: "project.sandbox" }, ONE, { plane: ONE, chat: 2 }));
+
+    await waitFor(() =>
+      expect(holderAsked()).toEqual([
+        {
+          level: "project",
+          plane: ONE,
+          workspace: null,
+          link: { group: "project.sandbox", workspace: null, setting: null, control: null },
+          origin: { plane: ONE, chat: 2, window: 1 },
+        },
+      ]),
+    );
+    expect(cover()).toBeNull();
+  });
+});
+
+describe("in the window holding the project", () => {
+  const SETTINGS: Answers = {
+    plane_readiness: () => ({ state: "notChecked", why: "No forge." }),
+    project_settings: () => ({
+      shared: {
+        which: "shared",
+        file: "charter.toml",
+        exists: true,
+        text: "",
+        refusals: [],
+        parsed: true,
+        fields: [],
+      },
+      local: {
+        which: "local",
+        file: "charter.local.toml",
+        exists: false,
+        text: "",
+        refusals: [],
+        parsed: true,
+        fields: [],
+      },
+    }),
+    workspace_settings: (given) => ({
+      workspace: given.workspace,
+      file: `workspaces/${String(given.workspace)}/workspace.json`,
+      exists: true,
+      text: "{}\n",
+      refusals: [],
+      parsed: true,
+      fields: [],
+      live: false,
+    }),
+  };
+
+  it("shows Settings at the level a tab window asked", async () => {
+    const core = await aWindow({ projects: 2, chats: 1, workspaces: 2 }, SETTINGS);
+
+    await core.say("settings-asked-here", {
+      level: "workspace",
+      plane: rootOf(1),
+      workspace: "w1",
+      link: null,
+      origin: null,
+    } satisfies SettingsInHolder);
+    await settled(core.asked);
+
+    await waitFor(() => expect(cover()).not.toBeNull());
+    const shown = within(cover() as HTMLElement)
+      .getAllByRole("radio")
+      .find((one) => (one as HTMLInputElement).checked)
+      ?.closest("label")?.textContent;
+    expect(shown).toMatch(/Workspace/);
+    expect(
+      within(stripNamed("Projects"))
+        .getAllByRole("tab")
+        .find((tab) => tab.getAttribute("aria-selected") === "true")
+        ?.getAttribute("aria-label"),
+    ).toBe("project-1");
+  }, 60_000);
+
+  it("with something open over it, the ask is dropped (until T10)", async () => {
+    const core = await aWindow({ projects: 1, chats: 1, workspaces: 1 }, SETTINGS);
+    // A project's menu on the rail, open over the window.
+    fireEvent.contextMenu(within(stripNamed("Projects")).getAllByRole("tab")[0] as HTMLElement);
+    await screen.findByRole("menuitem", { name: "Settings…" });
+
+    await core.say("settings-asked-here", {
+      level: "project",
+      plane: rootOf(0),
+      workspace: null,
+      link: null,
+      origin: null,
+    } satisfies SettingsInHolder);
+    await new Promise((done) => setTimeout(done, 200));
+    expect(cover()).toBeNull();
+    // Nor once the menu is closed: T10 makes it wait.
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await new Promise((done) => setTimeout(done, 200));
+    expect(cover()).toBeNull();
+  }, 60_000);
+});

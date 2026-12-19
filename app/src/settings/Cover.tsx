@@ -1,12 +1,16 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { chatLogId } from "../actions";
 import type { PlaneId } from "../bindings";
+import { askToOpenChatLog, BlockedMarkers, type BlockedMarkersHeld } from "../blockedMarkers";
+import { ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "../ReadOnlyLine";
 import { inAChat, inAnEditor, SETTINGS_COVER } from "../keys/contexts";
 import { Button } from "../ui/button/Button";
 import type { Level } from "./groups";
 import { openOverSettings } from "./entryGate";
+import { leaveSettingsFor } from "./leaving";
 import { SettingsTab } from "./SettingsTab";
 
 /** What Settings is called, in its heading and as the region it is. */
@@ -85,16 +89,54 @@ export function SettingsCover({
             <Button onPress={onDone}>Done</Button>
           </header>
           <div className="view-body">
-            <SettingsTab
-              key={editing}
-              plane={plane}
-              workspace={workspace}
-              level={level}
-              onLevelChange={onLevelChange}
-            />
+            <ForTheTarget plane={plane}>
+              <SettingsTab
+                key={editing}
+                plane={plane}
+                workspace={workspace}
+                level={level}
+                onLevelChange={onLevelChange}
+              />
+            </ForTheTarget>
           </div>
         </section>
       </div>
     </div>
+  );
+}
+
+/**
+ * **What a project view lent Settings, lent by the cover for its target** (#10012, spec #9987 §
+ * Window state): Settings is drawn by the window, outside every project view, so the target's
+ * read-only state (its sentence, and whether Edit as TOML still mends its manifest) and the way
+ * to a chat's log are given here. "Open the chat log" leaves Settings: it closes first, and the
+ * log opens in the target project once it has settled (`leaving.ts`). With no project open,
+ * nothing is lent.
+ */
+function ForTheTarget({ plane, children }: { plane?: PlaneId; children: ReactNode }) {
+  if (plane === undefined) return <>{children}</>;
+  return <ForTheProject plane={plane}>{children}</ForTheProject>;
+}
+
+function ForTheProject({ plane, children }: { plane: PlaneId; children: ReactNode }) {
+  const readOnly = useReadOnly(plane);
+  const markers = useMemo<BlockedMarkersHeld>(
+    () => ({
+      of: () => undefined,
+      open: (session, filter = "blocks") =>
+        leaveSettingsFor({
+          plane,
+          row: chatLogId(session),
+          go: () => askToOpenChatLog(plane, session, filter),
+        }),
+    }),
+    [plane],
+  );
+  return (
+    <ReadOnlySaid.Provider value={readOnly?.sentence}>
+      <ReadOnlyMendable.Provider value={readOnly?.mendable === true}>
+        <BlockedMarkers.Provider value={markers}>{children}</BlockedMarkers.Provider>
+      </ReadOnlyMendable.Provider>
+    </ReadOnlySaid.Provider>
   );
 }

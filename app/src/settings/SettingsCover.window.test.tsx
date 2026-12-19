@@ -505,3 +505,91 @@ describe("a second ⌘,", () => {
     expect(screen.getByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
   }, 60_000);
 });
+
+describe("an ask that leaves Settings", () => {
+  /** One vault in every project, so the catalogue offers Open vault…. */
+  const WITH_A_VAULT: Answers = {
+    ...SETTINGS,
+    vault_list: () => [
+      { name: "team", provider: "local", count: 1, health: "ok", reads_on_open: false },
+    ],
+  };
+
+  it("closes Settings, then opens what it asked once the project has settled", async () => {
+    const { asked } = await aWindow(SHAPE, WITH_A_VAULT);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+
+    await userEvent.click(within(covering()).getByRole("button", { name: "Open vault…" }));
+    await settled(asked);
+
+    expect(cover()).toBeNull();
+    expect(await screen.findByRole("dialog", { name: "Open vault" })).toBeInTheDocument();
+  }, 60_000);
+
+  it("is dropped by a further retarget", async () => {
+    const { asked } = await aWindow(SHAPE, WITH_A_VAULT);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+
+    const link = within(covering()).getByRole("button", { name: "Open vault…" });
+    act(() => {
+      fireEvent.click(link);
+      fireEvent.click(projectTab(1));
+    });
+    await settled(asked);
+    expect(cover()).toBeNull();
+    expect(projectInFront()).toBe(nameOf(1));
+
+    fireEvent.click(projectTab(0));
+    await settled(asked);
+    await new Promise((done) => setTimeout(done, 200));
+    expect(screen.queryByRole("dialog", { name: "Open vault" })).toBeNull();
+  }, 60_000);
+});
+
+describe("a read-only project", () => {
+  const readOnly = (mendable: boolean): Answers => ({
+    ...SETTINGS,
+    project_read_only: () => ({
+      sentence: "This project needs purlis 99 to change its settings.",
+      feature: null,
+      since: null,
+      mendable,
+    }),
+  });
+
+  /** Project settings, read-only, with the shared file's Edit as TOML pressed. */
+  async function theManifestsText(mendable: boolean) {
+    const { asked } = await aWindow(SHAPE, readOnly(mendable));
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+    // Its controls are off, with the project's sentence.
+    await waitFor(() =>
+      expect(within(covering()).getAllByText("Read-only").length).toBeGreaterThan(0),
+    );
+    expect(
+      within(covering()).getAllByText("This project needs purlis 99 to change its settings.")
+        .length,
+    ).toBeGreaterThan(0);
+    await userEvent.click(
+      within(covering()).getAllByRole("button", { name: "Edit as TOML" })[0] as HTMLElement,
+    );
+    await settled(asked);
+  }
+
+  it("shows its settings read-only, with Edit as TOML the way to mend its manifest", async () => {
+    await theManifestsText(true);
+
+    expect(within(covering()).queryByText("Read-only")).toBeNull();
+  }, 60_000);
+
+  it("keeps Edit as TOML off where the manifest is not what makes it read-only", async () => {
+    await theManifestsText(false);
+
+    expect(within(covering()).getAllByText("Read-only").length).toBeGreaterThan(0);
+  }, 60_000);
+});

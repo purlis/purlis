@@ -33,6 +33,7 @@ import {
   type ProjectRetried,
   type RelaunchChoice,
   type RelaunchQuestion,
+  type SettingsInHolder,
   type SlowStart,
   type TabWindow,
   type ProtectionWord,
@@ -116,8 +117,10 @@ import { SettingsCover } from "./settings/Cover";
 import { levelOf, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
 import { enterSettings, PATIENCE } from "./settings/entering";
 import { closeTheDialog, dialogPressedIn, openOverSettings } from "./settings/entryGate";
+import { hearLeaving, type LeavingAsk } from "./settings/leaving";
 import {
   hearSettingsShown,
+  SETTINGS_ASKED_HERE,
   showSettings,
   showSettingsLink,
   type SettingsAt,
@@ -1338,54 +1341,92 @@ function App() {
    */
   const tabWindowNumber = tabWindow?.number;
   const settingsWaiting = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(
-    () =>
-      hearSettingsShown((at: SettingsAt) => {
-        const front = inFrontNow.current;
-        const plane = at.plane ?? front;
-        if (plane === undefined && at.level !== "you") return;
-        // A project this window does not hold is no target: its Settings is another window's.
-        if (plane !== undefined && !planesNow.current.includes(plane)) return;
-        const origin: SettingsOrigin | undefined =
-          at.origin === undefined
-            ? undefined
-            : {
-                ...at.origin,
-                ...(tabWindowNumber === undefined ? {} : { window: tabWindowNumber }),
-              };
-        const show = () => {
-          const workspace = at.level === "workspace" ? at.workspace : undefined;
-          const level = at.level === "workspace" && workspace === undefined ? "project" : at.level;
-          const place = settingsPlace(level, plane, workspace);
-          const link = at.link;
-          if (link !== undefined) linkToGroup(place, link.group, link.setting, link.control);
-          if (plane !== undefined && plane !== inFrontNow.current)
-            setShowing({ at: "plane", plane });
-          setSettings({ level, plane, workspace, link, origin, shows: true });
-          enterSettings(place);
-        };
-        if (settingsWaiting.current !== undefined) clearTimeout(settingsWaiting.current);
+  useEffect(() => {
+    /** Shows Settings here at `at`, in `plane`: at once, or once nothing is drawn over the
+     *  window while `patient`, else not at all. */
+    const showHere = (at: SettingsAt, plane: PlaneId | undefined, patient: boolean) => {
+      const show = () => {
+        const workspace = at.level === "workspace" ? at.workspace : undefined;
+        const level = at.level === "workspace" && workspace === undefined ? "project" : at.level;
+        const place = settingsPlace(level, plane, workspace);
+        const link = at.link;
+        if (link !== undefined) linkToGroup(place, link.group, link.setting, link.control);
+        if (plane !== undefined && plane !== inFrontNow.current)
+          setShowing({ at: "plane", plane });
+        setSettings({ level, plane, workspace, link, origin: at.origin, shows: true });
+        enterSettings(place);
+      };
+      if (settingsWaiting.current !== undefined) clearTimeout(settingsWaiting.current);
+      settingsWaiting.current = undefined;
+      closeTheSwitch();
+      const slot = projectSlotNow.current;
+      if (slot === null || !drawnOverTheWindow(slot)) return show();
+      if (!patient) return;
+      const until = Date.now() + PATIENCE;
+      const tryNow = () => {
         settingsWaiting.current = undefined;
-        closeTheSwitch();
-        const pressedIn = dialogPressedIn();
-        if (pressedIn !== undefined) closeTheDialog(pressedIn);
-        const slot = projectSlotNow.current;
-        const until = Date.now() + PATIENCE;
-        const tryNow = () => {
-          settingsWaiting.current = undefined;
-          if (slot === null || !slot.isConnected || !drawnOverTheWindow(slot)) return show();
-          if (Date.now() < until) settingsWaiting.current = setTimeout(tryNow, 30);
-        };
-        if (slot === null || !drawnOverTheWindow(slot)) show();
-        else settingsWaiting.current = setTimeout(tryNow, 0);
-      }),
-    [tabWindowNumber],
-  );
+        if (slot === null || !slot.isConnected || !drawnOverTheWindow(slot)) return show();
+        if (Date.now() < until) settingsWaiting.current = setTimeout(tryNow, 30);
+      };
+      settingsWaiting.current = setTimeout(tryNow, 0);
+    };
+    const stopHearing = hearSettingsShown((at: SettingsAt) => {
+      const front = inFrontNow.current;
+      const plane = at.plane ?? front;
+      if (plane === undefined && at.level !== "you") return;
+      // A project this window does not hold is no target: its Settings is another window's.
+      if (plane !== undefined && !planesNow.current.includes(plane)) return;
+      const origin: SettingsOrigin | undefined =
+        at.origin === undefined
+          ? undefined
+          : {
+              ...at.origin,
+              ...(tabWindowNumber === undefined ? {} : { window: tabWindowNumber }),
+            };
+      // **A tab window shows no Settings of its own** (#10012, spec #9987 story 67): the window
+      // holding its project comes to the front and shows it there.
+      if (tabWindowNumber !== undefined && plane !== undefined) {
+        void commands
+          .askSettingsInHolder(inTheHolder({ ...at, origin }, plane))
+          .catch(() => undefined);
+        return;
+      }
+      closeTheSwitch();
+      const pressedIn = dialogPressedIn();
+      if (pressedIn !== undefined) closeTheDialog(pressedIn);
+      showHere({ ...at, origin }, plane, true);
+    });
+    // What a tab window of a project this window holds asked (`ask_settings_in_holder`). Until
+    // T10 (spec #9987), an ask that finds a dialog up here has only brought the window forward.
+    const listening = listen<SettingsInHolder>(SETTINGS_ASKED_HERE, ({ payload }) => {
+      if (!planesNow.current.includes(payload.plane)) return;
+      showHere(fromTheTabWindow(payload), payload.plane, false);
+    });
+    return () => {
+      stopHearing();
+      void listening.then((stop) => stop?.()).catch(() => undefined);
+    };
+  }, [tabWindowNumber]);
   useEffect(() => () => clearTimeout(settingsWaiting.current), []);
   /** **Leaves Settings**: the work comes back as it was, the keyboard where it was in it. */
   const leaveSettings = useCallback(
     () => setSettings((was) => (was.shows ? { ...was, shows: false } : was)),
     [],
+  );
+  /**
+   * **The ask that leaves Settings, waiting** (#10012, `settings/leaving.ts`): Settings is closed
+   * first, and the ask runs once its project is in front, settled, and offers its row. One per
+   * window: a later ask takes its place, and a retarget before it runs drops it.
+   */
+  const [leaving, setLeaving] = useState<LeavingAsk>();
+  useEffect(
+    () =>
+      hearLeaving((ask) => {
+        if (!settingsNow.current.shows) return ask.go();
+        setLeaving(ask);
+        leaveSettings();
+      }),
+    [leaveSettings],
   );
 
   const windowDoes = useMemo<WindowDoing>(
@@ -1746,6 +1787,19 @@ function App() {
   }, [settings]);
   /** **Settings covers the window** (#10011): it shows, and there is a project under it. */
   const covered = settings.shows && inFront !== undefined;
+  // The ask that left Settings runs once its project is in front again, settled, and offers its
+  // row; another project in front first drops it (`leaving` above).
+  const leavingReport = leaving === undefined ? undefined : reports[leaving.plane];
+  useEffect(() => {
+    if (leaving === undefined || settings.shows) return;
+    if (inFront !== leaving.plane) return setLeaving(undefined);
+    if (leavingReport?.settled !== true) return;
+    const row = leaving.row;
+    if (row !== undefined && !leavingReport.offers.some((one) => one.id === row && one.available))
+      return;
+    setLeaving(undefined);
+    leaving.go();
+  }, [leaving, leavingReport, settings.shows, inFront]);
   /**
    * **The workspace Settings offers, and the level it shows**: the workspace asked for in the
    * project in front, else that project's focused workspace (the rail moved the target since:
@@ -3678,6 +3732,69 @@ function App() {
 function calledOn(plane: string): string {
   const parts = plane.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? plane;
+}
+
+/** **What a tab window asks the holder** (`ask_settings_in_holder`): a way in, in `plane`. */
+function inTheHolder(at: SettingsAt, plane: PlaneId): SettingsInHolder {
+  const link = at.link;
+  return {
+    level: at.level,
+    plane,
+    workspace: at.workspace ?? null,
+    link:
+      link === undefined
+        ? null
+        : {
+            group: link.group,
+            workspace: link.workspace ?? null,
+            setting: link.setting ?? null,
+            control:
+              link.control === undefined
+                ? null
+                : { words: link.control.words, about: link.control.about ?? null },
+          },
+    origin:
+      at.origin === undefined
+        ? null
+        : { plane: at.origin.plane, chat: at.origin.chat, window: at.origin.window ?? null },
+  };
+}
+
+/** **What the holder hears a tab window ask**, as a way into Settings here. */
+function fromTheTabWindow(asked: SettingsInHolder): SettingsAt {
+  const link = asked.link;
+  const control = link?.control ?? null;
+  return {
+    level: asked.level,
+    plane: asked.plane,
+    ...(asked.workspace === null ? {} : { workspace: asked.workspace }),
+    ...(link === null
+      ? {}
+      : {
+          link: {
+            group: link.group,
+            ...(link.workspace === null ? {} : { workspace: link.workspace }),
+            ...(link.setting === null ? {} : { setting: link.setting }),
+            ...(control === null
+              ? {}
+              : {
+                  control: {
+                    words: control.words,
+                    ...(control.about === null ? {} : { about: control.about }),
+                  },
+                }),
+          },
+        }),
+    ...(asked.origin === null
+      ? {}
+      : {
+          origin: {
+            plane: asked.origin.plane,
+            chat: asked.origin.chat,
+            ...(asked.origin.window === null ? {} : { window: asked.origin.window }),
+          },
+        }),
+  };
 }
 
 /** The window's one Settings state (#9997): `settings` in `App` says what each part is for. */

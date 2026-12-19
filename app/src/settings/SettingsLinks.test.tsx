@@ -340,9 +340,9 @@ describe("the Saving view's notice about a request mode no forge serves (NO-7, #
 
 describe("a link out of Settings (#1387)", () => {
   // A link out runs a row of the target project's catalogue, which a project under Settings
-  // does not offer: it waits for the leaving queue, which closes Settings first and runs it once
-  // the project has settled (spec #9987 T1, cutover 4c #10012).
-  it.skip("opens the Extensions dialog from the Extensions group, offered while no extension is installed", async () => {
+  // does not offer: Settings closes first, and the row runs once the project has settled and
+  // offers it (the leaving queue, #10012).
+  it("opens the Extensions dialog from the Extensions group, offered while no extension is installed", async () => {
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
     await fromTheDoctor();
