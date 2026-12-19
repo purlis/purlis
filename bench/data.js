@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797666645645,
+  "lastUpdate": 1797666979901,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80472,6 +80472,48 @@ window.BENCHMARK_DATA = {
             "value": 102.33765550000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.985, 102.061, 102.338, 102.543, 102.810 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7fca44b63d21096e3c28314e51deb3e0c98abcac",
+          "message": "A runner chat updates its branch folder through its runner's host; purlis todo and the commit note name the right place (#9923, #9924) (#9944)\n\n* A runner chat's branch folder update is answered by its runner's host: test (#9923)\n\nThe runner's own purlis, which holds the folder's git data, fetches and merges\nfor a chat it composed in a branch folder; the window is never asked, and is\ntold to fetch once the branch moved.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M4F7QR001WC9ND5NYYJPC\nPurlis-Persona: steward\n\n* A runner chat's branch folder is brought up to date by its runner's host (#9923)\n\npurlis worktree update in a branch folder the runner made for the chat was\nhanded to the window, which refused it and told the chat to run git on the\nrunner, where its sandbox refuses a fetch's writes to the worktree's git data.\n\nThe runner's host now answers that update itself, as it answers the chat's\ncommit (#9608): the same core code the app runs for a chat on the person's\nmachine, through the chat's own forge route read from the environment its\nstart was composed with. A step that moved the branch tells the window to\nfetch. The sandbox rule stays as it is everywhere. The window's refusal for a\nrunner chat no longer sends it back to the command it ran.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M4F7QR001WC9ND5NYYJPC\nPurlis-Persona: steward\n\n* purlis todo names the command and tool to use, and a runner's commit note names the runner: tests (#9924)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M4F7QR001WC9ND5NYYJPC\nPurlis-Persona: steward\n\n* purlis todo names the command and tool to use, and a runner's commit note names the runner (#9924)\n\nOn a runner, purlis todo list ended with a note that this purlis can't reach\nthe app's built-in extensions. purlis todo was never a command anywhere: todos\nare purlis workspace todo, and memory is purlis recall and purlis workspace\nremember. A word naming them is now told the command and the chat tool for it.\n\nA commit the runner's host made said signing wasn't set up on this Mac. It now\nsays the commit was made on the pool's runner, which never signs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M4F7QR001WC9ND5NYYJPC\nPurlis-Persona: steward\n\n* The runner update test sets no email-shaped identity\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M4F7QR001WC9ND5NYYJPC\nPurlis-Persona: steward\n\n* The memory note names the tool first and the workspace with -w (#9924)\n\nevery_memory_write_a_shipped_text_teaches_names_the_chats_own_scope holds every\nshipped text to it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M4F7QR001WC9ND5NYYJPC\nPurlis-Persona: steward\n\n* Review of #9944: tests for the runner update's route, identity and confinement (#9923)\n\nA runner chat with no forge route, or one git cannot use, is refused its update\nwith nothing fetched, as on the Mac. The route is read from the start's\nenvironment. The update rebases and merges a branch with a commit of its own,\ncommitting as the person the start named, on a clone with no identity. A\nchat its start confined is judged as sandboxed.\n\nThese name the start's record and the asker's confinement, which the next\ncommit adds, so this commit alone does not build.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M4F7QR001WC9ND5NYYJPC\nPurlis-Persona: steward\n\n* Review of #9944: a runner chat's update takes only its route, commits as the person, and is judged by its confinement (#9923)\n\n- With no forge route, the runner's host refuses the update with the sentence\n  the app says on the Mac (ADR 0128). It no longer falls back to the host's own\n  git. The sentence now lives in the core, and the app uses it from there.\n- What the update commits is made as the person the start named, from the\n  branch folder's name and email.\n- A chat the host confined is judged as sandboxed whatever the runner's\n  project says, so a rebase or merge that would write a denied file doesn't\n  start. The asker carries this, so the runner's commit is judged the same way.\n- The host passes all of this with one record of how the chat started in its\n  branch folder.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M4F7QR001WC9ND5NYYJPC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T07:06:44Z",
+          "tree_id": "520361a98b8ff2c364dedc20d42d3bc708f7847a",
+          "url": "https://github.com/purlis/purlis/commit/7fca44b63d21096e3c28314e51deb3e0c98abcac"
+        },
+        "date": 1797666959156,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5747335,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.548, 0.552, 0.575, 0.576, 0.578 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3385555,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.291, 16.335, 16.339, 16.365, 16.382 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.07986,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.887, 101.914, 102.080, 102.102, 102.249 ms"
           }
         ]
       }
