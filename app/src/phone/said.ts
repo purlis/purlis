@@ -4,7 +4,7 @@
 /** **The phone layout's words** for what the home reports: names, ages, marks and outcomes. */
 import { agoSaid } from "../inboxRules";
 import { marked } from "../invisible";
-import type { Ask, Chat, NotYetSent, Outcome, Shown } from "./home";
+import type { Ask, Chat, Outcome, Shown } from "./home";
 
 /** `text` on one line, each character a reader would not see drawn as its mark. */
 export const oneLine = (text: string): string => marked(text, "marked");
@@ -13,11 +13,14 @@ export const oneLine = (text: string): string => marked(text, "marked");
 export const whole = (text: string): string => marked(text, "kept");
 
 /** A chat's name, or its number. */
-export function chatSaid(chat: Chat, names: NotYetSent): string {
-  const name = names.chatNames?.[chat.chat];
+export function chatSaid(chat: Chat): string {
+  const { name } = chat;
   if (name !== undefined) return oneLine(name);
   return chat.number === undefined ? "A chat" : `Chat ${chat.number}`;
 }
+
+/** What a finished chat's row says where the home could not mask what the chat said. */
+export const NOT_MASKED_SAID = "Open the chat on your computer to read what it said.";
 
 /** Whose ask it is. */
 export const askerSaid = (ask: Ask): string =>
@@ -25,9 +28,11 @@ export const askerSaid = (ask: Ask): string =>
     ? `Chat ${ask.chat}`
     : ask.chain.map(oneLine).join(" › ");
 
-/** A project's name, where the home reports one: its id is nothing to read. */
-export const projectSaid = (project: string, names: NotYetSent): string | undefined => {
-  const name = names.projectNames?.[project];
+/** A project's name, where the home reports one with a chat of it: its id is nothing to read. */
+export const projectSaid = (project: string, { snapshot }: Shown): string | undefined => {
+  const name = snapshot.chats.find(
+    (chat) => chat.project === project && chat.project_name !== undefined,
+  )?.project_name;
   return name === undefined ? undefined : oneLine(name);
 };
 
@@ -61,8 +66,8 @@ export function waitSaid(ask: Ask, now: number): string {
 
 /** **What the home says of itself and of the person**, a line each: it cannot be reached, Quiet
  *  is on, they are away. */
-export function standingSaid({ snapshot, reached, marks }: Shown): string[] {
-  const { now } = snapshot;
+export function standingSaid({ snapshot, reached }: Shown): string[] {
+  const { now, marks } = snapshot;
   const said: string[] = [];
   if (!reached)
     said.push(

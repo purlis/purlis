@@ -397,6 +397,8 @@ fn the_tasks_a_chat_waits_on_are_listed_for_it_alone() {
     assert_eq!(
         pass_on.waiting_of(3),
         vec![TaskOnTheQuestion {
+            // The first task to wait in this app, so its number is 0 (#9940).
+            id: 0,
             name: "one".to_owned(),
             persona: None,
             root: 3,
@@ -497,4 +499,81 @@ fn cancelling_the_last_task_of_an_unanswered_question_asks_the_next_task_afresh(
 
     assert_eq!(pass_on.question(3), None, "nothing waits, nothing is asked");
     assert_eq!(pass_on.shown(None, NOW + 1)[0].state, PassOnState::NotAsked);
+}
+
+#[test]
+fn a_chat_that_cancels_its_task_and_dispatches_again_never_moves_the_lapse_on() {
+    // #9983, the steward's ruling: the lapse counts from the question's first task.
+    let pass_on = a_root();
+    assert!(pass_on.wait(3, &a_task("one"), "one", NOW));
+    let id = ids(&pass_on, NOW)[0];
+    pass_on
+        .cancelled_by_its_chat(3, 3, id, NOW + TEN - 60)
+        .expect("its own task");
+    assert_eq!(pass_on.question(3), None, "nothing waits, nothing is asked");
+
+    assert!(pass_on.wait(3, &a_task("two"), "two", NOW + TEN - 30));
+
+    assert_eq!(
+        pass_on.asked_since(3),
+        Some(NOW),
+        "asked from its first task"
+    );
+    assert!(pass_on.due(NOW + TEN - 1).is_empty());
+    let due = pass_on.due(NOW + TEN);
+    assert_eq!(due.len(), 1, "let go at the first task's lapse");
+    assert_eq!(due[0].name, "two");
+    assert!(due[0].lapsed, "and it starts sandboxed");
+}
+
+#[test]
+fn a_task_asked_after_the_person_cancels_the_last_one_waits_only_until_the_first_lapse() {
+    let pass_on = a_root();
+    assert!(pass_on.wait(3, &a_task("one"), "one", NOW));
+    let id = ids(&pass_on, NOW)[0];
+    pass_on.cancelled(3, id, NOW + 1).expect("cancelled");
+
+    assert!(
+        !pass_on.wait(3, &a_task("two"), "two", NOW + TEN + 5),
+        "not held even until the next settle: it starts sandboxed now"
+    );
+
+    assert_eq!(
+        pass_on.shown(None, NOW + TEN + 5)[0].state,
+        PassOnState::Lapsed,
+        "nobody answered within ten minutes of the first task"
+    );
+    assert!(
+        ids(&pass_on, NOW + TEN + 5).is_empty(),
+        "no task to press Run on"
+    );
+    assert!(pass_on.due(NOW + TEN + 5).is_empty());
+    assert!(
+        !pass_on.wait(3, &a_task("three"), "three", NOW + TEN + 60),
+        "nor a later one"
+    );
+}
+
+#[test]
+fn after_a_policy_lifts_the_next_task_is_asked_from_the_first_task_and_so_starts_sandboxed() {
+    // #9983 as ruled: a policy forgets the answer, never when the question was first asked, so
+    // a lift an hour on asks nobody again, and fails closed until the person restarts the root.
+    let pass_on = a_root();
+    assert!(pass_on.wait(3, &a_task("one"), "one", NOW));
+    pass_on
+        .answered(3, Answer::Run, &ids(&pass_on, NOW + 1), NOW + 1)
+        .expect("answered");
+    assert_eq!(pass_on.due(NOW + 2).len(), 1, "it runs as answered");
+    pass_on.policy_holds();
+    assert_eq!(pass_on.question(3), None, "the answer is forgotten");
+
+    assert!(
+        !pass_on.wait(3, &a_task("two"), "two", NOW + 3600),
+        "asked from the first task, so lapsed: it starts sandboxed"
+    );
+    assert_eq!(pass_on.asked_since(3), Some(NOW));
+    assert_eq!(
+        pass_on.shown(None, NOW + 3600)[0].state,
+        PassOnState::Lapsed
+    );
 }

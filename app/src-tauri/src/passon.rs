@@ -54,6 +54,11 @@ struct Root {
     /// The persona it runs as: what its tasks must be to be passed it.
     persona: String,
     question: Option<Question>,
+    /// **When its question's first task waited**, in seconds (#9983): what its lapse counts
+    /// from for the rest of its run. A cancel that empties the question asks the next task
+    /// afresh, but never from a later time, so cancelling and dispatching again cannot keep the
+    /// question up past its lapse.
+    first_asked: Option<i64>,
     waiting: Waiting,
 }
 
@@ -107,6 +112,8 @@ pub struct WaitingShown {
 /// yet, so no number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskOnTheQuestion {
+    /// Its number in the question: what its asking chat cancels it by (#9940).
+    pub id: u32,
     pub name: String,
     /// The persona it is for.
     pub persona: Option<String>,
@@ -128,6 +135,7 @@ impl PassOn {
             Root {
                 persona: persona.to_owned(),
                 question: None,
+                first_asked: None,
                 waiting: Waiting::default(),
             },
         );
@@ -182,8 +190,10 @@ impl PassOn {
     /// **`wanted`, called `name`, waits on root `root`'s question**, asked now where it was not
     /// yet. True where it waits, already did (the same chat asking again for the same task, by
     /// its start token, or else its name and brief alike), and false where it is not held: the root's run has
-    /// ended meanwhile, or its question holds [`passon::MOST_WAITING`] tasks, and it then starts
-    /// sandboxed.
+    /// ended meanwhile, its question holds [`passon::MOST_WAITING`] tasks, or its question, counted
+    /// from its first task (#9983), had lapsed before this task asked, and it then starts
+    /// sandboxed. A lapsed question is kept then, so the tab says it lapsed and no later task
+    /// waits for it.
     pub fn wait(&self, root: u32, wanted: &Wanted, name: &str, now: i64) -> bool {
         let mut inner = crate::mainwatch::lock(&self.inner);
         let Some(ids) = inner.roots.get(&root).map(|one| one.waiting.ids()) else {
@@ -210,7 +220,16 @@ impl PassOn {
         if one.waiting.is_full() {
             return false;
         }
-        one.question.get_or_insert_with(|| Question::asked(now));
+        // Its lapse counts from the question's first task, whatever was cancelled since (#9983).
+        let asked_at = *one.first_asked.get_or_insert(now);
+        let question = *one
+            .question
+            .get_or_insert_with(|| Question::asked(asked_at));
+        // Lapsed before it asked: it is held not even for a moment, so no press can start it
+        // without the sandbox after the lapse.
+        if question.lapsed(now) {
+            return false;
+        }
         one.waiting.join(id, name, now);
         inner.next = inner.next.wrapping_add(1);
         inner.held.insert(id, wanted.clone());
@@ -246,13 +265,15 @@ impl PassOn {
     }
 
     /// [`Self::answered`], with `audit` run once the answer is accepted and before it is kept
-    /// (#9842): told the root's persona and how many tasks wait. An answer refused writes no
-    /// audit, and an audit refused keeps no answer.
+    /// (#9842): told the root's persona and how many tasks wait. An answer refused at the first
+    /// check writes no audit, and an audit refused keeps no answer.
     ///
     /// **The audit is written outside the lock**: its write may wait on the disk or on the
     /// session host, and every dispatch and every read of the question takes this lock. So the
     /// list is checked under the lock, audited without it, then checked again and kept under it:
-    /// an answer whose list changed meanwhile is refused, and keeps nothing.
+    /// an answer whose list changed meanwhile is refused, and keeps nothing. Its audit line is
+    /// already written then, so the log can show an answer that was refused at the second check
+    /// and kept nothing: it claims more than happened, never less.
     fn answered_audited(
         &self,
         root: u32,
@@ -289,6 +310,48 @@ impl PassOn {
     /// Refused, changing nothing, where it is no root or the task no longer waits.
     pub fn cancelled(&self, root: u32, id: u32, now: i64) -> Result<Wanted, String> {
         let mut inner = crate::mainwatch::lock(&self.inner);
+        Self::taken_out(&mut inner, root, id, now)
+    }
+
+    /// **Chat `asker`'s own task `id`, waiting on a question** (#9940): the root it waits on, and
+    /// its name. None where no task `asker` asked for waits under that number: one another chat
+    /// asked for is never told apart from one that is gone.
+    pub fn its_own_waiting(&self, asker: u32, id: u32) -> Option<(u32, String)> {
+        let inner = crate::mainwatch::lock(&self.inner);
+        let wanted = inner.held.get(&id).filter(|wanted| wanted.chat == asker)?;
+        let (root, _) = inner
+            .roots
+            .iter()
+            .find(|(_, one)| one.waiting.ids().contains(&id))?;
+        Some((*root, wanted.name.clone()))
+    }
+
+    /// **Chat `asker` cancelled its own task `id`, waiting on root `root`'s question** (#9940),
+    /// as the person's Cancel does ([`Self::cancelled`]): it leaves the question and never
+    /// starts, and nothing else is answered or let go. Refused, changing nothing, where the task
+    /// is not `asker`'s or no longer waits.
+    pub fn cancelled_by_its_chat(
+        &self,
+        asker: u32,
+        root: u32,
+        id: u32,
+        now: i64,
+    ) -> Result<Wanted, String> {
+        let mut inner = crate::mainwatch::lock(&self.inner);
+        if !inner
+            .held
+            .get(&id)
+            .is_some_and(|wanted| wanted.chat == asker)
+        {
+            return Err(not_its_own(id));
+        }
+        Self::taken_out(&mut inner, root, id, now)
+    }
+
+    /// Takes task `id` off root `root`'s question, under the lock: a question nobody answered
+    /// that holds no task now is asked afresh by the next one, its lapse still counted from its
+    /// first task (#9983). Never settles anything.
+    fn taken_out(inner: &mut Inner, root: u32, id: u32, now: i64) -> Result<Wanted, String> {
         let one = inner.roots.get_mut(&root).ok_or_else(|| no_root(root))?;
         if !one.waiting.remove(id, now) {
             return Err(not_waiting());
@@ -341,6 +404,7 @@ impl PassOn {
             .filter_map(|(root, id)| {
                 let wanted = inner.held.get(&id)?;
                 (wanted.chat == asker).then(|| TaskOnTheQuestion {
+                    id,
                     name: wanted.name.clone(),
                     persona: wanted.to.clone(),
                     root,
@@ -462,6 +526,16 @@ fn not_waiting() -> String {
         .to_owned()
 }
 
+/// **What a chat's cancel of a task that is not its own waiting one is told** (#9940): one another
+/// chat asked for reads the same as one that started or was cancelled.
+fn not_its_own(id: u32) -> String {
+    format!(
+        "No task this chat asked for waits on a question about the sandbox as number {id}: it \
+         started, was cancelled, or never was. Nothing was changed. `purlis dispatch list` gives \
+         each of your waiting tasks its number."
+    )
+}
+
 /// **Why a task the person cancelled did not start**, as its asking chat is told.
 pub fn cancelled_reason(root: u32) -> String {
     format!(
@@ -526,7 +600,9 @@ pub fn answer(held: &Held, root: u32, run: bool, seen: &[u32]) -> Result<String,
     let answer = if run { Answer::Run } else { Answer::Keep };
     let mut persona = String::new();
     let waiting = seen.len();
-    // Audited once it is accepted (#9842): an answer refused for a changed list writes nothing.
+    // Audited once the first check accepts it (#9842): an answer refused there for a changed
+    // list writes nothing. One refused at the second check, after the audit, keeps nothing but
+    // leaves its audit line.
     pass_on.answered_audited(root, answer, seen, pass_on.now(), |runs_as, waiting| {
         persona = runs_as.to_owned();
         held.hooks().audit_pass_on(
@@ -580,6 +656,36 @@ pub fn cancel(held: &Held, root: u32, id: u32) -> Result<String, String> {
         "'{}' will not start. The chat that asked for it is told on its next turn.",
         purlis_core::personas::one_line(&wanted.name)
     ))
+}
+
+/// **Chat `asker`'s cancel of its own task `id`, waiting on a question about the sandbox**
+/// (#9940): it never starts. Only the chat that asked for the task may, by the number its list
+/// gives it, since the task has no chat number yet. Audited before it is kept, as an answer is,
+/// so an audit refused cancels nothing; one refused at the second check, after its audit, keeps
+/// nothing but leaves its line, which records that the chat asked. It never starts, answers or
+/// lets go any task: the question's answer and its lapse are as they were. Answered with the
+/// task's name.
+pub fn cancel_by_its_chat(held: &Held, asker: u32, id: u32) -> Result<String, String> {
+    let pass_on = held.chats().pass_on();
+    let (root, name) = pass_on
+        .its_own_waiting(asker, id)
+        .ok_or_else(|| not_its_own(id))?;
+    held.hooks().audit_pass_on_cancel(
+        held.root(),
+        root,
+        serde_json::json!({
+            "actor_kind": "chat",
+            "actor": format!("chat {asker}"),
+            "scope": "dispatch",
+            "asked": "cancel",
+            "waiting": id,
+            "task": purlis_core::personas::one_line(&name),
+        }),
+    )?;
+    let wanted = pass_on.cancelled_by_its_chat(asker, root, id, pass_on.now())?;
+    held.rows_changed();
+    held.chats().asks_may_have_moved();
+    Ok(wanted.name)
 }
 
 /// **The tasks waiting on a question that is answered or lapsed, or whose root ended, are

@@ -93,6 +93,9 @@ pub struct PoolToolWaits {
     pub declared: String,
     /// The persona's declared line for the tool, whole: what Always allow covers.
     pub line: String,
+    /// The sentences said beside its line where the desktop's Notice says them (T-4, and #9986's
+    /// for a name purlis knows), by its names alone: the program is the runner's, not found here.
+    pub caution: Option<String>,
     /// The day the person always allowed it, and what changed since, where they did.
     pub changed: Option<(u64, Vec<Thing>)>,
     /// When it began to wait, in seconds since 1970.
@@ -929,6 +932,7 @@ fn asked_the_person(
         vault: checked.tool.vault.clone(),
         declared: declared.to_owned(),
         line: checked.declared.whole(),
+        caution: tools::caution(&checked.declared, &[]),
         changed,
         since: waiting.now,
         waited: ask.waited,
@@ -1437,7 +1441,8 @@ fn pool_tool_audited(granted: bool, target: &str) -> purlis_core::sandbox::grant
 /// **What the record is told of an Always allow once its run knows** (#9740, #9840): one kept
 /// leaves its grant as it is; one held for this run of the app only, or not kept at all, is not
 /// a grant on this machine, so its removal follows the grant. The Allowed list shows the one held
-/// in memory as holding for this run only.
+/// in memory as holding for this run only. **The record lists only what outlasts a restart of the
+/// app** (#9943, `docs/plane-format.md`): it has no level for one run, so it never says one does.
 fn recorded_after_the_grant(audit: AuditOwned, session: u32, target: String) -> Recorder {
     Box::new(move |kept: &Keeping| {
         if *kept == Keeping::Kept {

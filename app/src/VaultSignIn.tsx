@@ -167,7 +167,7 @@ export function VaultSignIn({
   const item = () => (existing || opItem.trim() === "" ? null : opItem.trim());
 
   const test = async () => {
-    if (begun === undefined) return;
+    if (begun === undefined || busy) return;
     working(true);
     setTrouble(undefined);
     const answer = await settled(
@@ -189,7 +189,7 @@ export function VaultSignIn({
   };
 
   const store = async () => {
-    if (begun === undefined) return;
+    if (begun === undefined || busy) return;
     working(true);
     setTrouble(undefined);
     const also = begun.alike
@@ -219,7 +219,8 @@ export function VaultSignIn({
   const refusedAtSignIn = begun?.listing?.kind === "sign-in";
   const named = existing || (name.trim() !== "" && nameTrouble === undefined);
   const placed = existing || opVault.trim() !== "";
-  const ready = begun !== undefined && !refusedAtSignIn && named && placed && !busy;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = begun !== undefined && !refusedAtSignIn && named && placed;
   const pinned = account !== "" ? account : address.trim();
 
   return (
@@ -480,6 +481,8 @@ export function VaultSignIn({
           children: tested === undefined ? "Test sign-in" : "Test sign-in again",
           reserve: ["Test sign-in", "Test sign-in again"],
           isDisabled: begun === undefined || refusedAtSignIn || !ready,
+          "aria-disabled": busy || undefined,
+          "aria-busy": busy,
           onPress: () => void test(),
         }}
         main={{
@@ -494,6 +497,8 @@ export function VaultSignIn({
             ? ["Store sign-in", "Store sign-in anyway"]
             : ["Create vault", "Create anyway"],
           isDisabled: begun === undefined || tested === undefined || !ready,
+          "aria-disabled": busy || undefined,
+          "aria-busy": busy,
           onPress: () => void store(),
         }}
       />

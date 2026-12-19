@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use futures::{SinkExt as _, StreamExt as _};
 use purlis_client_protocol::{
-    Acted, Cursor, FromClient, FromHome, MAGIC, MOST_CLIENT_FRAME_BYTES, Moved, VERSION,
+    Acted, Cursor, FromClient, FromHome, MAGIC, MOST_CLIENT_FRAME_BYTES, Moved, READS, Reading,
+    VERSION,
 };
 use purlis_session_protocol::version::{self, Refused, Speaks, Version};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -95,7 +96,9 @@ where
         major: VERSION.0,
         minor: VERSION.1,
     }]);
-    let (_, io) = version::answer_to(io, &speaks, MAGIC).await?;
+    let (agreed, io) = version::answer_to(io, &speaks, MAGIC).await?;
+    // What this phone's build knows: a change of a later minor is never sent it.
+    let minor = agreed.minor;
     // The codec's one limit is both ways': a client's own, far lower, is checked as it is read.
     let mut codec = LengthDelimitedCodec::new();
     codec.set_max_frame_length(MOST_HOME_FRAME_BYTES);
@@ -118,7 +121,7 @@ where
                     Ok(FromClient::Follow(follow)) => {
                         following = None;
                         let sent = first(hosting, &phones, follow.since.as_ref());
-                        following.replace(send(&mut io, &mut shown, sent).await?);
+                        following.replace(send(&mut io, &mut shown, sent, minor).await?);
                     }
                     Ok(FromClient::Act { id, act }) => {
                         let (hosting, device) = (hosting.clone(), device.to_owned());
@@ -136,6 +139,19 @@ where
                             FromHome::Acted { id, acted: Box::new(Acted::from(outcome)) }
                         });
                     }
+                    Ok(FromClient::Read { id, read }) => {
+                        let (hosting, device) = (hosting.clone(), device.to_owned());
+                        at_work.spawn(async move {
+                            let read = if minor < READS.1 {
+                                Reading::Refused {
+                                    why: "a read needs client protocol 1.2".to_owned(),
+                                }
+                            } else {
+                                hosting.read_for_a_phone(&device, read).await
+                            };
+                            FromHome::ReadAnswer { id, read: Box::new(read) }
+                        });
+                    }
                     Err(why) => return Err(Refused::Malformed(why.to_string())),
                 }
             }
@@ -145,10 +161,10 @@ where
                 }
             }
             _ = woken.changed(), if following.is_some() => {
-                moved(hosting, &phones, &mut io, &mut following, &mut shown).await?;
+                moved(hosting, &phones, &mut io, &mut following, &mut shown, minor).await?;
             }
             _ = look.tick(), if following.is_some() => {
-                moved(hosting, &phones, &mut io, &mut following, &mut shown).await?;
+                moved(hosting, &phones, &mut io, &mut following, &mut shown, minor).await?;
             }
         }
     }
@@ -195,6 +211,7 @@ async fn moved<S>(
     io: &mut Framed<S, LengthDelimitedCodec>,
     following: &mut Option<Following>,
     shown: &mut HashMap<String, Instant>,
+    minor: u16,
 ) -> Result<(), Refused>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -229,20 +246,26 @@ where
         // More moved than the host keeps.
         None => first(hosting, phones, None),
     };
-    *following = Some(send(io, shown, sent).await?);
+    *following = Some(send(io, shown, sent, minor).await?);
     Ok(())
 }
 
-/// Sends `sent`, and notes when each ask in it was: what an Allow of it is judged by.
+/// Sends `sent`, less each change a phone of `minor` does not know, and notes when each ask in it
+/// was: what an Allow of it is judged by.
 async fn send<S>(
     io: &mut Framed<S, LengthDelimitedCodec>,
     shown: &mut HashMap<String, Instant>,
     sent: Sent,
+    minor: u16,
 ) -> Result<Following, Refused>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    for frame in &sent.frames {
+    let known = |frame: &&FromHome| match frame {
+        FromHome::Change(change) => change.moved.known_at(minor),
+        _ => true,
+    };
+    for frame in sent.frames.iter().filter(known) {
         write(io, frame).await?;
         let at = Instant::now();
         match frame {
@@ -259,7 +282,7 @@ where
                     shown.insert(ask.digest.clone(), at);
                 }
             }
-            FromHome::Acted { .. } => {}
+            FromHome::Acted { .. } | FromHome::ReadAnswer { .. } => {}
         }
     }
     Ok(Following {

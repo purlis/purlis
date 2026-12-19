@@ -301,7 +301,8 @@ export function RenameDialog({
   const { users, refused: unread, again } = useUsers(plane, level, name);
   const wanted = to.trim();
   const problem = nameProblem(wanted, name, taken);
-  const ready = !busy && wanted !== "" && wanted !== name && problem === undefined;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = wanted !== "" && wanted !== name && problem === undefined;
   return (
     <Dialog
       onClose={onClose}
@@ -313,8 +314,10 @@ export function RenameDialog({
         children: busy ? "Renaming…" : "Rename",
         reserve: ["Rename", "Renaming…"],
         isDisabled: !ready,
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
         onPress: () => {
-          if (ready) onRename(wanted);
+          if (ready && !busy) onRename(wanted);
         },
       }}
       data-testid="skill-rename"
@@ -411,7 +414,8 @@ export function MoveDialog({
   const grantRead = asksGrant !== undefined && asksGrant.key === toKey ? asksGrant : undefined;
   const grantAsked = grantRead?.asks;
   const others = levels.filter((one) => !sameLevel(one.level, from));
-  const ready = !busy && to !== undefined && grantAsked !== undefined;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = to !== undefined && grantAsked !== undefined;
   const fromLabel = labelOf(levels, from);
   return (
     <Dialog
@@ -428,8 +432,10 @@ export function MoveDialog({
         children: busy ? "Moving…" : "Move",
         reserve: ["Move", "Moving…"],
         isDisabled: !ready,
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
         onPress: () => {
-          if (ready && to !== undefined) onMove(to, grantAsked ? grant : null);
+          if (ready && !busy && to !== undefined) onMove(to, grantAsked ? grant : null);
         },
       }}
       data-testid="skill-move"

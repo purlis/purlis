@@ -518,6 +518,10 @@ pub fn answer(
         Ask::Keys { chat, vault } => {
             crate::vaults::keys_for_chat(held, plane, &|_| {}, chat, &vault)
         }
+        // A vault read a sandboxed chat made in its own process (#9897): one line in this app's
+        // log, under its own record of the chat whose token the line carries, never a value. No
+        // ticket, for the record's reason: it changes nothing but the log.
+        Ask::VaultReadHere(read) => crate::vaults::read_here_for_chat(held, &read),
         // A chat's Secret ask (#5072, ADR 0109): no ticket, for the listing's reason. It can
         // only ask: the vault is this app's record of the chat's persona unless the line names
         // one, which the broker authorises, and only the person, in the window, fills it.
@@ -4300,6 +4304,23 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
     })
 }
 
+/// **Where a dispatch's start has got to, told to the chat that asked** (#9928): purlis's word
+/// that it is starting, which a later word takes the place of while it is unread.
+pub(crate) fn tell_starting(held: &Held, wanted: &Wanted, detail: &str) {
+    tell_the_asker(
+        held,
+        wanted,
+        purlis_core::handback::Answered::Starting,
+        detail,
+    );
+}
+
+/// **What a dispatch's start is told under** (#9928): its asking chat and the name its words
+/// give it ([`Wanted::shown`]), so its stages and its last word are one start's.
+pub(crate) fn start_key(wanted: &Wanted) -> (u32, String) {
+    (wanted.chat, wanted.shown().unwrap_or_default())
+}
+
 /// **A dispatch heard from a pool, which the person refused**: its asking chat is told `why`
 /// on its next turn, as a dispatch kept blocked is told.
 pub(crate) fn tell_refused(held: &Held, wanted: &Wanted, why: &str) {
@@ -4417,6 +4438,16 @@ fn not_started_after_holding(
     row: Option<u32>,
     why: &str,
 ) {
+    // **A start that stopped says where, why and what to change** (#9928): the stage its watch
+    // saw last, and the pool limits it was refused on, as data. Its last word: no stage after.
+    let (chat, task) = start_key(wanted);
+    let start = purlis_session_protocol::steps::start_id();
+    let why = &crate::startnotes::stopped_said(
+        crate::startnotes::stage_of(start.as_ref(), chat, &task).as_deref(),
+        why,
+        purlis_core::poollimits::refused_so_far().as_ref(),
+    );
+    crate::startnotes::ended(start.as_ref(), chat, &task);
     its_token_decided_afresh(held, wanted);
     if wanted.moved.is_none()
         && let Ok(name) = dispatchdecision::task_name(&wanted.name)
@@ -4613,13 +4644,43 @@ fn tell_the_asker(
     how: purlis_core::handback::Answered,
     detail: &str,
 ) {
+    // Its last word, whatever it is: no stage of its start is told after it (#9928).
+    if how != purlis_core::handback::Answered::Starting {
+        let (chat, task) = start_key(wanted);
+        let start = purlis_session_protocol::steps::start_id();
+        crate::startnotes::ended(start.as_ref(), chat, &task);
+    }
+    let Some(task) = wanted.shown() else {
+        return;
+    };
+    tell_chat(held, wanted.chat, task, how, detail);
+}
+
+/// **A dispatch the last run held for the person, or was starting, told to its chat as lost**
+/// (#9928, `crate::dispatchlost`): `chat` is its number now, `task` the name purlis's words gave
+/// it, and `detail` where it was when purlis closed.
+pub(crate) fn tell_lost(held: &Held, chat: u32, task: String, detail: &str) {
+    tell_chat(
+        held,
+        chat,
+        task,
+        purlis_core::handback::Answered::Lost,
+        detail,
+    );
+}
+
+/// [`tell_the_asker`]'s word, to chat `chat` of its task `task`.
+fn tell_chat(
+    held: &Held,
+    chat: u32,
+    task: String,
+    how: purlis_core::handback::Answered,
+    detail: &str,
+) {
     use purlis_core::handback::{self, For, Handback};
 
     let root = held.root();
-    let Some(asking) = held.chats().recorded_chat(wanted.chat) else {
-        return;
-    };
-    let Some(task) = wanted.shown() else {
+    let Some(asking) = held.chats().recorded_chat(chat) else {
         return;
     };
     let place = asking
@@ -4632,7 +4693,7 @@ fn tell_the_asker(
         from_workspace: place.clone(),
         to: held
             .chats()
-            .shown_name(wanted.chat)
+            .shown_name(chat)
             .unwrap_or_else(|| asking.name.clone()),
         to_workspace: place,
         // One line, within a report's bound: it is read back by the rule a report is.
@@ -4641,7 +4702,7 @@ fn tell_the_asker(
         answered: Some(how),
         stopped: None,
     };
-    if let Err(why) = handback::leave(root, For::Chat(wanted.chat), &word) {
+    if let Err(why) = handback::leave(root, For::Chat(chat), &word) {
         tracing::warn!("purlis: a chat was not told what became of its dispatch ({why})");
     }
 }

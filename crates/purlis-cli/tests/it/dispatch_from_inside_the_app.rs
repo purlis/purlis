@@ -1860,6 +1860,7 @@ fn the_list_prints_each_task_s_persona_name_place_state_and_age() {
                 last_note: None,
                 noted_secs: None,
                 waits_to_start: false,
+                waiting: None,
                 finished: false,
                 liveness: None,
             }],
@@ -2416,6 +2417,7 @@ fn the_list_marks_a_task_the_person_asked_for_as_theirs() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        waiting: None,
         finished: false,
         liveness: None,
     };

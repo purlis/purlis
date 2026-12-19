@@ -502,6 +502,8 @@ pub struct Held {
     removal_asks: crate::removalasks::Asked,
     /// The merges its chats' hooks held, each an ask until the person answers (R-114).
     merge_holds: crate::mergeholds::MergeHolds,
+    /// Where the rules the person made from their answers are kept, as [`Planes`] was told.
+    ask_rules: Option<purlis_core::askrules::Store>,
     /// Told the queued requests the forge does not say of, each time they change (#9491).
     queue_unread: crate::mergeholds::UnreadTeller,
     /// The tags, releases, CI-file pushes and forks its chats asked for, each an ask until the
@@ -1242,6 +1244,11 @@ impl Held {
         &self.runner_dispatches
     }
 
+    /// Where the rules the person made from their answers are kept, if anywhere (#9922 review).
+    pub fn ask_rules(&self) -> Option<&purlis_core::askrules::Store> {
+        self.ask_rules.as_ref()
+    }
+
     /// The persona MCP servers each chat could not start, for the Notice on its tab (qw381).
     pub fn mcp_failures(&self) -> &crate::mcpfailed::Failures {
         &self.mcp_failures
@@ -1893,6 +1900,15 @@ impl Held {
         {
             self.chats.tell_outcome(session, lost.outcome());
         }
+        // And each whose dispatch waited on the person, or was starting, is told it was lost,
+        // and that dispatching it again asks again (#9928).
+        for (session, lost) in self
+            .runner_dispatches()
+            .told_lost(|id| self.chats.session_of_id(id))
+        {
+            let said = lost.said();
+            crate::handoff::tell_lost(self, session, lost.task, &said);
+        }
         self.chats.close_finished_left(screens);
         // What the session host still runs of this project from before this window and no
         // chat put back reattached ends now, so nothing runs with no tab (#2006).
@@ -2174,7 +2190,15 @@ impl Held {
         }
         self.proposals.forget(session);
         self.runner_writes.forget(session);
-        self.runner_dispatches.forget(session);
+        // A chat's keep of a pool ends with the last chat carrying it, and its rule in Rules I
+        // made with it (#9922 review).
+        let ended = self.runner_dispatches.forget(session);
+        if !ended.is_empty()
+            && let Some(store) = &self.ask_rules
+            && let Err(why) = store.let_go_granting(&ended)
+        {
+            tracing::warn!("purlis could not let go of a closed chat's rules: {why}");
+        }
         self.mcp_failures.forget(session);
         self.lost_with_the_host.forget(session);
         // **A hibernated chat ended by the person** (#7630, ADR 0076 as amended 2026-11-25):
@@ -4193,6 +4217,9 @@ pub struct Planes {
     queue_unread: crate::mergeholds::UnreadTeller,
     /// Where each project's requests in a merge queue are kept (#9491); `None` keeps none.
     queued_merges: Option<purlis_core::mergequeued::Store>,
+    /// Where the rules the person made from their answers are kept (#9922 review): none in a
+    /// test that keeps none, so no test touches this machine's own.
+    ask_rules: Option<purlis_core::askrules::Store>,
     /// Told each plane's whole list of prerequisites each time it changes (ADR 0130 §2).
     prerequisites_told: crate::prerequisites::Teller,
     /// Told each project put back as it finishes opening: ready, or failed (#5322).
@@ -4452,8 +4479,9 @@ fn no_host_yet() -> Hosting {
     Arc::new(|reporting, _: &Path| Box::new(Sessions::reporting_to(reporting)))
 }
 
-/// A project's permission asks, for the session host that holds them (#9756).
-struct AsksOf(std::sync::Weak<Held>);
+/// A project's permission asks, for the session host that holds them (#9756), and what a paired
+/// phone's screens show of it (#9913).
+struct AsksOf(std::sync::Weak<Held>, crate::phonereads::FirstSeen);
 
 impl crate::hostedasks::AsksHere for AsksOf {
     fn shown(&self) -> Option<Vec<purlis_session_protocol::asks::AskShown>> {
@@ -4542,6 +4570,25 @@ impl crate::hostedasks::AsksHere for AsksOf {
         }
         crate::dispatched::from_a_phone(&held, message.chat, message.words.clone())
     }
+
+    fn summary(&self) -> Option<purlis_session_protocol::phones::PhoneSummary> {
+        let held = self.0.upgrade()?;
+        Some(crate::phonereads::summary(
+            &held,
+            &self.1,
+            crate::sandboxing::now_secs(),
+        ))
+    }
+
+    fn read_for_a_phone(
+        &self,
+        read: &purlis_session_protocol::phones::ReadForAPhone,
+    ) -> purlis_session_protocol::phones::PhoneRead {
+        match self.0.upgrade() {
+            Some(held) => crate::phonereads::read(&held, read),
+            None => purlis_session_protocol::phones::PhoneRead::Gone {},
+        }
+    }
 }
 
 impl Planes {
@@ -4601,6 +4648,7 @@ impl Planes {
             fresh_kept: Arc::new(|_| {}),
             queue_unread: Arc::new(|_| {}),
             queued_merges: None,
+            ask_rules: None,
             prerequisites_told: Arc::new(|_| {}),
             ready: Arc::new(|_| {}),
             smart: Arc::new(|_| {}),
@@ -5020,6 +5068,13 @@ impl Planes {
         self
     }
 
+    /// Keeps the rules the person made from their answers in `store` (#9922 review), where a
+    /// kept Approve of a dispatch to a pool lists itself and a closed chat's keep lets go.
+    pub fn keeping_ask_rules(mut self, store: Option<purlis_core::askrules::Store>) -> Self {
+        self.ask_rules = store;
+        self
+    }
+
     /// Where each project's requests in a merge queue are kept.
     pub fn queued_merges(&self) -> Option<&purlis_core::mergequeued::Store> {
         self.queued_merges.as_ref()
@@ -5172,9 +5227,10 @@ impl Planes {
         let _ = held.me.set(Arc::downgrade(&held));
         // This machine's session host is given its permission asks each time they move, and has
         // this window carry out each answer it takes (#9756).
-        held.chats
-            .sessions()
-            .keeps_asks_of(Arc::new(AsksOf(Arc::downgrade(&held))));
+        held.chats.sessions().keeps_asks_of(Arc::new(AsksOf(
+            Arc::downgrade(&held),
+            crate::phonereads::FirstSeen::default(),
+        )));
         held.hooks.tell_asks_to(Arc::new({
             let (asks, held) = (Arc::clone(&self.asks), Arc::downgrade(&held));
             move |asking| {
@@ -5992,6 +6048,16 @@ impl Planes {
         // the handoff's reason.
         held.held_acts()
             .keep_record_in(Arc::new(crate::heldlost::Record::new(
+                held.root().to_path_buf(),
+                {
+                    let weak = Arc::downgrade(&held);
+                    Arc::new(move |session| weak.upgrade()?.chats().id_of(session))
+                },
+            )));
+        // Which dispatches wait on the person, or start, is kept the same way, for a restart to
+        // tell their chats they were lost (#9928).
+        held.runner_dispatches()
+            .keep_record_in(Arc::new(crate::dispatchlost::Record::new(
                 held.root().to_path_buf(),
                 {
                     let weak = Arc::downgrade(&held);
@@ -7657,6 +7723,7 @@ impl Planes {
             secret_fills: crate::secretfills::Fills::default(),
             removal_asks: crate::removalasks::Asked::default(),
             merge_holds,
+            ask_rules: self.ask_rules.clone(),
             queue_unread: Arc::clone(&self.queue_unread),
             held_acts: crate::heldacts::HeldActState::default(),
             browsers: crate::chatbrowsers::ChatBrowsers::default()

@@ -180,6 +180,7 @@ fn a_task_the_person_started_is_listed_and_said_to_be_theirs() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        waiting: None,
         finished: false,
         liveness: None,
     };
@@ -1159,6 +1160,7 @@ fn a_long_running_task_is_listed_as_that_with_its_last_note_quoted() {
         noted_secs,
         liveness: None,
         waits_to_start: false,
+        waiting: None,
     };
     let listed = list_text(&[row(Some("ticket 2 merged\nnow ticket 3"), Some(240))]);
     assert!(
@@ -1209,6 +1211,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            waiting: None,
             finished: false,
             liveness: None,
         },
@@ -1227,6 +1230,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            waiting: None,
             finished: false,
             liveness: None,
         },
@@ -1266,6 +1270,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        waiting: None,
         finished: false,
         liveness: None,
     };
@@ -1363,6 +1368,7 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
         last_note: long.then(|| "ticket 2 merged".to_owned()),
         noted_secs: long.then_some(60),
         waits_to_start: false,
+        waiting: None,
         finished: false,
         liveness: Some(crate::dispatchliveness::Liveness {
             running: true,
@@ -2112,6 +2118,7 @@ fn a_finished_task_is_listed_as_finished_with_or_without_a_number() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        waiting: None,
         finished: true,
         liveness: None,
     };
@@ -3390,7 +3397,12 @@ fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
         name: "tidy up".to_owned(),
         persona: Some("steward".to_owned()),
         place: "alpha".to_owned(),
-        state: State::Running.say(),
+        // The words a waiting row carries (the app's `waiting_on_the_sandbox`), never a running
+        // task's: this row has not started (#9960).
+        state: "waiting on the person's answer about the sandbox, asked on chat 3's pane: it has \
+                no chat yet, so no chat number, and starts on their answer, or sandboxed once \
+                nobody has answered for 10 minutes"
+            .to_owned(),
         age_secs: None,
         by_person: false,
         branch: None,
@@ -3400,6 +3412,7 @@ fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
         last_note: None,
         noted_secs: None,
         waits_to_start: true,
+        waiting: Some(4),
         finished: false,
         liveness: None,
     };
@@ -3508,4 +3521,23 @@ fn a_phones_message_is_taken_back_once_the_line_typed_for_it_is_not_taken() {
 
     assert!(!ledger.talk.holds(5, number));
     assert!(ledger.talk.from_person(5).is_empty());
+}
+
+#[test]
+fn what_a_phone_may_read_a_chat_said_is_only_what_was_heard_since_its_start() {
+    let mut ledger = Ledger::default();
+    ledger.said_last(7, "Before the restart.".to_owned());
+    let started = std::time::Instant::now();
+    assert_eq!(ledger.last_said_since(7, started), None);
+    ledger.said_last(7, "After it.".to_owned());
+    assert_eq!(ledger.last_said_since(7, started), Some("After it."));
+}
+
+#[test]
+fn words_a_board_from_the_session_host_handed_back_are_never_what_a_phone_may_read() {
+    let mut ledger = Ledger::default();
+    let started = std::time::Instant::now();
+    ledger.said_again(7, vec!["An earlier process heard this.".to_owned()]);
+    assert_eq!(ledger.last_said(7), Some("An earlier process heard this."));
+    assert_eq!(ledger.last_said_since(7, started), None);
 }

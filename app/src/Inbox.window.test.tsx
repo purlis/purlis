@@ -46,7 +46,7 @@ import {
   updateRows,
 } from "./test-inbox";
 import { VAULTS_OWN, runAsk } from "./secretAsk.testkit";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { NETWORK } from "./settings/GrantedList";
 import type { DispatchPending, InboxUpdate, Shown } from "./bindings";
 
@@ -707,16 +707,20 @@ describe("answering in place", () => {
       return found as HTMLElement;
     });
 
-    const followed: SettingsLinkAsk[] = [];
-    const heard = (event: Event) => followed.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const followed: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => followed.push(at));
     try {
       await userEvent.click(within(notice).getByRole("button", { name: "Open the Allowed list" }));
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
     expect(followed).toEqual([
-      { plane: PLANE, link: { group: NETWORK, setting: `${NETWORK}.allowed` } },
+      {
+        level: "project",
+        plane: PLANE,
+        link: { group: NETWORK, setting: `${NETWORK}.allowed` },
+        origin: { plane: PLANE, chat: 7 },
+      },
     ]);
     // A link is a way out beside Dismiss, never in its place.
     expect(within(notice).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
@@ -764,16 +768,20 @@ describe("answering in place", () => {
     });
     expect(notice).toHaveTextContent(held);
 
-    const followed: SettingsLinkAsk[] = [];
-    const heard = (event: Event) => followed.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const followed: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => followed.push(at));
     try {
       await userEvent.click(within(notice).getByRole("button", { name: "Open the Allowed list" }));
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
     expect(followed).toEqual([
-      { plane: PLANE, link: { group: NETWORK, setting: `${NETWORK}.allowed` } },
+      {
+        level: "project",
+        plane: PLANE,
+        link: { group: NETWORK, setting: `${NETWORK}.allowed` },
+        origin: { plane: PLANE, chat: 4 },
+      },
     ]);
     expect(within(notice).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
   });

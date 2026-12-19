@@ -3278,6 +3278,25 @@ impl Hooks {
         )
     }
 
+    /// **Audits a chat's cancel of its own task waiting on root chat `root`'s question**
+    /// (#9940), `body` naming the chat, the task and its number, as [`crate::passon::AUDITED`]
+    /// under the root's run. Refused where this machine has no event log open, or the log refused
+    /// it: then nothing was cancelled.
+    pub fn audit_pass_on_cancel(
+        &self,
+        root_path: &Path,
+        root: u32,
+        body: serde_json::Value,
+    ) -> Result<(), String> {
+        self.audit(
+            root_path,
+            Some(root),
+            crate::passon::AUDITED,
+            body,
+            ("cancelled", "cancel of a task waiting on it"),
+        )
+    }
+
     /// **Audits a connection chat `chat`'s server dialled in to be reached on `port`** (#3316):
     /// parked, or `refused` and why, as [`SERVE_AUDITED`] with `what = "listen"`. Refused where
     /// this machine has no event log open, or the log refused it.

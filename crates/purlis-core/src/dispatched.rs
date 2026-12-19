@@ -93,6 +93,10 @@ pub enum What {
     List,
     /// Cancel task `of`.
     Cancel { of: u32 },
+    /// **Cancel this chat's own task numbered `waiting` on a question about the sandbox**
+    /// (#9940): one that waits on the person's answer, has no chat yet, so no number for
+    /// [`What::Cancel`]. It never starts; nothing else is answered or let go.
+    CancelWaiting { waiting: u32 },
     /// What task `of` said last and the commands it ran (#1981): `purlis dispatch read`.
     Output { of: u32 },
     /// Close finished task `of` (#1981 D-4): `purlis dispatch close`. Its program is ended where
@@ -210,6 +214,9 @@ pub enum Answered {
     Cancelling { of: u32, name: String },
     /// Finished task `of`, called `name`, is closed (#1981 D-4).
     Closed { of: u32, name: String },
+    /// This chat's task numbered `waiting` on a question about the sandbox, called `name`, is
+    /// cancelled (#9940): it never started and never will, so no report comes from it.
+    CancelledWaiting { waiting: u32, name: String },
     /// What task `of`, called `name`, said last and the commands it ran, oldest first (#1981),
     /// as the app heard them from its harness and masked them.
     Output {
@@ -315,7 +322,8 @@ pub fn no_chat_yet() -> String {
     "chat 0 is no chat yet: a task listed without a number either waits on its chat's question \
      about running its tasks without the sandbox, and is given a number when it starts, or \
      finished under a number no longer known. Nothing was done; list your tasks again to find \
-     its number once it has started."
+     its number once it has started. A task of yours that waits on the question is cancelled \
+     by the number its row gives it: `purlis dispatch cancel --waiting <number>`."
         .to_owned()
 }
 
@@ -416,6 +424,11 @@ pub struct Row {
     /// sandbox, so `chat` is 0, and there is nothing yet to wait on or cancel by a number.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits_to_start: bool,
+    /// **Its number on the question it waits on** (#9940), where [`Row::waits_to_start`]: what
+    /// its asking chat cancels it by ([`What::CancelWaiting`]), since it has no chat number yet.
+    /// None for every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<u32>,
     /// **Whether it is alive** (#3900): its program running, when it last ran a command or
     /// sent a note, and how it stands across the app's restart, or that it is orphaned by one.
     /// None for a finished task, whose program has ended and is said to have, and on a row
@@ -757,6 +770,11 @@ pub struct Ledger {
     /// told to the board the session host keeps, which hands them back to the next window
     /// (#4709). The one source of what a chat waiting on the person said.
     last: HashMap<u32, std::collections::VecDeque<String>>,
+    /// By chat, **when this process heard the newest of `last`** from its harness (#9913): none
+    /// for words a board taken from the session host handed back ([`Self::said_again`]), which
+    /// an earlier process heard. What a phone may read is only what was heard since the chat's
+    /// start ([`Self::last_said_since`]).
+    heard_at: HashMap<u32, std::time::Instant>,
     /// By chat, **the question purlis's MCP server said it asks the person** in the harness's
     /// form (#4710, `ask_operator`), masked by the app before it is kept, until the server says
     /// it is answered, a turn of the person's begins or the chat closes. No turn's message
@@ -1546,6 +1564,7 @@ impl Ledger {
     /// remembered of it, as a task or as an asking chat.
     pub fn forget(&mut self, chat: u32, task_of: Option<(u32, &str)>) {
         self.last.remove(&chat);
+        self.heard_at.remove(&chat);
         self.asking.remove(&chat);
         let entry = self.tasks.remove(&chat);
         // **A report that still waits for the asking chat's next turn is still told of**
@@ -1620,6 +1639,8 @@ impl Ledger {
         if let Some(said) = self.last.remove(&old) {
             self.last.insert(new, said);
         }
+        // Heard before the new number's start, so none of it is what its run said (#9913).
+        self.heard_at.remove(&old);
         if let Some(asking) = self.asking.remove(&old) {
             self.asking.insert(new, asking);
         }
@@ -1733,6 +1754,7 @@ impl Ledger {
             said.pop_front();
         }
         said.push_back(text);
+        self.heard_at.insert(chat, std::time::Instant::now());
     }
 
     /// Task `task` ran `ran` (#1981), masked by the app already. Kept for a task alone, the
@@ -1763,6 +1785,16 @@ impl Ledger {
             .get(&chat)
             .and_then(|said| said.back())
             .map(String::as_str)
+    }
+
+    /// **What chat `chat` said last, where this process heard it after `since`** (#9913): the
+    /// chat's start, for what a phone may read. None for words heard before it, by an earlier
+    /// run or an earlier process.
+    pub fn last_said_since(&mut self, chat: u32, since: std::time::Instant) -> Option<&str> {
+        if self.heard_at.get(&chat).is_none_or(|at| *at <= since) {
+            return None;
+        }
+        self.last_said(chat)
     }
 
     /// **What this ledger keeps of chats' words, masked again where a vault value was read
@@ -2698,7 +2730,16 @@ pub fn list_text(rows: &[Row]) -> String {
         // One that finished before this app was started has no number to be asked after by.
         let chat = match (row.finished, row.chat) {
             // No chat has started for it yet, so it has no number (#9842).
-            (false, _) if row.waits_to_start => "no chat yet".to_owned(),
+            (false, _) if row.waits_to_start => match row.waiting {
+                // What its asking chat cancels it by (#9940).
+                Some(waiting) => {
+                    format!(
+                        "no chat yet; cancel it with `purlis dispatch cancel --waiting \
+                         {waiting}`, or dispatch_cancel with waiting {waiting}"
+                    )
+                }
+                None => "no chat yet".to_owned(),
+            },
             (true, NO_NUMBER_KNOWN) => {
                 "finished earlier, under a chat number no longer known".to_owned()
             }

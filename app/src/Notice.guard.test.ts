@@ -413,10 +413,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: ACTION,
   },
   "InboxAsks.tsx": {
-    count: 3,
+    count: 4,
     why:
       ACTION +
-      ". An ask's answer, or a reply, the source refused: said in that ask's own row, which stays (#1692); a task's answer given in its row that the core refused, said under its box with what was typed kept (#5651)",
+      ". An ask's answer, or a reply, the source refused: said in that ask's own row, which stays (#1692); a task's answer given in its row that the core refused, said under its box with what was typed kept (#5651); an approved dispatch's start, step by step, in its own row until the runner answers, which then says what it started or why not (#9606)",
   },
   "SameAskRow.tsx": {
     count: 1,
@@ -743,10 +743,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "press came before it settled (#7728): its own answers are the way out",
   },
   "ui/dialog/Dialog.tsx": {
-    count: 3,
+    count: 4,
     why:
-      "not a live region: a dialog's role, `dialog` or `alertdialog`, picked by the dialog " +
-      "family's own expression (#2910)",
+      "a dialog's role, `dialog` or `alertdialog`, picked by the dialog family's own " +
+      "expression (#2910), and the footer's polite line saying what a busy answer is doing " +
+      "(#9850), not a standing line: the answers themselves are its way out",
   },
   "VaultTab.tsx": {
     count: 9,
@@ -833,10 +834,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: "a chat opened on a phone that the computer no longer has (#9763), its Back beside it",
   },
   "phone/Reading.tsx": {
-    count: 3,
+    count: 4,
     why:
       "a read of the home's, in the place it is drawn in (#9763): under way, not answered, with " +
-      "its Try again, or holding what could not be masked, which is read on the computer",
+      "its Try again, or holding what could not be masked or too large to send (#9913), which " +
+      "is read on the computer",
   },
   "phone/UnlockStep.tsx": {
     count: 1,

@@ -368,6 +368,8 @@ fn only_what_does_the_same_asked_twice_may_be_asked_twice() {
     assert!(may_ask_twice(&What::Read { of: 9 }));
     assert!(may_ask_twice(&What::Close { of: 9 }));
     assert!(may_ask_twice(&What::Cancel { of: 9 }));
+    // A task cancelled stays cancelled: a second ask is refused as no longer waiting (#9940).
+    assert!(may_ask_twice(&What::CancelWaiting { waiting: 3 }));
     assert!(may_ask_twice(&What::PassOn { to: 9, note: None }));
     assert!(!may_ask_twice(&What::Tell {
         to: 9,

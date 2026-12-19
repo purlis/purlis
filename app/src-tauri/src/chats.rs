@@ -912,6 +912,10 @@ pub struct Chats {
     /// Told as each chat put back is reattached in the session host, before anything else is
     /// told of it (#2006).
     reattached: Mutex<Option<Starting>>,
+    /// **The chats this process started itself**, by number, and when (#9913): not one it took
+    /// back from the session host, whose secrets an earlier process may have handed it. A phone
+    /// reads only these, and only what each said since its start.
+    started_here: Mutex<HashMap<u32, std::time::Instant>>,
     /// Told of the run each start begins, before its program runs (ADR 0066).
     beginning: Mutex<Option<Beginning>>,
     /// Told the number of a run about to be replaced at once ([`Self::when_a_run_is_replaced`]).
@@ -1772,6 +1776,13 @@ pub const SANDBOXED_AGAIN: &str = "This chat ran without the sandbox before it s
                                    runs in the sandbox now, because that choice lasts for one \
                                    start.";
 
+/// What a chat that ran without the sandbox is told on its tab when a move takes it to a pool's
+/// runner (#9939), as [`SANDBOXED_AGAIN`] is after a restart or a wake: a run on a runner runs in
+/// the runner's sandbox and never inherits an opt-out (#9794).
+pub const SANDBOXED_ON_ITS_RUNNER: &str = "This chat ran without the sandbox before it moved to a \
+                                           pool. It runs in its runner's sandbox now, because a \
+                                           chat on a runner always does.";
+
 /// What a chat put back after an app restart is told when it is started again on its
 /// conversation to be handed a forge route (#7962): its program's route went with the app that
 /// started it, so its own git and gh were refused until now.
@@ -2020,6 +2031,7 @@ impl Chats {
             sessions: Arc::from(host),
             starting: Mutex::new(None),
             reattached: Mutex::new(None),
+            started_here: Mutex::new(HashMap::new()),
             beginning: Mutex::new(None),
             replaced_told: Mutex::new(None),
             router: Mutex::new(None),
@@ -4679,6 +4691,18 @@ impl Chats {
         }
     }
 
+    /// **Says [`SANDBOXED_ON_ITS_RUNNER`] on the tab of `started`**, which took chat `was`'s place
+    /// on a pool's runner (#9939), where `was` ran without the sandbox. Asked while `was` is still
+    /// open, by [`Self::took_over`].
+    fn says_sandboxed_on_its_runner(&self, was: u32, started: u32) {
+        let unsandboxed = lock(&self.open)
+            .get(&was)
+            .is_some_and(|running| running.chat.unsandboxed);
+        if unsandboxed {
+            self.note_on_its_tab(started, SANDBOXED_ON_ITS_RUNNER.to_owned());
+        }
+    }
+
     /// **The wake line for chat `session`, started again as `again` on its conversation after its
     /// program ended with its session host** (#5752, spec #5743): what the host's end ended of
     /// it (what it had left running of its own, each piece by name, a turn cut mid-way), as its
@@ -4778,8 +4802,20 @@ impl Chats {
 
     /// **`started`, held apart by [`Self::start_again_held`], takes chat `session`'s place**
     /// (#2048), as a restart's does; ending the old run is the caller's next step.
+    ///
+    /// **A chat that ran without the sandbox runs in its runner's** (#9939): where `started` runs
+    /// on a pool's runner, its tab says so ([`SANDBOXED_ON_ITS_RUNNER`]). Where it runs is what
+    /// its host says of it ([`Self::pool_of`]), which knows a run as the pool's before it starts,
+    /// never a value the move passes on, so no step of the move can say it wrongly. Said here, in
+    /// the step that takes the place and while `session` is still open, so no order of the move's
+    /// other steps can lose it.
     pub fn took_over(&self, session: u32, started: u32) -> Result<u32, String> {
-        self.restarted(session, started, true)
+        let on_a_runner = self.pool_of(started).is_some();
+        let started = self.restarted(session, started, true)?;
+        if on_a_runner {
+            self.says_sandboxed_on_its_runner(session, started);
+        }
+        Ok(started)
     }
 
     /// **`started`, held apart by [`Self::start_again_held`], ends**, and chat `session` runs on
@@ -7529,6 +7565,14 @@ impl Chats {
         under.unattended |= lock(&self.attendance)
             .get(&session)
             .is_some_and(|fact| fact.unattended());
+        {
+            let mut started_here = lock(&self.started_here);
+            if reattaching {
+                started_here.remove(&session);
+            } else {
+                started_here.insert(session, std::time::Instant::now());
+            }
+        }
         open.insert(
             session,
             Running {
@@ -9686,6 +9730,46 @@ impl Chats {
         }
     }
 
+    /// **How chat `session` runs, as a phone's read of it is judged** (#9913,
+    /// `purlis_core::secrets::forphone::may_read`): whether this process started it, in a
+    /// sandbox it composed that holds its whole program and keeps every vault out, and its run.
+    /// `None` where it is not open.
+    pub fn how_it_runs_for_a_phone(
+        &self,
+        session: u32,
+    ) -> Option<purlis_core::secrets::forphone::HowItRuns> {
+        let started_by_this_process = lock(&self.started_here).contains_key(&session);
+        let open = lock(&self.open);
+        let running = open.get(&session)?;
+        Some(purlis_core::secrets::forphone::HowItRuns {
+            started_by_this_process,
+            resumes_an_earlier_conversation: resumes_an_earlier_conversation(&running.how),
+            composed_by_its_host: running.composed_by_its_host,
+            sandboxed: running.confines.is_some()
+                && matches!(
+                    running.ran,
+                    Some(purlis_session_protocol::session::RunSandbox::By(_))
+                ),
+            whole: running
+                .confines
+                .as_ref()
+                .is_some_and(|confines| confines.whole),
+            vaults_kept_out: running.confines.as_ref().is_some_and(|confines| {
+                confines
+                    .denied
+                    .iter()
+                    .any(|denial| denial.class == purlis_core::sandbox::Class::Vaults)
+            }),
+            run: running.chat.identity.run.clone(),
+        })
+    }
+
+    /// **When this process started chat `session`** (#9913): none for a chat it took back from
+    /// the session host. What a phone may read of what it said was heard after this.
+    pub fn started_here_at(&self, session: u32) -> Option<std::time::Instant> {
+        lock(&self.started_here).get(&session).copied()
+    }
+
     /// **Whether chat `session` is open and its hooks report from outside its reach** (Q235,
     /// Q237): a Claude Code chat under a backend that leaves its hooks outside the sandbox, as
     /// its run began. Any other chat's reports are unverified, and never count toward the block
@@ -10427,6 +10511,7 @@ impl Chats {
             ..
         } = one;
         self.sessions.asleep(number);
+        lock(&self.started_here).remove(&number);
         let how = match &chat.resume {
             Some(id) => Reopened::Resumed(id.clone()),
             None => Reopened::Fresh(purlis_core::reopen::Fresh::NoConversationRecorded),
@@ -12187,6 +12272,17 @@ pub(crate) fn task_of(
 /// below: `<project>/workspaces/<ws>/.worktrees/<repo>/<piece>`. Read as written and with the
 /// links of both resolved as far as they are there, so a path spelled through a link names its
 /// folder even where the folder is gone.
+/// **Whether a start that came about as `how` brought back a conversation an earlier run held**
+/// (#9913): a resume, or a session its own arguments name. What such a chat says may repeat what
+/// that run held, which this process never saw, so a phone reads none of it.
+fn resumes_an_earlier_conversation(how: &Reopened) -> bool {
+    matches!(
+        how,
+        Reopened::Resumed(_)
+            | Reopened::Fresh(purlis_core::reopen::Fresh::SessionNamedByTheOperator)
+    )
+}
+
 fn names_a_branch_folder(project: &Path, cwd: &Path) -> Option<(String, String)> {
     let workspaces = project.join("workspaces");
     let spellings = |path: &Path| [Some(path.to_path_buf()), real_as_far_as_there(path)];

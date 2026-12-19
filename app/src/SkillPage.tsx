@@ -989,8 +989,12 @@ export function SkillPage({
           description="It stays in the project, with its history, but no chat loads it until you unarchive it."
           main={{
             children: "Archive",
-            isDisabled: busy,
+            // Unavailable while another change to the skill works, never disabled: the keyboard
+            // stays on it.
+            "aria-disabled": busy || undefined,
+            "aria-busy": busy,
             onPress: () => {
+              if (busy) return;
               setAsked(undefined);
               lifecycle({ state: "archived" }, "The skill was not archived");
             },
@@ -1402,8 +1406,13 @@ export function DeprecateDialog({
       initialFocus="field"
       main={{
         children: "Deprecate",
-        isDisabled: busy,
-        onPress: () => onDeprecate(instead.trim() === "" ? null : instead.trim()),
+        // Unavailable while another change to the skill works, never disabled: the keyboard
+        // stays on it.
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
+        onPress: () => {
+          if (!busy) onDeprecate(instead.trim() === "" ? null : instead.trim());
+        },
       }}
     >
       <TextField
@@ -1440,14 +1449,20 @@ export function OwnersDialog({
       initialFocus="field"
       main={{
         children: "Save owners",
-        isDisabled: busy || typed === owners.join(", "),
-        onPress: () =>
+        // Disabled while nothing changed; unavailable, never disabled, while another change to
+        // the skill works: the keyboard stays on it.
+        isDisabled: typed === owners.join(", "),
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
+        onPress: () => {
+          if (busy) return;
           onSave(
             typed
               .split(",")
               .map((one) => one.trim())
               .filter((one) => one !== ""),
-          ),
+          );
+        },
       }}
     >
       <TextField

@@ -3692,6 +3692,9 @@ impl HostLink {
             .named(named)
             .within_at_most(left);
         let given = held.given;
+        // What the start's progress says of its time left (#9928): this try's share of the
+        // pool's Code send time.
+        step.gives_up_within(held.within);
         self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
@@ -4222,6 +4225,20 @@ impl HostLink {
         let sent = sent.map_err(|not_sent| NotSent {
             went: went.load(Ordering::SeqCst),
             ..not_sent
+        });
+        // **The runner gave the send up at the time it was held to** (#9928): that is this pool's
+        // Longest code send, said as the limit it is, with what to raise it to, and kept for the
+        // attempt as one, never the runner's bare `out_of_time`.
+        let sent = sent.map_err(|not_sent| match late {
+            Some(hit) if not_sent.code == session::OUT_OF_TIME => NotSent {
+                why: format!(
+                    "{}. The runner said: {}",
+                    self.limit_said(hit),
+                    not_sent.why
+                ),
+                ..not_sent
+            },
+            _ => not_sent,
         });
         let also = match sent? {
             Ok(answer) => return Ok(answer),
@@ -5319,6 +5336,34 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A phone's read of a chat (#9913): read and masked off the runtime, since a
+            // branch's changes are read from its clone.
+            Told::Pushed(Pushed::ReadForAPhone(read)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&read.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::phones::PhoneRead;
+                    let question = read.question;
+                    let answer = match here {
+                        Some(here) => crate::off_the_window_background(
+                            "a_read_for_a_phone",
+                            "reading what a paired phone asked to see",
+                            move || Ok(here.read_for_a_phone(&read)),
+                        )
+                        .await
+                        .unwrap_or(PhoneRead::OpenOnYourComputer {}),
+                        None => PhoneRead::Gone {},
+                    };
+                    let _ = client
+                        .call(Command::PhoneRead {
+                            question,
+                            read: answer,
+                        })
+                        .await;
+                });
+            }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
             // The paired phones: the window asks for them where it shows them (#9758).
@@ -5888,12 +5933,38 @@ impl HostedSessions {
         its_code_is_there: bool,
         workspace: Option<&str>,
     ) -> Result<(), String> {
+        self.sends_the_workspace_leaving(link, project, its_code_is_there, workspace, None)
+    }
+
+    /// [`Self::sends_the_workspace`], but for the clone `leaving` (by its name), whose branch
+    /// folder the chat stands in: that branch goes alone ([`Self::sends_the_branch_folder`]),
+    /// and the clone's own checkout does not go at all (#10018).
+    fn sends_the_workspace_leaving(
+        &self,
+        link: &Arc<HostLink>,
+        project: &str,
+        its_code_is_there: bool,
+        workspace: Option<&str>,
+        leaving: Option<&str>,
+    ) -> Result<(), String> {
         match (self.kept_on_the_runner, its_code_is_there, workspace) {
-            (true, false, Some(workspace)) => {
-                crate::runnercode::send_workspace(link, project, &self.root, workspace, &self.sent)
-            }
+            (true, false, Some(workspace)) => crate::runnercode::send_workspace(
+                link, project, &self.root, workspace, leaving, &self.sent,
+            ),
             _ => Ok(()),
         }
+    }
+
+    /// **The branch folder a chat stands in**, by its workspace, where its start is on a runner
+    /// that keeps the project: None for a chat in no branch folder.
+    fn branch_folder_of(
+        &self,
+        named: &crate::host::Named,
+    ) -> Option<(String, session::BranchFolder)> {
+        self.kept_on_the_runner
+            .then_some(named.folder.as_deref())
+            .flatten()
+            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.root, cwd))
     }
 
     /// **The branch folder a chat stands in, sent to its pool's runner** (#9608): its branch
@@ -5905,12 +5976,8 @@ impl HostedSessions {
         link: &Arc<HostLink>,
         project: &str,
         named: &crate::host::Named,
+        stands: Option<(String, session::BranchFolder)>,
     ) -> Result<Option<session::BranchFolder>, String> {
-        let stands = self
-            .kept_on_the_runner
-            .then_some(named.folder.as_deref())
-            .flatten()
-            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.root, cwd));
         let Some((workspace, folder)) = stands else {
             return Ok(None);
         };
@@ -6996,6 +7063,18 @@ impl crate::hostedasks::Host for AsksHost {
     ) -> Result<Answer, purlis_session_protocol::session::Refusal> {
         self.link.call_refused_within(command, within)
     }
+
+    fn reads_for_phones(&self) -> bool {
+        self.link.version() >= purlis_session_protocol::session::READS_FOR_PHONES
+    }
+
+    fn some_phone_paired(&self) -> bool {
+        matches!(
+            self.link
+                .call_refused_within(Command::Phones, Duration::from_secs(5)),
+            Ok(Answer::Phones(now)) if !now.phones.is_empty()
+        )
+    }
 }
 
 /// Nobody on this window is told of `project`'s saving, or asked of its turns, any more.
@@ -7611,13 +7690,21 @@ impl SessionHost for HostedSessions {
             return Err(SANDBOXED_ON_A_RUNNER.to_owned());
         }
         let (link, project) = self.link_of_a_start()?;
-        self.sends_the_workspace(
+        // The clone whose branch folder the chat stands in goes as that branch alone: its own
+        // checkout, often a `main` left far behind, is no part of the chat (#10018).
+        let stands_in = self.branch_folder_of(named);
+        let leaving = stands_in
+            .as_ref()
+            .filter(|(workspace, _)| named.workspace.as_deref() == Some(workspace.as_str()))
+            .map(|(_, folder)| folder.repo.as_str());
+        self.sends_the_workspace_leaving(
             &link,
             &project,
             named.its_code_is_there,
             named.workspace.as_deref(),
+            leaving,
         )?;
-        let branch_folder = self.sends_the_branch_folder(&link, &project, named)?;
+        let branch_folder = self.sends_the_branch_folder(&link, &project, named, stands_in)?;
         let stands = branch_folder
             .as_ref()
             .map(|folder| (folder.repo.clone(), folder.branch.clone()));
@@ -8076,12 +8163,16 @@ impl SessionHost for HostedSessions {
 
     fn keeps_asks_of(&self, here: Arc<dyn crate::hostedasks::AsksHere>) {
         self.asks.kept_by(here);
+        // From now on what a phone's screens show of the project is given too (#9913).
+        self.asks_moved();
     }
 
     fn asks_moved(&self) {
-        let holding = self.holding();
-        self.asks
-            .moved(move |asks| AsksHost::reached(&holding, asks));
+        let (holding, now) = (self.holding(), self.holding());
+        self.asks.moved(
+            move |asks| AsksHost::reached(&holding, asks),
+            move |asks| AsksHost::there_now(&now, asks),
+        );
     }
 
     fn answer_an_ask(&self, session: u32, ask: &str, option: &str) -> Option<Result<(), String>> {

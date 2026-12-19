@@ -82,6 +82,7 @@ mod gitlabaccess;
 mod finishedturns;
 // A block's Tell the chat… (T1-33, Q267): purlis's own line, typed through T1-36's way in.
 mod blockways;
+mod dispatchlost;
 mod heldacts;
 mod heldlost;
 mod layout;
@@ -230,6 +231,7 @@ mod passon;
 mod pasteread;
 mod pausing;
 mod personas;
+mod phonereads;
 mod phones;
 mod piecefiles;
 mod pin;
@@ -297,6 +299,7 @@ mod smartclose;
 mod specimen;
 mod staleclones;
 mod startkept;
+mod startnotes;
 mod startstep;
 mod starttiming;
 mod statecache;
@@ -5754,6 +5757,8 @@ pub fn run() {
                 // The requests in a merge queue, kept on this machine, and those the forge no
                 // longer says of: the window's Notice offers Stop waiting (#9491).
                 .keeping_queued_merges(purlis_core::mergequeued::Store::here())
+                // The rules made from the person's answers (#9922 review).
+                .keeping_ask_rules(purlis_core::askrules::Store::here())
                 .telling_queue_unread({
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |told: mergeholds::QueuedMergesUnread| {

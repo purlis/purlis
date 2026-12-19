@@ -8,6 +8,7 @@ import { Choice, Field, SettingRow } from "./settings/components";
 import { Button } from "./ui/button/Button";
 import { Dialog } from "./ui/dialog/Dialog";
 import { TextField } from "./ui/field/Field";
+import { useRefusalFocus } from "./refusalFocus";
 
 /** The forges a token signs in to, and the host each defaults to. */
 export const FORGES = [
@@ -65,6 +66,7 @@ export function ForgeTokenSignIn({
   const [hostTrouble, setHostTrouble] = useState<string | undefined>();
   const [trouble, setTrouble] = useState<string | undefined>();
   const [checking, setChecking] = useState(false);
+  const keyboard = useRefusalFocus(checking);
   const box = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -110,7 +112,8 @@ export function ForgeTokenSignIn({
     if (said.status === "ok") onSignedIn(said.data);
     else {
       setTrouble(said.error);
-      box.current?.focus();
+      // The box is disabled until this answer is drawn, and a disabled box refuses the focus.
+      keyboard.give(box.current);
     }
   };
 
@@ -126,7 +129,11 @@ export function ForgeTokenSignIn({
       main={{
         children: checking ? "Checking…" : "Sign in",
         reserve: ["Sign in", "Checking…"],
-        isDisabled: checking || help === undefined,
+        // Unavailable while the forge is asked, never disabled: the keyboard stays on it, for a
+        // refusal. `signIn` refuses a second press.
+        isDisabled: help === undefined,
+        "aria-disabled": checking || undefined,
+        "aria-busy": checking,
         onPress: () => void signIn(),
       }}
     >

@@ -333,6 +333,101 @@ fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
         .find_map(|n| n.trim().parse::<u32>().ok().filter(|n| *n > 0))
 }
 
+/// **Tells the app that started this sandboxed chat that the chat reads `vault` in its own
+/// process for a `secret exec`** (#9897): one no app took for it, so it reads here, where the
+/// chat's sandbox may deny the vault's storage (`op`'s configuration, a vault file). The app's
+/// log then has a line for it, naming the chat, the vault and `keys`, never a value; the chat's
+/// own process cannot write that log.
+///
+/// **When it is said.** Only where an app listens on the chat's socket and did not take the
+/// exec: an app that has not yet set up what runs one, or one older than the line, which
+/// refuses it. Where no app listens nothing is said, as nothing can be, and the chat's process
+/// cannot keep it for later either: its sandbox denies the spool a hook line is kept in
+/// (`hookwire::deliver_armed`). So that case still has no line (#9961).
+///
+/// Only in a sandboxed chat: by its mark, or, where the mark is gone, by where this process
+/// runs ([`super::setup::sandboxed_chat`]), as [`forwarded`] judges it. The person's terminal,
+/// an unsandboxed chat and the app itself say nothing.
+///
+/// **What goes is what the chat typed for a key**: each of `keys` that passes
+/// [`super::needs::is_key`], at most [`crate::hookwire::A_READ_HERE_NAMES_AT_MOST`]. A value
+/// typed where a key belongs can pass that rule, so the app names in its line only the names
+/// the vault holds and counts the rest ([`names_the_vault_holds`]). Nothing waits on the
+/// answer but [`A_READ_HERE_TAKES_AT_MOST`], and none changes what the command does.
+pub fn read_here(ctx: &Ctx, vault: &str, keys: &[String]) {
+    if super::keyhold::is_the_app() {
+        return;
+    }
+    let _ = read_here_where(ctx, vault, keys, &|| super::setup::sandboxed_chat(ctx));
+}
+
+/// How long a `secret exec` read here waits for the app to take its log line
+/// ([`read_here`]): the app reads the registry, the persona's policy and the vault's key names.
+/// Short, because the command waits on it before it runs, and the line is the app's to write
+/// whether the command waited for its answer or not.
+#[cfg(unix)]
+const A_READ_HERE_TAKES_AT_MOST: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    Duration::from_millis(500)
+};
+
+/// The names of `keys` a read-here line may carry: those that pass [`super::needs::is_key`],
+/// in order, at most [`crate::hookwire::A_READ_HERE_NAMES_AT_MOST`].
+#[cfg(unix)]
+pub(crate) fn names_told(keys: &[String]) -> Vec<String> {
+    keys.iter()
+        .filter(|key| super::needs::is_key(key))
+        .take(crate::hookwire::A_READ_HERE_NAMES_AT_MOST)
+        .cloned()
+        .collect()
+}
+
+/// [`read_here`], with where this process runs asked of `located` only when the environment
+/// names the app's socket and a chat but carries no mark. Whether the app took the line.
+#[cfg(unix)]
+pub(crate) fn read_here_where(
+    ctx: &Ctx,
+    vault: &str,
+    keys: &[String],
+    located: &dyn Fn() -> super::setup::Sandboxed,
+) -> bool {
+    use crate::hookwire::{Ask, Asking, ChatToken, VaultReadHereAsk};
+    let env = |name: &str| ctx.env.get(name);
+    let Some(socket) = env(crate::hookwire::SOCKET_ENV).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Some(chat) = chat_number(&env) else {
+        return false;
+    };
+    if !crate::sandbox::chat_is_sandboxed_in(&env) && located() == super::setup::Sandboxed::No {
+        return false;
+    }
+    let Ok(mut asking) = Asking::on(Path::new(&socket), ChatToken::read(&env)) else {
+        return false;
+    };
+    let line = Ask::VaultReadHere(VaultReadHereAsk {
+        chat,
+        vault: vault.to_owned(),
+        keys: names_told(keys),
+    });
+    matches!(
+        asking.ask(&line, A_READ_HERE_TAKES_AT_MOST),
+        Ok(crate::hookwire::Answer::Said { .. })
+    )
+}
+
+/// Where there is no unix socket there is no app to tell.
+#[cfg(not(unix))]
+pub(crate) fn read_here_where(
+    _ctx: &Ctx,
+    _vault: &str,
+    _keys: &[String],
+    _located: &dyn Fn() -> super::setup::Sandboxed,
+) -> bool {
+    false
+}
+
 /// What would read a vault in a chat, for [`refused_in_this_chat`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reader {
@@ -2254,6 +2349,21 @@ pub fn keys_for(ctx: &Ctx, persona: Option<&str>, vault: &str) -> Result<Vec<Str
     let mut keys = cmd::keys(ctx, &v).map_err(|e| e.message.to_string())?;
     keys.sort();
     Ok(keys)
+}
+
+/// **Which of `named` vault `vault` holds**, in the order given, and how many it does not
+/// (#9897): what the app's read-here line may name. A chat's claim names what it typed after
+/// `--env`, `--file` or `--dotenv`, and a value typed where a key belongs can pass the key-name
+/// rule, so the line names only what the vault's own listing holds and counts the rest. A
+/// vault this process cannot list holds none of them. Names only, from the listing, never a
+/// value: the persona is not asked here, as the line records a claim rather than grants one.
+pub fn names_the_vault_holds(ctx: &Ctx, vault: &str, named: &[String]) -> (Vec<String>, usize) {
+    let held = cmd::provider(ctx, vault)
+        .and_then(|v| cmd::keys(ctx, &v))
+        .unwrap_or_default();
+    let (kept, other): (Vec<String>, Vec<String>) =
+        named.iter().cloned().partition(|name| held.contains(name));
+    (kept, other.len())
 }
 
 /// The app's answer to `purlis secret list <vault>` from a sandboxed chat it started

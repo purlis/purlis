@@ -34,9 +34,10 @@ export function RenameChat({
   onCancel: () => void;
 }) {
   const [typed, setTyped] = useState(name);
-  const ready = typed.trim() !== name && !renaming;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = typed.trim() !== name;
   const rename = () => {
-    if (ready) onRename(typed);
+    if (ready && !renaming) onRename(typed);
   };
   return (
     <Dialog
@@ -54,6 +55,8 @@ export function RenameChat({
         children: renaming ? "Renaming…" : "Rename chat",
         reserve: ["Rename chat", "Renaming…"],
         isDisabled: !ready,
+        "aria-disabled": renaming || undefined,
+        "aria-busy": renaming,
         onPress: rename,
       }}
     >

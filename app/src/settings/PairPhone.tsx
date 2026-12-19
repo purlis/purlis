@@ -139,7 +139,9 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
             : {
                 children: "Pair phone",
                 variant: "grants",
-                isDisabled: waiting === null || number.length !== DIGITS || sending,
+                isDisabled: waiting === null || number.length !== DIGITS,
+                "aria-disabled": sending || undefined,
+                "aria-busy": sending,
                 onPress: confirm,
               }
       }

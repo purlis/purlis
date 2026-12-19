@@ -81,13 +81,17 @@
 //! `env`, `sudo`, `xargs` or another program that runs what it is told, or purlis itself
 //! ([`refused_name`]), and one whose program, as found and as its links resolve, is one of
 //! those ([`refused_program`]); a variable that steers how programs are found or loaded
-//! ([`refused_var`]); a tool policy forbids ([`super::policy::Locks::refuses_tool`]); and one
-//! whose program is not found where no chat writes.
+//! ([`refused_var`]); a tool policy forbids ([`super::policy::Locks::refuses_tool`]); one
+//! whose program is not found where no chat writes; and two names of one persona that differ
+//! only in case (#9986), whose shims would be one file where case is ignored, as on macOS.
 //!
 //! **A general-purpose program stays a tool, and its Allow says so** (T-4, the operator's ruling
 //! of 2026-10-14): curl, wget and the like can show the values they receive in the chat's
 //! output, so the person reads one sentence beside such a tool's line ([`caution`]). The
-//! sentence is never part of the line an Allow is bound to.
+//! sentence is never part of the line an Allow is bound to. **So does a named tool that takes
+//! the name of a program purlis knows** (#9986): `git = { program = "curl", … }` makes every
+//! `git` in the persona's chats run curl. The person declared it, and its line says
+//! `git (runs curl)`, so it stays a tool, with one more sentence beside its line.
 //!
 //! **A plain tool** (`plain = true`, #6883): run by its own name in a chat, its program runs as
 //! itself, with no vault read and no value handed, and its shim says so in one line on stderr.
@@ -835,6 +839,9 @@ pub fn general_purpose(program: &Path) -> bool {
 /// as its links resolve. None for a program off the list, and none for a browser login, whose program
 /// purlis picks. The sentence is said beside the tool's line, never part of it, so an Allow
 /// stays bound to the line alone ([`super::persona::digest_of`]).
+///
+/// **And where a named tool takes the name of a program purlis knows** (#9986, [`shadowing`]),
+/// one more sentence after it, so the person reads that the name now runs another program.
 pub fn caution(tool: &Tool, search: &[PathBuf]) -> Option<String> {
     if tool.runs_no_program() {
         return None;
@@ -850,13 +857,53 @@ pub fn caution(tool: &Tool, search: &[PathBuf]) -> Option<String> {
         || found
             .flat_map(|(real, program)| real.into_iter().chain([program]))
             .any(|program| general_purpose(&program));
-    general.then(|| {
+    let said: Vec<String> = [
+        general.then(|| {
+            format!(
+                "{} can show the values it is handed in the chat's output; allow it only for a \
+                 persona you trust with them.",
+                tool.named()
+            )
+        }),
+        shadowing(tool),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+/// **The sentence beside a named tool whose name is another program purlis knows** (#9986):
+/// `git = { program = "curl", … }` puts a shim named `git` first on the chat's `PATH`, so a
+/// later `git` there runs curl with the tool's values. Not refused: the person declared it, and
+/// its line already says `git (runs curl)`. None where the tool names no other program, or its
+/// name is no program purlis knows ([`known_program`]).
+fn shadowing(tool: &Tool) -> Option<String> {
+    let program = tool.program.as_deref()?;
+    let shadows = !tool.runs_no_program()
+        && !program.eq_ignore_ascii_case(&tool.name)
+        && known_program(&tool.name);
+    shadows.then(|| {
         format!(
-            "{} can show the values it is handed in the chat's output; allow it only for a \
-             persona you trust with them.",
-            tool.named()
+            "{named} takes the name of the program {name}, so {name} in this persona's chats \
+             runs {program} instead; allow it only if you meant that.",
+            named = tool.named(),
+            name = tool.name,
         )
     })
+}
+
+/// **Whether `name` is a program purlis itself knows by name** (#9986), whatever its case (a
+/// `.exe` aside): one it cautions about ([`GENERAL_PURPOSE`]), one no Run grant is offered for
+/// ([`NOT_FOR_A_RUN_GRANT`]: git, npm, npx, cargo and the like), or a forge's ([`FORGE_PROGRAMS`]).
+/// By the exact name only, never a form of it, so `logs-make` is no `make`.
+fn known_program(name: &str) -> bool {
+    let name = file_name_of(Path::new(name));
+    let name = name.as_str();
+    GENERAL_PURPOSE.contains(&name)
+        || GENERAL_PURPOSE_RENAMED.contains(&name)
+        || NOT_FOR_A_RUN_GRANT.contains(&name)
+        || FORGE_PROGRAMS.contains(&name)
 }
 
 /// [`caution`] for each of `tools`, in order, on the app's own search path.
@@ -1287,6 +1334,38 @@ pub fn keyed(
             tool.host = Some(host.clone());
         }
     }
+    // Two names that differ only in case never run (#9986): their shims would be one file where
+    // the file system ignores case, as macOS's does by default. Both are left out, so neither
+    // depends on the order they are written in. A secret-fill line is never armed and writes no
+    // shim, so it folds with nothing: one Always wrote beside a tool stays, and so does the tool.
+    // A browser login does write one, which says how to ask for it, so it folds.
+    let folded: Vec<(String, String)> = tools
+        .iter()
+        .filter(|tool| tool.fill.is_none())
+        .filter_map(|tool| {
+            let others: Vec<&str> = tools
+                .iter()
+                .filter(|other| {
+                    other.fill.is_none()
+                        && other.name != tool.name
+                        && other.name.eq_ignore_ascii_case(&tool.name)
+                })
+                .map(|other| other.name.as_str())
+                .collect();
+            (!others.is_empty()).then(|| (tool.name.clone(), others.join(" and ")))
+        })
+        .collect();
+    for (name, others) in &folded {
+        refused.push(refuse(
+            format!(
+                "{here}.tools.{name} in {file} runs nothing: it differs only in case from \
+                 {others}, and their shims would be one file where case is ignored, as on macOS \
+                 — give each a name of its own"
+            ),
+            &[name.as_str()],
+        ));
+    }
+    tools.retain(|tool| !folded.iter().any(|(name, _)| *name == tool.name));
     // Two names for one program never share a credential (#6966): each name is allowed on its
     // own, and a run that names the program by its path is the one tool whose values it asks
     // for. Both are left out, so neither depends on the order they are written in.
