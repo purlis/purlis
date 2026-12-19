@@ -63,7 +63,9 @@ const OnPage = createContext(false);
 const LABELABLE = new Set(["INPUT", "SELECT", "TEXTAREA", "BUTTON", "METER", "OUTPUT", "PROGRESS"]);
 
 /** One level of the switcher: You, Project, Workspace or Persona (`CONTEXT.md`, **Level**). */
-export type LevelOffer = { id: string; label: string };
+/** A level the switcher offers; `unavailable` says why it is offered but out of reach (no
+ *  project open: "Open a project to change its settings", spec #9987 story 79). */
+export type LevelOffer = { id: string; label: string; unavailable?: string };
 
 /** A group the nav offers. `sub` draws it as a page of the group before it (ST-4); `count` is
  *  how many of its things wait for the person (Your hosts' waiting hosts, R46). */
@@ -255,7 +257,13 @@ export function SettingsLayout({
           }}
         >
           {levels.map((one) => (
-            <Segment key={one.id} value={one.id}>
+            <Segment
+              key={one.id}
+              value={one.id}
+              isDisabled={one.unavailable !== undefined}
+              tooltip={one.unavailable}
+              description={one.unavailable}
+            >
               {one.label}
             </Segment>
           ))}

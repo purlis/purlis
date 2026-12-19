@@ -1,0 +1,458 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import { useEffect, useRef } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { clearMocks } from "@tauri-apps/api/mocks";
+import { aWindow, nameOf, rootOf, settled, type Answers } from "../projectSwitch.testkit";
+import { forgetRailMode } from "../railMode";
+import { onAMac } from "../tabKeys";
+import { stripNamed } from "../test-strips";
+import { forgetEntering } from "./entering";
+import { forgetGroups } from "./links";
+import { showSettings, showSettingsLink } from "./show";
+
+/**
+ * **Settings covers the window** (#10011, spec #9987 T1): every way in shows Settings over
+ * everything but the title bar and the project rail, and adds no tab; the work underneath stays
+ * as it was, still running, and comes back unchanged on Done. The terminal stand-in writes as
+ * xterm does, straight into its element, so a view built again is told from one kept by the
+ * element itself (the shape of the spike's test, #9994).
+ */
+
+const terminals = vi.hoisted(() => ({
+  started: 0,
+  stopped: 0,
+}));
+
+vi.mock("../SessionPane", () => ({
+  SessionPane: function TerminalStandIn({ session }: { session: number }) {
+    const screenOf = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+      terminals.started += 1;
+      return () => {
+        terminals.stopped += 1;
+      };
+    }, [session]);
+    return <div data-testid="pane" ref={screenOf} tabIndex={-1} aria-label={`chat ${session}`} />;
+  },
+}));
+
+beforeEach(() => {
+  forgetEntering();
+  forgetGroups();
+});
+afterEach(() => {
+  cleanup();
+  clearMocks();
+  forgetRailMode();
+  Object.assign(terminals, { started: 0, stopped: 0 });
+});
+
+const FILE = (which: "shared" | "local") => ({
+  which,
+  file: which === "shared" ? "charter.toml" : "charter.local.toml",
+  exists: which === "shared",
+  text: "",
+  refusals: [],
+  parsed: true,
+  fields: [],
+});
+
+/** What a project's and a workspace's settings are read as: empty files. */
+const SETTINGS: Answers = {
+  // Searched at every level, the project's readiness is read too.
+  plane_readiness: () => ({ state: "notChecked", why: "No forge." }),
+  project_settings: () => ({ shared: FILE("shared"), local: FILE("local") }),
+  workspace_settings: (given) => ({
+    workspace: given.workspace,
+    file: `workspaces/${String(given.workspace)}/workspace.json`,
+    exists: true,
+    text: "{}\n",
+    refusals: [],
+    parsed: true,
+    fields: [],
+    live: false,
+  }),
+};
+
+const SHAPE = { projects: 2, chats: 1, workspaces: 2 };
+
+/** Settings, as the window shows it: a region named so. */
+const cover = () => screen.queryByRole("region", { name: "Settings" });
+const covering = () => {
+  const found = cover();
+  if (found === null) throw new Error("Settings is not shown");
+  return found;
+};
+/** The level Settings shows, by the switcher's checked radio. */
+const level = () =>
+  within(covering())
+    .getAllByRole("radio")
+    .find((one) => (one as HTMLInputElement).checked)
+    ?.closest("label")?.textContent;
+
+/** The work's tabs, by their words. */
+const tabsNow = () =>
+  within(stripNamed("Tabs"))
+    .queryAllByRole("tab")
+    .map((tab) => tab.textContent ?? "");
+const frontTab = () =>
+  within(stripNamed("Tabs"))
+    .queryAllByRole("tab")
+    .find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent;
+const projectTab = (n: number) => {
+  const tab = within(stripNamed("Projects"))
+    .getAllByRole("tab")
+    .find((one) => one.getAttribute("aria-label") === nameOf(n));
+  if (tab === undefined) throw new Error(`no tab for ${nameOf(n)}`);
+  return tab;
+};
+const projectInFront = () =>
+  within(stripNamed("Projects"))
+    .getAllByRole("tab")
+    .find((tab) => tab.getAttribute("aria-selected") === "true")
+    ?.getAttribute("aria-label");
+
+async function palette(row: string) {
+  await userEvent.keyboard("{F2}");
+  await screen.findByRole("dialog", { name: "Command palette" });
+  await userEvent.keyboard(row);
+  await userEvent.keyboard("{Enter}");
+}
+
+async function done(asked: Parameters<typeof settled>[0]) {
+  fireEvent.click(within(covering()).getByRole("button", { name: "Done" }));
+  await settled(asked);
+}
+
+describe("every way in shows Settings over the window, and adds no tab", () => {
+  const ways: [string, (core: Awaited<ReturnType<typeof aWindow>>) => Promise<void>][] = [
+    ["the palette's Settings…", () => palette("Settings…")],
+    ["the palette's Your settings…", () => palette("Your settings…")],
+    ["the palette's Project settings…", () => palette("Project settings…")],
+    ["the app menu's Settings… (⌘,)", (core) => core.say("settings-asked")],
+    [
+      "a project's Settings… on the rail",
+      async () => {
+        fireEvent.contextMenu(projectTab(0));
+        await userEvent.click(await screen.findByRole("menuitem", { name: "Settings…" }));
+      },
+    ],
+    [
+      "a link from a notice",
+      async () => {
+        act(() => showSettingsLink({ group: "you.text" }));
+      },
+    ],
+  ];
+  for (const [way, take] of ways)
+    it(`through ${way}`, async () => {
+      const core = await aWindow(SHAPE, SETTINGS);
+      const pane = screen.getByTestId("pane");
+      const tabs = tabsNow();
+
+      await take(core);
+      await settled(core.asked);
+
+      await waitFor(() => expect(cover()).not.toBeNull());
+      expect(within(covering()).getByRole("navigation", { name: "Groups" })).toBeInTheDocument();
+      // The work is under it, out of the document, and still running.
+      expect(pane.isConnected).toBe(false);
+      expect(screen.queryByRole("tablist", { name: "Tabs" })).toBeNull();
+      expect(terminals.stopped).toBe(0);
+      // The title bar and the rail stay.
+      expect(screen.getByTestId("title-bar")).toBeInTheDocument();
+      expect(stripNamed("Projects")).toBeInTheDocument();
+      // No tab was added under it.
+      await done(core.asked);
+      expect(tabsNow()).toEqual(tabs);
+    }, 60_000);
+});
+
+describe("Done", () => {
+  it("leaves the tab list, the front tab and the focus as they were", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    const pane = screen.getByTestId("pane");
+    act(() => pane.focus());
+    const tabs = tabsNow();
+    const front = frontTab();
+
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    await done(asked);
+
+    expect(cover()).toBeNull();
+    expect(tabsNow()).toEqual(tabs);
+    expect(frontTab()).toBe(front);
+    expect(screen.getByTestId("pane")).toBe(pane);
+    await waitFor(() => expect(document.activeElement).toBe(pane));
+    expect([terminals.started, terminals.stopped]).toEqual([1, 0]);
+  }, 60_000);
+});
+
+describe("what stays live while Settings shows", () => {
+  it("⌘1–9 do nothing, the title bar and the rail stay live", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    // ⌘1 would go to the first pinned workspace; nothing is pinned to tell, so ⌘1 is asked of
+    // the registry: it yields while Settings shows.
+    const { pressed } = await import("../keys/registry");
+    const key = new KeyboardEvent("keydown", { key: "1", code: "Digit1", metaKey: true });
+    expect(pressed(key, ["workspace.pin"], { mac: true })).toBeUndefined();
+    // ⌘, itself, the palette and ⇧⌘I do not yield.
+    const paletteKey = new KeyboardEvent("keydown", { key: "k", metaKey: true });
+    expect(pressed(paletteKey, ["palette.open"], { mac: true })?.id).toBe("palette.open");
+
+    // The rail is live: a press changes the project, and Settings stays.
+    fireEvent.click(projectTab(1));
+    await settled(asked);
+    expect(projectInFront()).toBe(nameOf(1));
+    expect(cover()).not.toBeNull();
+  }, 60_000);
+
+  it("the project's dialogs are not drawn over Settings", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    // The palette lists only the window's rows: the covered project offers none of its own.
+    await userEvent.keyboard("{F2}");
+    const found = await screen.findByRole("dialog", { name: "Command palette" });
+    await userEvent.keyboard("New workspace");
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(found.isConnected).toBe(false);
+    expect(screen.queryByRole("dialog", { name: /New workspace/ })).toBeNull();
+  }, 60_000);
+});
+
+describe("⌘,", () => {
+  it("opens at the focused workspace's level, and a second closes", async () => {
+    // The window comes back with its first chat's workspace focused, w0. With none focused it
+    // opens at the Project level (`SettingsGears.test.tsx`).
+    const core = await aWindow(SHAPE, SETTINGS);
+    await core.say("settings-asked");
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(level()).toBe("Workspace");
+
+    await core.say("settings-asked");
+    await settled(core.asked);
+    expect(cover()).toBeNull();
+    expect(screen.getByTestId("pane").isConnected).toBe(true);
+  }, 60_000);
+
+  it("a way in at a workspace opens at its level", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    act(() => showSettings({ level: "workspace", plane: rootOf(0), workspace: "w1" }));
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(level()).toBe("Workspace");
+  }, 60_000);
+});
+
+describe("the entry gate", () => {
+  it("⌘, is ignored while a dialog is up", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    await palette("Extensions…");
+    await screen.findByRole("dialog", { name: /Extensions/ });
+    await settled(core.asked);
+
+    await core.say("settings-asked");
+    await settled(core.asked);
+
+    expect(cover()).toBeNull();
+    expect(screen.getByRole("dialog", { name: /Extensions/ })).toBeInTheDocument();
+    // Ignored, not kept for later: closing the dialog shows nothing.
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Extensions/ })).toBeNull());
+    await settled(core.asked);
+    expect(cover()).toBeNull();
+    expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
+  }, 60_000);
+
+  it("a settings link pressed inside a dialog closes it, then shows Settings, the work kept", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    const pane = screen.getByTestId("pane");
+    await palette("Extensions…");
+    const dialog = await screen.findByRole("dialog", { name: /Extensions/ });
+    await settled(core.asked);
+    // The press is in the dialog: the keyboard is there.
+    act(() => within(dialog).getAllByRole("button")[0]?.focus());
+
+    act(() => showSettingsLink({ group: "you.text" }));
+    await settled(core.asked);
+
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(screen.queryByRole("dialog", { name: /Extensions/ })).toBeNull();
+    await done(core.asked);
+    expect(screen.getByTestId("pane")).toBe(pane);
+    expect(terminals.stopped).toBe(0);
+  }, 60_000);
+
+  it("with the workspace popover open, ⌘, closes it and shows Settings, the work kept", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    const pane = screen.getByTestId("pane");
+    await userEvent.click(screen.getByRole("button", { name: "All workspaces" }));
+    await screen.findByRole("dialog", { name: "Switch workspace" });
+
+    await core.say("settings-asked");
+    await settled(core.asked);
+
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(screen.queryByRole("dialog", { name: "Switch workspace" })).toBeNull();
+    await done(core.asked);
+    expect(screen.getByTestId("pane")).toBe(pane);
+    expect(terminals.stopped).toBe(0);
+  }, 60_000);
+});
+
+describe("the rail while Settings shows", () => {
+  it("changes the project and keeps the level", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+
+    fireEvent.click(projectTab(1));
+    await settled(asked);
+
+    expect(projectInFront()).toBe(nameOf(1));
+    expect(level()).toBe("Project");
+    expect(
+      asked.filter((one) => one.cmd === "project_settings" && one.plane === rootOf(1)).length,
+    ).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("five retargets evict no kept view", async () => {
+    const { asked } = await aWindow({ projects: 6, chats: 1, workspaces: 1 }, SETTINGS);
+    const pane = screen.getByTestId("pane");
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    for (const n of [1, 2, 3, 4, 5]) {
+      fireEvent.click(projectTab(n));
+      await settled(asked);
+    }
+    fireEvent.click(projectTab(0));
+    await settled(asked);
+    await done(asked);
+
+    expect(screen.getByTestId("pane")).toBe(pane);
+    expect(terminals.stopped).toBe(0);
+  }, 60_000);
+
+  it("at You keeps the filter's typed text", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Your settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("You"));
+    const filter = within(covering()).getByRole("searchbox", { name: "Search settings" });
+    await userEvent.type(filter, "text");
+
+    fireEvent.click(projectTab(1));
+    await settled(asked);
+
+    expect(level()).toBe("You");
+    expect(within(covering()).getByRole("searchbox", { name: "Search settings" })).toBe(filter);
+    expect(filter).toHaveValue("text");
+  }, 60_000);
+
+  it("leaving lands on the last target, and the visits leave the recent order alone", async () => {
+    const { asked } = await aWindow({ projects: 3, chats: 1, workspaces: 1 }, SETTINGS);
+    // Recent order before: project-1, then project-0 in front.
+    fireEvent.click(projectTab(1));
+    await settled(asked);
+    fireEvent.click(projectTab(0));
+    await settled(asked);
+
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    fireEvent.click(projectTab(2));
+    await settled(asked);
+    fireEvent.click(projectTab(0));
+    await settled(asked);
+    await done(asked);
+    expect(projectInFront()).toBe(nameOf(0));
+
+    // The switcher lists the projects in the recent order: the one before is project-1, not
+    // project-2, which only Settings visited.
+    await userEvent.keyboard("{F2}");
+    const found = await screen.findByRole("dialog", { name: "Command palette" });
+    await userEvent.keyboard("project-");
+    const rows = within(found)
+      .getAllByRole("option")
+      .map((one) => one.textContent ?? "")
+      .filter((one) => /project-[12]/.test(one));
+    expect(rows[0]).toMatch(/project-1/);
+  }, 60_000);
+});
+
+describe("a link into Settings", () => {
+  it("scrolls its group into view and focuses the linked control", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    const scrolled = vi.fn();
+    const real = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      act(() =>
+        showSettingsLink({ group: "you.editor", setting: "you.editor.yours" }),
+      );
+      await settled(asked);
+      await waitFor(() => expect(cover()).not.toBeNull());
+      const row = await waitFor(() => {
+        const found = covering().querySelector('[data-setting="you.editor.yours"]');
+        if (found === null) throw new Error("no row yet");
+        return found;
+      });
+      await waitFor(() => expect(row.contains(document.activeElement)).toBe(true));
+      expect(scrolled).toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = real;
+    }
+  }, 60_000);
+});
+
+describe("focus mode", () => {
+  it("is suspended while Settings shows, and back after", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    // Focus mode is the window's mark, which takes the rail out of the flow (`App.css`).
+    const focused = () => document.querySelector(".window")?.hasAttribute("data-focus-mode");
+    const key = { key: "Enter", code: "Enter", shiftKey: true, metaKey: onAMac(), ctrlKey: !onAMac() };
+    fireEvent.keyDown(window, key);
+    await settled(asked);
+    await waitFor(() => expect(focused()).toBe(true));
+
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(focused()).toBe(false);
+
+    await done(asked);
+    expect(focused()).toBe(true);
+  }, 60_000);
+});
+
+describe("Esc", () => {
+  it("closes Settings when nothing is open over it", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    await waitFor(() => expect(covering().contains(document.activeElement)).toBe(true));
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+
+    expect(cover()).toBeNull();
+  }, 60_000);
+});

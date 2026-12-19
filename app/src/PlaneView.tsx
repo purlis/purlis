@@ -385,12 +385,7 @@ import {
   POOL_SETUP_VIEW,
   SAVING_VIEW,
   LICENCES_VIEW,
-  SETTINGS_TAB_TITLE,
-  settingsView,
-  viewNamedNow,
   goneWithItsLaunch,
-  workspaceSettingsTitle,
-  workspaceSettingsView,
   viewKey,
   pinsOf,
   selectTab,
@@ -722,8 +717,6 @@ import {
 } from "./narrowing";
 import { focusStands } from "./Cockpit";
 import {
-  landing,
-  linkToGroup,
   PROFILE_SIGN_IN,
   PROFILE_SIGN_OUT,
   SETTINGS_ACTION,
@@ -735,8 +728,7 @@ import {
   type SettingsLink,
   type ThemeChatAsk,
 } from "./settings/links";
-import { showSettings, showSettingsLink, type SettingsAt } from "./settings/show";
-import { enterSettings, placeOfView } from "./settings/entering";
+import { showSettings, showSettingsLink } from "./settings/show";
 import { onceTheKeyboardIsBack } from "./keyboardBack";
 import { SessionOffersLent } from "./sessionOffers";
 import { askSkillChat, SKILL_CHAT, useSkillDrafts, type SkillChatAsk } from "./skillDraftAsks";
@@ -1007,7 +999,6 @@ export const PlaneView = memo(function PlaneView({
   contributed: surveyedPanels = NONE,
   views: surveyedViews = NONE,
   commands: surveyedCommands = NONE,
-  settingsShown,
   savingAsked,
   poolSetupAsked,
   licencesAsked,
@@ -1071,14 +1062,7 @@ export const PlaneView = memo(function PlaneView({
   /** The palette commands approved extensions add (charter-app#341), the window's for the same
    *  reason, and filtered here by what this project has on, as the views are. */
   commands?: readonly ExtensionCommand[];
-  /**
-   * **The window's Settings state, while it targets THIS project** (#9997, `settings/show.ts`):
-   * the level, workspace and deep link the last way into Settings asked for, and how many ways
-   * in the window has been asked. This project opens its Settings tab once per `asked`;
-   * `undefined` while Settings targets another project or none.
-   */
-  settingsShown?: SettingsAt & { asked: number };
-  /** A count that goes up each time the window is asked for THIS project's Saving tab
+    /** A count that goes up each time the window is asked for THIS project's Saving tab
    *  (`WindowDoing.openSaving`, charter-app#294); `undefined` until it is. */
   savingAsked?: number;
   /** The same, for the Pool setup tab (spec #4469). */
@@ -2123,11 +2107,10 @@ export const PlaneView = memo(function PlaneView({
       },
       view: (view, title) => {
         if (goneWithItsLaunch(view)) return undefined;
-        const now = viewNamedNow(view, title);
-        const studio = isSkillStudio(now.view) || studioOfSkillTab(now.view) !== undefined;
+        const studio = isSkillStudio(view) || studioOfSkillTab(view) !== undefined;
         return {
-          view: studioPutBack(plane, now.view),
-          title: studio ? SKILL_STUDIO_TITLE : now.title,
+          view: studioPutBack(plane, view),
+          title: studio ? SKILL_STUDIO_TITLE : title,
         };
       },
     }),
@@ -2175,13 +2158,10 @@ export const PlaneView = memo(function PlaneView({
         // that came back some other way, or not at all, is let go (`dismissals.ts`). Once every
         // chat has started: one still restoring has not said how it came back.
         if (answer?.status === "ok" && coming.length === 0) settleChatNotes(open);
-        // Each as it is named now: a record an older charter wrote can hold a view since renamed.
-        const back = (viewAnswer?.status === "ok" ? (viewAnswer.data ?? []) : [])
-          .filter((tab) => !goneWithItsLaunch(refOf(tab)))
-          .map((tab) => {
-            const now = viewNamedNow(refOf(tab), tab.title);
-            return { ...tab, ...now.view, title: now.title };
-          });
+        // Each but the ones gone with their launch (a Settings tab, #10011).
+        const back = (viewAnswer?.status === "ok" ? (viewAnswer.data ?? []) : []).filter(
+          (tab) => !goneWithItsLaunch(refOf(tab)),
+        );
         if (open.length > 0) {
           setReopened(open);
           setHandedFrom((was) => ({
@@ -5305,10 +5285,6 @@ export const PlaneView = memo(function PlaneView({
       present((tabs, strip) => openView(tabs, view, title, on ?? strip));
       // Opening an extension's view by any route clears its offer (#4769).
       viewOpened(plane, view);
-      // Opening Settings, or bringing it forward, is a way into it: the keyboard goes there too
-      // (#1206, `settings/entering.ts`).
-      const place = placeOfView(view, plane);
-      if (place !== undefined) enterSettings(place);
     },
     [plane, present],
   );
@@ -5606,30 +5582,6 @@ export const PlaneView = memo(function PlaneView({
     (link: SettingsLink) => showSettingsLink(link, plane),
     [plane],
   );
-
-  /**
-   * **Opens the Settings tab the window's Settings state asks for** (#9997), once per ask: a
-   * link's group is shown at its place and the tab for its level and target opened, or brought
-   * forward when it is open (SE-22; a link this window cannot follow opens nothing); else the
-   * level's tab, a workspace's on that workspace's strip (SE-19, SE-20, SE-23). `handled` keeps
-   * a rebuilt `showView` — it changes with the focused workspace — from opening it a second time
-   * for the same ask.
-   */
-  const settingsHandled = useRef(settingsShown?.asked);
-  useEffect(() => {
-    if (settingsShown === undefined || settingsHandled.current === settingsShown.asked) return;
-    settingsHandled.current = settingsShown.asked;
-    const { level, workspace, link } = settingsShown;
-    if (link !== undefined) {
-      const to = landing(link, plane);
-      if (to === undefined) return;
-      linkToGroup(to.place, link.group, link.setting, link.control);
-      showView(to.view, to.title, to.workspace);
-    } else if (level === "workspace" && workspace !== undefined)
-      showView(workspaceSettingsView(workspace), workspaceSettingsTitle(workspace), workspace);
-    else if (level === "you" || level === "project")
-      showView(settingsView(level), SETTINGS_TAB_TITLE);
-  }, [plane, settingsShown, showView]);
 
   /** **Where a task's question is drawn** (#4565): a task's top is the chat it returns to,
    *  the nearest above it with a pane (`returnsTo`); Open task is the person's own press. */
@@ -13156,12 +13108,8 @@ export const PlaneView = memo(function PlaneView({
                                     changed: memoryEdits.changed,
                                     onSaved: memoryEdits.onSaved,
                                     onClose: closeView,
-                                    showInstead: (from, to, title) => {
-                                      change((tabs) => showInstead(tabs, from, to, title));
-                                      // The level switcher moving Settings is a way into it (#1206).
-                                      const place = placeOfView(to, plane);
-                                      if (place !== undefined) enterSettings(place);
-                                    },
+                                    showInstead: (from, to, title) =>
+                                      change((tabs) => showInstead(tabs, from, to, title)),
                                   }}
                                   firstTask={firstTaskShown}
                                   onNewChatOn={newChatOn}

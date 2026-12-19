@@ -112,9 +112,9 @@ import { WindowLinesAt } from "./DoorPage";
 import { Onboarding } from "./Onboarding";
 import { useGitPresence } from "./gitPresence";
 import { useOnboarding } from "./useOnboarding";
-import { SettingsTab } from "./settings/SettingsTab";
+import { SettingsCover } from "./settings/Cover";
 import { levelOf, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
-import { enterSettings } from "./settings/entering";
+import { enterSettings, PATIENCE } from "./settings/entering";
 import {
   hearSettingsShown,
   showSettings,
@@ -142,12 +142,17 @@ import { RelaunchAsk } from "./RelaunchAsk";
 import { useNoBrowserMenu } from "./Menus";
 import { NewProject } from "./NewProject";
 import { PlaneView } from "./PlaneView";
-import { keptOf } from "./projectShown";
+import { drawnOverTheWindow, keptOf } from "./projectShown";
 import { switched } from "./switchClock";
 import { withSessionRows } from "./sessionOffers";
 import type { FirstChat, PlaneReport, WindowDoing } from "./planeReport";
 import { TitleBar, useTitleBarRoom } from "./TitleBar";
-import { TitleBarSwitch, type SwitchDoes, type SwitchProject } from "./TitleBarSwitch";
+import {
+  closeTheSwitch,
+  TitleBarSwitch,
+  type SwitchDoes,
+  type SwitchProject,
+} from "./TitleBarSwitch";
 import { slideTowards } from "./workspaceSlide";
 import { pinsChanged } from "./workspacePins";
 import type { Needing, Quiet } from "./NeedsYou";
@@ -159,9 +164,8 @@ import { landsOn, useNotificationLanding, type Landing } from "./askNotices";
 import { aQuestionIsUp, useCloseHanded } from "./closeHanded";
 import { useAwayRefusals } from "./dispatchAway";
 import { UpdatesHere, useUpdates } from "./Updates";
-import { noTabs, SETTINGS_TAB_TITLE } from "./tabs";
+import { noTabs } from "./tabs";
 import { MAIN, runElsewhere, thisWindow, useOtherWindows, useRunHere } from "./windows";
-import { Button } from "./ui/button/Button";
 import { IconButton } from "./ui/button/Button";
 import { SidebarIcon } from "./ui/rail/Rail";
 import { ProjectRail } from "./ProjectRail";
@@ -381,18 +385,16 @@ function App() {
   const focusMode = useFocusMode();
   const toggleFocusMode = focusMode.toggle;
   /**
-   * **The window's one Settings state** (#9997, spec #9987 § Window state): what the last way
-   * into Settings asked for (`settings/show.ts`), the target project it resolved to, and a count
-   * so that asking twice opens it twice, the second ask bringing forward a tab the person may
-   * have left behind. With a project, that project's own `PlaneView` opens its Settings tab,
-   * because its tabs are its own. With none, `shows` draws Settings at You where the opener is,
-   * because there is no strip to open a tab on and a text size is still worth changing.
+   * **The window's one Settings state** (#9997, spec #9987 § Window state): whether Settings
+   * shows, and what the last way into it asked for (`settings/show.ts`): the level, the project
+   * it was asked in, the workspace, the deep link and the origin. While it shows it covers the
+   * window (#10011): every project view is told it is not in front, and Settings is drawn over
+   * everything but the title bar and the project rail, its target the window's front project.
+   * With no project open it is the Welcome's Settings, at You.
    */
-  const [settings, setSettings] = useState<WindowSettings>({
-    level: "you",
-    shows: false,
-    asked: 0,
-  });
+  const [settings, setSettings] = useState<WindowSettings>({ level: "you", shows: false });
+  /** The same, as the last draw left it: read by what is heard between draws. */
+  const settingsNow = useRef(settings);
   /**
    * How many times the project switcher has been asked for from outside the palette (FR-27) —
    * the title bar's button, or the row run from a menu. A count, so that asking twice opens it
@@ -1319,41 +1321,62 @@ function App() {
   }, []);
 
   /**
-   * **Where every way into Settings lands** (#9997, `settings/show.ts`): the window resolves
-   * the target project (the one asked for, else the one in front), brings it to the front, and
-   * records the ask in its one Settings state, which that project's `PlaneView` opens as a tab.
-   * With no project open, only You can be shown: its group is linked at You's place and Settings
-   * is drawn where the opener is. A chat origin is given the tab window the press was in.
+   * **Where every way into Settings lands** (#9997, `settings/show.ts`): the window resolves the
+   * target project (the one asked for, else the one in front), brings it to the front, and shows
+   * Settings over the window at the level asked for, the link's group at its place with the
+   * keyboard sent there (`settings/entering.ts`). With no project open, only You can be shown. A
+   * chat origin is given the tab window the press was in.
+   *
+   * **The entry gate** (spec #9987 § The kept-view rule at entry): a project that leaves the front
+   * while something is drawn over the window loses its kept view, so Settings shows only once
+   * nothing is. The title bar's popover is closed in the same press; a dialog the press was made
+   * in is closed (a way in from inside a dialog leaves it); anything else over the window is
+   * waited for, up to {@link PATIENCE}, and a way in that waited longer is dropped. One way in
+   * waits at a time: a later one takes its place.
    */
   const tabWindowNumber = tabWindow?.number;
+  const settingsWaiting = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(
     () =>
       hearSettingsShown((at: SettingsAt) => {
         const front = inFrontNow.current;
         const plane = at.plane ?? front;
+        if (plane === undefined && at.level !== "you") return;
         const origin: SettingsOrigin | undefined =
           at.origin === undefined ? undefined : { ...at.origin, window: tabWindowNumber };
-        if (plane === undefined) {
-          if (at.level !== "you") return;
+        const show = () => {
+          const workspace = at.level === "workspace" ? at.workspace : undefined;
+          const level = at.level === "workspace" && workspace === undefined ? "project" : at.level;
+          const place = settingsPlace(level, plane, workspace);
           const link = at.link;
-          if (link !== undefined)
-            linkToGroup(settingsPlace("you"), link.group, link.setting, link.control);
-          setSettings((was) => ({ level: "you", link, origin, shows: true, asked: was.asked + 1 }));
-          enterSettings(settingsPlace("you"));
-          return;
-        }
-        if (plane !== front) setShowing({ at: "plane", plane });
-        setSettings((was) => ({
-          level: at.level,
-          plane,
-          workspace: at.workspace,
-          link: at.link,
-          origin,
-          shows: false,
-          asked: was.asked + 1,
-        }));
+          if (link !== undefined) linkToGroup(place, link.group, link.setting, link.control);
+          if (plane !== undefined && plane !== inFrontNow.current)
+            setShowing({ at: "plane", plane });
+          setSettings({ level, plane, workspace, link, origin, shows: true });
+          enterSettings(place);
+        };
+        if (settingsWaiting.current !== undefined) clearTimeout(settingsWaiting.current);
+        settingsWaiting.current = undefined;
+        closeTheSwitch();
+        const pressedIn = dialogPressedIn();
+        if (pressedIn !== undefined) closeTheDialog(pressedIn);
+        const slot = projectSlotNow.current;
+        const until = Date.now() + PATIENCE;
+        const tryNow = () => {
+          settingsWaiting.current = undefined;
+          if (slot === null || !slot.isConnected || !drawnOverTheWindow(slot)) return show();
+          if (Date.now() < until) settingsWaiting.current = setTimeout(tryNow, 30);
+        };
+        if (slot === null || !drawnOverTheWindow(slot)) show();
+        else settingsWaiting.current = setTimeout(tryNow, 0);
       }),
     [tabWindowNumber],
+  );
+  useEffect(() => () => clearTimeout(settingsWaiting.current), []);
+  /** **Leaves Settings**: the work comes back as it was, the keyboard where it was in it. */
+  const leaveSettings = useCallback(
+    () => setSettings((was) => (was.shows ? { ...was, shows: false } : was)),
+    [],
   );
 
   const windowDoes = useMemo<WindowDoing>(
@@ -1704,12 +1727,28 @@ function App() {
     setRunElsewhereNext(false);
     windowDoes.openPoolSetup(inFront);
   }, [runElsewhereNext, inFront, windowDoes]);
+  // A project arriving while the Welcome's Settings shows keeps it, at You, now over that
+  // project (spec #9987 story 80): leaving lands on it.
   useLayoutEffect(() => {
     inFrontNow.current = inFront;
-    // A project arriving ends the stand-in: from here Settings is a tab, and the opener a later
-    // close brings back must be the opener rather than a Settings left behind.
-    if (inFront !== undefined) setSettings((was) => (was.shows ? { ...was, shows: false } : was));
   }, [inFront]);
+  useLayoutEffect(() => {
+    settingsNow.current = settings;
+  }, [settings]);
+  /** **Settings covers the window** (#10011): it shows, and there is a project under it. */
+  const covered = settings.shows && inFront !== undefined;
+  /**
+   * **The workspace Settings offers, and the level it shows**: the workspace asked for in the
+   * project in front, else that project's focused workspace (the rail moved the target since:
+   * spec #9987 T1's stopgap until the Workspace select); the Workspace level falls back to
+   * Project where there is none.
+   */
+  const focusedInFront = inFront === undefined ? undefined : reports[inFront]?.workspaces?.focused;
+  const settingsWorkspace =
+    (settings.plane === inFront ? settings.workspace : undefined) ??
+    (focusedInFront === undefined || focusedInFront === OUTSIDE ? undefined : focusedInFront);
+  const settingsLevel =
+    settings.level === "workspace" && settingsWorkspace === undefined ? "project" : settings.level;
   // The profiles of the project the palette is over are read as it opens, and again when another
   // project comes to front under it (#1201); never as it closes (#4351).
   useEffect(() => {
@@ -2114,13 +2153,19 @@ function App() {
   }, [askAtQuit]);
 
   // The app menu's Settings… (`⌘,`), which is the core's (`lifecycle.rs`) and says so with an
-  // event, as its Quit does. The same verb the palette row runs.
+  // event, as its Quit does. The same verb the palette row runs, but it **toggles**: a second
+  // ⌘, leaves Settings (#10011). **Ignored under a dialog** (spec #9987 § The kept-view rule at
+  // entry): the person is answering it. The title bar's popover is no such dialog, and the way
+  // in closes it.
   useEffect(() => {
-    const listening = listen("settings-asked", () => windowDoes.openSettingsTab()).catch(
-      () => undefined,
-    );
+    const listening = listen("settings-asked", () => {
+      if (settingsNow.current.shows) return leaveSettings();
+      const slot = projectSlotNow.current;
+      if (!closeTheSwitch() && slot !== null && drawnOverTheWindow(slot)) return;
+      windowDoes.openSettingsTab();
+    }).catch(() => undefined);
     return () => void listening.then((stop) => stop?.()).catch(() => undefined);
-  }, [windowDoes]);
+  }, [windowDoes, leaveSettings]);
 
   const quit = useCallback(() => {
     setAsking(false);
@@ -2321,10 +2366,13 @@ function App() {
    * is what this sitting did, and a cold launch starts it again from the project in front.
    */
   const [recent, setRecent] = useState<PlaneId[]>([]);
+  // **Held still while Settings covers the window** (spec #9987 § Shape): the rail changes what
+  // Settings shows there, and a visit through Settings is no visit, so it neither reorders the
+  // switcher nor pushes a kept view out. Leaving Settings is the visit.
   useEffect(() => {
-    if (inFront === undefined) return;
+    if (inFront === undefined || covered) return;
     setRecent((was) => (was[0] === inFront ? was : [inFront, ...was.filter((p) => p !== inFront)]));
-  }, [inFront]);
+  }, [inFront, covered]);
   /**
    * **The projects that stay drawn while another is in front** (`projectShown.ts`): the ones the
    * person was in last, so going back to one puts its view in the window as it was left and
@@ -2334,6 +2382,33 @@ function App() {
   /** Where the project in front's view is put: an element of the window's, between its notices
    *  and whatever is drawn after the projects. */
   const [projectSlot, setProjectSlot] = useState<HTMLElement | null>(null);
+  const projectSlotNow = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    projectSlotNow.current = projectSlot;
+  }, [projectSlot]);
+  /**
+   * **Where the keyboard was in the work**, the last element in the project slot that had it:
+   * where it goes back to as Settings is left (story 20), the work's element being out of the
+   * document while Settings covers it.
+   */
+  const lastInTheWork = useRef<Element | null>(null);
+  useEffect(() => {
+    const heard = (event: FocusEvent) => {
+      if (event.target instanceof Element && projectSlot?.contains(event.target))
+        lastInTheWork.current = event.target;
+    };
+    window.addEventListener("focusin", heard);
+    return () => window.removeEventListener("focusin", heard);
+  }, [projectSlot]);
+  const wasCovered = useRef(covered);
+  useEffect(() => {
+    const before = wasCovered.current;
+    wasCovered.current = covered;
+    if (!before || covered) return;
+    const back = lastInTheWork.current;
+    if (back instanceof HTMLElement && back.isConnected && document.activeElement !== back)
+      back.focus({ preventScroll: true });
+  }, [covered]);
 
   /** The rows the project strip draws. The same rows `catalogue` splices into the palette —
    *  one place the words and the availability are written down (`actions.projectRows`). */
@@ -3054,7 +3129,8 @@ function App() {
       className="window"
       {...{
         // A tab window is the work alone, as focus mode draws it, for good (#4768).
-        [FOCUS_MODE]: focusMode.on || tabWindow !== null ? "" : undefined,
+        // Suspended while Settings covers the window (spec #9987 story 71): its rail is live.
+        [FOCUS_MODE]: (focusMode.on && !covered) || tabWindow !== null ? "" : undefined,
         [FOCUS_BACK]: focusMode.back ? "" : undefined,
         [TAB_WINDOW]: tabWindow === null ? undefined : String(tabWindow.number),
       }}
@@ -3404,7 +3480,8 @@ function App() {
                 <Measured key={plane} id={plane === inFront ? "PlaneView" : "PlaneView (behind)"}>
                   <PlaneView
                     plane={plane}
-                    inFront={plane === inFront}
+                    // Covered by Settings, no view is in front (the kept-behind path).
+                    inFront={plane === inFront && !covered}
                     kept={keptDrawn.has(plane)}
                     slot={projectSlot}
                     projects={drawn}
@@ -3417,13 +3494,10 @@ function App() {
                     contributed={contributedPanels}
                     views={extensionViews}
                     commands={extensionCommands}
-                    settingsShown={
-                      settings.plane === plane && settings.asked > 0 ? settings : undefined
-                    }
                     savingAsked={savingAsk?.plane === plane ? savingAsk.at : undefined}
                     poolSetupAsked={poolSetupAsk?.plane === plane ? poolSetupAsk.at : undefined}
                     licencesAsked={licencesAsk?.plane === plane ? licencesAsk.at : undefined}
-                    focusMode={focusMode.on}
+                    focusMode={focusMode.on && !covered}
                     tabWindow={tabWindow?.number}
                     firstChatAsked={firstChat?.plane === plane ? firstChat : undefined}
                     shellAsked={shellAsk?.plane === plane ? shellAsk : undefined}
@@ -3447,23 +3521,23 @@ function App() {
                 </Measured>
               ))}
 
-              {/* Settings drawn where the opener is, with no project open (#1206). */}
-              {openerUp && settings.shows && (
-                <div className="body">
-                  <div className="panes">
-                    <section className="view-pane" aria-label={SETTINGS_TAB_TITLE}>
-                      <header className="view-head">
-                        <h2>{SETTINGS_TAB_TITLE}</h2>
-                        <Button onPress={() => setSettings((was) => ({ ...was, shows: false }))}>
-                          Done
-                        </Button>
-                      </header>
-                      <div className="view-body">
-                        <SettingsTab />
-                      </div>
-                    </section>
-                  </div>
-                </div>
+              {/* Settings over the window (#10011), or the Welcome's with no project open. */}
+              {settings.shows && (inFront !== undefined || openerUp) && (
+                <SettingsCover
+                  plane={inFront}
+                  workspace={settingsWorkspace}
+                  level={settingsLevel}
+                  onLevelChange={(level) =>
+                    setSettings((was) => ({
+                      ...was,
+                      level,
+                      plane: inFront,
+                      workspace: level === "workspace" ? settingsWorkspace : was.workspace,
+                      link: undefined,
+                    }))
+                  }
+                  onDone={leaveSettings}
+                />
               )}
             </main>
           </div>
@@ -3584,6 +3658,27 @@ function calledOn(plane: string): string {
 }
 
 /** The window's one Settings state (#9997): `settings` in `App` says what each part is for. */
-type WindowSettings = SettingsAt & { shows: boolean; asked: number };
+type WindowSettings = SettingsAt & { shows: boolean };
+
+/** The dialog the press that is being handled was made in, by where the keyboard is: never the
+ *  palette, which closes as its row runs. */
+function dialogPressedIn(): Element | undefined {
+  const at = document.activeElement;
+  const dialog = at?.closest('[role="dialog"], [role="alertdialog"]');
+  return dialog === null || dialog === undefined || dialog.closest(".palette") !== null
+    ? undefined
+    : dialog;
+}
+
+/** **Closes a dialog a way into Settings was pressed in** (spec #9987: a settings link inside a
+ *  dialog closes it, then shows Settings), as Esc closes any dialog of the families: said to
+ *  where the keyboard is in it. */
+function closeTheDialog(dialog: Element): void {
+  const at = document.activeElement;
+  const target = at instanceof HTMLElement && dialog.contains(at) ? at : dialog;
+  target.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }),
+  );
+}
 
 export default App;

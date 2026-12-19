@@ -153,6 +153,21 @@ const rootMark = (
  * - **A step leaves the current chip in sight** (R104): scrolled to, smoothly, or at once under
  *   reduced motion.
  */
+/** The open switches' ways to close, one per title bar drawn. */
+const closers = new Set<() => boolean>();
+
+/**
+ * **Closes the title bar's popover, if one is open**: the workspace popover, or the project
+ * switcher while the rail hides. A way into Settings closes it in the same press, then shows
+ * Settings (#10011, the spike #9994's finding): it is the title bar's own, so it never keeps
+ * Settings out. `true` when one was open.
+ */
+export function closeTheSwitch(): boolean {
+  let closed = false;
+  for (const close of closers) closed = close() || closed;
+  return closed;
+}
+
 export function TitleBarSwitch({
   projects,
   inFront,
@@ -182,6 +197,22 @@ export function TitleBarSwitch({
   const pins = workspaces?.pins ?? NO_PINS;
   const focused = workspaces?.focused;
   const [open, setOpen] = useState<Open>();
+  const openNow = useRef(open);
+  useLayoutEffect(() => {
+    openNow.current = open;
+  });
+  useEffect(() => {
+    const close = () => {
+      if (openNow.current === undefined) return false;
+      openNow.current = undefined;
+      setOpen(undefined);
+      return true;
+    };
+    closers.add(close);
+    return () => {
+      closers.delete(close);
+    };
+  }, []);
   const crumb = useRef<HTMLButtonElement>(null);
   const all = useRef<HTMLButtonElement>(null);
   const strip = useRef<HTMLDivElement>(null);

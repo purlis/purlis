@@ -85,3 +85,11 @@ export const VIEW_HOLDER = "data-view-keys";
 export function inAView(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(`[${VIEW_HOLDER}]`) !== null;
 }
+
+/** **What Settings is marked with while it covers the window** (#10011, `settings/Cover.tsx`). */
+export const SETTINGS_COVER = "data-settings-cover";
+
+/** Whether Settings covers the window: the work under it takes none of the window's keys. */
+export function settingsCovers(): boolean {
+  return typeof document !== "undefined" && document.querySelector(`[${SETTINGS_COVER}]`) !== null;
+}
