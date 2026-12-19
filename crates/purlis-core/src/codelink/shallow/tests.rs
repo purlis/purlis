@@ -327,3 +327,58 @@ fn a_runner_commit_on_a_cut_tip_comes_home_though_the_branch_here_moved_back() {
         "{kept:?}"
     );
 }
+
+/// #9931: **a runner whose code came from the forge gives its commits back as one sent over the
+/// link does**: the clone took the tip from the quarantine at a forge ref, cut at depth 1, the
+/// branch was moved onto it with no bundle, and a commit made there on it comes home.
+#[cfg(unix)]
+#[test]
+fn a_commit_on_code_that_came_from_the_forge_comes_home() {
+    let world = World::new();
+    let tip = world.tip();
+    let runner = world.runner();
+    // The quarantine's bundle of the tip, cut at depth 1, as its held ref.
+    let held = format!("{}{tip}", super::super::quarantine::HELD);
+    git(&world.desktop, &["update-ref", &held, &tip]);
+    let scratch = world.scratch("forge");
+    let into = scratch.join("forge.bundle");
+    let (bundled, cut) = super::bundle_as(
+        &world.desktop,
+        &[held.as_str()],
+        &[],
+        &into,
+        &scratch,
+        Cut::Tips,
+    )
+    .unwrap();
+    git(&world.desktop, &["update-ref", "-d", &held]);
+    assert_eq!(bundled, Bundled::Wrote);
+    let upstream = Ref {
+        name: format!("{}upstream", super::super::quarantine::FORGE),
+        oid: tip.clone(),
+    };
+    receive_forge(&runner, Some(&into), &[(upstream, held)], &cut).unwrap();
+    // The send over the link carries nothing: the branch is moved onto what came.
+    let branch = Ref {
+        name: "refs/heads/fix".into(),
+        oid: tip.clone(),
+    };
+    receive(&runner, None, std::slice::from_ref(&branch), Some("refs/heads/fix")).unwrap();
+    note_sent(&world.desktop, "builds", &[branch]).unwrap();
+    let made_there = commit(&runner, "fix.txt", "done on the runner\n");
+
+    let scratch = world.scratch("fetch");
+    let kept = fetch_back_with_turns(&world.desktop, "builds", &scratch, |have, into| {
+        give(&runner, &have, into)
+            .map(|(heads, bundled)| (heads, bundled == Bundled::Wrote))
+            .map_err(|why| why.to_string())
+    })
+    .unwrap();
+
+    assert_eq!(git(&runner, &["rev-parse", "--is-shallow-repository"]), "true");
+    assert!(
+        kept.iter()
+            .any(|one| one.name == "refs/remotes/builds/fix" && one.oid == made_there),
+        "{kept:?}"
+    );
+}
