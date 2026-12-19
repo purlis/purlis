@@ -322,7 +322,9 @@ impl GitDir {
         )?))
     }
 
-    /// git's lock taken: `shallow.lock` made new here, never opened through a link.
+    /// git's lock taken: `shallow.lock` made new here, never opened through a link, readable by
+    /// all and written by its owner alone, as git makes it under the usual umask, and never wider
+    /// whatever stood there before.
     fn lock(&self) -> std::io::Result<Lock<'_>> {
         use rustix::fs::{Mode, OFlags};
         let flags =
@@ -338,8 +340,10 @@ impl GitDir {
 
 #[cfg(unix)]
 impl Lock<'_> {
-    /// **The `shallow` file as it stands, where it is a file**: opened without following a link
-    /// or waiting on a pipe, and its kind read from the open file itself.
+    /// **The `shallow` file as it stands, where it is a file of its own**: opened without
+    /// following a link or waiting on a pipe, its kind and links read from the open file itself.
+    /// A file with another name too is no file of the repository's. Of what it holds, only the
+    /// lines that are a commit's full name are kept, and a file with none is no file.
     fn read(&self) -> std::io::Result<Option<Vec<u8>>> {
         use rustix::fs::{FileType, Mode, OFlags};
         use std::io::Read;
@@ -350,12 +354,16 @@ impl Lock<'_> {
             Err(rustix::io::Errno::NOENT | rustix::io::Errno::LOOP) => return Ok(None),
             Err(why) => return Err(why.into()),
         };
-        if FileType::from_raw_mode(rustix::fs::fstat(&fd)?.st_mode) != FileType::RegularFile {
+        let stat = rustix::fs::fstat(&fd)?;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_nlink > 1 {
             return Ok(None);
         }
         let mut text = Vec::new();
         std::fs::File::from(fd).read_to_end(&mut text)?;
-        Ok(Some(text))
+        let text = String::from_utf8_lossy(&text);
+        let kept = joined(None, text.lines().filter(|oid| an_oid(oid)));
+        // An empty file still says to git that the repository is cut, so none stands for it.
+        Ok((!kept.is_empty()).then_some(kept))
     }
 
     /// **`text` made the `shallow` file**, written to the lock, synced, and renamed over
