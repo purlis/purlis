@@ -13,11 +13,13 @@
 //! **The runner's record.** Before it takes a bundle that names a cut, the runner's host adds
 //! each named commit it does not hold yet to the repository's `shallow` file, as git writes it:
 //! under git's own lock, `shallow.lock`, made new so it never opens a link, and renamed into
-//! place over whatever stood there ([`record`]). git then checks the bundle against it as it
-//! checks any shallow clone's fetch, and a refused take puts the file back as it was.
+//! place over whatever stood there ([`record`]). Every name is reached from the git folder held
+//! open without following a link, and the file as it stood is read under the lock. git then
+//! checks the bundle against it as it checks any shallow clone's fetch, and a refused take puts
+//! the file back as it was. A good take drops each cut commit whose parents are all held now
+//! ([`uncut`]), so a later whole send fills a cut history in.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{
     Bundled, FETCHES_WITH, Ref, Refused, Sent, an_oid, bundle, git_failed, git_missing,
@@ -28,7 +30,7 @@ use crate::worktree::git;
 /// **The most commits one send may name as cut**: each is a line the runner's host writes into
 /// the repository's `shallow` file. A send names one for each tip it carries, a branch and its
 /// snapshot. The session protocol's number.
-pub use purlis_host::protocol::session::MOST_SHALLOW;
+pub use purlis_session_protocol::session::MOST_SHALLOW;
 
 /// The file a repository records its cut commits in, and git's lock of it.
 const SHALLOW: &str = "shallow";
@@ -110,7 +112,11 @@ fn tips_in(
     refs: &[&str],
     into: &Path,
 ) -> Result<(Bundled, Vec<String>), Refused> {
+    // A bare repository is used only where it is named (D-1335-8): never found from where git
+    // runs.
+    let git_dir = format!("--git-dir={}", text_of(apart)?);
     let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
+    args.push(git_dir.clone());
     args.extend(
         [
             "fetch",
@@ -130,7 +136,13 @@ fn tips_in(
         return Err(git_failed("cut the tips to send", &ran));
     }
     let into = text_of(into)?;
-    let mut args = vec!["bundle", "create", "--quiet", into.as_str()];
+    let mut args = vec![
+        git_dir.as_str(),
+        "bundle",
+        "create",
+        "--quiet",
+        into.as_str(),
+    ];
     args.extend_from_slice(refs);
     let ran = git::run_untimed(apart, &args).map_err(git_missing)?;
     if !ran.ok() {
@@ -166,12 +178,10 @@ pub(super) fn named_well(cut: &[String]) -> Result<(), Refused> {
 /// What [`record`] changed, to keep or put back once the take has ended.
 #[must_use]
 pub(super) struct Recorded {
-    /// The repository's git folder, where something was recorded.
-    git_dir: Option<PathBuf>,
+    /// The repository's git folder, held open, where something was recorded.
+    dir: Option<GitDir>,
     /// The file as it was, where it was a file.
     before: Option<Vec<u8>>,
-    /// The commits added to it.
-    added: Vec<String>,
 }
 
 /// **Records `cut` in `repo`'s `shallow` file**: each commit `repo` does not hold yet, after what
@@ -185,61 +195,37 @@ pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
         .collect();
     if added.is_empty() {
         return Ok(Recorded {
-            git_dir: None,
+            dir: None,
             before: None,
-            added,
         });
     }
-    let git_dir = repo.join(".git");
-    if !std::fs::symlink_metadata(&git_dir).is_ok_and(|found| found.is_dir()) {
-        return Err(not_allowed(
+    let dir = GitDir::open(&repo.join(".git")).map_err(|_| {
+        not_allowed(
             "the repository's git folder is not a folder of its own, so no shallow history was \
              recorded and no code was taken",
-        ));
-    }
-    let file = git_dir.join(SHALLOW);
-    let before = match std::fs::symlink_metadata(&file) {
-        Ok(found) if found.is_file() => Some(std::fs::read(&file).map_err(not_recorded)?),
-        _ => None,
-    };
-    let mut text = before.clone().unwrap_or_default();
-    if !text.is_empty() && !text.ends_with(b"\n") {
-        text.push(b'\n');
-    }
-    for oid in &added {
-        text.extend_from_slice(oid.as_bytes());
-        text.push(b'\n');
-    }
-    written(&git_dir, Some(&text)).map_err(not_recorded)?;
+        )
+    })?;
+    let lock = dir.lock().map_err(not_recorded)?;
+    let before = lock.read().map_err(not_recorded)?;
+    let text = joined(before.as_deref(), added.iter().map(String::as_str));
+    lock.commit(Some(&text)).map_err(not_recorded)?;
     Ok(Recorded {
-        git_dir: Some(git_dir),
+        dir: Some(dir),
         before,
-        added,
     })
 }
 
 impl Recorded {
     /// **The take ended**, `taken` or not: a refused one puts the file back as it was; a taken one
-    /// keeps of what was added only the commits `repo` now holds.
+    /// keeps only the cut commits that still stand on something `repo` does not hold.
     pub(super) fn ended(self, repo: &Path, taken: bool) {
-        let Some(git_dir) = &self.git_dir else {
-            return;
-        };
         let back = if taken {
-            if self.added.iter().all(|oid| holds_commit(repo, oid)) {
-                return;
-            }
-            let mut text = self.before.clone().unwrap_or_default();
-            if !text.is_empty() && !text.ends_with(b"\n") {
-                text.push(b'\n');
-            }
-            for oid in self.added.iter().filter(|oid| holds_commit(repo, oid)) {
-                text.extend_from_slice(oid.as_bytes());
-                text.push(b'\n');
-            }
-            written(git_dir, Some(&text))
+            uncut(&repo.join(".git"), |oid| cuts_nothing_in(repo, oid))
+        } else if let Some(dir) = &self.dir {
+            dir.lock()
+                .and_then(|lock| lock.commit(self.before.as_deref()))
         } else {
-            written(git_dir, self.before.as_deref())
+            Ok(())
         };
         if let Err(why) = back {
             tracing::warn!("purlis: a repository's shallow file was not put back: {why}");
@@ -247,31 +233,189 @@ impl Recorded {
     }
 }
 
-/// **`git_dir`'s `shallow` file, written as git writes it**: `text` into `shallow.lock`, made new
-/// (never through a link), then renamed over whatever stood at `shallow`; or, for `None`, the
-/// file removed under the same lock.
-fn written(git_dir: &Path, text: Option<&[u8]>) -> std::io::Result<()> {
-    let lock = git_dir.join(SHALLOW_LOCK);
-    let file = git_dir.join(SHALLOW);
-    let mut held = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock)?;
-    let done = match text {
-        Some(text) => held
-            .write_all(text)
-            .and_then(|()| held.sync_all())
-            .and_then(|()| std::fs::rename(&lock, &file)),
-        None => match std::fs::remove_file(&file) {
-            Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
-            _ => Ok(()),
-        },
-    };
-    drop(held);
-    if text.is_none() || done.is_err() {
-        let _ = std::fs::remove_file(&lock);
+/// **Drops from `git_dir`'s `shallow` file each commit that `cuts_nothing` says of** (#9929): one
+/// the repository does not hold, or whose parents it holds all of, which git cut but which stands
+/// on what came since. Nothing is written where nothing is dropped, or where there is no file.
+pub(super) fn uncut(git_dir: &Path, cuts_nothing: impl Fn(&str) -> bool) -> std::io::Result<()> {
+    // Most repositories hold no cut, and take no lock to say so.
+    if !std::fs::symlink_metadata(git_dir.join(SHALLOW)).is_ok_and(|found| found.is_file()) {
+        return Ok(());
     }
-    done
+    let dir = GitDir::open(git_dir)?;
+    let lock = dir.lock()?;
+    let Some(before) = lock.read()? else {
+        return Ok(());
+    };
+    let text = String::from_utf8_lossy(&before);
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|oid| !oid.is_empty() && !cuts_nothing(oid))
+        .collect();
+    if kept.len() == text.lines().filter(|oid| !oid.is_empty()).count() {
+        return Ok(());
+    }
+    if kept.is_empty() {
+        lock.commit(None)
+    } else {
+        lock.commit(Some(&joined(None, kept.into_iter())))
+    }
+}
+
+/// Whether `oid`, cut in `repo`, cuts nothing: `repo` does not hold it, or holds all its parents.
+fn cuts_nothing_in(repo: &Path, oid: &str) -> bool {
+    if !an_oid(oid) || !holds_commit(repo, oid) {
+        return true;
+    }
+    match run(repo, &["cat-file", "commit", oid]) {
+        Ok(ran) if ran.ok() => parents_of(&ran.out).all(|parent| holds_commit(repo, parent)),
+        _ => false,
+    }
+}
+
+/// **The parents a commit's own text names**, as git's object format writes them: a `parent`
+/// line each in its header, before the blank line that ends it. Read from the object itself, so
+/// a cut that hides them does not.
+pub(super) fn parents_of(raw: &str) -> impl Iterator<Item = &str> {
+    raw.lines()
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.strip_prefix("parent "))
+}
+
+/// `before`, ended by a newline where it has text, then each of `oids` on a line.
+fn joined<'a>(before: Option<&[u8]>, oids: impl Iterator<Item = &'a str>) -> Vec<u8> {
+    let mut text = before.map(<[u8]>::to_vec).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with(b"\n") {
+        text.push(b'\n');
+    }
+    for oid in oids {
+        text.extend_from_slice(oid.as_bytes());
+        text.push(b'\n');
+    }
+    text
+}
+
+/// **A repository's git folder, held open as a folder of its own** (#9929): opened without
+/// following a link, so its `shallow` file and git's lock of it are read, written, renamed and
+/// removed in the folder that was opened, and never through a link standing in for either.
+#[cfg(unix)]
+pub(super) struct GitDir(std::os::fd::OwnedFd);
+
+/// git's lock of a `shallow` file, held: let go of, by removing it, unless it was renamed into
+/// place.
+#[cfg(unix)]
+struct Lock<'a> {
+    dir: &'a GitDir,
+    file: std::fs::File,
+    renamed: bool,
+}
+
+#[cfg(unix)]
+impl GitDir {
+    fn open(git_dir: &Path) -> std::io::Result<GitDir> {
+        use rustix::fs::{Mode, OFlags};
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        Ok(GitDir(rustix::fs::openat(
+            rustix::fs::CWD,
+            git_dir,
+            flags,
+            Mode::empty(),
+        )?))
+    }
+
+    /// git's lock taken: `shallow.lock` made new here, never opened through a link.
+    fn lock(&self) -> std::io::Result<Lock<'_>> {
+        use rustix::fs::{Mode, OFlags};
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let fd = rustix::fs::openat(&self.0, SHALLOW_LOCK, flags, Mode::from_raw_mode(0o644))?;
+        Ok(Lock {
+            dir: self,
+            file: std::fs::File::from(fd),
+            renamed: false,
+        })
+    }
+}
+
+#[cfg(unix)]
+impl Lock<'_> {
+    /// **The `shallow` file as it stands, where it is a file**: opened without following a link
+    /// or waiting on a pipe, and its kind read from the open file itself.
+    fn read(&self) -> std::io::Result<Option<Vec<u8>>> {
+        use rustix::fs::{FileType, Mode, OFlags};
+        use std::io::Read;
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let fd = match rustix::fs::openat(&self.dir.0, SHALLOW, flags, Mode::empty()) {
+            Ok(fd) => fd,
+            // Nothing there, or a link: either is replaced whole.
+            Err(rustix::io::Errno::NOENT | rustix::io::Errno::LOOP) => return Ok(None),
+            Err(why) => return Err(why.into()),
+        };
+        if FileType::from_raw_mode(rustix::fs::fstat(&fd)?.st_mode) != FileType::RegularFile {
+            return Ok(None);
+        }
+        let mut text = Vec::new();
+        std::fs::File::from(fd).read_to_end(&mut text)?;
+        Ok(Some(text))
+    }
+
+    /// **`text` made the `shallow` file**, written to the lock, synced, and renamed over
+    /// whatever stood there; for `None`, whatever stood there removed, and never what it names.
+    fn commit(mut self, text: Option<&[u8]>) -> std::io::Result<()> {
+        use std::io::Write;
+        match text {
+            Some(text) => {
+                (&self.file).write_all(text)?;
+                self.file.sync_all()?;
+                rustix::fs::renameat(&self.dir.0, SHALLOW_LOCK, &self.dir.0, SHALLOW)?;
+                self.renamed = true;
+            }
+            None => {
+                match rustix::fs::unlinkat(&self.dir.0, SHALLOW, rustix::fs::AtFlags::empty()) {
+                    Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+                    Err(why) => return Err(why.into()),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Lock<'_> {
+    fn drop(&mut self) {
+        if !self.renamed {
+            let _ = rustix::fs::unlinkat(&self.dir.0, SHALLOW_LOCK, rustix::fs::AtFlags::empty());
+        }
+    }
+}
+
+/// Where no runner's host runs, no cut is recorded: a git folder is never held open here.
+#[cfg(not(unix))]
+pub(super) enum GitDir {}
+
+#[cfg(not(unix))]
+struct Lock<'a>(&'a GitDir);
+
+#[cfg(not(unix))]
+impl GitDir {
+    fn open(_: &Path) -> std::io::Result<GitDir> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn lock(&self) -> std::io::Result<Lock<'_>> {
+        match *self {}
+    }
+}
+
+#[cfg(not(unix))]
+impl Lock<'_> {
+    fn read(&self) -> std::io::Result<Option<Vec<u8>>> {
+        match *self.0 {}
+    }
+
+    fn commit(self, _: Option<&[u8]>) -> std::io::Result<()> {
+        match *self.0 {}
+    }
 }
 
 fn not_recorded(why: std::io::Error) -> Refused {

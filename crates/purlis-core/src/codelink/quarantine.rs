@@ -24,10 +24,13 @@
 //! collection, and no credential but the one helper (none, until a pool names a token).
 //!
 //! **What is fetched.** Each want by its exact commit, on its own, so one the forge no longer
-//! serves costs only itself ([`fetch`]). Into a repository that holds no want yet, at depth 1
-//! (#9929): the tip and its files, none of its history, so a pool's code size measures what a
-//! chat needs. git keeps that cut in the repository's `shallow` file, the one file of its kind a
-//! quarantine keeps, and the clone records it as its own ([`super::shallow`]). A want an already held one reaches is held with no
+//! serves costs only itself ([`fetch`]). Each at depth 1 (#9929): the tip and its files, none of
+//! its history, so a pool's code size measures what a chat needs, and a want whose history parts
+//! from what is held brings none of it either. git keeps that cut in the repository's `shallow`
+//! file, the one file of its kind a quarantine keeps; a cut commit whose parents are held is
+//! dropped from it after each fetch, and the clone records what is left as its own
+//! ([`super::shallow`]). Only the quarantine's own fetches cut it: a base the clone holds cut is
+//! not taken from the clone. A want an already held one reaches is held with no
 //! fetch; the quarantine keeps `refs/purlis/held/<oid>` for each it holds, from which the next
 //! fetch negotiates, and lets go of each that a newer one reaches. The clone's named bases the
 //! quarantine lacks are taken from the clone first, so the forge sends only what neither has.
@@ -539,15 +542,14 @@ impl<'a> Quarantine<'a> {
         let Some(from) = clone.to_str() else {
             return Ok(());
         };
-        // A clone holds what it was sent without its history (#9929): git takes a base from it
-        // only where the quarantine may record the same cut.
+        // Never `--update-shallow` (#9929): a base the clone holds cut is not taken, so the
+        // quarantine records only the cuts its own fetches made, and the forge sends that base.
         let mut args = vec![
             "fetch",
             "--quiet",
             "--no-tags",
             "--no-write-fetch-head",
             "--no-recurse-submodules",
-            "--update-shallow",
             from,
         ];
         let refspecs: Vec<String> = lacking
@@ -570,21 +572,19 @@ impl<'a> Quarantine<'a> {
     /// quarantine holds it whole after.
     fn fetch_one(&self, oid: &str, brought: &mut u64) -> Result<bool, Ended> {
         let refspec = format!("+{oid}:{HELD}{oid}");
-        // Into a repository that holds no want yet, the tip alone (#9929); a later fetch stands
-        // on what it holds, and git stops where it finds it.
-        let first = self.held()?.is_empty();
-        let mut args = vec![
+        // The tip alone, whatever is held (#9929): a want whose history parts from a held one's
+        // brings none of it. What is held still bounds what the forge sends.
+        let args = [
             "fetch",
             "--quiet",
             "--no-tags",
             "--no-write-fetch-head",
             "--no-recurse-submodules",
             "--no-auto-maintenance",
+            "--depth=1",
+            self.fetch.address.url(),
+            refspec.as_str(),
         ];
-        if first {
-            args.push("--depth=1");
-        }
-        args.extend([self.fetch.address.url(), refspec.as_str()]);
         let objects = self.repo.join("objects");
         let before_files = files_of(&objects);
         let before = measure(&objects, usize::MAX);
@@ -646,6 +646,8 @@ impl<'a> Quarantine<'a> {
             return Ok(false);
         }
         (self.fetch.told)(*brought, FetchPhase::Checking);
+        // git cut the tip even where its parents are held: it stands on them again.
+        self.uncut()?;
         if self.holds_whole(oid)? {
             return Ok(true);
         }
@@ -653,6 +655,27 @@ impl<'a> Quarantine<'a> {
         let _ = self.run(&["update-ref", "-d", &format!("{HELD}{oid}")]);
         forget_new(&objects, &before_files);
         Ok(false)
+    }
+
+    /// **Drops each cut commit whose parents this repository holds** from its `shallow` file
+    /// (#9929), each read by git run as every git of this fetch is.
+    fn uncut(&self) -> Result<(), Ended> {
+        let cuts_nothing = |oid: &str| {
+            if !an_oid(oid) || !holds_commit_in(self, oid) {
+                return true;
+            }
+            match self.run(&["cat-file", "commit", oid]) {
+                Ok(ran) if ran.ok() => {
+                    super::shallow::parents_of(&ran.out).all(|parent| holds_commit_in(self, parent))
+                }
+                _ => false,
+            }
+        };
+        super::shallow::uncut(self.repo, cuts_nothing).map_err(|why| {
+            Ended::Refused(Refused::Git(format!(
+                "the quarantine's shallow history could not be kept: {why}"
+            )))
+        })
     }
 
     /// **Lets go of each held ref that `oid` reaches** but its own (D6.7, r3 B8), so held refs

@@ -22,10 +22,14 @@ history was ended past 3200 MiB. The branch's tip alone, cut by git at depth 1, 
 2. **The runner records the cut as git records one.** Before it takes a bundle whose send names
    `shallow`, the runner's host adds each named commit it does not hold yet to the repository's
    `shallow` file: written as git writes it, under git's own lock `shallow.lock`, and renamed into
-   place, never through a link. A send names at most `MOST_SHALLOW` (64) of them. git then checks
-   the bundle against that file as it checks any shallow clone's fetch: a bundle that does not
-   carry a named commit and all its files is refused, nothing is taken, and the file is put back
-   as it was. A send that names none leaves the file as it is.
+   place. The git folder is held open without following a link, and the lock, the file and the
+   rename are all reached from it, so nothing is written through a link standing in for any of
+   them. The file as it stood is read while the lock is held. A send names at most
+   `MOST_SHALLOW` (64) commits. git then checks the bundle against that file as it checks any
+   shallow clone's fetch: a bundle that does not carry a named commit and all its files is
+   refused, nothing is taken, and the file is put back as it was. After a good take, each cut
+   commit whose parents the repository now holds is dropped from the file, so a later whole send
+   fills a cut history in.
 3. **A later send stands on the tip.** What the runner holds is asked and left out as before
    (2026-11-29). A send the runner refuses for a base it lacks, because the history it needs lies
    below the cut, is made again as item 1 says, never as the whole history.
@@ -35,14 +39,18 @@ history was ended past 3200 MiB. The branch's tip alone, cut by git at depth 1, 
    did. The runner then cuts its bundle against a commit it holds, and rules 1 to 3 of 2026-12-18
    stand as written: a bundle that reached below the cut would carry a commit without its
    parents, which rule 2's check refuses.
-5. **The forge is fetched at depth 1.** Into a quarantine repository that holds no want yet,
-   each want is fetched with `--depth=1`, so the pool's `codeSize` measures the tips' files and
-   not the forge's whole history. A later fetch stands on the wants it holds, and git stops where
-   it finds them. The quarantine keeps the `shallow` file git writes there; a link in its place,
-   or one in any other place, still makes the repository again from nothing. A base taken from
-   the clone is fetched with `--update-shallow`, since the clone may hold it as cut. The bundle
-   from the quarantine to the clone names, as item 1's do, the commits the quarantine holds
-   without their parents that it carries, and the clone records them as item 2 says.
+5. **The forge is fetched at depth 1.** Every want is fetched into the quarantine with
+   `--depth=1`, so the pool's `codeSize` measures the tips' files and not the forge's whole
+   history. That includes a want whose history parts from one already held, which a plain
+   fetch would bring down whole. What is held still bounds what the forge sends. git cuts the
+   new tip even where its parents are held, so after each fetch a cut commit whose parents the
+   quarantine holds is dropped from its `shallow` file, as item 2 drops one in a clone. The
+   quarantine keeps the `shallow` file git writes there; a link in its place, or in any other
+   place, still makes the repository again from nothing. Only the quarantine's own fetches cut
+   it: a base is taken from the clone without `--update-shallow`, so a base the clone holds cut
+   is not taken, and the forge sends it instead. The bundle from the quarantine to the clone
+   names, as item 1's do, the commits the quarantine holds without their parents that it carries,
+   and the clone records them as item 2 says.
 6. **A cut-off send resumes from its last byte**, as it did (2026-12-16: the desktop keeps the
    bundle, the runner keeps what came). git has no resumable transfer of its own, and the bundle
    is the unit both ends already keep and hash. The cut is git's own answer for the same refs, so a
