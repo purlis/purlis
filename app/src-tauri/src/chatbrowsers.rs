@@ -2947,14 +2947,9 @@ impl ChatBrowsers {
                 },
             );
         }
-        let again = if changed {
-            AskedAgain::PoolChanged
-        } else if new_seal_key {
-            AskedAgain::NewSealKey
-        } else {
-            AskedAgain::No
-        };
-        Err((pool_login_asked_said(persona, login, pool, again), raised))
+        // A new seal key is said on the window's Ask alone (#9838): the chat is told it was
+        // asked, as of a login never answered.
+        Err((pool_login_asked_said(persona, login, pool, changed), raised))
     }
 
     /// Every opt-in given on pool `pool`, and every Ask about one: its mark was taken back
@@ -4287,29 +4282,10 @@ pub struct LoginRead {
     pub granted: bool,
 }
 
-/// Why a pool login is asked about again, where it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AskedAgain {
-    /// It was never asked, or nothing is said of why again.
-    No,
-    /// The pool or its runner changed since the person answered.
-    PoolChanged,
-    /// purlis made a new seal key on this machine since the person opted it in (#9838).
-    NewSealKey,
-}
-
 /// What a runner chat is told of its browser login `login` while the person is asked whether
-/// `persona`'s may be filled on pool `pool` (#2050), and why again, where it is.
-fn pool_login_asked_said(persona: &str, login: &str, pool: &str, again: AskedAgain) -> String {
-    if again == AskedAgain::NewSealKey {
-        return format!(
-            "purlis made a new seal key on this machine since the person let {persona}'s login \
-             {login} be filled on pool {pool}, so it cannot vouch for that answer and asked them \
-             again, and filled nothing: you are told once they answer; call browser_login again \
-             then, and go on with what needs no login meanwhile"
-        );
-    }
-    if again == AskedAgain::PoolChanged {
+/// `persona`'s may be filled on pool `pool` (#2050), again where it `changed`.
+fn pool_login_asked_said(persona: &str, login: &str, pool: &str, changed: bool) -> String {
+    if changed {
         format!(
             "pool {pool}'s runner changed since the person let {persona}'s login {login} be \
              filled there (its image, how it is defined, or the runner itself), so purlis asked \
