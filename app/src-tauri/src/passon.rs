@@ -54,6 +54,11 @@ struct Root {
     /// The persona it runs as: what its tasks must be to be passed it.
     persona: String,
     question: Option<Question>,
+    /// **When its question's first task waited**, in seconds (#9983): what its lapse counts
+    /// from for the rest of its run. A cancel that empties the question asks the next task
+    /// afresh, but never from a later time, so cancelling and dispatching again cannot keep the
+    /// question up past its lapse.
+    first_asked: Option<i64>,
     waiting: Waiting,
 }
 
@@ -130,6 +135,7 @@ impl PassOn {
             Root {
                 persona: persona.to_owned(),
                 question: None,
+                first_asked: None,
                 waiting: Waiting::default(),
             },
         );
@@ -184,8 +190,10 @@ impl PassOn {
     /// **`wanted`, called `name`, waits on root `root`'s question**, asked now where it was not
     /// yet. True where it waits, already did (the same chat asking again for the same task, by
     /// its start token, or else its name and brief alike), and false where it is not held: the root's run has
-    /// ended meanwhile, or its question holds [`passon::MOST_WAITING`] tasks, and it then starts
-    /// sandboxed.
+    /// ended meanwhile, its question holds [`passon::MOST_WAITING`] tasks, or its question, counted
+    /// from its first task (#9983), had lapsed before this task asked, and it then starts
+    /// sandboxed. A lapsed question is kept then, so the tab says it lapsed and no later task
+    /// waits for it.
     pub fn wait(&self, root: u32, wanted: &Wanted, name: &str, now: i64) -> bool {
         let mut inner = crate::mainwatch::lock(&self.inner);
         let Some(ids) = inner.roots.get(&root).map(|one| one.waiting.ids()) else {
@@ -212,7 +220,16 @@ impl PassOn {
         if one.waiting.is_full() {
             return false;
         }
-        one.question.get_or_insert_with(|| Question::asked(now));
+        // Its lapse counts from the question's first task, whatever was cancelled since (#9983).
+        let asked_at = *one.first_asked.get_or_insert(now);
+        let question = *one
+            .question
+            .get_or_insert_with(|| Question::asked(asked_at));
+        // Lapsed before it asked: it is held not even for a moment, so no press can start it
+        // without the sandbox after the lapse.
+        if question.lapsed(now) {
+            return false;
+        }
         one.waiting.join(id, name, now);
         inner.next = inner.next.wrapping_add(1);
         inner.held.insert(id, wanted.clone());
@@ -332,7 +349,8 @@ impl PassOn {
     }
 
     /// Takes task `id` off root `root`'s question, under the lock: a question nobody answered
-    /// that holds no task now is asked afresh by the next one. Never settles anything.
+    /// that holds no task now is asked afresh by the next one, its lapse still counted from its
+    /// first task (#9983). Never settles anything.
     fn taken_out(inner: &mut Inner, root: u32, id: u32, now: i64) -> Result<Wanted, String> {
         let one = inner.roots.get_mut(&root).ok_or_else(|| no_root(root))?;
         if !one.waiting.remove(id, now) {

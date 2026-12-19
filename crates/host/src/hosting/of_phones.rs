@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 use purlis_client_protocol::{self as client, Act, Doing, Outcome, signed};
 use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk, OutcomeClass};
 use purlis_session_protocol::auth::Scope;
-use purlis_session_protocol::phones::{MOST_MESSAGE_BYTES, MessageToDeliver, PairingText};
+use purlis_session_protocol::phones::{
+    MOST_MESSAGE_BYTES, MessageToDeliver, PairingText, PhoneSummary,
+};
 use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
 
 use super::{AtWork, HeldAt, Hosting, a_ulid, no_longer_paired, stopping_by};
@@ -254,19 +256,54 @@ impl Hosting {
             .map(|(id, hosted)| (id.clone(), (hosted.at.clone(), hosted.number)))
             .collect();
         let epoch = view.epoch().to_owned();
+        // What each window said its project's screens show (#9913).
+        let (summaries, marks) = {
+            let state = self.state();
+            let summaries: HashMap<String, PhoneSummary> = listed
+                .iter()
+                .filter_map(|chat| {
+                    let summary = state.phone_reads.summary_of(&chat.project)?;
+                    Some((chat.project.clone(), summary.clone()))
+                })
+                .collect();
+            (summaries, state.phone_reads.marks())
+        };
+        let mut finished = Vec::new();
         let chats = listed
             .into_iter()
             .filter(|chat| chat.kind != Some(ProgramKind::Browser))
-            .map(|chat| client::ChatShown {
-                turn: places
-                    .get(&chat.chat)
-                    .and_then(|(at, number)| self.turns_begun(at, *number))
-                    .map(|turns| turn_word(&epoch, turns)),
-                chat: chat.chat,
-                project: chat.project,
-                number: chat.number,
-                run: chat.run,
-                state: chat.state,
+            .map(|chat| {
+                let summary = summaries.get(&chat.project);
+                let named = |number: u32| {
+                    summary?
+                        .chats
+                        .iter()
+                        .find(|one| one.chat == number)
+                        .map(|one| one.name.clone())
+                };
+                if let (Some(summary), Some(number)) = (summary, chat.number)
+                    && chat.state != "ended"
+                    && let Some(done) = summary.finished.iter().find(|one| one.chat == number)
+                {
+                    finished.push(client::FinishedShown {
+                        chat: chat.chat.clone(),
+                        says: done.says.clone(),
+                        at: done.at,
+                    });
+                }
+                client::ChatShown {
+                    turn: places
+                        .get(&chat.chat)
+                        .and_then(|(at, number)| self.turns_begun(at, *number))
+                        .map(|turns| turn_word(&epoch, turns)),
+                    name: chat.number.and_then(named),
+                    project_name: summary.and_then(|summary| summary.name.clone()),
+                    chat: chat.chat,
+                    project: chat.project,
+                    number: chat.number,
+                    run: chat.run,
+                    state: chat.state,
+                }
             })
             .collect();
         {
@@ -277,7 +314,7 @@ impl Hosting {
                 .into_iter()
                 .map(|(ask, left_out)| as_shown(ask, left_out))
                 .collect();
-            view.refreshed(chats, asks, |project, ask| {
+            view.refreshed(chats, asks, finished, marks, |project, ask| {
                 state.asks.answered_by(project, ask)
             });
         }

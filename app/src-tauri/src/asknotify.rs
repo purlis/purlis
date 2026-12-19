@@ -1694,7 +1694,9 @@ fn listen(app: &tauri::AppHandle, heard: &mpsc::Receiver<Poke>) {
                 .and_then(|planes| planes.held(plane).ok())
                 .is_some_and(|held| looking(app, plane, *session, &held).is_looking())
         };
-        let (acts, ended) = rules.quiet(quiet, wall_now(), away(app), &is_looking);
+        let is_away = away(app);
+        noted_for_a_phone(quiet, is_away, crate::sandboxing::now_secs());
+        let (acts, ended) = rules.quiet(quiet, wall_now(), is_away, &is_looking);
         for act in acts {
             send(app, act);
         }
@@ -1721,6 +1723,26 @@ fn listen(app: &tauri::AppHandle, heard: &mpsc::Receiver<Poke>) {
             send(app, act);
         }
     }
+}
+
+/// **Quiet and away, as a paired phone is shown them** (#9913): whether the person is Quiet, and
+/// since when, in seconds since 1970, no window of the app has had the keyboard. Noted at each
+/// pass of the notifier.
+static FOR_A_PHONE: std::sync::Mutex<(bool, Option<u64>)> = std::sync::Mutex::new((false, None));
+
+fn noted_for_a_phone(quiet: bool, away: bool, now: u64) {
+    let mut noted = FOR_A_PHONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let since = if away { noted.1.or(Some(now)) } else { None };
+    *noted = (quiet, since);
+}
+
+/// Whether the person is Quiet, and since when they have been away, as last noted (#9913).
+pub fn quiet_and_away() -> (bool, Option<u64>) {
+    *FOR_A_PHONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Whether the person is away from every window of the app: none has the keyboard.

@@ -835,7 +835,11 @@ fn on_a_runner(chat: &str, on: &str) -> String {
     )
 }
 
-fn what_changed_of(plane: &Path, branch: Branch<'_>, path: &str) -> Result<WhatChanged, String> {
+pub(crate) fn what_changed_of(
+    plane: &Path,
+    branch: Branch<'_>,
+    path: &str,
+) -> Result<WhatChanged, String> {
     let shown =
         files::what_changed(&crate::reader(), plane, branch, path).map_err(|e| e.to_string())?;
     Ok(what_changed_shown(shown))

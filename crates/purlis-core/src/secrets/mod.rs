@@ -36,6 +36,7 @@ pub mod cmd;
 pub mod dotenv;
 pub mod exec;
 pub mod fingerprint;
+pub mod forphone;
 pub mod handedto;
 pub mod identity;
 pub mod keyhold;
