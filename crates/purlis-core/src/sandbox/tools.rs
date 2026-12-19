@@ -5109,6 +5109,9 @@ mod login_tests;
 #[cfg(all(test, unix))]
 mod not_armed_tests;
 
+#[cfg(all(test, unix))]
+mod named_tests;
+
 #[cfg(test)]
 mod args_tests;
 
