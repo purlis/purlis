@@ -55,6 +55,30 @@ pub struct ChatNoticed {
     /// why: its pane head says 'Lock not read', so silence never reads as locked. Empty until
     /// one is found.
     pub lock_unread: Vec<crate::lockwarning::RepoLockUnread>,
+    /// **The newest run its runner refused of a program its persona declares no tool for**
+    /// (#9736), with the line that would declare it: a standing fault its pane says in a Notice
+    /// until it is dismissed or the chat closes. One per chat, so a runner can't fill the window.
+    pub undeclared: Option<UndeclaredProgram>,
+}
+
+/// **A run of a program its persona declares no tool for, refused on the chat's runner**
+/// (#9736), as its Notice shows it. Built by the app ([`purlis_core::settings::declaring`]) from
+/// the runner's report checked field by field, under the persona of the app's own record: nothing
+/// in it is the runner's text unchecked, and it never holds a value.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct UndeclaredProgram {
+    /// The persona whose tools the line goes under, by the app's record of the chat.
+    pub persona: String,
+    /// The program, where it is a name a tool may take.
+    pub program: Option<String>,
+    /// The line that declares it, where every field it needs passed.
+    pub line: Option<String>,
+    /// Where the line goes: the table's header, `[sandbox.personas.<persona>.tools]`.
+    pub table: String,
+    /// The project's settings file the table is in, by its name at the project's root.
+    pub file: String,
+    /// What was left out of the runner's report, and why, each in a fixed sentence.
+    pub dropped: Vec<String>,
 }
 
 /// **A chat's forge route had no usable sign-in**: the host, and whether there never was one
@@ -109,6 +133,8 @@ struct Said {
     unlocked: BTreeMap<String, crate::lockwarning::RepoUnlocked>,
     /// Each repo of its route whose lock was not read, by [`crate::lockwarning::key_of`].
     lock_unread: BTreeMap<String, crate::lockwarning::RepoLockUnread>,
+    /// The newest undeclared run its runner refused (#9736).
+    undeclared: Option<UndeclaredProgram>,
 }
 
 /// How long a turn's timer sleeps at most before it looks at the clock again: the machine's
@@ -273,6 +299,13 @@ impl Noticed {
         });
     }
 
+    /// **Chat `chat`'s runner refused a run of a program its persona declares no tool for**
+    /// (#9736): the window is told where that changed. Only the newest is kept, so the same
+    /// report again tells nothing and a runner can't stack Notices on the chat.
+    pub fn undeclared(&self, chat: u32, shown: UndeclaredProgram) {
+        self.tell_if_changed(chat, |said| said.undeclared = Some(shown));
+    }
+
     /// Chat `chat`'s forge route gave a credential for `host`: a missing or ended sign-in told
     /// for that host no longer stands. A Notice about another host stays.
     pub fn sign_in_ok(&self, chat: u32, host: &str) {
@@ -395,6 +428,7 @@ impl Noticed {
             sign_in: said.sign_in.values().cloned().collect(),
             unlocked: said.unlocked.values().cloned().collect(),
             lock_unread: said.lock_unread.values().cloned().collect(),
+            undeclared: said.undeclared.clone(),
         }
     }
 
@@ -478,6 +512,48 @@ pub fn attendance_heard(
             report.chat,
             ModeDiffers::of(differs, chats.harness(report.chat)),
         );
+    }
+}
+
+/// **What chat `asked.chat`'s Notice shows of its runner's report `asked`** (#9736), under the
+/// persona of the app's own record of the chat, `record`: the one it runs with grants as, or the
+/// one it was started as, whichever the report names. `None` where the app has no such chat open,
+/// or the report names a persona the app's record does not: then no Notice is drawn, since the
+/// line would go under a persona the chat does not run as. `file` is the project's settings file.
+pub fn undeclared_shown(
+    record: Option<crate::chats::ChatPersona>,
+    asked: &purlis_core::hookwire::UndeclaredProgram,
+    file: &str,
+) -> Option<UndeclaredProgram> {
+    let record = record?;
+    let persona = [record.grants, record.started_as]
+        .into_iter()
+        .flatten()
+        .find(|one| *one == asked.persona)?;
+    let declaring = purlis_core::settings::declaring::declaring(&persona, asked);
+    Some(UndeclaredProgram {
+        persona,
+        program: declaring.program,
+        line: declaring.line,
+        table: declaring.table,
+        file: file.to_owned(),
+        dropped: declaring.dropped,
+    })
+}
+
+/// **A runner's report that it refused chat `asked.chat` a run of an undeclared program**
+/// (#9736): told to the chat's pane as [`Noticed::undeclared`], where the report names the
+/// persona the app's record has the chat run as ([`undeclared_shown`]). The line came from the
+/// chat's own host: [`crate::hooks::Relayed`] refused it otherwise.
+pub fn undeclared_heard(held: &Held, asked: &purlis_core::hookwire::UndeclaredProgram) {
+    let file = purlis_core::settings::Which::Shared.file_at(held.root());
+    match undeclared_shown(held.chats().persona_of(asked.chat), asked, file) {
+        Some(shown) => held.noticed().undeclared(asked.chat, shown),
+        None => tracing::warn!(
+            "purlis: chat {}'s runner reported an undeclared run for a persona it does not run \
+             as, or for no open chat; nothing is shown",
+            asked.chat
+        ),
     }
 }
 

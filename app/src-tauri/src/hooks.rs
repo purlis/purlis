@@ -372,6 +372,9 @@ pub struct Hooks {
     /// Told of each commit a runner's host made for a chat of its own (#9796), as its line comes:
     /// a slot filled after the fact, as `output` is. **In memory only.**
     committed: Arc<Mutex<Option<Commits>>>,
+    /// Told of each run a runner's host refused of a program its chat's persona declares no tool
+    /// for (#9736), as its line comes: a slot filled after the fact, as `committed` is.
+    undeclared: Arc<Mutex<Option<Undeclareds>>>,
     /// What each working chat is doing, for the one line under its name (#1493). **In memory
     /// only**, as a touched path is: nothing here writes it, and the event log is not told.
     doings: Arc<crate::doing::Doings>,
@@ -451,7 +454,15 @@ pub struct Relayed {
     said_taken: Arc<Mutex<Option<SaidTaken>>>,
     /// Told of each commit this host made for a chat ([`Hooks::when_committed`]).
     committed: Arc<Mutex<Option<Commits>>>,
+    /// Told of each undeclared run this host refused ([`Hooks::when_undeclared`]).
+    undeclared: Arc<Mutex<Option<Undeclareds>>>,
 }
+
+/// Told of a run of an undeclared program a runner's host refused (#9736), once the line has
+/// been found to come from the host its chat runs on. **Called on the link's own thread**, as
+/// [`Commits`] is.
+pub type Undeclareds =
+    Arc<dyn Fn(purlis_core::hookwire::UndeclaredProgram) + Send + Sync + 'static>;
 
 /// Told of a commit a runner's host made for a chat (#9796). **Called on the link's own thread**,
 /// ahead of every line that comes after it, so it waits on nothing a link may be waited on for.
@@ -577,6 +588,18 @@ impl Relayed {
             }
             return;
         }
+        // Only after the check above, so a host speaks only of its own chats (#9736).
+        if let purlis_core::hookwire::relay::Heard::Undeclared(asked) = heard {
+            let undeclared = self
+                .undeclared
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(undeclared) = undeclared {
+                undeclared(asked);
+            }
+            return;
+        }
         if let Some(waiting) = self
             .waiting
             .lock()
@@ -697,6 +720,7 @@ impl Relayed {
             routes: Mutex::new(Some(routes)),
             said_taken: Arc::clone(&self.said_taken),
             committed: Arc::clone(&self.committed),
+            undeclared: Arc::clone(&self.undeclared),
         })
     }
 
@@ -2522,6 +2546,7 @@ impl Hooks {
             doing_heard: Arc::new(Mutex::new(None)),
             said_taken: Arc::new(Mutex::new(None)),
             committed: Arc::new(Mutex::new(None)),
+            undeclared: Arc::new(Mutex::new(None)),
             blocked: Arc::new(Mutex::new(None)),
             repeated: Arc::new(Mutex::new(None)),
             throttle: Arc::default(),
@@ -2592,6 +2617,7 @@ impl Hooks {
             routes: Mutex::new(None),
             said_taken: Arc::clone(&hooks.said_taken),
             committed: Arc::clone(&hooks.committed),
+            undeclared: Arc::clone(&hooks.undeclared),
         }));
         hooks
     }
@@ -3078,6 +3104,7 @@ impl Hooks {
             doing_heard,
             said_taken: Arc::new(Mutex::new(None)),
             committed: Arc::new(Mutex::new(None)),
+            undeclared: Arc::new(Mutex::new(None)),
             doings,
             skill_runs,
             blocked,
@@ -3773,6 +3800,14 @@ impl Hooks {
             .committed
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(commits);
+    }
+
+    /// Who is told of each run of an undeclared program a runner's host refused (#9736).
+    pub fn when_undeclared(&self, undeclared: Undeclareds) {
+        *self
+            .undeclared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(undeclared);
     }
 
     /// Who is told what a chat's turn put out (#1981), once the board has judged the line its

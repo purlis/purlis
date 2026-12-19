@@ -1,0 +1,103 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import { useContext, useState } from "react";
+import type { PlaneId, UndeclaredProgram } from "./bindings";
+import { undeclaredOf, useChatsHere, useChatsSelect } from "./chatState";
+import { Notice, NoticeOf } from "./Notice";
+import { askSettingsLink, type SettingsLink } from "./settings/links";
+
+/** Settings › Project › Sandbox, where a persona's tools are listed and allowed. */
+export const SANDBOX_SETTINGS: SettingsLink = { group: "project.sandbox" };
+
+/** What Copy the line came to: copied, or why not. */
+type Copied = { done: true } | { done: false; why: string };
+
+/**
+ * **A run this chat's runner refused of a program its persona declares no tool for, on its pane**
+ * (#9736). A chat on a pool's runner is offered no Run grant (#5234), so the way forward is the
+ * line that declares the program as one of the persona's tools: the Notice shows it, where it goes,
+ * **Copy the line** and **Open Sandbox settings**, where the persona's tools are allowed once the
+ * line is in the project's file. Dismiss puts it away until another program is refused.
+ *
+ * **The line is the core's, never the runner's text.** The core built it from the runner's report,
+ * each field checked by the rules a declaration is read with and the line read back as that one
+ * tool, under the persona of its own record of the chat; what it left out it says in its own
+ * sentences, which are drawn as they are. It never holds a value.
+ */
+export function UndeclaredProgramNotice({ plane, session }: { plane: PlaneId; session: number }) {
+  const undeclared = useChatsSelect(useChatsHere(), (states) => undeclaredOf(states, session));
+  if (undeclared === undefined) return null;
+  return <UndeclaredProgramLine plane={plane} session={session} undeclared={undeclared} />;
+}
+
+/** The Notice for `undeclared`, as {@link UndeclaredProgramNotice} draws it. */
+export function UndeclaredProgramLine({
+  plane,
+  session,
+  undeclared,
+}: {
+  plane: PlaneId;
+  session: number;
+  undeclared: UndeclaredProgram;
+}) {
+  /** "this chat" on its own pane; "it" where its path is said first (#1538). */
+  const offScreen = useContext(NoticeOf) !== null;
+  const Self = offScreen ? "Its" : "This chat's";
+  const told = JSON.stringify(undeclared);
+  const [dismissed, setDismissed] = useState<string>();
+  const [copied, setCopied] = useState<{ of: string; copied: Copied }>();
+  if (dismissed === told) return null;
+  const { line, program, persona, table, file, dropped } = undeclared;
+  const copiedNow = copied?.of === told ? copied.copied : undefined;
+  const copy = (text: string) => {
+    const put = navigator.clipboard?.writeText(text);
+    if (put === undefined) {
+      setCopied({ of: told, copied: { done: false, why: "this window has no clipboard" } });
+      return;
+    }
+    put.then(
+      () => setCopied({ of: told, copied: { done: true } }),
+      (why: unknown) => setCopied({ of: told, copied: { done: false, why: String(why) } }),
+    );
+  };
+  const settings = {
+    label: "Open Sandbox settings",
+    onPress: () => askSettingsLink(plane, SANDBOX_SETTINGS),
+  };
+  const ran = program === null ? "a program" : program;
+  return (
+    <Notice
+      // The chat and the program: another program is a new cause.
+      cause={`undeclared-program:${session}:${program ?? "unnamed"}`}
+      at="pane"
+      tone="trouble"
+      label="Undeclared program"
+      persona={persona}
+      fixes={line === null ? undefined : [{ label: "Copy the line", onPress: () => copy(line) }]}
+      link={settings}
+      onDismiss={() => setDismissed(told)}
+    >
+      {Self} runner did not run {ran}: {persona} declares no tool for it, and a chat on a runner is
+      offered no Run grant.{" "}
+      {line === null ? (
+        <>There is no line to show for it.</>
+      ) : (
+        <>
+          Add this line under <code className="ui-text-code">{table}</code> in{" "}
+          <code className="ui-text-code">{file}</code>, then allow it in Sandbox settings:{" "}
+          <code className="ui-text-code" data-testid="undeclared-line">
+            {line}
+          </code>
+        </>
+      )}
+      {[...new Set(dropped)].map((said) => (
+        <span key={said}> {said}</span>
+      ))}
+      {copiedNow?.done === true && <> The line is copied.</>}
+      {copiedNow?.done === false && (
+        <> purlis could not copy the line: {copiedNow.why}. Select it and copy it from here.</>
+      )}
+    </Notice>
+  );
+}

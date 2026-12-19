@@ -18,6 +18,7 @@ import { MoveNotice } from "./MoveNotice";
 import { TaskQuietNotice } from "./TaskQuietNotice";
 import { ModeDiffersNotice } from "./ModeDiffersNotice";
 import { SignInNeededNotice } from "./SignInNeededNotice";
+import { UndeclaredProgramNotice } from "./UndeclaredProgramNotice";
 import { LockOpenNotice } from "./LockOpenNotice";
 import { PersonaGrantsNotice } from "./PersonaGrantsNotice";
 import { DispatchGrantNotice } from "./DispatchGrantNotice";
@@ -481,6 +482,8 @@ export function ChatNotices({
       <ModeDiffersNotice session={session} />
       {/* A forge sign-in its route found missing or ended (ADR 0128, #7290). */}
       <SignInNeededNotice plane={plane} session={session} />
+      {/* A program its runner refused to run, which its persona declares no tool for (#9736). */}
+      <UndeclaredProgramNotice plane={plane} session={session} />
       {/* A repo its route was given whose lock is open (G12b, #7208): once a day per repo. */}
       <LockOpenNotice plane={plane} session={session} />
       {/* An extension's offer of its view about this chat (#4769): one quiet note. */}
