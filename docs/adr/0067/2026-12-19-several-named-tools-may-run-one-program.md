@@ -26,10 +26,12 @@ keeps its Allow. A `program` equal to the name is the same line.
 
 ## Each name stands alone
 
-- **Its own line.** It says the program: `sentry-read (runs curl) with intake-read-token from
-  vault sentry as SENTRY_TOKEN env`. The persona's Allow is bound to each line whole, so adding,
-  renaming or re-pointing a name asks the person again. Settings › Sandbox, the Notice and the
-  Allowed list show the name with `(runs <program>)`.
+- **Its own line in the persona's Allow, and its own standing Allow on a pool.** Its line says
+  the program: `sentry-read (runs curl) with intake-read-token from vault sentry as
+  SENTRY_TOKEN env`. The persona's Allow is bound to each line whole, so adding, renaming or
+  re-pointing a name asks the person again. That Allow still covers the persona's hosts and
+  tools together: a person cannot allow one name and leave another waiting on the desktop.
+  Settings › Sandbox, the Notice and the Allowed list show the name with `(runs <program>)`.
 - **Its own caution** (T-4), judged by the program, and by the name too: a name is no way out
   of the sentence.
 - **Its own values.** A chat runs it by its name, through a shim of that name, with that tool's
@@ -37,8 +39,10 @@ keeps its Allow. A `program` equal to the name is the same line.
   write token is refused with `sentry-read`'s line.
 - **Never another name's credential.** Two names for one program never name the same key of one
   vault: both are left out, each with a sentence naming the other, so neither depends on the
-  order they are written in. A shim names the program by its absolute path, so a run that names
-  it so is the one tool of that program whose values it asks for.
+  order they are written in. The program is compared in any case as written, and again as the
+  file found as the chat starts, so a link or another spelling of one program is the same
+  program. A shim names the program by its absolute path, so a run that names it so is the one
+  tool of that program whose values it asks for, and where several would take it, none runs.
 - **Never another name's standing Allow on a pool** (#3409). It is keyed by the tool's name and
   bound to the digest of its whole line, which holds the name and the program. A line renamed
   into another's place, or pointed at another program, asks again.
@@ -49,8 +53,10 @@ The program is the one T-6 judges: a plain name, never a shell, an interpreter o
 program that runs what it is told, found on the app's search path outside every folder a chat
 writes and judged as its links resolve. It starts under its own name, never the tool's, so a
 program that does what its name says (#1977) does what the program's name says. `gh` and `glab`
-are never named by `program`: a forge's tool keeps the forge's name, since its host, token and
-guard go by it. A browser login, a secret-fill line, a `mint` line and a line with `host` run no
+are never named by `program`, and never the name of a tool that sets `program`: a forge's tool
+keeps the forge's name and program, since its host, token and guard go by it. On a runner, a
+named tool whose program is not in the image says the program is wanted, and its shim never
+looks for the tool's name on `PATH`. A browser login, a secret-fill line, a `mint` line and a line with `host` run no
 program of their own choosing and take none.
 
 ## What a program's bare name means

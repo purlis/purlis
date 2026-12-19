@@ -163,6 +163,9 @@ fn program_is_refused_on_a_line_that_runs_no_program_or_a_forge_s() {
         r#"work = { program = "gh", vault = "web", as = "T env", key = "k" }"#,
         r#"work = { program = "glab", vault = "web", as = "T env", key = "k" }"#,
         r#"work = { program = "curl", vault = "web", as = "T env", key = "k", host = "github.example.com" }"#,
+        // A forge's name is its program's: its host, token and guard go by the name.
+        r#"gh = { program = "curl", vault = "web", as = "T env", key = "k" }"#,
+        r#"GLAB = { program = "curl", vault = "web", as = "T env", key = "k" }"#,
     ] {
         let (tools, refused) = read(&format!("tools = {{ {line} }}"));
         assert!(tools.is_empty(), "{line}: {tools:?}");
@@ -480,4 +483,163 @@ fn a_standing_allow_on_a_pool_is_never_inherited_by_another_name_or_program() {
             assert_eq!(standing, ToolStanding::Unasked, "{}", tool.whole());
         }
     }
+}
+
+#[test]
+fn a_program_spelled_in_another_case_is_the_same_program_and_shares_no_credential() {
+    let (tools, refused) = read(
+        r#"tools = {
+            ro = { program = "curl", vault = "s", key = "tok", as = "T env", args = ["-sS"] },
+            rw = { program = "Curl", vault = "s", key = "tok", as = "T env" } }"#,
+    );
+    assert!(tools.is_empty(), "{tools:?}");
+    assert_eq!(refused.len(), 2, "{refused:?}");
+}
+
+/// A program file in a folder of its own under `base`, and the folder.
+fn program_in(base: &Path, name: &str) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let system = base.join("system");
+    std::fs::create_dir_all(&system).expect("dir");
+    let program = system.join(name);
+    std::fs::write(&program, "#!/bin/sh\n").expect("written");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    (system, program)
+}
+
+fn holding(name: &str, program: &str, key: &str) -> Tool {
+    Tool {
+        program: Some(program.to_owned()),
+        ..Tool::one(name, "s", "T", Handed::Env, key)
+    }
+}
+
+#[test]
+fn two_names_whose_programs_are_one_file_through_a_link_are_neither_armed() {
+    let base = tempfile::tempdir().expect("a folder").keep();
+    let (system, curl) = program_in(&base, "curl");
+    std::os::unix::fs::symlink(&curl, system.join("kurl")).expect("a link");
+    let tools = [
+        holding("ro", "curl", "tok"),
+        holding("rw", "kurl", "tok"),
+        holding("other", "kurl", "another-key"),
+    ];
+    let resolved = resolve_beside(
+        &base.join("project"),
+        "steward",
+        &tools,
+        &Locks::none(),
+        std::slice::from_ref(&system),
+        &[],
+        &[],
+    )
+    .expect("tools");
+    let ready: Vec<&str> = resolved
+        .ready
+        .iter()
+        .map(|one| one.tool.name.as_str())
+        .collect();
+    // Neither is taken by the order it is written in; a key of its own is another credential.
+    assert_eq!(ready, ["other"], "{:?}", resolved.left);
+    assert_eq!(resolved.left.len(), 2, "{:?}", resolved.left);
+    assert!(
+        resolved.left[0].starts_with("steward's tool ro runs nothing: rw runs the same program"),
+        "{:?}",
+        resolved.left
+    );
+    assert!(
+        resolved.left[1].starts_with("steward's tool rw runs nothing: ro runs the same program"),
+        "{:?}",
+        resolved.left
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A run from vault `s` handing `env`, of `program`.
+fn asked<'a>(env: &'a [String], program: &'a str) -> Asked<'a> {
+    Asked {
+        vault: "s",
+        env,
+        file: &[],
+        dotenv: &[],
+        program,
+    }
+}
+
+#[test]
+fn a_run_that_several_armed_names_would_take_runs_none_of_them() {
+    let armed: Vec<Ready> = [holding("ro", "curl", "tok"), holding("rw", "curl", "tok")]
+        .into_iter()
+        .map(|tool| Ready {
+            tool,
+            program: PathBuf::from("/usr/bin/curl"),
+        })
+        .collect();
+    let env = ["T=tok".to_owned()];
+    let listed: Vec<Tool> = armed.iter().map(|one| one.tool.clone()).collect();
+    let why = declared(
+        None,
+        &armed,
+        &listed,
+        "steward",
+        &asked(&env, "/usr/bin/curl"),
+    )
+    .expect_err("never the first by its order");
+    assert!(why.contains("ro and rw"), "{why}");
+    assert!(why.contains("nothing ran"), "{why}");
+    // By its name, the run is that name's.
+    assert_eq!(
+        declared(None, &armed, &listed, "steward", &asked(&env, "rw"))
+            .map(|one| one.tool.name.as_str()),
+        Ok("rw")
+    );
+}
+
+#[test]
+fn a_named_tool_found_to_run_whatever_it_is_told_names_that_program() {
+    let base = tempfile::tempdir().expect("a folder").keep();
+    let (system, _) = program_in(&base, "bash");
+    std::os::unix::fs::symlink(system.join("bash"), system.join("curl")).expect("a link");
+    let why = super::refused_program(&sentry_read(), &system.join("curl")).expect("refused");
+    assert!(why.starts_with("bash runs whatever it is told"), "{why}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn on_a_runner_a_named_tool_s_absent_program_is_named_and_never_looked_for_by_the_name() {
+    let base = tempfile::tempdir().expect("a folder").keep();
+    let empty = base.join("empty");
+    std::fs::create_dir_all(&empty).expect("dir");
+    let mut resolved = resolve_beside(
+        &base.join("project"),
+        "steward",
+        &[sentry_read()],
+        &Locks::none(),
+        std::slice::from_ref(&empty),
+        &[],
+        &[],
+    )
+    .expect("tools");
+    assert_eq!(resolved.absent, ["sentry-read"]);
+    // Nobody allowed it either: an unnamed tool's shim would pass on to a later program.
+    resolved.unallowed = resolved.absent.clone();
+    resolved.refuse_what_is_absent(Some("team/runner"));
+    let (name, said) = &resolved.refusing[0];
+    assert_eq!(name, "sentry-read");
+    assert!(
+        said.starts_with(
+            "sentry-read (runs curl) is steward's tool, and this pool's image, team/runner, has \
+             no curl, so nothing ran. Add curl to the pool's image"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("allowed on the desktop"), "{said}");
+    let written = resolved
+        .write(Path::new("/x/purlis"))
+        .expect("written")
+        .expect("one refusing");
+    let shim = std::fs::read_to_string(written.bin.join("sentry-read")).expect("its shim");
+    assert!(!shim.contains("PATH"), "{shim}");
+    assert!(shim.contains("exit 127"), "{shim}");
+    let _ = std::fs::remove_dir_all(&base);
 }
