@@ -558,10 +558,18 @@ impl<'a> Quarantine<'a> {
             .collect();
         args.extend(refspecs.iter().map(String::as_str));
         let local: Vec<&str> = FETCHES_WITH.iter().skip(1).step_by(2).copied().collect();
+        let objects = self.repo.join("objects");
+        let before_files = files_of(&objects);
         self.ended()?;
         let ran = self.git(&local, &args, self.fetch.dropped)?;
         if !ran.ok() {
             // The forge sends them instead: a base the clone could not give costs only speed.
+            // git writes what it was sent before it refuses a ref (one the clone holds cut,
+            // #9929), so none of it stays: no ref, and no commit without its history.
+            for base in &lacking {
+                let _ = self.run(&["update-ref", "-d", &format!("{HELD}{base}")]);
+            }
+            forget_new(&objects, &before_files);
             tracing::info!("purlis: a forge fetch could not take its bases from the clone");
         }
         Ok(())
@@ -665,9 +673,13 @@ impl<'a> Quarantine<'a> {
                 return true;
             }
             match self.run(&["cat-file", "commit", oid]) {
-                Ok(ran) if ran.ok() => {
-                    super::shallow::parents_of(&ran.out).all(|parent| holds_commit_in(self, parent))
-                }
+                // A parent stands only where its own history does, to a cut or to its root.
+                Ok(ran) if ran.ok() => super::shallow::parents_of(&ran.out).all(|parent| {
+                    holds_commit_in(self, parent)
+                        && self
+                            .run(&["rev-list", "--quiet", parent])
+                            .is_ok_and(|ran| ran.ok())
+                }),
                 _ => false,
             }
         };
