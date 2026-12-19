@@ -1299,6 +1299,18 @@ fn fetch_clones(
                         pool,
                     )
                 });
+                // Each fetch that brought something says what, and where it stays (#9931).
+                tracing::info!(
+                    "purlis: fetched back {} of {} from pool {pool}{}",
+                    purlis_core::counts::counted(came.len(), "branch", "branches"),
+                    shown(rel),
+                    if own {
+                        ""
+                    } else {
+                        ", kept under its remote refs: only a pool on this machine brings a \
+                         task's commits onto its branch here"
+                    }
+                );
                 if own
                     && let Err(why) = folder_of(root, rel).and_then(|repo| {
                         let scratch = scratch()?;
