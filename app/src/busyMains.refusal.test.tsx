@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -283,13 +283,13 @@ function Identity({
     identityNow: () => Promise.resolve({ name: "", email: "" }),
   };
   const { press, form } = useFixForm("git-identity", fixer);
-  const [opened, setOpened] = useState(false);
-  // Opened once, as its Fix button would open it.
+  const opened = useRef(false);
+  // Opened once, as its Fix button would open it: what is set is read, then the form is drawn.
   useEffect(() => {
-    if (opened) return;
-    setOpened(true);
+    if (opened.current) return;
+    opened.current = true;
     press();
-  }, [opened, press]);
+  }, [press]);
   return inADialog ? (
     <Dialog onClose={none} title="Doctor">
       {form}
