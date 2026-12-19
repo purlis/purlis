@@ -89,8 +89,9 @@ pub enum About {
     },
     /// **The chat's merge the merge hold held** (#9463, #9920): request `number` of `repo`. Its
     /// chat is told what became of it: the person's press merged it, queued it, or merged it
-    /// other than as asked; the forge refused it; it was asked again or put away; or the merge
-    /// queue it went into merged it or let it go.
+    /// other than as asked; the forge refused it; it was asked again or put away, a conflict
+    /// with its base included ([`Answer::Conflicts`], #9845); or the merge queue it went into
+    /// merged it or let it go.
     Merge { repo: String, number: u64 },
 }
 
@@ -338,6 +339,10 @@ pub enum Answer {
     AskedAgain { why: String },
     /// **A held merge put away, with nothing merged** (#9920).
     PutAway { by: PutAwayBy },
+    /// **A held merge the person pressed, which the forge says conflicts with `base`** (#9845):
+    /// nothing was merged or queued, the ask was put away, and the remedy is to merge the base
+    /// in, push, and ask again at the new head.
+    Conflicts { base: String },
 }
 
 /// **What put a held merge away** (#9920).
@@ -553,6 +558,14 @@ impl Outcome {
                                              build on it."
                     .to_owned(),
             },
+            Answer::Conflicts { base } => format!(
+                "Put away, so nothing was merged or queued: the person pressed it, and the forge \
+                 says the request conflicts with its base {}, which it refuses to land — run \
+                 `purlis worktree update --merge` to merge {} into its branch, push, then ask \
+                 again at the new head.",
+                code(base),
+                code(base)
+            ),
             Answer::NotAnswered => "Nobody answered in time, so nothing was allowed and the ask \
                                     went — tell the person what needs it, or ask again when \
                                     they're back."

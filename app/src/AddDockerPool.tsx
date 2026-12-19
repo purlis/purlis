@@ -537,7 +537,10 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       main={{
         children: main,
         reserve: ["Check its key", "Reading its key…", "Add pool", "Claiming its runner…"],
-        isDisabled: busy !== undefined,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
+        // `check` and `add` each refuse a second press.
+        "aria-disabled": busy !== undefined || undefined,
+        "aria-busy": busy !== undefined,
         onPress: () => void (checked === undefined ? check() : add()),
       }}
     >

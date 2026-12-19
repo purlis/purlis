@@ -2271,6 +2271,20 @@ export const commands = {
 	 */
 	restartChatWithoutSandbox: (plane: PlaneId, session: number, reason: string | null, columns: number, rows: number) => typedError<OpenChat, string>(__TAURI_INVOKE("restart_chat_without_sandbox", { plane, session, reason, columns, rows })),
 	/**
+	 *  **What each chat the person runs without the sandbox passes on to its own persona's tasks**
+	 *  (#7612 part 2): which way its question went, the tasks waiting on it, and a policy that keeps
+	 *  every task sandboxed. A read of this app's memory, and of the project's policy, on a blocking
+	 *  thread.
+	 */
+	chatsPassOn: (plane: PlaneId) => typedError<PassOnShown[], string>(__TAURI_INVOKE("chats_pass_on", { plane })),
+	/**
+	 *  **The person's answer to root chat `root`'s question** (#7612 part 2): `run` to run its tasks
+	 *  of its persona without the sandbox too, else keep them sandboxed, having read the tasks `seen`
+	 *  waiting on it. Their press in the window alone, audited before anything changes; the tasks
+	 *  waiting then start, and the asking chats are told.
+	 */
+	answerPassOn: (plane: PlaneId, root: number, run: boolean, seen: string[]) => typedError<string, string>(__TAURI_INVOKE("answer_pass_on", { plane, root, run, seen })),
+	/**
 	 *  **Moves chat `session` to the runner of pool `to`, or here where `to` is `null`** (#2048):
 	 *  checked now, and prepared in the background while the chat keeps working; the window then
 	 *  asks [`move_chat_now`] at its next pause. Refused, in a sentence, for a chat that does not
@@ -8946,8 +8960,8 @@ at: string | null; cause: string; protection: StartProtection | null } |
 { kind: "ask_raised"; at: string | null; ask: string } | 
 /**
  *  The chat's ask was answered: `allowed` or `refused`, or, for a merge ask the forge
- *  settled, `already_queued`, `already_merged` or `already_closed`; and by whom: `window`,
- *  `inbox` or `forge`.
+ *  settled, `already_queued`, `already_merged`, `already_closed`, `head_moved` or
+ *  `conflicts` (#9845); and by whom: `window`, `inbox` or `forge`.
  */
 { kind: "ask_answered"; at: string | null; ask: string; answer: string; by: string } | 
 /**
@@ -13766,6 +13780,12 @@ export type MergeShown = {
 	 *  hands it back, and merges only while the ask shows the same.
 	 */
 	digest: string,
+	/**
+	 *  **Held only because this machine has not accepted the project's policy** (#9845, #7779):
+	 *  the committed policy lets the chat's merges through, and the row says Accept is what lets
+	 *  them through here.
+	 */
+	unaccepted: boolean,
 };
 
 /**  **How the merge watch stands** (design §4.3). */
@@ -15084,6 +15104,43 @@ export type PartsManifest = {
 	states: ManifestEntry[],
 	families: ManifestFamily[],
 };
+
+/**
+ *  **One root, as the window draws it** (#7612): its tab's words, its menu's row, and the Ask on
+ *  its pane and in Asks.
+ */
+export type PassOnShown = {
+	/**  The root chat's session. */
+	session: number,
+	/**  Its name as its tab shows it. Data, drawn as text. */
+	name: string,
+	/**  The persona its tasks would run as. */
+	persona: string,
+	state: PassOnState,
+	/**
+	 *  The tasks waiting on its question, by their names, in the order they asked. Each a task's
+	 *  own name, drawn as text.
+	 */
+	waiting: string[],
+	/**
+	 *  Why a policy keeps every task sandboxed here, in its own words: then nothing is asked and
+	 *  nothing is offered. Null where none does.
+	 */
+	held: string | null,
+};
+
+/**  **Which way a root's question stands**, as its tab says it. */
+export type PassOnState = 
+/**  None of its tasks has asked yet. */
+"not_asked" | 
+/**  Its tasks wait for the person. */
+"asked" | 
+/**  Nobody answered within ten minutes: its tasks started sandboxed. */
+"lapsed" | 
+/**  Its tasks of its persona run without the sandbox too. */
+"run" | 
+/**  Its tasks are kept sandboxed. */
+"kept";
 
 /**  One percentage on the gauge, and the tone its threshold gives it. */
 export type Percent = {

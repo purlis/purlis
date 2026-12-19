@@ -18,7 +18,7 @@ import {
 import { commands, type PlaneId } from "./bindings";
 import { LANES } from "./commandOrder";
 import { listen, untilStopped } from "./here";
-import { followPlaneChanged, SETTINGS, type Interest } from "./planeChanged";
+import { followPlaneChanged, SETTINGS, SIDEBAR, type Interest } from "./planeChanged";
 import { afterPaint, useShownAndPainted } from "./projectShown";
 import { HIBERNATION_CHANGED, LOST, MCP_FAILED, TASK_QUIET } from "./paneEvents";
 import { CLUSTER_POOL_ADDED, POLICY_CHANGED, TLS_POOL_ADDED } from "./sandboxEvents";
@@ -237,6 +237,14 @@ export const READS = {
   ]),
   /** Why each chat runs at its level (#5207), asked after each answer of the chats behind. */
   chatsLevelWhy: readOf("chatsLevelWhy", "withinOneTick", [{ answered: "chatsOnOlderSandbox" }]),
+  /** What each chat the person runs without the sandbox passes on to its own persona's tasks
+   *  (#7612 part 2): read again as the chats' rows move, which a task joining its question, an
+   *  answer and a lapse all move, and as the project's settings do, which hold its policy. Never
+   *  at a focus: nothing it says moves without one of the two. */
+  chatsPassOn: readOf("chatsPassOn", "withinOneTick", [
+    { planeChanged: SIDEBAR },
+    { planeChanged: SETTINGS },
+  ]),
   // In the sandbox's lane and moved outside it by a chat started or another window's Allow, as
   // the sandbox's state is. Its asks at once are each pane's, a session apart, so sharing it
   // longer saved no ask (FS-G1b: one for a pane mounted, two panes' for a chat started).

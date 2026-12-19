@@ -561,11 +561,33 @@ pub(crate) fn waits_in(
     waits
 }
 
+/// **Every merge ask of `project` that waits, oldest first, as its row says it now** (#9845):
+/// an ask raised while this machine had not accepted the project's policy is asked again
+/// whether it still has not ([`Project::merges_unaccepted`]), so its row stops saying so once
+/// the person presses Accept.
+pub(crate) fn waiting_now(project: &dyn Project) -> Vec<mergehold::Waits> {
+    project
+        .holds()
+        .every()
+        .into_iter()
+        .map(|mut one| {
+            one.unaccepted = one.unaccepted && project.merges_unaccepted(one.session);
+            one
+        })
+        .collect()
+}
+
 /// **What a held merge's answer needs of its project**: the seam it is tested at, where a test
 /// stands in for the app's project and the forge.
 pub(crate) trait Project {
     /// The project's root.
     fn root(&self) -> &Path;
+    /// **Whether chat `chat`'s merges are held only because this machine has not accepted the
+    /// project's policy** (#9845, #7779), as its forge route reads it
+    /// ([`purlis_core::forge::mergestance::MergeStance::unaccepted`]): its ask's row says so.
+    fn merges_unaccepted(&self, _chat: u32) -> bool {
+        false
+    }
     /// Whether chat `chat` is one this app has open.
     fn is_open(&self, chat: u32) -> bool;
     /// Whether chat `chat` may ask now, at the rate its brokered writes are held to.
@@ -627,6 +649,20 @@ pub(crate) trait Project {
 impl Project for Held {
     fn root(&self) -> &Path {
         Held::root(self)
+    }
+
+    fn merges_unaccepted(&self, chat: u32) -> bool {
+        use purlis_core::forge::mergestance::{MergeStance as _, PolicyMergeStance};
+        let Some(id) = self.chats().id_of(chat) else {
+            return false;
+        };
+        // The stance the chat's route reads, from the records its hook's answer is made from.
+        let chain = self.chats().chain_floor(chat);
+        PolicyMergeStance::for_chat(
+            Held::root(self),
+            self.chats().route_floors(&id, chain.as_deref()),
+        )
+        .unaccepted()
     }
 
     fn is_open(&self, chat: u32) -> bool {
@@ -1321,6 +1357,11 @@ fn raise(
             ));
         }
     }
+    // A merge held only because this machine has not accepted the project's policy says so on
+    // its row (#9845, #7779), so the person sees what to press instead of a merge to review.
+    if project.merges_unaccepted(chat) {
+        holds.holds.held_unaccepted(chat, &key);
+    }
     // A try again at a moved head is one path that finds the move (Q277).
     counted(project);
     project.moved();
@@ -1390,9 +1431,7 @@ fn reread_shown(
     if refreshed == Refreshed::Retired {
         return Err(RETIRED.to_owned());
     }
-    let shown = project
-        .holds()
-        .every()
+    let shown = waiting_now(project)
         .into_iter()
         .find(|one| one.session == session && one.key == now)
         .map_or_else(
@@ -1406,8 +1445,9 @@ fn reread_shown(
                     false,
                 )
             },
-            |one| {
-                MergeShown::of(
+            |one| MergeShown {
+                unaccepted: one.unaccepted,
+                ..MergeShown::of(
                     &facts,
                     now.base.as_str(),
                     one.look.clone(),
@@ -1654,7 +1694,10 @@ impl Refused {
         use mergehold::NotMerged;
         let said = why.to_string();
         let told = match why {
-            NotMerged::Forge(words) => Some(Told::Refused { why: words.clone() }),
+            // The forge said it would merge it later, not now: its words say so (#9845).
+            NotMerged::Forge(words) | NotMerged::SetToMergeLater(words) => {
+                Some(Told::Refused { why: words.clone() })
+            }
             NotMerged::BaseMoved { .. }
             | NotMerged::MethodMoved { .. }
             | NotMerged::RulesetChanged => Some(Told::AskedAgain { why: said.clone() }),
@@ -1662,6 +1705,8 @@ impl Refused {
             | NotMerged::Performing(_)
             | NotMerged::PerformingNotPutAway(_)
             | NotMerged::NotAsked => None,
+            // Told already, as the ask was put away ([`put_away_for_a_conflict`], #9845).
+            NotMerged::Conflicts { .. } => None,
         };
         Self { said, told }
     }
@@ -1746,6 +1791,7 @@ pub(crate) fn pressed_in(
             seen,
             backend_of,
             &|| project.moved(),
+            &|key, base| put_away_for_a_conflict(project, session, key, base),
         )
     })();
     match pressed {
@@ -1871,12 +1917,43 @@ pub(crate) fn answered(project: &dyn Project, session: u32, merge: bool) {
     );
 }
 
+/// **Chat `session`'s ask for `key` was put away because the forge says its request conflicts
+/// with `base`** (#9845): its Chat log says so, as an answer by the forge, and the chat is told
+/// on its next turn to merge the base in, push, and ask again at the new head. Nothing was
+/// merged or queued.
+fn put_away_for_a_conflict(project: &dyn Project, session: u32, key: &MergeKey, base: &str) {
+    tracing::info!(
+        "purlis: chat {session}'s held merge of #{} went: the forge says it conflicts with {base} \
+         at {}",
+        key.number,
+        key.head.as_str()
+    );
+    project.record(
+        session,
+        Stop::AskAnswered(AskAnswered::put_away_for_a_conflict()),
+    );
+    project.tell_chat(
+        session,
+        purlis_core::askoutcome::Outcome {
+            about: purlis_core::askoutcome::About::Merge {
+                repo: key.repo.as_str().to_owned(),
+                number: key.number,
+            },
+            answer: purlis_core::askoutcome::Answer::Conflicts {
+                base: base.to_owned(),
+            },
+        },
+    );
+}
+
 /// The press of chat `session`'s ask in `holds`, shown `seen`, through the forge its repo is on,
 /// which `backend_of` makes the client of: the forge's own, in the app. `marked` is called once
 /// the ask is marked as being performed ([`Marked`]). What the chat is told of it, with its merge
 /// commit where it merged as asked (#9920), and `Some` [`Surprise`] where it merged into another
 /// base than the ask's ([`merged_elsewhere`]), or into one it could not read after. A request it
 /// put in a merge queue or train is kept as queued ([`MergeHolds::waits_on`]).
+/// `conflicted` is told the key and base of an ask the core put away because the forge says its
+/// request conflicts with its base (#9845).
 #[allow(clippy::too_many_arguments)]
 fn press(
     holds: &MergeHolds,
@@ -1887,6 +1964,7 @@ fn press(
     seen: Seen,
     backend_of: &dyn Fn(&OnForge) -> Box<dyn ForgeBackend>,
     marked: &dyn Fn(),
+    conflicted: &dyn Fn(&MergeKey, &str),
 ) -> Result<Pressed, Refused> {
     let (key, on) = waiting(holds, session, repo, number, head).map_err(Refused::untold)?;
     let backend = backend_of(&on);
@@ -1900,13 +1978,8 @@ fn press(
         queued: &|| holds.queue(&key, &on, Some(session)),
     };
     let _pressing = Pressing::of(holds, &key, &on);
-    let pressed = holds.holds.press(
-        session,
-        &key,
-        seen,
-        the_window().map_err(Refused::untold)?,
-        &forge,
-    );
+    let by = the_window().map_err(Refused::untold)?;
+    let pressed = pressed_at_the_forge(holds, session, &key, seen, by, &forge, conflicted);
     holds.prune();
     let (_, merged) = pressed.map_err(|why| Refused::of(&why))?;
     tracing::info!("purlis: chat {session}'s held merge was pressed: {merged:?}");
@@ -1955,6 +2028,24 @@ fn press(
             })
         }
     }
+}
+
+/// **The core's press of chat `session`'s ask for `key`**, telling `conflicted` the key and base
+/// of an ask it put away because the forge says its request conflicts with its base (#9845).
+fn pressed_at_the_forge(
+    holds: &MergeHolds,
+    session: u32,
+    key: &MergeKey,
+    seen: Seen,
+    by: Answerer,
+    forge: &dyn mergehold::MergeForge,
+    conflicted: &dyn Fn(&MergeKey, &str),
+) -> Result<(purlis_core::harness::asks::HumanScope, mergehold::Merged), mergehold::NotMerged> {
+    let pressed = holds.holds.press(session, key, seen, by, forge);
+    if let Err(mergehold::NotMerged::Conflicts { base, .. }) = &pressed {
+        conflicted(key, base);
+    }
+    pressed
 }
 
 /// **What the person is told where a press merged into another base than the ask's** (#9444):
