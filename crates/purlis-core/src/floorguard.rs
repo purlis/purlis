@@ -1140,17 +1140,17 @@ const LINES_UNPLACED: &str = "A quote in it is never closed, or it ends in a bac
 /// heredoc, whose layout in such a text is made by a split that knows no comment, so a quote in
 /// a later comment joins lines or turns them into body; and a run of backslashes before a
 /// newline, which the fallback takes for a continuation however many stand there. Where either
-/// is in the text, a held command it names is refused as unreadable, unattended only (the floor says
-/// nothing attended), as the plane-root guard refuses an unread line that may name git. A
-/// heredoc moves a line only through a comment, so it counts only with a `#` in the text, and
-/// the text is asked again with its comments blanked (a quote in a comment before the heredoc
-/// hides its opener from the layout, and the lexer reads no body).
+/// is in the text, a held command it names is refused as unreadable, unattended only (the
+/// floor says nothing attended), as the plane-root guard refuses an unread line that may name
+/// git. A heredoc moves a line only through a comment, so it counts only with a `#` in the
+/// text, and the text is asked again with its comments blanked (a quote in a comment before
+/// the heredoc hides its opener from the layout, and the lexer reads no body).
 ///
 /// The command is read as words ([`may_name_a_held_verb`]): a program the floor holds a verb
 /// of, spelled as one through quotes and backslashes, and that verb. A filled-in word alone does
-/// not count, or every script fed to an interpreter with a `$` in it would be refused. `runs` is `cmd` without the heredoc bodies no shell runs:
-/// a script that lexes once those are taken out (a commit message in a heredoc) is read as
-/// before.
+/// not count, or every script fed to an interpreter with a `$` in it would be refused. `runs`
+/// is `cmd` without the heredoc bodies no shell runs: a script that lexes once those are taken
+/// out (a commit message in a heredoc) is read as before.
 fn lines_unplaced_may_publish(cmd: &str, runs: &str) -> bool {
     let heredoc = cmd.contains("<<") && cmd.contains('#');
     if !heredoc && !cmd.contains("\\\\\n") {
