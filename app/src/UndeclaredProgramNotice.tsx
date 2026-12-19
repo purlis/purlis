@@ -5,7 +5,8 @@ import { useContext, useState } from "react";
 import type { PlaneId, UndeclaredProgram } from "./bindings";
 import { undeclaredOf, useChatsHere, useChatsSelect } from "./chatState";
 import { Notice, NoticeOf } from "./Notice";
-import { askSettingsLink, type SettingsLink } from "./settings/links";
+import type { SettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 
 /** Settings › Project › Sandbox, where a persona's tools are listed and allowed. */
 export const SANDBOX_SETTINGS: SettingsLink = { group: "project.sandbox" };
@@ -76,7 +77,7 @@ export function UndeclaredProgramLine({
   };
   const settings = {
     label: "Open Sandbox settings",
-    onPress: () => askSettingsLink(plane, SANDBOX_SETTINGS),
+    onPress: () => showSettingsLink(SANDBOX_SETTINGS, plane, { plane, chat: session }),
   };
   const ran = program === null ? "a program" : program;
   // Where the core left something out, its own sentences say why there is no line.

@@ -27,8 +27,8 @@ vi.mock("./chatState", async (importOriginal) => {
   };
 });
 
-const askSettingsLink = vi.hoisted(() => vi.fn());
-vi.mock("./settings/links", () => ({ askSettingsLink }));
+const showSettingsLink = vi.hoisted(() => vi.fn());
+vi.mock("./settings/show", () => ({ showSettingsLink }));
 
 const LINE = 'psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }';
 
@@ -50,7 +50,7 @@ const tell = (undeclared: UndeclaredProgram | null) =>
 afterEach(() => {
   cleanup();
   held.undeclared = null;
-  askSettingsLink.mockClear();
+  showSettingsLink.mockClear();
   forgetUndeclaredDismissals();
 });
 
@@ -86,7 +86,11 @@ describe("UndeclaredProgramNotice (#9736)", () => {
     held.undeclared = PSQL;
     render(<UndeclaredProgramNotice plane="/p" session={4} />);
     await userEvent.click(screen.getByRole("button", { name: "Open Sandbox settings" }));
-    expect(askSettingsLink).toHaveBeenCalledWith("/p", { group: "project.sandbox" });
+    expect(showSettingsLink).toHaveBeenCalledWith(
+      { group: "project.sandbox" },
+      "/p",
+      { plane: "/p", chat: 4 },
+    );
   });
 
   it("offers no Copy the line where the core built none, and says what it left out", () => {
