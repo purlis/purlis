@@ -192,6 +192,33 @@ impl purlis_host::Code for Counting {
         took
     }
 
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[purlis_host::protocol::session::CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<CodeRefs, Refusal> {
+        self.count(bundle);
+        self.taken
+            .begun
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.taken.began.notify_one();
+        self.taken.gate.wait();
+        let began = std::time::Instant::now();
+        let took = self
+            .moves
+            .take_cut(project, repo, bundle, refs, checkout, shallow);
+        self.taken.took.lock().unwrap().push(began.elapsed());
+        took
+    }
+
+    fn records_cuts(&self) -> bool {
+        self.moves.records_cuts()
+    }
+
     fn give(
         &self,
         project: &Path,

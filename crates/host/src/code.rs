@@ -1265,9 +1265,11 @@ impl Hosting {
         // What this host can do: a link that does not know the words is told none, where the
         // answer is written to it (`Answer::said_to`, #9345).
         let keeps_partials = self.partials().is_some();
+        let records_cuts = self.code().records_cuts();
         let abilities = session::ABILITIES
             .iter()
             .filter(|ability| keeps_partials || **ability != session::Ability::Resumes)
+            .filter(|ability| records_cuts || **ability != session::Ability::CutsShallow)
             .copied()
             .collect();
         Ok(Answer::Code { heads, abilities })

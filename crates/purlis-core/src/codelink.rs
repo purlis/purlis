@@ -2533,6 +2533,10 @@ impl purlis_host::Code for Moves {
             .map_err(code_refused)
     }
 
+    fn records_cuts(&self) -> bool {
+        true
+    }
+
     fn take_cut(
         &self,
         project: &Path,

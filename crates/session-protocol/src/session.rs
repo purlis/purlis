@@ -795,12 +795,15 @@ use crate::view::{Limits, Views};
 /// that used it by the number the phone shows ([`Command::ConfirmPhone`]) and cancels it
 /// ([`Command::CancelPairing`]). None of it is relayed, since a runner has no phones.
 ///
+/// 1.117 is the phone's send (#9764, #9930), which says what it adds where it lands.
+///
 /// 1.118 has a first send of code be the tips alone (#9929, ADR 0078 as amended 2026-12-19).
 /// `take_code` may name `shallow`, the commits its bundle carries without their parents, cut by
 /// git at depth 1 on the client; the host records each it does not hold in the repository's
 /// `shallow` file before it takes the bundle, and puts the file back where git refuses the take.
 /// A host before 1.118 ignores the field and git refuses such a bundle there, so a window sends
-/// one the history whole ([`CUTS_SHALLOW`]). 1.117 is the phone's (#9764).
+/// one the history whole ([`CUTS_SHALLOW`]). A host says it cuts only where its code records a
+/// cut ([`Ability::CutsShallow`]).
 pub const VERSION: Version = Version {
     major: 1,
     minor: 118,
