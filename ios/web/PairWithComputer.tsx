@@ -90,7 +90,9 @@ export function PairWithComputer({
     native
       .pair()
       .then((said) => took(said, false))
-      .catch((why: unknown) => setStep({ at: "unpaired", said: why instanceof Error ? why.message : String(why) }));
+      .catch((why: unknown) =>
+        setStep({ at: "unpaired", said: why instanceof Error ? why.message : String(why) }),
+      );
   };
 
   const cancel = () => {
@@ -151,9 +153,7 @@ export function PairWithComputer({
           <p className="phone-number" aria-label={step.number.split("").join(" ")}>
             {step.number}
           </p>
-          <p className="phone-facts">
-            Your computer pairs this phone once the number matches.
-          </p>
+          <p className="phone-facts">Your computer pairs this phone once the number matches.</p>
           <Button size="touch" onPress={cancel}>
             Cancel
           </Button>

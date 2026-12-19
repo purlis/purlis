@@ -28,7 +28,8 @@ export function sentSaid(outcome: Outcome): string {
   if ("changed" in outcome)
     return "The chat moved on since you read it, so nothing was sent. Read it again, then send.";
   if ("gone" in outcome) return "This chat has stopped, so nothing was sent.";
-  if ("too_old" in outcome) return "This waited too long to go, so nothing was sent. Send it again.";
+  if ("too_old" in outcome)
+    return "This waited too long to go, so nothing was sent. Send it again.";
   if ("refused" in outcome)
     return `Your computer didn't send it: ${outcome.refused.why}. Send it from your computer.`;
   return NOT_KNOWN;
@@ -93,7 +94,9 @@ export function ChatActs({
         if (unlocked.is === "declined")
           return ready("Your phone wasn't unlocked, so nothing was sent.");
         if (unlocked.is === "failed")
-          return ready(`Your phone couldn't ask you to unlock it, so nothing was sent: ${unlocked.why}`);
+          return ready(
+            `Your phone couldn't ask you to unlock it, so nothing was sent: ${unlocked.why}`,
+          );
         setAt({ is: "sending" });
         act(doing, unlocked.proof).then(
           (acted) => {
@@ -137,11 +140,7 @@ export function ChatActs({
             isDisabled={busy}
           />
           <ButtonRow size="touch" role="group" aria-label="Message">
-            <Button
-              variant="primary"
-              isDisabled={busy || words.trim() === ""}
-              onPress={send}
-            >
+            <Button variant="primary" isDisabled={busy || words.trim() === ""} onPress={send}>
               Send
             </Button>
           </ButtonRow>

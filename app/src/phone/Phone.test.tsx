@@ -303,7 +303,9 @@ describe("a running chat", () => {
     await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
     await user.click(button("Send"));
     await screen.findByText(/^Sent\./);
-    const doing = { send: { chat: ORDER_PAGE, run: "r4", last_turn: "t9", words: "Add the tests too" } };
+    const doing = {
+      send: { chat: ORDER_PAGE, run: "r4", last_turn: "t9", words: "Add the tests too" },
+    };
     expect(unlock).toHaveBeenCalledWith(doing);
     expect(acts).toHaveBeenCalledWith(doing, "sample");
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
@@ -323,7 +325,8 @@ describe("a running chat", () => {
   });
 
   it("says a chat that moved on got nothing", async () => {
-    const changed = () => Promise.resolve<Acted>({ class: "nothing_done", outcome: { changed: {} } });
+    const changed = () =>
+      Promise.resolve<Acted>({ class: "nothing_done", outcome: { changed: {} } });
     const { user } = phone({ shown: running(), home: { act: changed } });
     await openOrderPage(user);
     await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");

@@ -39,7 +39,8 @@ const WORDS: Record<Exclude<PairingEnded, "refused" | "went_away">, string> = {
 export function endedSaid(why: PairingEnded, said: string | undefined, afterNumber: boolean) {
   if (why === "refused") {
     const reason = (said ?? "").trim();
-    if (reason === "") return "Your computer did not pair this phone. Make a new code there and scan it.";
+    if (reason === "")
+      return "Your computer did not pair this phone. Make a new code there and scan it.";
     return /[.?]$/.test(reason) ? reason : `${reason}.`;
   }
   if (why === "went_away") {
