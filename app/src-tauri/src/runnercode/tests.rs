@@ -192,6 +192,33 @@ impl purlis_host::Code for Counting {
         took
     }
 
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[purlis_host::protocol::session::CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<CodeRefs, Refusal> {
+        self.count(bundle);
+        self.taken
+            .begun
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.taken.began.notify_one();
+        self.taken.gate.wait();
+        let began = std::time::Instant::now();
+        let took = self
+            .moves
+            .take_cut(project, repo, bundle, refs, checkout, shallow);
+        self.taken.took.lock().unwrap().push(began.elapsed());
+        took
+    }
+
+    fn records_cuts(&self) -> bool {
+        self.moves.records_cuts()
+    }
+
     fn give(
         &self,
         project: &Path,
@@ -760,6 +787,35 @@ fn a_workspaces_clones_reach_the_runner_before_a_chat_starts_there_and_its_commi
         std::fs::read_to_string(web.join("login.rs")).unwrap(),
         "fn log_in() {}\n",
         "the work tree here is untouched"
+    );
+}
+
+/// #9929: **a first send is the branch's tip alone**, which the runner holds as a shallow clone,
+/// and a commit made there on it still comes home.
+#[test]
+fn a_first_send_to_a_runner_is_the_branchs_tip_alone_and_its_commits_still_come_home() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    committed(&web, "login.rs", "fn log_in() {}\n");
+    let here = git(&web, &["rev-parse", "fix-login"]);
+
+    world.sends_its_clones();
+
+    let there = world.kept().join("workspaces/app/web");
+    assert_eq!(git(&there, &["rev-parse", "refs/heads/fix-login"]), here);
+    assert_eq!(
+        git(&there, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+    assert_eq!(git(&there, &["rev-list", "--count", "fix-login"]), "1");
+    let on_the_runner = committed(&there, "login.rs", "fn log_in() { done() }\n");
+    assert_eq!(
+        world.sessions.fetch_back("app", "builds"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        git(&web, &["rev-parse", "refs/remotes/builds/fix-login"]),
+        on_the_runner
     );
 }
 

@@ -786,6 +786,35 @@ describe("a main action made unavailable by hand", () => {
     chord(field);
     expect(asked).toHaveBeenCalledTimes(2);
   });
+
+  it("says what it is doing in a live line while it works, and nothing before (#9850)", async () => {
+    function Opening() {
+      const [busy, setBusy] = useState(false);
+      return (
+        <Dialog
+          onClose={() => {}}
+          title="Open a link to example.com?"
+          main={{
+            children: "Open",
+            working: "Opening the link…",
+            "aria-disabled": busy || undefined,
+            "aria-busy": busy,
+            onPress: () => setBusy(true),
+          }}
+        />
+      );
+    }
+    render(<Opening />);
+    const open = await screen.findByRole("button", { name: "Open" });
+    const line = screen.getByRole("dialog").querySelector('[aria-live="polite"]');
+    expect(line).not.toBeNull();
+    expect(line).toHaveTextContent("");
+    await userEvent.click(open);
+    await waitFor(() => expect(line).toHaveTextContent("Opening the link…"));
+    // Its words never reach the button itself: a prop of the dialog's, not of the button's.
+    expect(open).not.toHaveAttribute("working");
+    expect(open).toHaveAccessibleName("Open");
+  });
 });
 
 describe("an alert dialog", () => {

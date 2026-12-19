@@ -89,8 +89,9 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
   `crates/purlis-core/tests/it/seven_unsafe_blocks.rs` names all seven and fails if `unsafe` or an
   allow of the lint appears anywhere else, or a block appears in `win_ffi` without its count
   there changing. It reads every Rust file under `ios/` too, failing on `unsafe` written by hand
-  there, and fails if a crate other than `ios/bridge` uses UniFFI. A ninth is a new ruling, not
-  an edit.
+  there, and fails if a crate other than `ios/bridge` uses UniFFI or if the iPhone workspace's
+  members, its denied `unsafe_code` or the bridge's dependencies change. A ninth is a new ruling,
+  not an edit.
 - **UI is built from the component families in `app/src/ui`, never hand-rolled markup** (ADR
   0104): each wraps its React Aria primitive once, and lint refuses a control drawn by hand. Before
   any UI work, follow [`docs/building-ui.md`](docs/building-ui.md): the families, parts, stories

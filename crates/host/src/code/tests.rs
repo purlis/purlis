@@ -75,6 +75,10 @@ struct Recorded {
     fetch_answers: Arc<Mutex<Option<Vec<session::ForgeWant>>>>,
     /// Whether its forge fetch runs until it is dropped or out of time.
     fetch_runs_on: Arc<std::sync::atomic::AtomicBool>,
+    /// What each take was told to record as cut first (1.118, #9929).
+    cuts: Arc<Mutex<Vec<Vec<String>>>>,
+    /// Whether it says it records no cut, as a binary of before 1.118 does (#9929).
+    records_no_cut: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// One forge fetch the runner's binary was asked for.
@@ -203,6 +207,25 @@ impl Code for Recorded {
             refs.to_vec(),
         ));
         Ok(refs.to_vec())
+    }
+
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        self.cuts.lock().unwrap().push(shallow.to_vec());
+        self.take(project, repo, bundle, refs, checkout)
+    }
+
+    fn records_cuts(&self) -> bool {
+        !self
+            .records_no_cut
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn give(
@@ -487,6 +510,27 @@ async fn take(
     answered
 }
 
+/// #9929: a first send is the tips alone, and the runner is told which commits it cut.
+#[tokio::test]
+async fn a_take_hands_the_code_the_commits_its_send_names_as_cut() {
+    let runner = a_runner();
+    let (client, mut streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+    let cut = vec![fix().oid];
+    let asked = client.take_code_cut(PROJECT, REPO, 7, vec![fix()], None, None, cut.clone());
+    let writing = async {
+        let mut stream = code_stream(&mut streams, 7).await;
+        let _ = stream.write_all(b"the tips").await;
+        let _ = stream.shutdown().await;
+    };
+    let (answered, ()) = tokio::time::timeout(PATIENCE, async { tokio::join!(asked, writing) })
+        .await
+        .expect("the take was answered");
+
+    assert_eq!(answered.unwrap(), vec![fix()]);
+    assert_eq!(*runner.recorded.cuts.lock().unwrap(), vec![cut]);
+}
+
 #[tokio::test]
 async fn a_bundle_the_window_writes_reaches_a_project_the_runner_keeps_through_the_relay() {
     let runner = a_runner();
@@ -599,6 +643,7 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
         moving: false,
         held,
         waits: false,
+        shallow: Vec::new(),
     };
 
     // Raised past the host's own, and never past what any send may be given.
@@ -1229,10 +1274,35 @@ async fn heads_held_answers_the_runners_abilities() {
         vec![
             session::Ability::TypedRefusals,
             session::Ability::FetchForge,
-            session::Ability::Resumes
+            session::Ability::Resumes,
+            session::Ability::CutsShallow
         ]
     );
     assert_eq!(held.abilities, session::ABILITIES);
+}
+
+/// #9929: **a host whose code records no cut does not say it cuts**, so a window sends it the
+/// whole history and never a cut it would refuse.
+#[tokio::test]
+async fn a_host_whose_code_records_no_cut_does_not_say_it_cuts() {
+    let runner = a_runner();
+    runner
+        .recorded
+        .records_no_cut
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (client, _streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+
+    let held = tokio::time::timeout(PATIENCE, client.heads_held(PROJECT, REPO))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(
+        !held.abilities.contains(&session::Ability::CutsShallow),
+        "{:?}",
+        held.abilities
+    );
 }
 
 /// **A host that keeps no partial sends does not say it resumes** (#9353).
@@ -1254,7 +1324,8 @@ async fn a_host_that_keeps_no_partials_does_not_say_it_resumes() {
         held.abilities,
         vec![
             session::Ability::TypedRefusals,
-            session::Ability::FetchForge
+            session::Ability::FetchForge,
+            session::Ability::CutsShallow
         ]
     );
 }
@@ -1532,6 +1603,7 @@ impl Window {
                 from: None,
             }),
             waits: how.waits,
+            shallow: Vec::new(),
         });
         tokio::pin!(asked);
         tokio::select! {
@@ -1640,6 +1712,7 @@ async fn a_second_take_while_the_first_still_sends_gets_busy() {
         moving: false,
         held: None,
         waits: false,
+        shallow: Vec::new(),
     });
     tokio::pin!(asked);
     // The stream is open and nothing is written on it yet.

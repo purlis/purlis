@@ -185,6 +185,8 @@ pub struct Offer {
 /// it, and no other answer came between.
 pub fn offer(record: &Record, asked: &Asked, now: u64) -> Option<Offer> {
     // A rule made for the request starts the count again: what asks after it is another need.
+    // A rule with an empty request matches only an ask with none, which the answers below
+    // never count, so it can't hold an offer back: no filter is needed for it here.
     let since = record
         .rules
         .iter()

@@ -3623,6 +3623,7 @@ fn a_shop_login() -> purlis_core::sandbox::tools::Tool {
     use purlis_core::sandbox::tools::{Handed, Tool, Value, login};
     Tool {
         name: "shop".to_owned(),
+        program: None,
         vault: "qa".to_owned(),
         values: [
             (login::PASS_VAR, "shop-pass"),

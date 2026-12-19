@@ -3800,6 +3800,45 @@ fn asking_about_older_sandboxes_compiles_once_for_chats_that_started_alike() {
 }
 
 #[test]
+fn a_chat_that_ran_without_the_sandbox_and_moved_to_a_runner_says_so_on_its_tab() {
+    // #9939: a run on a runner never inherits the opt-out, and the tab of the chat that took its
+    // place says it runs sandboxed again, as a restart's does.
+    let plane = a_sandboxed_plane();
+    let mut chats = restartable_chats_of(plane.path(), Pretend::default());
+    let _said = saying(&mut chats);
+    let opt_out = purlis_core::sandbox::OptOut { reason: None };
+    let unsandboxed = chats
+        .start_as_opted(
+            &a_resumable_chat_in(plane.path()),
+            SIZE,
+            false,
+            Why::New,
+            Some(&opt_out),
+        )
+        .expect("starts");
+    let sandboxed = chats
+        .start_as_opted(
+            &a_chat_in_with(plane.path(), None),
+            SIZE,
+            false,
+            Why::New,
+            None,
+        )
+        .expect("starts");
+    assert!(chats.started_unsandboxed(unsandboxed));
+    assert!(!chats.started_unsandboxed(sandboxed));
+
+    chats.says_sandboxed_on_its_runner(unsandboxed, 901);
+    chats.says_sandboxed_on_its_runner(sandboxed, 902);
+
+    assert_eq!(chats.start_notes(901), [SANDBOXED_ON_ITS_RUNNER]);
+    assert!(
+        chats.start_notes(902).is_empty(),
+        "a sandboxed chat is told nothing"
+    );
+}
+
+#[test]
 fn a_chat_that_ran_without_the_sandbox_restarts_in_it_and_its_tab_says_so() {
     // ADR 0067 §7: a person's opt-out is for one start, and a restart is another.
     let plane = a_sandboxed_plane();

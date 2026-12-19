@@ -67,9 +67,10 @@ export function NewPersona({
     };
   }, [plane]);
   const given = (text: string) => (text.trim() === "" ? null : text.trim());
-  const ready = name.trim() !== "" && (given(when) !== null || given(parent) !== null) && !making;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = name.trim() !== "" && (given(when) !== null || given(parent) !== null);
   const create = () => {
-    if (ready) onCreate(name.trim(), given(role), given(when), given(parent));
+    if (ready && !making) onCreate(name.trim(), given(role), given(when), given(parent));
   };
   // Why Create waits, said at the act rather than only in one row's help (#1719).
   const waits = name.trim() !== "" && given(when) === null && given(parent) === null;
@@ -94,6 +95,8 @@ export function NewPersona({
         children: making ? "Creating…" : "Create persona",
         reserve: ["Create persona", "Creating…"],
         isDisabled: !ready,
+        "aria-disabled": making || undefined,
+        "aria-busy": making,
         onPress: create,
       }}
     >

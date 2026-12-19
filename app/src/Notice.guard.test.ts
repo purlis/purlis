@@ -743,10 +743,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "press came before it settled (#7728): its own answers are the way out",
   },
   "ui/dialog/Dialog.tsx": {
-    count: 3,
+    count: 4,
     why:
-      "not a live region: a dialog's role, `dialog` or `alertdialog`, picked by the dialog " +
-      "family's own expression (#2910)",
+      "a dialog's role, `dialog` or `alertdialog`, picked by the dialog family's own " +
+      "expression (#2910), and the footer's polite line saying what a busy answer is doing " +
+      "(#9850), not a standing line: the answers themselves are its way out",
   },
   "VaultTab.tsx": {
     count: 9,

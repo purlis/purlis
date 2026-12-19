@@ -345,6 +345,10 @@ proptest = "1"
 # The personal-data rules' patterns, parsed, so a test can show none of them reads past a line
 # break (#5672). The version `regex` itself builds on, so it adds no crate to the tree.
 regex-syntax = "0.8"
+# The lexer the compiler's macros read Rust with, so `seven_unsafe_blocks.rs` reads every source
+# as tokens: a comment, a string or a word is never a hit, and every written form of `unsafe` is
+# (#9910). Already in this workspace's lockfile; `span-locations` gives each token's line.
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 serde_json = { workspace = true }
 # A test that writes a program and then runs it goes through this and nothing else
 # (charter-app#81).

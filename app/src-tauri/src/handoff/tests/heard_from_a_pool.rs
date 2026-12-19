@@ -434,14 +434,15 @@ fn a_runners_dispatch_with_a_long_name_still_shows_its_facts_in_its_card() {
 
     let facts = card.dispatch.expect("its card").facts.expect("its facts");
     assert_eq!(facts.persona.as_deref(), Some("devops"));
-    assert!(!facts.works.is_empty(), "where it works");
-    assert!(!facts.runs_on.is_empty(), "where it runs");
-    assert!(!facts.handoff);
-    assert_eq!(
-        facts.profile,
-        held.runner_dispatches().every()[0]
-            .facts
-            .as_ref()
-            .and_then(|f| f.profile.clone())
+    // It names no place, so it works where the asking chat stands; this machine keeps no pools.
+    assert!(
+        facts.works.starts_with("the asking chat's folder"),
+        "{}",
+        facts.works
     );
+    assert_eq!(facts.runs_on, "This machine");
+    // Its persona names no profile, so the asking chat's.
+    assert_eq!(facts.profile.as_deref(), Some("work"));
+    assert_eq!(facts.name.chars().count(), purlis_core::reopen::MOST_LABEL);
+    assert!(!facts.handoff);
 }
