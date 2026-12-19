@@ -169,7 +169,8 @@ export const TwoTasksOfOneName: Story = {
 };
 
 /** **One task cancelled** (#9842): each task has its own Cancel task, reached by Tab, which lets
- *  that one task go unstarted and answers nothing else. The core's word is said in the Notice. */
+ *  that one task go unstarted and answers nothing else. The core's word is said in the Notice,
+ *  and the keyboard stays on the Cancel task pressed, available again once the core answered. */
 export const CancelATask: Story = {
   play: async ({ canvasElement }) => {
     const cancel = within(canvasElement).getByRole("button", {
@@ -182,6 +183,8 @@ export const CancelATask: Story = {
         "'tidy the docs' will not start.",
       ),
     );
+    await waitFor(() => expect(cancel).not.toHaveAttribute("aria-disabled"));
+    await untilFocused(() => cancel, "the keyboard stays on the Cancel task pressed");
     // Run and Keep are still there to answer for the others.
     await expect(runIn(canvasElement)).toBeVisible();
   },
