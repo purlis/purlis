@@ -887,6 +887,7 @@ export function Health({
         cancel={{ children: "Close" }}
         main={{
           children: "Check again",
+          working: "Checking again…",
           variant: "secondary",
           // Unavailable while it checks, never disabled: the keyboard stays on it.
           "aria-disabled": running || undefined,

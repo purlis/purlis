@@ -68,8 +68,12 @@ describe("cutting a new branch from the window (GL-1)", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent(TAKEN);
     expect(screen.getByRole("dialog").textContent ?? "").not.toMatch(/worktree|piece/i);
-    // While it runs the act says so (#630).
-    expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
+    // While it runs the act says so (#630), unavailable but never disabled, so the keyboard
+    // stays on it (#9850).
+    const creating = screen.getByRole("button", { name: "Creating…" });
+    expect(creating).toHaveAttribute("aria-disabled", "true");
+    expect(creating).toHaveAttribute("aria-busy", "true");
+    expect(creating).not.toBeDisabled();
   });
 
   it("says branch, and none of the words the first hour keeps out (ADR 0072 §3)", () => {

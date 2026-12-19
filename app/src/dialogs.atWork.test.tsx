@@ -28,10 +28,38 @@ const none = () => undefined;
  * progress*): its act, pressed, reads as a present participle with an ellipsis until the core
  * answers, as Rename workspace's `Renaming…` and Start's `Starting…` already do. A button that
  * only greys out says nothing about whether the press was taken.
+ *
+ * **One converted to the busy answer is unavailable, never disabled** (#9850): it says
+ * `aria-disabled` and `aria-busy`, so the keyboard stays on it for a refusal. The others are
+ * still disabled through a name that folds the busy flag in (#9953).
  */
 describe("a dialog at work", () => {
-  const cases: [string, ReactElement, string][] = [
+  const unavailable: [string, ReactElement, string][] = [
     ["New branch", <NewBranch repo="svc" making onCut={none} onCancel={none} />, "Creating…"],
+    [
+      "Delete workspace",
+      <DeleteWorkspace workspace="alpha" atRisk={[]} deleting onDelete={none} onCancel={none} />,
+      "Deleting…",
+    ],
+    [
+      "Delete persona",
+      <RemovePersona persona="ops" deleting onDelete={none} onCancel={none} />,
+      "Deleting…",
+    ],
+  ];
+
+  for (const [name, dialog, doing] of unavailable) {
+    it(`${name} says ${doing} on its act while it runs, unavailable but focusable`, () => {
+      mockIPC(() => new Promise(() => undefined));
+      render(dialog);
+      const act = screen.getByRole("button", { name: doing });
+      expect(act).toHaveAttribute("aria-disabled", "true");
+      expect(act).toHaveAttribute("aria-busy", "true");
+      expect(act).not.toBeDisabled();
+    });
+  }
+
+  const cases: [string, ReactElement, string][] = [
     ["New persona", <NewPersona plane="ops" making onCreate={none} onCancel={none} />, "Creating…"],
     [
       "New vault",
@@ -44,18 +72,8 @@ describe("a dialog at work", () => {
       "Creating…",
     ],
     [
-      "Delete workspace",
-      <DeleteWorkspace workspace="alpha" atRisk={[]} deleting onDelete={none} onCancel={none} />,
-      "Deleting…",
-    ],
-    [
       "Delete vault",
       <DeleteVault vault="db" deleting onDelete={none} onCancel={none} />,
-      "Deleting…",
-    ],
-    [
-      "Delete persona",
-      <RemovePersona persona="ops" deleting onDelete={none} onCancel={none} />,
       "Deleting…",
     ],
   ];

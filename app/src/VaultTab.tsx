@@ -1472,8 +1472,11 @@ function NoSeedDialog({
         children: marking ? "Marking…" : "Mark as no 2FA seed",
         reserve: ["Mark as no 2FA seed", "Marking…"],
         variant: "grants",
-        isDisabled: marking,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
+        "aria-disabled": marking || undefined,
+        "aria-busy": marking,
         onPress: () => {
+          if (marking) return;
           setMarking(true);
           void onMark().then((refused) => {
             if (refused === undefined) return;
@@ -1526,8 +1529,11 @@ function DeleteDialog({
         children: deleting ? "Deleting…" : "Delete",
         reserve: ["Delete", "Deleting…"],
         variant: "danger",
-        isDisabled: deleting,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
+        "aria-disabled": deleting || undefined,
+        "aria-busy": deleting,
         onPress: () => {
+          if (deleting) return;
           setDeleting(true);
           void onDelete().then((refused) => {
             if (refused === undefined) return;

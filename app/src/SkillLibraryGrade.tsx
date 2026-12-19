@@ -532,9 +532,15 @@ export function GradesRunningPage({
       cancel={{ children: over ? "Back to the Library" : "Leave them running" }}
       main={{
         children: "Stop",
+        working: "Stopping the grades…",
         variant: "danger",
-        isDisabled: stopping || over,
+        // Disabled once the grades are over; unavailable, never disabled, while the stop is
+        // asked: the keyboard stays on it, for a refusal.
+        isDisabled: over,
+        "aria-disabled": stopping || undefined,
+        "aria-busy": stopping,
         onPress: () => {
+          if (stopping) return;
           setStopping(true);
           setStopRefused(undefined);
           void commands

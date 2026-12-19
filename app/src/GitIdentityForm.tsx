@@ -167,7 +167,11 @@ export function GitIdentityForm({
           main={{
             children: sending ? "Setting…" : "Set identity",
             reserve: ["Set identity", "Setting…"],
-            isDisabled: busy || sending,
+            // Out of reach while another fix works; unavailable, never disabled, while this one
+            // does: the keyboard stays on it, for a refusal. `send` refuses a second press.
+            isDisabled: busy,
+            "aria-disabled": sending || undefined,
+            "aria-busy": sending,
             onPress: send,
           }}
         />
@@ -190,7 +194,13 @@ export function GitIdentityForm({
       {rows}
       <SettingActions>
         <Button onPress={onCancel}>Cancel</Button>
-        <Button type="submit" variant="primary" isDisabled={busy || sending}>
+        <Button
+          type="submit"
+          variant="primary"
+          isDisabled={busy}
+          aria-disabled={sending || undefined}
+          aria-busy={sending}
+        >
           {sending ? "Setting…" : "Set identity"}
         </Button>
       </SettingActions>

@@ -120,6 +120,7 @@ export function ArtifactLinkDialog({
       // refusal.
       main={{
         children: "Open",
+        working: "Opening the link…",
         "aria-disabled": busy || undefined,
         "aria-busy": busy,
         onPress: () => open(false),
@@ -127,6 +128,7 @@ export function ArtifactLinkDialog({
       alternative={{
         children: `Always open ${host}`,
         variant: "grants",
+        working: "Opening the link…",
         "aria-disabled": busy || undefined,
         "aria-busy": busy,
         onPress: () => open(true),

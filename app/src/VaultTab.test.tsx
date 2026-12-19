@@ -387,7 +387,10 @@ describe("a vault's tab", () => {
     const asking = await screen.findByRole("alertdialog", { name: "Delete GONE from ops?" });
     await userEvent.click(within(asking).getByRole("button", { name: "Delete" }));
 
-    expect(await within(asking).findByRole("button", { name: "Deleting…" })).toBeDisabled();
+    // Unavailable while it works, never disabled: the keyboard stays on it (#9850).
+    const deleting = await within(asking).findByRole("button", { name: "Deleting…" });
+    expect(deleting).toHaveAttribute("aria-disabled", "true");
+    expect(deleting).not.toBeDisabled();
   });
 
   it("asks before deleting, and deletes nothing when the answer is Cancel", async () => {
