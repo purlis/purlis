@@ -10392,6 +10392,41 @@ export type DispatchRow = {
 	worktree: RowWorktree | null,
 };
 
+/**
+ *  **What a held dispatch would start, as its card lists it, never cut** (#9922 review): what
+ *  its own tab listed before its card took the ask.
+ */
+export type DispatchFacts = {
+	/**
+	 *  The persona the new chat would run as, none for a chat on no persona.
+	 */
+	persona: string | null,
+	/**
+	 *  The task's name; a handoff's may be empty.
+	 */
+	name: string,
+	/**
+	 *  Where the new chat would work, in words.
+	 */
+	works: string,
+	/**
+	 *  Where it would run, in words.
+	 */
+	runs_on: string,
+	/**
+	 *  The profile it would start on, none where none is offered.
+	 */
+	profile: string | null,
+	/**
+	 *  Whether it asks for a long-running task.
+	 */
+	long: boolean,
+	/**
+	 *  Whether it hands the chat's work off, rather than asking for a task that reports back.
+	 */
+	handoff: boolean,
+};
+
 /**  **A held dispatch, as its card holds it** (#9922). */
 export type DispatchShown = {
 	/**
@@ -10410,6 +10445,11 @@ export type DispatchShown = {
 	 *  while it waits on the person.
 	 */
 	starting?: string | null,
+	/**
+	 *  **What it would start, listed whole** (#9922 review): who it runs as, where it works and
+	 *  runs, its profile, whatever its line cuts. None where it could not be read when held.
+	 */
+	facts?: DispatchFacts | null,
 };
 
 /**

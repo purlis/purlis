@@ -888,6 +888,42 @@ export function Ask({
     </Disclosure>
   );
 
+  /** **What a held dispatch would start, listed whole** (#9922 review): who it runs as, where it
+   *  works and runs, its profile, and what the chat that asked can do with it once it starts,
+   *  as its own tab listed them. Never cut: its line may be. */
+  const facts = ask.dispatch?.facts;
+  const factsList = facts != null && (
+    <div role="group" aria-label="What it would start" className="inbox-dispatch-facts">
+      <dl className="runner-dispatch-facts">
+        <dt>Runs as</dt>
+        <dd>{facts.persona ?? "no persona"}</dd>
+        {facts.name !== "" && (
+          <>
+            <dt>Task</dt>
+            <dd>{facts.name}</dd>
+          </>
+        )}
+        <dt>Works in</dt>
+        <dd>{facts.works}</dd>
+        <dt>Runs on</dt>
+        <dd>{facts.runs_on}</dd>
+        <dt>Profile</dt>
+        <dd>{facts.profile ?? "none this machine offers"}</dd>
+        {facts.long && (
+          <>
+            <dt>Runs</dt>
+            <dd>long-running</dd>
+          </>
+        )}
+      </dl>
+      <p className="ui-text-secondary">
+        {facts.handoff
+          ? "It hands the chat's work off. Once it starts, the new chat runs with this persona's tools and access here."
+          : "Once it starts, the new chat runs with this persona's tools and access here, and the chat that asked can send it more instructions, read what it says, and get its report."}
+      </p>
+    </div>
+  );
+
   const body =
     ask.source === "dispatch" ? (
       // The dispatch's own Notice, whole: what an Allow is bound to is read before it. Only a
@@ -942,6 +978,7 @@ export function Ask({
             onChange={setReason}
           />
         )}
+        {factsList}
         {briefFold}
         {!secretNotice && (
           <ButtonRow className="inbox-answers" role="group" aria-label={`Answers to ${who}`}>
@@ -1192,6 +1229,7 @@ export function Ask({
               </AskWrites>
             </MessageForm>
           )}
+          {factsList}
           {briefFold}
           <AskDecision
             id={`${id}-form`}

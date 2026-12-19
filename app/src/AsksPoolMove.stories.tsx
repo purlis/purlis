@@ -21,6 +21,17 @@ const BRIEF =
   "Check each deployment's limits against what it used this week.\n" +
   "Report the three that need a change first, with the numbers.";
 
+/** What it would start, listed whole (#9922 review). */
+const FACTS = {
+  persona: "devops",
+  name: "check prod",
+  works: "runners",
+  runs_on: "Pool builds, as the chat asks",
+  profile: "work",
+  long: false,
+  handoff: false,
+};
+
 const poolMove: Shown = {
   session: 8,
   ask: "runner-dispatch:3",
@@ -39,7 +50,7 @@ const poolMove: Shown = {
   chain: ["steward 8"],
   answer: { via: "runner-dispatch", id: 3 },
   since: Math.floor(Date.now() / 1000) - 60,
-  dispatch: { brief: BRIEF },
+  dispatch: { brief: BRIEF, facts: FACTS },
 };
 
 /** **A dispatch a chat on a pool's runner asked for** (#9922): Approve and Refuse, no keep. */
@@ -55,14 +66,17 @@ const fromARunner: Shown = {
   chain: ["devops 9"],
   answer: { via: "runner-dispatch", id: 4 },
   since: Math.floor(Date.now() / 1000) - 60,
-  dispatch: { brief: "look at the cluster" },
+  dispatch: {
+    brief: "look at the cluster",
+    facts: { ...FACTS, runs_on: "This machine, as its workspace's chats run" },
+  },
 };
 
 /** **Approved, and starting** (#9606): its start's step in place of its answers. */
 const starting: Shown = {
   ...poolMove,
   options: [],
-  dispatch: { brief: BRIEF, pool: "builds", starting: "01STORYSTART" },
+  dispatch: { brief: BRIEF, pool: "builds", starting: "01STORYSTART", facts: FACTS },
 };
 
 function Card({ ask = poolMove }: { ask?: Shown }) {
@@ -150,6 +164,9 @@ export const FromARunner: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.queryByRole("button", { name: "Open" })).toBeNull();
+    await expect(canvas.getByRole("group", { name: "What it would start" })).toHaveTextContent(
+      "Runs asdevops",
+    );
     await expect(canvas.getByRole("button", { name: "Refuse" })).toBeInTheDocument();
     const approve = () => canvas.getByRole("button", { name: "Approve" });
     for (let step = 0; step < 8 && document.activeElement !== approve(); step++) {

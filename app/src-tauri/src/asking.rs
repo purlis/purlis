@@ -232,6 +232,10 @@ pub struct DispatchShown {
     /// while it waits on the person.
     #[specta(optional)]
     pub starting: Option<String>,
+    /// **What it would start, listed whole** (#9922 review): who it runs as, where it works and
+    /// runs, its profile, whatever its line cuts. None where it could not be read when held.
+    #[specta(optional)]
+    pub facts: Option<crate::runnerdispatches::DispatchFacts>,
 }
 
 /// **An ask's request, and the rule it offers** (#6010).
@@ -4167,6 +4171,7 @@ pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
                 _ => None,
             },
             starting: one.starting.clone(),
+            facts: one.facts.clone(),
         }),
     }
 }

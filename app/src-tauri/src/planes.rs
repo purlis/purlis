@@ -2166,7 +2166,15 @@ impl Held {
         }
         self.proposals.forget(session);
         self.runner_writes.forget(session);
-        self.runner_dispatches.forget(session);
+        // A chat's keep of a pool ends with the last chat carrying it, and its rule in Rules I
+        // made with it (#9922 review).
+        let ended = self.runner_dispatches.forget(session);
+        if !ended.is_empty()
+            && let Some(store) = purlis_core::askrules::Store::here()
+            && let Err(why) = store.let_go_granting(&ended)
+        {
+            tracing::warn!("purlis could not let go of a closed chat's rules: {why}");
+        }
         self.mcp_failures.forget(session);
         self.lost_with_the_host.forget(session);
         // **A hibernated chat ended by the person** (#7630, ADR 0076 as amended 2026-11-25):

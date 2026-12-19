@@ -188,7 +188,7 @@ pub fn offer(record: &Record, asked: &Asked, now: u64) -> Option<Offer> {
     let since = record
         .rules
         .iter()
-        .filter(|rule| rule.request == asked.request)
+        .filter(|rule| !rule.request.is_empty() && rule.request == asked.request)
         .map(|rule| rule.at)
         .max()
         .unwrap_or(0);
@@ -379,6 +379,22 @@ impl Store {
             if let Some(at) = record.rules.iter().position(|one| one.id == id) {
                 gone = Some(record.rules.remove(at));
             }
+        })?;
+        Ok(gone)
+    }
+
+    /// **Lets go of every rule whose grant is one of `grants`** (#9922 review): grants that end
+    /// on their own, as a chat's keep ends with the chat. How many went.
+    pub fn let_go_granting(&self, grants: &[String]) -> io::Result<usize> {
+        let mut gone = 0;
+        self.change(0, |record| {
+            let before = record.rules.len();
+            record.rules.retain(|one| {
+                !one.grant
+                    .as_ref()
+                    .is_some_and(|grant| grants.contains(grant))
+            });
+            gone = before - record.rules.len();
         })?;
         Ok(gone)
     }
