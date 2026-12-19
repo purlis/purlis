@@ -432,6 +432,14 @@ fn a_stop_on_its_own_work(chat: u32) -> crate::hookwire::Report {
     }
 }
 
+/// What the host's board keeps, read without a window taking it: a window that takes it holds
+/// the project, and ends each wait on a chat's own work on time itself.
+fn as_kept_here(board: &KeptBoard) -> crate::state::Board {
+    let mut taken = crate::state::Board::new();
+    taken.keep(board.board().kept());
+    taken
+}
+
 #[test]
 fn with_no_window_a_wait_on_its_own_work_lapses_at_its_limit() {
     use crate::hookwire::relay::Heard;
@@ -439,7 +447,7 @@ fn with_no_window_a_wait_on_its_own_work_lapses_at_its_limit() {
     let (board, hand_on) = a_board_no_window_holds(Path::new("/nowhere"), &[1]);
     hand_on(1, &Heard::Report(a_report(1, Event::UserPromptSubmit)));
     hand_on(2, &Heard::Report(a_stop_on_its_own_work(1)));
-    let kept = as_a_window_takes(&board);
+    let kept = as_kept_here(&board);
     let until = kept
         .own_work(1)
         .and_then(|work| work.until)
@@ -447,11 +455,11 @@ fn with_no_window_a_wait_on_its_own_work_lapses_at_its_limit() {
     assert!(kept.needs_you().is_empty(), "{:?}", kept.needs_you());
 
     board.lapse_due(until - 1);
-    assert!(as_a_window_takes(&board).needs_you().is_empty());
+    assert!(as_kept_here(&board).needs_you().is_empty());
 
     board.lapse_due(until);
 
-    let kept = as_a_window_takes(&board);
+    let kept = as_kept_here(&board);
     assert!(kept.own_work(1).is_none());
     assert_eq!(kept.needs_you(), [1]);
 }
@@ -463,7 +471,7 @@ fn a_wait_on_its_own_work_does_not_lapse_here_while_a_window_holds_the_project()
     let (board, hand_on) = a_board_no_window_holds(Path::new("/nowhere"), &[1]);
     hand_on(1, &Heard::Report(a_report(1, Event::UserPromptSubmit)));
     hand_on(2, &Heard::Report(a_stop_on_its_own_work(1)));
-    let until = as_a_window_takes(&board)
+    let until = as_kept_here(&board)
         .own_work(1)
         .and_then(|work| work.until)
         .expect("a wait with a limit");
@@ -471,12 +479,12 @@ fn a_wait_on_its_own_work_does_not_lapse_here_while_a_window_holds_the_project()
     // A window takes the board, and ends the wait on time itself.
     let _ = board.whole();
     board.lapse_due(until);
-    assert!(as_a_window_takes(&board).own_work(1).is_some());
+    assert!(as_kept_here(&board).own_work(1).is_some());
 
     // It goes, and the host ends the wait from then on.
     board.window_went();
     board.lapse_due(until);
-    assert_eq!(as_a_window_takes(&board).needs_you(), [1]);
+    assert_eq!(as_kept_here(&board).needs_you(), [1]);
 }
 
 /// One of every move a board makes, each named by its place here. The match names every
