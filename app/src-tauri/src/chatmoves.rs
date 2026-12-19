@@ -1165,7 +1165,7 @@ impl crate::planes::Held {
         let mut moved = Vec::new();
         for (was, new) in started {
             // Its tab says it runs in its runner's sandbox where it ran without one (#9939).
-            match self.chats().took_over(was, new, one.to.as_deref()) {
+            match self.chats().took_over(was, new) {
                 Ok(new) => {
                     if was == session
                         && let Some(said) = &said

@@ -3804,7 +3804,8 @@ fn a_chat_that_ran_without_the_sandbox_and_moved_to_a_runner_says_so_on_its_tab(
     // #9939, driven as a move's switch drives it (`Held::switch`), #9983: a new run where it now
     // runs, held apart, then put in the old one's place, then the old one ends. A run on a runner
     // never inherits the opt-out, and the tab of the chat that took its place says it runs
-    // sandboxed again, as a restart's does.
+    // sandboxed again, as a restart's does. Where the new run runs is what its host says, as the
+    // router knows a run as its pool's before it starts: the move passes nothing on to get wrong.
     let plane = a_sandboxed_plane();
     let host = Pretend::default();
     let mut chats = restartable_chats_of(plane.path(), host.clone());
@@ -3835,9 +3836,8 @@ fn a_chat_that_ran_without_the_sandbox_and_moved_to_a_runner_says_so_on_its_tab(
     let mut moved = Vec::new();
     for was in [unsandboxed, sandboxed] {
         let new = chats.start_again_held(was, SIZE).expect("it starts there");
-        let new = chats
-            .took_over(was, new, Some("builds"))
-            .expect("it takes its place");
+        host.runs_on_pool(new, "builds");
+        let new = chats.took_over(was, new).expect("it takes its place");
         chats.close(was).expect("the run it left ends");
         moved.push(new);
     }
@@ -3870,7 +3870,7 @@ fn a_chat_that_ran_without_the_sandbox_and_moved_to_this_machine_is_not_told_of_
         .expect("starts");
 
     let new = chats.start_again_held(was, SIZE).expect("it starts here");
-    let new = chats.took_over(was, new, None).expect("it takes its place");
+    let new = chats.took_over(was, new).expect("it takes its place");
     chats.close(was).expect("the run it left ends");
 
     assert!(
@@ -14654,9 +14654,7 @@ fn a_pools_chat_moved_here_is_marked_as_your_level_has_it() {
 
     host.on_this_machine();
     let here = chats.start_again_held(there, SIZE).expect("it moves here");
-    chats
-        .took_over(there, here, None)
-        .expect("it takes its place");
+    chats.took_over(there, here).expect("it takes its place");
 
     let said = chats.start_notes(here).join("\n");
     assert!(!said.contains("runner's sandbox"), "{said}");
