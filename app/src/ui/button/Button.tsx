@@ -17,8 +17,8 @@
  *   pane's corner, #3214), and `grants`: an answer that grants, an Allow or an Accept
  *   (ADR 0097 §6), which leads with the open lock the family draws itself and never takes the
  *   primary look.
- * - **Sizes**: `sm`, `md` (the default) and `lg`, which is only for the control beside a list's
- *   main filter field. A row of buttons takes one size (`ButtonRow`), so a mixed row cannot be
+ * - **Sizes**: `sm`, `md` (the default), `lg`, which is only for the control beside a list's
+ *   main filter field, and `touch` (#9763), a finger's: at least 44 px tall, the phone layout's. A row of buttons takes one size (`ButtonRow`), so a mixed row cannot be
  *   built. **`inline`** draws a button as words in a line of words, a breadcrumb's crumb (#3264):
  *   as tall as the line, with no box padding, its words cut to an ellipsis where the line
  *   squeezes it and underlined under the pointer and the keyboard, as a link's are. Words only:
@@ -82,8 +82,9 @@ export const BUTTON_VARIANTS = [
 ] as const;
 export type ButtonVariant = (typeof BUTTON_VARIANTS)[number];
 
-/** The family's sizes: 24, 28 and 32 px at the default text size and density (`button.css`). */
-export const BUTTON_SIZES = ["sm", "md", "lg"] as const;
+/** The family's sizes: 24, 28 and 32 px at the default text size and density, and a finger's, at
+ *  least 44 px at any (`button.css`). */
+export const BUTTON_SIZES = ["sm", "md", "lg", "touch"] as const;
 export type ButtonSize = (typeof BUTTON_SIZES)[number];
 
 /** What every member of the family takes beside React Aria's own props. */

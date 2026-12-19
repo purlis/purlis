@@ -61,6 +61,27 @@ describe("the merge view", () => {
     expect(changed(b)).toEqual(["TWO", "four"]);
   });
 
+  it("draws what was there over what replaced it, in one column, for a narrow screen", () => {
+    const base = "one\ntwo\nthree\n";
+    const head = "one\n2\nthree\n";
+    render(
+      <MergeViewer
+        path="notes.txt"
+        base={base}
+        head={head}
+        hunks={gitHunks(base, head)}
+        oneColumn
+      />,
+    );
+    const drawn = screen.getAllByRole("textbox");
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]).toHaveAccessibleName("notes.txt, what changed");
+    const gone = drawn[0].querySelector(".cm-deletedChunk");
+    expect(gone).toHaveTextContent("two");
+    expect(gone?.nextElementSibling).toHaveTextContent("2");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("marks nothing git did not report, even where the texts differ", async () => {
     const { container } = render(
       <MergeViewer path="notes.txt" base={"one\n"} head={"two\n"} hunks={[]} />,
