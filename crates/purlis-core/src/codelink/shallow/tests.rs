@@ -347,6 +347,123 @@ fn a_link_in_place_of_the_shallow_lock_is_refused_and_what_it_names_is_untouched
     assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "kept\n");
 }
 
+/// A refused take whose cut names `elsewhere`, a commit the bundle does not carry, so the
+/// runner's `shallow` file is recorded and then put back.
+fn refused_take(world: &World, runner: &Path) {
+    let (sent, into) = world.cut(&[], Cut::Tips);
+    let elsewhere = git(&world.desktop, &["rev-parse", "main"]);
+    let refused = receive_cut(
+        runner,
+        sent_bundle(&sent, &into).as_deref(),
+        &sent.refs,
+        None,
+        &[elsewhere],
+    );
+    assert!(refused.is_err(), "{refused:?}");
+}
+
+/// A `shallow` file that is a hard link to another file is not the repository's own: what it
+/// holds is never copied back once a take is refused, and the file it shares is untouched.
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_shallow_file_holding_other_bytes_is_never_copied_back() {
+    let world = World::new();
+    let runner = world.runner();
+    made(&runner).unwrap();
+    let elsewhere = world.top.join("elsewhere");
+    let other = format!("{:040x}\nnot a commit at all\n", 7);
+    std::fs::write(&elsewhere, &other).unwrap();
+    std::fs::hard_link(&elsewhere, world.shallow_file()).unwrap();
+
+    refused_take(&world, &runner);
+
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), other);
+    assert!(
+        std::fs::symlink_metadata(world.shallow_file()).is_err(),
+        "nothing of it put back"
+    );
+    assert!(!runner.join(".git/shallow.lock").exists());
+}
+
+/// What a refused take puts back is only what git would read: each line a commit's full name.
+#[test]
+fn a_refused_take_puts_back_only_the_full_names_the_shallow_file_held() {
+    let world = World::new();
+    let runner = world.runner();
+    made(&runner).unwrap();
+    let held = format!("{:040x}", 7);
+    std::fs::write(
+        world.shallow_file(),
+        format!("not a commit\n{held}\nHEAD\n{held}x\n"),
+    )
+    .unwrap();
+
+    refused_take(&world, &runner);
+
+    assert_eq!(
+        std::fs::read_to_string(world.shallow_file()).unwrap(),
+        format!("{held}\n")
+    );
+}
+
+/// The file a refused take puts back is no wider open than git makes one, whatever stood there.
+#[cfg(unix)]
+#[test]
+fn a_put_back_shallow_file_is_no_wider_open_than_git_makes_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let runner = world.runner();
+    made(&runner).unwrap();
+    std::fs::write(world.shallow_file(), format!("{:040x}\n", 7)).unwrap();
+    std::fs::set_permissions(world.shallow_file(), std::fs::Permissions::from_mode(0o777)).unwrap();
+
+    refused_take(&world, &runner);
+
+    let mode = std::fs::metadata(world.shallow_file())
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o7133, 0, "{mode:o}");
+}
+
+/// #9929: **the desktop's clone keeps its whole history** after it fetches back from a runner that
+/// holds the branch cut: the cut is the runner's, never the desktop's.
+#[test]
+fn the_desktop_clone_stays_whole_after_a_fetch_back_from_a_cut_runner() {
+    let world = World::new();
+    let (sent, into) = world.cut(&[], Cut::Tips);
+    let runner = world.runner();
+    receive_cut(
+        &runner,
+        sent_bundle(&sent, &into).as_deref(),
+        &sent.refs,
+        Some("refs/heads/fix"),
+        &sent.shallow,
+    )
+    .unwrap();
+    note_sent(&world.desktop, "builds", &sent.refs).unwrap();
+    let made_there = commit(&runner, "fix.txt", "done on the runner\n");
+
+    let scratch = world.scratch("fetch");
+    let kept = fetch_back(&world.desktop, "builds", &scratch, |have, into| {
+        give(&runner, &have, into)
+            .map(|(heads, bundled)| (heads, bundled == Bundled::Wrote))
+            .map_err(|why| why.to_string())
+    })
+    .unwrap();
+
+    assert!(kept.iter().any(|one| one.oid == made_there), "{kept:?}");
+    assert!(!world.desktop.join(".git/shallow").exists());
+    assert_eq!(
+        git(&world.desktop, &["rev-parse", "--is-shallow-repository"]),
+        "false"
+    );
+    assert_eq!(
+        git(&world.desktop, &["rev-list", "--count", &made_there]),
+        "4"
+    );
+}
+
 /// #9929: **a whole send to a runner that holds the tip cut fills its history in**: once what a
 /// cut commit stands on is held, the commit is no longer recorded as cut.
 #[test]
