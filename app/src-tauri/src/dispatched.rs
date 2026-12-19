@@ -568,6 +568,18 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
     // delivers what the task it waits on queued, and a task's wait for its answer what its
     // asking chat queued, each time it looks again ([`wait`], [`await_answer`]).
 
+    // **Chat 0 is no chat** (#9842): a task waiting on its chat's question about the sandbox is
+    // listed under no number, and a wait on 0 would read an older task's report instead.
+    if let What::Wait {
+        of: dispatched::NO_NUMBER_KNOWN,
+        ..
+    }
+    | What::Cancel {
+        of: dispatched::NO_NUMBER_KNOWN,
+    } = &asked.what
+    {
+        return no(dispatched::no_chat_yet());
+    }
     match &asked.what {
         What::Wait { .. } => wait(&held.weak(), asked, connection),
         What::AwaitAnswer { .. } => await_answer(&held.weak(), asked, connection),

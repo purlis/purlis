@@ -67,6 +67,7 @@ import { chainSaid, timeSaid, useSettledPlace } from "./inboxRowParts";
 import { askSeenKey, useSeenRow, type SeenRows } from "./seenRows";
 import { useChatsHere, useChatsSelect } from "./chatState";
 import { AskStanding } from "./AskStanding";
+import { PassOnRowTasks } from "./PassOnNotice";
 import type { Standing } from "./asksOrder";
 
 // **The Asks view's rows** (#1692, #5644; moved from `Inbox.tsx`): what one ask offers, and how it
@@ -1104,6 +1105,11 @@ export function Ask({
         {shape.decision && ask.run != null && <RunFacts run={ask.run} />}
         {/* Each clone it would trust, with its remote and when it was made (R-337). */}
         {ask.answer.via === "trust-clones" && <ClonesToTrust clones={ask.answer.clones} />}
+        {/* The tasks a question about a chat's tasks' sandbox answers for (#9842): a chat's
+              words, listed apart from purlis's question, each with its own Cancel. */}
+        {ask.answer.via === "pass-on" && (
+          <PassOnRowTasks plane={plane} root={ask.answer.root} waiting={ask.answer.waiting} />
+        )}
         {/* Why its Allow is missing: the lines it runs over, which its line put on one
               (#3502), and a character it holds that reads otherwise (SK-51). */}
         {shape.answers && (shape.lines !== undefined || shape.hidden !== undefined) && (

@@ -63,7 +63,13 @@ function Question({
 const meta = {
   component: Question,
   beforeEach: () => {
-    mockIPC((cmd) => (cmd === "answer_pass_on" ? "3 tasks start without the sandbox." : null));
+    mockIPC((cmd) =>
+      cmd === "answer_pass_on"
+        ? "3 tasks start without the sandbox."
+        : cmd === "cancel_pass_on_task"
+          ? "'tidy the docs' will not start. The chat that asked for it is told on its next turn."
+          : null,
+    );
     return () => clearMocks();
   },
 } satisfies Meta<typeof Question>;
@@ -156,8 +162,27 @@ export const TwoTasksOfOneName: Story = {
   play: async ({ canvasElement }) => {
     const items = within(within(canvasElement).getByRole("list")).getAllByRole("listitem");
     await expect(items.map((one) => one.textContent)).toEqual([
-      "tidy up (Tidy the code in the parser.)",
-      "tidy up (Tidy the docs, not the code.)",
+      "tidy up (Tidy the code in the parser.) Cancel task",
+      "tidy up (Tidy the docs, not the code.) Cancel task",
     ]);
+  },
+};
+
+/** **One task cancelled** (#9842): each task has its own Cancel task, reached by Tab, which lets
+ *  that one task go unstarted and answers nothing else. The core's word is said in the Notice. */
+export const CancelATask: Story = {
+  play: async ({ canvasElement }) => {
+    const cancel = within(canvasElement).getByRole("button", {
+      name: "Cancel task tidy the docs",
+    });
+    await tabTo(cancel);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(within(canvasElement).getByRole("status")).toHaveTextContent(
+        "'tidy the docs' will not start.",
+      ),
+    );
+    // Run and Keep are still there to answer for the others.
+    await expect(runIn(canvasElement)).toBeVisible();
   },
 };

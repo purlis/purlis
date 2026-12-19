@@ -340,3 +340,23 @@ fn a_question_names_at_most_its_bound_of_tasks() {
     assert!(!waiting.join(999, "one too many", ASKED), "not listed");
     assert_eq!(waiting.names().len(), MOST_WAITING);
 }
+
+#[test]
+fn a_task_the_person_cancels_leaves_the_question_and_the_others_keep_their_order() {
+    let mut waiting = Waiting::default();
+    waiting.join(1, "tidy", 10);
+    waiting.join(2, "docs", 11);
+    waiting.join(3, "tests", 12);
+
+    assert!(waiting.remove(2, 20));
+
+    assert_eq!(waiting.ids(), [1, 3]);
+    assert_eq!(waiting.names(), ["tidy", "tests"]);
+    assert_eq!(
+        waiting.changed_at(),
+        Some(20),
+        "the list changed when it left"
+    );
+    assert!(!waiting.remove(2, 30), "a task that waits no longer");
+    assert_eq!(waiting.changed_at(), Some(20), "nothing changed");
+}

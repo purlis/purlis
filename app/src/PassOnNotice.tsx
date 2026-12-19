@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useContext, useId, useMemo, useRef, useState } from "react";
-import { commands, type PassOnShown, type PlaneId } from "./bindings";
+import { commands, type PassOnShown, type PlaneId, type WaitingShown } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
 import { inertly } from "./sandboxBlocks";
 import { NoticeWayGuard, SETTLE_MS } from "./noticeSettle";
@@ -52,6 +52,103 @@ export function usePassOn(plane: PlaneId): ReadonlyMap<number, PassOnShown> {
   const said = useHeld(READS.chatsPassOn(plane));
   // Kept while the answer is: a read that answers the same draws nothing again.
   return useMemo(() => new Map((said ?? []).map((one) => [one.session, one])), [said]);
+}
+
+/**
+ * **Which of `waiting` joined after the list was first drawn here** (#9842), by their numbers: a
+ * task joining under a name already listed is new too. Empty at the first draw.
+ */
+function useJoined(waiting: readonly WaitingShown[]): readonly number[] {
+  const ids = waiting.map((one) => one.id);
+  const listing = ids.join(",");
+  const [drawn, setDrawn] = useState(() => ({ listing, ids, joined: [] as number[] }));
+  if (drawn.listing !== listing) {
+    const joined = ids.filter((one) => !drawn.ids.includes(one));
+    setDrawn({ listing, ids, joined });
+    return joined;
+  }
+  return drawn.joined;
+}
+
+/**
+ * **The tasks waiting on root `root`'s question, each with its own Cancel** (#9842): the list on
+ * its pane and in Asks. A task's name and brief are a chat's words, drawn as text in a list of
+ * their own, never in purlis's question. A task that joined after the list was first drawn is
+ * marked new. **Cancel task** lets that one task go unstarted, and its asking chat is told on
+ * its next turn: nothing else is answered, and it runs nothing.
+ */
+export function PassOnTasks({
+  plane,
+  root,
+  waiting,
+  joined,
+  onSaid,
+}: {
+  plane: PlaneId;
+  root: number;
+  waiting: readonly WaitingShown[];
+  /** The tasks to mark new, by their numbers. */
+  joined: readonly number[];
+  /** The core's word on a Cancel: done, or why not. */
+  onSaid: (said: string) => void;
+}) {
+  const mayAct = useContext(NoticeWayGuard);
+  const [busy, setBusy] = useState(false);
+  if (waiting.length === 0) return null;
+  const cancel = (id: number) => {
+    if (busy) return;
+    setBusy(true);
+    void commands
+      .cancelPassOnTask(plane, root, id)
+      .then((done) => onSaid(done.status === "error" ? done.error : done.data))
+      .catch((err: unknown) => onSaid(`purlis could not cancel it: ${String(err)}`))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <ul aria-label="Tasks this answers" className="pass-on-tasks">
+      {waiting.map((one) => (
+        // A chat may name two tasks alike: the start of each brief tells them apart.
+        <li key={one.id}>
+          {inertly(one.name)}
+          {one.brief !== "" && ` (${inertly(one.brief)})`}
+          {joined.includes(one.id) && " (new)"}{" "}
+          <Button
+            size="sm"
+            aria-label={`Cancel task ${inertly(one.name)}`}
+            isDisabled={busy}
+            onPress={(press) => {
+              if (mayAct(press.target)) cancel(one.id);
+            }}
+          >
+            Cancel task
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * **The tasks an Asks row of root `root`'s question answers for** (#9842): {@link PassOnTasks},
+ * with the new ones marked from the row's first draw, and what a Cancel answered said under them.
+ */
+export function PassOnRowTasks({
+  plane,
+  root,
+  waiting,
+}: {
+  plane: PlaneId;
+  root: number;
+  waiting: readonly WaitingShown[];
+}) {
+  const joined = useJoined(waiting);
+  const [said, setSaid] = useState<string>();
+  return (
+    <>
+      <PassOnTasks plane={plane} root={root} waiting={waiting} joined={joined} onSaid={setSaid} />
+      {said !== undefined && <p className="inbox-said ui-text-secondary">{said}</p>}
+    </>
+  );
 }
 
 /**
@@ -172,18 +269,13 @@ export function PassOnNotice({
           </ButtonRow>
         </div>
       )}
-      {count > 0 && (
-        <ul aria-label="Tasks this answers">
-          {root.waiting.map((one) => (
-            // A chat may name two tasks alike: the start of each brief tells them apart.
-            <li key={one.id}>
-              {inertly(one.name)}
-              {one.brief !== "" && ` (${inertly(one.brief)})`}
-              {drawn.joined.includes(one.id) && " (new)"}
-            </li>
-          ))}
-        </ul>
-      )}
+      <PassOnTasks
+        plane={plane}
+        root={root.session}
+        waiting={root.waiting}
+        joined={drawn.joined}
+        onSaid={setSaid}
+      />
     </div>
   );
   const run: NoticeAction = {

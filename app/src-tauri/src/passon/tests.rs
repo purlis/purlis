@@ -419,3 +419,82 @@ fn a_passed_on_start_names_its_root_and_the_chat_that_asked_for_it() {
         "passed on from chat 3 by your answer to its question, asked for by chat 7"
     );
 }
+
+// ---- the review of #9936 ----------------------------------------------------------------------
+
+#[test]
+fn an_answers_audit_runs_with_the_lock_free_so_reading_the_question_meanwhile_does_not_wait() {
+    let pass_on = a_root();
+    assert!(pass_on.wait(3, &a_task("one"), "one", NOW));
+    let seen = ids(&pass_on, NOW);
+
+    // Under the lock, this read would never return: the lock is not reentrant.
+    pass_on
+        .answered_audited(3, Answer::Keep, &seen, NOW + 1, |_, _| {
+            assert!(!pass_on.no_roots(), "read while the audit is written");
+            Ok(())
+        })
+        .expect("kept");
+
+    assert_eq!(
+        pass_on.question(3).and_then(|question| question.answer),
+        Some(Answer::Keep)
+    );
+}
+
+#[test]
+fn a_task_that_joins_while_the_audit_is_written_refuses_the_answer_and_keeps_nothing() {
+    let pass_on = a_root();
+    assert!(pass_on.wait(3, &a_task("one"), "one", NOW));
+    let seen = ids(&pass_on, NOW);
+
+    let refused = pass_on.answered_audited(3, Answer::Run, &seen, NOW + 1, |_, _| {
+        assert!(pass_on.wait(3, &a_task("two"), "two", NOW + 1));
+        Ok(())
+    });
+
+    assert_eq!(refused, Err(changed()));
+    assert_eq!(
+        pass_on.question(3).and_then(|question| question.answer),
+        None,
+        "the list it answered for is not the list now"
+    );
+}
+
+#[test]
+fn a_task_the_person_cancels_never_starts_and_the_others_still_wait() {
+    let pass_on = a_root();
+    assert!(pass_on.wait(3, &a_task("one"), "one", NOW));
+    assert!(pass_on.wait(3, &a_task("two"), "two", NOW));
+    let before = ids(&pass_on, NOW);
+
+    let gone = pass_on.cancelled(3, before[0], NOW + 1).expect("cancelled");
+
+    assert_eq!(gone.name, "one");
+    assert_eq!(names(&pass_on, NOW + 1), ["two"]);
+    assert_eq!(
+        pass_on.answered(3, Answer::Run, &before, NOW + 2),
+        Err(changed()),
+        "an answer to the list as it was is refused"
+    );
+    assert_eq!(
+        pass_on
+            .cancelled(3, before[0], NOW + 2)
+            .map(|wanted| wanted.name),
+        Err(not_waiting()),
+        "once"
+    );
+    assert!(pass_on.due(NOW + TEN).iter().all(|one| one.name != "one"));
+}
+
+#[test]
+fn cancelling_the_last_task_of_an_unanswered_question_asks_the_next_task_afresh() {
+    let pass_on = a_root();
+    assert!(pass_on.wait(3, &a_task("one"), "one", NOW));
+    let id = ids(&pass_on, NOW)[0];
+
+    pass_on.cancelled(3, id, NOW + 1).expect("cancelled");
+
+    assert_eq!(pass_on.question(3), None, "nothing waits, nothing is asked");
+    assert_eq!(pass_on.shown(None, NOW + 1)[0].state, PassOnState::NotAsked);
+}

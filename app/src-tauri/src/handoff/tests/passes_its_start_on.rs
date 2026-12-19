@@ -748,12 +748,13 @@ fn a_policy_seen_forgets_the_answer_so_lifting_it_asks_again() {
     )
     .expect("the policy");
     // Precondition: the policy wins. The task starts sandboxed, or, on Linux, where a sandboxed
-    // Claude Code chat needs a sandbox-only profile, does not start at all: never without it.
+    // Claude Code chat needs a sandbox-only profile, is refused for that alone: never without it.
     match dispatch(&held, &id, &Tickets::default(), root, None, "while held").0 {
         Answer::Dispatched { chat, .. } => {
             assert!(not_passed_on(&held, chat), "precondition: the policy wins")
         }
-        Answer::No { .. } => {}
+        #[cfg(target_os = "linux")]
+        Answer::No { why } if why.contains("a profile for sandboxed chats only") => {}
         other => panic!("precondition: the policy wins, not {other:?}"),
     }
 
@@ -791,6 +792,7 @@ fn the_question_is_an_ask_in_the_registry_with_its_two_answers_and_the_tasks_it_
         crate::asking::AnswerPath::PassOn {
             root,
             seen: ids_of(&held, root),
+            waiting: shown_of(&held, root).waiting,
         }
     );
     let options: Vec<(&str, bool, bool)> = ask
@@ -803,9 +805,20 @@ fn the_question_is_an_ask_in_the_registry_with_its_two_answers_and_the_tasks_it_
         [("run", true, true), ("keep", false, false)],
         "Run asks a second time first, Keep is one press"
     );
+    // The task's name is a chat's words: listed on its own, never in purlis's question.
+    let crate::asking::AnswerPath::PassOn { waiting, .. } = &ask.answer else {
+        unreachable!()
+    };
+    assert_eq!(
+        waiting
+            .iter()
+            .map(|one| one.name.as_str())
+            .collect::<Vec<_>>(),
+        ["tidy up"]
+    );
     assert!(
-        ask.says.contains("tidy up"),
-        "it names the task: {}",
+        !ask.says.contains("tidy up"),
+        "the question is purlis's alone: {}",
         ask.says
     );
     assert!(ask.since.is_some());
@@ -836,4 +849,77 @@ fn under_a_policy_that_keeps_every_chat_sandboxed_the_registry_asks_nothing() {
     .expect("the policy");
 
     assert!(its_ask(&held, root).is_none(), "nothing is offered");
+}
+
+// ---- the review of #9936 ----------------------------------------------------------------------
+
+#[test]
+fn a_lapsed_question_with_nothing_waiting_is_no_ask_in_the_registry_and_the_pane_still_offers_it() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let start = 1_000_000;
+    held.chats().pass_on().clock_at(Some(start));
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+    held.chats().pass_on().clock_at(Some(start + 600));
+    assert_eq!(settled(&held, &id).len(), 1, "let go by its lapse");
+
+    assert!(
+        its_ask(&held, root).is_none(),
+        "nothing is blocked, so nothing counts"
+    );
+    assert_eq!(
+        shown_of(&held, root).state,
+        crate::passon::PassOnState::Lapsed,
+        "the pane keeps its question"
+    );
+}
+
+#[test]
+fn a_task_the_person_cancels_never_starts_and_its_asking_chat_is_told() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+    let task = ids_of(&held, root)[0];
+
+    let done = crate::passon::cancel(&held, root, task).expect("cancelled");
+
+    assert!(done.contains("'tidy up' will not start"), "{done}");
+    assert!(ids_of(&held, root).is_empty());
+    assert!(its_ask(&held, root).is_none(), "nothing waits");
+    assert!(settled(&held, &id).is_empty(), "never started");
+    let told = told_on_its_next_turn(&held, root);
+    assert!(
+        told.iter()
+            .any(|one| one.summary.contains("you cancelled it while it waited")),
+        "{told:?}"
+    );
+    assert!(
+        crate::passon::cancel(&held, root, task).is_err(),
+        "a task cancelled is cancelled once"
+    );
+}
+
+#[test]
+fn a_wait_or_a_cancel_of_chat_0_is_refused_as_no_chat_yet() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+
+    for what in [
+        What::Wait {
+            of: 0,
+            within_secs: 1,
+        },
+        What::Cancel { of: 0 },
+    ] {
+        let said = format!("{what:?}");
+        assert_eq!(
+            asks(&held, &id, root, what),
+            Answer::No {
+                why: purlis_core::dispatched::no_chat_yet()
+            },
+            "{said}"
+        );
+    }
+    assert_eq!(ids_of(&held, root).len(), 1, "the waiting task still waits");
 }

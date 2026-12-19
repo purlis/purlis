@@ -2285,6 +2285,12 @@ export const commands = {
 	 */
 	answerPassOn: (plane: PlaneId, root: number, run: boolean, seen: number[]) => typedError<string, string>(__TAURI_INVOKE("answer_pass_on", { plane, root, run, seen })),
 	/**
+	 *  **The person's Cancel of task `id`, waiting on root chat `root`'s question** (#9842): it
+	 *  never starts, and the chat that asked for it is told on its next turn. Their press in the
+	 *  window alone.
+	 */
+	cancelPassOnTask: (plane: PlaneId, root: number, id: number) => typedError<string, string>(__TAURI_INVOKE("cancel_pass_on_task", { plane, root, id })),
+	/**
 	 *  **Moves chat `session` to the runner of pool `to`, or here where `to` is `null`** (#2048):
 	 *  checked now, and prepared in the background while the chat keeps working; the window then
 	 *  asks [`move_chat_now`] at its next pause. Refused, in a sentence, for a chat that does not
@@ -7149,9 +7155,11 @@ performing: string | null } |
 /**
  *  `answer_pass_on` for root chat `root`, running its tasks for Run and keeping them
  *  sandboxed for Keep, sent `seen`, the numbers of the tasks the ask listed (#9839): the
- *  core refuses it where those are not the tasks waiting now.
+ *  core refuses it where those are not the tasks waiting now. `waiting` is those tasks, each
+ *  by its name and the start of its brief: a chat's words, which the row draws as a list of
+ *  its own, apart from purlis's question, never spliced into it.
  */
-{ via: "pass-on"; root: number; seen: number[] } | 
+{ via: "pass-on"; root: number; seen: number[]; waiting: WaitingShown[] } | 
 /**  Nothing the window can send: the person answers in the chat. */
 { via: "in-its-pane" };
 

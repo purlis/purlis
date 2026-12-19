@@ -3380,3 +3380,35 @@ fn what_a_chat_said_masked_again_is_handed_once_to_whoever_keeps_it_past_the_win
     );
     assert!(ledger.said_masked_again().is_empty());
 }
+
+#[test]
+fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
+    // #9842: a task waiting on its chat's question about the sandbox has no number, and 0 is
+    // no chat's: a reader of the rows as data must not take it for one.
+    let row = Row {
+        chat: NO_NUMBER_KNOWN,
+        name: "tidy up".to_owned(),
+        persona: Some("steward".to_owned()),
+        place: "alpha".to_owned(),
+        state: State::Waiting.say(),
+        age_secs: None,
+        by_person: false,
+        branch: None,
+        branch_stands: None,
+        notes_waiting: None,
+        long: false,
+        last_note: None,
+        noted_secs: None,
+        waits_to_start: true,
+        finished: false,
+        liveness: None,
+    };
+
+    let json = serde_json::to_value(&row).expect("it serializes");
+
+    assert_eq!(json.get("chat"), None, "{json}");
+    let back: Row = serde_json::from_value(json).expect("it reads back");
+    assert_eq!(back, row);
+    let numbered = serde_json::to_value(Row { chat: 8, ..row }).expect("it serializes");
+    assert_eq!(numbered.get("chat"), Some(&serde_json::json!(8)));
+}

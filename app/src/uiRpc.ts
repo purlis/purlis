@@ -975,6 +975,7 @@ export const commands = {
 	restartChatWithoutSandbox: __WINDOW_ONLY_RESULT,
 	chatsPassOn: __WINDOW_ONLY_RESULT,
 	answerPassOn: __WINDOW_ONLY_RESULT,
+	cancelPassOnTask: __WINDOW_ONLY_RESULT,
 	moveChat: __WINDOW_ONLY_RESULT,
 	moveChatNow: __WINDOW_ONLY_RESULT,
 	/**  **This project's chat moves** (#2048), as the window draws them when it is drawn anew. */
@@ -3498,9 +3499,11 @@ performing: string | null } |
 /**
  *  `answer_pass_on` for root chat `root`, running its tasks for Run and keeping them
  *  sandboxed for Keep, sent `seen`, the numbers of the tasks the ask listed (#9839): the
- *  core refuses it where those are not the tasks waiting now.
+ *  core refuses it where those are not the tasks waiting now. `waiting` is those tasks, each
+ *  by its name and the start of its brief: a chat's words, which the row draws as a list of
+ *  its own, apart from purlis's question, never spliced into it.
  */
-{ via: "pass-on"; root: number; seen: number[] } | 
+{ via: "pass-on"; root: number; seen: number[]; waiting: WaitingShown[] } | 
 /**  Nothing the window can send: the person answers in the chat. */
 { via: "in-its-pane" };
 

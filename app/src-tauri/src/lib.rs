@@ -3393,6 +3393,24 @@ async fn answer_pass_on(
     .await
 }
 
+/// **The person's Cancel of task `id`, waiting on root chat `root`'s question** (#9842): it
+/// never starts, and the chat that asked for it is told on its next turn. Their press in the
+/// window alone.
+#[tauri::command]
+#[specta::specta]
+async fn cancel_pass_on_task(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    root: u32,
+    id: u32,
+) -> Result<String, String> {
+    let held = planes.held(&plane)?;
+    crate::answer("cancel_pass_on_task", "cancelling the task", move || {
+        passon::cancel(&held, root, id)
+    })
+    .await
+}
+
 /// **Starts chat `session` again without the sandbox** (#1342, #7612): the person's answer to
 /// the one question every place a chat is shown asks, for this one chat's next run, on its
 /// conversation. Audited as any opt-out is (`trust.sandbox.off`), with the `reason` they typed, and
