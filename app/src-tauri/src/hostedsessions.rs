@@ -2437,6 +2437,8 @@ struct Shared {
     runner_down: std::sync::atomic::AtomicBool,
     /// Whether it last said it resumes a send (1.114).
     runner_resumes: std::sync::atomic::AtomicBool,
+    /// Whether it last said it records a send's cut, so a first send may be the tips (1.118).
+    runner_cuts: std::sync::atomic::AtomicBool,
     /// Whether it says it will not link to it again.
     runner_gave_up: std::sync::atomic::AtomicBool,
     /// Who is told what this link hears of the runner its host relays it to (#2496).
@@ -3655,10 +3657,13 @@ impl HostLink {
             named: None,
             left: Duration::MAX,
         };
-        self.send_code_within(project, repo, refs, checkout, bundle, whole)
+        self.send_code_within(project, repo, refs, checkout, bundle, Vec::new(), whole)
     }
 
-    /// One try of a send of a repository's code, which has `left` of its time (#9347).
+    /// One try of a send of a repository's code, which has `left` of its time (#9347). `shallow`
+    /// names the commits the bundle carries without their parents, for the runner to record first
+    /// (1.118, #9929): none but where it said it does ([`Self::cut`]).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn send_code_within(
         &self,
         project: &str,
@@ -3666,6 +3671,7 @@ impl HostLink {
         refs: Vec<session::CodeRef>,
         checkout: Option<String>,
         bundle: Option<&Path>,
+        shallow: Vec<String>,
         this: ThisTry,
     ) -> Result<Vec<session::CodeRef>, NotSent> {
         let ThisTry { named, left } = this;
@@ -3689,7 +3695,7 @@ impl HostLink {
         self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
-                    .take_code_held(&project, &repo, transfer, refs, checkout, given)
+                    .take_code_cut(&project, &repo, transfer, refs, checkout, given, shallow)
                     .await
             })
         })
@@ -3965,6 +3971,8 @@ impl HostLink {
             Answer::Code { heads, abilities } => {
                 let resumes = abilities.contains(&session::Ability::Resumes);
                 self.shared.runner_resumes.store(resumes, Ordering::SeqCst);
+                let cuts = abilities.contains(&session::Ability::CutsShallow);
+                self.shared.runner_cuts.store(cuts, Ordering::SeqCst);
                 Ok(Some(session::HeadsHeld { heads, abilities }))
             }
             _ => Err("the runner did not say which commits it holds".to_owned()),
@@ -3974,6 +3982,16 @@ impl HostLink {
     /// Whether the runner last said it resumes a send (#9355).
     pub(crate) fn runner_resumes(&self) -> bool {
         self.shared.runner_resumes.load(Ordering::SeqCst)
+    }
+
+    /// **How a send that stands on nothing the runner holds is cut** (#9929): the tips alone where
+    /// the runner last said it records a cut, else the whole history.
+    pub(crate) fn cut(&self) -> purlis_core::codelink::Cut {
+        if self.shared.runner_cuts.load(Ordering::SeqCst) {
+            purlis_core::codelink::Cut::Tips
+        } else {
+            purlis_core::codelink::Cut::Whole
+        }
     }
 
     /// **How much the runner holds of the send `id`** (1.114), and those bytes' SHA-256. One
@@ -5276,6 +5294,31 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A message the person sent a chat from their phone (#9764): kept for the chat's next
+            // turn off the runtime, since it may type purlis's line into the chat.
+            Told::Pushed(Pushed::DeliverMessage(message)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&message.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::asks::AskOutcome;
+                    let question = message.question;
+                    let outcome = match here {
+                        Some(here) => crate::off_the_window_background(
+                            "a_message_from_a_phone",
+                            "keeping a message the person sent from their phone",
+                            move || Ok(here.deliver(&message)),
+                        )
+                        .await
+                        .unwrap_or(AskOutcome::NotKnown {}),
+                        None => AskOutcome::Gone {},
+                    };
+                    let _ = client
+                        .call(Command::MessageDelivered { question, outcome })
+                        .await;
+                });
+            }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
             // The paired phones: the window asks for them where it shows them (#9758).
@@ -5324,6 +5367,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 shared.runner_down.store(true, Ordering::SeqCst);
                 // The runner that comes back is asked what it can do before it is told.
                 shared.runner_resumes.store(false, Ordering::SeqCst);
+                shared.runner_cuts.store(false, Ordering::SeqCst);
                 if key_changed || gone || refused || host_key_changed {
                     shared.runner_gave_up.store(true, Ordering::SeqCst);
                 }
@@ -7474,6 +7518,17 @@ impl SessionHost for HostedSessions {
             }
             _ => said(Err(HostUnknown::LinkLost)),
         }
+    }
+
+    /// The host's id of a chat on this machine's host. None from a runner's host: a phone
+    /// reaches only this machine's (#9764).
+    fn program_of(&self, id: u32) -> Option<String> {
+        if self.kept_on_the_runner {
+            return None;
+        }
+        lock(&self.running)
+            .get(&id)
+            .map(|program| program.id.clone())
     }
 
     /// Every chat of a pool's runner's host is that runner's: it records their turns where the

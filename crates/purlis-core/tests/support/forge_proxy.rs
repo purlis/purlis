@@ -38,15 +38,7 @@ impl CredentialSource for Creds {
             account: None,
         })
     }
-
-    /// Why it would have none, so that a test sees where the sentence reaches (#9729).
-    fn none_said(&self, host: &str) -> Option<String> {
-        Some(format!("{STAND_IN_NONE_SAID} {host}"))
-    }
 }
-
-/// What the stand-in source says when it has no credential: [`Creds`]' `none_said`.
-pub const STAND_IN_NONE_SAID: &str = "The stand-in has no sign-in for";
 
 /// Which repo each GraphQL object id is in. Its type is the one the id says ([`typename_of`]).
 #[derive(Default)]

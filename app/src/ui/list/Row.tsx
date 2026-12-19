@@ -123,8 +123,9 @@ function useHeardInOption(kind: HeardKind, when: boolean, given?: string): strin
   return id;
 }
 
-/** The sizes a row is drawn at: 24, 28 and 32 px at the default text size and density. */
-export const ROW_SIZES = ["sm", "md", "lg"] as const;
+/** The sizes a row is drawn at: 24, 28 and 32 px at the default text size and density, and a
+ *  finger's, at least 44 px at any. */
+export const ROW_SIZES = ["sm", "md", "lg", "touch"] as const;
 export type RowSize = (typeof ROW_SIZES)[number];
 
 /** What every slot takes: what it holds, and a place in its row (never a look). */

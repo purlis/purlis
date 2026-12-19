@@ -1,0 +1,263 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/** The phone layout (#9763): what an answer waits for, what it never sends, and what is never
+ *  drawn. Its look, keyboard and axe are its stories' (`Phone.stories.tsx`). */
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DRAWN_JUST_NOW } from "./AskPage";
+import type { Acted, Ask, Home, Shown, Unlock, Unlocked } from "./home";
+import { Phone } from "./Phone";
+import { INSTALL, NOT_WHOLE, sampleHome, sampleUnlock, SHOWN, withAsks } from "./sample";
+import { NOT_KNOWN } from "./said";
+
+afterEach(cleanup);
+
+/** A promise and the way to settle it. */
+function later<T>() {
+  let settle!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => {
+    settle = resolve;
+  });
+  return { promise, settle };
+}
+
+function phone({
+  shown = withAsks([INSTALL]),
+  home = {},
+  unlock = sampleUnlock,
+  settleMs = 0,
+}: { shown?: Shown; home?: Partial<Home>; unlock?: Unlock; settleMs?: number } = {}) {
+  const act = vi.fn<Home["act"]>(() =>
+    Promise.resolve<Acted>({ class: "done", outcome: { done: {} } }),
+  );
+  const held = sampleHome({ act, ...home });
+  const draw = (now: Shown) => (
+    <Phone shown={now} home={held} unlock={unlock} settleMs={settleMs} />
+  );
+  const { rerender } = render(draw(shown));
+  return { act, user: userEvent.setup(), show: (now: Shown) => rerender(draw(now)) };
+}
+
+const row = (name: RegExp) => screen.getByRole("row", { name });
+const button = (name: string) => screen.getByRole("button", { name });
+const openTheAsk = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(row(/^Order page: Run this command/));
+  await screen.findByRole("heading", { level: 2, name: "Order page" });
+};
+
+describe("the Inbox", () => {
+  it("lists what runs out first before what has waited longest, and counts it", () => {
+    phone({ shown: SHOWN });
+    const waiting = screen.getByRole("grid", { name: "Waiting for you" });
+    const names = within(waiting)
+      .getAllByRole("row")
+      .map((one) => one.getAttribute("aria-label")?.split(":")[0]);
+    expect(names).toEqual(["Order page", "Opening hours › Release", "Price import"]);
+    expect(screen.getByText("3 asks wait for you")).toBeInTheDocument();
+  });
+
+  it("offers no answer in the list", () => {
+    phone({ shown: SHOWN });
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+  });
+
+  it("says Quiet and away only where the home reports them", () => {
+    const { show } = phone({ shown: SHOWN });
+    expect(screen.queryByText(/Quiet|away/)).toBeNull();
+    const { now } = SHOWN.snapshot;
+    show({ ...SHOWN, marks: { quiet: { until: now + 5_400 }, away: { since: now - 3_600 } } });
+    expect(screen.getByText("Quiet is on for another 2h.")).toBeInTheDocument();
+    expect(screen.getByText("You've been away from your computer for 1h.")).toBeInTheDocument();
+  });
+});
+
+describe("an ask's answers", () => {
+  it("sends an Allow only once the phone is unlocked, with its proof and the ask's digest", async () => {
+    const unlocked = later<Unlocked>();
+    const { act: acts, user } = phone({ unlock: () => unlocked.promise });
+    await openTheAsk(user);
+    await user.click(button("Allow once"));
+    expect(screen.getByText("Unlock your phone to answer: Allow once.")).toBeInTheDocument();
+    expect(acts).not.toHaveBeenCalled();
+    await act(async () => unlocked.settle({ is: "unlocked", proof: "signed" }));
+    await screen.findByText("Answered: Allow once.");
+    const { project, chat, ask, digest } = INSTALL;
+    expect(acts).toHaveBeenCalledExactlyOnceWith(
+      { answer: { project, chat, ask, digest, answer: "allow" } },
+      "signed",
+    );
+  });
+
+  it("sends a Deny with no unlock", async () => {
+    const unlock = vi.fn(sampleUnlock);
+    const { act: acts, user } = phone({ unlock });
+    await openTheAsk(user);
+    await user.click(button("Deny"));
+    await screen.findByText("Answered: Deny.");
+    expect(unlock).not.toHaveBeenCalled();
+    expect(acts).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing on an Allow drawn just now, and says so", async () => {
+    const unlock = vi.fn(sampleUnlock);
+    const { act: acts, user } = phone({ unlock, settleMs: 60_000 });
+    await openTheAsk(user);
+    await user.click(button("Allow once"));
+    expect(screen.getByText(DRAWN_JUST_NOW)).toBeInTheDocument();
+    expect(unlock).not.toHaveBeenCalled();
+    expect(acts).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when the unlock answers after Cancel", async () => {
+    const unlocked = later<Unlocked>();
+    const { act: acts, user } = phone({ unlock: () => unlocked.promise });
+    await openTheAsk(user);
+    await user.click(button("Allow once"));
+    await user.click(button("Cancel"));
+    await act(async () => unlocked.settle({ is: "unlocked", proof: "signed" }));
+    expect(acts).not.toHaveBeenCalled();
+    expect(button("Allow once")).toBeInTheDocument();
+  });
+
+  it("sends nothing when the unlock answers after the card was left", async () => {
+    const unlocked = later<Unlocked>();
+    const { act: acts, user } = phone({ unlock: () => unlocked.promise });
+    await openTheAsk(user);
+    await user.click(button("Allow once"));
+    await user.click(button("Back to Inbox"));
+    await act(async () => unlocked.settle({ is: "unlocked", proof: "signed" }));
+    expect(acts).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when the ask changed under the unlock, and asks for it to be read again", async () => {
+    const unlocked = later<Unlocked>();
+    const { act: acts, user, show } = phone({ unlock: () => unlocked.promise });
+    await openTheAsk(user);
+    await user.click(button("Allow once"));
+    show(withAsks([{ ...INSTALL, digest: "a2", says: "rm -rf shop" }]));
+    await act(async () => unlocked.settle({ is: "unlocked", proof: "signed" }));
+    expect(acts).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("This changed while you had it open. Read it again."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("rm -rf shop", { selector: ".phone-says" })).toBeInTheDocument();
+  });
+
+  it("sends nothing when the computer was lost and came back under the unlock", async () => {
+    const unlocked = later<Unlocked>();
+    const shown = withAsks([INSTALL]);
+    const { act: acts, user, show } = phone({ shown, unlock: () => unlocked.promise });
+    await openTheAsk(user);
+    await user.click(button("Allow once"));
+    show({ ...shown, reached: false });
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    show(shown);
+    await act(async () => unlocked.settle({ is: "unlocked", proof: "signed" }));
+    expect(acts).not.toHaveBeenCalled();
+    expect(button("Allow once")).toBeInTheDocument();
+  });
+
+  it("offers Try again when the phone was not unlocked", async () => {
+    const answers: Unlocked[] = [{ is: "declined" }, { is: "unlocked", proof: "signed" }];
+    const { act: acts, user } = phone({
+      unlock: () => Promise.resolve(answers.shift() ?? { is: "declined" }),
+    });
+    await openTheAsk(user);
+    await user.click(button("Allow once"));
+    await screen.findByText("Your phone wasn't unlocked, so nothing was sent.");
+    expect(acts).not.toHaveBeenCalled();
+    await user.click(button("Try again"));
+    await screen.findByText("Answered: Allow once.");
+  });
+
+  it("offers no Allow for an ask not shown whole, and says to open it on the computer", async () => {
+    const { user } = phone({ shown: withAsks([NOT_WHOLE]) });
+    await user.click(row(/^Price import:/));
+    await screen.findByText(/Open it on your computer to read it whole/);
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(button("Deny")).toBeInTheDocument();
+  });
+
+  it("offers no answer while the computer is not reached", async () => {
+    const { user } = phone({ shown: { ...withAsks([INSTALL]), reached: false } });
+    await openTheAsk(user);
+    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+  });
+
+  it("never says an answer was sent when the home did not answer", async () => {
+    const { user } = phone({ home: { act: () => Promise.reject(new Error("lost")) } });
+    await openTheAsk(user);
+    await user.click(button("Deny"));
+    await screen.findByText(NOT_KNOWN);
+  });
+
+  it("keeps what came of an answer once the home lets the ask go", async () => {
+    const { user, show } = phone();
+    await openTheAsk(user);
+    await user.click(button("Deny"));
+    await screen.findByText("Answered: Deny.");
+    show(withAsks([]));
+    expect(screen.getByText("Answered: Deny.")).toBeInTheDocument();
+  });
+
+  it("draws a character nobody would see as its mark", async () => {
+    const hidden: Ask = { ...INSTALL, says: "npm install \u202eevil" };
+    const { user } = phone({ shown: withAsks([hidden]) });
+    await user.click(row(/^Order page:/));
+    await screen.findByText("npm install ⟦U+202E⟧evil", { selector: ".phone-says" });
+  });
+});
+
+describe("what a chat made", () => {
+  const openFooter = async (user: ReturnType<typeof userEvent.setup>) => {
+    const chats = screen.getByRole("grid", { name: "Chats" });
+    await user.click(within(chats).getByRole("row", { name: /^Footer links/ }));
+    await screen.findByText(/All 14 tests pass/);
+  };
+
+  it("goes from a chat to a changed file and back, a screen at a time", async () => {
+    const { user } = phone({ shown: SHOWN });
+    await openFooter(user);
+    await user.click(button("See what changed"));
+    await user.click(await screen.findByRole("row", { name: /map\.png/ }));
+    await screen.findByText("This file isn't text, so its change can't be shown");
+    await user.click(button("Back to What changed"));
+    await user.click(button("Back to Footer links"));
+    await user.click(button("Back to Inbox"));
+    await waitFor(() => expect(row(/^Footer links, website/)).toHaveFocus());
+  });
+
+  it.each([
+    ["report", "The report can't be shown on a phone"],
+    ["changes", "The list of changes can't be shown on a phone"],
+    ["screen", "The screen can't be shown on a phone"],
+  ] as const)("says to open a %s it could not mask on the computer", async (what, said) => {
+    const { user } = phone({
+      shown: SHOWN,
+      home: { [what]: () => Promise.resolve({ masked: false }) },
+    });
+    const chats = screen.getByRole("grid", { name: "Chats" });
+    await user.click(within(chats).getByRole("row", { name: /^Footer links/ }));
+    if (what === "changes") await user.click(button("See what changed"));
+    if (what === "screen") await user.click(button("See its screen"));
+    await screen.findByText(said);
+    expect(screen.getByText(/Open the chat on your computer to read it/)).toBeInTheDocument();
+  });
+
+  it("offers to read again what the home did not send", async () => {
+    const report = vi
+      .fn<Home["report"]>()
+      .mockRejectedValueOnce(new Error("lost"))
+      .mockResolvedValue({ masked: true, shown: {} });
+    const { user } = phone({ shown: SHOWN, home: { report } });
+    const chats = screen.getByRole("grid", { name: "Chats" });
+    await user.click(within(chats).getByRole("row", { name: /^Footer links/ }));
+    await screen.findByText("The report couldn't be read");
+    await user.click(button("Try again"));
+    await screen.findByText("This chat has reported nothing yet");
+  });
+});

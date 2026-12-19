@@ -1559,19 +1559,13 @@ fn always_allow_on_a_pool_that_changed_before_it_was_kept_keeps_nothing_and_says
 }
 
 #[test]
-fn the_pane_says_an_always_allow_held_for_this_run_or_not_kept_and_records_the_one_not_kept() {
-    let recorded = std::cell::Cell::new(0);
-    let record = || recorded.set(recorded.get() + 1);
-
+fn the_pane_says_an_always_allow_held_for_this_run_or_not_kept() {
     assert_eq!(
-        always_allowed_said(Some(Keeping::Kept), "kubectl", "builds", &record),
+        always_allowed_said(Some(Keeping::Kept), "kubectl", "builds"),
         Ok(None)
     );
-    assert_eq!(
-        always_allowed_said(None, "kubectl", "builds", &record),
-        Ok(None)
-    );
-    let held = always_allowed_said(Some(Keeping::ForThisRun), "kubectl", "builds", &record)
+    assert_eq!(always_allowed_said(None, "kubectl", "builds"), Ok(None));
+    let held = always_allowed_said(Some(Keeping::ForThisRun), "kubectl", "builds")
         .expect("an Allow held for this run went through")
         .expect("and says so");
     assert!(
@@ -1583,7 +1577,6 @@ fn the_pane_says_an_always_allow_held_for_this_run_or_not_kept_and_records_the_o
         held.allowed_list,
         "it names the Allowed list, whose row says so"
     );
-    assert_eq!(recorded.get(), 0, "an Allow that holds is no removal");
 
     let not = always_allowed_said(
         Some(Keeping::NotKept(
@@ -1591,14 +1584,60 @@ fn the_pane_says_an_always_allow_held_for_this_run_or_not_kept_and_records_the_o
         )),
         "kubectl",
         "builds",
-        &record,
     )
     .expect_err("said");
     assert!(
         not.contains("kept no Always allow for kubectl: pool builds changed before it was kept"),
         "{not}"
     );
-    assert_eq!(recorded.get(), 1, "the record says it was not kept");
+}
+
+/// #9840: the run tells the record what came of an Always allow, however long keeping took: a
+/// press that stopped listening still has its grant taken back where it was not kept on this
+/// machine, and one kept leaves the grant as it is.
+#[test]
+fn the_record_hears_what_came_of_an_always_allow_after_its_press_stopped_listening() {
+    let recorded = |kept: &Keeping| {
+        let removals = Arc::new(Mutex::new(Vec::new()));
+        let audit: AuditOwned = {
+            let removals = removals.clone();
+            Arc::new(move |_, audited| {
+                assert!(!audited.granted, "only a removal follows the grant");
+                assert_eq!(audited.target, "devops: kubectl on builds");
+                removals.lock().unwrap().push(audited.level);
+                Ok(())
+            })
+        };
+        recorded_after_the_grant(audit, 6, "devops: kubectl on builds".to_owned())(kept);
+        removals.lock().unwrap().clone()
+    };
+    assert!(recorded(&Keeping::Kept).is_empty(), "a kept Allow stands");
+    assert_eq!(
+        recorded(&Keeping::ForThisRun),
+        [purlis_core::sandbox::grant::Level::Machine],
+        "held for this run only: no grant on this machine"
+    );
+    assert_eq!(
+        recorded(&Keeping::NotKept("the pool changed".to_owned())),
+        [purlis_core::sandbox::grant::Level::Machine]
+    );
+
+    // Through the run: the press stops listening before the run keeps it.
+    let (tools, nowhere) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let run = deciding_with(tools.clone(), nowhere, builds("a"), false);
+    let asked = the_run_asked(&tools);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let record: Recorder = {
+        let heard = heard.clone();
+        Box::new(move |kept: &Keeping| heard.lock().unwrap().push(kept.clone()))
+    };
+    let (_, told) = tools
+        .answer_always_recorded(6, asked.run, record)
+        .expect("it waits");
+    tools.no_longer_told(6, asked.run);
+    drop(told);
+    came(&run);
+    assert_eq!(*heard.lock().unwrap(), [Keeping::ForThisRun]);
 }
 
 #[test]
@@ -1649,6 +1688,53 @@ fn keep_off_keeps_no_standing_allow_and_allow_this_run_keeps_none() {
     }
 
     assert!(allows.tool_grants(a_project()).is_empty());
+}
+
+/// #9840: a chat that closes while its Always allow is kept stops its press hearing, and the
+/// run still tells the record what came of it; a run that gave up as the press came tells the
+/// record it was not kept.
+#[test]
+fn the_record_of_an_always_allow_hears_its_end_after_its_chat_closed_or_its_run_gave_up() {
+    let tools = PoolTools::default();
+    let heard: Arc<Mutex<Vec<Keeping>>> = Arc::default();
+    let recorder = || -> Recorder {
+        let heard = heard.clone();
+        Box::new(move |kept: &Keeping| heard.lock().unwrap().push(kept.clone()))
+    };
+    let (tell, told) = std::sync::mpsc::channel();
+    tools.keeping.lock().unwrap().insert(
+        (6, 1),
+        Telling {
+            tell: Some(tell),
+            record: recorder(),
+        },
+    );
+    tools.forget(6);
+    tools.told_kept(6, 1, Keeping::ForThisRun);
+    assert_eq!(*heard.lock().unwrap(), [Keeping::ForThisRun]);
+    assert!(
+        told.try_recv().is_err(),
+        "the closed chat's press hears nothing"
+    );
+
+    tools.keeping.lock().unwrap().insert(
+        (6, 2),
+        Telling {
+            tell: None,
+            record: recorder(),
+        },
+    );
+    tools.gave_up(6, 2, "the time is up");
+    assert_eq!(
+        heard.lock().unwrap().last(),
+        Some(&Keeping::NotKept("the time is up".to_owned()))
+    );
+    tools.gave_up(6, 3, "the time is up");
+    assert_eq!(
+        heard.lock().unwrap().len(),
+        2,
+        "a run with no press tells nothing"
+    );
 }
 
 #[test]

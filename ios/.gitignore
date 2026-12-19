@@ -1,0 +1,5 @@
+# Made by build.sh: the web page's build, the bridge's library and bindings, Xcode's output.
+/web/node_modules
+/dist/
+/target/
+xcuserdata/

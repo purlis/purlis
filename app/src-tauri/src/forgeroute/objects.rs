@@ -1033,8 +1033,8 @@ impl<T: CredentialSource> CredentialSource for Shared<T> {
         self.0.refused(request, refused)
     }
 
-    fn none_said(&self, host: &str) -> Option<String> {
-        self.0.none_said(host)
+    fn none_said(&self, request: &CredentialRequest) -> Option<String> {
+        self.0.none_said(request)
     }
 }
 

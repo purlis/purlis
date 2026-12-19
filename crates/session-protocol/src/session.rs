@@ -794,10 +794,40 @@ use crate::view::{Limits, Views};
 /// code made ([`Command::PairPhone`], answered [`Answer::PairingCode`], #9760), confirms the phone
 /// that used it by the number the phone shows ([`Command::ConfirmPhone`]) and cancels it
 /// ([`Command::CancelPairing`]). None of it is relayed, since a runner has no phones.
+///
+/// 1.117 has a host hand the window a message the person sent a chat from a paired phone
+/// (#9764): [`Pushed::DeliverMessage`], to a window's link of 1.117 or later that holds the
+/// chat's project ([`DELIVERS_MESSAGES`]), answered with [`Command::MessageDelivered`]. A host
+/// with no such window refuses the phone's message, and a host before 1.117 never pushes one.
+///
+/// 1.118 has a first send of code be the tips alone (#9929, ADR 0078 as amended 2026-12-19).
+/// `take_code` may name `shallow`, the commits its bundle carries without their parents, cut by
+/// git at depth 1 on the client; the host records each it does not hold in the repository's
+/// `shallow` file before it takes the bundle, and puts the file back where git refuses the take.
+/// A host before 1.118 ignores the field and git refuses such a bundle there, so a window sends
+/// one the history whole ([`CUTS_SHALLOW`]). A host says it cuts only where its code records a
+/// cut ([`Ability::CutsShallow`]).
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 116,
+    minor: 118,
 };
+
+/// The version whose window delivers a message from a phone (#9764).
+pub const DELIVERS_MESSAGES: Version = Version {
+    major: 1,
+    minor: 117,
+};
+
+/// The version whose host records a send's cut commits, so a first send may be the tips alone
+/// (#9929).
+pub const CUTS_SHALLOW: Version = Version {
+    major: 1,
+    minor: 118,
+};
+
+/// **The most commits one `take_code` may name as cut** (1.118, #9929): each is a line the host
+/// writes into a repository's `shallow` file.
+pub const MOST_SHALLOW: usize = 64;
 
 /// The version whose host first pairs phones (M82, ADR 0136).
 pub const PAIRS_PHONES: Version = Version {
@@ -1445,6 +1475,10 @@ pub enum Command {
     /// ([`Pushed::CarryAnswer`], 1.115). Answered [`Answer::Done`], also where nobody waits for
     /// it any more.
     AnswerCarried { question: u64, outcome: AskOutcome },
+    /// **The window took, or could not take, the message the host handed it** as `question`
+    /// ([`Pushed::DeliverMessage`], 1.117, #9764): [`AskOutcome::Done`] once it is kept for the
+    /// chat's next turn. Answered [`Answer::Done`], also where nobody waits for it any more.
+    MessageDelivered { question: u64, outcome: AskOutcome },
     /// **Follow the asks the host holds** (1.115, #9756), on a link that subscribed: the changes
     /// after the cursor `since`, or, without one or where the host cannot continue from it, a new
     /// snapshot, each pushed in order on the link's subscription ([`Pushed::Asks`],
@@ -1866,6 +1900,13 @@ pub enum Command {
         /// repository it is refused at once rather than queued for its turn.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits: bool,
+        /// **The commits the bundle carries without their parents** (1.118, #9929): a send that
+        /// stands on nothing the host holds is the tips alone, and the host records these in the
+        /// repository's `shallow` file before it takes the bundle. At most
+        /// [`crate::session::MOST_SHALLOW`]. A host before 1.118 does not read it, so a window
+        /// sends one the history whole ([`CUTS_SHALLOW`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shallow: Vec<String>,
     },
     /// The host writes a git bundle of `repo`'s branches back to the client (1.34, #2046): on a
     /// code stream named `transfer`, leaving out every commit `have` reaches, and shuts it once
@@ -3873,7 +3914,18 @@ impl Answer {
                 heads,
                 abilities: abilities
                     .into_iter()
-                    .filter(|ability| *ability != Ability::FetchForge)
+                    .filter(|ability| {
+                        *ability != Ability::FetchForge && *ability != Ability::CutsShallow
+                    })
+                    .collect(),
+            },
+            // Only a link that carries `take_code`'s `shallow` is told the host records a cut
+            // (#9929): over a relay before 1.118 the field would be dropped on the way.
+            Answer::Code { heads, abilities } if version < CUTS_SHALLOW => Answer::Code {
+                heads,
+                abilities: abilities
+                    .into_iter()
+                    .filter(|ability| *ability != Ability::CutsShallow)
                     .collect(),
             },
             answer => answer,
@@ -3988,6 +4040,9 @@ pub enum Ability {
     FetchForge,
     /// It keeps what an ended send brought and takes the rest ([`Command::CodeResume`], 1.114).
     Resumes,
+    /// It records the commits a `take_code` names as cut, so a first send may be the tips alone
+    /// (1.118, #9929): said only to a link of [`CUTS_SHALLOW`] or later.
+    CutsShallow,
     /// An ability of a later minor this one does not know.
     #[serde(other)]
     Unknown,
@@ -3998,6 +4053,7 @@ pub const ABILITIES: &[Ability] = &[
     Ability::TypedRefusals,
     Ability::FetchForge,
     Ability::Resumes,
+    Ability::CutsShallow,
 ];
 
 /// **What a host holds of a repository, and what it can do** (`heads_held`, 1.100 and 1.109):
@@ -4162,6 +4218,11 @@ pub enum Pushed {
     /// ([`Command::AnswerCarried`]). This machine's own host's word alone: a relaying host hands
     /// on none a runner's host says.
     CarryAnswer(AnswerToCarry),
+    /// **Deliver this message from a phone** (1.117, #9764): pushed to a window's link that holds
+    /// the chat's project, which keeps it for the chat's next turn and says so
+    /// ([`Command::MessageDelivered`]). This machine's own host's word alone, as
+    /// [`Pushed::CarryAnswer`] is.
+    DeliverMessage(crate::phones::MessageToDeliver),
     /// **Something of the phones paired with this host changed** (1.116, M82): one was removed,
     /// linked or let go. A client asks again ([`Command::Phones`]). Pushed to a link that
     /// subscribed, whose scope reads them and which speaks 1.116.
@@ -4308,6 +4369,7 @@ wire_words!(Command {
     Answer => "answer",
     HoldAsks => "hold_asks",
     AnswerCarried => "answer_carried",
+    MessageDelivered => "message_delivered",
     FollowAsks => "follow_asks",
     Phones => "phones",
     RemovePhone => "remove_phone",
@@ -4409,7 +4471,9 @@ impl Command {
             Command::Write { .. } => Power::Write,
             Command::Resize { .. } => Power::Resize,
             Command::Answer { .. } => Power::Answer,
-            Command::HoldAsks { .. } | Command::AnswerCarried { .. } => Power::HoldAsks,
+            Command::HoldAsks { .. }
+            | Command::AnswerCarried { .. }
+            | Command::MessageDelivered { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
             Command::SetRoute { .. }
             | Command::PairPhone
@@ -4522,7 +4586,7 @@ impl Pushed {
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
             Pushed::Asks(_) | Pushed::AskChanged(_) => Some(Power::FollowAsks),
-            Pushed::CarryAnswer(_) => Some(Power::HoldAsks),
+            Pushed::CarryAnswer(_) | Pushed::DeliverMessage(_) => Some(Power::HoldAsks),
             Pushed::PhonesChanged {} => Some(Power::Phones),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
@@ -4611,6 +4675,7 @@ wire_words!(Pushed {
     Asks => "asks",
     AskChanged => "ask_changed",
     CarryAnswer => "carry_answer",
+    DeliverMessage => "deliver_message",
     PhonesChanged => "phones_changed",
 });
 
@@ -5042,8 +5107,9 @@ impl Lane {
             | Command::OpenChatsOf { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
-            // Never behind the answer it ends the wait of (1.115).
+            // Never behind the answer it ends the wait of (1.115), nor the message (1.117).
             | Command::AnswerCarried { .. }
+            | Command::MessageDelivered { .. }
             // A read, and what waits for no other command (1.116).
             | Command::Phones
             | Command::RemovePhone { .. }
@@ -5687,6 +5753,17 @@ impl Client {
             .await
     }
 
+    /// **Says what became of the message the host handed this window** as `question` (1.117,
+    /// #9764).
+    pub async fn message_delivered(
+        &self,
+        question: u64,
+        outcome: AskOutcome,
+    ) -> Result<(), CallError> {
+        self.done(Command::MessageDelivered { question, outcome })
+            .await
+    }
+
     /// **The phones paired with the host** (1.116, #9758).
     pub async fn phones(&self) -> Result<PhonesNow, CallError> {
         match self.call(Command::Phones).await? {
@@ -6096,6 +6173,7 @@ impl Client {
             moving: false,
             held: None,
             waits: false,
+            shallow: Vec::new(),
         })
         .await
     }
@@ -6119,6 +6197,34 @@ impl Client {
             moving: false,
             held,
             waits: false,
+            shallow: Vec::new(),
+        })
+        .await
+    }
+
+    /// [`Client::take_code_held`], naming `shallow`, the commits the bundle carries without their
+    /// parents, for the host to record first (1.118, #9929).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn take_code_cut(
+        &self,
+        project: &str,
+        repo: &str,
+        transfer: u64,
+        refs: Vec<CodeRef>,
+        checkout: Option<String>,
+        held: Option<CodeHeld>,
+        shallow: Vec<String>,
+    ) -> Result<Vec<CodeRef>, CallError> {
+        self.code(Command::TakeCode {
+            project: project.to_owned(),
+            repo: repo.to_owned(),
+            transfer,
+            refs,
+            checkout,
+            moving: false,
+            held,
+            waits: false,
+            shallow,
         })
         .await
     }
@@ -6142,6 +6248,7 @@ impl Client {
             moving: true,
             held: None,
             waits: false,
+            shallow: Vec::new(),
         })
         .await
     }
@@ -6165,6 +6272,7 @@ impl Client {
             moving: true,
             held,
             waits: false,
+            shallow: Vec::new(),
         })
         .await
     }
@@ -6843,6 +6951,7 @@ impl Subscribed {
                 | Pushed::Asks(_)
                 | Pushed::AskChanged(_)
                 | Pushed::CarryAnswer(_)
+                | Pushed::DeliverMessage(_)
                 | Pushed::PhonesChanged {} => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));

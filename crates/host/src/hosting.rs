@@ -783,6 +783,8 @@ struct State {
     asked: u64,
     /// The asks the windows gave this host to hold, and who follows them (#9756).
     asks: crate::asks::Book,
+    /// The messages from phones handed to a window and not yet said of (#9764).
+    deliveries: of_phones::Deliveries,
     /// The window that started this host, if one did.
     window: Option<Window>,
     /// Each project being saved, at the place it is held: one saver each (#2002, #2178).
@@ -822,6 +824,8 @@ struct Subscriber {
     downloads: bool,
     /// Whether its link is told that the paired phones changed (1.116, #9758).
     phones: bool,
+    /// Whether its link delivers a message from a phone (1.117, #9764): a window's.
+    delivers: bool,
 }
 
 /// A chat's confinement the host holds (#1999), whose it is, and who may act on it (#2444).
@@ -3050,16 +3054,6 @@ impl Hosting {
         }
         // Where it runs, for a start the host composed: what its project's saver waits on.
         let cwd = spec.cwd.clone();
-        // A chat in a branch folder this host made: told before the program runs, so none of its
-        // commits is asked of the window (#9608).
-        if let (Some(channel), Some(_), Some(folder)) = (&channel, &start.branch_folder, &cwd) {
-            channel.commits_in(
-                number,
-                folder,
-                start.persona.as_deref(),
-                start.program.as_deref(),
-            );
-        }
         // Whether what it starts outside its group ends with it, kept for a crash's settling.
         let ends_strays = spec.ends_what_left_its_group;
         // How it runs sandboxed, read from what is started and the confinement that holds it
@@ -3072,6 +3066,21 @@ impl Hosting {
                 .any(|held| held.owner == Owner::Program(program.clone()));
             self.inner.compose.sandbox_of(&spec, confined)
         };
+        // A chat in a branch folder this host made: told before the program runs, so none of its
+        // commits or updates is asked of the window (#9608, #9923), and judged by the sandbox
+        // this host runs it in.
+        if let (Some(channel), Some(made), Some(folder)) = (&channel, &start.branch_folder, &cwd) {
+            channel.commits_in(&crate::InABranchFolder {
+                number,
+                folder,
+                persona: start.persona.as_deref(),
+                chat: start.program.as_deref(),
+                env: &spec.env,
+                name: made.name.as_deref(),
+                email: made.email.as_deref(),
+                sandboxed: !matches!(sandbox, session::RunSandbox::Off),
+            });
+        }
         // Starting a program opens a terminal and forks: off the runtime.
         let hosting = self.clone();
         let running = match tokio::task::spawn_blocking(move || hosting.inner.run.run(spec)).await {
@@ -5027,6 +5036,7 @@ impl session::Host for Hosting {
                 moving,
                 held,
                 waits,
+                shallow,
             } => {
                 let way = crate::code::Way::In {
                     refs,
@@ -5034,6 +5044,7 @@ impl session::Host for Hosting {
                     moving,
                     held,
                     waits,
+                    shallow,
                 };
                 self.move_code(&project, repo, transfer, way, peer).await
             }
@@ -5397,6 +5408,12 @@ impl session::Host for Hosting {
                 self.state().asks.carried(link_of(peer), question, outcome);
                 Ok(Answer::Done)
             }
+            Command::MessageDelivered { question, outcome } => {
+                self.state()
+                    .deliveries
+                    .said(link_of(peer), question, outcome);
+                Ok(Answer::Done)
+            }
             Command::FollowAsks { since } => self.follow_asks(since.as_ref(), peer),
             Command::Phones => self.phones_now().await,
             Command::RemovePhone { device } => self.remove_phone(device, peer.scope()).await,
@@ -5486,6 +5503,8 @@ impl session::Host for Hosting {
                 self.asks_now(),
                 &mut telling(&state.subscribers),
             );
+            // A message it took and did not say the end of: not known (#9764).
+            state.deliveries.link_gone(link_of(peer));
         }
         self.grades_of_a_link_gone(link_of(peer));
         // The last window going: what ends with its window ends first, and is gone before its
@@ -5550,6 +5569,8 @@ impl session::Host for Hosting {
                 downloads: peer.version() >= session::KNOWS_ENGINE_DOWNLOADS
                     && peer.scope().may(Power::Browser),
                 phones: peer.version() >= session::PAIRS_PHONES && peer.scope().may(Power::Phones),
+                delivers: peer.version() >= session::DELIVERS_MESSAGES
+                    && peer.scope().may(Power::HoldAsks),
             });
             if peer.scope() == Scope::LocalUi {
                 note_a_window(&mut state, link_of(peer));

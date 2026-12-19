@@ -181,3 +181,78 @@ fn a_document_naming_a_repo_that_is_never_served_is_refused_as_no_sign_in_though
         );
     }
 }
+
+/// A source with no sign-in for `acme/app`, saying so by the repo, that serves `acme/lib`.
+struct NoneForApp;
+
+impl CredentialSource for NoneForApp {
+    fn credential_for(&self, request: &CredentialRequest) -> Result<Credential, CredentialError> {
+        match request.repo.as_str() {
+            "acme/lib" => Ok(Credential {
+                token_kind: TokenKind::Oauth,
+                secret: Secret::new("lib-token".to_owned()),
+                account: Some("account-1".to_owned()),
+            }),
+            _ => Err(CredentialError::Unavailable),
+        }
+    }
+
+    fn none_said(&self, request: &CredentialRequest) -> Option<String> {
+        Some(format!("no sign-in serves {}", request.repo))
+    }
+}
+
+/// #9840: why a request had no sign-in is its own. A document over two repos on one host, the
+/// first with no credential and the second with one, is told the first's reason, and requests
+/// for each repo are each told theirs, whatever was asked between them.
+#[test]
+fn why_there_was_no_sign_in_travels_with_the_request_it_belongs_to() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::proxy::Refusal;
+    let proxy = ForgeProxy::new(Box::new(NoneForApp), Box::new(Objects::default()));
+    let chat = ChatId::new("chat");
+    let sentinel = proxy.enrol(
+        &chat,
+        vec![
+            AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main").unwrap(),
+            AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/lib", "main").unwrap(),
+        ],
+    );
+    let mut h = headers(Auth::Bearer(sentinel.expose()));
+    h.push(("Content-Type".into(), "application/json".into()));
+    let send = |head: &RequestHead, body: &[u8]| {
+        proxy.handle_told(
+            &chat,
+            &Inbound {
+                head,
+                headers: &h,
+                body,
+            },
+        )
+    };
+    let graphql_head = RequestHead::new("POST", "api.github.com", 443, "/graphql");
+
+    let (out, told) = send(&graphql_head, &graphql(BOTH, serde_json::json!({})));
+    assert!(
+        matches!(out, Outcome::Refused(Refusal::NoCredential)),
+        "{out:?}"
+    );
+    assert_eq!(told.as_deref(), Some("no sign-in serves acme/app"));
+
+    // The repo that is served, asked between two refusals, clears nothing of theirs.
+    let lib = RequestHead::new("GET", "api.github.com", 443, "/repos/acme/lib");
+    let (out, told) = send(&lib, b"");
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+    assert_eq!(told, None, "a request sent has nothing to tell");
+    let app = RequestHead::new("GET", "api.github.com", 443, "/repos/acme/app");
+    let (out, told) = send(&app, b"");
+    assert!(
+        matches!(out, Outcome::Refused(Refusal::NoCredential)),
+        "{out:?}"
+    );
+    assert_eq!(told.as_deref(), Some("no sign-in serves acme/app"));
+    assert_eq!(
+        proxy.no_sign_in_said(&chat, &h, told),
+        Some("no sign-in serves acme/app".to_owned())
+    );
+}

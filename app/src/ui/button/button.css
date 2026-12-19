@@ -283,6 +283,20 @@
   padding-inline: var(--space-5);
 }
 
+/* **touch** (#9763): a finger's target, at least 44 CSS px each way whatever the text size and
+   density, which is Apple's least and over WCAG 2.5.8's. Its words break over lines rather than
+   push a phone's page sideways, so 44 is its least height and never its most. */
+[data-scope="button"][data-part="root"][data-size="touch"] {
+  block-size: auto;
+  min-block-size: max(44px, var(--size-control));
+  min-inline-size: 44px;
+  padding-block: var(--space-2);
+  padding-inline: var(--space-5);
+  line-height: var(--line-height-tight);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* A button that reads as a link is as tall as its words, so it can stand in a sentence: a target
    inline in text is exempt from the target size (WCAG 2.5.8). */
 [data-scope="button"][data-part="root"][data-variant="link"][data-size] {
@@ -375,4 +389,8 @@
 
 [data-scope="button-row"][data-wraps][data-size="lg"] > [data-scope="button"][data-part="root"] {
   min-block-size: calc(var(--size-control) + var(--space-2));
+}
+
+[data-scope="button-row"][data-wraps][data-size="touch"] > [data-scope="button"][data-part="root"] {
+  min-block-size: max(44px, var(--size-control));
 }

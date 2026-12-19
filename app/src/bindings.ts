@@ -2280,10 +2280,16 @@ export const commands = {
 	/**
 	 *  **The person's answer to root chat `root`'s question** (#7612 part 2): `run` to run its tasks
 	 *  of its persona without the sandbox too, else keep them sandboxed, having read the tasks `seen`
-	 *  waiting on it. Their press in the window alone, audited before anything changes; the tasks
-	 *  waiting then start, and the asking chats are told.
+	 *  waiting on it, by their numbers in it (#9842). Their press in the window alone, audited once it
+	 *  is accepted; the tasks waiting then start, and the asking chats are told.
 	 */
-	answerPassOn: (plane: PlaneId, root: number, run: boolean, seen: string[]) => typedError<string, string>(__TAURI_INVOKE("answer_pass_on", { plane, root, run, seen })),
+	answerPassOn: (plane: PlaneId, root: number, run: boolean, seen: number[]) => typedError<string, string>(__TAURI_INVOKE("answer_pass_on", { plane, root, run, seen })),
+	/**
+	 *  **The person's Cancel of task `id`, waiting on root chat `root`'s question** (#9842): it
+	 *  never starts, and the chat that asked for it is told on its next turn. Their press in the
+	 *  window alone.
+	 */
+	cancelPassOnTask: (plane: PlaneId, root: number, id: number) => typedError<string, string>(__TAURI_INVOKE("cancel_pass_on_task", { plane, root, id })),
 	/**
 	 *  **Moves chat `session` to the runner of pool `to`, or here where `to` is `null`** (#2048):
 	 *  checked now, and prepared in the background while the chat keeps working; the window then
@@ -4874,12 +4880,10 @@ export const commands = {
 	/**  **Keeps that this setup goes on with pool `name`**, once it has made it. */
 	poolSetupPool: (name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { name })),
 	/**
-	 *  **Add a pool** (#6256): starts a new pool's setup, unless one was started and not finished.
-	 *  `true` where setup goes on with that one, for the tab to say so with Start over.
+	 *  **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
+	 *  left unfinished; a pool such a setup made is offered on its own row in Pools.
 	 */
-	poolSetupAdd: () => typedError<boolean, string>(__TAURI_INVOKE("pool_setup_add")),
-	/**  **Start over** (#6256): forgets the unfinished setup, and keeps any pool it made. */
-	poolSetupStartOver: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_start_over")),
+	poolSetupAdd: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_add")),
 	/**
 	 *  **The command that does what the Pool step's button would do with `adding`**: See what this
 	 *  does, from the value the button sends (Q30). It reads nothing and changes nothing.
@@ -4922,6 +4926,24 @@ export const commands = {
 	 *  one link can tell (#4719). It changes nothing.
 	 */
 	poolSetupSizes: (plane: PlaneId, pool: string) => typedError<PoolSetupSizes, string>(__TAURI_INVOKE("pool_setup_sizes", { plane, pool })),
+	/**
+	 *  **This workspace's largest clone against pool `pool`'s limit** (#9925), Try it's: the clone
+	 *  of `workspace`, or of the project's first workspace where the tab is filed in none, whose refs
+	 *  reach the most, and, where that is over the pool's Largest code sent to a runner, the limit
+	 *  hit. None where the project has no workspace or no clone. It changes nothing.
+	 */
+	poolSetupCodeSize: (plane: PlaneId, pool: string, workspace: string | null) => typedError<{
+	/**  The workspace measured. */
+	workspace: string,
+	/**  Its largest clone, by name. */
+	clone: string,
+	/**  What that clone's refs reach, in MiB: the most a send of its whole history carries. */
+	mib: number,
+	/**  The pool's Largest code sent to a runner in force, where `mib` is over it. */
+	limit_mib: number | null,
+	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
+	over: PoolSetupOver | null,
+} | null, string>(__TAURI_INVOKE("pool_setup_code_size", { plane, pool, workspace })),
 	/**
 	 *  **Keeps that the person skipped step `step` on pool `pool`, or takes the skip back.** Refused
 	 *  for a step the ones after it need.
@@ -7146,6 +7168,14 @@ performing: string | null } |
  *  which draws exactly what the core read and hands back its digest (#7685).
  */
 { via: "held-act"; ask: number } | 
+/**
+ *  `answer_pass_on` for root chat `root`, running its tasks for Run and keeping them
+ *  sandboxed for Keep, sent `seen`, the numbers of the tasks the ask listed (#9839): the
+ *  core refuses it where those are not the tasks waiting now. `waiting` is those tasks, each
+ *  by its name and the start of its brief: a chat's words, which the row draws as a list of
+ *  its own, apart from purlis's question, never spliced into it.
+ */
+{ via: "pass-on"; root: number; seen: number[]; waiting: WaitingShown[] } | 
 /**  Nothing the window can send: the person answers in the chat. */
 { via: "in-its-pane" };
 
@@ -7755,7 +7785,13 @@ export type AskSource =
  *  changes CI files or a fork. The chat did not do it: the person's two presses make it,
  *  with their own sign-in, on its card in Asks (`HeldActAsks`).
  */
-"held-act";
+"held-act" | 
+/**
+ *  **The question about a chat's tasks' sandbox** (#7612 part 2, #9839): a chat the person
+ *  runs without the sandbox asks once whether its own persona's tasks run without it too.
+ *  Run asks a second time first, and Keep them sandboxed is one press.
+ */
+"pass-on";
 
 /**
  *  Every ask a project holds open, as the window lists them: the whole list each time, so the
@@ -8955,7 +8991,12 @@ at: string | null; cause: string; protection: StartProtection | null } |
  *  The chat's sandbox was lifted for a run (`off`) or put back on (`on`), and who did it:
  *  `actor_kind` `human`, `host` or `agent`, and the actor's word.
  */
-{ kind: "protection_changed"; at: string | null; change: string; actor_kind: string; actor: string } | 
+{ kind: "protection_changed"; at: string | null; change: string; actor_kind: string; actor: string; 
+/**
+ *  The reason the person typed for a lift (#9813): their words, drawn as inert text.
+ *  None where none was typed.
+ */
+reason: string | null } | 
 /**  The chat raised an ask, by its group's word. */
 { kind: "ask_raised"; at: string | null; ask: string } | 
 /**
@@ -15117,11 +15158,8 @@ export type PassOnShown = {
 	/**  The persona its tasks would run as. */
 	persona: string,
 	state: PassOnState,
-	/**
-	 *  The tasks waiting on its question, by their names, in the order they asked. Each a task's
-	 *  own name, drawn as text.
-	 */
-	waiting: string[],
+	/**  The tasks waiting on its question, in the order they asked: what an answer names back. */
+	waiting: WaitingShown[],
 	/**
 	 *  Why a policy keeps every task sandboxed here, in its own words: then nothing is asked and
 	 *  nothing is offered. Null where none does.
@@ -16476,6 +16514,11 @@ export type PoolRow = {
 	 *  has it; left out for the rest, which have no forward to open.
 	 */
 	warms_on_open?: boolean | null,
+	/**
+	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
+	 *  Finish setup. Left out once one has.
+	 */
+	unfinished?: boolean | null,
 };
 
 /**  One step's next action. */
@@ -16518,6 +16561,23 @@ export type PoolSetupCheckTook = {
 	cause: string,
 	took_ms: number | null,
 	waiting_on: string | null,
+};
+
+/**
+ *  **A workspace's largest clone against a pool's limit** (#9925): a send checks each clone on
+ *  its own, so the largest is the one named, with the limit it is over, where it is.
+ */
+export type PoolSetupCodeSize = {
+	/**  The workspace measured. */
+	workspace: string,
+	/**  Its largest clone, by name. */
+	clone: string,
+	/**  What that clone's refs reach, in MiB: the most a send of its whole history carries. */
+	mib: number,
+	/**  The pool's Largest code sent to a runner in force, where `mib` is over it. */
+	limit_mib: number | null,
+	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
+	over: PoolSetupOver | null,
 };
 
 /**  The kubeconfig's contexts, by name alone, for Where's Options on a cluster (#4492). */
@@ -16642,7 +16702,7 @@ export type PoolSetupMachine = {
 	took?: PoolSetupCheckTook[] | null,
 };
 
-/**  A limit a profile is over. */
+/**  A limit a profile, or a workspace's code (#9925), is over. */
 export type PoolSetupOver = {
 	/**  The limit's key, as `pool_limit_set` takes it. */
 	key: string,
@@ -16738,6 +16798,11 @@ export type PoolSetupShown = {
 	 *  reads this once it is on `main`.
 	 */
 	pool_state?: PoolSetupPoolState | null,
+	/**
+	 *  **The machine the pool's runner is on, or is made on** (#9925): `this Mac` (or `this
+	 *  machine`), or the host of a pool on another machine, for the Pool step to name.
+	 */
+	machine?: string | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */
@@ -24037,6 +24102,19 @@ export type WaitingProject = {
 	plane: string,
 	chats: number,
 	views: number,
+};
+
+/**  **One task waiting on a root's question** (#9842), as the window lists it. */
+export type WaitingShown = {
+	/**  Its number in the question: what an answer names, and what marks it new in the list. */
+	id: number,
+	/**  The task's own name. A chat's words, drawn as text. */
+	name: string,
+	/**
+	 *  The start of its brief, as one line, so two tasks of one name are told apart. A chat's
+	 *  words, drawn as text.
+	 */
+	brief: string,
 };
 
 /**  A task waiting for disk (design §5.5). */

@@ -445,6 +445,7 @@ pub(crate) fn listed_for(
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
             finished: false,
             // A launch could not start it again: no program of it runs, and this app cannot
             // reach it until the person starts it (#3900).
