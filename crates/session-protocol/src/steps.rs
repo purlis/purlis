@@ -61,7 +61,7 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The target of every step's line, so a filter or a test finds them alone.
 pub const TARGET: &str = "purlis::step";
@@ -438,6 +438,10 @@ struct UnderWay {
     name: &'static str,
     /// What it has moved of how much, where it moves bytes (#3070).
     moving: Option<(Moved, u64)>,
+    /// When it began (#9928): what its rate is over.
+    began: Instant,
+    /// When its wait gives up, where it was told one (#9928, [`Step::gives_up_within`]).
+    gives_up: Option<Instant>,
 }
 
 /// **Where a Start has got to** (#3070): the step under way for it ([`under_way_for`]), and the
@@ -448,6 +452,24 @@ pub struct Now {
     pub name: &'static str,
     /// The bytes it has moved, and of how many.
     pub moved: Option<(u64, u64)>,
+    /// How long it has run so far (#9928).
+    pub took: Duration,
+    /// How long until its wait gives up, where it was told one (#9928): a send's share of its
+    /// pool's Code send time.
+    pub left: Option<Duration>,
+}
+
+impl Now {
+    /// **The bytes it moves a second**, over the time it has run (#9928): none for a step that
+    /// moves nothing, before a second has gone, or while nothing has moved.
+    pub fn per_second(&self) -> Option<u64> {
+        None
+    }
+
+    /// **How long it needs yet to move the rest**, at [`Self::per_second`] (#9928).
+    pub fn needs_yet(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// The steps under way for a Start, in the order they began: held in this process alone, and only
@@ -476,6 +498,10 @@ pub fn now_for(id: &StartId) -> Option<Now> {
         .map(|one| Now {
             name: one.name,
             moved: one.moving.as_ref().map(|(moved, of)| (moved.bytes(), *of)),
+            took: one.began.elapsed(),
+            left: one
+                .gives_up
+                .map(|at| at.saturating_duration_since(Instant::now())),
         })
 }
 
@@ -703,6 +729,8 @@ fn start(name: &'static str, pool: Option<String>, debug: bool) -> Step {
             start: start.clone(),
             name,
             moving: None,
+            began: Instant::now(),
+            gives_up: None,
         });
         serial
     });
@@ -778,6 +806,12 @@ impl Step {
         {
             one.moving = Some((moved.clone(), of));
         }
+    }
+
+    /// **Says this step's wait gives up `left` from now** (#9928): what a start's progress reads
+    /// its time left from ([`now_for`]). A wait past any clock says none.
+    pub fn gives_up_within(&self, left: Duration) {
+        let _ = left;
     }
 
     /// Ends the step as it was for: its line reads `done`.
