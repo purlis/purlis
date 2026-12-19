@@ -5888,12 +5888,38 @@ impl HostedSessions {
         its_code_is_there: bool,
         workspace: Option<&str>,
     ) -> Result<(), String> {
+        self.sends_the_workspace_leaving(link, project, its_code_is_there, workspace, None)
+    }
+
+    /// [`Self::sends_the_workspace`], but for the clone `leaving` (by its name), whose branch
+    /// folder the chat stands in: that branch goes alone ([`Self::sends_the_branch_folder`]),
+    /// and the clone's own checkout does not go at all (#10018).
+    fn sends_the_workspace_leaving(
+        &self,
+        link: &Arc<HostLink>,
+        project: &str,
+        its_code_is_there: bool,
+        workspace: Option<&str>,
+        leaving: Option<&str>,
+    ) -> Result<(), String> {
         match (self.kept_on_the_runner, its_code_is_there, workspace) {
-            (true, false, Some(workspace)) => {
-                crate::runnercode::send_workspace(link, project, &self.root, workspace, &self.sent)
-            }
+            (true, false, Some(workspace)) => crate::runnercode::send_workspace(
+                link, project, &self.root, workspace, leaving, &self.sent,
+            ),
             _ => Ok(()),
         }
+    }
+
+    /// **The branch folder a chat stands in**, by its workspace, where its start is on a runner
+    /// that keeps the project: None for a chat in no branch folder.
+    fn branch_folder_of(
+        &self,
+        named: &crate::host::Named,
+    ) -> Option<(String, session::BranchFolder)> {
+        self.kept_on_the_runner
+            .then_some(named.folder.as_deref())
+            .flatten()
+            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.root, cwd))
     }
 
     /// **The branch folder a chat stands in, sent to its pool's runner** (#9608): its branch
@@ -5905,12 +5931,8 @@ impl HostedSessions {
         link: &Arc<HostLink>,
         project: &str,
         named: &crate::host::Named,
+        stands: Option<(String, session::BranchFolder)>,
     ) -> Result<Option<session::BranchFolder>, String> {
-        let stands = self
-            .kept_on_the_runner
-            .then_some(named.folder.as_deref())
-            .flatten()
-            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.root, cwd));
         let Some((workspace, folder)) = stands else {
             return Ok(None);
         };
@@ -7611,13 +7633,21 @@ impl SessionHost for HostedSessions {
             return Err(SANDBOXED_ON_A_RUNNER.to_owned());
         }
         let (link, project) = self.link_of_a_start()?;
-        self.sends_the_workspace(
+        // The clone whose branch folder the chat stands in goes as that branch alone: its own
+        // checkout, often a `main` left far behind, is no part of the chat (#10018).
+        let stands_in = self.branch_folder_of(named);
+        let leaving = stands_in
+            .as_ref()
+            .filter(|(workspace, _)| named.workspace.as_deref() == Some(workspace.as_str()))
+            .map(|(_, folder)| folder.repo.as_str());
+        self.sends_the_workspace_leaving(
             &link,
             &project,
             named.its_code_is_there,
             named.workspace.as_deref(),
+            leaving,
         )?;
-        let branch_folder = self.sends_the_branch_folder(&link, &project, named)?;
+        let branch_folder = self.sends_the_branch_folder(&link, &project, named, stands_in)?;
         let stands = branch_folder
             .as_ref()
             .map(|folder| (folder.repo.clone(), folder.branch.clone()));

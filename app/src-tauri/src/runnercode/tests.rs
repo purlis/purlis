@@ -653,8 +653,15 @@ impl World {
             .sessions
             .link_of_a_start_in_a_test()
             .expect("held, its own code sent");
-        crate::runnercode::send_workspace(&link, &project, &self.root, "app", &Sent::default())
-            .expect("sent");
+        crate::runnercode::send_workspace(
+            &link,
+            &project,
+            &self.root,
+            "app",
+            None,
+            &Sent::default(),
+        )
+        .expect("sent");
     }
 
     /// Where the runner keeps this project.
@@ -1114,14 +1121,16 @@ fn a_reconnect_followed_by_a_start_sends_nothing_the_runner_already_has() {
         .sessions
         .link_of_a_start_in_a_test()
         .expect("held, its own code sent");
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
+        .expect("sent");
     crate::runnercode::send(&link, &project, &world.root, "", &sent).expect("sent");
     assert!(world.taken.bytes() > 0, "the first send carries the code");
 
     // The link goes and comes back: what was sent is forgotten, as a re-hold forgets it.
     crate::runnercode::forget(&sent);
     let before = (world.taken.bundles(), world.taken.bytes());
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
+        .expect("sent");
     crate::runnercode::send(&link, &project, &world.root, "", &sent).expect("sent");
 
     assert_eq!(
@@ -1239,7 +1248,8 @@ fn a_reconnect_followed_by_a_new_commit_sends_only_that_commit() {
     git(&web, &["commit", "-q", "-m", "big"]);
     let sent = Sent::default();
     let (link, project) = world.sessions.link_of_a_start_in_a_test().expect("held");
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
+        .expect("sent");
     let whole = world.taken.bytes();
 
     crate::runnercode::forget(&sent);
@@ -1247,7 +1257,8 @@ fn a_reconnect_followed_by_a_new_commit_sends_only_that_commit() {
     // Uncommitted on top, so its snapshot, which the runner takes, carries the new commit there.
     std::fs::write(web.join("login.rs"), "fn log_in() { done() }\n").unwrap();
     let before = world.taken.bytes();
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
+        .expect("sent");
 
     let there = world.kept().join("workspaces/app/web");
     git(&there, &["cat-file", "-e", &format!("{here}^{{commit}}")]);
@@ -1268,7 +1279,8 @@ fn a_runner_that_claims_a_commit_it_does_not_hold_is_sent_the_code_whole() {
     std::fs::write(web.join("login.rs"), "fn log_in() {}\n").unwrap();
     let sent = Sent::default();
     let (link, project) = world.sessions.link_of_a_start_in_a_test().expect("held");
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
+        .expect("sent");
 
     let here = committed(&web, "login.rs", "fn log_in() { done() }\n");
     std::fs::write(web.join("login.rs"), "fn log_in() { done(); }\n").unwrap();
@@ -1278,7 +1290,7 @@ fn a_runner_that_claims_a_commit_it_does_not_hold_is_sent_the_code_whole() {
     }]);
     crate::runnercode::forget(&sent);
     let bundles = world.taken.bundles();
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent)
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
         .expect("sent again whole, where the runner refused what left out its claim");
 
     assert_eq!(
@@ -2802,7 +2814,14 @@ async fn a_send_made_while_the_link_is_down_waits_for_link_back_and_is_taken() {
     let (link, project) = world.sessions.link_in_a_test().expect("held");
     world.faults.cuts_the_link();
     let sending = world.on_the_window(move |world| {
-        super::send_workspace(&link, &project, &world.root, "app", &Default::default())
+        super::send_workspace(
+            &link,
+            &project,
+            &world.root,
+            "app",
+            None,
+            &Default::default(),
+        )
     });
     // Real time, as the window's own thread waits in it: paused time stands still meanwhile.
     tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(1)))
