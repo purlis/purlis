@@ -52,3 +52,25 @@ body {
 .phone-foot {
   padding: 0 var(--space-5) calc(env(safe-area-inset-bottom) + var(--space-3));
 }
+
+/* The number to type on the computer (#9911): large, its digits each the same width. */
+.phone-pairing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  text-align: center;
+}
+
+.phone-pairing h2 {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}
+
+.phone-number {
+  margin: 0;
+  font-family: var(--font-mono, ui-monospace);
+  font-size: calc(var(--font-size-xl) * 2);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.15em;
+}
