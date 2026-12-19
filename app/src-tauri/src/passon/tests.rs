@@ -500,3 +500,47 @@ fn cancelling_the_last_task_of_an_unanswered_question_asks_the_next_task_afresh(
     assert_eq!(pass_on.question(3), None, "nothing waits, nothing is asked");
     assert_eq!(pass_on.shown(None, NOW + 1)[0].state, PassOnState::NotAsked);
 }
+
+#[test]
+fn a_chat_that_cancels_its_task_and_dispatches_again_never_moves_the_lapse_on() {
+    // #9983, the steward's ruling: the lapse counts from the question's first task.
+    let pass_on = a_root();
+    assert!(pass_on.wait(3, &a_task("one"), "one", NOW));
+    let id = ids(&pass_on, NOW)[0];
+    pass_on
+        .cancelled_by_its_chat(3, 3, id, NOW + TEN - 60)
+        .expect("its own task");
+    assert_eq!(pass_on.question(3), None, "nothing waits, nothing is asked");
+
+    assert!(pass_on.wait(3, &a_task("two"), "two", NOW + TEN - 30));
+
+    assert_eq!(
+        pass_on.asked_since(3),
+        Some(NOW),
+        "asked from its first task"
+    );
+    assert!(pass_on.due(NOW + TEN - 1).is_empty());
+    let due = pass_on.due(NOW + TEN);
+    assert_eq!(due.len(), 1, "let go at the first task's lapse");
+    assert_eq!(due[0].name, "two");
+    assert!(due[0].lapsed, "and it starts sandboxed");
+}
+
+#[test]
+fn a_task_asked_after_the_person_cancels_the_last_one_waits_only_until_the_first_lapse() {
+    let pass_on = a_root();
+    assert!(pass_on.wait(3, &a_task("one"), "one", NOW));
+    let id = ids(&pass_on, NOW)[0];
+    pass_on.cancelled(3, id, NOW + 1).expect("cancelled");
+
+    assert!(pass_on.wait(3, &a_task("two"), "two", NOW + TEN + 5));
+
+    assert_eq!(
+        pass_on.shown(None, NOW + TEN + 5)[0].state,
+        PassOnState::Lapsed,
+        "nobody answered within ten minutes of the first task"
+    );
+    let due = pass_on.due(NOW + TEN + 5);
+    assert_eq!(due.len(), 1);
+    assert!(due[0].lapsed);
+}

@@ -2407,7 +2407,7 @@ fn after_the_lapse_a_move_goes_ahead_and_the_moved_chat_is_told_its_shell_ended(
         .expect("its new run starts");
     let again = held
         .chats()
-        .took_over(steward, started)
+        .took_over(steward, started, None)
         .expect("the new run takes its place");
 
     told_its_shell_ended(&host, steward, again);

@@ -1164,17 +1164,13 @@ impl crate::planes::Held {
         let said = came_back_said(one.from.as_deref(), &came);
         let mut moved = Vec::new();
         for (was, new) in started {
-            match self.chats().took_over(was, new) {
+            // Its tab says it runs in its runner's sandbox where it ran without one (#9939).
+            match self.chats().took_over(was, new, one.to.as_deref()) {
                 Ok(new) => {
                     if was == session
                         && let Some(said) = &said
                     {
                         self.chats().note_on_its_tab(new, said.clone());
-                    }
-                    // **A chat that ran without the sandbox runs in its runner's** (#9939): its
-                    // tab says so, as a restart's or a wake's does. Before `was` ends below.
-                    if one.to.is_some() {
-                        self.chats().says_sandboxed_on_its_runner(was, new);
                     }
                     self.in_its_place_after_a_move(was, new);
                     crate::dispatches::moved(self, new);

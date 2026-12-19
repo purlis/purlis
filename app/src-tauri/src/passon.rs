@@ -54,6 +54,11 @@ struct Root {
     /// The persona it runs as: what its tasks must be to be passed it.
     persona: String,
     question: Option<Question>,
+    /// **When its question's first task waited**, in seconds (#9983): what its lapse counts
+    /// from for the rest of its run. A cancel that empties the question asks the next task
+    /// afresh, but never from a later time, so cancelling and dispatching again cannot keep the
+    /// question up past its lapse.
+    first_asked: Option<i64>,
     waiting: Waiting,
 }
 
@@ -130,6 +135,7 @@ impl PassOn {
             Root {
                 persona: persona.to_owned(),
                 question: None,
+                first_asked: None,
                 waiting: Waiting::default(),
             },
         );
@@ -212,7 +218,10 @@ impl PassOn {
         if one.waiting.is_full() {
             return false;
         }
-        one.question.get_or_insert_with(|| Question::asked(now));
+        // Its lapse counts from the question's first task, whatever was cancelled since (#9983).
+        let asked_at = *one.first_asked.get_or_insert(now);
+        one.question
+            .get_or_insert_with(|| Question::asked(asked_at));
         one.waiting.join(id, name, now);
         inner.next = inner.next.wrapping_add(1);
         inner.held.insert(id, wanted.clone());
@@ -332,7 +341,8 @@ impl PassOn {
     }
 
     /// Takes task `id` off root `root`'s question, under the lock: a question nobody answered
-    /// that holds no task now is asked afresh by the next one. Never settles anything.
+    /// that holds no task now is asked afresh by the next one, its lapse still counted from its
+    /// first task (#9983). Never settles anything.
     fn taken_out(inner: &mut Inner, root: u32, id: u32, now: i64) -> Result<Wanted, String> {
         let one = inner.roots.get_mut(&root).ok_or_else(|| no_root(root))?;
         if !one.waiting.remove(id, now) {
