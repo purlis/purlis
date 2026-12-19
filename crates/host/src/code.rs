@@ -738,6 +738,8 @@ pub(crate) enum Way {
         held: Option<CodeHeld>,
         /// Whether its client waits on [`session::BUSY`] itself (1.110, #9352).
         waits: bool,
+        /// The commits the bundle carries without their parents, recorded first (1.118, #9929).
+        shallow: Vec<String>,
     },
     /// The host writes it: `give_code`, with the work tree's work where `with_work`, and the
     /// repository's turns where `with_turns` (1.78, #5427).
@@ -917,6 +919,7 @@ impl Hosting {
                     moving,
                     held,
                     waits: _,
+                    shallow,
                 } => {
                     // The partial the take reads, where this send is resumable.
                     let mut partial: Option<(Arc<Partials>, Arc<Partial>)> = None;
@@ -984,9 +987,14 @@ impl Hosting {
                                 why: "a move names the branch its work tree goes onto".into(),
                                 data: None,
                             }),
-                            (false, checkout) => {
-                                code.take(&at, &repo, came, &refs, checkout.as_deref())
-                            }
+                            (false, checkout) => code.take_cut(
+                                &at,
+                                &repo,
+                                came,
+                                &refs,
+                                checkout.as_deref(),
+                                &shallow,
+                            ),
                         };
                         if let Some((partials, partial)) = &partial
                             && heads.as_ref().err().is_none_or(no_resume_mends)

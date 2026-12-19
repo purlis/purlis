@@ -2523,6 +2523,29 @@ impl purlis_host::Code for Moves {
             .map_err(code_refused)
     }
 
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[purlis_host::protocol::session::CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<Vec<purlis_host::protocol::session::CodeRef>, purlis_host::protocol::session::Refusal>
+    {
+        let at = repo_in(project, repo).map_err(code_refused)?;
+        let refs: Vec<Ref> = refs
+            .iter()
+            .map(|one| Ref {
+                name: one.name.clone(),
+                oid: one.oid.clone(),
+            })
+            .collect();
+        receive_as(&at, bundle, &refs, checkout, shallow)
+            .map(wire_refs)
+            .map_err(code_refused)
+    }
+
     fn heads_held(
         &self,
         project: &Path,

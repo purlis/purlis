@@ -123,14 +123,21 @@ fn tried(
 }
 
 /// What makes two sends of a repository the same work: the refs named, the commits left out of
-/// the bundle and the paths left out of the work.
-fn carried_by(refs: &[CodeRef], have: &[String], leave_out: &[String]) -> Vec<String> {
+/// the bundle, the paths left out of the work, and the commits it was cut at (#9929): a cut
+/// bundle is another bundle than the whole history of the same refs.
+fn carried_by(
+    refs: &[CodeRef],
+    have: &[String],
+    leave_out: &[String],
+    shallow: &[String],
+) -> Vec<String> {
     let mut have = have.to_vec();
     have.sort();
     refs.iter()
         .map(|one| format!("ref {} {}", one.name, one.oid))
         .chain(have.iter().map(|oid| format!("have {oid}")))
         .chain(leave_out.iter().map(|path| format!("leave {path}")))
+        .chain(shallow.iter().map(|oid| format!("cut {oid}")))
         .collect()
 }
 
@@ -556,18 +563,19 @@ pub(crate) fn send(
             &leave_out,
             have,
             scratch.path(),
-            codelink::Cut::Whole,
+            link.cut(),
             |sending| {
                 let refs = code_refs(sending.refs);
                 carried.clone_from(&refs);
-                let (checkout, bundle) = (sending.checkout, sending.bundle);
+                let (checkout, bundle, shallow) =
+                    (sending.checkout, sending.bundle, sending.shallow);
                 // Kept for a later send of the same work: what it names, what it was cut against
                 // and what it leaves out.
                 let keeping = Keeping::of(link, root, rel).filter(|_| bundle.is_some());
                 let (bundle_at, mut naming) = match (&keeping, bundle) {
                     (Some(keeping), Some(bundle)) => {
                         let (path, naming) =
-                            keeping.bundle(bundle, &carried_by(&refs, have, &leave_out));
+                            keeping.bundle(bundle, &carried_by(&refs, have, &leave_out, &shallow));
                         (Some(path), naming)
                     }
                     _ => (bundle.map(Path::to_path_buf), naming(link, bundle)),
@@ -578,7 +586,15 @@ pub(crate) fn send(
                     let checkout = Some(checkout.clone());
                     let named = resume::next(&mut naming, link)?;
                     let this = ThisTry { named, left };
-                    link.send_code_within(project, rel, refs.clone(), checkout, bundle, this)
+                    link.send_code_within(
+                        project,
+                        rel,
+                        refs.clone(),
+                        checkout,
+                        bundle,
+                        shallow.clone(),
+                        this,
+                    )
                 });
                 if let Some(keeping) = &keeping {
                     keeping.ended(id, landed.as_ref().err());
@@ -703,18 +719,27 @@ fn send_committed(
     let held = whole_if_refused(&have, |have| {
         let scratch = scratch()?;
         let into = scratch.path().join("ahead.bundle");
-        codelink::bundle_branch(repo, None, branch, have, &into, scratch.path())
+        codelink::bundle_branch_cut(repo, None, branch, have, &into, scratch.path(), link.cut())
             .map_err(|why| NotSent::from(why.to_string()))
             .and_then(|bundled| {
                 let bundle =
                     (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
                 let refs = code_refs(bundled.refs);
                 carried.clone_from(&refs);
+                let shallow = bundled.shallow;
                 let mut naming = naming(link, bundle);
                 tried(link, project, &rel, &mut budget, &refs, |left| {
                     let named = resume::next(&mut naming, link)?;
                     let this = ThisTry { named, left };
-                    link.send_code_within(project, &rel, refs.clone(), None, bundle, this)
+                    link.send_code_within(
+                        project,
+                        &rel,
+                        refs.clone(),
+                        None,
+                        bundle,
+                        shallow.clone(),
+                        this,
+                    )
                 })
             })
     });

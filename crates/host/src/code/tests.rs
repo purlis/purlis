@@ -635,6 +635,7 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
         moving: false,
         held,
         waits: false,
+        shallow: Vec::new(),
     };
 
     // Raised past the host's own, and never past what any send may be given.
@@ -1265,7 +1266,8 @@ async fn heads_held_answers_the_runners_abilities() {
         vec![
             session::Ability::TypedRefusals,
             session::Ability::FetchForge,
-            session::Ability::Resumes
+            session::Ability::Resumes,
+            session::Ability::CutsShallow
         ]
     );
     assert_eq!(held.abilities, session::ABILITIES);
@@ -1290,7 +1292,8 @@ async fn a_host_that_keeps_no_partials_does_not_say_it_resumes() {
         held.abilities,
         vec![
             session::Ability::TypedRefusals,
-            session::Ability::FetchForge
+            session::Ability::FetchForge,
+            session::Ability::CutsShallow
         ]
     );
 }

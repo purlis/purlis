@@ -3898,7 +3898,18 @@ impl Answer {
                 heads,
                 abilities: abilities
                     .into_iter()
-                    .filter(|ability| *ability != Ability::FetchForge)
+                    .filter(|ability| {
+                        *ability != Ability::FetchForge && *ability != Ability::CutsShallow
+                    })
+                    .collect(),
+            },
+            // Only a link that carries `take_code`'s `shallow` is told the host records a cut
+            // (#9929): over a relay before 1.118 the field would be dropped on the way.
+            Answer::Code { heads, abilities } if version < CUTS_SHALLOW => Answer::Code {
+                heads,
+                abilities: abilities
+                    .into_iter()
+                    .filter(|ability| *ability != Ability::CutsShallow)
                     .collect(),
             },
             answer => answer,
@@ -4013,6 +4024,9 @@ pub enum Ability {
     FetchForge,
     /// It keeps what an ended send brought and takes the rest ([`Command::CodeResume`], 1.114).
     Resumes,
+    /// It records the commits a `take_code` names as cut, so a first send may be the tips alone
+    /// (1.118, #9929): said only to a link of [`CUTS_SHALLOW`] or later.
+    CutsShallow,
     /// An ability of a later minor this one does not know.
     #[serde(other)]
     Unknown,
@@ -4023,6 +4037,7 @@ pub const ABILITIES: &[Ability] = &[
     Ability::TypedRefusals,
     Ability::FetchForge,
     Ability::Resumes,
+    Ability::CutsShallow,
 ];
 
 /// **What a host holds of a repository, and what it can do** (`heads_held`, 1.100 and 1.109):

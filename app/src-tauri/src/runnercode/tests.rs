@@ -763,6 +763,35 @@ fn a_workspaces_clones_reach_the_runner_before_a_chat_starts_there_and_its_commi
     );
 }
 
+/// #9929: **a first send is the branch's tip alone**, which the runner holds as a shallow clone,
+/// and a commit made there on it still comes home.
+#[test]
+fn a_first_send_to_a_runner_is_the_branchs_tip_alone_and_its_commits_still_come_home() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    committed(&web, "login.rs", "fn log_in() {}\n");
+    let here = git(&web, &["rev-parse", "fix-login"]);
+
+    world.sends_its_clones();
+
+    let there = world.kept().join("workspaces/app/web");
+    assert_eq!(git(&there, &["rev-parse", "refs/heads/fix-login"]), here);
+    assert_eq!(
+        git(&there, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+    assert_eq!(git(&there, &["rev-list", "--count", "fix-login"]), "1");
+    let on_the_runner = committed(&there, "login.rs", "fn log_in() { done() }\n");
+    assert_eq!(
+        world.sessions.fetch_back("app", "builds"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        git(&web, &["rev-parse", "refs/remotes/builds/fix-login"]),
+        on_the_runner
+    );
+}
+
 impl World {
     /// The clone `web` of `app` holds 256 KiB that does not compress and is sent to the runner,
     /// whose chat then commits there: the clone here, the one there, and that commit.
