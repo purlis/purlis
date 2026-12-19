@@ -19,12 +19,14 @@ import { sourceFiles, SRC, withoutComments } from "./guards.testkit";
  * The source is read as text: a `main` or `alternative` object literal whose whole `isDisabled`
  * expression names a busy flag is found, and so is one whose expression names a `const` of the
  * file that does, one level down (`const ready = … && !making`, then `isDisabled: !ready`,
- * #9953).
+ * #9953). Each `{ … }` branch of a `main` given by a condition is read as one (#9953's
+ * re-check). Not read: a `main` built elsewhere and passed by name or by a call, and a `const`
+ * two levels down.
  */
 
 /** The names a busy flag goes by in the window's source. */
 const BUSY =
-  /\b(?:busy|pending|loading|checking|saving|running|sending|deleting|making|removing|working|adding|creating|marking|writing|renaming|pinning|unpinning|stopping|starting|signing|answering|publishing|opening|closing|copying|moving|updating|applying|submitting|fetching)\b/;
+  /\b(?:busy|pending|loading|checking|saving|running|sending|deleting|making|removing|working|adding|creating|marking|writing|renaming|pinning|unpinning|stopping|starting|signing|answering|publishing|opening|closing|copying|moving|updating|applying|submitting|fetching|comparing|pairing|regenerating)\b/;
 
 /**
  * Names that read as a busy flag in one answer but say what its act lacks, not that it is at
@@ -38,6 +40,10 @@ const NOT_AT_WORK: readonly { file: string; action: string; name: string }[] = [
   // A secret's value leaves its box at the press, so from then on it is in the call: what the
   // act has, not its busy flag, which its `"aria-disabled"` says (#9953).
   { file: "VaultTab.tsx", action: "doing", name: "writing" },
+  // The studio's busy is another change at work, never this dialog's: Review and Remove source
+  // close the dialog as they are pressed, and the tooltip says why while busy holds them.
+  { file: "SkillSources.tsx", action: "Review", name: "busy" },
+  { file: "SkillSources.tsx", action: "Remove source", name: "busy" },
 ];
 
 /** The names `NOT_AT_WORK` leaves in the answer `action` of `file`: one listed by its words, or
@@ -49,16 +55,52 @@ const notAtWorkIn = (file: string, action: string): string[] => {
   ).map((one) => one.name);
 };
 
-/** The `main` and `alternative` object literals in `text`: `main={{ … }}` and `main: { … }`. */
+/**
+ * The `main` and `alternative` object literals in `text`: `main={{ … }}` and `main: { … }`, and
+ * each `{ … }` branch of one given by a condition (`main={a ? { … } : { … }}`).
+ */
 function actions(text: string): string[] {
-  return [...text.matchAll(/\b(?:main|alternative)(?:=\{|:\s*)\{/g)].map((found) => {
-    let at = found.index + found[0].length;
-    for (let depth = 1; depth > 0 && at < text.length; at++) {
-      if (text[at] === "{") depth++;
-      else if (text[at] === "}") depth--;
-    }
-    return text.slice(found.index + found[0].length, at - 1);
+  return [...text.matchAll(/\b(?:main|alternative)(?:=\{|:)\s*/g)].flatMap((found) => {
+    const start = found.index + found[0].length;
+    return literals(text.slice(start, endOf(text, start)));
   });
+}
+
+/**
+ * Where the expression that starts at `start` ends: at the comma or the closing bracket at its
+ * own depth. Brackets are counted plainly, as a `{ … }` in a string is rare in an answer.
+ */
+function endOf(text: string, start: number): number {
+  let depth = 0;
+  for (let at = start; at < text.length; at++) {
+    const c = text[at];
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) {
+      if (depth === 0) return at;
+      depth--;
+    } else if ((c === "," || c === ";") && depth === 0) return at;
+  }
+  return text.length;
+}
+
+/** The bodies of the object literals at the top of `expression`: itself, when it is one, or each
+ *  branch of a condition that is one. A call or a name gives none. */
+function literals(expression: string): string[] {
+  const bodies: string[] = [];
+  let depth = 0;
+  let open = -1;
+  for (let at = 0; at < expression.length; at++) {
+    const c = expression[at];
+    if ("([{".includes(c)) {
+      if (depth === 0 && c === "{") open = at;
+      depth++;
+    } else if (")]}".includes(c)) {
+      depth--;
+      if (depth === 0 && c === "}" && open >= 0) bodies.push(expression.slice(open + 1, at));
+      if (depth === 0) open = -1;
+    }
+  }
+  return bodies;
 }
 
 /**
@@ -219,6 +261,15 @@ describe("a main action at work (#9835)", () => {
     expect(busyIn(`${why}main={{ isDisabled: why !== undefined || saving, tooltip: why }}`)).toBe(
       1,
     );
+  });
+
+  it("reads each branch of a main or an alternative given by a condition", () => {
+    const either =
+      "main={opened ? { isDisabled: opening } : { isDisabled: !ready, 'aria-busy': making }}";
+    expect(busyIn(either)).toBe(1);
+    expect(busyIn("alternative: shown ? { isDisabled: comparing } : undefined,")).toBe(1);
+    expect(busyIn("main={a ? { isDisabled: sending } : { isDisabled: saving }}")).toBe(2);
+    expect(busyIn("main={make({ isDisabled: busy })}")).toBe(0);
   });
 
   it("reads the nearest const of a name before the answer, as each dialog of a file has its own", () => {

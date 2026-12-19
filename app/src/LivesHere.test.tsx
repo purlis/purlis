@@ -3,7 +3,14 @@
 
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render as renderBare, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render as renderBare,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { Channel } from "@tauri-apps/api/core";
@@ -237,6 +244,26 @@ describe("a project that lives only on this machine (#1820)", () => {
     );
     await person.click(within(dialog).getByRole("button", { name: "Retry" }));
     await vi.waitFor(() => expect(publishing.published()).toHaveLength(2));
+  });
+
+  it("keeps the keyboard on Publish while it publishes and through a refusal, pressed once (#9953)", async () => {
+    const publishing = core();
+    render(<LivesHere plane={PLANE} />);
+    const { person, dialog } = await openPublish();
+    const publish = within(dialog).getByRole("button", { name: "Publish" });
+    act(() => publish.focus());
+    await person.keyboard("{Enter}");
+    await vi.waitFor(() => expect(publishing.published()).toHaveLength(1));
+    await waitFor(() => expect(publish).toHaveAttribute("aria-busy", "true"));
+    expect(publish).toHaveAttribute("aria-disabled", "true");
+    expect(publish).not.toBeDisabled();
+    expect(publish).toHaveFocus();
+    await person.keyboard("{Enter}");
+    expect(publishing.published()).toHaveLength(1);
+
+    act(() => publishing.fail("the forge refused the name"));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("the forge refused the name");
+    expect(publish).toHaveFocus();
   });
 
   it("asks for a sign-in when this machine has none to the forge picked", async () => {

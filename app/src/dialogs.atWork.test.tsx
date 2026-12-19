@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactElement } from "react";
+import type { StudioSkill } from "./bindings";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -13,12 +14,16 @@ import { NewPersona } from "./NewPersona";
 import { NewProject } from "./NewProject";
 import { NewVault } from "./NewVault";
 import { NewWorkspace } from "./NewWorkspace";
-import { PinToWorkspace } from "./PinToWorkspace";
+import { NewSkillDialog } from "./NewSkillDialog";
+import { PinToWorkspace, UnpinArtifact } from "./PinToWorkspace";
 import { RemovePersona } from "./RemovePersona";
 import { RemoveFromWorkspace } from "./RemoveFromWorkspace";
 import { RenameChat } from "./RenameChat";
 import { RenameTab } from "./RenameTab";
 import { RenameWorkspace } from "./RenameWorkspace";
+import { MoveDialog, RenameDialog } from "./SkillChangeDialogs";
+import { SkillCopy } from "./SkillCopy";
+import { WorkspaceWriteDialog } from "./WorkspaceWrites";
 import { userEvent } from "@testing-library/user-event";
 
 afterEach(() => {
@@ -27,6 +32,43 @@ afterEach(() => {
 });
 
 const none = () => undefined;
+
+const PROJECT_LEVEL = { at: "project", local: false } as const;
+const LEVELS = [
+  { level: PROJECT_LEVEL, label: "project" },
+  { level: { at: "workspace", name: "ops", local: false } as const, label: "workspace ops" },
+];
+
+const SKILL: StudioSkill = {
+  name: "deploy",
+  source_label: null,
+  level: "project",
+  label: "project",
+  copy_workspace: null,
+  local: false,
+  grant: "root",
+  granted: { to: "root" },
+  turned_off: false,
+  not_granted: null,
+  on: true,
+  left_out: null,
+  accept: null,
+  description: "Ships it.",
+  folder: "skills/deploy",
+  written: "deploy",
+  named: false,
+  unchecked: null,
+  owner: null,
+  switch: null,
+  compat: [],
+  lint: [],
+  hidden: [],
+  pinned: false,
+  hidden_in: [],
+  replaced_in: [],
+  archived: false,
+  pinned_by: [],
+};
 
 /**
  * **A dialog at work says what it is doing** (#630, DS-8; `docs/ui-copy.md`, *Work in
@@ -38,7 +80,7 @@ const none = () => undefined;
  * `aria-disabled` and `aria-busy`, so the keyboard stays on it for a refusal.
  */
 describe("a dialog at work", () => {
-  const unavailable: [string, ReactElement, string][] = [
+  const unavailable: [string, ReactElement, string | RegExp][] = [
     ["New branch", <NewBranch repo="svc" making onCut={none} onCancel={none} />, "Creating…"],
     [
       "Delete workspace",
@@ -120,13 +162,118 @@ describe("a dialog at work", () => {
       />,
       "Pinning…",
     ],
+    [
+      "Unpin from workspace",
+      <UnpinArtifact
+        project="ops"
+        workspace="alpha"
+        pin={{
+          id: "id-page",
+          folder: "page",
+          name: "Page",
+          icon: "chart",
+          missing: null,
+          live: true,
+          too_large: null,
+          fresh: null,
+        }}
+        live
+        unpinning
+        onUnpin={none}
+        onCancel={none}
+      />,
+      "Unpinning…",
+    ],
+    [
+      "Make my own copy",
+      <SkillCopy
+        builtIns={["browser", "secrets"]}
+        descriptionOf={(name) => `What ${name} does.`}
+        from="browser"
+        levels={LEVELS}
+        start={PROJECT_LEVEL}
+        busy
+        onEdit={none}
+        onCopy={none}
+        onCancel={none}
+      />,
+      "Copying…",
+    ],
+    [
+      "Rename a skill",
+      <RenameDialog
+        plane="p"
+        skill={SKILL}
+        level={PROJECT_LEVEL}
+        taken={[]}
+        busy
+        onEdit={none}
+        onRename={none}
+        onClose={none}
+      />,
+      "Renaming…",
+    ],
+    [
+      "Move a skill",
+      <MoveDialog
+        plane="p"
+        skill={SKILL}
+        from={PROJECT_LEVEL}
+        levels={LEVELS}
+        workspaces={["ops"]}
+        busy
+        onEdit={none}
+        onMove={none}
+        onClose={none}
+      />,
+      "Moving…",
+    ],
+    [
+      "New skill",
+      <NewSkillDialog
+        plane="p"
+        levels={LEVELS}
+        start={PROJECT_LEVEL}
+        takenAt={() => []}
+        busy
+        onEdit={none}
+        onMake={none}
+        onDraft={none}
+        onSources={none}
+        onClose={none}
+      />,
+      /^(?:Making…|Drafting…|Open a chat)/,
+    ],
+    [
+      "New file",
+      <WorkspaceWriteDialog
+        asking={{
+          does: {
+            verb: "newWorkspaceEntry",
+            at: { workspace: "alpha", repo: "", piece: null, path: "notes" },
+            folder: false,
+          },
+          busy: true,
+        }}
+        onName={none}
+        onGoOn={none}
+        onTrash={none}
+        onClose={none}
+      />,
+      "Creating…",
+    ],
+    [
+      "Open repo",
+      <NewProject making={false} opening onCreate={none} onOpenRepo={none} onCancel={none} />,
+      /^Open repo/,
+    ],
   ];
 
   for (const [name, dialog, doing] of unavailable) {
-    it(`${name} says ${doing} on its act while it runs, unavailable but focusable`, () => {
+    it(`${name} says ${String(doing)} on its act while it runs, unavailable but focusable`, () => {
       mockIPC(() => new Promise(() => undefined));
       render(dialog);
-      const act = screen.getByRole("button", { name: doing });
+      const act = screen.getByRole("button", { name: doing, hidden: true });
       expect(act).toHaveAttribute("aria-disabled", "true");
       expect(act).toHaveAttribute("aria-busy", "true");
       expect(act).not.toBeDisabled();

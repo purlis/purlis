@@ -199,7 +199,9 @@ export function NewProject({
                   ? "Open repo"
                   : withTheMove("Open repo", forTheRepo, noSandbox),
               reserve: [...reserved, "Creating…"],
-              isDisabled: repo.trim() === "" || opening || repoRefused,
+              isDisabled: repo.trim() === "" || repoRefused,
+              "aria-disabled": opening || undefined,
+              "aria-busy": opening,
               onPress: openRepo,
             }
       }

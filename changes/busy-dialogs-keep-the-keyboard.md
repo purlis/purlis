@@ -2,7 +2,9 @@
 
 - **The rest of the dialogs keep the keyboard while they work.** These answers are now
   unavailable while they work, no longer disabled, so a refusal finds the keyboard where it was:
-  - New persona, New vault, New workspace, New project, Delete vault and Add a vision.
+  - New persona, New vault, New workspace, New project (Create project and Open repo), Delete
+    vault and Add a vision.
+  - Publish to GitHub or GitLab, an artifact history's Compare, and Pair a phone.
   - Rename chat, Rename tab, Rename workspace, and a file's name in a workspace.
   - Pin to workspace and Unpin.
   - A skill's Make the copy, Rename, Move and New skill.
