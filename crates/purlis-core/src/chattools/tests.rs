@@ -1173,6 +1173,12 @@ fn a_dispatch_tool_names_its_task_by_number_and_its_text_whole() {
         dispatch_task(&args(json!({"chat": 12})), DISPATCH_CANCEL),
         Ok(12)
     );
+    assert_eq!(
+        dispatch_waiting_task(&args(json!({"waiting": 3}))),
+        Ok(Some(3))
+    );
+    assert_eq!(dispatch_waiting_task(&args(json!({"chat": 12}))), Ok(None));
+    assert!(dispatch_waiting_task(&args(json!({"waiting": "3"}))).is_err());
     let said = dispatch_task(&args(json!({"chat": "12"})), DISPATCH_CLOSE).expect_err("refused");
     assert_eq!(
         said,
@@ -1213,7 +1219,8 @@ fn a_dispatch_tool_names_its_task_by_number_and_its_text_whole() {
         (DISPATCH_ANSWER, json!(["chat", "text"])),
         // It takes no question: the wording cannot change on its way (#4554).
         (DISPATCH_PASS_ON, json!(["chat"])),
-        (DISPATCH_CANCEL, json!(["chat"])),
+        // `chat`, or `waiting` for a task with no chat yet (#9940).
+        (DISPATCH_CANCEL, serde_json::Value::Null),
         (DISPATCH_CLOSE, json!(["chat"])),
         // `text`, or `ack` alone (#3904).
         (DISPATCH_NOTE, serde_json::Value::Null),

@@ -1207,12 +1207,22 @@ pub static TOOLS: [Tool; 33] = [
                       one short report of what it did, which arrives with the outcome \
                       `cancelled`. A task that reported while its program still runs can be \
                       cancelled too. Refused for a task the person has typed in: that one is \
-                      theirs.",
+                      theirs. A task of this chat's that waits on a question about running \
+                      without the sandbox has no chat yet: give `waiting`, the number its row in \
+                      dispatch_list gives it, in place of `chat`, and it never starts.",
+        // `chat`, or `waiting` for a task with no chat yet (#9940).
         schema: || {
             json!({
                 "type": "object",
-                "properties": { "chat": a_task() },
-                "required": ["chat"],
+                "properties": {
+                    "chat": a_task(),
+                    "waiting": {
+                        "type": "integer",
+                        "description": "A task of this chat's waiting on a question about the \
+                                        sandbox, by the number its row in dispatch_list gives \
+                                        it.",
+                    },
+                },
                 "additionalProperties": false,
             })
         },
@@ -1987,6 +1997,24 @@ pub fn dispatch_task(args: &Map<String, Value>, tool: &str) -> Result<u32, Strin
         .ok_or_else(|| {
             format!("{tool} needs `chat`: the task's chat, by its number in dispatch_list")
         })
+}
+
+/// **The task waiting on a question about the sandbox that `dispatch_cancel` names** (#9940),
+/// by its number there under `waiting`, none where it is left out.
+pub fn dispatch_waiting_task(args: &Map<String, Value>) -> Result<Option<u32>, String> {
+    match args.get("waiting") {
+        None => Ok(None),
+        Some(waiting) => waiting
+            .as_u64()
+            .and_then(|waiting| u32::try_from(waiting).ok())
+            .map(Some)
+            .ok_or_else(|| {
+                format!(
+                    "{DISPATCH_CANCEL} needs `waiting` as a number: the task's number in \
+                     dispatch_list"
+                )
+            }),
+    }
 }
 
 /// The text a dispatch tool sends, under `key`, as it was written (#3786): the app and the

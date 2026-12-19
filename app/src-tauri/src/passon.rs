@@ -107,6 +107,8 @@ pub struct WaitingShown {
 /// yet, so no number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskOnTheQuestion {
+    /// Its number in the question: what its asking chat cancels it by (#9940).
+    pub id: u32,
     pub name: String,
     /// The persona it is for.
     pub persona: Option<String>,
@@ -291,6 +293,47 @@ impl PassOn {
     /// Refused, changing nothing, where it is no root or the task no longer waits.
     pub fn cancelled(&self, root: u32, id: u32, now: i64) -> Result<Wanted, String> {
         let mut inner = crate::mainwatch::lock(&self.inner);
+        Self::taken_out(&mut inner, root, id, now)
+    }
+
+    /// **Chat `asker`'s own task `id`, waiting on a question** (#9940): the root it waits on, and
+    /// its name. None where no task `asker` asked for waits under that number: one another chat
+    /// asked for is never told apart from one that is gone.
+    pub fn its_own_waiting(&self, asker: u32, id: u32) -> Option<(u32, String)> {
+        let inner = crate::mainwatch::lock(&self.inner);
+        let wanted = inner.held.get(&id).filter(|wanted| wanted.chat == asker)?;
+        let (root, _) = inner
+            .roots
+            .iter()
+            .find(|(_, one)| one.waiting.ids().contains(&id))?;
+        Some((*root, wanted.name.clone()))
+    }
+
+    /// **Chat `asker` cancelled its own task `id`, waiting on root `root`'s question** (#9940),
+    /// as the person's Cancel does ([`Self::cancelled`]): it leaves the question and never
+    /// starts, and nothing else is answered or let go. Refused, changing nothing, where the task
+    /// is not `asker`'s or no longer waits.
+    pub fn cancelled_by_its_chat(
+        &self,
+        asker: u32,
+        root: u32,
+        id: u32,
+        now: i64,
+    ) -> Result<Wanted, String> {
+        let mut inner = crate::mainwatch::lock(&self.inner);
+        if !inner
+            .held
+            .get(&id)
+            .is_some_and(|wanted| wanted.chat == asker)
+        {
+            return Err(not_its_own(id));
+        }
+        Self::taken_out(&mut inner, root, id, now)
+    }
+
+    /// Takes task `id` off root `root`'s question, under the lock: a question nobody answered
+    /// that holds no task now is asked afresh by the next one. Never settles anything.
+    fn taken_out(inner: &mut Inner, root: u32, id: u32, now: i64) -> Result<Wanted, String> {
         let one = inner.roots.get_mut(&root).ok_or_else(|| no_root(root))?;
         if !one.waiting.remove(id, now) {
             return Err(not_waiting());
@@ -343,6 +386,7 @@ impl PassOn {
             .filter_map(|(root, id)| {
                 let wanted = inner.held.get(&id)?;
                 (wanted.chat == asker).then(|| TaskOnTheQuestion {
+                    id,
                     name: wanted.name.clone(),
                     persona: wanted.to.clone(),
                     root,
@@ -462,6 +506,16 @@ fn not_waiting() -> String {
     "That task no longer waits on this question: it started, or was cancelled. Nothing was \
      changed."
         .to_owned()
+}
+
+/// **What a chat's cancel of a task that is not its own waiting one is told** (#9940): one another
+/// chat asked for reads the same as one that started or was cancelled.
+fn not_its_own(id: u32) -> String {
+    format!(
+        "No task this chat asked for waits on a question about the sandbox as number {id}: it \
+         started, was cancelled, or never was. Nothing was changed. `purlis dispatch list` gives \
+         each of your waiting tasks its number."
+    )
 }
 
 /// **Why a task the person cancelled did not start**, as its asking chat is told.
@@ -584,6 +638,36 @@ pub fn cancel(held: &Held, root: u32, id: u32) -> Result<String, String> {
         "'{}' will not start. The chat that asked for it is told on its next turn.",
         purlis_core::personas::one_line(&wanted.name)
     ))
+}
+
+/// **Chat `asker`'s cancel of its own task `id`, waiting on a question about the sandbox**
+/// (#9940): it never starts. Only the chat that asked for the task may, by the number its list
+/// gives it, since the task has no chat number yet. Audited before it is kept, as an answer is,
+/// so an audit refused cancels nothing; one refused at the second check, after its audit, keeps
+/// nothing but leaves its line, which records that the chat asked. It never starts, answers or
+/// lets go any task: the question's answer and its lapse are as they were. Answered with the
+/// task's name.
+pub fn cancel_by_its_chat(held: &Held, asker: u32, id: u32) -> Result<String, String> {
+    let pass_on = held.chats().pass_on();
+    let (root, name) = pass_on
+        .its_own_waiting(asker, id)
+        .ok_or_else(|| not_its_own(id))?;
+    held.hooks().audit_pass_on_cancel(
+        held.root(),
+        root,
+        serde_json::json!({
+            "actor_kind": "chat",
+            "actor": format!("chat {asker}"),
+            "scope": "dispatch",
+            "asked": "cancel",
+            "waiting": id,
+            "task": purlis_core::personas::one_line(&name),
+        }),
+    )?;
+    let wanted = pass_on.cancelled_by_its_chat(asker, root, id, pass_on.now())?;
+    held.rows_changed();
+    held.chats().asks_may_have_moved();
+    Ok(wanted.name)
 }
 
 /// **The tasks waiting on a question that is answered or lapsed, or whose root ended, are

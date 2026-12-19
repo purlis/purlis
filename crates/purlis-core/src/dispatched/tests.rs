@@ -180,6 +180,7 @@ fn a_task_the_person_started_is_listed_and_said_to_be_theirs() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        waiting: None,
         finished: false,
         liveness: None,
     };
@@ -1159,6 +1160,7 @@ fn a_long_running_task_is_listed_as_that_with_its_last_note_quoted() {
         noted_secs,
         liveness: None,
         waits_to_start: false,
+        waiting: None,
     };
     let listed = list_text(&[row(Some("ticket 2 merged\nnow ticket 3"), Some(240))]);
     assert!(
@@ -1209,6 +1211,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            waiting: None,
             finished: false,
             liveness: None,
         },
@@ -1227,6 +1230,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            waiting: None,
             finished: false,
             liveness: None,
         },
@@ -1266,6 +1270,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        waiting: None,
         finished: false,
         liveness: None,
     };
@@ -1363,6 +1368,7 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
         last_note: long.then(|| "ticket 2 merged".to_owned()),
         noted_secs: long.then_some(60),
         waits_to_start: false,
+        waiting: None,
         finished: false,
         liveness: Some(crate::dispatchliveness::Liveness {
             running: true,
@@ -2112,6 +2118,7 @@ fn a_finished_task_is_listed_as_finished_with_or_without_a_number() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        waiting: None,
         finished: true,
         liveness: None,
     };
@@ -3405,6 +3412,7 @@ fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
         last_note: None,
         noted_secs: None,
         waits_to_start: true,
+        waiting: Some(4),
         finished: false,
         liveness: None,
     };
