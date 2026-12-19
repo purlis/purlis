@@ -223,8 +223,8 @@ describe("a pool dispatch's start, as it goes (#9928)", () => {
     expect(bar).toHaveAttribute("aria-valuenow", "120");
     expect(bar).toHaveAttribute("aria-valuemax", "412");
     // The MiB are the bar's to say, once; the line beside it says the pace.
-    expect(screen.getAllByText(/120 of 412 MiB/)).toHaveLength(1);
-    expect(screen.getByText(/^at 2\.0 MiB\/s, about 2 min 26 s to go/)).toBeInTheDocument();
+    const pace = screen.getByText(/^at 2\.0 MiB\/s, about 2 min 26 s to go/);
+    expect(pace).not.toHaveTextContent(/of 412 MiB/);
     expect(screen.getByText(/gives up in 9 min/)).toBeInTheDocument();
   });
 

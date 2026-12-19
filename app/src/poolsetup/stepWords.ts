@@ -61,10 +61,20 @@ export function sentSaid(sent: SentSoFar | null): string | undefined {
   if (sent.all) return `${sent.of_mib} MiB sent, the runner is taking it in`;
   const soFar = `${sent.mib} of ${sent.of_mib} MiB`;
   // Its rate and the time it needs yet, once a second of it has gone (#9928).
+  const pace = paceSaid(sent);
+  return pace === undefined ? soFar : `${soFar} ${pace}`;
+}
+
+/**
+ * **A send's pace** (#9928): its rate and the time it needs yet, once a second of it has gone,
+ * and nothing once all of it has, so a bar can say the MiB and this line the rest.
+ */
+export function paceSaid(sent: SentSoFar): string | undefined {
+  if (sent.all) return undefined;
   if (typeof sent.kib_per_second !== "number" || typeof sent.needs_secs !== "number") {
-    return soFar;
+    return undefined;
   }
-  return `${soFar} at ${rateSaid(sent.kib_per_second)}, about ${timeSaid(sent.needs_secs)} to go`;
+  return `at ${rateSaid(sent.kib_per_second)}, about ${timeSaid(sent.needs_secs)} to go`;
 }
 
 /**

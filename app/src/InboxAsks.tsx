@@ -67,7 +67,7 @@ import { Pending } from "./ui/pending/Pending";
 import { ProgressBar } from "./ui/meter/Meter";
 import { mintStartId } from "./startId";
 import { useStepUnderWay } from "./useStepUnderWay";
-import { givesUpSaid, sentSaid, stepSaid } from "./poolsetup/stepWords";
+import { givesUpSaid, paceSaid, sentSaid, stepSaid } from "./poolsetup/stepWords";
 
 import { chainSaid, timeSaid, useSettledPlace } from "./inboxRowParts";
 import { askSeenKey, useSeenRow, type SeenRows } from "./seenRows";
@@ -1732,9 +1732,11 @@ function DispatchStarting({ start, pool }: { start: string; pool: string | null 
   const readStep = useCallback(() => commands.startChatStep(start), [start]);
   const { step, seconds } = useStepUnderWay(true, readStep, true);
   const sending = step?.sent ?? null;
-  const sent = sentSaid(sending);
+  // A send under way large enough to say is a bar, which says its MiB; the line beside it says
+  // its pace. Once all is gone, the line says the runner takes it in.
+  const bar = sending !== null && sentSaid(sending) !== undefined && !sending.all ? sending : null;
   const after = [
-    sent,
+    bar === null ? sentSaid(sending) : paceSaid(bar),
     step === undefined ? undefined : givesUpSaid(step.gives_up_secs),
     seconds === undefined ? undefined : `${seconds} s`,
   ].filter((one) => one !== undefined);
@@ -1745,12 +1747,13 @@ function DispatchStarting({ start, pool }: { start: string; pool: string | null 
           ? "Starting the task…"
           : `${stepSaid(step.name, pool ?? "this machine")}…`}
       </Pending>
-      {sending !== null && sent !== undefined && (
+      {bar !== null && (
         <ProgressBar
+          className="inbox-starting-bar"
           label="Code sent"
-          value={sending.mib}
-          maxValue={sending.of_mib}
-          valueLabel={`${sending.mib} of ${sending.of_mib} MiB`}
+          value={bar.mib}
+          maxValue={bar.of_mib}
+          valueLabel={`${bar.mib} of ${bar.of_mib} MiB`}
         />
       )}
       {after.length > 0 && (
