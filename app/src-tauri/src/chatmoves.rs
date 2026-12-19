@@ -1171,6 +1171,11 @@ impl crate::planes::Held {
                     {
                         self.chats().note_on_its_tab(new, said.clone());
                     }
+                    // **A chat that ran without the sandbox runs in its runner's** (#9939): its
+                    // tab says so, as a restart's or a wake's does. Before `was` ends below.
+                    if one.to.is_some() {
+                        self.chats().says_sandboxed_on_its_runner(was, new);
+                    }
                     self.in_its_place_after_a_move(was, new);
                     crate::dispatches::moved(self, new);
                     moved.push((was, new));

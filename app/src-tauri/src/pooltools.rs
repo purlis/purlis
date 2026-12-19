@@ -1437,7 +1437,8 @@ fn pool_tool_audited(granted: bool, target: &str) -> purlis_core::sandbox::grant
 /// **What the record is told of an Always allow once its run knows** (#9740, #9840): one kept
 /// leaves its grant as it is; one held for this run of the app only, or not kept at all, is not
 /// a grant on this machine, so its removal follows the grant. The Allowed list shows the one held
-/// in memory as holding for this run only.
+/// in memory as holding for this run only. **The record lists only what outlasts a restart of the
+/// app** (#9943, `docs/plane-format.md`): it has no level for one run, so it never says one does.
 fn recorded_after_the_grant(audit: AuditOwned, session: u32, target: String) -> Recorder {
     Box::new(move |kept: &Keeping| {
         if *kept == Keeping::Kept {

@@ -1772,6 +1772,13 @@ pub const SANDBOXED_AGAIN: &str = "This chat ran without the sandbox before it s
                                    runs in the sandbox now, because that choice lasts for one \
                                    start.";
 
+/// What a chat that ran without the sandbox is told on its tab when a move takes it to a pool's
+/// runner (#9939), as [`SANDBOXED_AGAIN`] is after a restart or a wake: a run on a runner runs in
+/// the runner's sandbox and never inherits an opt-out (#9794).
+pub const SANDBOXED_ON_ITS_RUNNER: &str = "This chat ran without the sandbox before it moved to a \
+                                           pool. It runs in its runner's sandbox now, because a \
+                                           chat on a runner always does.";
+
 /// What a chat put back after an app restart is told when it is started again on its
 /// conversation to be handed a forge route (#7962): its program's route went with the app that
 /// started it, so its own git and gh were refused until now.
@@ -4676,6 +4683,18 @@ impl Chats {
     fn says_sandboxed_again(&self, again: &Chat, started: u32) {
         if again.unsandboxed && self.confines_of(started).is_some() {
             self.note_on_its_tab(started, SANDBOXED_AGAIN.to_owned());
+        }
+    }
+
+    /// **Says [`SANDBOXED_ON_ITS_RUNNER`] on the tab of `started`**, which took chat `was`'s place
+    /// on a pool's runner (#9939), where `was` ran without the sandbox. Asked while `was` is still
+    /// open: before the move's caller ends it.
+    pub fn says_sandboxed_on_its_runner(&self, was: u32, started: u32) {
+        let unsandboxed = lock(&self.open)
+            .get(&was)
+            .is_some_and(|running| running.chat.unsandboxed);
+        if unsandboxed {
+            self.note_on_its_tab(started, SANDBOXED_ON_ITS_RUNNER.to_owned());
         }
     }
 
