@@ -107,7 +107,14 @@ const meta = {
       cmd === "start_chat_step"
         ? {
             name: "code_send",
-            sent: { mib: 120, of_mib: 412, all: false, kib_per_second: 2048, needs_secs: 146 },
+            sent: {
+              mib: 120,
+              of_mib: 412,
+              of_kib: 421_888,
+              all: false,
+              kib_per_second: 2048,
+              needs_secs: 146,
+            },
             gives_up_secs: 540,
           }
         : null,

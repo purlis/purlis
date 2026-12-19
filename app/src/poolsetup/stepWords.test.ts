@@ -6,9 +6,9 @@ import { STEP_NAMES } from "../bindings";
 import type { SentSoFar } from "../bindings";
 import { givesUpSaid, paceSaid, sentSaid, stepSaid } from "./stepWords";
 
-/** `mib` of `of_mib` gone, at no rate known yet. */
-function sent(mib: number, of_mib: number): SentSoFar {
-  return { mib, of_mib, all: false, kib_per_second: null, needs_secs: null };
+/** `mib` of `of_mib` gone, `of_kib` in all, at no rate known yet. */
+function sent(mib: number, of_mib: number, of_kib = of_mib * 1024): SentSoFar {
+  return { mib, of_mib, of_kib, all: false, kib_per_second: null, needs_secs: null };
 }
 
 describe("a step in words", () => {
@@ -36,6 +36,10 @@ describe("a step in words", () => {
     expect(sentSaid(sent(1, 2))).toBe("1 of 2 MiB");
     // A send of a MiB or less says nothing: it is over before anyone reads it.
     expect(sentSaid(sent(0, 1))).toBeUndefined();
+    // Its bytes say whether it is large enough, never its rounded-up MiB (#9928): 1.1 MiB is said
+    // as 2, and says nothing, as the chat that asked is told its stage alone.
+    expect(sentSaid(sent(0, 2, 1_126))).toBeUndefined();
+    expect(sentSaid(sent(1, 2, 2_047))).toBeUndefined();
     expect(sentSaid(null)).toBeUndefined();
   });
 

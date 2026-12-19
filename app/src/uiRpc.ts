@@ -16631,6 +16631,11 @@ export type SentSoFar = {
 	mib: number,
 	/**  The MiB the send carries in all, rounded up. */
 	of_mib: number,
+	/**
+	 *  The KiB it carries in all, rounded down: what says it is large enough to show, as its
+	 *  bytes do, where its rounded-up MiB would show a send under two MiB (#9928).
+	 */
+	of_kib: number,
 	/**  Whether every byte of it has gone. */
 	all: boolean,
 	/**  The KiB it moves a second, over the time it has run, once that is known (#9928). */

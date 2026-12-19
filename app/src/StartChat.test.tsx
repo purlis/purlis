@@ -517,8 +517,22 @@ describe("a start already running (GL-1)", () => {
     vi.useFakeTimers();
     try {
       const sent = [
-        { mib: 120, of_mib: 412, all: false, kib_per_second: null, needs_secs: null },
-        { mib: 300, of_mib: 412, all: false, kib_per_second: null, needs_secs: null },
+        {
+          mib: 120,
+          of_mib: 412,
+          of_kib: 421_888,
+          all: false,
+          kib_per_second: null,
+          needs_secs: null,
+        },
+        {
+          mib: 300,
+          of_mib: 412,
+          of_kib: 421_888,
+          all: false,
+          kib_per_second: null,
+          needs_secs: null,
+        },
       ];
       const readStep = vi.fn(async () => ({
         name: "code_send",

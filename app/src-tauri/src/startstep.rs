@@ -28,6 +28,9 @@ pub struct SentSoFar {
     pub mib: u32,
     /// The MiB the send carries in all, rounded up.
     pub of_mib: u32,
+    /// The KiB it carries in all, rounded down: what says it is large enough to show, as its
+    /// bytes do, where its rounded-up MiB would show a send under two MiB (#9928).
+    pub of_kib: u32,
     /// Whether every byte of it has gone.
     pub all: bool,
     /// The KiB it moves a second, over the time it has run, once that is known (#9928).
@@ -55,6 +58,7 @@ fn step_of(now: purlis_session_protocol::steps::Now) -> StartStep {
         sent: now.moved.map(|(moved, of)| SentSoFar {
             mib: whole(moved >> 20),
             of_mib: whole(of.div_ceil(1 << 20)),
+            of_kib: whole(of >> 10),
             all: moved >= of,
             kib_per_second: now.per_second().map(|rate| whole(rate >> 10)),
             needs_secs: now.needs_yet().map(secs),
@@ -119,6 +123,7 @@ mod tests {
             Some(SentSoFar {
                 mib: 412,
                 of_mib: 413,
+                of_kib: 422_400,
                 all: false,
                 kib_per_second: None,
                 needs_secs: None,
@@ -129,6 +134,7 @@ mod tests {
             Some(SentSoFar {
                 mib: 412,
                 of_mib: 413,
+                of_kib: 422_400,
                 all: true,
                 kib_per_second: None,
                 needs_secs: None,
@@ -142,6 +148,7 @@ mod tests {
                 sent: Some(SentSoFar {
                     mib: 120,
                     of_mib: 413,
+                    of_kib: 422_400,
                     all: false,
                     kib_per_second: None,
                     needs_secs: None,
@@ -170,6 +177,7 @@ mod tests {
                 sent: Some(SentSoFar {
                     mib: 120,
                     of_mib: 412,
+                    of_kib: 421_888,
                     all: false,
                     kib_per_second: Some(2048),
                     needs_secs: Some(146),

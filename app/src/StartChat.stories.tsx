@@ -783,7 +783,14 @@ export const StartingWithALargeSend: Story = {
     readStep: () =>
       Promise.resolve({
         name: "code_send",
-        sent: { mib: 120, of_mib: 412, all: false, kib_per_second: null, needs_secs: null },
+        sent: {
+          mib: 120,
+          of_mib: 412,
+          of_kib: 421_888,
+          all: false,
+          kib_per_second: null,
+          needs_secs: null,
+        },
         gives_up_secs: null,
       }),
   },
