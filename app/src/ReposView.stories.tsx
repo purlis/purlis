@@ -241,7 +241,12 @@ async function with_no_repos_the_view_offers_add_a_repo(canvas: Canvas) {
     await userEvent.keyboard("{Enter}");
     await waitFor(() =>
       expect(asked).toEqual([
-        { plane: PLANE, link: { group: "workspace.repos", workspace: WORKSPACE } },
+        {
+          level: "workspace",
+          plane: PLANE,
+          workspace: WORKSPACE,
+          link: { group: "workspace.repos", workspace: WORKSPACE },
+        },
       ]),
     );
   } finally {

@@ -39,7 +39,7 @@ import type { Shown } from "./bindings";
 import { SecretFillNotice } from "./SecretFillNotice";
 import { type HandedFrom } from "./handedFrom";
 import { stateOf, useChatsHere, useChatsSelect } from "./chatState";
-import { showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 import { ChatOffers } from "./ViewOpen";
 
 /**
@@ -281,13 +281,7 @@ export function StartNotice({
         said === NO_EDITOR
           ? {
               label: "Choose your editor",
-              onPress: () =>
-                showSettings({
-                  level: "you",
-                  plane,
-                  link: CHOOSE_EDITOR,
-                  origin: { plane, chat: session },
-                }),
+              onPress: () => showSettingsLink(CHOOSE_EDITOR, plane, { plane, chat: session }),
             }
           : undefined
       }

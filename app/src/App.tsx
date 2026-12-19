@@ -1411,8 +1411,8 @@ function App() {
     const level = levelOf(group);
     // The setting itself, where the row names one: the link focuses its control (#1289).
     const link: SettingsLink = setting === undefined ? { group } : { group, setting };
-    if (level === "project" && about !== undefined) showSettings({ level, plane: about, link });
-    else if (level === "you") showSettings({ level, link });
+    if (level === "project" && about !== undefined) showSettingsLink(link, about);
+    else if (level === "you") showSettingsLink(link);
   }, []);
 
   /**
@@ -3417,9 +3417,7 @@ function App() {
                     contributed={contributedPanels}
                     views={extensionViews}
                     commands={extensionCommands}
-                    settingsShown={
-                      settings.plane === plane && settings.asked > 0 ? settings : undefined
-                    }
+                    settingsShown={settings.plane === plane ? settings : undefined}
                     savingAsked={savingAsk?.plane === plane ? savingAsk.at : undefined}
                     poolSetupAsked={poolSetupAsk?.plane === plane ? poolSetupAsk.at : undefined}
                     licencesAsked={licencesAsk?.plane === plane ? licencesAsk.at : undefined}
@@ -3584,6 +3582,10 @@ function calledOn(plane: string): string {
 }
 
 /** The window's one Settings state (#9997): `settings` in `App` says what each part is for. */
-type WindowSettings = SettingsAt & { shows: boolean; asked: number };
+type WindowSettings = SettingsAt & {
+  /** Settings is drawn by the window itself: the no-project stand-in today, the cover in 4b. */
+  shows: boolean;
+  asked: number;
+};
 
 export default App;

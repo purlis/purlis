@@ -48,7 +48,7 @@ import { proposeOldKeysRemoval } from "./oldHarnessPlugins";
 import { askOpenPoolSetup, POOL_SETUP_READY } from "./poolSetupAsked";
 import { askOpenRunnerWrite } from "./runnerWriteOpen";
 import { askProfileSignIn } from "./settings/links";
-import { showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 import {
   askSigningSetUp,
   setUpForgeOf,
@@ -966,12 +966,11 @@ export async function answerTaken(
         // the limit is and answers the ask, and the chat goes on once a look finds it within the
         // new limit (Q261). Continue and It's fine let it go on, Stop stops it.
         if (option === RAISE_THE_BUDGET) {
-          showSettings({
-            level: "project",
+          showSettingsLink(
+            { group: "project.dispatch", setting: "project.dispatch.limits" },
             plane,
-            link: { group: "project.dispatch", setting: "project.dispatch.limits" },
-            origin: { plane, chat: ask.session },
-          });
+            { plane, chat: ask.session },
+          );
           opened = true;
         }
         return commands.answerPause(plane, ask.session, option);

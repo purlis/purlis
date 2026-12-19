@@ -7,7 +7,7 @@ import { commands, type PlaneId, type SaveMerge } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
 import { FIX_STARTING_SIZE, PLANE_SAVED, tellFixStarted } from "./saving";
 import { type SettingsLink } from "./settings/links";
-import { showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 import { AlertDialog } from "./ui/dialog/Dialog";
 
 /** Settings › You › Accounts, where a forge is signed in to. */
@@ -219,7 +219,7 @@ export function RequestMerge(of: RequestOf) {
         fixes={[
           {
             label: "Sign in…",
-            onPress: () => showSettings({ level: "you", plane, link: ACCOUNTS }),
+            onPress: () => showSettingsLink(ACCOUNTS, plane),
           },
         ]}
         link={open}

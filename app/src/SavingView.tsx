@@ -34,7 +34,7 @@ import { Choice, Field, SettingActions, SettingRow, type Option } from "./settin
 import { useReadOnlySaid } from "./ReadOnlyLine";
 import { capitalised } from "./textCase";
 import { type SettingsLink } from "./settings/links";
-import { showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 import { Notice } from "./Notice";
 import { RemoteQuestionNotice } from "./RemoteQuestion";
 import { SaveBlockedBySecret } from "./SaveBlockedBySecret";
@@ -338,7 +338,7 @@ export function SavingView({
               cause="saving-no-forge"
               link={{
                 label: "Change the mode",
-                onPress: () => showSettings({ level: "project", plane, link: SAVING_MODE }),
+                onPress: () => showSettingsLink(SAVING_MODE, plane),
               }}
             >
               {saving.notice}

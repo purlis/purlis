@@ -24,6 +24,20 @@ describe("the ways into Settings", () => {
   });
 
   /**
+   * The window alone hears the funnel: `App` holds the one Settings state from what it hears,
+   * and `settings/show.ts` keeps the hearers. A second hearer elsewhere would open Settings by a
+   * state of its own, around the window. Stories and tests hear it to see what a press asked.
+   */
+  it("are heard by the window alone", () => {
+    const hearing = sourceFiles(isScript).filter((file) => {
+      if (/\.stories\.tsx?$/.test(file)) return false;
+      const text = withoutComments(readFileSync(join(SRC, file), "utf8"), "ts");
+      return /\bhearSettingsShown\(/.test(text);
+    });
+    expect(hearing.sort()).toEqual(["App.tsx", "settings/show.ts"]);
+  });
+
+  /**
    * A Settings tab is opened only where the funnel lands (`PlaneView`'s handler of the window's
    * Settings state) and by the level switcher inside Settings itself (`Views`), which moves
    * between levels rather than coming in. `tabs.ts` makes the views and `links.ts`' `landing`
