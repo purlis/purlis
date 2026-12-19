@@ -1223,11 +1223,13 @@ function ValueDialog({
   const busy = writing;
   const valueBox = useRef<HTMLInputElement>(null);
   const key = secret ?? name.trim();
-  const ready = key !== "" && filled && !writing;
+  // What the act lacks: a name, and a value in the box or, from the press on, in the call. While
+  // it works it is unavailable, never disabled (#9953).
+  const ready = key !== "" && (filled || writing);
 
   const submit = async () => {
     const box = valueBox.current;
-    if (!ready || box === null) return;
+    if (!ready || writing || box === null) return;
     // **Emptied at the press**, before the core has answered: the value is in the call now, and
     // a refusal asks for it again rather than keeping it on the page for a retry.
     const value = box.value;
@@ -1238,6 +1240,8 @@ function ValueDialog({
     if (refused === undefined) return;
     setTrouble(refused);
     setWriting(false);
+    // The value is asked for again, so the keyboard goes where it is typed.
+    box.focus();
   };
 
   // The keyboard starts in the dialog's first box: the name box when a new secret is asked for,
@@ -1251,7 +1255,13 @@ function ValueDialog({
       }}
       title={title}
       cancel={{ isDisabled: busy, onPress: onCancel }}
-      main={{ children: doing, isDisabled: !ready, onPress: () => void submit() }}
+      main={{
+        children: doing,
+        isDisabled: !ready,
+        "aria-disabled": writing || undefined,
+        "aria-busy": writing,
+        onPress: () => void submit(),
+      }}
     >
       {secret === undefined && (
         <SettingRow
@@ -1305,10 +1315,11 @@ function RememberDialog({
   const [purpose, setPurpose] = useState("");
   const [trouble, setTrouble] = useState<string>();
   const [writing, setWriting] = useState(false);
-  const ready = purpose.trim() !== "" && !writing;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = purpose.trim() !== "";
 
   const submit = async () => {
-    if (!ready) return;
+    if (!ready || writing) return;
     setWriting(true);
     const refused = await onAdd(purpose);
     if (refused === undefined) return;
@@ -1328,6 +1339,8 @@ function RememberDialog({
         children: writing ? "Adding…" : "Add the line",
         reserve: ["Add the line", "Adding…"],
         isDisabled: !ready,
+        "aria-disabled": writing || undefined,
+        "aria-busy": writing,
         onPress: () => void submit(),
       }}
     >
@@ -1363,10 +1376,11 @@ function RenameDialog({
   const [writing, setWriting] = useState(false);
   const busy = writing;
   const to = name.trim();
-  const ready = to !== "" && to !== secret && !writing;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = to !== "" && to !== secret;
 
   const submit = async () => {
-    if (!ready) return;
+    if (!ready || writing) return;
     setWriting(true);
     const refused = await onRename(to);
     if (refused === undefined) return;
@@ -1393,6 +1407,8 @@ function RenameDialog({
         children: writing ? "Renaming…" : "Rename",
         reserve: ["Rename", "Renaming…"],
         isDisabled: !ready,
+        "aria-disabled": writing || undefined,
+        "aria-busy": writing,
         onPress: () => void submit(),
       }}
     >

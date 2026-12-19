@@ -5,6 +5,7 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { AddVision } from "./AddVision";
 import { DeleteVault } from "./DeleteVault";
 import { DeleteWorkspace } from "./DeleteWorkspace";
 import { NewBranch } from "./NewBranch";
@@ -12,8 +13,12 @@ import { NewPersona } from "./NewPersona";
 import { NewProject } from "./NewProject";
 import { NewVault } from "./NewVault";
 import { NewWorkspace } from "./NewWorkspace";
+import { PinToWorkspace } from "./PinToWorkspace";
 import { RemovePersona } from "./RemovePersona";
 import { RemoveFromWorkspace } from "./RemoveFromWorkspace";
+import { RenameChat } from "./RenameChat";
+import { RenameTab } from "./RenameTab";
+import { RenameWorkspace } from "./RenameWorkspace";
 import { userEvent } from "@testing-library/user-event";
 
 afterEach(() => {
@@ -29,9 +34,8 @@ const none = () => undefined;
  * answers, as Rename workspace's `Renaming…` and Start's `Starting…` already do. A button that
  * only greys out says nothing about whether the press was taken.
  *
- * **One converted to the busy answer is unavailable, never disabled** (#9850): it says
- * `aria-disabled` and `aria-busy`, so the keyboard stays on it for a refusal. The others are
- * still disabled through a name that folds the busy flag in (#9953).
+ * **Each is unavailable while it works, never disabled** (#9850, #9953): it says
+ * `aria-disabled` and `aria-busy`, so the keyboard stays on it for a refusal.
  */
 describe("a dialog at work", () => {
   const unavailable: [string, ReactElement, string][] = [
@@ -46,20 +50,6 @@ describe("a dialog at work", () => {
       <RemovePersona persona="ops" deleting onDelete={none} onCancel={none} />,
       "Deleting…",
     ],
-  ];
-
-  for (const [name, dialog, doing] of unavailable) {
-    it(`${name} says ${doing} on its act while it runs, unavailable but focusable`, () => {
-      mockIPC(() => new Promise(() => undefined));
-      render(dialog);
-      const act = screen.getByRole("button", { name: doing });
-      expect(act).toHaveAttribute("aria-disabled", "true");
-      expect(act).toHaveAttribute("aria-busy", "true");
-      expect(act).not.toBeDisabled();
-    });
-  }
-
-  const cases: [string, ReactElement, string][] = [
     ["New persona", <NewPersona plane="ops" making onCreate={none} onCancel={none} />, "Creating…"],
     [
       "New vault",
@@ -76,13 +66,70 @@ describe("a dialog at work", () => {
       <DeleteVault vault="db" deleting onDelete={none} onCancel={none} />,
       "Deleting…",
     ],
+    [
+      "Add a vision",
+      <AddVision workspace="alpha" current="" saving onSave={none} onCancel={none} />,
+      "Saving…",
+    ],
+    [
+      "Rename chat",
+      <RenameChat name="steward 3" renaming onRename={none} onCancel={none} />,
+      "Renaming…",
+    ],
+    [
+      "Rename tab",
+      <RenameTab
+        renames={{ kind: "chat", session: 7 }}
+        name="steward 3"
+        chat="steward 3"
+        own={false}
+        busy
+        onRename={none}
+        onClear={none}
+        onCancel={none}
+      />,
+      "Renaming…",
+    ],
+    [
+      "Rename workspace",
+      <RenameWorkspace
+        workspace="alpha"
+        startsFresh={null}
+        renaming
+        onRename={none}
+        onCancel={none}
+      />,
+      "Renaming…",
+    ],
+    [
+      "Pin to workspace",
+      <PinToWorkspace
+        project="ops"
+        workspace="alpha"
+        ask={{
+          live: true,
+          folder: "page",
+          copied: false,
+          name: "Page",
+          icon: "chart",
+          pinned: false,
+        }}
+        pinning
+        onPin={none}
+        onCancel={none}
+      />,
+      "Pinning…",
+    ],
   ];
 
-  for (const [name, dialog, doing] of cases) {
-    it(`${name} says ${doing} on its act while it runs`, () => {
+  for (const [name, dialog, doing] of unavailable) {
+    it(`${name} says ${doing} on its act while it runs, unavailable but focusable`, () => {
       mockIPC(() => new Promise(() => undefined));
       render(dialog);
-      expect(screen.getByRole("button", { name: doing })).toBeDisabled();
+      const act = screen.getByRole("button", { name: doing });
+      expect(act).toHaveAttribute("aria-disabled", "true");
+      expect(act).toHaveAttribute("aria-busy", "true");
+      expect(act).not.toBeDisabled();
     });
   }
 });
@@ -151,7 +198,10 @@ describe("New project at work (#630)", () => {
 
   it("says Creating… on Create project while a project of its own is made", () => {
     render(<NewProject making opening={false} onCreate={none} onOpenRepo={none} onCancel={none} />);
-    expect(screen.getByRole("button", { name: "Creating…", hidden: true })).toBeDisabled();
+    const creating = screen.getByRole("button", { name: "Creating…", hidden: true });
+    expect(creating).toHaveAttribute("aria-disabled", "true");
+    expect(creating).toHaveAttribute("aria-busy", "true");
+    expect(creating).not.toBeDisabled();
   });
 
   it("calls a code repository a repo, everywhere it is named", () => {

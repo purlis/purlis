@@ -33,7 +33,8 @@ export function AddVision({
 }) {
   const [vision, setVision] = useState(current);
   const had = current.trim() !== "";
-  const ready = vision.trim() !== "" && vision.trim() !== current.trim() && !saving;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = vision.trim() !== "" && vision.trim() !== current.trim();
   return (
     <Dialog
       onClose={onCancel}
@@ -44,8 +45,10 @@ export function AddVision({
         children: saving ? "Saving…" : "Save vision",
         reserve: ["Save vision", "Saving…"],
         isDisabled: !ready,
+        "aria-disabled": saving || undefined,
+        "aria-busy": saving,
         onPress: () => {
-          if (ready) onSave(vision);
+          if (ready && !saving) onSave(vision);
         },
       }}
     >

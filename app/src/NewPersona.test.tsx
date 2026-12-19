@@ -89,7 +89,10 @@ describe("the new-persona dialog", () => {
     const { dialog, button } = draw({ making: true });
     await userEvent.type(within(dialog).getByLabelText("Name"), "qa");
     await userEvent.type(within(dialog).getByLabelText("Delegate when"), "tests");
-    expect(button).toBeDisabled();
+    // Unavailable, never disabled, while it works: the keyboard stays on it (#9953).
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).not.toBeDisabled();
   });
 
   it("puts the keyboard in the name box, and Escape makes nothing", async () => {

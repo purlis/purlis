@@ -122,7 +122,8 @@ export function NewProject({
     keepPlaneIsThisRepo(value);
     onEdit?.();
   };
-  const ready = path.trim() !== "" && !making;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = path.trim() !== "";
 
   // One picker, told where to put its answer. Both fields ask the same question of the same
   // file dialog — which directory — and two copies of it would be two places to fix the day
@@ -173,7 +174,7 @@ export function NewProject({
     // The box and the adopt field are two answers to one question — which repository this plane
     // starts from — so a ticked box sends no repo, rather than sending both and letting the core
     // rank them.
-    if (ready && !refused)
+    if (ready && !refused && !making)
       onCreate(path.trim(), planeIsThisRepo, planeIsThisRepo ? "" : adopt.trim(), protection);
   };
   return (
@@ -188,6 +189,8 @@ export function NewProject({
               children: making ? "Creating…" : withTheMove("Create project", protection, noSandbox),
               reserve: [...reserved, "Creating…"],
               isDisabled: !ready || refused,
+              "aria-disabled": making || undefined,
+              "aria-busy": making,
               onPress: create,
             }
           : {

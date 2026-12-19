@@ -377,7 +377,11 @@ describe("a vault's tab", () => {
     await userEvent.type(box, "NEW");
     await userEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
 
-    expect(await within(dialog).findByRole("button", { name: "Renaming…" })).toBeDisabled();
+    const renaming = await within(dialog).findByRole("button", { name: "Renaming…" });
+    // Unavailable, never disabled, while it works: the keyboard stays on it (#9953).
+    expect(renaming).toHaveAttribute("aria-disabled", "true");
+    expect(renaming).toHaveAttribute("aria-busy", "true");
+    expect(renaming).not.toBeDisabled();
   });
 
   it("says Deleting… while the core deletes (#1719)", async () => {
