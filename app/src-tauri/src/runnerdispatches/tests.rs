@@ -703,3 +703,30 @@ fn a_kept_approves_rule_names_the_pool_as_its_request() {
 
     assert_eq!(rule.request, r#"["pool-move","builds"]"#);
 }
+
+/// **What waits for the person, and what starts, is kept for a restart to tell its chat** (#9928):
+/// the record follows the held dispatches, a claimed start as starting, and empties as they end.
+#[test]
+fn what_is_held_and_what_starts_is_kept_for_a_restart_to_tell_its_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = std::sync::Arc::new(crate::dispatchlost::Record::new(
+        dir.path().to_path_buf(),
+        std::sync::Arc::new(|session| Some(format!("CHAT{session}"))),
+    ));
+    record.told(|_| None);
+    let held = RunnerDispatches::default();
+    held.keep_record_in(std::sync::Arc::clone(&record));
+    let path = crate::dispatchlost::path_of(dir.path());
+    let kept = || std::fs::read_to_string(&path).unwrap_or_default();
+
+    let id = held
+        .note(None, None, a_move(4, "builds"), 100)
+        .expect("held");
+    assert!(kept().contains("\"CHAT4\""), "{}", kept());
+    assert!(kept().contains("\"starting\": false"), "{}", kept());
+
+    let claim = held.claim(id, "start").expect("claimed");
+    assert!(kept().contains("\"starting\": true"), "{}", kept());
+    drop(claim);
+    assert!(!path.exists(), "nothing waits or starts: {}", kept());
+}

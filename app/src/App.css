@@ -2700,6 +2700,10 @@ body {
 .inbox-starting > p {
   margin: 0;
 }
+/* A send's bar takes a row of its own, under the step (#9928). */
+.inbox-starting-bar {
+  flex-basis: 100%;
+}
 /* A command over several lines, one per line (#3502). */
 .ask-lines {
   display: flex;
