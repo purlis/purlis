@@ -735,7 +735,7 @@ import {
   type SettingsLink,
   type ThemeChatAsk,
 } from "./settings/links";
-import { linkedAt, showSettings, type SettingsAt } from "./settings/show";
+import { showSettings, showSettingsLink, type SettingsAt } from "./settings/show";
 import { enterSettings, placeOfView } from "./settings/entering";
 import { onceTheKeyboardIsBack } from "./keyboardBack";
 import { SessionOffersLent } from "./sessionOffers";
@@ -1078,7 +1078,8 @@ export const PlaneView = memo(function PlaneView({
    * `undefined` while Settings targets another project or none.
    */
   settingsShown?: SettingsAt & { asked: number };
-  /** The same, for THIS project's Saving tab (`WindowDoing.openSaving`, charter-app#294). */
+  /** A count that goes up each time the window is asked for THIS project's Saving tab
+   *  (`WindowDoing.openSaving`, charter-app#294); `undefined` until it is. */
   savingAsked?: number;
   /** The same, for the Pool setup tab (spec #4469). */
   poolSetupAsked?: number;
@@ -5602,10 +5603,7 @@ export const PlaneView = memo(function PlaneView({
   /** **Follows a link into Settings** (SE-22, `settings/links.ts`) of this project's, through
    *  the window's one way in (#9997), at the link's level. */
   const openSettingsAt = useCallback(
-    (link: SettingsLink) => {
-      const at = linkedAt(link, plane);
-      if (at !== undefined) showSettings(at);
-    },
+    (link: SettingsLink) => showSettingsLink(link, plane),
     [plane],
   );
 

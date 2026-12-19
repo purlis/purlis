@@ -16,7 +16,7 @@ import { Disclosure } from "../ui/disclosure/Disclosure";
 import { Reserved } from "../ui/dialog/Reserved";
 import { NoticeBox, NoticeMark, NoticeMessage, NoticeTitle } from "../ui/notice/Notice";
 import { goToPlaced, goToPlacedSays, placedControlsNamedIn } from "../placedControls";
-import { linkedAt, showSettings } from "../settings/show";
+import { showSettingsLink } from "../settings/show";
 
 /** A step's heading and its plain sentences. Takes the focus as a step opens. */
 export function StepHead({
@@ -157,10 +157,7 @@ export function SeeWhat({
               <Button
                 key={control.words}
                 onPress={() =>
-                  goToPlaced(control, plane, note, (link) => {
-                    const at = linkedAt(link, plane);
-                    if (at !== undefined) showSettings(at);
-                  })
+                  goToPlaced(control, plane, note, (link) => showSettingsLink(link, plane))
                 }
               >
                 {goToPlacedSays(control)}

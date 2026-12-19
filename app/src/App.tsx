@@ -117,8 +117,8 @@ import { levelOf, linkToGroup, settingsPlace, type SettingsLink } from "./settin
 import { enterSettings } from "./settings/entering";
 import {
   hearSettingsShown,
-  linkedAt,
   showSettings,
+  showSettingsLink,
   type SettingsAt,
   type SettingsOrigin,
 } from "./settings/show";
@@ -1420,10 +1420,7 @@ function App() {
    * on the line under the title bar or in the palette, in the project in front, at the link's
    * level and group. A refusal of the person's own action has no origin (spec #9987).
    */
-  const followSaid = useCallback((link: SettingsLink) => {
-    const at = linkedAt(link);
-    if (at !== undefined) showSettings(at);
-  }, []);
+  const followSaid = useCallback((link: SettingsLink) => showSettingsLink(link), []);
 
   /** What the alerts' ways out do in the window (NO-6), from whichever project's Inbox. */
   const alertsDo = useMemo<InboxAlertsDo>(
@@ -3586,11 +3583,7 @@ function calledOn(plane: string): string {
   return parts[parts.length - 1] ?? plane;
 }
 
-/**
- * **The window's one Settings state** (#9997): what the last way into Settings asked for, with
- * the target project it resolved to (`undefined` with no project open), whether Settings is
- * drawn alone where the opener is, and how many ways in have been asked.
- */
+/** The window's one Settings state (#9997): `settings` in `App` says what each part is for. */
 type WindowSettings = SettingsAt & { shows: boolean; asked: number };
 
 export default App;

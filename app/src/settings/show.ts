@@ -35,32 +35,28 @@ export type SettingsAt = {
   origin?: SettingsOrigin;
 };
 
-/**
- * **What following `link` asks for**, where the caller knows the link and not its level (a
- * refusal's way, a referrer elsewhere, a placed control): the level its group is at, its
- * workspace, in project `plane`. `undefined` for a group of no level, which opens nothing.
- */
-export function linkedAt(
-  link: SettingsLink,
-  plane?: string,
-  origin?: SettingsOrigin,
-): SettingsAt | undefined {
-  const level = levelOf(link.group);
-  if (level === undefined) return undefined;
-  return {
-    level,
-    ...(plane === undefined ? {} : { plane }),
-    ...(link.workspace === undefined ? {} : { workspace: link.workspace }),
-    link,
-    ...(origin === undefined ? {} : { origin }),
-  };
-}
-
 const hearing = new Set<(at: SettingsAt) => void>();
 
 /** **Shows Settings at `at`**, through the window. With no window hearing it does nothing. */
 export function showSettings(at: SettingsAt): void {
   for (const hear of hearing) hear(at);
+}
+
+/**
+ * **Shows Settings at `link`**, through {@link showSettings}, where the caller holds the link
+ * and not its level (a refusal's way, a referrer elsewhere, a placed control, a palette row):
+ * at the level its group is at, with its workspace, in project `plane` (the front project when
+ * `undefined`). A group at no level opens nothing.
+ */
+export function showSettingsLink(link: SettingsLink, plane?: string): void {
+  const level = levelOf(link.group);
+  if (level === undefined) return;
+  showSettings({
+    level,
+    ...(plane === undefined ? {} : { plane }),
+    ...(link.workspace === undefined ? {} : { workspace: link.workspace }),
+    link,
+  });
 }
 
 /** The window hears every way into Settings from now on; the answer stops it. */

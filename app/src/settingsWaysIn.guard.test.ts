@@ -22,4 +22,27 @@ describe("the ways into Settings", () => {
     });
     expect(sending).toEqual([]);
   });
+
+  /**
+   * A Settings tab is opened only where the funnel lands (`PlaneView`'s handler of the window's
+   * Settings state) and by the level switcher inside Settings itself (`Views`), which moves
+   * between levels rather than coming in. `tabs.ts` makes the views and `links.ts`' `landing`
+   * names them for the handler. A new call elsewhere would be a way in around the window.
+   */
+  it("open a Settings tab only where the funnel lands", () => {
+    const OPENS = /\b(?:settingsView|workspaceSettingsView)\(/g;
+    const allowed: Record<string, number> = {
+      "PlaneView.tsx": 2,
+      "Views.tsx": 2,
+      "tabs.ts": 4,
+      "settings/links.ts": 2,
+    };
+    const found: Record<string, number> = {};
+    for (const file of sourceFiles(isScript)) {
+      const text = withoutComments(readFileSync(join(SRC, file), "utf8"), "ts");
+      const count = text.match(OPENS)?.length ?? 0;
+      if (count > 0) found[file] = count;
+    }
+    expect(found).toEqual(allowed);
+  });
 });

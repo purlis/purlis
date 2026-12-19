@@ -122,7 +122,7 @@ const WORKSPACE_SKILLS = "workspace.skills";
 const PROJECT_SKILLS = "project.skills";
 import { profilePage } from "./settings/profileAddress";
 import { type SettingsLink } from "./settings/links";
-import { linkedAt, showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 import {
   changesTitle,
   changesView,
@@ -4362,17 +4362,14 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
       // Through the window's one way into Settings (SE-22, #9997), which brings the level's tab
       // forward with the group shown and puts the keyboard in it. With no project the window
       // shows a You group where the opener is.
-      {
-        const at = linkedAt(
-          {
-            group: does.group,
-            ...(does.workspace === undefined ? {} : { workspace: does.workspace }),
-            ...(does.setting === undefined ? {} : { setting: does.setting }),
-          },
-          does.plane,
-        );
-        if (at !== undefined) showSettings(at);
-      }
+      showSettingsLink(
+        {
+          group: does.group,
+          ...(does.workspace === undefined ? {} : { workspace: does.workspace }),
+          ...(does.setting === undefined ? {} : { setting: does.setting }),
+        },
+        does.plane,
+      );
       return DID;
     case "curate":
       return doing.curate(does.subject, does.action, does.label);

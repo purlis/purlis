@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it } from "vitest";
-import { hearSettingsShown, showSettings, type SettingsAt } from "./show";
+import { hearSettingsShown, showSettings, showSettingsLink, type SettingsAt } from "./show";
 
 describe("the one way into Settings (#9997)", () => {
   const stops: (() => void)[] = [];
@@ -40,6 +40,33 @@ describe("the one way into Settings (#9997)", () => {
     showSettings({ level: "you" });
 
     expect(heard).toEqual([{ level: "you" }]);
+  });
+
+  it("follows a link at the level its group is at, with its workspace", () => {
+    const heard: SettingsAt[] = [];
+    stops.push(hearSettingsShown((at) => heard.push(at)));
+
+    showSettingsLink({ group: "workspace.repos", workspace: "ide" }, "/p");
+    showSettingsLink({ group: "you.editor", setting: "you.editor.yours" });
+
+    expect(heard).toEqual([
+      {
+        level: "workspace",
+        plane: "/p",
+        workspace: "ide",
+        link: { group: "workspace.repos", workspace: "ide" },
+      },
+      { level: "you", link: { group: "you.editor", setting: "you.editor.yours" } },
+    ]);
+  });
+
+  it("follows no link whose group is at no level", () => {
+    const heard: SettingsAt[] = [];
+    stops.push(hearSettingsShown((at) => heard.push(at)));
+
+    showSettingsLink({ group: "nowhere.at.all" }, "/p");
+
+    expect(heard).toEqual([]);
   });
 
   it("does nothing with no window hearing, and nothing more once the window stops", () => {
