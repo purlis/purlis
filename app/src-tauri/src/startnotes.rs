@@ -72,8 +72,23 @@ impl Notes {
 
     /// The note due `at` this reading of the step under way, if one is.
     pub(crate) fn heard(&mut self, at: Instant, now: Option<Now>) -> Option<String> {
-        let _ = (at, now, said);
-        None
+        let now = now?;
+        if self.count >= MOST_NOTES {
+            return None;
+        }
+        let since = self.said_at.map(|said| at.saturating_duration_since(said));
+        let due = match since {
+            None => true,
+            Some(since) if self.said_step != Some(now.name) => since >= self.least,
+            Some(since) => now.moved.is_some() && since >= self.sends,
+        };
+        if !due {
+            return None;
+        }
+        self.said_step = Some(now.name);
+        self.said_at = Some(at);
+        self.count += 1;
+        Some(said(self.pool.as_deref(), &now))
     }
 
     /// The stage told last, in words: what a start that stops says it stopped at.
@@ -134,17 +149,65 @@ fn rate_said(rate: u64) -> String {
 /// **A length of time in words**: seconds under a minute, minutes and seconds under an hour,
 /// hours and minutes past it.
 pub(crate) fn took_said(took: Duration) -> String {
-    let _ = took;
-    String::new()
+    let secs = took.as_secs();
+    match (secs / 3600, secs % 3600 / 60, secs % 60) {
+        (0, 0, s) => format!("{s} s"),
+        (0, m, 0) => format!("{m} min"),
+        (0, m, s) => format!("{m} min {s} s"),
+        (h, 0, _) => format!("{h} h"),
+        (h, m, _) => format!("{h} h {m} min"),
     }
+}
 
 /// **Step `step` of a start in words, for the chat that asked** (#9928): the window's words for
 /// it (`poolsetup/stepWords.ts`), begun lower-case as they are quoted after purlis's heading. A
 /// step this build has no words for, from a newer runner, is said as it is.
 pub(crate) fn stage_said(step: &str, pool: Option<&str>) -> String {
-    let _ = pool;
-    step.to_owned()
+    let Some(name) = Name::ALL.into_iter().find(|name| name.as_str() == step) else {
+        return step.to_owned();
+    };
+    let on = |what: &str| match pool {
+        Some(pool) => format!("{what} pool {pool}"),
+        None => format!("{what} the pool's runner"),
+    };
+    match name {
+        Name::SshForwardOpen => on("opening the way to"),
+        Name::EnginePinCheck => match pool {
+            Some(pool) => format!("checking pool {pool} is the machine the person trusted"),
+            None => "checking the pool is the machine the person trusted".to_owned(),
+        },
+        Name::ContainerCheck => on("checking the runner on"),
+        Name::RunnerStart => on("starting the runner on"),
+        Name::LinkDial => on("reaching"),
+        Name::LinkCheck => on("checking the link to"),
+        Name::LinkPrepare => on("getting the link ready to"),
+        Name::LinkExecSpawn => on("starting the link on"),
+        Name::LinkHandshake => match pool {
+            Some(pool) => format!("greeting the runner on pool {pool}"),
+            None => "greeting the pool's runner".to_owned(),
+        },
+        Name::FirstLink => on("linking to"),
+        Name::ProfileReady => on("getting the profile ready for"),
+        Name::HoldProject => on("holding the project on"),
+        Name::CodeSend => on("sending the code to"),
+        Name::StartProgramCall => on("starting the chat's program on"),
+        Name::HarnessSpawn => on("starting the chat on"),
+        Name::BrowserEnginePrepare => "getting the browser ready".to_owned(),
+        Name::BrowserEngineDownload => "downloading the browser".to_owned(),
+        Name::BrowserEngineStart => "starting the browser".to_owned(),
+        Name::BrowserFirstPage => "opening the browser's first page".to_owned(),
+        Name::ViewFirstFrame => "drawing the chat's first screen".to_owned(),
+        Name::ProfileSignInStart => "starting the profile's sign-in".to_owned(),
+        Name::ProfileSignInAddress => "getting the sign-in page".to_owned(),
+        Name::ProfileSignInDone => "waiting for the sign-in to finish".to_owned(),
+        Name::ImagePull => on("downloading the runner image to"),
+        Name::LinkWait => match pool {
+            Some(pool) => format!("waiting for pool {pool} to link again, to send the rest"),
+            None => "waiting for the pool's runner to link again, to send the rest".to_owned(),
+        },
+        Name::CodeResend => on("sending the code again from the start to"),
     }
+}
 
 /// **What the chat that asked is told of a start that stopped** (#9928): the stage it stopped
 /// at, where one was seen, why, and, where a pool's limit stopped it, the one change that lets
@@ -155,9 +218,37 @@ pub(crate) fn stopped_said(
     why: &str,
     refused: Option<&purlis_core::poollimits::Refused>,
 ) -> String {
-    let _ = (stage, refused);
-    why.to_owned()
+    let fix = refused.and_then(|refused| {
+        let changes: Vec<String> = refused
+            .hits
+            .iter()
+            .filter_map(|hit| {
+                let limit = hit.limit.limit();
+                let to = limit.unit.said(hit.suggested?);
+                Some(format!("raises {} to {to}", limit.plain))
+            })
+            .collect();
+        (!changes.is_empty()).then(|| {
+            format!(
+                "the person {} on pool {}'s page in the window (Pools), then dispatch it again",
+                changes.join(" and "),
+                refused.pool
+            )
+        })
+    });
+    if stage.is_none() && fix.is_none() {
+        return why.to_owned();
     }
+    let why = why.trim_end_matches('.');
+    match (stage, fix) {
+        (None, None) => why.to_owned(),
+        (Some(stage), None) => format!("it stopped while {stage}. Why: {why}."),
+        (None, Some(fix)) => format!("{why}. To change: {fix}."),
+        (Some(stage), Some(fix)) => {
+            format!("it stopped while {stage}. Why: {why}. To change: {fix}.")
+        }
+    }
+}
 
 /// One start being told: its asking chat and task, the stage told last, and whether its last
 /// word is told.
@@ -269,6 +360,18 @@ impl Watch {
             })
             .ok();
         Watch { stop, thread, key }
+    }
+}
+
+impl Watch {
+    /// **Ends the watch**, answering whether its start had its last word ([`ended`]) while it
+    /// was watched.
+    pub(crate) fn finished(self) -> bool {
+        starts()
+            .iter()
+            .rev()
+            .find(|one| one.key == self.key)
+            .is_some_and(|one| one.ended)
     }
 }
 

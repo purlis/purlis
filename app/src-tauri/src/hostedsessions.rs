@@ -4208,6 +4208,16 @@ impl HostLink {
             went: went.load(Ordering::SeqCst),
             ..not_sent
         });
+        // **The runner gave the send up at the time it was held to** (#9928): that is this pool's
+        // Longest code send, said as the limit it is, with what to raise it to, and kept for the
+        // attempt as one, never the runner's bare `out_of_time`.
+        let sent = sent.map_err(|not_sent| match late {
+            Some(hit) if not_sent.code == session::OUT_OF_TIME => NotSent {
+                why: format!("{}. The runner said: {}", self.limit_said(hit), not_sent.why),
+                ..not_sent
+            },
+            _ => not_sent,
+        });
         let also = match sent? {
             Ok(answer) => return Ok(answer),
             Err(also) => also,

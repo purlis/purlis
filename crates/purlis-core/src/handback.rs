@@ -439,9 +439,7 @@ pub fn leave_at(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Resu
         return Err(std::io::Error::other("that cannot name a workspace"));
     };
     let folder = held::Folder::make(root, &name)?;
-    if report.answered.is_some() {
-        folder_out_starting(&folder, &report.from);
-    }
+    folder_out_starting(&folder, &report.from);
     // Named by when it arrived, so a chat that is sent two reads them in the order they came.
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -455,7 +453,8 @@ pub fn leave_at(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Resu
 }
 
 /// **Takes out of `folder` every word that dispatch `task` is starting which is still unread**
-/// (#9928): a later word on the same dispatch, a later stage or its last word, takes its place,
+/// (#9928): a later word on the same dispatch, a later stage, its last word or the task's own
+/// report (a task that did not start reports as one, `unstarted`), takes its place,
 /// so a chat that has not had a turn is handed the latest alone and stages never pile up. Only
 /// a file that reads as such a word goes; a chat's report and every other word stay.
 fn folder_out_starting(folder: &held::Folder, task: &str) {

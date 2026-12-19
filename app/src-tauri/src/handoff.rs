@@ -4296,6 +4296,23 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
     })
 }
 
+/// **Where a dispatch's start has got to, told to the chat that asked** (#9928): purlis's word
+/// that it is starting, which a later word takes the place of while it is unread.
+pub(crate) fn tell_starting(held: &Held, wanted: &Wanted, detail: &str) {
+    tell_the_asker(
+        held,
+        wanted,
+        purlis_core::handback::Answered::Starting,
+        detail,
+    );
+}
+
+/// **What a dispatch's start is told under** (#9928): its asking chat and the name its words
+/// give it ([`Wanted::shown`]), so its stages and its last word are one start's.
+pub(crate) fn start_key(wanted: &Wanted) -> (u32, String) {
+    (wanted.chat, wanted.shown().unwrap_or_default())
+}
+
 /// **A dispatch heard from a pool, which the person refused**: its asking chat is told `why`
 /// on its next turn, as a dispatch kept blocked is told.
 pub(crate) fn tell_refused(held: &Held, wanted: &Wanted, why: &str) {
@@ -4413,6 +4430,15 @@ fn not_started_after_holding(
     row: Option<u32>,
     why: &str,
 ) {
+    // **A start that stopped says where, why and what to change** (#9928): the stage its watch
+    // saw last, and the pool limits it was refused on, as data. Its last word: no stage after.
+    let (chat, task) = start_key(wanted);
+    let why = &crate::startnotes::stopped_said(
+        crate::startnotes::stage_of(chat, &task).as_deref(),
+        why,
+        purlis_core::poollimits::refused_so_far().as_ref(),
+    );
+    crate::startnotes::ended(chat, &task);
     its_token_decided_afresh(held, wanted);
     if wanted.moved.is_none()
         && let Ok(name) = dispatchdecision::task_name(&wanted.name)
@@ -4611,6 +4637,11 @@ fn tell_the_asker(
 ) {
     use purlis_core::handback::{self, For, Handback};
 
+    // Its last word, whatever it is: no stage of its start is told after it (#9928).
+    if how != handback::Answered::Starting {
+        let (chat, task) = start_key(wanted);
+        crate::startnotes::ended(chat, &task);
+    }
     let root = held.root();
     let Some(asking) = held.chats().recorded_chat(wanted.chat) else {
         return;

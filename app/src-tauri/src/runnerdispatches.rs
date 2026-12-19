@@ -1176,13 +1176,67 @@ fn started(
         .ok()
         .and_then(|would| would.to)
         .or_else(|| one.to().map(str::to_owned));
-    let said = {
-        let _named = purlis_session_protocol::steps::starting(start);
-        crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+    let (said, told) = {
+        let _named = purlis_session_protocol::steps::starting(start.clone());
+        let watch = watched(held, &one.wanted, start);
+        // Its limits kept as data, so a stop names the one change that lets it start (#9928).
+        let (said, _) = purlis_core::poollimits::attempt(|| {
+            crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+        });
+        (said, watch.is_none_or(crate::startnotes::Watch::finished))
     };
+    // **A start that ended waiting on something else** (a grant, memory, the person's answer on
+    // the sandbox) had no last word: the chat is told where it now waits, in place of the stage
+    // it was told last (#9928).
+    if !told {
+        crate::handoff::tell_starting(held, &one.wanted, &said);
+    }
     drop(claim);
     held.chats().asks_may_have_moved();
     Ok(said)
+}
+
+/// **The watch on an approved dispatch's start** (#9928), where it starts on a pool: its chat is
+/// told it was approved, then each stage as the start reaches it (`crate::startnotes`). A start
+/// on this machine is over in moments and is told by its last word alone.
+fn watched(
+    held: &Held,
+    wanted: &crate::handoff::Wanted,
+    start: purlis_session_protocol::steps::StartId,
+) -> Option<crate::startnotes::Watch> {
+    let pool = starts_on(held, wanted)?;
+    crate::handoff::tell_starting(
+        held,
+        wanted,
+        &format!("the person approved it, and its start on pool {pool} begins"),
+    );
+    let weak = held.weak();
+    let told = wanted.clone();
+    Some(crate::startnotes::Watch::begin(
+        start,
+        crate::handoff::start_key(wanted),
+        Some(pool),
+        move |note| {
+            if let Some(held) = weak.upgrade() {
+                crate::handoff::tell_starting(&held, &told, note);
+            }
+        },
+    ))
+}
+
+/// **The pool `wanted` starts on**, where it starts on one: the one it names, else where its
+/// workspace's levels put its chats. `None` for this machine, or levels that can't be read.
+fn starts_on(held: &Held, wanted: &crate::handoff::Wanted) -> Option<String> {
+    match &wanted.runs_on {
+        Some(StartChoice::Pool(pool)) => return Some(pool.clone()),
+        Some(StartChoice::ThisMachine) => return None,
+        None => {}
+    }
+    let workspace = crate::handoff::would_start(held, wanted).ok()?.workspace;
+    let config = held.chats().pools_in()?;
+    purlis_core::pools::chat_place(&config, held.root(), workspace.as_deref(), None)
+        .ok()?
+        .pool
 }
 
 /// **Refuse** on a held dispatch: nothing starts. Window-only.
