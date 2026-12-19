@@ -12819,6 +12819,11 @@ export type PoolRow = {
 	 *  has it; left out for the rest, which have no forward to open.
 	 */
 	warms_on_open?: boolean | null,
+	/**
+	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
+	 *  Finish setup. Left out once one has.
+	 */
+	unfinished?: boolean | null,
 };
 
 /**  One step's next action. */
@@ -12861,6 +12866,19 @@ export type PoolSetupCheckTook = {
 	cause: string,
 	took_ms: number | null,
 	waiting_on: string | null,
+};
+
+/**
+ *  **A workspace's code against a pool's limit** (#9925): what its clones keep, and the limit it
+ *  is over, where it is.
+ */
+export type PoolSetupCodeSize = {
+	/**  The workspace measured. */
+	workspace: string,
+	/**  What its clones keep, in MiB: the most a send of their whole history carries. */
+	mib: number,
+	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
+	over: PoolSetupOver | null,
 };
 
 /**  The kubeconfig's contexts, by name alone, for Where's Options on a cluster (#4492). */
@@ -12985,7 +13003,7 @@ export type PoolSetupMachine = {
 	took?: PoolSetupCheckTook[] | null,
 };
 
-/**  A limit a profile is over. */
+/**  A limit a profile, or a workspace's code (#9925), is over. */
 export type PoolSetupOver = {
 	/**  The limit's key, as `pool_limit_set` takes it. */
 	key: string,
@@ -13081,6 +13099,11 @@ export type PoolSetupShown = {
 	 *  reads this once it is on `main`.
 	 */
 	pool_state?: PoolSetupPoolState | null,
+	/**
+	 *  **The machine the pool's runner is on, or is made on** (#9925): `this Mac` (or `this
+	 *  machine`), or the host of a pool on another machine, for the Pool step to name.
+	 */
+	machine?: string | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */

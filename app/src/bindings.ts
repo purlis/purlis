@@ -4926,7 +4926,14 @@ export const commands = {
 	 *  where that is over the pool's Largest code sent to a runner, the limit hit. None where the
 	 *  project has no workspace. It changes nothing.
 	 */
-	poolSetupCodeSize: (plane: PlaneId, pool: string, workspace: string | null) => typedError<PoolSetupCodeSize | null, string>(__TAURI_INVOKE("pool_setup_code_size", { plane, pool, workspace })),
+	poolSetupCodeSize: (plane: PlaneId, pool: string, workspace: string | null) => typedError<{
+	/**  The workspace measured. */
+	workspace: string,
+	/**  What its clones keep, in MiB: the most a send of their whole history carries. */
+	mib: number,
+	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
+	over: PoolSetupOver | null,
+} | null, string>(__TAURI_INVOKE("pool_setup_code_size", { plane, pool, workspace })),
 	/**
 	 *  **Keeps that the person skipped step `step` on pool `pool`, or takes the skip back.** Refused
 	 *  for a step the ones after it need.
