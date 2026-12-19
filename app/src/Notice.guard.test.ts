@@ -603,6 +603,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "what the core said of the profiles just recorded on a pool (#4482), inside the step",
   },
+  "poolsetup/TryStep.tsx": {
+    count: 1,
+    why: "what a press of Try it's Raise the limit came to (#9925): the limit it is now, which takes the keyboard as the notice goes, or why it wasn't kept, beside the notice whose Raise is the way out",
+  },
   "poolsetup/parts.tsx": {
     count: 1,
     why: "a Pool setup step's own wait, said politely as it goes (#4481). Nothing to do, so no way out.",

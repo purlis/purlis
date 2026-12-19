@@ -254,6 +254,7 @@ export function asked(name: string, image: string, chosen: Chosen): PoolAdding |
 function MadePool({
   step,
   pool,
+  machine,
   noticed,
   plane,
   adding,
@@ -262,6 +263,8 @@ function MadePool({
 }: {
   step: PoolSetupStep;
   pool: string;
+  /** The machine its runner is on, as the core names it: this Mac, or another machine's host. */
+  machine: string;
   noticed: boolean;
   plane: PlaneId;
   adding: Adding;
@@ -287,7 +290,7 @@ function MadePool({
         </Say>
       ) : (
         <p className="pool-setup-p">
-          Pool {pool} is made, and its runner is on this machine's Docker.
+          {`Pool ${pool} is made, and its runner is in Docker on ${machine}.`}
         </p>
       )}
       {adding.refused && (
@@ -432,6 +435,8 @@ export function PoolStep({
       <MadePool
         step={step}
         pool={shown.pool}
+        // A core that names no machine is an older one, which made pools on this one alone.
+        machine={shown.machine ?? "this machine"}
         noticed={shown.noticed}
         plane={plane}
         adding={adding}

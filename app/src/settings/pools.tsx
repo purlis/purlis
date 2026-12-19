@@ -609,16 +609,27 @@ function PoolEntry({
           <Badge variant="accent">{linkSaid(link)}</Badge>
         </ControlCell>
         <ControlCell actions>
-          {/* A pool's own setup, each step as it stands (#4491): never reached from Add (#6256). */}
-          {plane !== undefined && (
-            <Button
-              size="sm"
-              aria-label={`Open setup of pool ${pool.name}`}
-              onPress={() => openSetupOf(pool.name)}
-            >
-              Open setup
-            </Button>
-          )}
+          {/* A pool's own setup, each step as it stands (#4491): never reached from Add (#6256).
+              One no chat has started on yet is offered to finish, beside Add pool (#9925). */}
+          {plane !== undefined &&
+            (pool.unfinished === true ? (
+              <Button
+                size="sm"
+                variant="primary"
+                aria-label={`Finish setup of pool ${pool.name}`}
+                onPress={() => openSetupOf(pool.name)}
+              >
+                Finish setup
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                aria-label={`Open setup of pool ${pool.name}`}
+                onPress={() => openSetupOf(pool.name)}
+              >
+                Open setup
+              </Button>
+            ))}
           <Button
             size="sm"
             aria-label={removing ? `Removing pool ${pool.name}` : `Remove pool ${pool.name}`}
@@ -632,6 +643,11 @@ function PoolEntry({
       <ControlRow>
         <ControlCell colSpan={3}>
           <div className="pools-about">
+            {pool.unfinished === true && (
+              <p className="ui-setting-help ui-text-secondary">
+                {`Its setup isn't finished: no chat has started on ${pool.name} yet.`}
+              </p>
+            )}
             <p className="ui-setting-help ui-text-secondary">{suspendSaid(pool, version)}</p>
             {/* A pool on another machine is the person's only by their answer (#6271). */}
             {typeof pool.machine === "string" && !pinChanged && (

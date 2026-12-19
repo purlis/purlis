@@ -24,7 +24,7 @@
 //! its See what this does, from the same source as its button, so what a person copies and runs
 //! is picked up by the next read. The Pool step's are [`asked::Asked::command`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,7 @@ use crate::runners::{self, Refused};
 pub mod admin;
 pub mod asked;
 pub mod cluster;
+pub mod codesize;
 pub mod connecting;
 pub mod declined;
 pub mod doctoring;
@@ -362,6 +363,9 @@ pub struct Setup {
     /// refused, with its reason. `None` where there is nothing to say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pool_state: Option<declined::PoolStatus>,
+    /// **The machine the pool's runner is on, or is made on** (#9925), as a sentence names it:
+    /// `this Mac` (or `this machine`), or the host of a pool on another machine.
+    pub machine: String,
 }
 
 /// **The contexts a cluster can be reached by** (#4492): names only, never what they sign in with.
@@ -574,6 +578,11 @@ pub struct Choices {
     /// When a real chat was last seen to start on each pool, from Try it (#4483), in seconds
     /// since the epoch: the proof setup ends on, which nothing else could read back.
     pub tried: BTreeMap<String, u64>,
+    /// **Since when every chat's start counts as its pool's proof** (#9925), in seconds since the
+    /// epoch. Set once, by the first [`unfinished`], [`start_adding`] or [`chat_started_on`] that
+    /// finds it unset, which counts each pool kept before then as tried, but the one the setup on
+    /// file made: those pools ran their chats before purlis counted them.
+    pub tried_from_chats: Option<u64>,
     /// That the person sent the words to their cluster's admin, and waits (#4496).
     pub admin: Option<admin::Asked>,
     /// The signing key this setup made, by its public half (#4495).
@@ -1310,6 +1319,7 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
         at,
         steps,
         others: Vec::new(),
+        machine: made_on(facts),
         contexts: Contexts {
             names: facts.cluster.contexts.clone(),
             recommended: facts.cluster.recommended().map(str::to_owned),
@@ -2092,6 +2102,7 @@ pub fn read_choices(config: &Path) -> Result<Choices, Refused> {
         pool: held.pool,
         skipped: held.skipped,
         tried: held.tried,
+        tried_from_chats: held.tried_from_chats,
         admin: held.admin,
         made: held.made,
         declined: held.declined,
@@ -2235,6 +2246,8 @@ struct Held {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     tried: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    tried_from_chats: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     admin: Option<admin::Asked>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     made: Option<MadeKey>,
@@ -2257,6 +2270,7 @@ fn write_choices(config: &Path, choices: Choices) -> Result<(), Refused> {
         pool: choices.pool,
         skipped: choices.skipped,
         tried: choices.tried,
+        tried_from_chats: choices.tried_from_chats,
         admin: choices.admin,
         made: choices.made,
         declined: choices.declined,
@@ -2904,15 +2918,6 @@ pub fn doctored(here: &Here<'_>) -> Result<Resumed, Refused> {
     resumed_pressed(here, pressed)
 }
 
-/// **What Add a pool found** ([`start_adding`], #6256).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Adding {
-    /// Nothing unfinished: setup starts at its first step, nothing filled in.
-    New,
-    /// A new pool's setup was started and not finished: setup goes on with it, and says so.
-    Continuing,
-}
-
 /// The pool a setup is on, from what was chosen: the one it made where that is still kept, else
 /// one made since, by hand, under the name typed ([`resumed`]).
 fn pool_of<'a>(choices: &'a Choices, kept: &[String]) -> Option<&'a str> {
@@ -2927,34 +2932,58 @@ fn pool_of<'a>(choices: &'a Choices, kept: &[String]) -> Option<&'a str> {
     })
 }
 
-/// **Add a pool: a new pool's setup, unless one was started and not finished** (#6256). A setup
-/// is finished once a real chat started on its pool (Try it's proof, [`tried`]): that pool's
-/// setup is then reached from its own Open setup, never from Add. Read from what is kept alone,
-/// so Docker being down never makes a finished setup look unfinished.
+/// **Add a pool: a new pool's setup, from its first step** (#6256, #9925), whatever setup was
+/// left unfinished. A pool such a setup made is offered beside it, on its own row
+/// ([`unfinished`]), and finished from its own Open setup.
 ///
 /// Starting new forgets what this setup chose, and nothing of any pool's: each pool keeps its
 /// skips and its proof.
-pub fn start_adding(config: &Path) -> Result<Adding, Refused> {
+pub fn start_adding(config: &Path) -> Result<(), Refused> {
     let _locked = runners::lock(config);
     let choices = read_choices(config)?;
-    let kept = kept_pools(config)?;
-    let unfinished = match pool_of(&choices, &kept) {
-        Some(pool) => !choices.tried.contains_key(pool),
-        None => choices.name.is_some(),
-    };
-    if unfinished {
-        return Ok(Adding::Continuing);
+    // Before the pool this setup made is forgotten, so it stays the one left unfinished.
+    let first = choices.tried_from_chats.is_none();
+    let choices = counted_from_chats(config, choices)?;
+    if first {
+        write_choices(config, choices.clone())?;
     }
-    forget_the_new_one(config, choices)?;
-    Ok(Adding::New)
+    forget_the_new_one(config, choices)
 }
 
-/// **Start over**: forgets the unfinished setup, so the next read is a new pool's from its first
-/// step. A pool it made stays, with what was chosen for it.
-pub fn start_over(config: &Path) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
-    let choices = read_choices(config)?;
-    forget_the_new_one(config, choices)
+/// **The pools whose setup is unfinished** (#9925): each pool this machine keeps that no chat
+/// was seen to start on ([`tried`], [`chat_started_on`]), the proof a setup ends on. Read from
+/// what is kept alone, so Docker being down never makes a finished setup look unfinished.
+pub fn unfinished(config: &Path) -> Result<BTreeSet<String>, Refused> {
+    let mut choices = read_choices(config)?;
+    if choices.tried_from_chats.is_none() {
+        let _locked = runners::lock(config);
+        choices = counted_from_chats(config, read_choices(config)?)?;
+        write_choices(config, choices.clone())?;
+    }
+    Ok(kept_pools(config)?
+        .into_iter()
+        .filter(|pool| !choices.tried.contains_key(pool))
+        .collect())
+}
+
+/// **`choices`, as read, with each pool kept before chats counted as tried** (#9925), where that
+/// was never done: every pool this machine keeps with no proof, but the one the setup on file
+/// made, ran its chats before a chat's start was proof, so it counts as tried from now. Done once,
+/// under the pools' lock: [`Choices::tried_from_chats`] says when. The caller writes it.
+fn counted_from_chats(config: &Path, mut choices: Choices) -> Result<Choices, Refused> {
+    if choices.tried_from_chats.is_some() {
+        return Ok(choices);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    for pool in kept_pools(config)? {
+        if choices.pool.as_ref() != Some(&pool) {
+            choices.tried.entry(pool).or_insert(now);
+        }
+    }
+    choices.tried_from_chats = Some(now);
+    Ok(choices)
 }
 
 /// Forgets the kind, the context, the name and the pool this setup chose, writing only where one
@@ -3041,6 +3070,24 @@ pub fn tried(config: &Path, pool: &str, at: u64) -> Result<(), Refused> {
     }
     let mut choices = read_choices(config)?;
     choices.tried.insert(pool.to_owned(), at);
+    write_choices(config, choices)
+}
+
+/// **A chat started on pool `pool` at `at`** (#9925): the same proof as Try it's ([`tried`]), so
+/// a pool people already run chats on counts as tried and its setup as finished. Written only
+/// where the pool has no proof yet, so a chat's start writes nothing on a pool already tried,
+/// and nothing for a pool this machine doesn't keep.
+pub fn chat_started_on(config: &Path, pool: &str, at: u64) -> Result<(), Refused> {
+    // Read first without the pools' lock, which an add or an update holds for minutes: a pool
+    // already tried, as nearly every one a chat starts on is, waits on nothing.
+    if read_choices(config)?.tried.contains_key(pool) {
+        return Ok(());
+    }
+    let _locked = runners::lock(config);
+    let mut choices = counted_from_chats(config, read_choices(config)?)?;
+    if !choices.tried.contains_key(pool) && kept_pools(config)?.iter().any(|one| one == pool) {
+        choices.tried.insert(pool.to_owned(), at);
+    }
     write_choices(config, choices)
 }
 
