@@ -135,7 +135,6 @@ export function ChatActs({
             rows={3}
             enterKeyHint="send"
             isDisabled={busy}
-            help="Your phone asks for its unlock before it sends."
           />
           <ButtonRow size="touch" role="group" aria-label="Message">
             <Button

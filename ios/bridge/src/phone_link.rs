@@ -93,11 +93,6 @@ impl PhoneLink {
         matches!(self.stage, Stage::Handshake(_))
     }
 
-    /// Whether the home let the link in.
-    pub(crate) fn admitted(&self) -> bool {
-        matches!(self.stage, Stage::Carrying(_))
-    }
-
     /// Takes in `bytes` the home sent: what to send back, and what was heard, in order.
     pub(crate) fn heard(&mut self, bytes: &[u8]) -> Result<(Vec<u8>, Vec<Heard>), Broke> {
         self.read.extend_from_slice(bytes);

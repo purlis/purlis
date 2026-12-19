@@ -833,6 +833,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "a chat opened on a phone that the computer no longer has (#9763), its Back beside it",
   },
+  "phone/ChatActs.tsx": {
+    count: 1,
+    why:
+      "what came of a message or a stop sent from a phone (#9912), inside the chat's page, " +
+      "beside the field and buttons that send again",
+  },
   "phone/Reading.tsx": {
     count: 3,
     why:

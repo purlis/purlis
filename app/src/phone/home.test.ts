@@ -44,6 +44,7 @@ const CHAT: Required<Record<keyof Chat, true>> = {
   number: true,
   run: true,
   state: true,
+  turn: true,
 };
 const ASK: Required<Record<keyof Ask, true>> = {
   project: true,
