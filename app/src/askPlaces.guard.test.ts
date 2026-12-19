@@ -78,6 +78,8 @@ const PLACES = {
     at: "asks-only",
     debt: "its chat's pane draws no Notice of it, so the notifier tells of it even with the chat on screen (#7695)",
   },
+  // The question about a chat's tasks' sandbox (#9839): `PassOnNotice` on the root's pane.
+  "pass-on": { at: "pane" },
 } as const satisfies Record<AskSource, Place>;
 
 /** Each kind's place, as any place: a kind may move to or from Asks alone. */

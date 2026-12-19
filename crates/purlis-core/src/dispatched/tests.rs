@@ -179,6 +179,7 @@ fn a_task_the_person_started_is_listed_and_said_to_be_theirs() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
         finished: false,
         liveness: None,
     };
@@ -1157,6 +1158,7 @@ fn a_long_running_task_is_listed_as_that_with_its_last_note_quoted() {
         last_note: last_note.map(str::to_owned),
         noted_secs,
         liveness: None,
+        waits_to_start: false,
     };
     let listed = list_text(&[row(Some("ticket 2 merged\nnow ticket 3"), Some(240))]);
     assert!(
@@ -1206,6 +1208,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
             finished: false,
             liveness: None,
         },
@@ -1223,6 +1226,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
             finished: false,
             liveness: None,
         },
@@ -1261,6 +1265,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
         finished: false,
         liveness: None,
     };
@@ -1357,6 +1362,7 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
         long,
         last_note: long.then(|| "ticket 2 merged".to_owned()),
         noted_secs: long.then_some(60),
+        waits_to_start: false,
         finished: false,
         liveness: Some(crate::dispatchliveness::Liveness {
             running: true,
@@ -2105,6 +2111,7 @@ fn a_finished_task_is_listed_as_finished_with_or_without_a_number() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
         finished: true,
         liveness: None,
     };
@@ -3372,6 +3379,38 @@ fn what_a_chat_said_masked_again_is_handed_once_to_whoever_keeps_it_past_the_win
         [(OWN_CHAT, vec!["Is *** right?".to_owned()])]
     );
     assert!(ledger.said_masked_again().is_empty());
+}
+
+#[test]
+fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
+    // #9842: a task waiting on its chat's question about the sandbox has no number, and 0 is
+    // no chat's: a reader of the rows as data must not take it for one.
+    let row = Row {
+        chat: NO_NUMBER_KNOWN,
+        name: "tidy up".to_owned(),
+        persona: Some("steward".to_owned()),
+        place: "alpha".to_owned(),
+        state: State::Running.say(),
+        age_secs: None,
+        by_person: false,
+        branch: None,
+        branch_stands: None,
+        notes_waiting: None,
+        long: false,
+        last_note: None,
+        noted_secs: None,
+        waits_to_start: true,
+        finished: false,
+        liveness: None,
+    };
+
+    let json = serde_json::to_value(&row).expect("it serializes");
+
+    assert_eq!(json.get("chat"), None, "{json}");
+    let back: Row = serde_json::from_value(json).expect("it reads back");
+    assert_eq!(back, row);
+    let numbered = serde_json::to_value(Row { chat: 8, ..row }).expect("it serializes");
+    assert_eq!(numbered.get("chat"), Some(&serde_json::json!(8)));
 }
 
 /// **A phone's message whose line is typed stays for the turn that line starts** (#9764): taken

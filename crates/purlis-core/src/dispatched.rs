@@ -308,6 +308,22 @@ pub enum Waited {
 /// one through it; a list row and a turn's roster say "under a chat number no longer known".
 pub const NO_NUMBER_KNOWN: u32 = 0;
 
+/// **What a wait or a cancel of chat 0 is told** (#9842): 0 is no chat's number. A task listed
+/// with no chat yet waits on its chat's question about running without the sandbox and is dealt
+/// one when it starts, and one whose number is no longer known is reached by no number.
+pub fn no_chat_yet() -> String {
+    "chat 0 is no chat yet: a task listed without a number either waits on its chat's question \
+     about running its tasks without the sandbox, and is given a number when it starts, or \
+     finished under a number no longer known. Nothing was done; list your tasks again to find \
+     its number once it has started."
+        .to_owned()
+}
+
+/// Whether `chat` is no chat's number, so a list row leaves it out (#9842).
+fn no_number(chat: &u32) -> bool {
+    *chat == NO_NUMBER_KNOWN
+}
+
 /// **A task's progress notes that wait for the app** (#8260): [`Row::notes_waiting`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NotesWaiting {
@@ -346,7 +362,9 @@ impl NotesWaiting {
 /// One task in a chat's list of the tasks it dispatched.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Row {
-    /// The app's number for the persona chat: what `wait` and `cancel` take.
+    /// The app's number for the persona chat: what `wait` and `cancel` take. Left out, and read
+    /// as [`NO_NUMBER_KNOWN`], where it has none: no chat yet, or none known (#9842).
+    #[serde(default, skip_serializing_if = "no_number")]
     pub chat: u32,
     /// The task's name.
     pub name: String,
@@ -394,6 +412,10 @@ pub struct Row {
     /// How long ago that note was sent, in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noted_secs: Option<u64>,
+    /// **No chat has started for it yet** (#9842): it waits on the person's answer about the
+    /// sandbox, so `chat` is 0, and there is nothing yet to wait on or cancel by a number.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_to_start: bool,
     /// **Whether it is alive** (#3900): its program running, when it last ran a command or
     /// sent a note, and how it stands across the app's restart, or that it is orphaned by one.
     /// None for a finished task, whose program has ended and is said to have, and on a row
@@ -2657,6 +2679,7 @@ pub fn list_text(rows: &[Row]) -> String {
         };
         let age = match row.age_secs {
             Some(secs) => format!("started {} ago", age_word(Duration::from_secs(secs))),
+            None if row.waits_to_start => "not started yet".to_owned(),
             None => "started before this app did".to_owned(),
         };
         // Where it works in a worktree of its own: the branch purlis cut, and how it stands.
@@ -2674,6 +2697,8 @@ pub fn list_text(rows: &[Row]) -> String {
         // A finished task's program has ended, and that is said: nothing can be sent to it.
         // One that finished before this app was started has no number to be asked after by.
         let chat = match (row.finished, row.chat) {
+            // No chat has started for it yet, so it has no number (#9842).
+            (false, _) if row.waits_to_start => "no chat yet".to_owned(),
             (true, NO_NUMBER_KNOWN) => {
                 "finished earlier, under a chat number no longer known".to_owned()
             }
