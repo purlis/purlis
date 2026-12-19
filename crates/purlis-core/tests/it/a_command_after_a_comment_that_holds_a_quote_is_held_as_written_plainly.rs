@@ -269,6 +269,38 @@ fn a_merge_after_a_heredoc_or_an_escaped_backslash_is_held_as_written_plainly() 
     p.refused_where(UNPLACED, "glab mr merge 5");
 }
 
+/// A forge CLI's own alias of its merge is held in the same texts (#9899's review).
+#[test]
+fn a_merge_by_a_forge_clis_alias_after_a_heredoc_or_an_escaped_backslash_is_held() {
+    purlis_core::unsteered!();
+    Project::new().refused_where(UNPLACED, "glab mr accept 5");
+}
+
+/// Charter's merge is held in the same texts under each name charter has had.
+#[test]
+fn a_change_landed_under_any_of_charters_names_after_a_heredoc_or_an_escaped_backslash_is_held() {
+    purlis_core::unsteered!();
+    Project::new().refused_where(UNPLACED, "purlis change land x");
+}
+
+/// A release, cut with either forge CLI, is held in the same texts.
+#[test]
+fn a_release_after_a_heredoc_or_an_escaped_backslash_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(UNPLACED, "gh release create v1.2.3");
+    p.refused_where(UNPLACED, "glab release create v1.2.3");
+}
+
+/// A skill's publishing is held in the same texts under each name charter has had.
+#[test]
+fn a_skill_published_after_a_heredoc_or_an_escaped_backslash_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(UNPLACED, "purlis skill publish x");
+    p.refused_where(UNPLACED, "charter skill publish x");
+}
+
 /// A read in the same texts is no merge, and is let through.
 #[test]
 fn a_read_after_a_heredoc_or_an_escaped_backslash_is_let_through() {

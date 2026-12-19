@@ -4,4 +4,5 @@
   quotes do not balance, the guards read such a line as part of the comment's, so what it ran was
   checked by none of them. A `#` that purlis cannot place as text or as a comment in such a text is
   refused as unreadable (#9810). Where a heredoc or a line ending in backslashes stands before
-  such a line, an unattended merge in the text is refused as unreadable too.
+  such a line, an unattended merge, release or skill publishing in the text, by any spelling the
+  floor holds written plainly, is refused as unreadable too.
