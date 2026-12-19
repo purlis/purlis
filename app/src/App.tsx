@@ -161,6 +161,7 @@ import { UpdatesHere, useUpdates } from "./Updates";
 import { noTabs, SETTINGS_TAB_TITLE } from "./tabs";
 import { MAIN, runElsewhere, thisWindow, useOtherWindows, useRunHere } from "./windows";
 import { Button } from "./ui/button/Button";
+import { Select } from "./ui/select/Select";
 import { IconButton } from "./ui/button/Button";
 import { SidebarIcon } from "./ui/rail/Rail";
 import { ProjectRail } from "./ProjectRail";
@@ -441,7 +442,8 @@ function App() {
    * level (SE-23) — its focused workspace's, else the project's — which only that project knows,
    * so the project answers the ask (`PlaneView`). With no project open it is You, at the opener.
    */
-  const [settingsTabAsk, setSettingsTabAsk] = useState<{ plane: PlaneId; at: number }>();
+  // SPIKE #9994: nothing asks for the Settings tab any more; ⌘, covers the window.
+  const [settingsTabAsk] = useState<{ plane: PlaneId; at: number }>();
   /** The same, for the Settings tab at the You level (SE-23's Your settings…): on the project in
    *  front's strip, since You is the machine's and any strip will do. */
   const [yourSettingsAsk, setYourSettingsAsk] = useState<{ plane: PlaneId; at: number }>();
@@ -495,6 +497,9 @@ function App() {
   /** Settings asked for with no project in front: drawn where the opener is, because there is
    *  no strip to open a tab on and a text size is still worth changing. */
   const [settingsAlone, setSettingsAlone] = useState(false);
+  // SPIKE #9994: Settings covers the window. While set, every project view is told it is not
+  // in front (the kept-behind path, `projectShown.tsx`), and Settings is drawn over the window.
+  const [covered, setCovered] = useState(false);
   /** Where the window's own lines are listed while no project is in front: the top of the
    *  opener's page (D-LB-1). Unset, they stand under the title bar. */
   const [windowLinesAt, setWindowLinesAt] = useState<HTMLDivElement | null>(null);
@@ -1365,7 +1370,8 @@ function App() {
       openSettingsTab: () => {
         const plane = inFrontNow.current;
         if (plane === undefined) showSettingsAlone(setSettingsAlone);
-        else setSettingsTabAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
+        // SPIKE #9994: ⌘, and the palette's Settings… cover the window, and add no tab.
+        else setCovered((was) => !was);
       },
       openYourSettings: () => {
         const plane = inFrontNow.current;
@@ -2117,6 +2123,12 @@ function App() {
       () => undefined,
     );
     return () => void listening.then((stop) => stop?.()).catch(() => undefined);
+  }, [windowDoes]);
+  // SPIKE #9994: ⌘, as a DOM event, so a test can press it while a popover is open.
+  useEffect(() => {
+    const asked = () => windowDoes.openSettingsTab();
+    window.addEventListener("spike-settings-asked", asked);
+    return () => window.removeEventListener("spike-settings-asked", asked);
   }, [windowDoes]);
 
   const quit = useCallback(() => {
@@ -3401,7 +3413,7 @@ function App() {
                 <Measured key={plane} id={plane === inFront ? "PlaneView" : "PlaneView (behind)"}>
                   <PlaneView
                     plane={plane}
-                    inFront={plane === inFront}
+                    inFront={plane === inFront && !covered}
                     kept={keptDrawn.has(plane)}
                     slot={projectSlot}
                     projects={drawn}
@@ -3450,6 +3462,25 @@ function App() {
                   />
                 </Measured>
               ))}
+
+              {/* SPIKE #9994: Settings over the project window, the work kept underneath. */}
+              {covered && inFront !== undefined && (
+                <div className="body" data-testid="settings-cover">
+                  <div className="panes">
+                    <section className="view-pane" aria-label={SETTINGS_TAB_TITLE}>
+                      <header className="view-head">
+                        <h2>{SETTINGS_TAB_TITLE}</h2>
+                        {/* SPIKE #9994: a stand-in of T2's Workspace select, for its role. */}
+                        <SpikeWorkspaceSelect />
+                        <Button onPress={() => setCovered(false)}>Done</Button>
+                      </header>
+                      <div className="view-body">
+                        <SettingsTab />
+                      </div>
+                    </section>
+                  </div>
+                </div>
+              )}
 
               {/* Settings drawn where the opener is, with no project open (#1206). */}
               {openerUp && settingsAlone && (
@@ -3589,6 +3620,22 @@ function calledOn(plane: string): string {
  * Settings drawn where the opener is, with no project open: a way into it, so the keyboard
  * goes there too (#1206, `settings/entering.ts`).
  */
+/** SPIKE #9994: a stand-in of T2's Workspace select in Settings' header. */
+function SpikeWorkspaceSelect() {
+  const [value, setValue] = useState("w0");
+  return (
+    <Select
+      aria-label="Workspace"
+      value={value}
+      options={[
+        { value: "w0", label: "w0" },
+        { value: "w1", label: "w1" },
+      ]}
+      onValueChange={setValue}
+    />
+  );
+}
+
 function showSettingsAlone(show: (alone: boolean) => void): void {
   show(true);
   enterSettings(settingsPlace("you"));
