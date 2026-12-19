@@ -86,11 +86,10 @@ describe("UndeclaredProgramNotice (#9736)", () => {
     held.undeclared = PSQL;
     render(<UndeclaredProgramNotice plane="/p" session={4} />);
     await userEvent.click(screen.getByRole("button", { name: "Open Sandbox settings" }));
-    expect(showSettingsLink).toHaveBeenCalledWith(
-      { group: "project.sandbox" },
-      "/p",
-      { plane: "/p", chat: 4 },
-    );
+    expect(showSettingsLink).toHaveBeenCalledWith({ group: "project.sandbox" }, "/p", {
+      plane: "/p",
+      chat: 4,
+    });
   });
 
   it("offers no Copy the line where the core built none, and says what it left out", () => {
