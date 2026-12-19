@@ -121,7 +121,8 @@ import { inAFile, type Level } from "./settings/groups";
 const WORKSPACE_SKILLS = "workspace.skills";
 const PROJECT_SKILLS = "project.skills";
 import { profilePage } from "./settings/profileAddress";
-import { askSettingsLink, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
+import { type SettingsLink } from "./settings/links";
+import { linkedAt, showSettings } from "./settings/show";
 import {
   changesTitle,
   changesView,
@@ -4358,18 +4359,20 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
       doing.taskBranch(does.id, does.act);
       return DID;
     case "openSettingsGroup":
-      // Through the window's link into Settings (SE-22), which brings the level's tab forward
-      // with the group shown and puts the keyboard in it. With no project there is no window
-      // of one to ask: the group is shown at You's place and Your settings… opens it.
-      if (does.plane === undefined) {
-        linkToGroup(settingsPlace("you"), does.group, does.setting);
-        doing.openYourSettings();
-      } else
-        askSettingsLink(does.plane, {
-          group: does.group,
-          ...(does.workspace === undefined ? {} : { workspace: does.workspace }),
-          ...(does.setting === undefined ? {} : { setting: does.setting }),
-        });
+      // Through the window's one way into Settings (SE-22, #9997), which brings the level's tab
+      // forward with the group shown and puts the keyboard in it. With no project the window
+      // shows a You group where the opener is.
+      {
+        const at = linkedAt(
+          {
+            group: does.group,
+            ...(does.workspace === undefined ? {} : { workspace: does.workspace }),
+            ...(does.setting === undefined ? {} : { setting: does.setting }),
+          },
+          does.plane,
+        );
+        if (at !== undefined) showSettings(at);
+      }
       return DID;
     case "curate":
       return doing.curate(does.subject, does.action, does.label);

@@ -1,0 +1,25 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/// <reference types="node" />
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { isScript, sourceFiles, SRC, withoutComments } from "./guards.testkit";
+
+/**
+ * **Every way into Settings goes through one funnel** (#9997, spec #9987): `showSettings` in
+ * `settings/show.ts`, which the window (`App`) hears. ⌘, and the app menu, palette rows,
+ * right-click rows, the Inbox, the question band, the action-result link and every settings
+ * link call it. The window event a view sent to follow a link (`charter-settings-link`, heard
+ * by each project's view) is gone, so no caller can open Settings around the window.
+ */
+describe("the ways into Settings", () => {
+  it("never send the old settings-link event or call its sender", () => {
+    const sending = sourceFiles(isScript).filter((file) => {
+      const text = withoutComments(readFileSync(join(SRC, file), "utf8"), "ts");
+      return /\baskSettingsLink\b|\bSETTINGS_LINK\b|["']charter-settings-link["']/.test(text);
+    });
+    expect(sending).toEqual([]);
+  });
+});

@@ -14,7 +14,8 @@ import { lockUnreadOf, unlockedOf, useChatsHere, useChatsSelect } from "./chatSt
 import { Notice } from "./Notice";
 import { inTheWindow } from "./personaHostsAllow";
 import { pressedOnTheCore } from "./settings/lockRows";
-import { askSettingsLink, type SettingsLink } from "./settings/links";
+import { type SettingsLink } from "./settings/links";
+import { showSettings } from "./settings/show";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 
 /** Settings › Project › Repo locks, where each gap has its own accept press. */
@@ -170,6 +171,9 @@ export function LockOpenWarnings({
     }
     setRefused(undefined);
   };
+  /** Settings › Project › Repo locks, from this chat's own warning (#9997). */
+  const openRepoLocks = () =>
+    showSettings({ level: "project", plane, link: REPO_LOCKS, origin: { plane, chat: session } });
   return (
     <>
       {refused !== undefined && (
@@ -178,7 +182,7 @@ export function LockOpenWarnings({
           at="pane"
           tone="trouble"
           label="Repo lock"
-          link={{ label: OPEN_REPO_LOCKS, onPress: () => askSettingsLink(plane, REPO_LOCKS) }}
+          link={{ label: OPEN_REPO_LOCKS, onPress: () => openRepoLocks() }}
           onDismiss={() => setRefused(undefined)}
         >
           {refused}
@@ -189,7 +193,7 @@ export function LockOpenWarnings({
         if (dismissed.has(cause)) return null;
         const link = {
           label: OPEN_REPO_LOCKS,
-          onPress: () => askSettingsLink(plane, REPO_LOCKS),
+          onPress: () => openRepoLocks(),
         };
         const onDismiss = () => {
           seen(one);

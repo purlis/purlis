@@ -39,7 +39,7 @@ import type { Shown } from "./bindings";
 import { SecretFillNotice } from "./SecretFillNotice";
 import { type HandedFrom } from "./handedFrom";
 import { stateOf, useChatsHere, useChatsSelect } from "./chatState";
-import { askSettingsLink } from "./settings/links";
+import { showSettings } from "./settings/show";
 import { ChatOffers } from "./ViewOpen";
 
 /**
@@ -196,10 +196,13 @@ export const branchKey = (at: TheirAgentsMd) => JSON.stringify([at.workspace, at
  */
 export function StartNotice({
   plane,
+  session,
   found,
   onDismiss,
 }: {
   plane: PlaneId;
+  /** The chat whose start this is: a link to Settings from here comes from it (#9997). */
+  session: number;
   found: StartNotes;
   onDismiss: () => void;
 }) {
@@ -276,7 +279,16 @@ export function StartNotice({
       // With no editor chosen, Open file's answer goes where one is chosen (#1244, SE-22).
       link={
         said === NO_EDITOR
-          ? { label: "Choose your editor", onPress: () => askSettingsLink(plane, CHOOSE_EDITOR) }
+          ? {
+              label: "Choose your editor",
+              onPress: () =>
+                showSettings({
+                  level: "you",
+                  plane,
+                  link: CHOOSE_EDITOR,
+                  origin: { plane, chat: session },
+                }),
+            }
           : undefined
       }
       onDismiss={onDismiss}
@@ -428,7 +440,12 @@ export function ChatNotices({
       />
       {byHand && <ByHandBanner note={byHand} onAnswer={onByHand} />}
       {startNotes && (
-        <StartNotice plane={plane} found={startNotes} onDismiss={onDismissStartNote} />
+        <StartNotice
+          plane={plane}
+          session={session}
+          found={startNotes}
+          onDismiss={onDismissStartNote}
+        />
       )}
       <PersonaGrantsNotice
         plane={plane}

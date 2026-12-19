@@ -1,7 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { ALLOWED_LIST, askSettingsLink, OPEN_ALLOWED_LIST } from "./settings/links";
+import { ALLOWED_LIST, OPEN_ALLOWED_LIST } from "./settings/links";
+import { showSettings } from "./settings/show";
 import {
   memo,
   useCallback,
@@ -937,7 +938,15 @@ export const Inbox = memo(function Inbox({
                     one.allowedList === true
                       ? {
                           label: OPEN_ALLOWED_LIST,
-                          onPress: () => askSettingsLink(plane, ALLOWED_LIST),
+                          onPress: () =>
+                            showSettings({
+                              level: "project",
+                              plane,
+                              link: ALLOWED_LIST,
+                              ...(one.session === undefined
+                                ? {}
+                                : { origin: { plane, chat: one.session } }),
+                            }),
                         }
                       : undefined
                   }

@@ -27,8 +27,8 @@ vi.mock("./chatState", async (importOriginal) => {
   };
 });
 
-const askSettingsLink = vi.hoisted(() => vi.fn());
-vi.mock("./settings/links", () => ({ askSettingsLink }));
+const showSettings = vi.hoisted(() => vi.fn());
+vi.mock("./settings/show", () => ({ showSettings }));
 
 const tell = (...needed: SignInNeeded[]) =>
   act(() => {
@@ -39,7 +39,7 @@ const tell = (...needed: SignInNeeded[]) =>
 afterEach(() => {
   cleanup();
   held.needed = [];
-  askSettingsLink.mockClear();
+  showSettings.mockClear();
 });
 
 describe("SignInNeededNotice", () => {
@@ -48,11 +48,16 @@ describe("SignInNeededNotice", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("opens Settings at Accounts on Sign in", async () => {
+  it("opens Settings at Accounts on Sign in, from this chat", async () => {
     held.needed = [{ host: "github.com", ended: false }];
     render(<SignInNeededNotice plane="/p" session={4} />);
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(askSettingsLink).toHaveBeenCalledWith("/p", { group: "you.accounts" });
+    expect(showSettings).toHaveBeenCalledWith({
+      level: "you",
+      plane: "/p",
+      link: { group: "you.accounts" },
+      origin: { plane: "/p", chat: 4 },
+    });
   });
 
   it("is put away by Dismiss and brought back by a new cause", async () => {

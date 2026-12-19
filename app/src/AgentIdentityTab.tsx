@@ -14,7 +14,8 @@ import {
 } from "./bindings";
 import { answer, whyOf } from "./commandAnswer";
 import { Notice } from "./Notice";
-import { askSettingsLink, type SettingsLink } from "./settings/links";
+import { type SettingsLink } from "./settings/links";
+import { showSettings } from "./settings/show";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { Fact, Facts } from "./ui/card/Facts";
@@ -198,7 +199,12 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
       <Notice
         cause="agent-identity-one-login"
         title="Your sign-in replaces this"
-        fixes={[{ label: "Open accounts", onPress: () => askSettingsLink(plane, ACCOUNTS) }]}
+        fixes={[
+          {
+            label: "Open accounts",
+            onPress: () => showSettings({ level: "you", plane, link: ACCOUNTS }),
+          },
+        ]}
       >
         A chat on this machine works as you, through the sign-in you make once for each forge host
         in Settings › You › Accounts. A chat on a pool uses that sign-in too, through its runner.

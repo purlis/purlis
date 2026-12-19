@@ -43,8 +43,8 @@ vi.mock("./chatState", async (importOriginal) => {
   };
 });
 
-const askSettingsLink = vi.hoisted(() => vi.fn());
-vi.mock("./settings/links", () => ({ askSettingsLink }));
+const showSettings = vi.hoisted(() => vi.fn());
+vi.mock("./settings/show", () => ({ showSettings }));
 
 const TAGS = "No active ruleset protects every tag.";
 
@@ -131,7 +131,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   held.unlocked = [];
   held.lockUnread = [];
-  askSettingsLink.mockClear();
+  showSettings.mockClear();
 });
 
 describe("LockOpenNotice", () => {
@@ -154,11 +154,16 @@ describe("LockOpenNotice", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("opens Settings at Repo locks", async () => {
+  it("opens Settings at Repo locks, from this chat", async () => {
     held.unlocked = [unlocked()];
     render(<LockOpenNotice plane="/p" session={4} />);
     await userEvent.click(screen.getByRole("button", { name: OPEN_REPO_LOCKS }));
-    expect(askSettingsLink).toHaveBeenCalledWith("/p", { group: "project.lock" });
+    expect(showSettings).toHaveBeenCalledWith({
+      level: "project",
+      plane: "/p",
+      link: { group: "project.lock" },
+      origin: { plane: "/p", chat: 4 },
+    });
   });
 
   it("accepts every gap it names through the window's accept press", async () => {
