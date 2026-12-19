@@ -20,7 +20,7 @@ use purlis_session_protocol::asks::{
     OutcomeClass,
 };
 use purlis_session_protocol::auth::Scope;
-use purlis_session_protocol::phones::{PhoneRead, PhoneSummary, ReadForAPhone};
+use purlis_session_protocol::phones::{MarkForAPhone, PhoneRead, PhoneSummary, ReadForAPhone};
 use purlis_session_protocol::session::{self, Answer, Command};
 
 use purlis_core::harness::asks::{Admitted, Answerer, Raised};
@@ -68,6 +68,13 @@ pub(crate) trait AsksHere: Send + Sync {
     /// (#9913). A side that reads none says the chat is gone.
     fn read_for_a_phone(&self, _read: &ReadForAPhone) -> PhoneRead {
         PhoneRead::Gone {}
+    }
+
+    /// **Keeps a phone's mark of an ask** in the project's seen or snooze record (#9757), a snooze
+    /// with `asks_of_its_chat`, the asks its chat holds now. A side that keeps none says the ask
+    /// is gone.
+    fn mark_for_a_phone(&self, _mark: &MarkForAPhone, _asks_of_its_chat: &[String]) -> AskOutcome {
+        AskOutcome::Gone {}
     }
 }
 
@@ -338,6 +345,21 @@ impl AsksInTheHost {
         match self.here() {
             Some(here) => here.read_for_a_phone(read),
             None => PhoneRead::Gone {},
+        }
+    }
+
+    /// **Keeps the phone's mark the host handed this window** (#9757), on the project's own side
+    /// ([`AsksHere::mark_for_a_phone`]), with the asks its chat holds as the host was given them.
+    pub(crate) fn mark_for_a_phone(&self, mark: &MarkForAPhone) -> AskOutcome {
+        let asks: Vec<String> = lock(&self.given)
+            .asks
+            .values()
+            .filter(|given| given.shown.chat == mark.chat)
+            .map(|given| given.shown.ask.clone())
+            .collect();
+        match self.here() {
+            Some(here) => here.mark_for_a_phone(mark, &asks),
+            None => AskOutcome::Gone {},
         }
     }
 

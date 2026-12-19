@@ -38,6 +38,18 @@
 //! nothing. At most [`MOST_DEVICES`] devices are registered at once, so what is kept stays
 //! bounded.
 //!
+//! # Who tells it
+//!
+//! The host, from what it already hears, and never from a phone's word about itself. **A phone**
+//! is at its screen while its link follows: the iPhone app holds its link only while it is in
+//! front, so an unlocked phone. The host renews its word while it follows, ends it as the link
+//! ends, and forgets a phone removed. **The window's own word stays in the window**, which knows
+//! at once whether one of its windows has the keyboard: the host tells it whether a phone has
+//! the person ([`Clients::at_a_device`]), and the window's notifier counts them away only where
+//! neither has.
+//!
+//! It lives in the host, which links nothing of `purlis-core`, so that the host alone keeps it.
+//!
 //! # What it is not
 //!
 //! It is held in memory, and so is no store (ADR 0069): a host that starts again knows no client,
@@ -53,8 +65,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// a device renewing it every half minute stays "here" through one late word.
 pub const DEVICE_ATTENDS_FOR_SECS: u64 = 90;
 
-/// The most devices a home registers at once; one more is refused ([`TooManyDevices`]).
-pub const MOST_DEVICES: usize = 32;
+/// The most devices a home registers at once, as many as it pairs; one more is refused
+/// ([`TooManyDevices`]).
+pub const MOST_DEVICES: usize = super::MOST_PHONES;
 
 /// A client of the home (CONTEXT.md, **Client**).
 ///
@@ -204,6 +217,16 @@ impl Clients {
         })
     }
 
+    /// Whether a device has the person at its screen at `now`: the window's word left out.
+    pub fn at_a_device(&self, now: u64) -> bool {
+        self.kept.iter().any(|(client, kept)| {
+            client.word_lapses()
+                && kept
+                    .attending_until(client)
+                    .is_some_and(|until| until > now)
+        })
+    }
+
     /// Since when the person has been away, at `now`: when they left the last client they were
     /// at, and never after `now`. None while they are at one, and none where no client has had
     /// them since the home started, since the home cannot say.
@@ -228,5 +251,4 @@ impl Clients {
 }
 
 #[cfg(test)]
-#[path = "homeclients_tests.rs"]
 mod tests;

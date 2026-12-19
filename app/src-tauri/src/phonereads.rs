@@ -8,6 +8,9 @@
 //! - **What every screen shows** ([`summary`]): the project's name, each open chat's name, each
 //!   chat that finished a turn and waits for the person with the first line of what it said, and
 //!   whether the person is Quiet or away. Given to the session host, which every phone reads.
+//! - **What was seen and snoozed** ([`summary`], [`mark`]; #9757): the asks the project's seen
+//!   and snooze records name, which every client reads through the host, and a phone's mark of an
+//!   ask kept in those same records, so a mark made on one client reads the same on another.
 //! - **A read** ([`read`]): a chat's last message, or what its branch changed, read only when a
 //!   phone asks, kept nowhere, every value this process read from a vault and every
 //!   credential-shaped stretch masked (`purlis_core::secrets::forphone`). A change is sent as its
@@ -24,10 +27,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use purlis_core::inboxupdates::Store;
 use purlis_core::secrets::forphone::{self, HowItRuns};
+use purlis_session_protocol::asks::AskOutcome;
 use purlis_session_protocol::phones::{
-    ChatFinished, ChatNamed, MOST_READ_BYTES, PhoneDiff, PhoneFileChanged, PhoneHunk, PhoneRead,
-    PhoneReads, PhoneSummary, QuietUntil, ReadForAPhone,
+    AskSeen, AskSnoozed, ChatFinished, ChatNamed, MOST_READ_BYTES, MarkForAPhone, PhoneDiff,
+    PhoneFileChanged, PhoneHunk, PhoneMark, PhoneRead, PhoneReads, PhoneSummary, QuietUntil,
+    ReadForAPhone,
 };
 
 use crate::piecefiles::{ChangeMark, FileDiff, GitHunk};
@@ -97,6 +103,7 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
         .collect();
     let finished = finished(waiting, first_seen, now);
     let (quiet, away_since) = crate::asknotify::quiet_and_away();
+    let (snoozed, seen) = marks_in(Store::here().as_ref(), held.root(), now);
     PhoneSummary {
         name: held
             .root()
@@ -117,6 +124,108 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
         finished,
         quiet: quiet.then(QuietUntil::default),
         away_since,
+        snoozed,
+        seen,
+    }
+}
+
+/// **The asks the project at `root` keeps snoozed and seen** at `now` (#9757): each ask of a
+/// snoozed chat whose time has not come, and each ask the seen record names. The host shows a
+/// phone only those it holds. None where this machine keeps no data home.
+fn marks_in(
+    store: Option<&Store>,
+    root: &std::path::Path,
+    now: u64,
+) -> (Vec<AskSnoozed>, Vec<AskSeen>) {
+    let Some(store) = store else {
+        return (Vec::new(), Vec::new());
+    };
+    let snoozed = store
+        .snoozed(root)
+        .into_iter()
+        .filter(|(_, one)| one.until.is_none_or(|until| now < until))
+        .flat_map(|(chat, one)| {
+            one.asks.into_iter().map(move |ask| AskSnoozed {
+                chat,
+                ask,
+                until: one.until,
+            })
+        })
+        .collect();
+    let seen = store
+        .seen(root)
+        .into_keys()
+        .filter_map(|key| {
+            let (chat, ask) = key
+                .strip_prefix(crate::inboxupdates::ASK)?
+                .split_once(':')?;
+            Some(AskSeen {
+                chat: chat.parse().ok()?,
+                ask: ask.to_owned(),
+            })
+        })
+        .collect();
+    (snoozed, seen)
+}
+
+/// **Keeps a paired phone's mark of an ask** in the project `held`'s records (#9757): seen, as
+/// the window notes an ask seen, or snoozed with the asks its chat holds now, as Snooze does,
+/// until the time the phone gave. The window reads its asks again after.
+pub(crate) fn mark(held: &Held, mark: &MarkForAPhone, asks_of_its_chat: &[String]) -> AskOutcome {
+    let outcome = mark_in(
+        Store::here().as_ref(),
+        held.root(),
+        mark,
+        asks_of_its_chat,
+        crate::sandboxing::now_secs(),
+    );
+    held.chats().asks_may_have_moved();
+    outcome
+}
+
+/// [`mark`], on the records under `store`.
+fn mark_in(
+    store: Option<&Store>,
+    root: &std::path::Path,
+    mark: &MarkForAPhone,
+    asks_of_its_chat: &[String],
+    now: u64,
+) -> AskOutcome {
+    let Some(store) = store else {
+        return AskOutcome::Refused {
+            why: "this computer keeps no record of what was seen or snoozed, so it was not \
+                  marked"
+                .to_owned(),
+        };
+    };
+    let kept = match mark.mark {
+        PhoneMark::Seen {} => store
+            .see(
+                root,
+                &[format!(
+                    "{}{}:{}",
+                    crate::inboxupdates::ASK,
+                    mark.chat,
+                    mark.ask
+                )],
+                now,
+            )
+            .map(|_| ()),
+        PhoneMark::Snoozed { until } => {
+            let mut asks = asks_of_its_chat.to_vec();
+            if !asks.contains(&mark.ask) {
+                asks.push(mark.ask.clone());
+            }
+            store
+                .snooze(root, [(mark.chat, asks)].into_iter().collect(), Some(until))
+                .map(|_| ())
+        }
+    };
+    match kept {
+        Ok(()) => AskOutcome::Done {},
+        Err(err) => AskOutcome::Refused {
+            why: format!("purlis could not keep this mark on your computer: {err}"),
+        },
     }
 }
 
@@ -424,6 +533,97 @@ fn mark_word(mark: ChangeMark) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A project's folder and the records of a data home of the test's own.
+    fn records() -> (tempfile::TempDir, std::path::PathBuf, Store) {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).expect("a project");
+        let store = Store::in_data(&dir.path().join("data"));
+        (dir, root, store)
+    }
+
+    fn a_mark(mark: PhoneMark) -> MarkForAPhone {
+        MarkForAPhone {
+            question: 1,
+            project: "01J9PRJCT00000000000000000".into(),
+            chat: 3,
+            ask: "A".into(),
+            by: "phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A".into(),
+            mark,
+        }
+    }
+
+    #[test]
+    fn a_phones_snooze_puts_its_chat_away_with_every_ask_it_holds_until_the_time_given() {
+        let (_dir, root, store) = records();
+
+        let outcome = mark_in(
+            Some(&store),
+            &root,
+            &a_mark(PhoneMark::Snoozed { until: 500 }),
+            &["A".to_owned(), "B".to_owned()],
+            100,
+        );
+
+        assert_eq!(outcome, AskOutcome::Done {});
+        let snoozed = store.snoozed(&root);
+        assert_eq!(snoozed[&3].asks, ["A", "B"]);
+        assert_eq!(snoozed[&3].until, Some(500));
+    }
+
+    #[test]
+    fn a_phones_seen_mark_is_the_key_the_window_notes_an_ask_seen_by() {
+        let (_dir, root, store) = records();
+
+        let outcome = mark_in(Some(&store), &root, &a_mark(PhoneMark::Seen {}), &[], 100);
+
+        assert_eq!(outcome, AskOutcome::Done {});
+        assert!(store.seen(&root).contains_key("ask:3:A"));
+    }
+
+    #[test]
+    fn a_mark_with_no_data_home_is_refused() {
+        let (_dir, root, _store) = records();
+
+        let outcome = mark_in(None, &root, &a_mark(PhoneMark::Seen {}), &[], 100);
+
+        assert!(matches!(outcome, AskOutcome::Refused { .. }), "{outcome:?}");
+    }
+
+    #[test]
+    fn what_the_window_snoozed_and_saw_is_what_every_client_is_told() {
+        let (_dir, root, store) = records();
+        let held = [(3_u32, vec!["A".to_owned()]), (4_u32, vec!["B".to_owned()])];
+        store
+            .snooze(&root, held[..1].iter().cloned().collect(), Some(500))
+            .unwrap();
+        store
+            .snooze(&root, held[1..].iter().cloned().collect(), Some(150))
+            .unwrap();
+        store
+            .see(&root, &["ask:3:A".to_owned(), "notice:x".to_owned()], 90)
+            .unwrap();
+
+        let (snoozed, seen) = marks_in(Some(&store), &root, 200);
+
+        // Chat 4's time has come: it is back.
+        assert_eq!(
+            snoozed,
+            [AskSnoozed {
+                chat: 3,
+                ask: "A".into(),
+                until: Some(500),
+            }]
+        );
+        assert_eq!(
+            seen,
+            [AskSeen {
+                chat: 3,
+                ask: "A".into(),
+            }]
+        );
+    }
 
     /// A chat this process started whole in a sandbox of its own, in the run `R1`.
     fn readable() -> HowItRuns {

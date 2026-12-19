@@ -1048,23 +1048,188 @@ async fn a_message_that_is_empty_too_long_or_holds_a_control_character_is_refuse
     assert!(!home.was_handed_a_message().await);
 }
 
+fn a_mark(snapshot: &Snapshot, digest: &str, mark: Mark) -> Doing {
+    Doing::Mark {
+        project: snapshot.asks[0].project.clone(),
+        item: snapshot.asks[0].ask.clone(),
+        digest: digest.into(),
+        mark,
+    }
+}
+
+impl Home {
+    /// Waits for the mark the host hands the window, and says it ended in `outcome`.
+    async fn keeps_a_mark(
+        &mut self,
+        outcome: AskOutcome,
+    ) -> purlis_session_protocol::phones::MarkForAPhone {
+        loop {
+            let told = tokio::time::timeout(PATIENCE, self.told.recv()).await;
+            if let Ok(Some(Told::Pushed(Pushed::MarkForAPhone(mark)))) = told {
+                self.window
+                    .phone_marked(mark.question, outcome)
+                    .await
+                    .unwrap();
+                return mark;
+            }
+            assert!(matches!(told, Ok(Some(_))), "no mark was handed over");
+        }
+    }
+
+    /// Whether the window was handed any mark within a moment.
+    async fn was_handed_a_mark(&mut self) -> bool {
+        loop {
+            match tokio::time::timeout(Duration::from_millis(300), self.told.recv()).await {
+                Ok(Some(Told::Pushed(Pushed::MarkForAPhone(_)))) => return true,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        }
+    }
+}
+
 #[tokio::test]
-async fn a_mark_needs_no_signature_and_says_this_version_does_not_do_it() {
-    let home = Home::with(vec![an_ask("A")]).await;
+async fn a_phones_snooze_of_an_ask_is_kept_by_the_window_that_gave_it_without_a_signature() {
+    let mut home = Home::with(vec![an_ask("A")]).await;
     let mut on = home.linked().await;
     let snapshot = on.reads().await;
-    let mark = Doing::Mark {
-        project: PROJECT.into(),
-        item: "A".into(),
-        digest: snapshot.asks[0].digest.clone(),
-        mark: Mark::Seen {},
-    };
+    let digest = snapshot.asks[0].digest.clone();
+    let mark = a_mark(
+        &snapshot,
+        &digest,
+        Mark::Snoozed {
+            until: 1_797_503_600,
+        },
+    );
 
-    let Outcome::Refused { why } = on.does(act(&snapshot, mark)).await else {
-        panic!("a mark was done that nothing keeps");
-    };
+    let id = on
+        .asks_for(serde_json::to_value(act(&snapshot, mark)).unwrap())
+        .await;
+    let kept = home.keeps_a_mark(AskOutcome::Done {}).await;
 
-    assert!(!why.contains("unlock"), "{why}");
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+    assert_eq!(
+        (kept.project.as_str(), kept.chat, kept.ask.as_str()),
+        (PROJECT, CHAT, "A")
+    );
+    assert_eq!(
+        kept.mark,
+        purlis_session_protocol::phones::PhoneMark::Snoozed {
+            until: 1_797_503_600
+        }
+    );
+    assert_eq!(kept.by, format!("phone:{PHONE}"));
+}
+
+#[tokio::test]
+async fn a_phones_seen_mark_is_kept_by_the_window() {
+    let mut home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let digest = snapshot.asks[0].digest.clone();
+
+    let id = on
+        .asks_for(
+            serde_json::to_value(act(&snapshot, a_mark(&snapshot, &digest, Mark::Seen {})))
+                .unwrap(),
+        )
+        .await;
+    let kept = home.keeps_a_mark(AskOutcome::Done {}).await;
+
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+    assert_eq!(
+        kept.mark,
+        purlis_session_protocol::phones::PhoneMark::Seen {}
+    );
+}
+
+#[tokio::test]
+async fn a_mark_of_an_ask_that_shows_something_else_now_is_told_changed_and_not_handed_over() {
+    let mut home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let outcome = on
+        .does(act(
+            &snapshot,
+            a_mark(&snapshot, "not-what-was-shown", Mark::Seen {}),
+        ))
+        .await;
+
+    assert!(matches!(outcome, Outcome::Changed { .. }), "{outcome:?}");
+    assert!(!home.was_handed_a_mark().await);
+}
+
+#[tokio::test]
+async fn what_the_window_could_not_keep_is_what_the_phone_is_told() {
+    let mut home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let digest = snapshot.asks[0].digest.clone();
+
+    let id = on
+        .asks_for(
+            serde_json::to_value(act(&snapshot, a_mark(&snapshot, &digest, Mark::Seen {})))
+                .unwrap(),
+        )
+        .await;
+    home.keeps_a_mark(AskOutcome::Refused {
+        why: "the record could not be written".into(),
+    })
+    .await;
+
+    assert!(is_refused(&on.outcome(id).await));
+}
+
+#[tokio::test]
+async fn the_asks_the_window_says_snoozed_and_seen_are_in_every_phones_marks_while_held() {
+    use purlis_session_protocol::phones::{AskSeen, AskSnoozed, PhoneSummary};
+    let home = Home::with(vec![an_ask("A")]).await;
+    home.window
+        .phone_summary(
+            PROJECT,
+            PhoneSummary {
+                snoozed: vec![
+                    AskSnoozed {
+                        chat: CHAT,
+                        ask: "A".into(),
+                        until: Some(1_797_503_600),
+                    },
+                    // Answered, or never given the host: no phone is told of it.
+                    AskSnoozed {
+                        chat: CHAT,
+                        ask: "gone".into(),
+                        until: None,
+                    },
+                ],
+                seen: vec![AskSeen {
+                    chat: CHAT,
+                    ask: "A".into(),
+                }],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let mut on = home.linked().await;
+
+    let marks = on.reads().await.marks;
+
+    assert_eq!(
+        marks.snoozed,
+        [purlis_client_protocol::Snoozed {
+            project: PROJECT.into(),
+            ask: "A".into(),
+            until: Some(1_797_503_600),
+        }]
+    );
+    assert_eq!(
+        marks.seen,
+        [purlis_client_protocol::AskNamed {
+            project: PROJECT.into(),
+            ask: "A".into(),
+        }]
+    );
 }
 
 #[tokio::test]
@@ -1444,6 +1609,7 @@ async fn the_snapshot_names_each_chat_and_carries_finished_work_and_the_marks_th
                     until: Some(1_797_503_600),
                 }),
                 away_since: Some(1_797_500_000),
+                ..Default::default()
             },
         )
         .await
@@ -1472,6 +1638,7 @@ async fn the_snapshot_names_each_chat_and_carries_finished_work_and_the_marks_th
             away: Some(purlis_client_protocol::Away {
                 since: 1_797_500_000
             }),
+            ..Default::default()
         }
     );
 }
@@ -1489,4 +1656,102 @@ async fn a_summary_of_a_project_the_window_does_not_hold_is_refused() {
         .await;
 
     assert!(refused.is_err());
+}
+
+impl Home {
+    /// Waits until the host's word on whether the person is at a phone is `at`.
+    async fn comes_to_be_at_a_phone(&self, at: bool) {
+        let given_up = tokio::time::Instant::now() + PATIENCE;
+        while self.host.at_a_phone() != at {
+            assert!(
+                tokio::time::Instant::now() < given_up,
+                "the host stayed at {}",
+                !at
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// The next word the window is told of whether the person is at a phone.
+    async fn told_at_a_phone(&mut self) -> bool {
+        loop {
+            let told = tokio::time::timeout(PATIENCE, self.told.recv()).await;
+            if let Ok(Some(Told::Pushed(Pushed::AtAPhone { at }))) = told {
+                return at;
+            }
+            assert!(matches!(told, Ok(Some(_))), "the window was not told");
+        }
+    }
+}
+
+#[tokio::test]
+async fn no_phone_has_the_person_while_none_follows() {
+    let home = Home::with(Vec::new()).await;
+
+    assert!(!home.host.at_a_phone());
+}
+
+#[tokio::test]
+async fn a_phone_that_follows_has_the_person_and_the_window_is_told() {
+    let mut home = Home::with(Vec::new()).await;
+    let mut on = home.linked().await;
+
+    on.reads().await;
+
+    assert!(home.host.at_a_phone());
+    assert!(home.told_at_a_phone().await);
+}
+
+#[tokio::test]
+async fn the_person_is_at_no_phone_once_the_phone_that_followed_ends_its_link() {
+    let mut home = Home::with(Vec::new()).await;
+    let mut on = home.linked().await;
+    on.reads().await;
+    assert!(home.told_at_a_phone().await);
+
+    drop(on);
+
+    assert!(!home.told_at_a_phone().await);
+    assert!(!home.host.at_a_phone());
+}
+
+#[tokio::test]
+async fn a_phone_linked_without_following_does_not_have_the_person() {
+    let home = Home::with(Vec::new()).await;
+
+    let _on = home.linked().await;
+
+    // The link is served, and has not followed.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!home.host.at_a_phone());
+}
+
+#[tokio::test]
+async fn a_removed_phone_no_longer_has_the_person() {
+    let home = Home::with(Vec::new()).await;
+    let mut on = home.linked().await;
+    on.reads().await;
+
+    home.window.remove_phone(PHONE).await.unwrap();
+
+    home.comes_to_be_at_a_phone(false).await;
+}
+
+#[tokio::test]
+async fn a_window_that_subscribes_while_a_phone_has_the_person_is_told_at_once() {
+    let home = Home::with(Vec::new()).await;
+    let mut on = home.linked().await;
+    on.reads().await;
+    home.comes_to_be_at_a_phone(true).await;
+
+    let (_window, mut told) = linked_to(&home.host, Scope::LocalUi).await;
+
+    loop {
+        let heard = tokio::time::timeout(PATIENCE, told.recv()).await;
+        if let Ok(Some(Told::Pushed(Pushed::AtAPhone { at }))) = heard {
+            assert!(at);
+            break;
+        }
+        assert!(matches!(heard, Ok(Some(_))), "the window was not told");
+    }
 }
