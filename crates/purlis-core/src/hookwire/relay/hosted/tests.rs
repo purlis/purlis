@@ -679,7 +679,10 @@ fn a_program_its_persona_declares_no_tool_for_is_told_to_its_desktop_by_name_and
     );
     let line = serde_json::to_string(&told[0]).unwrap();
     assert!(!line.contains("the-runs-own-argument"), "{line}");
-    assert!(desktop.heard.lock().unwrap().is_empty(), "nothing handed on");
+    assert!(
+        desktop.heard.lock().unwrap().is_empty(),
+        "nothing handed on"
+    );
     assert!(desktop.ran.lock().unwrap().is_empty());
 }
 

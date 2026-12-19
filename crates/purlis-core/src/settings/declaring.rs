@@ -41,8 +41,7 @@ pub const PROGRAM_NOT_A_NAME: &str =
     "The runner named a program that is not a plain program name, so there is no line to show.";
 
 /// Said where the vault is not a vault name purlis accepts.
-pub const VAULT_NOT_A_NAME: &str =
-    "The runner named a vault that is not a vault name purlis accepts, so there is no line to show.";
+pub const VAULT_NOT_A_NAME: &str = "The runner named a vault that is not a vault name purlis accepts, so there is no line to show.";
 
 /// Said where the report names more values than one tool is handed.
 pub const TOO_MANY_VALUES: &str =

@@ -28,7 +28,11 @@ fn asked(program: &str, vault: &str, values: Vec<HandOver>) -> UndeclaredProgram
 fn a_plain_report_gets_the_line_always_allow_would_write_and_where_it_goes() {
     let shown = declaring(
         "devops",
-        &asked("kubectl", "team", vec![value("KUBECONFIG", "config", "file")]),
+        &asked(
+            "kubectl",
+            "team",
+            vec![value("KUBECONFIG", "config", "file")],
+        ),
     );
     assert_eq!(shown.program.as_deref(), Some("kubectl"));
     assert_eq!(
@@ -46,13 +50,25 @@ fn several_values_are_written_under_values_and_read_back_as_the_one_tool() {
         &asked(
             "psql",
             "db",
-            vec![value("PGPASSWORD", "pass", "env"), value("PGHOST", "host", "env")],
+            vec![
+                value("PGPASSWORD", "pass", "env"),
+                value("PGHOST", "host", "env"),
+            ],
         ),
     );
     let line = shown.line.expect("a line");
-    assert!(line.starts_with("psql = { vault = \"db\", values = {"), "{line}");
-    assert!(line.contains(r#"PGPASSWORD = { key = "pass", as = "env" }"#), "{line}");
-    assert!(line.contains(r#"PGHOST = { key = "host", as = "env" }"#), "{line}");
+    assert!(
+        line.starts_with("psql = { vault = \"db\", values = {"),
+        "{line}"
+    );
+    assert!(
+        line.contains(r#"PGPASSWORD = { key = "pass", as = "env" }"#),
+        "{line}"
+    );
+    assert!(
+        line.contains(r#"PGHOST = { key = "host", as = "env" }"#),
+        "{line}"
+    );
 }
 
 #[test]

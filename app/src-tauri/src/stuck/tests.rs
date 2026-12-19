@@ -254,7 +254,10 @@ fn an_undeclared_run_told_again_tells_nothing_and_a_new_one_replaces_it() {
     let all = noticed.all();
     assert_eq!(all.len(), 1);
     assert_eq!(
-        all[0].undeclared.as_ref().and_then(|one| one.program.as_deref()),
+        all[0]
+            .undeclared
+            .as_ref()
+            .and_then(|one| one.program.as_deref()),
         Some("mysql")
     );
     noticed.forget(CHAT);
