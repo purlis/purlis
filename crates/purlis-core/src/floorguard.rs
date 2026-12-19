@@ -294,6 +294,35 @@ impl Drop for NotItsWords {
 }
 
 std::thread_local! {
+    /// Whether the next level the floor reads is a script handed to a shell or `eval`
+    /// ([`HandedToAShell`], #9974's review).
+    static HANDED_TO_A_SHELL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// **The level the floor reads next is a script a string hands to a shell or `eval`**, while
+/// this lives (#9974's review): its text is as the line wrote it, not one the floor rebuilt, so
+/// its ANSI-C quotations are the shell's to decode, and [`lines_unplaced_may_publish`] asks for
+/// them there as at the top. The level takes the flag as it begins, so its own readings (which
+/// rebuild words and spell some characters back as ANSI-C) are not asked.
+struct HandedToAShell {
+    outer: bool,
+}
+
+impl HandedToAShell {
+    fn on() -> Self {
+        Self {
+            outer: HANDED_TO_A_SHELL.replace(true),
+        }
+    }
+}
+
+impl Drop for HandedToAShell {
+    fn drop(&mut self) {
+        HANDED_TO_A_SHELL.set(self.outer);
+    }
+}
+
+std::thread_local! {
     /// Whether a line the floor is reading, at this level or one around it, may change what a
     /// program's name runs ([`MayPlant`], #7982).
     static MAY_PLANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1348,12 +1377,20 @@ fn held_by_words() -> Vec<HeldByWords> {
 }
 
 /// **Whether a word the shell fills in may name a held command** ([`may_name_a_held_verb`]),
-/// read on each line, as written and with its continuations joined, as whitespace-split words:
-/// a filled-in word ([`holds_a_fill`]: `$x`, `${…}`, `$(…)`, a backtick, `<(…)`) among
-/// the first two command words after a held program (the noun or the verb, `gh $n create`,
-/// `gh pr me${x}rge`), or a filled-in word whose next command word is a held command's first
-/// word, with the rest of that command's words on its line (the program, `$g pr merge`). A
-/// filled-in word anywhere else does not count, or every script fed to an interpreter with a
+/// read on each line, as written and with its continuations joined, as words split at
+/// whitespace and at the operators that join commands ([`with_operators_apart`], so
+/// `true;gh` is two commands). A filled-in word ([`holds_a_fill`]: `$x`, `${…}`, `$(…)`, a
+/// backtick, `<(…)`) counts:
+///
+/// - among the words after a held program where its noun or verb may stand
+///   ([`noun_and_verb_words_after`]: `gh $n create`, `gh pr me${x}rge`, and past a root flag's
+///   value, `gh -b x pr $v`);
+/// - where a program stands ([`at_a_commands_start`]), with a held command's word or a word
+///   that speaks of merging later in its command (`$g $n merge`, `$g -b x pr merge`);
+/// - anywhere, when its next command word is a held command's first word, with the rest of
+///   that command's words on its line (the program, `$g pr merge`).
+///
+/// A filled-in word anywhere else does not count, or every script fed to an interpreter with a
 /// `$` in it would be refused. Each word is looked at a bounded number of times, so the reading
 /// is linear in the text.
 fn a_fill_may_name_a_held_command(cmd: &str, held: &[HeldByWords]) -> bool {
@@ -1368,12 +1405,28 @@ fn a_fill_may_name_a_held_command(cmd: &str, held: &[HeldByWords]) -> bool {
         if !fills(line) {
             return false;
         }
-        let toks: Vec<&str> = line.split_whitespace().collect();
+        let apart = with_operators_apart(line);
+        let toks: Vec<&str> = apart.split_whitespace().collect();
         let mut line_words = None;
+        // Whether a held word, or one that speaks of merging, stands after each word in its
+        // command: one pass from the end, so each word is asked once.
+        let mut held_later = vec![false; toks.len()];
+        let mut seen = false;
+        for i in (0..toks.len()).rev() {
+            held_later[i] = seen;
+            if joins_commands(toks[i]) {
+                seen = false;
+            } else if !seen {
+                seen = a_held_word(&bare_word(toks[i]), held);
+            }
+        }
         // How many backticks the words so far hold: an odd count leaves a substitution open.
         let mut backticks = 0;
+        let mut at_start = true;
         (0..toks.len()).any(|i| {
             let tok = toks[i];
+            let starts = at_start;
+            at_start = at_a_commands_start(tok, starts);
             backticks += tok.matches('`').count();
             if tok.starts_with('-') {
                 return false;
@@ -1393,11 +1446,16 @@ fn a_fill_may_name_a_held_command(cmd: &str, held: &[HeldByWords]) -> bool {
                     fills(word)
                 }
             };
-            if a_held_program && command_words_after(&toks, i).take(2).any(fills_for_it) {
+            if a_held_program && noun_and_verb_words_after(&toks, i, fills_for_it) {
                 return true;
             }
             if !fills(tok) {
                 return false;
+            }
+            // A program the shell fills in, with a held word later in its command.
+            let a_program = (starts && !is_an_assignment(tok)) || tok.contains(['(', '`']);
+            if a_program && held_later[i] {
+                return true;
             }
             let Some(first) = command_words_after(&toks, i).next().map(bare_word) else {
                 return false;
@@ -1410,6 +1468,119 @@ fn a_fill_may_name_a_held_command(cmd: &str, held: &[HeldByWords]) -> bool {
     })
 }
 
+/// `line` with a blank on each side of every `;`, `|` and `&` that joins commands, so a program
+/// glued to one (`true;gh`, `a&&gh`, `a|gh`) is a word of its own
+/// ([`a_fill_may_name_a_held_command`]). Those of a redirection (`>&2`, `&>f`, `<&0`, `>|f`)
+/// are left in their word, as no command starts after them.
+fn with_operators_apart(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len() + 8);
+    for (i, &c) in chars.iter().enumerate() {
+        let before = i.checked_sub(1).map(|b| chars[b]);
+        let after = chars.get(i + 1).copied();
+        let joins = match c {
+            ';' => true,
+            '|' => before != Some('>'),
+            '&' => !matches!(before, Some('>' | '<')) && after != Some('>'),
+            _ => false,
+        };
+        if joins {
+            out.push(' ');
+            out.push(c);
+            out.push(' ');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Whether `tok` only joins commands (`;`, `&&`, `|`, `)`).
+fn joins_commands(tok: &str) -> bool {
+    tok.chars().all(|c| matches!(c, ';' | '&' | '|' | ')'))
+}
+
+/// Whether `tok` is an assignment in front of a command (`x=1`, `x=$(…)`).
+fn is_an_assignment(tok: &str) -> bool {
+    tok.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// Whether the word after `tok` may be a command's program, given whether `tok` itself stood
+/// where one may: after a word that joins commands, a keyword or prefix that runs the next word
+/// (`then`, `!`, `env`, `sudo`, `time`), or an assignment in front of a command.
+fn at_a_commands_start(tok: &str, at_start: bool) -> bool {
+    joins_commands(tok)
+        || matches!(
+            tok,
+            "(" | "{"
+                | "!"
+                | "then"
+                | "do"
+                | "else"
+                | "elif"
+                | "if"
+                | "while"
+                | "until"
+                | "time"
+                | "exec"
+                | "command"
+                | "builtin"
+                | "env"
+                | "sudo"
+                | "nohup"
+                | "nice"
+                | "xargs"
+        )
+        || (at_start && is_an_assignment(tok))
+}
+
+/// Whether `word` is a word of a command the floor holds past its first, the one word of a
+/// command of one word (`api`), or a word that speaks of merging.
+fn a_held_word(word: &str, held: &[HeldByWords]) -> bool {
+    merge::speaks_of_merging(word)
+        || held.iter().any(|command| match &command.words[..] {
+            [only] => only.is(word),
+            [_, rest @ ..] => rest.iter().any(|w| w.is(word)),
+            [] => false,
+        })
+}
+
+/// The most flags before a held program's noun and verb that each widen the words read for them
+/// ([`noun_and_verb_words_after`]); past it the command is read as unreadable.
+const ROOT_FLAGS_READ: usize = 4;
+
+/// Whether a word where a held program's noun or verb may stand, after `toks[i]` and up to a
+/// word that only joins commands, is one `fills` says is filled in
+/// ([`a_fill_may_name_a_held_command`]). Those are its first two words that are no flags, and
+/// one more for each flag before them, as a root flag may take a value (`gh -b x pr $v`,
+/// `gh -R o/r pr $v`). More than [`ROOT_FLAGS_READ`] such flags is read as a fill: the noun
+/// may stand past them. The words read are bounded, so each program costs a bounded number.
+fn noun_and_verb_words_after(toks: &[&str], i: usize, fills: impl Fn(&str) -> bool) -> bool {
+    let mut slots = 2;
+    let mut seen = 0;
+    for tok in toks[i + 1..].iter().take_while(|tok| !joins_commands(tok)) {
+        if tok.starts_with('-') {
+            if seen < slots {
+                slots += 1;
+                if slots > 2 + ROOT_FLAGS_READ {
+                    return true;
+                }
+            }
+            continue;
+        }
+        seen += 1;
+        if seen > slots {
+            return false;
+        }
+        if fills(tok) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The words after `toks[i]` a forge CLI may read as its command: each word that is no flag, a
 /// repository flag's value left out, up to a word that only joins commands (`;`, `&&`, `|`).
 fn command_words_after<'a>(toks: &'a [&'a str], i: usize) -> impl Iterator<Item = &'a str> + 'a {
@@ -1417,7 +1588,7 @@ fn command_words_after<'a>(toks: &'a [&'a str], i: usize) -> impl Iterator<Item 
     toks[i + 1..]
         .iter()
         .copied()
-        .take_while(|tok| !tok.chars().all(|c| matches!(c, ';' | '&' | '|' | ')')))
+        .take_while(|tok| !joins_commands(tok))
         .filter(move |tok| {
             let value = std::mem::replace(&mut value_next, matches!(*tok, "-R" | "--repo"));
             !value && !tok.starts_with('-')
@@ -1462,6 +1633,8 @@ fn unquoted_words(cmd: &str) -> std::collections::HashSet<String> {
 fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String> {
     // Taken by this level alone ([`NotItsWords`]).
     let not_its_words = NOT_ITS_WORDS.replace(false);
+    // Taken by this level alone ([`HandedToAShell`]).
+    let handed = HANDED_TO_A_SHELL.replace(false);
     // The speculative checks of #7131 are not made on a hedged body line, nor on the words of a
     // program that does not print them.
     let speculates = !reading_a_hedge() && !not_its_words;
@@ -1494,7 +1667,7 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
     let runs = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
-    if lines_unplaced_may_publish(cmd, &runs, depth == 0) {
+    if lines_unplaced_may_publish(cmd, &runs, depth == 0 || handed) {
         return Some(format!("{fix}{} {LINES_UNPLACED}", merge::UNREADABLE));
     }
     let mut segments = match &read_once {
@@ -2230,27 +2403,34 @@ fn segment_reason(
     // A string a shell runs is read as the command it is (#866).
     let scripts = shellwrap::shell_scripts_of(&prog, &argv)
         .into_iter()
-        .chain(shellwrap::here_string_script_of(&prog, &argv));
+        .chain(shellwrap::here_string_script_of(&prog, &argv))
+        .map(|script| (script, false));
     let fed = if a_shell_reads_stdin && !takes_its_script_from_stdin(toks) {
         fed_lines(toks)
     } else {
         Vec::new()
     };
-    for inner in scripts.chain(fed) {
+    for (inner, fed_on_stdin) in scripts.chain(fed.into_iter().map(|line| (line, true))) {
         // A script read once at this depth, and let through, is let through again: the same
         // string reached by the line as written and by the line read exactly is one read, which
         // keeps a chain of nested shells linear (#7423).
         if !first_read_of_script(&inner, depth) {
             continue;
         }
-        if let Some(said) = inner_floor(&inner) {
+        // A script handed in a string is read for the ANSI-C quotations its shell decodes, as
+        // the text at the top is; a line fed on stdin is part of the text around it.
+        let handed = |inner: &str| {
+            let _handed = (!fed_on_stdin).then(HandedToAShell::on);
+            inner_floor(inner)
+        };
+        if let Some(said) = handed(&inner) {
             return Some(said);
         }
         // Inside double quotes the outer shell turns `\$` into `$`, so the inner shell expands
         // what the lexer kept escaped (#7423).
         let unescaped = unescape_double_quoted(&inner);
         if unescaped != inner
-            && let Some(said) = inner_floor(&unescaped)
+            && let Some(said) = handed(&unescaped)
         {
             return Some(said);
         }
@@ -4143,6 +4323,187 @@ mod tests {
             ("g$''h pr merge 5", Some(true)),
             ("gh pr me$'r'ge 5", Some(true)),
         ]);
+    }
+
+    /// #9974's review: a held program glued to the operator before it is a command of its own,
+    /// and a word filled in after it is read there.
+    #[test]
+    fn a_held_program_glued_to_an_operator_with_a_word_filled_in_in_a_text_whose_lines_cannot_be_placed_is_refused()
+     {
+        held_in_every_unplaced_text(&[
+            ("v=$(printf %s mer ge)\ntrue;gh pr $v 5", Some(true)),
+            ("v=$(printf %s mer ge)\ntrue&&gh pr $v 5", Some(true)),
+            ("v=$(printf %s mer ge)\ntrue||gh pr $v 5", Some(true)),
+            ("v=$(printf %s mer ge)\ntrue|gh pr $v 5", Some(true)),
+            ("v=$(printf %s mer ge)\ntrue&gh pr $v 5", Some(true)),
+            ("n=$(printf %s rel ease)\ntrue;gh $n create v1.2.3", None),
+            ("true;gh pr $v 5", Some(true)),
+            ("true&&gh pr $v 5", Some(true)),
+            ("true;gh $n create v1.2.3", None),
+        ]);
+    }
+
+    /// #9974's review: a root flag with a value before a held program's noun widens the words
+    /// read for a filled-in noun or verb, for a filled-in program too.
+    #[test]
+    fn a_root_flag_with_a_value_before_a_filled_in_word_in_a_text_whose_lines_cannot_be_placed_is_refused()
+     {
+        held_in_every_unplaced_text(&[
+            ("v=$(printf %s mer ge)\ngh -b x pr $v 5", Some(true)),
+            ("v=$(printf %s mer ge)\ngh --hostname x pr $v 5", Some(true)),
+            ("v=$(printf %s mer ge)\ngh -b x -R o/r pr $v 5", Some(true)),
+            ("g=$(printf %s g h)\n$g -b x pr merge 5", Some(true)),
+            ("l=$(printf %s la nd)\npurlis -w x change $l x", Some(true)),
+            (
+                "n=$(printf %s rel ease)\ngh --hostname x $n create v1.2.3",
+                None,
+            ),
+        ]);
+    }
+
+    /// #9974's review: a program and noun both filled in, with the held verb written out, is
+    /// held in the same texts.
+    #[test]
+    fn a_filled_in_program_and_noun_before_a_held_verb_in_a_text_whose_lines_cannot_be_placed_is_refused()
+     {
+        held_in_every_unplaced_text(&[
+            (
+                "g=$(printf %s g h)\nn=$(printf %s p r)\n$g $n merge 5",
+                Some(true),
+            ),
+            (
+                "g=$(printf %s g h)\nn=$(printf %s rel ease)\n$g $n create v1.2.3",
+                None,
+            ),
+            ("g=$(printf %s g h)\n$g $n merge 5", Some(true)),
+            ("g=$(printf %s g h)\nx=1 $g $n merge 5", Some(true)),
+        ]);
+    }
+
+    /// `text` as a double-quoted shell word holds it, each `\`, `"`, `` ` `` and, with
+    /// `dollars`, each `$` escaped.
+    fn double_quoted(text: &str, dollars: bool) -> String {
+        let mut out = String::from("\"");
+        for c in text.chars() {
+            if matches!(c, '\\' | '"' | '`') || (dollars && c == '$') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push('"');
+        out
+    }
+
+    /// #9974's review: an ANSI-C quotation in a text whose lines cannot be placed is held where
+    /// that text is a string handed to a shell or `eval`, a level in.
+    #[test]
+    fn a_held_command_spelled_through_an_ansi_c_quotation_in_a_string_handed_to_a_shell_is_refused()
+    {
+        let mut missed = Vec::new();
+        for call in [
+            "gh pr $'\\x6derge' 5",
+            "gh pr $'\\155erge' 5",
+            "$'\\x67'h pr merge 5",
+            "glab mr $'\\x61'ccept 5",
+        ] {
+            for shape in UNPLACED {
+                let text = shape.replace("{}", call);
+                for dollars in [false, true] {
+                    for runner in ["bash -c", "sh -c", "eval", "zsh -c"] {
+                        let cmd = format!("{runner} {}", double_quoted(&text, dollars));
+                        let said = release_floor_reason(&cmd, true);
+                        if said.is_none() {
+                            missed.push(format!("{cmd:?}"));
+                        }
+                        assert_eq!(release_floor_reason(&cmd, false), None, "{cmd:?}");
+                    }
+                }
+            }
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+
+    /// The same strings with a read in the command's place stay let through (an ANSI-C
+    /// escape in them is read as at the top, where any one may spell a held word).
+    #[test]
+    fn a_read_in_a_string_handed_to_a_shell_whose_lines_cannot_be_placed_is_let_through() {
+        for call in ["gh pr view 5", "gh pr view $'5'", "printf $'a\\n' x"] {
+            for shape in UNPLACED {
+                let text = shape.replace("{}", call);
+                for runner in ["bash -c", "eval"] {
+                    let cmd = format!("{runner} {}", double_quoted(&text, true));
+                    assert_eq!(release_floor_reason(&cmd, true), None, "{cmd:?}");
+                }
+            }
+        }
+    }
+
+    /// A word filled in after a held program's noun and verb, or after a program glued to an
+    /// operator that holds no held word, stays let through; and an operator of a redirection
+    /// starts no command.
+    #[test]
+    fn a_filled_in_word_past_a_held_commands_noun_and_verb_in_a_text_whose_lines_cannot_be_placed_is_let_through()
+     {
+        for shape in UNPLACED {
+            for call in [
+                "true;gh pr view \"$n\"",
+                "true&&gh pr create --title \"$t\" --body x",
+                "gh -R o/r pr view \"$n\"",
+                "gh pr view 5 2>&1 | grep \"$x\"",
+                "$PY x.py --flag y",
+                "echo \"$x\" a b; gh pr view 5",
+                "a=$x b=$y c=$z echo d",
+            ] {
+                let cmd = shape.replace("{}", call);
+                assert_eq!(release_floor_reason(&cmd, true), None, "{cmd:?}");
+            }
+        }
+    }
+
+    /// The words split at the operators that join commands, those of a redirection kept in
+    /// their word.
+    #[test]
+    fn the_operators_that_join_commands_are_set_apart_and_a_redirections_are_not() {
+        let words = |line: &str| -> Vec<String> {
+            with_operators_apart(line)
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect()
+        };
+        assert_eq!(words("a;gh"), ["a", ";", "gh"]);
+        assert_eq!(words("a&&gh"), ["a", "&", "&", "gh"]);
+        assert_eq!(words("a||gh"), ["a", "|", "|", "gh"]);
+        assert_eq!(
+            words("x 2>&1 >|f &>g <&0"),
+            ["x", "2>&1", ">|f", "&>g", "<&0"]
+        );
+    }
+
+    /// #9974's review: the reading stays linear with operators glued to words, root flags, and
+    /// filled-in programs on every line.
+    #[test]
+    fn a_text_with_operators_flags_and_filled_in_programs_is_read_in_time_linear_in_its_size() {
+        use std::time::{Duration, Instant};
+        let line = "true;x -b y $z -c w&&a=$q b=$r $s t u|gh -a -b -c gh -d -e gh -f $(v) `w` y\n";
+        let least = |times: usize| {
+            (0..3)
+                .map(|n| {
+                    let body = line.repeat(times * 8_192 / line.len());
+                    let cmd = format!("echo y \\\\\n{body}true;gh -b x pr $v {times}{n}\necho '");
+                    let began = Instant::now();
+                    let said = may_name_a_held_verb(&cmd, true);
+                    (began.elapsed(), said)
+                })
+                .min_by_key(|(took, _)| *took)
+                .expect("three runs")
+        };
+        let (one, said_one) = least(1);
+        let (four, said_four) = least(4);
+        assert!(said_one && said_four, "each body names a held verb");
+        assert!(
+            four < one * 10 + Duration::from_millis(50),
+            "4x the text took {four:?}, 1x took {one:?}: more than linear"
+        );
     }
 
     /// A backtick that closes the substitution or code span a held program stands in fills

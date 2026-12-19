@@ -124,7 +124,17 @@ impl Project {
 
     /// Asserts that each of `shapes`, its `{}` filled with `held`, is refused in every cell where
     /// `held` is refused, and that `held` is refused in some cell.
-    fn refused_where(&self, shapes: &[&str], held: &str) {
+    fn refused_where(&self, shapes: &[impl AsRef<str>], held: &str) {
+        let lines: Vec<String> = shapes
+            .iter()
+            .map(|shape| shape.as_ref().replace("{}", held))
+            .collect();
+        self.lines_refused_where(&lines, held);
+    }
+
+    /// Asserts that each of `lines` is refused in every cell where `held` is refused, and that
+    /// `held` is refused in some cell.
+    fn lines_refused_where(&self, lines: &[String], held: &str) {
         let cells: Vec<_> = self
             .cells()
             .into_iter()
@@ -132,8 +142,7 @@ impl Project {
             .collect();
         assert!(!cells.is_empty(), "{held:?} is refused nowhere");
         let mut missed = Vec::new();
-        for shape in shapes {
-            let line = shape.replace("{}", held);
+        for line in lines {
             let through = cells
                 .iter()
                 .filter(|cell| self.refusal(&line, cell).is_none())
@@ -403,4 +412,158 @@ fn a_filled_in_word_beside_no_held_command_after_a_heredoc_or_an_escaped_backsla
             }
         }
     }
+}
+
+/// A held program glued to the operator before it, with a word filled in after it, is held in
+/// the same texts (#9974's review), with the assignment in the text or on its first line.
+#[test]
+fn a_held_program_glued_to_an_operator_with_a_word_filled_in_after_a_heredoc_or_an_escaped_backslash_is_held()
+ {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for held in [
+        "v=$(printf %s mer ge)\ntrue;gh pr $v 5",
+        "v=$(printf %s mer ge)\ntrue&&gh pr $v 5",
+        "n=$(printf %s rel ease)\ntrue;gh $n create v1.2.3",
+        "true;gh pr $v 5",
+        "true&&gh pr $v 5",
+        "true;gh $n create v1.2.3",
+    ] {
+        p.refused_where(UNPLACED, held);
+    }
+    p.refused_where(&with_first_line("v=$(printf %s mer ge)"), "true;gh pr $v 5");
+}
+
+/// A root flag with a value before a held program's noun, with a word filled in past it, is
+/// held in the same texts (#9974's review).
+#[test]
+fn a_root_flag_with_a_value_before_a_filled_in_word_after_a_heredoc_or_an_escaped_backslash_is_held()
+ {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for held in [
+        "v=$(printf %s mer ge)\ngh -b x pr $v 5",
+        "v=$(printf %s mer ge)\ngh --hostname x pr $v 5",
+        "g=$(printf %s g h)\n$g -b x pr merge 5",
+        "l=$(printf %s la nd)\npurlis -w x change $l x",
+    ] {
+        p.refused_where(UNPLACED, held);
+    }
+    p.refused_where(&with_first_line("v=$(printf %s mer ge)"), "gh -b x pr $v 5");
+    p.refused_where(&with_first_line("g=$(printf %s g h)"), "$g -b x pr merge 5");
+}
+
+/// A program and noun both filled in, before a held verb written out, are held in the same
+/// texts (#9974's review).
+#[test]
+fn a_filled_in_program_and_noun_before_a_held_verb_after_a_heredoc_or_an_escaped_backslash_is_held()
+{
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        UNPLACED,
+        "g=$(printf %s g h)\nn=$(printf %s p r)\n$g $n merge 5",
+    );
+    p.refused_where(
+        &with_first_line("g=$(printf %s g h); n=$(printf %s p r)"),
+        "$g $n merge 5",
+    );
+}
+
+/// An ANSI-C quotation in such a text is held where the text is a string handed to a shell or
+/// `eval` (#9974's review).
+#[test]
+fn a_held_command_spelled_through_an_ansi_c_quotation_in_a_string_handed_to_a_shell_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for held in [
+        "gh pr $'\\x6derge' 5",
+        "gh pr $'\\155erge' 5",
+        "$'\\x67'h pr merge 5",
+        "glab mr $'\\x61'ccept 5",
+    ] {
+        let mut lines = Vec::new();
+        for shape in UNPLACED {
+            let text = shape.replace("{}", held);
+            for dollars in [false, true] {
+                for runner in ["bash -c", "eval"] {
+                    lines.push(format!("{runner} {}", double_quoted(&text, dollars)));
+                }
+            }
+        }
+        p.lines_refused_where(&lines, held);
+    }
+}
+
+/// A read in a string handed to a shell in such a text is no floor refusal.
+#[test]
+fn a_read_in_a_string_handed_to_a_shell_after_a_heredoc_or_an_escaped_backslash_is_no_floor_refusal()
+ {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for shape in UNPLACED {
+        let text = shape.replace("{}", "gh pr view $'5'");
+        for runner in ["bash -c", "eval"] {
+            let line = format!("{runner} {}", double_quoted(&text, true));
+            for cell in p.cells() {
+                let said = p.refusal(&line, &cell);
+                assert!(
+                    !said
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with("Some(ReleaseFloor)")),
+                    "{line:?} runs no held command, but the floor refused it from {}: {said:?}",
+                    cell.cwd.display()
+                );
+            }
+        }
+    }
+}
+
+/// A word filled in past a held command's noun and verb, after a program glued to an operator,
+/// is no floor refusal.
+#[test]
+fn a_filled_in_word_past_a_held_commands_noun_and_verb_after_a_heredoc_or_an_escaped_backslash_is_no_floor_refusal()
+ {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for shape in UNPLACED {
+        for call in [
+            "true;gh pr view \"$n\"",
+            "true&&gh pr create --title \"$t\" --body x",
+        ] {
+            let line = shape.replace("{}", call);
+            for cell in p.cells() {
+                let said = p.refusal(&line, &cell);
+                assert!(
+                    !said
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with("Some(ReleaseFloor)")),
+                    "{line:?} runs no held command, but the floor refused it from {}: {said:?}",
+                    cell.cwd.display()
+                );
+            }
+        }
+    }
+}
+
+/// [`UNPLACED`] with `first` as a line of its own before each text.
+fn with_first_line(first: &str) -> Vec<String> {
+    UNPLACED
+        .iter()
+        .map(|shape| format!("{first}\n{shape}"))
+        .collect()
+}
+
+/// `text` as a double-quoted shell word holds it, each `\`, `"`, `` ` `` and, with `dollars`,
+/// each `$` escaped.
+fn double_quoted(text: &str, dollars: bool) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        if matches!(c, '\\' | '"' | '`') || (dollars && c == '$') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
 }
