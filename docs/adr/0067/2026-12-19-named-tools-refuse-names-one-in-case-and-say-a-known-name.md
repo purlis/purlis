@@ -28,3 +28,8 @@ the persona's chats, runs its program instead. Like T-4's, the sentence is not p
 or its digest, so an Allow made before it stands. It goes by the exact name only, never a form of
 it, so `logs-make` is not `make`. A name purlis does not know gets no sentence, and its line
 still says what it runs.
+
+Both sentences are said wherever the line is shown for an Allow: on the desktop's Notice and
+Granted rows, and also on a pool tool's Ask (after what Allow does, and in its Always allow's
+confirmation) and on its standing Allow's Granted row. There they go by the tool's names alone,
+since the program it finds is the runner's, not this machine's.
