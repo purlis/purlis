@@ -81,6 +81,12 @@ impl Clock {
     pub(crate) fn now(&mut self) -> u64 {
         self.reads(wall(), Instant::now())
     }
+
+    /// Moves it on by `secs`, as though that long had gone by: for a test of what lapses.
+    #[cfg(test)]
+    pub(crate) fn moves_on(&mut self, secs: u64) {
+        self.given += Duration::from_secs(secs);
+    }
 }
 
 /// The wall clock's time since 1970.

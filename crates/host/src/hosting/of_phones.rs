@@ -235,6 +235,16 @@ impl Hosting {
         self.asks_now()
     }
 
+    /// Moves the phones' clock on by `secs`: for a test of what lapses.
+    #[cfg(test)]
+    pub(crate) fn phones_clock_moves_on(&self, secs: u64) {
+        self.inner
+            .asks_clock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .moves_on(secs);
+    }
+
     /// The id of the store of outcomes, which a phone's actions name.
     pub(crate) fn outcomes_store(&self) -> String {
         self.inner.answers.id()

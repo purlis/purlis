@@ -97,6 +97,22 @@ impl Reads {
         (self.asked, told)
     }
 
+    /// Tells each of `windows` whether the person is at a phone, `at`, where that moved since
+    /// they were last told.
+    fn tell_windows<'a>(
+        &mut self,
+        at: bool,
+        windows: impl IntoIterator<Item = &'a tokio::sync::mpsc::Sender<Pushed>>,
+    ) {
+        if at == self.told_at_a_phone {
+            return;
+        }
+        self.told_at_a_phone = at;
+        for told in windows {
+            let _ = told.try_send(Pushed::AtAPhone { at });
+        }
+    }
+
     fn ask_to_mark(&mut self, link: u64) -> (u64, tokio::sync::oneshot::Receiver<AskOutcome>) {
         self.asked += 1;
         let (tell, told) = tokio::sync::oneshot::channel();
@@ -210,6 +226,7 @@ impl Hosting {
         digest: &str,
         mark: &client::Mark,
     ) -> AskOutcome {
+        let _ = crate::phones::LONGEST_SNOOZE_SECS; // RED STUB
         let handed = self.while_paired(device, || {
             let mut state = self.state();
             let state = &mut *state;
@@ -278,13 +295,18 @@ impl Hosting {
         let mut state = self.state();
         let state = &mut *state;
         let at = state.phone_reads.clients.at_a_device(now);
-        if at == state.phone_reads.told_at_a_phone {
-            return;
-        }
-        state.phone_reads.told_at_a_phone = at;
-        for one in state.subscribers.iter().filter(|one| one.at_a_phone) {
-            let _ = one.told.try_send(Pushed::AtAPhone { at });
-        }
+        let windows = state
+            .subscribers
+            .iter()
+            .filter(|one| one.at_a_phone)
+            .map(|one| &one.told);
+        state.phone_reads.tell_windows(at, windows);
+    }
+
+    /// Whether the windows were last told the person is at a phone.
+    #[cfg(test)]
+    pub(crate) fn windows_told_at_a_phone(&self) -> bool {
+        self.state().phone_reads.told_at_a_phone
     }
 
     /// **The phone `device` has a link**, its key pinned: from now on its word of the person
@@ -505,5 +527,39 @@ fn for_a_phone(read: PhoneRead) -> Reading {
         PhoneRead::OpenOnYourComputer {} => Reading::OpenOnYourComputer {},
         PhoneRead::TooLarge {} => Reading::TooLarge {},
         PhoneRead::Gone {} => Reading::Gone {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_whose_queue_was_full_is_told_at_a_phone_again_on_the_next_try() {
+        let mut reads = Reads::default();
+        let (told, mut queued) = tokio::sync::mpsc::channel(1);
+        told.try_send(Pushed::PhonesChanged {}).unwrap();
+
+        reads.tell_windows(true, [&told]);
+        assert!(!reads.told_at_a_phone);
+
+        let _ = queued.try_recv();
+        reads.tell_windows(true, [&told]);
+        assert!(reads.told_at_a_phone);
+        assert!(matches!(
+            queued.try_recv(),
+            Ok(Pushed::AtAPhone { at: true })
+        ));
+    }
+
+    #[test]
+    fn a_window_that_is_gone_does_not_keep_the_others_told_again() {
+        let mut reads = Reads::default();
+        let (told, queued) = tokio::sync::mpsc::channel(1);
+        drop(queued);
+
+        reads.tell_windows(true, [&told]);
+
+        assert!(reads.told_at_a_phone);
     }
 }

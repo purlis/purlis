@@ -20,6 +20,7 @@ use purlis_client_protocol::{
     Acted, Cursor, FromClient, FromHome, MAGIC, MOST_CLIENT_FRAME_BYTES, Moved, READS, Reading,
     VERSION,
 };
+use purlis_session_protocol::hostlink::Heard;
 use purlis_session_protocol::version::{self, Refused, Speaks, Version};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task::JoinSet;
@@ -44,6 +45,33 @@ const TOLD_EVERY: Duration = Duration::from_secs(30);
 /// third of the 90 seconds its word holds, so one late renewal does not make them away.
 const ATTENDS_EVERY: Duration = Duration::from_secs(30);
 
+/// **How a phone's link is paced** (#9757), by the host alone and never by the phone's word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pace {
+    /// How often the host says again that the person is at a phone that follows and was heard
+    /// lately.
+    pub(crate) attends_every: Duration,
+    /// How long after its phone was last heard, by any frame of its link, a phone that follows
+    /// has the person: its link pings while its app runs, and sends nothing while it is
+    /// suspended or its network is gone.
+    pub(crate) heard_within: Duration,
+    /// How long one write to the phone may take before its link ends: a phone that takes in
+    /// nothing holds no link for ever.
+    pub(crate) write_within: Duration,
+}
+
+impl Default for Pace {
+    /// Said again every 10 seconds, heard within 25, so through one lost ping of the link's
+    /// every 10 (`hostlink::Liveness`), and a write within 20.
+    fn default() -> Pace {
+        Pace {
+            attends_every: Duration::from_secs(10),
+            heard_within: Duration::from_secs(25),
+            write_within: Duration::from_secs(20),
+        }
+    }
+}
+
 /// The most actions of one link at work at once: past it no more is read of the link.
 const MOST_AT_WORK: usize = 8;
 
@@ -52,11 +80,23 @@ const MOST_AT_WORK: usize = 8;
 const MOST_HOME_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
 /// **Serves `linked` over `io`** until either side ends it or its phone is removed.
-pub(crate) async fn serve<S>(hosting: Hosting, linked: Linked, io: S) -> Result<(), Refused>
+pub(crate) async fn serve<S>(
+    hosting: Hosting,
+    linked: Linked,
+    io: S,
+    heard: Heard,
+    pace: Pace,
+) -> Result<(), Refused>
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
     let device = linked.device.clone();
+    let _ = (
+        heard.last(),
+        pace.attends_every,
+        pace.heard_within,
+        pace.write_within,
+    ); // RED STUB
     hosting.phone_linked(&device);
     seen(&hosting, &device, true).await;
     let served = tokio::select! {

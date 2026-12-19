@@ -62,6 +62,28 @@ pub(crate) struct Ends {
     /// **The link's round trip, as its last answered ping measured it** (#7865): from the ping
     /// going out to its answer coming in, `None` until one is answered.
     pub rtt: watch::Receiver<Option<std::time::Duration>>,
+    /// When the link last heard its other end.
+    pub heard: Heard,
+}
+
+/// **When a link last heard its other end** (#9757): any frame that opened, a ping or a ping's
+/// answer as much as the session protocol's bytes, on tokio's clock. An end that must know the
+/// other is still there lately, and not only that the link has not yet reached its deadline,
+/// reads it: the other end pings every [`super::Liveness::ping_every`] while it runs.
+#[derive(Debug, Clone)]
+pub struct Heard(watch::Receiver<tokio::time::Instant>);
+
+impl Heard {
+    /// One that heard its other end just now, and the way to say it heard it again.
+    pub fn starting() -> (watch::Sender<tokio::time::Instant>, Heard) {
+        let (hear, heard) = watch::channel(tokio::time::Instant::now());
+        (hear, Heard(heard))
+    }
+
+    /// When it last heard its other end.
+    pub fn last(&self) -> tokio::time::Instant {
+        *self.0.borrow()
+    }
 }
 
 /// The dialing host reads the answering host's word: admitted, or refused and why.
@@ -131,8 +153,9 @@ pub(super) fn run<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let (session, inside) = duplex(4 * MOST_DATA_BYTES);
     let (told, ended) = oneshot::channel();
     let (measured, rtt) = watch::channel(None);
+    let (hear, heard) = Heard::starting();
     let task = tokio::spawn(async move {
-        let why = carry(messages, seal, open, inside, liveness, measured).await;
+        let why = carry(messages, seal, open, inside, liveness, measured, hear).await;
         let _ = told.send(why);
     });
     (
@@ -141,6 +164,7 @@ pub(super) fn run<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             ended,
             retire: task.abort_handle(),
             rtt,
+            heard,
         },
     )
 }
@@ -153,6 +177,7 @@ async fn carry<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     inside: DuplexStream,
     liveness: Liveness,
     rtt: watch::Sender<Option<std::time::Duration>>,
+    hear: watch::Sender<tokio::time::Instant>,
 ) -> String {
     let (mut sink, mut frames) = messages.split();
     let (mut from_the_session, mut to_the_session) = tokio::io::split(inside);
@@ -180,6 +205,7 @@ async fn carry<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 Ok(plain) => plain,
                 Err(why) => return format!("a frame did not open ({why}), so the link ended"),
             };
+            let _ = &hear; // RED STUB
             match plain.split_first() {
                 Some((&DATA, bytes)) => {
                     if to_the_session.write_all(bytes).await.is_err() {

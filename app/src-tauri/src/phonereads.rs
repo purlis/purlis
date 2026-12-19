@@ -170,27 +170,42 @@ fn marks_in(
 
 /// **Keeps a paired phone's mark of an ask** in the project `held`'s records (#9757): seen, as
 /// the window notes an ask seen, or snoozed with the asks its chat holds now, as Snooze does,
-/// until the time the phone gave. The window reads its asks again after.
+/// until the time the phone gave. The asks its chat holds are those the host was given and
+/// those the window lists from every source ([`crate::asking::every_ask`]), which is what the
+/// window judges a snooze by. The window reads its asks again after.
 pub(crate) fn mark(held: &Held, mark: &MarkForAPhone, asks_of_its_chat: &[String]) -> AskOutcome {
+    let holds_now: Vec<String> = match mark.mark {
+        PhoneMark::Seen {} => Vec::new(),
+        PhoneMark::Snoozed { .. } => crate::asking::every_ask(held)
+            .asks
+            .into_iter()
+            .filter(|shown| shown.session == mark.chat)
+            .map(|shown| shown.ask)
+            .collect(),
+    };
     let outcome = mark_in(
         Store::here().as_ref(),
         held.root(),
         mark,
         asks_of_its_chat,
+        &holds_now,
         crate::sandboxing::now_secs(),
     );
     held.chats().asks_may_have_moved();
     outcome
 }
 
-/// [`mark`], on the records under `store`.
+/// [`mark`], on the records under `store`, with `holds_now`, the asks the window lists for the
+/// chat.
 fn mark_in(
     store: Option<&Store>,
     root: &std::path::Path,
     mark: &MarkForAPhone,
     asks_of_its_chat: &[String],
+    holds_now: &[String],
     now: u64,
 ) -> AskOutcome {
+    let _ = holds_now; // RED STUB
     let Some(store) = store else {
         return AskOutcome::Refused {
             why: "this computer keeps no record of what was seen or snoozed, so it was not \
@@ -563,6 +578,7 @@ mod tests {
             &root,
             &a_mark(PhoneMark::Snoozed { until: 500 }),
             &["A".to_owned(), "B".to_owned()],
+            &[],
             100,
         );
 
@@ -572,11 +588,66 @@ mod tests {
         assert_eq!(snoozed[&3].until, Some(500));
     }
 
+    /// Whether the window, listing `holds` for chat 3 at `now`, still has it snoozed.
+    fn still_snoozed(store: &Store, root: &std::path::Path, holds: &[&str], now: u64) -> bool {
+        let held: purlis_core::inboxupdates::Held =
+            [(3, holds.iter().map(|one| (*one).to_owned()).collect())]
+                .into_iter()
+                .collect();
+        store
+            .release(root, &held, now)
+            .expect("the snooze record")
+            .contains_key(&3)
+    }
+
+    #[test]
+    fn a_phones_snooze_of_a_chat_that_asks_more_than_the_host_was_given_holds_as_the_window_lists_it()
+     {
+        let (_dir, root, store) = records();
+
+        let outcome = mark_in(
+            Some(&store),
+            &root,
+            &a_mark(PhoneMark::Snoozed { until: 500 }),
+            &["A".to_owned()],
+            &["A".to_owned(), "X".to_owned()],
+            100,
+        );
+
+        assert_eq!(outcome, AskOutcome::Done {});
+        assert!(still_snoozed(&store, &root, &["A", "X"], 100));
+    }
+
+    #[test]
+    fn a_phones_snooze_that_would_not_hold_is_not_answered_done() {
+        let (_dir, root, store) = records();
+
+        // Its time has come already by this computer's clock.
+        let outcome = mark_in(
+            Some(&store),
+            &root,
+            &a_mark(PhoneMark::Snoozed { until: 90 }),
+            &["A".to_owned()],
+            &["A".to_owned()],
+            100,
+        );
+
+        assert!(matches!(outcome, AskOutcome::Refused { .. }), "{outcome:?}");
+        assert!(!still_snoozed(&store, &root, &["A"], 100));
+    }
+
     #[test]
     fn a_phones_seen_mark_is_the_key_the_window_notes_an_ask_seen_by() {
         let (_dir, root, store) = records();
 
-        let outcome = mark_in(Some(&store), &root, &a_mark(PhoneMark::Seen {}), &[], 100);
+        let outcome = mark_in(
+            Some(&store),
+            &root,
+            &a_mark(PhoneMark::Seen {}),
+            &[],
+            &[],
+            100,
+        );
 
         assert_eq!(outcome, AskOutcome::Done {});
         assert!(store.seen(&root).contains_key("ask:3:A"));
@@ -586,7 +657,7 @@ mod tests {
     fn a_mark_with_no_data_home_is_refused() {
         let (_dir, root, _store) = records();
 
-        let outcome = mark_in(None, &root, &a_mark(PhoneMark::Seen {}), &[], 100);
+        let outcome = mark_in(None, &root, &a_mark(PhoneMark::Seen {}), &[], &[], 100);
 
         assert!(matches!(outcome, AskOutcome::Refused { .. }), "{outcome:?}");
     }
