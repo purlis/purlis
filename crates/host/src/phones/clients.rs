@@ -40,14 +40,13 @@
 //!
 //! # Who tells it
 //!
-//! The host, from what it already hears, and never from a phone's word about itself:
-//!
-//! - **The window** says whether the person is at a window with each summary of a project it
-//!   gives (`PhoneSummary::away_since`): none says they are, a time says when they left. Its link
-//!   ending ends its word.
-//! - **A phone** is at its screen while its link follows: the iPhone app holds its link only
-//!   while it is in front, so an unlocked phone. The host renews its word while it follows, and
-//!   ends it as the link ends. A phone removed is forgotten.
+//! The host, from what it already hears, and never from a phone's word about itself. **A phone**
+//! is at its screen while its link follows: the iPhone app holds its link only while it is in
+//! front, so an unlocked phone. The host renews its word while it follows, ends it as the link
+//! ends, and forgets a phone removed. **The window's own word stays in the window**, which knows
+//! at once whether one of its windows has the keyboard: the host tells it whether a phone has
+//! the person ([`Clients::at_a_device`]), and the window's notifier counts them away only where
+//! neither has.
 //!
 //! It lives in the host, which links nothing of `purlis-core`, so that the host alone keeps it.
 //!
@@ -87,14 +86,6 @@ impl Client {
     fn word_lapses(&self) -> bool {
         matches!(self, Client::Device(_))
     }
-}
-
-/// **The person is away from every client** ([`Clients::away`]), and since when they left the
-/// last one they were at, where the home can say.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Away {
-    /// None where no client has had them since the home started.
-    pub since: Option<u64>,
 }
 
 /// A device was not registered: [`MOST_DEVICES`] are registered already.
@@ -223,6 +214,16 @@ impl Clients {
         !self.kept.iter().any(|(client, kept)| {
             kept.attending_until(client)
                 .is_some_and(|until| until > now)
+        })
+    }
+
+    /// Whether a device has the person at its screen at `now`: the window's word left out.
+    pub fn at_a_device(&self, now: u64) -> bool {
+        self.kept.iter().any(|(client, kept)| {
+            client.word_lapses()
+                && kept
+                    .attending_until(client)
+                    .is_some_and(|until| until > now)
         })
     }
 

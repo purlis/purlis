@@ -5161,6 +5161,8 @@ fn finish_view(shared: &Shared, view: u32) {
 
 /// What the host pushes: a program's end, a view's, and its projects' hook lines.
 async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, lines: HookLines) {
+    // Whether this link said a phone has the person, which its loss takes back (#9757).
+    let mut said_at_a_phone = false;
     while let Some(told) = events.recv().await {
         match told {
             Told::Pushed(Pushed::Heard {
@@ -5351,6 +5353,11 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
             // The paired phones: the window asks for them where it shows them (#9758).
             Told::Pushed(Pushed::PhonesChanged {}) => {}
+            // Whether a paired phone has the person, for the notifier's away (1.120, #9757).
+            Told::Pushed(Pushed::AtAPhone { at }) => {
+                said_at_a_phone = at;
+                crate::asknotify::at_a_phone(at);
+            }
             Told::Pushed(Pushed::StopGrade { grade }) => {
                 crate::skillgrade::stop_for_a_terminal(&grade);
             }
@@ -5494,6 +5501,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 let _ = client.subscribe(since).await;
             }
         }
+    }
+    if said_at_a_phone {
+        crate::asknotify::at_a_phone(false);
     }
 }
 

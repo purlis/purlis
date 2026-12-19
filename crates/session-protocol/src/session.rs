@@ -813,9 +813,21 @@ use crate::view::{Limits, Views};
 /// read of a chat's report or changes is pushed to a window's link of 1.119 or later
 /// that holds the chat's project ([`Pushed::ReadForAPhone`], [`READS_FOR_PHONES`]), which masks
 /// it and answers with [`Command::PhoneRead`].
+///
+/// 1.120 has a host tell the window whether a paired phone has the person at its screen
+/// (#9757): [`Pushed::AtAPhone`], to a link of 1.120 or later that reads the phones
+/// ([`TELLS_AT_A_PHONE`]), at once where a phone has them as it subscribes and then as that
+/// moves. The window counts the person away only where none of its windows has the keyboard and
+/// no phone has them; from a host before 1.120 it hears nothing, and goes by its windows alone.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 119,
+    minor: 120,
+};
+
+/// The version whose host tells the window whether the person is at a phone (#9757).
+pub const TELLS_AT_A_PHONE: Version = Version {
+    major: 1,
+    minor: 120,
 };
 
 /// The version whose window answers a phone's read and gives what its screens show (#9913).
@@ -4257,6 +4269,13 @@ pub enum Pushed {
     /// linked or let go. A client asks again ([`Command::Phones`]). Pushed to a link that
     /// subscribed, whose scope reads them and which speaks 1.116.
     PhonesChanged {},
+    /// **Whether a paired phone has the person at its screen** (1.120, #9757): its app is in
+    /// front and its link follows. Pushed to a link that subscribed, whose scope reads the phones
+    /// and which speaks 1.120, as it subscribes where it is so and then as it moves. This
+    /// machine's own host's word alone, as [`Pushed::PhonesChanged`] is.
+    AtAPhone {
+        at: bool,
+    },
     /// **Stop this grade** (1.63): the link that asked for it has gone. Pushed to the link it was
     /// asked of.
     StopGrade {
@@ -4623,7 +4642,7 @@ impl Pushed {
             Pushed::CarryAnswer(_) | Pushed::DeliverMessage(_) | Pushed::ReadForAPhone(_) => {
                 Some(Power::HoldAsks)
             }
-            Pushed::PhonesChanged {} => Some(Power::Phones),
+            Pushed::PhonesChanged {} | Pushed::AtAPhone { .. } => Some(Power::Phones),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
             | Pushed::EngineDownload { .. }
@@ -4714,6 +4733,7 @@ wire_words!(Pushed {
     DeliverMessage => "deliver_message",
     ReadForAPhone => "read_for_a_phone",
     PhonesChanged => "phones_changed",
+    AtAPhone => "at_a_phone",
 });
 
 /// One event, in ADR 0066's envelope.
@@ -7016,7 +7036,8 @@ impl Subscribed {
                 | Pushed::CarryAnswer(_)
                 | Pushed::DeliverMessage(_)
                 | Pushed::ReadForAPhone(_)
-                | Pushed::PhonesChanged {} => {}
+                | Pushed::PhonesChanged {}
+                | Pushed::AtAPhone { .. } => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));
             return false;

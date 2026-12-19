@@ -832,6 +832,8 @@ struct Subscriber {
     delivers: bool,
     /// Whether its link masks and answers a phone's read (1.119, #9913): a window's.
     reads: bool,
+    /// Whether its link is told whether the person is at a phone (1.120, #9757): a window's.
+    at_a_phone: bool,
 }
 
 /// A chat's confinement the host holds (#1999), whose it is, and who may act on it (#2444).
@@ -5521,7 +5523,7 @@ impl session::Host for Hosting {
             // A message it took and did not say the end of: not known (#9764).
             state.deliveries.link_gone(link_of(peer));
             // A read it took and did not answer, and what it said of its projects (#9913).
-            state.phone_reads.link_gone(link_of(peer), self.asks_now());
+            state.phone_reads.link_gone(link_of(peer));
         }
         self.grades_of_a_link_gone(link_of(peer));
         // The last window going: what ends with its window ends first, and is gone before its
@@ -5590,7 +5592,17 @@ impl session::Host for Hosting {
                     && peer.scope().may(Power::HoldAsks),
                 reads: peer.version() >= session::READS_FOR_PHONES
                     && peer.scope().may(Power::HoldAsks),
+                at_a_phone: peer.version() >= session::TELLS_AT_A_PHONE
+                    && peer.scope().may(Power::Phones),
             });
+            // What it is told from now on is what moved: so first, where it is not the default.
+            if peer.version() >= session::TELLS_AT_A_PHONE
+                && peer.scope().may(Power::Phones)
+                && state.phone_reads.told_at_a_phone
+                && let Some(subscribed) = state.subscribers.last()
+            {
+                let _ = subscribed.told.try_send(Pushed::AtAPhone { at: true });
+            }
             if peer.scope() == Scope::LocalUi {
                 note_a_window(&mut state, link_of(peer));
             }

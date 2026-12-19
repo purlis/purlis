@@ -24,7 +24,7 @@ use purlis_session_protocol::phones::{
 use purlis_session_protocol::session::{Answer, Peer, ProgramKind, Pushed, Refusal};
 
 use super::{Hosting, held_by, link_of, no_such_project};
-use crate::phones::clients::{Away, Client, Clients};
+use crate::phones::clients::{Client, Clients};
 
 /// How long a window has to answer a phone's read: a branch's changes are read from its clone.
 pub(super) const READ_WITHIN: Duration = Duration::from_secs(20);
@@ -54,10 +54,10 @@ pub(super) struct Reads {
     summaries: HashMap<String, (u64, PhoneSummary)>,
     /// How many reads each phone has at work, by its device id.
     at_work: HashMap<String, usize>,
-    /// Who has the person at its screen, of every client, and so whether they are away (#9757).
+    /// Which paired phone has the person at its screen (#9757).
     clients: Clients,
-    /// The window's link whose word `clients` holds, where one has said it.
-    window_said_by: Option<u64>,
+    /// Whether the windows were last told the person is at a phone.
+    pub(super) told_at_a_phone: bool,
 }
 
 /// One read of the phone `device` at work, until it is dropped.
@@ -104,31 +104,11 @@ impl Reads {
         self.waiting.remove(&question);
     }
 
-    /// The link `link` ended at `now`: what it was handed is answered by nobody, and what it
-    /// said of its projects goes with it. Where it is the window's that said where the person
-    /// is, its word ends too.
-    pub(super) fn link_gone(&mut self, link: u64, now: u64) {
+    /// The link `link` ended: what it was handed is answered by nobody, and what it said of its
+    /// projects goes with it.
+    pub(super) fn link_gone(&mut self, link: u64) {
         self.waiting.retain(|_, (asked, _)| *asked != link);
         self.summaries.retain(|_, (said_by, _)| *said_by != link);
-        if self.window_said_by == Some(link) {
-            self.window_said_by = None;
-            self.clients.connection_ended(&Client::Window, now);
-        }
-    }
-
-    /// **The window's link `link` says where the person is** at `now` (#9757): at a window where
-    /// `away_since` is none, or gone from every window since then.
-    fn window_says(&mut self, link: u64, away_since: Option<u64>, now: u64) {
-        self.window_said_by = Some(link);
-        match away_since {
-            None => self.clients.attends(&Client::Window, now),
-            // Had until then, which a window that has not said so since this host started has
-            // not told it: a leave is kept only of a client the person was at.
-            Some(left) => {
-                self.clients.attends(&Client::Window, left);
-                self.clients.leaves(&Client::Window, left);
-            }
-        }
     }
 
     /// What the window holding `project` last said of it.
@@ -137,7 +117,7 @@ impl Reads {
     }
 
     /// The person's marks, as the window that said so last has them: Quiet on the computer, and
-    /// away from it (the client protocol's `Marks`). Away from every client is [`Self::away_since`].
+    /// away from it (the client protocol's `Marks`).
     pub(super) fn marks(&self) -> client::Marks {
         self.summaries
             .values()
@@ -151,22 +131,32 @@ impl Reads {
             })
             .unwrap_or_default()
     }
-
-    /// Whether the person is away from every client at `now`, and since when (#9757).
-    fn away(&self, now: u64) -> Option<Away> {
-        self.clients.away(now).then(|| Away {
-            since: self.clients.away_since(now),
-        })
-    }
 }
 
 impl Hosting {
-    /// **Since when the person has been away from every client**, the window and each paired
-    /// phone (#9757, ADR 0134 §2): what the notifier goes by, where a window alone is not
-    /// enough. None while one has them.
-    pub(crate) fn away_from_every_client(&self) -> Option<Away> {
+    /// **Whether a paired phone has the person at its screen** now (#9757, ADR 0134 §2): the
+    /// window's half of away, which a window alone cannot know. Its own half, whether one of its
+    /// windows has the keyboard, it knows best itself. What the windows are told ([`Self::tell_at_a_phone`]).
+    #[cfg(test)]
+    pub(crate) fn at_a_phone(&self) -> bool {
         let now = self.phones_clock();
-        self.state().phone_reads.away(now)
+        self.state().phone_reads.clients.at_a_device(now)
+    }
+
+    /// **Tells each window that hears it whether the person is at a phone**, where that moved
+    /// since they were last told ([`Pushed::AtAPhone`], 1.120).
+    fn tell_at_a_phone(&self) {
+        let now = self.phones_clock();
+        let mut state = self.state();
+        let state = &mut *state;
+        let at = state.phone_reads.clients.at_a_device(now);
+        if at == state.phone_reads.told_at_a_phone {
+            return;
+        }
+        state.phone_reads.told_at_a_phone = at;
+        for one in state.subscribers.iter().filter(|one| one.at_a_phone) {
+            let _ = one.told.try_send(Pushed::AtAPhone { at });
+        }
     }
 
     /// **The phone `device` has a link**, its key pinned: from now on its word of the person
@@ -184,6 +174,7 @@ impl Hosting {
             .phone_reads
             .clients
             .attends(&Client::Device(device.to_owned()), now);
+        self.tell_at_a_phone();
     }
 
     /// **The phone `device`'s link ended**: the person is no longer at it (#9757).
@@ -193,6 +184,7 @@ impl Hosting {
             .phone_reads
             .clients
             .connection_ended(&Client::Device(device.to_owned()), now);
+        self.tell_at_a_phone();
     }
 
     /// **The phone `device` was removed**: its word is forgotten, and a late one is not heard.
@@ -201,6 +193,7 @@ impl Hosting {
             .phone_reads
             .clients
             .removed(&Client::Device(device.to_owned()));
+        self.tell_at_a_phone();
     }
 }
 
@@ -219,8 +212,6 @@ impl Hosting {
         if peer.has_ended() || held_by(state, project, link).is_none() {
             return Err(no_such_project(project));
         }
-        let now = self.phones_clock();
-        state.phone_reads.window_says(link, summary.away_since, now);
         state
             .phone_reads
             .summaries
