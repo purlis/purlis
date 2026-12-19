@@ -3124,7 +3124,11 @@ fn one_open_read_of_a_queued_request_tells_nothing_and_its_merge_after_is_told()
 fn stop_waiting_tells_the_chat_it_hears_nothing_more_once() {
     purlis_core::unsteered!();
     let project = Fake::new();
-    project.holds.queue(&request_at(HEAD), &github(), Some(4));
+    project.holds.queue(
+        &request_at(HEAD),
+        &github(),
+        Some(super::Asker::of(&project, 4)),
+    );
     *project.landing.lock().unwrap() = None;
     for _ in 0..=super::UNREAD_ROUNDS {
         assert!(super::watched_once(&project));
@@ -3250,4 +3254,47 @@ fn a_queued_request_whose_chat_closed_tells_nobody_when_it_lands() {
     *project.landing.lock().unwrap() = Some(Landing::Merged);
     super::watched_once(&project);
     assert_eq!(told_to_4(&project).len(), 1, "nothing more");
+}
+
+/// #9957, 3: the person presses Stop waiting while a round of the watch reads that the request
+/// merged. Only the one that let the request go tells its chat, so the chat hears exactly one
+/// end: never both that it merged and that purlis no longer watches it. Red where each told what
+/// it read, whichever let it go.
+#[test]
+fn stop_waiting_racing_a_watch_that_reads_the_merge_tells_the_chat_once() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    project.holds.queue(
+        &request_at(HEAD),
+        &github(),
+        Some(super::Asker::of(&project, 4)),
+    );
+    *project.landing.lock().unwrap() = None;
+    for _ in 0..=super::UNREAD_ROUNDS {
+        assert!(super::watched_once(&project));
+    }
+    assert_eq!(waits(&project), Some(MergeWaits::QueueUnread));
+    *project.landing.lock().unwrap() = Some(Landing::Merged);
+    let (started, watch_started) = channel();
+    let (answer_watch, answer_rx) = channel();
+    *project.landed_waits.lock().unwrap() = Some((started, answer_rx));
+
+    std::thread::scope(|scope| {
+        let project = &project;
+        scope.spawn(move || {
+            watch_started.recv().expect("the watch is reading");
+            super::stopped_waiting(project, "github.com", "o/r", 12);
+            answer_watch.send(()).unwrap();
+        });
+        super::watched_once(project);
+    });
+
+    assert_eq!(waits(&project), None);
+    assert_eq!(
+        told_to_4(&project),
+        [Told::NoLongerWatched {
+            base: "main".to_owned()
+        }],
+        "the person's Stop waiting let it go first, so only it tells"
+    );
 }
