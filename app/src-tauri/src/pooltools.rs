@@ -142,6 +142,7 @@ pub type Reads<'a> = &'a dyn Fn(&str, &Tool) -> Result<Vec<(String, Zeroizing<St
 /// it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SentUnder {
+    /// The tool as a person reads it ([`Tool::named`]).
     pub tool: String,
     pub pool: String,
     /// When, in seconds since 1970.
@@ -1094,7 +1095,8 @@ pub fn run_on_its_runner(
         .ok()
         .filter(|one| one.standing)
         .map(|one| SentUnder {
-            tool: one.checked.tool.name.clone(),
+            // As the person reads it, with the program it runs where that is another (#6966).
+            tool: one.checked.tool.named(),
             pool: pool.to_owned(),
             at: crate::sandboxing::now_secs(),
         });

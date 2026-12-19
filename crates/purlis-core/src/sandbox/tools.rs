@@ -31,6 +31,24 @@
 //! A tool takes one form or the other: `key` and `as`, or `values` ([`MOST_VALUES`] at most,
 //! no variable twice).
 //!
+//! **Several named tools for one program** (#6966): a tool's key is its name, and `program`
+//! names the program it runs where that is another. Without it the name is the program, so
+//! every line written before means what it did, Allow and all:
+//!
+//! ```toml
+//! [sandbox.personas.steward]
+//! tools = {
+//!     sentry-read = { program = "curl", vault = "sentry", key = "read", as = "TOKEN env" },
+//!     sentry-write = { program = "curl", vault = "sentry", key = "write", as = "TOKEN env" } }
+//! ```
+//!
+//! Each name is its own line, its own part of the Allow and its own caution, and its line says
+//! the program (`sentry-read (runs curl) with …`, [`Tool::named`]). A chat runs one by its name,
+//! through a shim of that name, with that tool's values alone. The program is found and judged
+//! as a name's is ([`refused_name`], [`refused_program`]). Two names for one program never
+//! share a key of one vault, so a run that names the program by its path is the one tool whose
+//! values it asks for ([`declared`]).
+//!
 //! **How a plain `kubectl` reaches it: a shim** (ADR 0062's kind). As a sandboxed chat running
 //! as the persona starts, purlis writes one small script per tool under
 //! `.purlis/app/tools/<persona>/bin/`, a folder no chat writes ([`super::Class::Integrity`]),
@@ -102,12 +120,17 @@ pub const VALUES_KEY: &str = "values";
 /// The key of a tool's table that says its program runs plain by its own name (#6883).
 pub const PLAIN_KEY: &str = "plain";
 
+/// **The key of a tool's table that names the program it runs** (#6966), where the tool's
+/// name is not the program's: `sentry-read = { program = "curl", … }`. Without it the name is
+/// the program, as it always was.
+pub const PROGRAM_KEY: &str = "program";
+
 /// The keys one tool's table holds: `as` and `key`, or `values`, for a program's; `browser`,
 /// `user` and `form` for a browser login's ([`login`]); `fill` and `card` for a secret-fill
 /// line's ([`fill`]); `args` for any program's ([`args`]); `mint` and
 /// `app` for a GitHub App's token's ([`mint`]); `host` for a forge's ([`host`]); `plain` for a
-/// program's that runs as itself by its own name.
-const TOOL_KEYS: [&str; 14] = [
+/// program's that runs as itself by its own name; `program` for one named apart from its program.
+const TOOL_KEYS: [&str; 15] = [
     "vault",
     "as",
     "key",
@@ -122,6 +145,7 @@ const TOOL_KEYS: [&str; 14] = [
     fill::KEY,
     fill::CARD_KEY,
     PLAIN_KEY,
+    PROGRAM_KEY,
 ];
 
 /// The keys one of a tool's `values` holds.
@@ -182,11 +206,17 @@ impl Value {
     }
 }
 
-/// **One tool of a persona's**: the program's name, the vault its values come from, and each
-/// value with the variable it is handed in.
+/// **One tool of a persona's**: its name, the program it runs, the vault its values come from,
+/// and each value with the variable it is handed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tool {
+    /// What a chat runs it by, and its shim's name: the program's own name, unless
+    /// [`Self::program`] names another (#6966).
     pub name: String,
+    /// **The program it runs, where that is not its name** (#6966): none runs the program of its
+    /// name. Never the name itself, so a line that writes `program` as its own name is the line
+    /// that leaves it out, and keeps its Allow.
+    pub program: Option<String>,
     pub vault: String,
     /// Every value the program is handed, in the order of their variables: one for a tool
     /// written with `key` and `as`, each of its `values` otherwise. For a browser login, the
@@ -217,6 +247,7 @@ impl Tool {
     pub fn one(name: &str, vault: &str, var: &str, handed: Handed, key: &str) -> Self {
         Self {
             name: name.to_owned(),
+            program: None,
             vault: vault.to_owned(),
             values: vec![Value {
                 var: var.to_owned(),
@@ -230,6 +261,22 @@ impl Tool {
             host: None,
             fill: None,
             plain: false,
+        }
+    }
+
+    /// **The name of the program it runs** (#6966): [`Self::program`] where it names one, its
+    /// own name otherwise. What is searched for, judged and cautioned about is this program;
+    /// what a chat runs it by is [`Self::name`].
+    pub fn program_name(&self) -> &str {
+        self.program.as_deref().unwrap_or(&self.name)
+    }
+
+    /// **The tool as a person reads its name** (#6966): its name, and `(runs <program>)` where
+    /// the program is another, as Settings › Sandbox, the Notice and the Allowed list show it.
+    pub fn named(&self) -> String {
+        match &self.program {
+            Some(program) => format!("{} (runs {program})", self.name),
+            None => self.name.clone(),
         }
     }
 
@@ -340,13 +387,19 @@ impl Tool {
         if let (Some(mint), [one]) = (&self.mint, self.values.as_slice()) {
             return format!(
                 "{} with a token GitHub App {} mints from {:?} in vault {} as {} env",
-                self.name, mint.app, one.key, self.vault, one.var
+                self.named(),
+                mint.app,
+                one.key,
+                self.vault,
+                one.var
             );
         }
         if let [one] = self.values.as_slice() {
+            // A tool named apart from its program says which it runs (#6966); one named as it
+            // keeps the line, and the Allow, it always had.
             return format!(
                 "{} with {} from vault {} as {} {}",
-                self.name,
+                self.named(),
                 one.key,
                 self.vault,
                 one.var,
@@ -370,7 +423,7 @@ impl Tool {
             Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
             _ => each.join(""),
         };
-        format!("{} with {listed} from vault {}", self.name, self.vault)
+        format!("{} with {listed} from vault {}", self.named(), self.vault)
     }
 
     /// Each hand-over as `secret exec` writes it, flag then `VAR=key`, in order.
@@ -403,13 +456,15 @@ impl Tool {
     }
 
     /// **The name `program` starts under as this tool**, where it is not the program's own
-    /// file name: the name the tool was declared as (#1977). A tool found through a link of
-    /// another name runs the program the link resolves to, by its path, and a program that does
-    /// what its name says (`unxz` linked to `xz`, a `git-*` link) does what the declared one
-    /// says. None for a browser login, whose program is purlis's own pick.
+    /// file name: the program's name the tool was declared with (#1977), its [`Self::program`]
+    /// or else its name, never a name it is declared by apart from its program (#6966). A tool
+    /// found through a link of another name runs the program the link resolves to, by its path,
+    /// and a program that does what its name says (`unxz` linked to `xz`, a `git-*` link) does
+    /// what the declared one says. None for a browser login, whose program is purlis's own pick.
     fn argv0_for(&self, program: &Path) -> Option<&str> {
-        (self.login.is_none() && program.file_name() != Some(std::ffi::OsStr::new(&self.name)))
-            .then_some(self.name.as_str())
+        let declared = self.program_name();
+        (self.login.is_none() && program.file_name() != Some(std::ffi::OsStr::new(declared)))
+            .then_some(declared)
     }
 }
 
@@ -690,7 +745,7 @@ pub fn refused_here(root: &Path, tool: &Tool) -> Option<String> {
     let mut written = vec![root.to_path_buf()];
     written.extend(temp_folders());
     written.extend(any_chat_writes(root));
-    let (found, real) = found_in(&tool.name, &search_dirs(), &written)?;
+    let (found, real) = found_in(tool.program_name(), &search_dirs(), &written)?;
     refused_at(tool, &found, &real)
 }
 
@@ -717,11 +772,11 @@ pub fn program_here(root: &Path, tool: &Tool) -> ProgramHere {
     written.extend(temp_folders());
     written.extend(any_chat_writes(root));
     let search = search_dirs();
-    match found_in(&tool.name, &search, &written) {
+    match found_in(tool.program_name(), &search, &written) {
         Some((found, real)) => {
             refused_at(tool, &found, &real).map_or(ProgramHere::Found, ProgramHere::Refused)
         }
-        None => match found_in(&tool.name, &search, &[]) {
+        None => match found_in(tool.program_name(), &search, &[]) {
             Some((found, _)) => ProgramHere::OnlyWhereAChatWrites(found),
             None => ProgramHere::Nowhere(search),
         },
@@ -777,11 +832,14 @@ pub fn caution(tool: &Tool, search: &[PathBuf]) -> Option<String> {
     if tool.runs_no_program() {
         return None;
     }
+    // By the program it runs, and by its name too where that is another (#6966): a name is no
+    // way out of the sentence.
     let found = search.iter().filter_map(|dir| {
-        crate::programs::find(&tool.name, std::slice::from_ref(dir))
+        crate::programs::find(tool.program_name(), std::slice::from_ref(dir))
             .map(|program| (program.canonicalize().ok(), program))
     });
-    let general = general_purpose(Path::new(&tool.name))
+    let general = general_purpose(Path::new(tool.program_name()))
+        || general_purpose(Path::new(&tool.name))
         || found
             .flat_map(|(real, program)| real.into_iter().chain([program]))
             .any(|program| general_purpose(&program));
@@ -789,7 +847,7 @@ pub fn caution(tool: &Tool, search: &[PathBuf]) -> Option<String> {
         format!(
             "{} can show the values it is handed in the chat's output; allow it only for a \
              persona you trust with them.",
-            tool.name
+            tool.named()
         )
     })
 }
@@ -880,6 +938,7 @@ pub fn keyed(
     let mut with_args: Vec<(String, Vec<String>)> = Vec::new();
     let mut with_host: Vec<(String, String)> = Vec::new();
     let mut plain: Vec<String> = Vec::new();
+    let mut with_program: Vec<(String, String)> = Vec::new();
     for (name, tool) in table {
         let named = format!("{here}.tools.{name} in {file}");
         let mut fault =
@@ -905,6 +964,53 @@ pub fn keyed(
         if let Some(kind) = replaced::kind_named(name, tool) {
             fault(replaced::sentence(kind).to_owned());
             continue;
+        }
+        // Its `program` (#6966), set on the tool once it is read whole, below: judged as a
+        // tool's name is, since it is the program a name would otherwise be (T-6).
+        match tool.get(PROGRAM_KEY) {
+            None => {}
+            Some(_)
+                if [login::KEY, fill::KEY, mint::KEY, mint::APP_KEY, host::KEY]
+                    .iter()
+                    .any(|key| tool.contains_key(*key)) =>
+            {
+                fault(
+                    "program names what a program's tool runs — a browser login, a secret-fill \
+                     line and a forge's tool take none"
+                        .to_owned(),
+                );
+                continue;
+            }
+            Some(value) => {
+                let Some(program) = value.as_str().map(str::trim).filter(|it| !it.is_empty())
+                else {
+                    fault(
+                        "program is not a program's name — write program = \"curl\", or leave \
+                         it out"
+                            .to_owned(),
+                    );
+                    continue;
+                };
+                if let Some(why) = refused_name(program) {
+                    fault(format!("program = {program:?}: {why}"));
+                    continue;
+                }
+                // A forge's tool keeps its program's name: its host, token and guard go by it.
+                if FORGE_PROGRAMS
+                    .iter()
+                    .any(|forge| program.eq_ignore_ascii_case(forge))
+                {
+                    fault(format!(
+                        "program = {program:?} is a forge's, and a forge's tool is declared \
+                         under the forge's own name"
+                    ));
+                    continue;
+                }
+                // Its own name is the line that leaves it out, and keeps that line's Allow.
+                if program != name {
+                    with_program.push((name.clone(), program.to_owned()));
+                }
+            }
         }
         // `plain` (#6883), set on the tool once it is read whole, below.
         match tool.get(PLAIN_KEY) {
@@ -1021,6 +1127,7 @@ pub fn keyed(
             match values_of(values) {
                 Ok(values) => tools.push(Tool {
                     name: name.clone(),
+                    program: None,
                     vault,
                     values,
                     login: None,
@@ -1044,6 +1151,7 @@ pub fn keyed(
             match fill::of(tool, key, &text) {
                 Ok(fill) => tools.push(Tool {
                     name: name.clone(),
+                    program: None,
                     vault,
                     values: Vec::new(),
                     login: None,
@@ -1096,6 +1204,7 @@ pub fn keyed(
                     .collect();
                     tools.push(Tool {
                         name: name.clone(),
+                        program: None,
                         vault,
                         values,
                         login: Some(login),
@@ -1150,6 +1259,9 @@ pub fn keyed(
     }
     for tool in &mut tools {
         tool.plain = plain.contains(&tool.name);
+        if let Some((_, program)) = with_program.iter().find(|(name, _)| *name == tool.name) {
+            tool.program = Some(program.clone());
+        }
         if let Some((_, patterns)) = with_args.iter().find(|(name, _)| *name == tool.name) {
             tool.args = Some(patterns.clone());
         }
@@ -1157,7 +1269,51 @@ pub fn keyed(
             tool.host = Some(host.clone());
         }
     }
+    // Two names for one program never share a credential (#6966): each name is allowed on its
+    // own, and a run that names the program by its path is the one tool whose values it asks
+    // for. Both are left out, so neither depends on the order they are written in.
+    let sharing: Vec<(String, String)> = tools
+        .iter()
+        .filter_map(|tool| {
+            let others: Vec<&str> = tools
+                .iter()
+                .filter(|other| other.name != tool.name && shares_a_credential(tool, other))
+                .map(|other| other.name.as_str())
+                .collect();
+            (!others.is_empty()).then(|| (tool.name.clone(), others.join(" and ")))
+        })
+        .collect();
+    for (name, others) in &sharing {
+        let program = tools
+            .iter()
+            .find(|tool| tool.name == *name)
+            .map(|tool| tool.program_name().to_owned())
+            .unwrap_or_default();
+        refused.push(refuse(
+            format!(
+                "{here}.tools.{name} in {file} runs nothing: {others} also runs {program} with a \
+                 key of the same vault it holds, and two names for one program never share a \
+                 credential, so each is allowed on its own — give each a key of its own"
+            ),
+            &[name.as_str()],
+        ));
+    }
+    tools.retain(|tool| !sharing.iter().any(|(name, _)| *name == tool.name));
     (tools, refused)
+}
+
+/// Whether `one` and `other` run the same program with a key of the same vault (#6966): two
+/// names for it that would hand one credential under two Allows. A line that runs no program
+/// shares nothing.
+fn shares_a_credential(one: &Tool, other: &Tool) -> bool {
+    !one.runs_no_program()
+        && !other.runs_no_program()
+        && one.program_name() == other.program_name()
+        && one.vault == other.vault
+        && one
+            .values
+            .iter()
+            .any(|value| other.values.iter().any(|theirs| theirs.key == value.key))
 }
 
 /// **A tool's `values`** (T-1): each variable with its key and hand-over, in the order of their
@@ -1501,7 +1657,7 @@ pub fn absent_from_the_image(
         .iter()
         .find(|tool| tool.name == named && !tool.runs_no_program())?;
     let is_absent = !armed.iter().any(|ready| names(ready, program))
-        && found_in(&declared.name, &search_dirs(), &[]).is_none();
+        && found_in(declared.program_name(), &search_dirs(), &[]).is_none();
     is_absent.then(|| not_in_the_image(persona, &declared.name, pool_image().as_deref()))
 }
 
@@ -1699,7 +1855,7 @@ pub(crate) fn resolve_beside(
             });
             continue;
         }
-        let wanted = tool.name.as_str();
+        let wanted = tool.program_name();
         // What runs is the program as its links resolve, judged here: nothing a chat could
         // change later is on the way to it.
         let found = found_in(wanted, search, &written);
@@ -1815,6 +1971,7 @@ pub struct Asked<'a> {
 /// start since arms it. Without it (a runner, whose Allow is its desktop's), every condition.
 fn not_armed(here: Option<&Path>, persona: &str, tool: &Tool, terminal: &str) -> String {
     let named = &tool.name;
+    let program = tool.program_name();
     let opening = format!("{named} is {persona}'s tool, and it is not armed in this chat");
     let failing = here.map(|root| {
         let said = super::Plane::read(root).said();
@@ -1834,7 +1991,7 @@ fn not_armed(here: Option<&Path>, persona: &str, tool: &Tool, terminal: &str) ->
     match failing {
         Some(failing) if failing.is_empty() => format!(
             "{opening}, because it started before {named} could be: {persona}'s hosts and tools \
-             are allowed on this machine, policy allows persona tools, and {named} is found \
+             are allowed on this machine, policy allows persona tools, and {program} is found \
              outside every folder a chat may write. Start the chat again, {terminal}."
         ),
         Some(failing) => format!(
@@ -1844,7 +2001,7 @@ fn not_armed(here: Option<&Path>, persona: &str, tool: &Tool, terminal: &str) ->
         ),
         None => format!(
             "{opening}: it runs only once {persona}'s hosts and tools are allowed on this machine \
-             ({ALLOW_IS_ASKED}), policy allows persona tools, and {named} is found outside every \
+             ({ALLOW_IS_ASKED}), policy allows persona tools, and {program} is found outside every \
              folder a chat may write. Start the chat again once it is ({}), {terminal}.",
             tool.whole()
         ),
@@ -1901,9 +2058,41 @@ pub fn declared<'a>(
         |n| n.to_string_lossy().into_owned(),
     );
     let terminal = "or run the command in your own terminal, where purlis limits nothing";
-    let Some(ready) = armed.iter().find(|ready| names(ready, asked.program)) else {
+    // The tool of that name; else, where the program is named by its path, as a shim names it,
+    // the tool of that program whose values the run asks for, since several names may run one
+    // program and no two of them share a credential (#6966); else the first, to refuse in its
+    // words.
+    let naming: Vec<&'a Ready> = armed
+        .iter()
+        .filter(|ready| names(ready, asked.program))
+        .collect();
+    let chosen = naming
+        .iter()
+        .find(|ready| ready.tool.name == asked.program)
+        .or_else(|| naming.iter().find(|ready| asks_within(&ready.tool, asked)))
+        .or_else(|| naming.first())
+        .copied();
+    let Some(ready) = chosen else {
         if let Some(tool) = listed.iter().find(|tool| tool.name == named) {
             return Err(not_armed(here, persona, tool, terminal));
+        }
+        // The program of tools named apart from it is run by those names (#6966).
+        let running: Vec<&Tool> = listed
+            .iter()
+            .filter(|tool| tool.program.is_some() && tool.program_name() == named)
+            .collect();
+        if let Some(first) = running.first() {
+            let names: Vec<&str> = running.iter().map(|tool| tool.name.as_str()).collect();
+            return Err(format!(
+                "{named} is the program {persona}'s tools {} run, and a chat runs each by its \
+                 name, with that tool's own values, so nothing ran: run `{}`, or `purlis secret \
+                 exec {} {} -- {}`; {terminal}.",
+                names.join(" and "),
+                first.name,
+                first.vault,
+                first.flags().join(" "),
+                first.name,
+            ));
         }
         if let Some(why) = refused_name(&named) {
             return Err(format!(
@@ -1929,24 +2118,7 @@ pub fn declared<'a>(
             ready.tool.name
         ));
     }
-    // The tool's vault and every one of its hand-overs, each the way it is declared, less only
-    // those marked optional, and nothing else: not one more, not another pairing of variable
-    // and key, not a file where an env was declared, and never a `--dotenv` (T-1 as amended for
-    // #6963, D-PE-ruling-2). A run always hands at least one.
-    let within = asked.vault == ready.tool.vault
-        && among_hand_overs(asked.file, &ready.tool.specs(Handed::File))
-        && among_hand_overs(asked.env, &ready.tool.specs(Handed::Env))
-        && !(asked.file.is_empty() && asked.env.is_empty())
-        // Every value the declaration doesn't mark optional.
-        && ready.tool.values.iter().filter(|value| !value.optional).all(|value| {
-            match value.handed {
-                Handed::File => asked.file,
-                Handed::Env => asked.env,
-            }
-            .contains(&value.spec())
-        })
-        && asked.dotenv.is_empty();
-    if !within {
+    if !asks_within(&ready.tool, asked) {
         let less = if ready.tool.values.iter().any(|value| value.optional) {
             ", leaving out only what is marked optional"
         } else {
@@ -1966,6 +2138,26 @@ pub fn declared<'a>(
     Ok(ready)
 }
 
+/// **Whether `asked` is within `tool`**: the tool's vault and every one of its hand-overs, each
+/// the way it is declared, less only those marked optional, and nothing else: not one more, not
+/// another pairing of variable and key, not a file where an env was declared, and never a
+/// `--dotenv` (T-1 as amended for #6963, D-PE-ruling-2). A run always hands at least one.
+fn asks_within(tool: &Tool, asked: &Asked<'_>) -> bool {
+    asked.vault == tool.vault
+        && among_hand_overs(asked.file, &tool.specs(Handed::File))
+        && among_hand_overs(asked.env, &tool.specs(Handed::Env))
+        && !(asked.file.is_empty() && asked.env.is_empty())
+        // Every value the declaration doesn't mark optional.
+        && tool.values.iter().filter(|value| !value.optional).all(|value| {
+            match value.handed {
+                Handed::File => asked.file,
+                Handed::Env => asked.env,
+            }
+            .contains(&value.spec())
+        })
+        && asked.dotenv.is_empty()
+}
+
 /// Whether `program`, as a chat named it, is a tool of its persona's in any standing: armed for
 /// the chat, or listed by the project now though not armed. Such a program is never one a Run
 /// grant is asked for (ADR 0112): a declared tool behaves exactly as before, and one a teammate
@@ -1975,12 +2167,15 @@ pub fn is_declared(armed: &[Ready], listed: &[Tool], program: &str) -> bool {
         .file_name()
         .map_or_else(|| program.to_owned(), |n| n.to_string_lossy().into_owned());
     // Whatever its case: macOS finds `CURL` as `curl`, and no spelling escapes a line.
+    // A program a tool runs under another name is one too (#6966): no grant goes round the
+    // names it is declared by.
+    let is = |tool: &Tool| {
+        tool.name.eq_ignore_ascii_case(&named) || tool.program_name().eq_ignore_ascii_case(&named)
+    };
     armed
         .iter()
-        .any(|ready| names(ready, program) || ready.tool.name.eq_ignore_ascii_case(&named))
-        || listed
-            .iter()
-            .any(|tool| tool.name.eq_ignore_ascii_case(&named))
+        .any(|ready| names(ready, program) || is(&ready.tool))
+        || listed.iter().any(is)
 }
 
 /// Whether a line written for `program` limits its arguments, which no grant for any arguments may
@@ -1989,9 +2184,10 @@ pub fn limits_its_arguments(listed: &[Tool], program: &str) -> bool {
     let named = Path::new(program)
         .file_name()
         .map_or_else(|| program.to_owned(), |n| n.to_string_lossy().into_owned());
-    listed
-        .iter()
-        .any(|tool| tool.name.eq_ignore_ascii_case(&named) && tool.args.is_some())
+    listed.iter().any(|tool| {
+        (tool.name.eq_ignore_ascii_case(&named) || tool.program_name().eq_ignore_ascii_case(&named))
+            && tool.args.is_some()
+    })
 }
 
 /// **Programs no Run grant is offered for, though a declared tool may be one** (ADR 0112, #5239):
@@ -3995,6 +4191,7 @@ pub fn for_run_grant(
     }
     let tool = Tool {
         name: name.clone(),
+        program: None,
         vault: asked.vault.to_owned(),
         values,
         login: None,
@@ -4815,7 +5012,7 @@ fn forge_token_var(tool: &Tool) -> Option<String> {
     }
     let known = FORGE_TOKEN_VARS
         .iter()
-        .find(|(program, _)| *program == tool.name)?
+        .find(|(program, _)| *program == tool.program_name())?
         .1;
     known
         .iter()

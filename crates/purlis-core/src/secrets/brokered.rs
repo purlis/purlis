@@ -2292,7 +2292,7 @@ pub fn declares_a_tool_with(root: &Path, persona: &str, vault: &str) -> bool {
 }
 
 /// **The tools `persona` declares with `vault` that this machine has not allowed** (#8669), by
-/// name: an Allow of the vault opens the vault and arms none of them, since a tool waits on its
+/// name ([`crate::sandbox::tools::Tool::named`]): an Allow of the vault opens the vault and arms none of them, since a tool waits on its
 /// own Allow, the persona's hosts and tools. A secret-fill line runs nothing, so it never
 /// waits.
 pub fn tools_waiting_with(root: &Path, persona: &str, vault: &str) -> Vec<String> {
@@ -2301,7 +2301,8 @@ pub fn tools_waiting_with(root: &Path, persona: &str, vault: &str) -> Vec<String
         .into_iter()
         .filter(|tool| tool.vault == vault && tool.fill.is_none())
         .filter(|tool| !allowed.iter().any(|one| one.name == tool.name))
-        .map(|tool| tool.name)
+        // As a person reads it: with the program it runs where that is another (#6966).
+        .map(|tool| tool.named())
         .collect()
 }
 

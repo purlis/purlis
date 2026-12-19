@@ -669,6 +669,7 @@ fn value(var: &str, handed: Handed, key: &str) -> super::Value {
 fn kibana() -> Tool {
     Tool {
         name: "curl".to_owned(),
+        program: None,
         vault: "logs".to_owned(),
         values: vec![
             value("KIBANA_PASS", Handed::File, "kibana-password"),

@@ -90,7 +90,10 @@ fn each_named_tool_is_its_own_line_naming_the_program_it_runs() {
         "sentry-write (runs curl) with intake-triage-token from vault sentry as SENTRY_TOKEN env"
     );
     assert_eq!(sentry_read().named(), "sentry-read (runs curl)");
-    assert_eq!(Tool::one("kubectl", "d", "K", Handed::File, "k").named(), "kubectl");
+    assert_eq!(
+        Tool::one("kubectl", "d", "K", Handed::File, "k").named(),
+        "kubectl"
+    );
     // Each is a change of its own to what the persona's Allow is bound to.
     let both = digest_of(&[], &[sentry_read(), sentry_write()], false);
     let read_alone = digest_of(&[], &[sentry_read()], false);
@@ -113,14 +116,24 @@ fn each_named_tool_is_its_own_line_naming_the_program_it_runs() {
 
 #[test]
 fn a_program_that_runs_whatever_it_is_told_or_is_no_plain_name_is_refused() {
-    for program in ["bash", "env", "python3.12", "purlis", "/usr/bin/curl", "../curl", ""] {
+    for program in [
+        "bash",
+        "env",
+        "python3.12",
+        "purlis",
+        "/usr/bin/curl",
+        "../curl",
+        "",
+    ] {
         let (tools, refused) = read(&format!(
             r#"tools = {{ fetch = {{ program = "{program}", vault = "api", as = "T env", key = "k" }} }}"#
         ));
         assert!(tools.is_empty(), "{program}: {tools:?}");
         assert_eq!(refused.len(), 1, "{program}: {refused:?}");
         assert!(
-            refused[0].starts_with(&format!("{HERE}.tools.fetch in {FILE} runs nothing: program")),
+            refused[0].starts_with(&format!(
+                "{HERE}.tools.fetch in {FILE} runs nothing: program"
+            )),
             "{program}: {}",
             refused[0]
         );
@@ -128,12 +141,18 @@ fn a_program_that_runs_whatever_it_is_told_or_is_no_plain_name_is_refused() {
     let (tools, refused) =
         read(r#"tools = { fetch = { program = 7, vault = "api", as = "T env", key = "k" } }"#);
     assert!(tools.is_empty());
-    assert!(refused[0].contains("program is not a program's name"), "{refused:?}");
+    assert!(
+        refused[0].contains("program is not a program's name"),
+        "{refused:?}"
+    );
     // The name is still a shim's, first on the chat's PATH: never a shell's, whatever it runs.
     let (tools, refused) =
         read(r#"tools = { sh = { program = "curl", vault = "api", as = "T env", key = "k" } }"#);
     assert!(tools.is_empty());
-    assert!(refused[0].contains("sh runs whatever it is told"), "{refused:?}");
+    assert!(
+        refused[0].contains("sh runs whatever it is told"),
+        "{refused:?}"
+    );
 }
 
 #[test]
@@ -161,7 +180,10 @@ fn two_names_for_one_program_never_share_a_credential() {
     );
     // Both are left out, and each says which other name holds its key.
     assert_eq!(
-        tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
+        tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
         ["kubectl"]
     );
     assert_eq!(refused.len(), 2, "{refused:?}");
@@ -237,11 +259,15 @@ fn a_chat_runs_a_named_tool_by_its_name_with_its_own_values_alone() {
     // The other name's credential is never handed to a run of this one.
     let why = run(&armed, "sentry-read", &[WRITE]).expect_err("not its value");
     assert!(
-        why.contains("sentry-read is steward's tool sentry-read (runs curl) with intake-read-token"),
+        why.contains(
+            "sentry-read is steward's tool sentry-read (runs curl) with intake-read-token"
+        ),
         "{why}"
     );
     assert!(
-        why.contains("`purlis secret exec sentry --env SENTRY_TOKEN=intake-read-token -- sentry-read`"),
+        why.contains(
+            "`purlis secret exec sentry --env SENTRY_TOKEN=intake-read-token -- sentry-read`"
+        ),
         "{why}"
     );
     run(&armed, "sentry-write", &[READ]).expect_err("not its value");
@@ -330,7 +356,10 @@ fn a_named_tool_s_shim_is_named_after_it_and_runs_its_program() {
         // Its program starts under its own name, never the tool's.
         assert!(!text.contains("argv0"), "{text}");
     }
-    assert!(!written.bin.join("curl").exists(), "no shim of the program's name");
+    assert!(
+        !written.bin.join("curl").exists(),
+        "no shim of the program's name"
+    );
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -416,7 +445,10 @@ fn a_standing_allow_on_a_pool_is_never_inherited_by_another_name_or_program() {
     );
     assert_eq!(use_of(&read), ToolStanding::Allowed { at: 7 });
     // The other name for the same program asks.
-    assert_eq!(use_of(&used("sentry-write", &digests[1])), ToolStanding::Unasked);
+    assert_eq!(
+        use_of(&used("sentry-write", &digests[1])),
+        ToolStanding::Unasked
+    );
     // A line renamed to take this name's place is no Allow of it: a rename of sentry-write to
     // sentry-read, or a change of the program it runs, changes what its Allow was bound to.
     let renamed = Tool {
