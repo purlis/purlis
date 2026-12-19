@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797666979901,
+  "lastUpdate": 1797667064954,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80514,6 +80514,48 @@ window.BENCHMARK_DATA = {
             "value": 102.07986,
             "unit": "ms",
             "extra": "median of 5 runs: 100.887, 101.914, 102.080, 102.102, 102.249 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "02c597fc276022d3667e49a9c8df4bd0ae1e523f",
+          "message": "Add pool starts a new pool at step 1, and an unfinished setup is finished from its row (#9925) (#9946)\n\n* Add pool starts a new pool at step 1, and an unfinished setup is finished from its row (#9925)\n\nAdd a pool always starts a new setup at Where chats run. A pool kept with\nno proof a chat started on it is unfinished: its row in Settings > Pools\nsays so and offers Finish setup. Any chat started on a pool now counts as\nTry it's proof. The Pool step names the machine the runner is on, so a\nremote Docker pool no longer says \"this machine's Docker\". Try it measures\nthe workspace's code (its whole history) and offers to raise the pool's\ncode limit when the code is over it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M6PZJ0AVPKTV6KF9ZFEF6\nPurlis-Persona: steward\n\n* Finish setup's name holds the words it shows, as axe asks (#9925)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M6PZJ0AVPKTV6KF9ZFEF6\nPurlis-Persona: steward\n\n* Story baselines for the new Pool setup, Pools and Try it stories (#9925)\n\nDrawn by this PR's stories run 50418973472, pulled with tools/story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M6PZJ0AVPKTV6KF9ZFEF6\nPurlis-Persona: steward\n\n* The UI's TypeScript is the one the commands generate (#9925)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M6PZJ0AVPKTV6KF9ZFEF6\nPurlis-Persona: steward\n\n* Review of #9946: largest clone named, no lock on a chat's start, older pools counted tried (#9925)\n\n- Try it measures each clone on its own, as a send checks each bundle, and\n  names the largest. It measures what refs reach (rev-list --disk-usage),\n  so garbage packs and linked worktrees don't count. Two clones each under\n  the limit get no notice.\n- A chat's start reads tried without the pools' lock, and keeps the proof\n  on a thread of its own, for the pool the chat reached (pool_of).\n- Pools kept before chats counted are counted tried once (tried_from_chats),\n  except the one the setup on file made, so existing pools don't show\n  Finish setup.\n- After Raise, a status line says the new limit and takes the keyboard. A\n  late, older measure never covers a newer one, and the notice no longer\n  repeats \"raise it to N\" beside the button.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M6PZJ0AVPKTV6KF9ZFEF6\nPurlis-Persona: steward\n\n* Story baselines for Try it's code-limit notice, as reviewed (#9925)\n\nDrawn by this PR's stories run 50428957699, pulled with tools/story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M6PZJ0AVPKTV6KF9ZFEF6\nPurlis-Persona: steward\n\n* An older pool-setup.json in the tests is written private, as purlis writes it (#9925)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M6PZJ0AVPKTV6KF9ZFEF6\nPurlis-Persona: steward\n\n* The Docker pool walk adds a pool from Forge sign-in, where Finish setup resumes (#9925)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M6PZJ0AVPKTV6KF9ZFEF6\nPurlis-Persona: steward\n\n* Pools read their rows again once Try it passes, so the pool offers no Finish setup (#9925)\n\nThe Pools list is read when its first viewer subscribes, so a Settings tab\nleft open showed Finish setup after Try it had kept the proof (seen in the\nDocker pool walk).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5M6PZJ0AVPKTV6KF9ZFEF6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T07:06:48Z",
+          "tree_id": "dca3b9bb7c4d0715d04214e5f1cc8ffdade147a4",
+          "url": "https://github.com/purlis/purlis/commit/02c597fc276022d3667e49a9c8df4bd0ae1e523f"
+        },
+        "date": 1797667043947,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6816845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.657, 0.673, 0.682, 0.684, 0.689 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.589453499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.485, 16.547, 16.589, 16.609, 16.737 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.23460949999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.468, 101.953, 102.235, 102.489, 102.704 ms"
           }
         ]
       }
