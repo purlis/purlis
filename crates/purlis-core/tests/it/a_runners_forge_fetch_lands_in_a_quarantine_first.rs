@@ -267,6 +267,40 @@ fn a_fetch_lands_in_the_forge_repositorys_own_quarantine_then_in_the_clone() {
     );
 }
 
+/// #9929: **a first fetch brings each want's tip alone**, so a pool's code size measures what a
+/// chat needs and not the forge's whole history, and the clone records the cut as git's shallow
+/// history.
+#[test]
+fn a_first_fetch_brings_the_tip_alone_and_the_clone_holds_it_shallow() {
+    purlis_core::unsteered!();
+    let (_forge, app, address) = forge();
+    commit_of_size(&app, "main", 200_000);
+    let small = blob(&app, b"small\n");
+    let oid = commit_with(&app, "main", &format!("100644 blob {small}\tsmall.txt\n"));
+    let runner = Runner::new();
+    let heard = Heard::default();
+
+    let held = fetched(
+        &runner,
+        &address,
+        &[want(ForgeRole::Upstream, &oid)],
+        &[],
+        (1 << 30, Duration::from_secs(60)),
+        &AtomicBool::new(false),
+        &heard,
+    )
+    .unwrap();
+
+    assert_eq!(held, [want(ForgeRole::Upstream, &oid)]);
+    assert!(heard.most() < 20_000, "only the tip came: {}", heard.most());
+    let forge_ref = format!("{FORGE}upstream");
+    assert_eq!(
+        must(&runner.clone, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+    assert_eq!(must(&runner.clone, &["rev-list", "--count", &forge_ref]), "1");
+}
+
 #[test]
 fn an_unclean_name_gets_a_safe_folder_or_no_fetch() {
     purlis_core::unsteered!();
