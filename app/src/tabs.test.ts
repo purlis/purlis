@@ -42,6 +42,7 @@ import {
   settingsView,
   settingsLevelOf,
   viewNamedNow,
+  goneWithItsLaunch,
   showInstead,
   findView,
   type ViewRef,
@@ -973,6 +974,12 @@ describe("the Settings tab's level (SE-17, D-SE17a)", () => {
 });
 
 describe("a view an older launch left open (SE-16, SE-19)", () => {
+  it("puts no held dispatch's tab back: it is answered in its Asks card now (#9922)", () => {
+    expect(goneWithItsLaunch({ from: null, view: "runner-dispatch", key: "4" })).toBe(true);
+    expect(goneWithItsLaunch(settingsView("you"))).toBe(false);
+    expect(goneWithItsLaunch({ from: "acme", view: "runner-dispatch", key: "4" })).toBe(false);
+  });
+
   it("puts the retired Project settings page back as Settings at the Project level", () => {
     const old: ViewRef = { from: null, view: "settings", key: "" };
 

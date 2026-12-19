@@ -50,8 +50,12 @@ export function RemovePersona({
         children: deleting ? "Deleting…" : "Delete persona",
         reserve: ["Delete persona", "Deleting…"],
         variant: "danger",
-        isDisabled: deleting,
-        onPress: onDelete,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
+        "aria-disabled": deleting || undefined,
+        "aria-busy": deleting,
+        onPress: () => {
+          if (!deleting) onDelete();
+        },
       }}
     >
       {trouble && (

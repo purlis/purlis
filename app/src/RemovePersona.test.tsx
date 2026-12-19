@@ -58,8 +58,11 @@ describe("the delete-persona dialog", () => {
     expect(within(dialog).getByRole("alert")).toHaveTextContent("child (extends)");
   });
 
-  it("cannot be answered twice while the delete runs", () => {
-    const { button } = draw({ deleting: true });
-    expect(button).toBeDisabled();
+  it("cannot be answered twice while the delete runs", async () => {
+    const { button, del } = draw({ deleting: true });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(button);
+    expect(del).not.toHaveBeenCalled();
   });
 });

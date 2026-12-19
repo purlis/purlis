@@ -99,8 +99,12 @@ export function DeleteWorkspace({
       main={{
         children: deleting ? "Deleting…" : forces ? discarding(risky) : "Delete workspace",
         variant: "danger",
-        isDisabled: deleting,
-        onPress: () => onDelete(forces),
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
+        "aria-disabled": deleting || undefined,
+        "aria-busy": deleting,
+        onPress: () => {
+          if (!deleting) onDelete(forces);
+        },
       }}
     >
       {/* The three lines below are **about the preview**, so they stop being drawn the moment

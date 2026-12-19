@@ -153,10 +153,17 @@ pub enum DispatchCommand {
     /// Cancel a task this chat dispatched: its turn is ended and it is asked for one short
     /// report of what it did, which arrives with the outcome `cancelled`. Only a task this
     /// chat dispatched can be cancelled by it, and not one the person typed in: that one is
-    /// theirs. A task that reported while its program still runs can be cancelled too.
+    /// theirs. A task that reported while its program still runs can be cancelled too. A task
+    /// of this chat's that waits on a question about running without the sandbox has no chat
+    /// yet: `--waiting <number>` cancels it by the number its row gives it, and it never starts.
     Cancel {
         /// The task's chat, by its number in `purlis dispatch list`.
-        chat: u32,
+        #[arg(required_unless_present = "waiting", conflicts_with = "waiting")]
+        chat: Option<u32>,
+        /// A task of this chat's waiting on a question about the sandbox, by the number its row
+        /// in `purlis dispatch list` gives it.
+        #[arg(long)]
+        waiting: Option<u32>,
     },
     /// Send a follow-up to a task this chat dispatched that is still working, quoted as data
     /// from this chat: `tell <chat> "<text>"`, or `tell --all "<text>"` for every task still
@@ -977,7 +984,12 @@ pub fn run(command: &DispatchCommand) -> ExitCode {
         DispatchCommand::List => said(list()),
         DispatchCommand::Read { chat } => said(read(*chat)),
         DispatchCommand::Close { chat } => said(close(*chat)),
-        DispatchCommand::Cancel { chat } => said(cancel(*chat)),
+        DispatchCommand::Cancel { chat, waiting } => said(match (chat, waiting) {
+            (_, Some(waiting)) => cancel_waiting(*waiting),
+            (Some(chat), None) => cancel(*chat),
+            // Clap requires one of the two.
+            (None, None) => Err(not_asked_for("cancel")),
+        }),
         DispatchCommand::Tell { all, words } => said(tell_words(*all, words)),
         DispatchCommand::Answer { chat, text } => said(answer(Via::Command, *chat, text)),
         DispatchCommand::PassOn { chat, note } => said(pass_on(*chat, note.as_deref())),
@@ -1848,7 +1860,7 @@ fn asked(what: What, within: std::time::Duration) -> Result<Answered, String> {
     // What changes something, as the sentence for a later try's refusal names it.
     let changes = match what {
         What::Close { .. } => Some("close"),
-        What::Cancel { .. } => Some("cancel"),
+        What::Cancel { .. } | What::CancelWaiting { .. } => Some("cancel"),
         What::PassOn { .. } => Some("pass-on"),
         _ => None,
     };
@@ -1893,6 +1905,7 @@ fn may_ask_twice(what: &What) -> bool {
             | What::Read { .. }
             | What::Close { .. }
             | What::Cancel { .. }
+            | What::CancelWaiting { .. }
             | What::PassOn { .. }
     ) || matches!(what, What::Wait { within_secs: 0, .. })
 }
@@ -2291,6 +2304,23 @@ pub fn cancel(of: u32) -> Result<String, CliError> {
             "{SAYS} cancelled '{}' (chat {of}): its chat never started, so purlis ended its \
              dispatch as one that did not start. No report comes from it. A branch folder cut \
              for it can be removed now.",
+            purlis_core::personas::one_line(&name)
+        )),
+        _ => Err(not_asked_for("cancel")),
+    }
+}
+
+/// `purlis dispatch cancel --waiting <number>` (#9940): cancels this chat's own task waiting on
+/// a question about the sandbox, by its number there. It never starts.
+pub fn cancel_waiting(waiting: u32) -> Result<String, CliError> {
+    match asked(
+        What::CancelWaiting { waiting },
+        crate::handoff::A_TICKET_TAKES_AT_MOST,
+    )? {
+        Answered::CancelledWaiting { waiting, name } => Ok(format!(
+            "{SAYS} cancelled '{}' (waiting as number {waiting}): it waited on the person's \
+             answer about the sandbox and never started, so it never will. No report comes \
+             from it.",
             purlis_core::personas::one_line(&name)
         )),
         _ => Err(not_asked_for("cancel")),

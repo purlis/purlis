@@ -71,7 +71,7 @@ export function PublishProject({
   const publishing = doing.kind === "publishing";
   const typed = name.trim();
   const listed = owners.kind === "listed" ? owners.owners : undefined;
-  const ready = !!listed && !!owner && typed !== "" && !publishing;
+  const ready = !!listed && !!owner && typed !== "";
 
   // Closing the dialog while it publishes calls the publish off, so nothing is left half-made.
   useEffect(
@@ -82,7 +82,7 @@ export function PublishProject({
   );
 
   const publish = useCallback(async () => {
-    if (!owner || typed === "") return;
+    if (!owner || typed === "" || publishingNow.current) return;
     const progress = new Channel<CreateProgress>();
     progress.onmessage = (now) =>
       setDoing((was) => (was.kind === "publishing" ? { kind: "publishing", progress: now } : was));
@@ -121,7 +121,17 @@ export function PublishProject({
       main={
         published
           ? undefined
-          : { children: "Publish", isDisabled: !ready, onPress: () => void publish() }
+          : {
+              children: "Publish",
+              isDisabled: !ready,
+              // Unavailable while it publishes, never disabled, so a refusal finds the keyboard
+              // on it (#9953).
+              "aria-disabled": publishing || undefined,
+              "aria-busy": publishing,
+              onPress: () => {
+                if (!publishing) void publish();
+              },
+            }
       }
     >
       {published ? (

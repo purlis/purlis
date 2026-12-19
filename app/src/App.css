@@ -2681,6 +2681,25 @@ body {
 .inbox-said {
   margin: 0;
 }
+/* **A held dispatch's brief in its card** (#9922): the chat's words, its line breaks kept, in
+   the secondary tier as a chat's own words in a row are. */
+.inbox-brief-text {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* **A held dispatch's start in its card** (#9606): the step under way, then its time. */
+.inbox-starting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+.inbox-starting > p {
+  margin: 0;
+}
 /* A command over several lines, one per line (#3502). */
 .ask-lines {
   display: flex;

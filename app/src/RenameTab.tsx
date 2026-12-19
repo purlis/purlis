@@ -62,9 +62,10 @@ export function RenameTab({
   const [ticked, setTicked] = useState(own);
   const only = split || ticked;
   const changed = typed.trim() !== name || (!split && ticked !== own);
-  const ready = changed && !busy && (!only || typed.trim() !== "");
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = changed && (!only || typed.trim() !== "");
   const rename = () => {
-    if (ready) onRename({ typed, only });
+    if (ready && !busy) onRename({ typed, only });
   };
   const verb = only ? "Rename tab" : "Rename chat";
   return (
@@ -88,6 +89,8 @@ export function RenameTab({
         children: busy ? "Renaming…" : verb,
         reserve: ["Rename chat", "Rename tab", "Renaming…"],
         isDisabled: !ready,
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
         onPress: rename,
       }}
     >

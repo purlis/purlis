@@ -134,6 +134,7 @@ export function TaskEndAsk({
   const reports = asked.no_report === null && !asked.stopping;
   const closeNow = {
     children: "Close now",
+    working: "Ending the task…",
     variant: "danger" as const,
     // Unavailable while it is answered, never disabled: the keyboard stays on the answer
     // pressed, for a refusal.
@@ -158,6 +159,7 @@ export function TaskEndAsk({
             alternative: closeNow,
             main: {
               children: "Stop and get its report",
+              working: "Ending the task…",
               "aria-disabled": asked.busy || undefined,
               "aria-busy": asked.busy,
               onPress: () => {
@@ -284,7 +286,16 @@ export function TaskEndConfirm({
       <Button ref={keep} isDisabled={busy} onPress={onKeep}>
         Keep
       </Button>
-      <Button variant="danger" isDisabled={busy} onPress={onAnswer}>
+      {/* Unavailable while it is answered, never disabled: the keyboard stays on it, for a
+          refusal (#9850). */}
+      <Button
+        variant="danger"
+        aria-disabled={busy || undefined}
+        aria-busy={busy}
+        onPress={() => {
+          if (!busy) onAnswer();
+        }}
+      >
         {answer}
       </Button>
       {trouble && (
