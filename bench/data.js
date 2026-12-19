@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797682007979,
+  "lastUpdate": 1797689346550,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80892,6 +80892,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5725065,
             "unit": "ms",
             "extra": "median of 5 runs: 100.664, 101.358, 101.573, 102.344, 102.895 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a64cdcbc605d35d6ed214639afe825d675fdeae2",
+          "message": "A queued merge is told to every chat that asked, once, through a restart (#9957) (#9985)\n\nA queue entry keeps the lasting ids (ULIDs) of the chats told how it\nends, in memory and in merge-queued/<project>.json (an older file\nwithout them still reads). After a restart only a chat open again with\none of those ids is told, by its number now; numbers are given again\nafter a restart, so they are never kept. Queueing a request again keeps\nevery earlier chat. unqueue answers the finding it let go, so only the\ncaller that removed it tells (Stop waiting racing a watch round that\nreads Merged tells once), and naming a press's chat after the watch let\nits request go tells the end it saw. The attach compares the forge too.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6VFVJ80GF3VZ4AAG5A91WZ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T13:04:04Z",
+          "tree_id": "c8a4a603f366f942ce9e95038d59067f78127608",
+          "url": "https://github.com/purlis/purlis/commit/a64cdcbc605d35d6ed214639afe825d675fdeae2"
+        },
+        "date": 1797689336835,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5711455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.569, 0.571, 0.573, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.332622999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.252, 16.293, 16.333, 16.395, 16.415 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.11344600000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.835, 101.832, 102.113, 102.246, 103.340 ms"
           }
         ]
       }
