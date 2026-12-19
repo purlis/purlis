@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797645852974,
+  "lastUpdate": 1797650780992,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -39998,6 +39998,126 @@ window.BENCHMARK_DATA = {
             "value": 132.5,
             "unit": "ms",
             "extra": "median of 10 switches: 133, 125, 135, 131, 132, 129, 137, 132, 150, 135 ms; worst 150 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5608a5feb0b9337b6e229006a5126b2633ce48ba",
+          "message": "Phone: stop a chat and send it a message (#9764) (#9950)\n\n* Spec: the phone inbox, and ADR 0134: a project has one home (#9754)\n\nThe phone inbox spec (docs/phone-inbox.md), the words home, client and relay in\nCONTEXT.md beside runner, ADR 0134, and ADR 0068 amended for it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA097S34J5KA664TJFS01A7Y\nPurlis-Persona: steward\n\n* ADR 0135 (proposed): a client reads a snapshot, follows changes from a cursor, and acts once (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: the home's time on a quiet stream; a reused id with other words is refused (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: a client may reply to a chat's question it was sent whole (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: the home enforces the client's limits, and late or repeated actions are bounded (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* Spec, ADR 0134 and its terms: marks, offline answers, the phone's key and wording (#9754)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* ADR 0135 accepted: an Allow is never queued, quiet is per client, and a phone unlocks before acting (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* ADR 0136 (proposed): a phone is paired once by a code and reaches its home only by its own key (#9758, #9759, #9760)\n\nThreat model, what the home enforces, pairing by QR and a number typed on the computer,\nthe phone's three keys and removal, what listens and when, how a sandboxed chat is kept\nout, and the tests that would prove each rule. Revised after an adversarial review.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA0ANS6EVS4YVYSEHC78TQ9H\nPurlis-Persona: steward\n\n* ADR 0136 accepted (#9758, #9759, #9760)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* Operator workflow: the kind run starts for the client protocol crate too (#9758)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA25299MDA3J605FV8Z2G601\nPurlis-Persona: steward\n\n* Pairing: the first full CI run's failures fixed (#9758, #9759, #9760)\n\nThe app's phone commands answer through the door from their own bodies, and the UI RPC's\nclient has the phones' types as the generator writes them. The whole command line is parsed in\ntests on a stack as deep as the main thread's. The tests that list every scope, dialog, live\nregion, settings group and palette row know the phones' ones, and a chat's connection to the\nphones' route is expected refused at once, never held to be asked about. Story pictures are\nthe pull request's own stories run's.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2K4XDYCY9SBT0YEXWD6XGZ\nPurlis-Persona: steward\n\n* Pairing: the second CI run's failures fixed (#9760)\n\n- The rendered token check accepts a QR code's own paper and ink (theme/qr.ts),\n  each on its own element directly inside svg.qr-code, and nothing else there.\n- A note in the Notice guard no longer reads as a CSS easing.\n- One settings search picture, drawn by CI, shows the Phones row.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2K4XDYCY9SBT0YEXWD6XGZ\nPurlis-Persona: steward\n\n* Phone: start a chat by its workspace and persona, once (#9764)\n\nA phone's start is composed by the host from its project, workspace and\npersona alone, through the host's own start, as the phone's scope. Its\nprofile is its persona's own, under the gates a dispatched chat is held\nto, and it runs only inside the sandbox. A start sent again starts\nnothing more, and the chat it made names the action in the client view\n(client protocol 1.1).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA47W5FBQDJPBGJ4M889NT9E\nPurlis-Persona: steward\n\n* ADR 0068 amended for #9764: a phone starts a chat by its names\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA47W5FBQDJPBGJ4M889NT9E\nPurlis-Persona: steward\n\n* Phone: send a chat a message, as the person's data, once (#9764)\n\nA phone's send goes to the run and turn it saw, and to no chat that waits on an\nask. The host hands it to a window holding the project (session protocol 1.117,\ndeliver_message / message_delivered). The window keeps it for the chat's next\nturn as the person's words from their phone, quoted as data, and types only\npurlis's own line into a chat that waits with nothing on its screen. A chat's\nturns are counted by its own hooks in the host's memory and shown to a phone as\nChatShown.turn (client protocol 1.1). ADR 0068's #9764 amendment covers send.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA47W5FBQDJPBGJ4M889NT9E\nPurlis-Persona: steward\n\n* Phone: a message is sent once the chat has it; a start waits for the window (#9764)\n\nA phone's message reaches only a chat that waits for the person, and the phone\nhears Done only once the chat's own hook has taken it: a message not taken in\ntime is taken back by the window and refused, so a later try is a message of\nits own. A chat whose hooks were never heard takes none, and a harness nested\nin the chat does not move its turn. The host hands a message to the window\nthat linked last, never to a subscription whose link has gone, and refuses\nwords that reorder or break the text around them.\n\nA phone's start stays refused as not done from a phone: a chat the host\nstarted by itself would be one no window knows. ADR 0068's amendment for\n#9764 says so.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5CGB2Z2093Y6XWMRVGWBR7\nPurlis-Persona: steward\n\n* Phone: a message finds the chat by its host id, and is never delivered twice (#9764)\n\nThe window named the chat a phone saw by the chat's own id, where the\nhost names it by an id it mints for each program: every chat started\nhere answered a phone's message as gone. The window now asks its session\nhost for that id (SessionHost::program_of), and a window-side test over\nan in-memory host proves a message naming the listed id reaches the chat.\n\nA message whose line purlis has already typed is kept for the turn that\nline starts, and the phone hears the outcome is not known, in place of a\nrefusal followed by a turn run on nothing. A line no turn takes has its\nmessage taken back, so the window holds one at most that long.\n\nWhere the window's answer never comes, or its link goes first, the host\nrefuses another message to that chat at the same turn for two minutes:\nthe first may still arrive. A phone's start is refused as not done from\na phone, stopped or not.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5J3VHGBS9J5F0BQM4SZ48Q\nPurlis-Persona: steward\n\n* Phone: the two host tests the delivery fix moved (#9764)\n\nA chat in doubt is read after its link went, not before. A phone's start\nunder the kill switch is refused as not done from a phone, never as\nstopped: that refusal said a start would work once every chat started\nagain.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5J3VHGBS9J5F0BQM4SZ48Q\nPurlis-Persona: steward\n\n* Phone: a message is sent only once its chat has it, and one whose end is not known keeps its chat from another (#9764)\n\nA message the window could not settle now leaves its chat in doubt, as a\nwait that ran out does, so a second message cannot reach the chat as well.\nA message is said to be sent only where the chat's hook read it; one that\nwent any other way (its typed line not taken, its chat closed) is said to\nbe taken back.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5RZ23Y40GT9ECCP1G41YKW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T02:25:58Z",
+          "tree_id": "d1d1a2d7bb7e9c7618d61b29545421323590e0fa",
+          "url": "https://github.com/purlis/purlis/commit/5608a5feb0b9337b6e229006a5126b2633ce48ba"
+        },
+        "date": 1797650761209,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 43, 37, 40, 44, 41, 43, 40, 39 ms; worst 46 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 45, 42, 42, 43, 42, 44, 42, 43 ms; worst 54 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 49, 50, 50, 50, 52, 52, 50, 53, 50 ms; worst 55 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 53, 50, 47, 51, 49, 48, 46, 51, 46 ms; worst 53 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 39, 44, 47, 43, 42, 42, 42, 41, 41 ms; worst 47 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312,
+            "unit": "ms",
+            "extra": "median of 10 switches: 315, 304, 334, 341, 312, 310, 312, 304, 329, 306 ms; worst 341 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 67, 49, 40, 40, 33, 40, 44, 47, 69, 41 ms; worst 69 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 123, 126, 139, 128, 134, 121, 141, 121, 127 ms; worst 141 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 41, 40, 38, 40, 44, 42, 42, 44 ms; worst 47 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 40, 39, 37, 41, 38, 39, 40, 39, 41 ms; worst 41 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 40, 40, 43, 39, 44, 40, 44, 38, 44 ms; worst 44 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 33, 42, 41, 43, 41, 41, 43, 44, 41 ms; worst 44 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 39, 48, 50, 43, 50, 43, 43, 44, 43 ms; worst 50 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 270, 268, 259, 255, 285, 260, 267, 270, 260, 255 ms; worst 285 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 45, 42, 54, 50, 47, 40, 44, 45, 41 ms; worst 54 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 141, 123, 130, 129, 127, 122, 144, 138, 129, 126 ms; worst 144 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
