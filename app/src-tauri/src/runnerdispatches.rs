@@ -1074,9 +1074,19 @@ fn kept(held: &Held, one: &HeldDispatch, keep: Keep) -> Result<(), String> {
         );
     }
     if let Some(StartChoice::Pool(pool)) = &one.wanted.runs_on {
+        let rule = kept_rule(held.root(), one, keep, crate::sandboxing::now_secs());
         match keep {
             Keep::Once => {}
             Keep::Chat => {
+                // **Never a keep without its Undo** (#9922 review): a chat's keep is listed in
+                // Rules I made, or not kept at all.
+                let (Some(rule), Some(store)) = (rule, held.ask_rules()) else {
+                    return Err(
+                        "This machine keeps no list of the rules you make, so this chat can't be \
+                         let use the pool. Approve it once instead."
+                            .to_owned(),
+                    );
+                };
                 held.hooks()
                     .record_dispatch_grant(
                         held.root(),
@@ -1091,6 +1101,13 @@ fn kept(held: &Held, one: &HeldDispatch, keep: Keep) -> Result<(), String> {
                     )
                     .map_err(|why| format!("Nothing was kept or started: {why}"))?;
                 held.runner_dispatches().let_chat_use(one.session, pool);
+                if let Err(why) = store.make(rule) {
+                    held.runner_dispatches()
+                        .forget_kept(&chat_keep_id(one.session, pool));
+                    return Err(format!(
+                        "Nothing was kept or started: Rules I made couldn't list it ({why})."
+                    ));
+                }
             }
             Keep::Persona => {
                 let workspace = crate::handoff::would_start(held, &one.wanted)?
@@ -1110,31 +1127,35 @@ fn kept(held: &Held, one: &HeldDispatch, keep: Keep) -> Result<(), String> {
                 })?;
                 let grant = purlis_core::dispatchpool::PoolGrant::new(&persona, &workspace, pool)?;
                 let target = format!("pool {pool}");
-                held.hooks()
-                    .record_dispatch_grant(
-                        held.root(),
-                        Some(one.session),
-                        &purlis_core::dispatchgrant::Audited {
-                            act: purlis_core::dispatchgrant::Act::Grant,
-                            asking: Some(&persona),
-                            target: &target,
-                            level: purlis_core::sandbox::grant::Level::You,
-                            workspace: Some(&workspace),
-                        },
-                    )
-                    .map_err(|why| format!("Nothing was kept or started: {why}"))?;
                 purlis_core::dispatchpool::grant(held.root(), &grant)
                     .map_err(|why| format!("Nothing was kept or started: {why}"))?;
+                // **Audited once it is granted, never before** (#9922 review): a line for a
+                // grant that never was would be false. Where the line can't be written, the
+                // grant is taken back, so none stands unaudited.
+                if let Err(why) = held.hooks().record_dispatch_grant(
+                    held.root(),
+                    Some(one.session),
+                    &purlis_core::dispatchgrant::Audited {
+                        act: purlis_core::dispatchgrant::Act::Grant,
+                        asking: Some(&persona),
+                        target: &target,
+                        level: purlis_core::sandbox::grant::Level::You,
+                        workspace: Some(&workspace),
+                    },
+                ) {
+                    if let Err(left) = purlis_core::dispatchpool::revoke(held.root(), &grant) {
+                        tracing::warn!("purlis could not take back an unaudited grant: {left}");
+                    }
+                    return Err(format!("Nothing was kept or started: {why}"));
+                }
+                // Listed in Rules I made too (#9922). Settings lists the persona's grant
+                // whatever happens here, with its own Revoke, so it never lacks an Undo.
+                if let (Some(rule), Some(store)) = (rule, held.ask_rules())
+                    && let Err(why) = store.make(rule)
+                {
+                    tracing::warn!("purlis could not list the kept Approve in Rules I made: {why}");
+                }
             }
-        }
-        // Listed in Rules I made, whose Undo takes the keep away (#9922). A machine that keeps
-        // no record of answers keeps the grant all the same: Settings lists the persona's.
-        if let (Some(rule), Some(store)) = (
-            kept_rule(held.root(), one, keep, crate::sandboxing::now_secs()),
-            held.ask_rules(),
-        ) && let Err(why) = store.make(rule)
-        {
-            tracing::warn!("purlis could not list the kept Approve in Rules I made: {why}");
         }
     }
     Ok(())

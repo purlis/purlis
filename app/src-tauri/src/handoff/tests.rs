@@ -17784,7 +17784,9 @@ fn closing_a_chat_lets_go_of_the_rule_its_keep_of_a_pool_made() {
     let asking = a_chat_on_work(&held, &plane.root);
     held.runner_dispatches().let_chat_use(asking, "builds");
     let keep = crate::runnerdispatches::chat_keep_id(asking, "builds");
-    rules.make(a_kept_pool_rule("keep", asking, &keep)).expect("kept");
+    rules
+        .make(a_kept_pool_rule("keep", asking, &keep))
+        .expect("kept");
     rules
         .make(a_kept_pool_rule("other", asking, "another grant"))
         .expect("kept");
