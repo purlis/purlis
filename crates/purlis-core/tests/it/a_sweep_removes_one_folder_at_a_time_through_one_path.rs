@@ -517,6 +517,7 @@ fn a_chat_s_prune_is_run_by_the_app_s_broker() {
         unsandboxed: false,
         open: purlis_core::gitbroker::Open::FromAsker,
         roots_git_held: false,
+        confined: false,
         policy: None,
         unreadable: Vec::new(),
         config: None,

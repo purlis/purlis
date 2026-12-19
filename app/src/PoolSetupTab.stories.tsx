@@ -220,14 +220,38 @@ export const NameASecondPool: Story = {
   },
 };
 
-/** Add a pool… went on with a new pool's unfinished setup: it says so, with Start over (#6256). */
-export const ContinuingThePoolYouStarted: Story = {
+/** The Where step as Docker is ready: a new pool's first step. */
+const READY_WHERE = WHERE(
+  {
+    findings: ["Docker is ready, so purlis recommends running chats there."],
+    next: {
+      id: "use-docker",
+      label: "Continue with Docker",
+      does: "Saves your choice. Nothing on this machine changes yet.",
+      command: null,
+      url: null,
+    },
+  },
+  "current",
+);
+
+/**
+ * **Add pool while another setup is unfinished** (#9925): a new pool at its first step, never the
+ * setup left unfinished, and no Start over. That setup is offered on its pool's row in Pools.
+ */
+export const AddingAPoolWhileAnotherSetupIsUnfinished: Story = {
   beforeEach: async () => {
+    let added = false;
     mockIPC((cmd) => {
-      if (cmd === "pool_setup") return { ...POOL_FORM, name: "builds", others: ["docker"] };
-      if (cmd === "pool_setup_add") return true;
+      if (cmd === "pool_setup")
+        return added
+          ? { ...READY_WHERE, others: ["docker-local"], recommended: "docker" }
+          : { ...POOL_FORM, name: "builds", others: ["docker-local"] };
+      if (cmd === "pool_setup_add") {
+        added = true;
+        return null;
+      }
       if (cmd === "runner_image_of_this_version") return { state: "ours", image: "img@sha256:a" };
-      if (cmd === "pool_setup_command") return "purlis pool add builds --image img@sha256:a";
       return null;
     });
     await startANewPoolSetup();
@@ -235,13 +259,11 @@ export const ContinuingThePoolYouStarted: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await canvas.findByText("Continuing the pool you started");
-    const over = await canvas.findByRole("button", { name: "Start over" });
-    over.focus();
-    await expect(over).toHaveFocus();
-    await expectFocusInSight();
-    await userEvent.tab();
-    await expect(canvas.getByRole("textbox", { name: /Name/ })).toHaveFocus();
+    await canvas.findByRole("heading", { name: "Where should your chats run?" });
+    await expect(canvas.queryByRole("button", { name: "Start over" })).toBeNull();
+    const main = canvas.getByRole("button", { name: "Continue with Docker" });
+    main.focus();
+    await expect(main).toHaveFocus();
     await expectFocusInSight();
   },
 };
@@ -481,6 +503,75 @@ export const ThePoolIsMade: Story = {
       step("try", "Try it", "later"),
     ],
   }),
+};
+
+/** A made pool, its setup gone on to Sign-ins, its runner on `machine`, of kind `kind`. */
+const MADE = (kind: string, machine: string): PoolSetupShown => ({
+  kind,
+  pool: "dev-box",
+  name: "dev-box",
+  at: "signins",
+  noticed: false,
+  recommended: "docker",
+  others: [],
+  contexts: {
+    names: [],
+    recommended: null,
+    chosen: null,
+    pools: [],
+    joining: false,
+    pinned: null,
+    key_changed: false,
+    kubeconfig: null,
+  },
+  machine,
+  steps: [
+    kind === "remote-docker"
+      ? step("where", "Where chats run", "done", { line: "Docker on another machine" })
+      : DONE_WHERE,
+    ...(kind === "remote-docker"
+      ? [step("connect", "Connect", "done", { line: `${machine}, key SHA256:abc` })]
+      : []),
+    step("pool", "Pool", "done", { line: "dev-box" }),
+    step("signins", "Sign-ins", "current"),
+    step("identity", "Agent identity", "later"),
+    step("try", "Try it", "later"),
+  ],
+});
+
+/** Back on a made pool's Pool step: it names the machine its runner is on (#9925). */
+async function backToThePoolStep(canvasElement: HTMLElement, says: string) {
+  const canvas = within(canvasElement);
+  const rail = await canvas.findByRole("navigation", { name: "Steps of Pool setup" });
+  const back = within(rail).getByRole("button", { name: /^Pool/ });
+  back.focus();
+  await userEvent.keyboard("{Enter}");
+  await canvas.findByText(says);
+  await expect(back).toHaveFocus();
+  await expectFocusInSight();
+}
+
+/** A pool made on this machine's Docker, its Pool step gone back to (#9925). */
+export const ThePoolIsMadeHere: Story = {
+  beforeEach: faked(MADE("docker", "this machine")),
+  play: async ({ canvasElement }) =>
+    backToThePoolStep(
+      canvasElement,
+      "Pool dev-box is made, and its runner is in Docker on this machine.",
+    ),
+};
+
+/**
+ * A pool made on Docker on another machine, reached over SSH: its Pool step names that host, never
+ * this machine's Docker (#9925).
+ */
+export const ThePoolIsMadeOnAnotherMachine: Story = {
+  beforeEach: faked(MADE("remote-docker", "build-box")),
+  play: async ({ canvasElement }) =>
+    backToThePoolStep(
+      canvasElement,
+      "Pool dev-box is made, and its runner is in Docker on build-box.",
+    ),
 };
 
 export const TheRunnerWasRemoved: Story = {

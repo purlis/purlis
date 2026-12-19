@@ -428,7 +428,7 @@ no list of roles or classes to let one through.
 | Prop | Says |
 | --- | --- |
 | `variant` | `secondary` (the default, the plain button), `primary` (the answer purlis suggests), `ghost` (no box until the pointer reaches it), `danger` (what cannot be undone from purlis, D-1719-3), `grants` (an answer that grants, an Allow or an Accept), `soft-accent` (a suggestion that is not the answer), `warning-soft` (care, without ending anything), `link` (a button that reads as a link, as tall as its words so it can stand in a sentence), `quiet` (a ghost whose words are in the quiet tier until the pointer reaches it: a strip's end mark, a pane's split and close, a line's own marks, a breadcrumb's crumbs and a pane head's tasks button, #3214, #3264, #5341), `quiet-link` (a link in the quiet tier, underlined in the primary words under the pointer and the keyboard and never filled: a card's way on beside its one answer, Go to chat in an Inbox card's head, #5214) |
-| `size` | `sm` 24, `md` 28 (the default), `lg` 32, at the default text size and density; `lg` only beside a list's main filter field |
+| `size` | `sm` 24, `md` 28 (the default), `lg` 32, at the default text size and density; `lg` only beside a list's main filter field; `touch` at least 44 each way at any, a finger's: the phone layout's (#9763) |
 | `inline` | words in a line of words, a breadcrumb's crumb (#3264): as tall as the line, no box padding or edge, cut to an ellipsis where the line squeezes it, underlined (no fill) under the pointer and the keyboard; words only |
 | `icon` | the icon before the words, drawn as the `icon` part; `IconButton` takes only an icon and an `aria-label`, and is square |
 | `onPress`, `isDisabled`, `isSelected` | React Aria's own words; a parent that clones the button with its own handlers (`ui/trigger.tsx`, `ui/menu/ContextMenu.tsx`) still reaches it |
@@ -1291,8 +1291,9 @@ old `.ui-list` class: `eslint.config.js` refuses both (`purlis/list-family`, an 
 | `ListFilter`, `useListFilter`, `noMatchSaid` (`ListFilter.tsx`) | **A list over about seven items gets a filter** (R164): from eight, a field at the large size over the list, the total in its placeholder ("Filter 28 personas"), a case-insensitive part of each name, and "No persona is called “x”." where nothing matches. What is typed is the caller's, so drawing the list again keeps the field, its focus and its caret (R168) |
 | `useRowDrag` (`drag.ts`) | What a dragged row carries, by type, to a drop target outside the window's collections (a file's reference onto a chat) |
 
-- **Sizes**: `sm` (24 px, a side view's dense list), `md` (28, the default) and `lg` (32, a
-  dialog's list beside its details). A list takes one size. Its rows keep `space.1` apart, so one
+- **Sizes**: `sm` (24 px, a side view's dense list), `md` (28, the default), `lg` (32, a
+  dialog's list beside its details) and `touch` (at least 44, a finger's: the phone layout's,
+  #9763). A list takes one size. Its rows keep `space.1` apart, so one
   row's pill never touches its neighbour's wash.
 - **Where a list gets a filter** (R164): a list in a dialog takes `ListFilter` from eight items.
   A panel's list (`PanelList`) keeps its own search from a page and one row, which reads a row's

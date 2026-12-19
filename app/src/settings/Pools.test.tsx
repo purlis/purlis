@@ -17,9 +17,11 @@ import type {
   PoolsShown,
   RunnerImageOffered,
 } from "../bindings";
-import { doneWithTheAddedPool, stopAddingAPool } from "../pools";
+import { doneWithTheAddedPool, stopAddingAPool, usePools } from "../pools";
 import { forgetThisLaunch } from "../regions";
-import { leftSaid, owedSaid } from "./pools";
+import { SettingGroup, SettingRow } from "./components";
+import type { LiveSetting } from "./groups";
+import { leftSaid, owedSaid, poolsGroup as thePoolsGroup } from "./pools";
 import { GLOBAL } from "../windowprefs";
 import { findGrid } from "../ui/table/table.testkit";
 
@@ -312,6 +314,48 @@ describe("You › This machine › Pools", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add a pool" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add a pool" })).toBeNull());
+  });
+
+  it("offers Finish setup on a pool whose setup is unfinished, beside Add a pool… (#9925)", async () => {
+    pools = [{ ...a_pool("builds"), unfinished: true }, a_pool("tests")];
+    /** The group as Settings draws it in project `p`, and which pool's setup it asked to open. */
+    function InAProject() {
+      const group = thePoolsGroup("p");
+      const setting = group.settings[0] as LiveSetting;
+      const { control, grouped, error } = setting.useControl();
+      const asked = usePools().setupOf ?? "none";
+      return (
+        <SettingGroup label={group.label} help={group.help}>
+          <SettingRow
+            setting={setting.id}
+            label={setting.label}
+            help={setting.help}
+            grouped={grouped}
+            error={error}
+            control={control}
+          />
+          <p>Asked: {asked}</p>
+        </SettingGroup>
+      );
+    }
+    render(<InAProject />);
+    const group = await screen.findByRole("region", { name: "Pools" });
+    expect(
+      await within(group).findByText(
+        "Its setup isn't finished: no chat has started on builds yet.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(group).getByRole("button", { name: "Open setup of pool tests" }),
+    ).toBeInTheDocument();
+    expect(within(group).queryByRole("button", { name: "Open setup of pool builds" })).toBeNull();
+    expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeInTheDocument();
+
+    await userEvent.click(
+      within(group).getByRole("button", { name: "Finish setup of pool builds" }),
+    );
+
+    expect(await screen.findByText("Asked: builds")).toBeInTheDocument();
   });
 
   it("lists its pools with Add a pool… beside them", async () => {
