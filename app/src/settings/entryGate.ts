@@ -23,13 +23,12 @@ export function dialogPressedIn(): Element | undefined {
 
 /**
  * **Closes a dialog a way into Settings was pressed in** (spec #9987: a settings link inside a
- * dialog closes it, then shows Settings), as Esc closes any dialog of the families: said where
- * the keyboard is in it.
+ * dialog closes it, then shows Settings), as Esc closes any dialog of the families: said to the
+ * dialog itself, never to the field with the keyboard, which may take an Esc as its own (a filter
+ * with text in it clears, an open combobox closes) and leave the dialog up.
  */
 export function closeTheDialog(dialog: Element): void {
-  const at = document.activeElement;
-  const target = at instanceof HTMLElement && dialog.contains(at) ? at : dialog;
-  target.dispatchEvent(
+  dialog.dispatchEvent(
     new KeyboardEvent("keydown", {
       key: "Escape",
       code: "Escape",

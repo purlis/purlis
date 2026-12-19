@@ -9,8 +9,9 @@ import { levelOf, type SettingsLink } from "./links";
  * palette rows, right-click "Project settings…" and "Workspace settings…", the Inbox, the
  * question band, the action-result link and every settings link call {@link showSettings} or,
  * holding a link, {@link showSettingsLink}, and the window (`App`) alone hears them. The window
- * holds one Settings state from what it is asked, and today shows Settings as a tab of the
- * target project, or drawn alone where the opener is with no project open.
+ * holds one Settings state from what it is asked, and shows Settings over the window with the
+ * target project in front (`Cover.tsx`, #10011), or over the Welcome, at You, with no project
+ * open.
  */
 
 /**

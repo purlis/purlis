@@ -194,27 +194,51 @@ describe("Done", () => {
   }, 60_000);
 });
 
+/** The workspace the title bar says is current, by its chip. */
+const currentWorkspace = () =>
+  screen
+    .getByTestId("title-bar")
+    .querySelector('[data-part="workspace"][aria-current="true"] [data-part="name"]')?.textContent;
+/** ⌘1 on a Mac, Ctrl+1 elsewhere: the first pinned workspace. */
+const firstPinKey = () =>
+  fireEvent.keyDown(window, onAMac() ? { key: "1", metaKey: true } : { key: "1", ctrlKey: true });
+
 describe("what stays live while Settings shows", () => {
   it("⌘1–9 do nothing, the title bar and the rail stay live", async () => {
-    const { asked } = await aWindow(SHAPE, SETTINGS);
+    // w1 pinned; the window comes back on w0, its first chat's workspace.
+    const { asked } = await aWindow(SHAPE, {
+      ...SETTINGS,
+      plane_pins: () => ({
+        project: false,
+        workspaces: ["w1"],
+        missing: [],
+        order: ["w1"],
+        certain: true,
+      }),
+    });
+    await waitFor(() => expect(currentWorkspace()).toBe("w0"));
     await palette("Settings…");
     await settled(asked);
     await waitFor(() => expect(cover()).not.toBeNull());
 
-    // ⌘1 would go to the first pinned workspace; nothing is pinned to tell, so ⌘1 is asked of
-    // the registry: it yields while Settings shows.
-    const { pressed } = await import("../keys/registry");
-    const key = new KeyboardEvent("keydown", { key: "1", code: "Digit1", metaKey: true });
-    expect(pressed(key, ["workspace.pin"], { mac: true })).toBeUndefined();
-    // ⌘, itself, the palette and ⇧⌘I do not yield.
-    const paletteKey = new KeyboardEvent("keydown", { key: "k", metaKey: true });
-    expect(pressed(paletteKey, ["palette.open"], { mac: true })?.id).toBe("palette.open");
+    firstPinKey();
+    await settled(asked);
+    expect(currentWorkspace()).toBe("w0");
+    expect(cover()).not.toBeNull();
 
     // The rail is live: a press changes the project, and Settings stays.
     fireEvent.click(projectTab(1));
     await settled(asked);
     expect(projectInFront()).toBe(nameOf(1));
     expect(cover()).not.toBeNull();
+
+    // Back on the work, ⌘1 goes to the first pin: the key was held only while Settings showed.
+    fireEvent.click(projectTab(0));
+    await settled(asked);
+    await done(asked);
+    firstPinKey();
+    await settled(asked);
+    await waitFor(() => expect(currentWorkspace()).toBe("w1"));
   }, 60_000);
 
   it("the project's dialogs are not drawn over Settings", async () => {
@@ -222,14 +246,23 @@ describe("what stays live while Settings shows", () => {
     await palette("Settings…");
     await settled(asked);
     await waitFor(() => expect(cover()).not.toBeNull());
-    // The palette lists only the window's rows: the covered project offers none of its own.
-    await userEvent.keyboard("{F2}");
-    const found = await screen.findByRole("dialog", { name: "Command palette" });
-    await userEvent.keyboard("New workspace");
-    await userEvent.keyboard("{Escape}");
+
+    // The covered project's New workspace…, asked from the title bar, which stays live.
+    await userEvent.click(screen.getByRole("button", { name: "All workspaces" }));
+    const list = await screen.findByRole("listbox", { name: /^Workspaces in / });
+    await userEvent.click(within(list).getByRole("option", { name: "New workspace…" }));
     await settled(asked);
-    expect(found.isConnected).toBe(false);
-    expect(screen.queryByRole("dialog", { name: /New workspace/ })).toBeNull();
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(cover()).not.toBeNull();
+
+    // Not kept for later: back on the work nothing is drawn, and the same press draws it now.
+    await done(asked);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "All workspaces" }));
+    const again = await screen.findByRole("listbox", { name: /^Workspaces in / });
+    await userEvent.click(within(again).getByRole("option", { name: "New workspace…" }));
+    expect(await screen.findByRole("dialog", { name: /workspace/i })).toBeInTheDocument();
   }, 60_000);
 });
 
@@ -297,6 +330,25 @@ describe("the entry gate", () => {
     expect(terminals.stopped).toBe(0);
   }, 60_000);
 
+  it("a dialog pressed in closes even when the field with the keyboard takes Esc itself", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    await palette("Extensions…");
+    const dialog = await screen.findByRole("dialog", { name: /Extensions/ });
+    await settled(core.asked);
+    // A field that answers Esc itself (a filter with text in it, an open combobox).
+    const field = within(dialog).getAllByRole("button")[0];
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") event.preventDefault();
+    });
+    act(() => field.focus());
+
+    act(() => showSettingsLink({ group: "you.text" }));
+    await settled(core.asked);
+
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(screen.queryByRole("dialog", { name: /Extensions/ })).toBeNull();
+  }, 60_000);
+
   it("with the workspace popover open, ⌘, closes it and shows Settings, the work kept", async () => {
     const core = await aWindow(SHAPE, SETTINGS);
     const pane = screen.getByTestId("pane");
@@ -311,6 +363,107 @@ describe("the entry gate", () => {
     await done(core.asked);
     expect(screen.getByTestId("pane")).toBe(pane);
     expect(terminals.stopped).toBe(0);
+  }, 60_000);
+});
+
+describe("the entry gate's wait", () => {
+  /** The Extensions dialog, up with the keyboard outside it: something drawn over the window
+   *  that the way in was not pressed in. */
+  async function extensionsUpUnpressed(asked: Parameters<typeof settled>[0]) {
+    await palette("Extensions…");
+    const dialog = await screen.findByRole("dialog", { name: /Extensions/ });
+    await settled(asked);
+    act(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    return dialog;
+  }
+
+  it("waits while something is drawn over the window, and shows Settings once it is gone", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    await extensionsUpUnpressed(core.asked);
+
+    act(() => showSettingsLink({ group: "you.text" }));
+    await settled(core.asked);
+    expect(cover()).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Extensions/ })).toBeNull());
+    await waitFor(() => expect(cover()).not.toBeNull());
+  }, 60_000);
+
+  it("drops a way in that waited longer than its patience", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    await extensionsUpUnpressed(core.asked);
+    const real = Date.now;
+    const start = real();
+    let late = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => start + late);
+    try {
+      act(() => showSettingsLink({ group: "you.text" }));
+      await settled(core.asked);
+      late = 3_000;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      });
+
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: /Extensions/ })).toBeNull());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      });
+      expect(cover()).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  }, 60_000);
+
+  it("is let go by Done: Settings left while a way in waits does not come back", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    // The rail's menu is up over the window: a way in waits for it.
+    fireEvent.contextMenu(projectTab(1));
+    await screen.findByRole("menu");
+
+    act(() => showSettingsLink({ group: "you.text" }));
+    await settled(core.asked);
+    fireEvent.click(within(covering()).getByRole("button", { name: "Done" }));
+    await settled(core.asked);
+    expect(cover()).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(cover()).toBeNull();
+  }, 60_000);
+
+  it("shows nothing for a project closed while it waited", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    // The close's own question is up, the keyboard outside it.
+    await palette(`Close project ${nameOf(1)}`);
+    const asking = await screen.findByRole("alertdialog", { name: /^Close project/ });
+    await settled(core.asked);
+    act(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+
+    act(() => showSettings({ level: "project", plane: rootOf(1) }));
+    await settled(core.asked);
+    expect(cover()).toBeNull();
+
+    fireEvent.click(within(asking).getByRole("button", { name: /^Close and end/ }));
+    await settled(core.asked);
+    await waitFor(() => expect(asking.isConnected).toBe(false));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+
+    expect(cover()).toBeNull();
+    expect(projectInFront()).toBe(nameOf(0));
   }, 60_000);
 });
 
@@ -483,6 +636,90 @@ describe("Esc", () => {
     editor.focus();
 
     await userEvent.keyboard("{Escape}");
+    await settled(asked);
+
+    expect(cover()).not.toBeNull();
+  }, 60_000);
+
+  it("never fires inside an inline terminal", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    // xterm's element, as the inline sign-in draws it in a group.
+    const terminal = document.createElement("div");
+    terminal.className = "xterm";
+    terminal.tabIndex = 0;
+    covering().querySelector(".view-body")?.append(terminal);
+    act(() => terminal.focus());
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+
+    expect(cover()).not.toBeNull();
+    terminal.remove();
+  }, 60_000);
+
+  it("never fires while a character is being composed", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(covering().contains(document.activeElement)).toBe(true));
+
+    fireEvent.keyDown(document.activeElement ?? covering(), {
+      key: "Escape",
+      code: "Escape",
+      isComposing: true,
+    });
+    await settled(asked);
+
+    expect(cover()).not.toBeNull();
+  }, 60_000);
+
+  it("held down, closes Settings and sends the work nothing until it is let go", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    const pane = screen.getByTestId("pane");
+    act(() => pane.focus());
+    const heard: boolean[] = [];
+    pane.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") heard.push(event.repeat);
+    });
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(covering().contains(document.activeElement)).toBe(true));
+
+    fireEvent.keyDown(document.activeElement ?? covering(), { key: "Escape", code: "Escape" });
+    await settled(asked);
+    expect(cover()).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(pane));
+    // The key's repeats land where the keyboard went back to: the terminal hears none.
+    fireEvent.keyDown(pane, { key: "Escape", code: "Escape", repeat: true });
+    fireEvent.keyDown(pane, { key: "Escape", code: "Escape", repeat: true });
+    expect(heard).toEqual([]);
+
+    // Let go, the next Esc is the terminal's again.
+    fireEvent.keyUp(pane, { key: "Escape", code: "Escape" });
+    fireEvent.keyDown(pane, { key: "Escape", code: "Escape" });
+    expect(heard).toEqual([false]);
+  }, 60_000);
+
+  it("held down over a dialog over Settings, closes only the dialog", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    await userEvent.keyboard("{F2}");
+    const found = await screen.findByRole("dialog", { name: "Command palette" });
+
+    fireEvent.keyDown(document.activeElement ?? found, { key: "Escape", code: "Escape" });
+    await settled(asked);
+    expect(found.isConnected).toBe(false);
+    for (let n = 0; n < 3; n += 1)
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: "Escape",
+        code: "Escape",
+        repeat: true,
+      });
     await settled(asked);
 
     expect(cover()).not.toBeNull();
