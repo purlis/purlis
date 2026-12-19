@@ -759,16 +759,18 @@ impl purlis_host::Channel for HookChannel {
         }
     }
 
-    fn commits_in(
-        &self,
-        number: u32,
-        folder: &Path,
-        persona: Option<&str>,
-        chat: Option<&str>,
-        env: &[(std::ffi::OsString, std::ffi::OsString)],
-    ) {
-        self.relaying.commits_in(number, folder, persona, chat);
-        self.relaying.routes_through(number, route_in(env));
+    fn commits_in(&self, starts: &purlis_host::InABranchFolder<'_>) {
+        self.relaying
+            .commits_in(starts.number, starts.folder, starts.persona, starts.chat);
+        self.relaying.started_as(
+            starts.number,
+            crate::hookwire::relay::HowItStarted {
+                route: route_in(starts.env),
+                name: starts.name.map(str::to_owned),
+                email: starts.email.map(str::to_owned),
+                confined: starts.sandboxed,
+            },
+        );
     }
 
     fn forget(&self, number: u32) {

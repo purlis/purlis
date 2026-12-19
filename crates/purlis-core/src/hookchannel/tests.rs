@@ -845,7 +845,10 @@ fn the_log_is_read_from_a_cursor_as_a_link_reads_it_and_says_where_it_ends() {
 /// The environment a chat's start wires a forge route into, for `github.com`, with `count` as
 /// the number of git settings it says it holds.
 fn a_routed_environment(count: &str) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    let helper = format!("!/somewhere/purlis {}", crate::forge::gitcredential::SENTINEL_HELPER_ARG);
+    let helper = format!(
+        "!/somewhere/purlis {}",
+        crate::forge::gitcredential::SENTINEL_HELPER_ARG
+    );
     [
         (crate::forge::gitcredential::SENTINEL_ENV, "the-sentinel"),
         ("GIT_CONFIG_COUNT", count),
@@ -871,9 +874,10 @@ fn a_chats_route_is_read_from_its_start_and_one_git_cannot_use_is_refused() {
         .expect("a route git can use");
     let (config, pass) = routed.parts();
     assert!(
-        pass.iter()
-            .any(|(key, value)| key == crate::forge::gitcredential::SENTINEL_ENV
-                && value == "the-sentinel"),
+        pass.iter().any(
+            |(key, value)| key == crate::forge::gitcredential::SENTINEL_ENV
+                && value == "the-sentinel"
+        ),
         "{pass:?}"
     );
     assert!(
@@ -883,9 +887,10 @@ fn a_chats_route_is_read_from_its_start_and_one_git_cannot_use_is_refused() {
     );
     let exe = std::env::current_exe().unwrap();
     assert!(
-        config.iter().any(|setting| setting
-            .starts_with("credential.https://github.com.helper=")
-            && setting.contains(&*exe.to_string_lossy())),
+        config.iter().any(
+            |setting| setting.starts_with("credential.https://github.com.helper=")
+                && setting.contains(&*exe.to_string_lossy())
+        ),
         "{config:?}"
     );
 

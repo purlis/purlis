@@ -372,10 +372,25 @@ struct InAFolder {
     folder: std::path::PathBuf,
     persona: Option<String>,
     chat: Option<String>,
-    /// The chat's own forge route, as its start wired it (#9923): what a network git this host
-    /// runs for it goes through. `None` where its start wired none; the sentence where it wired
-    /// one git cannot use, which refuses every network git here for it.
-    route: Option<Result<crate::worktree::git::NetworkRoute, String>>,
+    /// How it started, as its start said ([`Relaying::started_as`]).
+    how: HowItStarted,
+}
+
+/// **How a chat this host composed in a branch folder started** (#9923): what the git this host
+/// runs for it takes from its start, rather than from this machine or its project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HowItStarted {
+    /// The chat's own forge route, as its start wired it: what a network git this host runs for
+    /// it goes through (ADR 0128). `None` where its start wired none, which refuses every
+    /// update here for it as the app refuses one on the person's machine; the sentence where
+    /// it wired one git cannot use, which refuses it too.
+    pub route: Option<Result<crate::worktree::git::NetworkRoute, String>>,
+    /// The person's commit name and email its start carried: what a commit the update writes
+    /// is made as, as the app's git for a chat on the person's machine commits as the operator.
+    pub name: Option<String>,
+    pub email: Option<String>,
+    /// Whether this host confined it: then it is judged as sandboxed whatever the project says.
+    pub confined: bool,
 }
 
 /// **What a commit made here says of its signing, as made on the pool's runner** (#9924): the
@@ -739,7 +754,7 @@ impl Relaying {
             folder: folder.to_path_buf(),
             persona: persona.map(str::to_owned),
             chat: chat.map(str::to_owned),
-            route: None,
+            how: HowItStarted::default(),
         };
         self.folders
             .lock()
@@ -747,23 +762,17 @@ impl Relaying {
             .insert(number, stands);
     }
 
-    /// **Chat `number`'s forge route, read from the environment its start was composed with**
-    /// (#9923): what a network git this host runs for it goes through, as the app's git for a
-    /// chat on its own machine goes through that chat's route (ADR 0128). `None` where its start
-    /// wired none. Said after [`Self::commits_in`]; a chat composed in no branch folder keeps
-    /// none.
-    pub fn routes_through(
-        &self,
-        number: u32,
-        route: Option<Result<crate::worktree::git::NetworkRoute, String>>,
-    ) {
+    /// **How chat `number` started** (#9923), said after [`Self::commits_in`]: its forge route,
+    /// read from the environment its start was composed with, the person its start named, and
+    /// whether this host confined it. A chat composed in no branch folder keeps none of it.
+    pub fn started_as(&self, number: u32, how: HowItStarted) {
         if let Some(stands) = self
             .folders
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get_mut(&number)
         {
-            stands.route = route;
+            stands.how = how;
         }
     }
 
@@ -810,10 +819,18 @@ impl Relaying {
         let GitWork::WorktreeUpdate { step, .. } = &ask.work else {
             return None;
         };
-        let (root, asker, route) = self.asker_here(ask.chat)?;
-        let isolation = match route {
-            None => crate::worktree::git::Isolated::default(),
-            Some(Ok(route)) => crate::worktree::git::Isolated::default().through_route(route),
+        let (root, asker, how) = self.asker_here(ask.chat)?;
+        // Committed as the person its start named, as the app commits as the operator.
+        let identity =
+            crate::worktree::git::Isolated::identity(how.name.as_deref(), how.email.as_deref());
+        // As on the person's machine (ADR 0128), only through the chat's own route.
+        let isolation = match how.route {
+            None => {
+                return Some(Answer::No {
+                    why: crate::gitbroker::NO_ROUTE.to_owned(),
+                });
+            }
+            Some(Ok(route)) => identity.through_route(route),
             Some(Err(why)) => {
                 return Some(Answer::No {
                     why: format!(
@@ -841,17 +858,13 @@ impl Relaying {
     }
 
     /// **Who chat `chat` is, where this host composed it in a branch folder** (#9608): the
-    /// project here, the asker the core's brokered git judges, and the chat's forge route as its
-    /// start wired it. `None` for a chat composed elsewhere, or a host with no project.
-    #[allow(clippy::type_complexity)]
+    /// project here, the asker the core's brokered git judges, judged sandboxed where this host
+    /// confined it, and how it started. `None` for a chat composed elsewhere, or a host with no
+    /// project.
     fn asker_here(
         &self,
         chat: u32,
-    ) -> Option<(
-        std::path::PathBuf,
-        crate::gitbroker::Asker,
-        Option<Result<crate::worktree::git::NetworkRoute, String>>,
-    )> {
+    ) -> Option<(std::path::PathBuf, crate::gitbroker::Asker, HowItStarted)> {
         // Every chat composed here and not ended, so one folder has one writer (#3901).
         let (stands, live) = {
             let folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
@@ -878,13 +891,14 @@ impl Relaying {
             unsandboxed: false,
             open: crate::gitbroker::Open::FromAsker,
             roots_git_held: false,
+            confined: stands.how.confined,
             unreadable: Vec::new(),
             config: None,
             id: stands.chat,
             live: Some(live),
             policy: None,
         };
-        Some((root, asker, stands.route))
+        Some((root, asker, stands.how))
     }
 
     /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it

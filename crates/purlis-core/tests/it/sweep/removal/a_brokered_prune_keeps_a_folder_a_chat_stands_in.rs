@@ -50,6 +50,7 @@ fn pruned(f: &Fixture, open: Open) -> Vec<String> {
             unsandboxed: false,
             open,
             roots_git_held: false,
+            confined: false,
             policy: None,
             unreadable: Vec::new(),
             config: None,

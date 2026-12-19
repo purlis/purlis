@@ -789,11 +789,14 @@ fn not_the_file(refusal: &ondisk::Refusal) -> String {
     )
 }
 
-/// Whether `asker` runs sandboxed: on a harness, not started without the sandbox, in a project
-/// where one is in force. A manifest that cannot be read may turn it on, so it refuses.
+/// Whether `asker` runs sandboxed: on a harness, not started without the sandbox, and confined
+/// by the host that started it (#9923) or in a project where one is in force. A manifest that cannot be read may turn it on, so it refuses.
 pub fn sandboxed(root: &Path, asker: &Asker) -> Result<bool, String> {
     if !asker.harnessed || asker.unsandboxed {
         return Ok(false);
+    }
+    if asker.confined {
+        return Ok(true);
     }
     let plane = crate::sandbox::Plane::read(root);
     if plane.unreadable() {

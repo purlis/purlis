@@ -2401,7 +2401,14 @@ impl ARunnersProject {
         let forge = base.join("forge.git");
         run_git(
             &base,
-            &["init", "-q", "--bare", "-b", "main", forge.to_str().unwrap()],
+            &[
+                "init",
+                "-q",
+                "--bare",
+                "-b",
+                "main",
+                forge.to_str().unwrap(),
+            ],
         );
         let url = format!("file://{}", forge.display());
         let theirs = base.join("theirs");
@@ -2540,7 +2547,10 @@ fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_windo
 
     let fetched = (host.answer)(2, update_of_task_1(3, UpdateStep::FetchOnly));
 
-    assert!(matches!(fetched, Answer::Said { code: 0, .. }), "{fetched:?}");
+    assert!(
+        matches!(fetched, Answer::Said { code: 0, .. }),
+        "{fetched:?}"
+    );
     assert_eq!(run_git(&project.tree, &["rev-parse", "origin/main"]), two);
     // Fetching moves no branch, so the window is told nothing.
     assert_eq!(asked.lock().unwrap().len(), 1);
@@ -2548,8 +2558,14 @@ fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_windo
     // The default step rebases the chat's own commit onto main.
     let rebased = (host.answer)(3, update_of_task_1(3, UpdateStep::Start { base: None }));
 
-    assert!(matches!(rebased, Answer::Said { code: 0, .. }), "{rebased:?}");
-    assert!(project.holds(&two), "main's newest commit is not in the branch");
+    assert!(
+        matches!(rebased, Answer::Said { code: 0, .. }),
+        "{rebased:?}"
+    );
+    assert!(
+        project.holds(&two),
+        "main's newest commit is not in the branch"
+    );
     assert_eq!(
         run_git(&project.tree, &["log", "-1", "--format=%s %an %cn"]),
         "mine Chat Person"
@@ -2568,7 +2584,10 @@ fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_windo
     );
 
     assert!(matches!(merged, Answer::Said { code: 0, .. }), "{merged:?}");
-    assert!(project.holds(&three), "main's newest commit is not in the branch");
+    assert!(
+        project.holds(&three),
+        "main's newest commit is not in the branch"
+    );
     assert!(project.tree.join("mine.txt").exists());
     let committed = Heard::Committed(crate::hookwire::CommitMade { chat: 3 });
     assert_eq!(asked.lock().unwrap()[1..], [committed.clone(), committed]);
@@ -2594,7 +2613,10 @@ fn a_chat_with_no_forge_route_is_refused_its_update_and_nothing_is_fetched() {
             why: crate::gitbroker::NO_ROUTE.to_owned()
         }
     );
-    assert_eq!(run_git(&project.tree, &["rev-parse", "origin/main"]), before);
+    assert_eq!(
+        run_git(&project.tree, &["rev-parse", "origin/main"]),
+        before
+    );
     assert!(asked.lock().unwrap().is_empty());
 }
 
@@ -2621,7 +2643,10 @@ fn a_chat_whose_route_git_cannot_use_is_refused_its_update_and_nothing_is_fetche
         panic!("not refused: {answer:?}");
     };
     assert!(why.contains("the proxy is off the loopback port"), "{why}");
-    assert_eq!(run_git(&project.tree, &["rev-parse", "origin/main"]), before);
+    assert_eq!(
+        run_git(&project.tree, &["rev-parse", "origin/main"]),
+        before
+    );
     assert!(asked.lock().unwrap().is_empty());
 }
 
@@ -2652,7 +2677,10 @@ fn a_confined_chats_update_that_would_write_a_denied_file_does_not_start() {
         format!("{answer:?}").contains(".vscode/tasks.json"),
         "{answer:?}"
     );
-    assert!(!matches!(answer, Answer::Said { code: 0, .. }), "{answer:?}");
+    assert!(
+        !matches!(answer, Answer::Said { code: 0, .. }),
+        "{answer:?}"
+    );
     assert_eq!(run_git(&project.tree, &["rev-parse", "HEAD"]), before);
     assert!(!project.tree.join(".vscode").exists());
 }

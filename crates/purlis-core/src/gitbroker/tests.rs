@@ -12,6 +12,7 @@ fn asker(cwd: Option<&Path>) -> Asker {
         unsandboxed: false,
         open: crate::gitbroker::Open::FromAsker,
         roots_git_held: false,
+        confined: false,
         policy: None,
         unreadable: Vec::new(),
         config: None,
@@ -877,6 +878,7 @@ fn held_chat(root: &Path) -> Asker {
     Asker {
         open: crate::gitbroker::Open::FromAsker,
         roots_git_held: true,
+        confined: false,
         policy: None,
         ..asker(Some(root))
     }

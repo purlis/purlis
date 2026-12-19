@@ -113,6 +113,9 @@ pub(crate) fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
         roots_git_held: held.chats().runs_sandboxed(chat)
             && confines.as_ref().and_then(|c| c.roots_git.as_deref())
                 == Some(held.root().join(".git").as_path()),
+        // The window's own record of the chat's sandbox decides: only a runner's host, which
+        // reads it from the chat's start, says a chat is confined by itself (#9923).
+        confined: false,
         unreadable: confines
             .map(|c| c.denied)
             .unwrap_or_default()
@@ -222,11 +225,9 @@ pub fn commit(held: &Held, ask: &CommitAsk) -> Answer {
 }
 
 /// What a chat is told when the app is asked to push or update for it and it has no forge route,
-/// where why is not known.
+/// where why is not known: the core's sentence, which a runner's host says too (#9923).
 #[cfg(feature = "forge-wiring")]
-const NO_ROUTE: &str = "This chat has no forge route, so the app does not push or update for it \
-    with a login of yours. Sign in under Settings › You › Accounts, trust this clone, and start \
-    the chat again. Nothing was sent.";
+const NO_ROUTE: &str = purlis_core::gitbroker::NO_ROUTE;
 
 /// [`NO_ROUTE`], naming why the chat has no route and the fix (#8359), where `cause` says.
 #[cfg(feature = "forge-wiring")]
