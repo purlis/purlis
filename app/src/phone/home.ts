@@ -7,10 +7,10 @@
  * The stories and the demo stand sample data in (`sample.ts`); the link to a home does later.
  *
  * - **The protocol's shapes are written as the wire writes them** (`crates/client-protocol`,
- *   protocol 1.0), so a snapshot is drawn as it arrives. `home.test.ts` reads the crate's own
+ *   protocol 1.2), so a snapshot is drawn as it arrives. `home.test.ts` reads the crate's own
  *   recorded frames.
- * - **What protocol 1.0 does not send yet is apart, in {@link NotYetSent}** (#9913): names,
- *   finished work and the person's marks. The layout draws each only where the home reports it.
+ * - **Names, finished work and the person's marks come in the snapshot** (protocol 1.2, #9913).
+ *   The layout draws each only where the home reports it.
  * - **A read is masked by the home, or not shown** ({@link Read}): no screen here can be handed
  *   text the home could not mask, so none has to judge it.
  */
@@ -53,6 +53,12 @@ export interface Chat {
   number?: number;
   run?: string;
   state: "running" | "ended";
+  /** The last turn it began, as the home names it: a message names it (protocol 1.1). */
+  turn?: string;
+  /** Its name, as the window shows it (protocol 1.2). */
+  name?: string;
+  /** Its project's name (protocol 1.2). */
+  project_name?: string;
 }
 
 /** What the home holds, at one revision. */
@@ -65,29 +71,28 @@ export interface Snapshot {
   now: number;
   chats: Chat[];
   asks: Ask[];
+  /** Finished work not looked at yet, newest first (protocol 1.2). */
+  finished?: Finished[];
+  /** The person's marks: `quiet` may end by itself, at `until` (protocol 1.2). */
+  marks?: Marks;
 }
 
-/** **What the home will report and protocol 1.0 does not** (ADR 0135 §2). */
-export interface NotYetSent {
-  /** A chat's name, by its id. */
-  chatNames?: Readonly<Record<string, string>>;
-  /** A project's name, by its id. */
-  projectNames?: Readonly<Record<string, string>>;
-  /** Finished work not looked at yet. */
-  finished?: readonly Finished[];
-  /** The person's marks. `quiet` may end by itself, at `until`. */
-  marks?: { quiet?: { until?: number }; away?: { since: number } };
-}
-
-/** A chat that finished something. */
+/** A chat that finished a turn and waits for the person. */
 export interface Finished {
   chat: string;
-  says: string;
+  /** The first line of what it said last, masked: none where the home could not mask it. */
+  says?: string;
   at: number;
 }
 
+/** The person's marks, as the computer has them. */
+export interface Marks {
+  quiet?: { until?: number };
+  away?: { since: number };
+}
+
 /** Everything the layout draws. */
-export interface Shown extends NotYetSent {
+export interface Shown {
   snapshot: Snapshot;
   /** Whether the computer is reached now. Where it is not, the snapshot is the last one read. */
   reached: boolean;

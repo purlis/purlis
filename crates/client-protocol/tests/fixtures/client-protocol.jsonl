@@ -37,7 +37,7 @@
 {"read":{"id":13,"read":{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5B","what":"screen"}}}
 {"read_answer":{"id":11,"read":{"shown":{"report":{"text":"All tests pass. The token is ***."}}}}}
 {"read_answer":{"id":11,"read":{"shown":{"report":{}}}}}
-{"read_answer":{"id":12,"read":{"shown":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"modified","diff":{"kind":"text","base":"one\n","head":"two\n","hunks":[{"old_start":1,"old_lines":1,"new_start":1,"new_lines":1}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"src/c.rs","mark":"renamed","from":"src/old.rs","diff":{"kind":"too-large","bytes":3000000}}]}}}}}
+{"read_answer":{"id":12,"read":{"shown":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"changed","diff":{"kind":"text","base":"one\n","head":"two\n","hunks":[{"oldStart":1,"oldLines":1,"newStart":1,"newLines":1}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"src/c.rs","mark":"renamed","from":"src/old.rs","diff":{"kind":"too-large","bytes":3000000}}]}}}}}
 {"read_answer":{"id":13,"read":{"shown":{"screen":{"text":"$ cargo test\nok","cols":80,"rows":24}}}}}
 {"read_answer":{"id":13,"read":{"open_on_your_computer":{}}}}
 {"read_answer":{"id":12,"read":{"gone":{}}}}

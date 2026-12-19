@@ -389,7 +389,7 @@
 {"pushed":{"read_for_a_phone":{"question":2,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"screen","screen":{"cols":80,"rows":24,"lines":["$ cargo test","ok"]}}}}
 {"call":{"id":269,"command":"phone_read","question":2,"read":{"screen":{"text":"$ cargo test\nok","cols":80,"rows":24}}}}
 {"reply":{"re":269,"ok":"done"}}
-{"call":{"id":270,"command":"phone_read","question":3,"read":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"modified","diff":{"kind":"text","base":"one\n","head":"two\n","hunks":[{"old_start":1,"old_lines":1,"new_start":1,"new_lines":1}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"big.json","mark":"modified","diff":{"kind":"too-large","bytes":3000000}}]}}}}
+{"call":{"id":270,"command":"phone_read","question":3,"read":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"changed","diff":{"kind":"text","base":"one\n","head":"two\n","hunks":[{"old_start":1,"old_lines":1,"new_start":1,"new_lines":1}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"big.json","mark":"changed","diff":{"kind":"too-large","bytes":3000000}}]}}}}
 {"reply":{"re":270,"ok":"done"}}
 {"call":{"id":271,"command":"phone_read","question":4,"read":{"report":{"text":"All tests pass."}}}}
 {"reply":{"re":271,"ok":"done"}}

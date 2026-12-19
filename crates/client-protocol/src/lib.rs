@@ -119,7 +119,7 @@ pub enum ReadShown {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileChanged {
     pub path: String,
-    /// `added`, `modified`, `deleted`, `renamed` or another word of the window's.
+    /// `changed`, `added`, `deleted` or `renamed`, as the window marks a file (`ChangeMark`).
     pub mark: String,
     /// Where a renamed file came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -143,8 +143,10 @@ pub enum DiffShown {
     TooLarge { bytes: u32 },
 }
 
-/// One of git's hunks, by its lines on each side.
+/// One of git's hunks, by its lines on each side, named as the window's own diff names them
+/// (`FileDiff`), so a phone draws a read with the window's diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Hunk {
     pub old_start: u32,
     pub old_lines: u32,

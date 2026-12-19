@@ -105,7 +105,7 @@ export function Phone({
   const { snapshot } = shown;
   const named = (id: string) => {
     const chat = snapshot.chats.find((one) => one.chat === id);
-    return chat === undefined ? "A chat" : chatSaid(chat, shown);
+    return chat === undefined ? "A chat" : chatSaid(chat);
   };
   const titleOf = (one: Place): string => {
     if (one.at === "ask") return askerSaid(one.ask);
@@ -155,7 +155,7 @@ export function Phone({
           <ChatPage
             key={place.chat}
             chat={chat}
-            name={chatSaid(chat, shown)}
+            name={chatSaid(chat)}
             project={projectSaid(chat.project, shown)}
             now={snapshot.now}
             back={back}

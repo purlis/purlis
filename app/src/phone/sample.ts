@@ -65,6 +65,9 @@ export const OPENING_HOURS = "01J9ZQ3V7K8M2N4P6R8T0V2X07";
 export const PRICE_IMPORT = "01J9ZQ3V7K8M2N4P6R8T0V2X09";
 export const FOOTER = "01J9ZQ3V7K8M2N4P6R8T0V2X12";
 
+const IN_SHOP = { project: SHOP, project_name: "shop" };
+const IN_SITE = { project: SITE, project_name: "website" };
+
 /** The home, with three asks waiting. */
 export const SHOWN: Shown = {
   reached: true,
@@ -75,21 +78,14 @@ export const SHOWN: Shown = {
     revision: 12,
     now: NOW,
     chats: [
-      { chat: ORDER_PAGE, project: SHOP, number: 4, state: "running" },
-      { chat: OPENING_HOURS, project: SITE, number: 7, state: "running" },
-      { chat: PRICE_IMPORT, project: SHOP, number: 9, state: "running" },
-      { chat: FOOTER, project: SITE, number: 12, state: "ended" },
+      { ...IN_SHOP, chat: ORDER_PAGE, number: 4, state: "running", name: "Order page" },
+      { ...IN_SITE, chat: OPENING_HOURS, number: 7, state: "running", name: "Opening hours" },
+      { ...IN_SHOP, chat: PRICE_IMPORT, number: 9, state: "running", name: "Price import" },
+      { ...IN_SITE, chat: FOOTER, number: 12, state: "ended", name: "Footer links" },
     ],
     asks: [PUSH, NOT_WHOLE, INSTALL],
+    finished: [{ chat: FOOTER, says: "The footer links are fixed.", at: NOW - 7_300 }],
   },
-  chatNames: {
-    [ORDER_PAGE]: "Order page",
-    [OPENING_HOURS]: "Opening hours",
-    [PRICE_IMPORT]: "Price import",
-    [FOOTER]: "Footer links",
-  },
-  projectNames: { [SHOP]: "shop", [SITE]: "website" },
-  finished: [{ chat: FOOTER, says: "The footer links are fixed.", at: NOW - 7_300 }],
 };
 
 /** `SHOWN` with `asks` waiting in place of its own. */

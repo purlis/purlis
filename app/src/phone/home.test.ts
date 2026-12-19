@@ -11,13 +11,29 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { inOrder, type Acted, type Ask, type Chat, type Snapshot } from "./home";
+import {
+  inOrder,
+  type Acted,
+  type Ask,
+  type ChangedFile,
+  type Changes,
+  type Chat,
+  type Finished,
+  type Marks,
+  type Report,
+  type Screen,
+  type Snapshot,
+} from "./home";
 import { INSTALL, NOW } from "./sample";
 import { outcomeSaid, waitSaid } from "./said";
+
+type Shown = { report: Report } | { changes: Changes } | { screen: Screen };
 
 type Frame = {
   snapshot?: Snapshot;
   acted?: { acted: Acted };
+  change?: { moved: { finished?: Finished; marks?: Marks } };
+  read_answer?: { read: { shown?: Shown } & Record<string, unknown> };
 };
 
 const frames = readFileSync(
@@ -37,6 +53,8 @@ const SNAPSHOT: Required<Record<keyof Snapshot, true>> = {
   now: true,
   chats: true,
   asks: true,
+  finished: true,
+  marks: true,
 };
 const CHAT: Required<Record<keyof Chat, true>> = {
   chat: true,
@@ -44,7 +62,28 @@ const CHAT: Required<Record<keyof Chat, true>> = {
   number: true,
   run: true,
   state: true,
+  turn: true,
+  name: true,
+  project_name: true,
 };
+const FINISHED: Required<Record<keyof Finished, true>> = { chat: true, says: true, at: true };
+const MARKS: Required<Record<keyof Marks, true>> = { quiet: true, away: true };
+const REPORT: Required<Record<keyof Report, true>> = { text: true, at: true };
+const CHANGES: Required<Record<keyof Changes, true>> = { base: true, files: true };
+const FILE: Required<Record<keyof ChangedFile, true>> = {
+  path: true,
+  mark: true,
+  from: true,
+  diff: true,
+};
+const SCREEN: Required<Record<keyof Screen, true>> = { text: true, cols: true, rows: true };
+const MARK_WORDS = ["changed", "added", "deleted", "renamed"];
+const DIFF_KEYS: Record<string, string[]> = {
+  text: ["kind", "base", "head", "hunks"],
+  binary: ["kind"],
+  "too-large": ["kind", "bytes"],
+};
+const HUNK_KEYS = ["oldStart", "oldLines", "newStart", "newLines"];
 const ASK: Required<Record<keyof Ask, true>> = {
   project: true,
   ask: true,
@@ -78,6 +117,52 @@ describe("the client protocol's recorded frames", () => {
       for (const chat of snapshot.chats) expect(unknown(chat, CHAT)).toEqual([]);
       for (const ask of snapshot.asks) expect(unknown(ask, ASK)).toEqual([]);
     }
+  });
+
+  it("hold no field of finished work or the person's marks the phone does not know", () => {
+    const finished = [
+      ...snapshots.flatMap((snapshot) => snapshot.finished ?? []),
+      ...frames.flatMap((frame) => frame.change?.moved.finished ?? []),
+    ];
+    const marks = [
+      ...snapshots.flatMap((snapshot) => snapshot.marks ?? []),
+      ...frames.flatMap((frame) => frame.change?.moved.marks ?? []),
+    ];
+    expect(finished.length).toBeGreaterThan(0);
+    expect(marks.length).toBeGreaterThan(0);
+    for (const one of finished) expect(unknown(one, FINISHED)).toEqual([]);
+    for (const one of marks) expect(unknown(one, MARKS)).toEqual([]);
+  });
+
+  it("answer a read with a report, changes and a screen the phone draws as they come", () => {
+    const shown = frames.flatMap((frame) => frame.read_answer?.read.shown ?? []);
+    const reports = shown.flatMap((one) => ("report" in one ? [one.report] : []));
+    const changes = shown.flatMap((one) => ("changes" in one ? [one.changes] : []));
+    const screens = shown.flatMap((one) => ("screen" in one ? [one.screen] : []));
+    expect([reports.length, changes.length, screens.length].every((n) => n > 0)).toBe(true);
+    for (const one of reports) expect(unknown(one, REPORT)).toEqual([]);
+    for (const one of screens) expect(unknown(one, SCREEN)).toEqual([]);
+    for (const one of changes) {
+      expect(unknown(one, CHANGES)).toEqual([]);
+      for (const file of one.files) {
+        expect(unknown(file, FILE)).toEqual([]);
+        expect(MARK_WORDS).toContain(file.mark);
+        expect(Object.keys(file.diff).sort()).toEqual([...DIFF_KEYS[file.diff.kind]].sort());
+        if (file.diff.kind === "text")
+          for (const hunk of file.diff.hunks)
+            expect(Object.keys(hunk).sort()).toEqual([...HUNK_KEYS].sort());
+      }
+    }
+  });
+
+  it("answer a read the home could not mask with nothing of it", () => {
+    const kinds = new Set(
+      frames.flatMap((frame) => (frame.read_answer ? Object.keys(frame.read_answer.read) : [])),
+    );
+    expect([...kinds].sort()).toEqual(["gone", "open_on_your_computer", "refused", "shown"]);
+    for (const frame of frames)
+      if (frame.read_answer?.read.open_on_your_computer !== undefined)
+        expect(Object.keys(frame.read_answer.read.open_on_your_computer as object)).toEqual([]);
   });
 
   it("say each outcome in words of its own, and that one was sent only where it was done", () => {
