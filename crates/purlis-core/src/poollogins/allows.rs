@@ -378,9 +378,6 @@ type Key = (String, String, String);
 /// Which standing Allow: a project, a persona's tool, a pool.
 type ToolKey = (String, String, String, String);
 
-/// **The answers about pools**, by persona, login or tool, and pool. What cannot be kept is held
-/// in memory for this run; the rest is read afresh at each use.
-#[derive(Debug, Default)]
 /// **What came of an Always allow on a pool's tool** ([`OptIns::allow_tool`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolAllow {
@@ -401,6 +398,9 @@ enum Kept {
     Refused,
 }
 
+/// **The answers about pools**, by persona, login or tool, and pool. What cannot be kept is held
+/// in memory for this run; the rest is read afresh at each use.
+#[derive(Debug, Default)]
 pub struct OptIns {
     held: Mutex<HashMap<Key, Given>>,
     held_tools: Mutex<HashMap<ToolKey, Stored>>,
