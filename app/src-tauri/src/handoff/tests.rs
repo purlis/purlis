@@ -17676,8 +17676,12 @@ fn a_move_to_a_pool_with_a_long_name_still_shows_its_persona_and_pool_in_its_car
     let card = crate::asking::runner_dispatch(&held.runner_dispatches().every()[0]);
 
     let facts = card.dispatch.expect("its card").facts.expect("its facts");
-    assert_eq!(facts.persona.as_deref(), Some("alpha"));
+    // The asking chat runs as no persona, and so would its task: said so, not left out.
+    assert_eq!(facts.persona, None);
+    assert!(facts.works.contains("alpha"), "{}", facts.works);
     assert!(facts.runs_on.contains("builds"), "{}", facts.runs_on);
+    assert_eq!(facts.profile.as_deref(), Some("work"));
+    assert_eq!(facts.name.chars().count(), purlis_core::reopen::MOST_LABEL);
 }
 
 /// **Approve claims the start before it keeps anything** (#9922 review): a second Approve, from
