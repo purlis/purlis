@@ -944,10 +944,14 @@ impl Drop for HookChannel {
 /// **The forge route a chat's start wired into `env`** (#9923), what a network git its host
 /// runs for it goes through ([`crate::forgewire::this_chats_git_route`]), with this binary as
 /// the helper git starts, which answers the sentinel. `None` where `env` carries no route; the
-/// sentence where it carries one git cannot use.
+/// sentence where it carries one git cannot use. **A chat purlis's own wrap runs** (every
+/// sandboxed chat on a Linux runner) starts with its environment carried under the wrap's names
+/// (#2460): the route is read from what the wrap carries for it (#10019).
 fn route_in(
     env: &[(std::ffi::OsString, std::ffi::OsString)],
 ) -> Option<Result<crate::worktree::git::NetworkRoute, String>> {
+    let carried = purlis_linux_sandbox::carried::read(env.iter().cloned()).ok();
+    let env = carried.as_deref().unwrap_or(env);
     // The last setting of a name wins, as it does for the program started with them.
     let var = |name: &str| {
         env.iter()
