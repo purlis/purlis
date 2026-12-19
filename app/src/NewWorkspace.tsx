@@ -60,9 +60,10 @@ export function NewWorkspace({
   const [vision, setVision] = useState("");
   const [live, setLive] = useState(false);
   const [repos, setRepos] = useState<ReadonlySet<string>>(new Set());
-  const ready = name.trim() !== "" && !making;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = name.trim() !== "";
   const create = () => {
-    if (ready) onCreate(name.trim(), vision, live, [...repos].sort());
+    if (ready && !making) onCreate(name.trim(), vision, live, [...repos].sort());
   };
   // The name box has the keyboard as it opens, the dialog's first field: it is the one thing
   // that has to be answered, and a dialog that opens with the keyboard somewhere else is a
@@ -82,6 +83,8 @@ export function NewWorkspace({
         children: making ? "Creating…" : "Create workspace",
         reserve: ["Create workspace", "Creating…"],
         isDisabled: !ready,
+        "aria-disabled": making || undefined,
+        "aria-busy": making,
         onPress: create,
       }}
     >

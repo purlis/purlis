@@ -17,6 +17,7 @@ import { Button } from "../ui/button/Button";
 import { Dialog } from "../ui/dialog/Dialog";
 import { Select } from "../ui/select/Select";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "../ui/table/Table";
+import { useRefusalFocus } from "../refusalFocus";
 import { Choice, Field, SettingRow } from "./components";
 import type { LiveSetting } from "./groups";
 
@@ -63,6 +64,8 @@ export function UseApplication({
   const [trouble, setTrouble] = useState<string>();
   const [copied, setCopied] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // Its boxes are disabled while it works: a refusal gives the keyboard back (#9850).
+  const keyboard = useRefusalFocus(busy);
 
   const copyRequest = async () => {
     setCopied(undefined);
@@ -85,11 +88,13 @@ export function UseApplication({
   const pin = async () => {
     if (busy) return;
     setTrouble(undefined);
+    keyboard.hold();
     setBusy(true);
     const said = await commands.forgeUseApplication(forge, host, clientId, owner).catch(failure);
     setBusy(false);
     if (said.status === "error") {
       setTrouble(said.error);
+      keyboard.give();
       return;
     }
     const was = said.data.replaced;
@@ -113,7 +118,12 @@ export function UseApplication({
       main={{
         children: busy ? "Pinning…" : "Use this application",
         reserve: ["Use this application", "Pinning…"],
-        isDisabled: busy || host.trim() === "" || clientId.trim() === "" || owner.trim() === "",
+        // Disabled while a box is empty; unavailable, never disabled, while it works: the keyboard
+        // stays on it, or goes back to the box Return was pressed in. `pin` refuses a second
+        // press.
+        isDisabled: host.trim() === "" || clientId.trim() === "" || owner.trim() === "",
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
         onPress: () => void pin(),
       }}
     >

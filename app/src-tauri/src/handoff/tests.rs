@@ -3321,6 +3321,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::Prerequisites(_) => 29,
             Ask::PoolStatus(_) => 30,
             Ask::PoolStandings(_) => 31,
+            Ask::VaultReadHere(_) => 32,
         }
     }
     let asks = vec![
@@ -3513,10 +3514,16 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             pool: "builds".to_owned(),
         }),
         Ask::PoolStandings(purlis_core::hookwire::PoolStandingsAsk { chat }),
+        // A vault read the chat made in its own process (#9897): a line in the app's log.
+        Ask::VaultReadHere(purlis_core::hookwire::VaultReadHereAsk {
+            chat,
+            vault: "team".to_owned(),
+            keys: vec!["TOKEN".to_owned()],
+        }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=31).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=32).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 

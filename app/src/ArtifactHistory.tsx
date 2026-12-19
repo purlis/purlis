@@ -116,6 +116,7 @@ export function HistoryDialog({
   const versions = history?.versions ?? [];
   const options = versions.map((one) => ({ value: one.id, label: versionSaid(one) }));
   const compare = () => {
+    if (comparing) return;
     setComparing(true);
     setFailed(null);
     commands.artifactCompare(plane, workspace, folder, version, against).then(
@@ -157,7 +158,9 @@ export function HistoryDialog({
           ? {
               children: "Compare",
               onPress: compare,
-              isDisabled: comparing || version === "" || version === against,
+              isDisabled: version === "" || version === against,
+              "aria-disabled": comparing || undefined,
+              "aria-busy": comparing,
             }
           : undefined
       }
