@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **A vault read a sandboxed chat makes in its own process leaves a line in the app's log**
-//! (#9897): a `secret exec` no app took, or a `secret list` no app answered, tells the app
-//! which vault and which keys, never a value, and the chat's own process, which cannot write
-//! that log, says nothing else.
+//! (#9897): a `secret exec` no app took tells the app which vault and which key names, never a
+//! value, and the chat's own process, which cannot write that log, says nothing else.
 
 use super::*;
 
@@ -54,7 +53,6 @@ fn a_secret_exec_no_app_took_tells_the_apps_log_its_vault_and_keys_and_never_a_v
             chat: 7,
             vault: "team".into(),
             keys: vec!["KUBECONFIG".into(), "TOKEN".into()],
-            read: ReadHere::Exec,
         }]
     );
     let line =
@@ -101,26 +99,14 @@ fn only_a_sandboxed_chat_tells_the_app_of_a_read_here() {
 
     // The mark says so.
     let marked = chat_ctx(project.path(), &env);
-    assert!(read_here_where(&marked, "team", &[], ReadHere::List, &not));
+    assert!(read_here_where(&marked, "team", &keys, &not));
 
     // No mark: where the process runs decides, as it does for a `secret exec`.
     let mut unmarked = env.clone();
     unmarked.retain(|(k, _)| k != crate::hookwire::SANDBOXED_ENV);
     let unmarked = chat_ctx(project.path(), &unmarked);
-    assert!(!read_here_where(
-        &unmarked,
-        "team",
-        &keys,
-        ReadHere::Exec,
-        &not
-    ));
-    assert!(read_here_where(
-        &unmarked,
-        "team",
-        &keys,
-        ReadHere::Exec,
-        &yes
-    ));
+    assert!(!read_here_where(&unmarked, "team", &keys, &not));
+    assert!(read_here_where(&unmarked, "team", &keys, &yes));
 
     // No chat named, or no socket: nobody to tell.
     let mut nameless = env.clone();
@@ -129,7 +115,6 @@ fn only_a_sandboxed_chat_tells_the_app_of_a_read_here() {
         &chat_ctx(project.path(), &nameless),
         "team",
         &keys,
-        ReadHere::Exec,
         &yes
     ));
     let gone: Vec<(String, String)> = env
@@ -143,7 +128,6 @@ fn only_a_sandboxed_chat_tells_the_app_of_a_read_here() {
         &chat_ctx(project.path(), &gone),
         "team",
         &keys,
-        ReadHere::Exec,
         &yes
     ));
 
@@ -164,4 +148,47 @@ fn the_keys_a_secret_exec_names_are_read_from_each_flag_sorted_and_once_each() {
         ..Request::default()
     };
     assert_eq!(exec::keys_asked(&req), ["KUBECONFIG", "TOKEN", "db.url"]);
+}
+
+#[test]
+fn a_value_typed_where_a_key_belongs_is_never_sent_only_key_names() {
+    let project = project();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let (_dir, _reading, env) = an_app_answering(
+        Box::new(|_, _, writer| not_answered(writer)),
+        an_app_that_hears_reads_here(Arc::clone(&heard)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let ctx = chat_ctx(project.path(), &env);
+    let req = Request {
+        vault: "team".into(),
+        // A token pasted for a key name holds characters no key name has.
+        env: vec![
+            "X=TOKEN".into(),
+            "GH=ghp/live+s3cret==".into(),
+            "Y=has space".into(),
+            "Z=\u{202e}KEY".into(),
+        ],
+        command: sh("true"),
+        ..Request::default()
+    };
+    let mut rec = Rec::default();
+    let _ = exec::exec(&ctx, &req, &mut rec);
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 1, "{:?}", rec.said);
+    assert_eq!(heard[0].keys, ["TOKEN"]);
+}
+
+#[test]
+fn a_line_carries_at_most_its_named_limit_of_key_names_and_each_within_a_key_names_length() {
+    let many: Vec<String> = (0..crate::hookwire::A_READ_HERE_NAMES_AT_MOST + 5)
+        .map(|n| format!("KEY_{n:03}"))
+        .collect();
+    let told = names_told(&many);
+    assert_eq!(told.len(), crate::hookwire::A_READ_HERE_NAMES_AT_MOST);
+    assert_eq!(told[0], "KEY_000");
+
+    let long = "K".repeat(crate::secrets::needs::MOST_KEY_BYTES + 1);
+    let edge = "K".repeat(crate::secrets::needs::MOST_KEY_BYTES);
+    assert_eq!(names_told(&[long, edge.clone()]), [edge]);
 }

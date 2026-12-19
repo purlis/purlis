@@ -60,8 +60,9 @@ pub struct Request {
 }
 
 /// **The vault keys `req` names**, sorted and once each, as `--env`, `--file` and `--dotenv`
-/// name them: what the app's log line of a read in a sandboxed chat's own process names
-/// (#9897). Never a value. A spec that does not parse names nothing; [`prepare`] refuses it.
+/// name them, for the app's log line of a read in a sandboxed chat's own process (#9897),
+/// which carries only those that pass the key-name rule (`brokered::names_told`). A spec that
+/// does not parse names nothing; [`prepare`] refuses it.
 pub(crate) fn keys_asked(req: &Request) -> Vec<String> {
     let mut keys: Vec<String> = req
         .env
@@ -588,12 +589,7 @@ pub fn exec(ctx: &Ctx, req: &Request, io: &mut dyn Io) -> i32 {
     }
     // Read here: in a sandboxed chat, the app's log says so (#9897), before the read can fail
     // on what the chat's sandbox denies.
-    super::brokered::read_here(
-        ctx,
-        &req.vault,
-        &keys_asked(req),
-        super::brokered::ReadHere::Exec,
-    );
+    super::brokered::read_here(ctx, &req.vault, &keys_asked(req));
 
     let env = match child_env(ctx, &req.vault) {
         Ok(env) => env,

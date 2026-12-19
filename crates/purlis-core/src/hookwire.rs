@@ -1738,14 +1738,19 @@ pub enum Ask {
     /// diagnostics` asks in a chat. The app answers [`Answer::PoolStandings`], as it answers
     /// [`Ask::PoolStatus`] for each pool. No ticket: it reads.
     PoolStandings(PoolStandingsAsk),
-    /// **A vault read this sandboxed chat made in its own process** (#9897): a `secret list`
-    /// or a `secret exec` that no app answered for it, so the chat's own process read the
-    /// vault, which its sandbox may deny. The app writes one line in its log, under its own
-    /// record of the chat, naming the vault and the keys, never a value, and nothing else. It
-    /// answers [`Answer::Said`] with no lines. No ticket, for a record's reason: it changes
-    /// nothing but the app's log.
+    /// **This sandboxed chat's word that it read a vault in its own process** (#9897): a
+    /// `secret exec` that no app took for it, so the chat's own process read the vault, which
+    /// its sandbox may deny. The app writes one line in its log, as the chat's claim, under its
+    /// own record of the chat, naming the vault, the key names and whether the chat's persona may
+    /// use that vault, never a value, and nothing else. It answers [`Answer::Said`] with no lines.
+    /// No ticket, for a record's reason: it changes nothing but the app's log.
     VaultReadHere(VaultReadHereAsk),
 }
+
+/// **The most key names one [`VaultReadHereAsk`] may carry** (#9897): the app refuses a line
+/// with more, so a chat cannot fill its log through one. A boundary, never raised: a `secret
+/// exec` that hands over more keys than this is told in its first ones.
+pub const A_READ_HERE_NAMES_AT_MOST: usize = 64;
 
 /// **A sandboxed chat's word that it read a vault in its own process** ([`Ask::VaultReadHere`]).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1755,11 +1760,11 @@ pub struct VaultReadHereAsk {
     pub chat: u32,
     /// The vault, as the command named it.
     pub vault: String,
-    /// The keys the command named, sorted, once each: none for a listing. Never a value.
+    /// The keys the command named, sorted, once each: only names that pass the key-name rule
+    /// (`secrets::needs::is_key`, at most its `MOST_KEY_BYTES`), at most
+    /// [`A_READ_HERE_NAMES_AT_MOST`] of them. Never a value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<String>,
-    /// What read it.
-    pub read: crate::secrets::brokered::ReadHere,
 }
 
 /// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).

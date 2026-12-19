@@ -384,12 +384,19 @@ pub(crate) fn list_for_chat(
     }
 }
 
-/// **The app's log line for a vault read a sandboxed chat made in its own process**
-/// ([`purlis_core::hookwire::Ask::VaultReadHere`], #9897): a `secret list` or `secret exec` no
-/// app answered for it, which its sandbox may deny. Written under this app's record of the open
-/// chat whose token the line carries, and only for a vault the project registers and key names
-/// with no control character; anything else is refused and nothing is written. **Never a
-/// value**: the line carries none, and the log's own check holds every line it writes.
+/// **The app's log line for a vault read a sandboxed chat says it made in its own process**
+/// ([`purlis_core::hookwire::Ask::VaultReadHere`], #9897): a `secret exec` no app took for it,
+/// which its sandbox may deny. **The chat's claim, never a fact**: the line says that the chat
+/// says so, under this app's record of the open chat whose token the line carries, and whether
+/// that chat's persona may use the vault (`brokered::authorise`, logged, never refused: a claim
+/// outside the persona is itself worth seeing). **Never a value**: the line carries key names
+/// alone, each passing the key-name rule, and the log's own check holds every line it writes.
+///
+/// Refused, with nothing written, for a chat this app does not hold open, more key names than
+/// [`purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST`], a name the key-name rule refuses
+/// (`purlis_core::secrets::needs::is_key`, which also bounds its length), or a vault the
+/// project does not register. A chat that sends lines faster than [`A_READ_HERE_IS_LOGGED_EVERY`]
+/// has the ones between counted, unread, and the count said on its next line.
 pub(crate) fn read_here_for_chat(
     held: &crate::planes::Held,
     read: &purlis_core::hookwire::VaultReadHereAsk,
@@ -398,33 +405,117 @@ pub(crate) fn read_here_for_chat(
     let no = |why: &str| Answer::No {
         why: format!("purlis kept no log line: {why}"),
     };
-    let Some(id) = held.chats().id_of(read.chat) else {
+    let Some(open) = held
+        .chats()
+        .open_now()
+        .into_iter()
+        .find(|open| open.session == read.chat)
+    else {
         return no(&format!("chat {} is not open in this project", read.chat));
     };
-    if registry::vault(&Ctx::new(held.root(), Env::of(&[])), &read.vault).is_err() {
+    if let Err(why) = names_a_line_may_carry(&read.keys) {
+        return no(&why);
+    }
+    let Some(also) = READS_HERE.say(read.chat, std::time::Instant::now()) else {
+        return said();
+    };
+    let ctx = Ctx::new(held.root(), Env::from_process());
+    if registry::vault(&ctx, &read.vault).is_err() {
         return no("it names no vault this project registers");
     }
-    if read
-        .keys
-        .iter()
-        .any(|key| key.is_empty() || key.chars().any(char::is_control))
-    {
-        return no("it names a key no vault holds");
-    }
+    let persona_may_use =
+        purlis_core::secrets::brokered::authorise(&ctx, open.persona.as_deref(), &read.vault)
+            .is_ok();
     tracing::warn!(
         target: "purlis::vaults",
         chat = read.chat,
-        chat_id = %id,
+        chat_id = ?held.chats().id_of(read.chat),
+        persona = ?open.persona,
         vault = %read.vault,
         keys = ?read.keys,
-        command = read.read.command(),
-        "a sandboxed chat read a vault in its own process: no app answered its {} for it, so \
-         the read ran where the chat's sandbox may deny the vault's storage",
-        read.read.command(),
+        persona_may_use,
+        "chat {} says it read vault '{}' in its own process: no app took its secret exec, so \
+         the read ran where the chat's sandbox may deny the vault's storage{also}",
+        read.chat,
+        read.vault,
     );
-    Answer::Said {
+    said()
+}
+
+/// The answer to a line the app took: said, with nothing to say.
+fn said() -> purlis_core::hookwire::Answer {
+    purlis_core::hookwire::Answer::Said {
         lines: Vec::new(),
         code: 0,
+    }
+}
+
+/// Whether `keys` may stand in a read-here log line: at most
+/// [`purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST`] of them, each a key name
+/// (`purlis_core::secrets::needs::is_key`: ASCII letters, digits, `_`, `-` and `.`, within its
+/// length), so nothing a chat sends can put a control or a direction mark in the log, or fill it.
+fn names_a_line_may_carry(keys: &[String]) -> Result<(), String> {
+    let most = purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST;
+    if keys.len() > most {
+        return Err(format!(
+            "it names {} keys, and a line names at most {most}",
+            keys.len()
+        ));
+    }
+    if keys
+        .iter()
+        .any(|key| !purlis_core::secrets::needs::is_key(key))
+    {
+        return Err("it names something that is not a key name".to_owned());
+    }
+    Ok(())
+}
+
+/// How often one chat's read-here line is written at most (#9897): a chat may connect in a
+/// loop, and its lines must not push the person's other lines out of the log. A boundary, never
+/// raised; the lines between are counted and the count said on the next.
+const A_READ_HERE_IS_LOGGED_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Each chat's read-here lines, limited apart, so one chat cannot spend another's.
+static READS_HERE: PerChat = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
+
+/// **A log line limited per chat**: at most one each `every`, the ones between counted.
+struct PerChat {
+    every: std::time::Duration,
+    /// Each chat's last line written, and how many were counted since.
+    chats: std::sync::Mutex<std::collections::BTreeMap<u32, (std::time::Instant, u64)>>,
+}
+
+impl PerChat {
+    const fn new(every: std::time::Duration) -> Self {
+        PerChat {
+            every,
+            chats: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+        }
+    }
+
+    /// `Some` with what to add to chat `chat`'s line when it is to be written at `now` (how
+    /// many were not since its last), and `None` when it is one of the ones counted instead.
+    /// A chat with nothing counted and no line within `every` is forgotten, so the record holds
+    /// only chats that wrote lately.
+    fn say(&self, chat: u32, now: std::time::Instant) -> Option<String> {
+        let mut chats = self
+            .chats
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let every = self.every;
+        chats.retain(|_, (last, held)| *held > 0 || now.duration_since(*last) < every);
+        if let Some((last, held)) = chats.get_mut(&chat)
+            && now.duration_since(*last) < every
+        {
+            *held += 1;
+            return None;
+        }
+        let held = chats.insert(chat, (now, 0)).map_or(0, |(_, held)| held);
+        Some(match held {
+            0 => String::new(),
+            n => format!(" ({n} more such lines from this chat since its last, not written)"),
+        })
     }
 }
 

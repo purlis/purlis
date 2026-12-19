@@ -3519,7 +3519,6 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             chat,
             vault: "team".to_owned(),
             keys: vec!["TOKEN".to_owned()],
-            read: purlis_core::secrets::brokered::ReadHere::Exec,
         }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
