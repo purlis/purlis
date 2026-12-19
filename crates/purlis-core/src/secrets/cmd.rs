@@ -448,7 +448,11 @@ pub fn trace_secret_use(
 pub fn list(ctx: &Ctx, vault: &str, io: &mut dyn Io) -> i32 {
     let found = match super::brokered::keys_from_the_app(ctx, vault) {
         Some(answered) => answered.map_err(VaultError::new),
-        None => provider(ctx, vault).and_then(|v| keys(ctx, &v)),
+        None => {
+            // Read here: in a sandboxed chat, the app's log says so (#9897).
+            super::brokered::read_here(ctx, vault, &[], super::brokered::ReadHere::List);
+            provider(ctx, vault).and_then(|v| keys(ctx, &v))
+        }
     };
     match found {
         Err(e) => {

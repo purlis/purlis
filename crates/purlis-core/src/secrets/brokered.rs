@@ -333,6 +333,98 @@ fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
         .find_map(|n| n.trim().parse::<u32>().ok().filter(|n| *n > 0))
 }
 
+/// **What read a vault in a sandboxed chat's own process** (#9897), for the app's log line
+/// ([`read_here`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadHere {
+    /// `purlis secret list <vault>`, which no app answered for the chat.
+    List,
+    /// `purlis secret exec`, which no app took for the chat.
+    Exec,
+}
+
+impl ReadHere {
+    /// The command, as the app's log line names it.
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::List => "secret list",
+            Self::Exec => "secret exec",
+        }
+    }
+}
+
+/// **Tells the app that started this sandboxed chat that the chat reads `vault` in its own
+/// process** (#9897): a `secret list` or `secret exec` that no app answered or took for it,
+/// so it reads here, where the chat's sandbox may deny the vault's storage (`op`'s
+/// configuration, a vault file). The app's log then has a line for it, naming the chat, the
+/// vault and `keys`, never a value; the chat's own process cannot write that log.
+///
+/// Only in a sandboxed chat: by its mark, or, for a `secret exec` whose mark is gone, by where
+/// this process runs ([`super::setup::sandboxed_chat`]), as [`forwarded`] judges it. A listing
+/// goes by the mark alone, as its ask of the app does ([`keys_from_the_app`]). The person's
+/// terminal, an unsandboxed chat and the app itself say nothing. Where no app listens on the chat's socket nothing is said, as
+/// nothing could be: that is when an app's log has no line for it. Nothing waits on the
+/// answer but [`A_LISTING_TAKES_AT_MOST`], and none changes what the command does.
+pub fn read_here(ctx: &Ctx, vault: &str, keys: &[String], read: ReadHere) {
+    if super::keyhold::is_the_app() {
+        return;
+    }
+    let located = || match read {
+        ReadHere::List => super::setup::Sandboxed::No,
+        ReadHere::Exec => super::setup::sandboxed_chat(ctx),
+    };
+    let _ = read_here_where(ctx, vault, keys, read, &located);
+}
+
+/// [`read_here`], with where this process runs asked of `located` only when the environment
+/// names the app's socket and a chat but carries no mark. Whether the app took the line.
+#[cfg(unix)]
+pub(crate) fn read_here_where(
+    ctx: &Ctx,
+    vault: &str,
+    keys: &[String],
+    read: ReadHere,
+    located: &dyn Fn() -> super::setup::Sandboxed,
+) -> bool {
+    use crate::hookwire::{Ask, Asking, ChatToken, VaultReadHereAsk};
+    let env = |name: &str| ctx.env.get(name);
+    let Some(socket) = env(crate::hookwire::SOCKET_ENV).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Some(chat) = chat_number(&env) else {
+        return false;
+    };
+    if !crate::sandbox::chat_is_sandboxed_in(&env) && located() == super::setup::Sandboxed::No {
+        return false;
+    }
+    let Ok(mut asking) = Asking::on(Path::new(&socket), ChatToken::read(&env)) else {
+        return false;
+    };
+    let line = Ask::VaultReadHere(VaultReadHereAsk {
+        chat,
+        vault: vault.to_owned(),
+        keys: keys.to_vec(),
+        read,
+    });
+    matches!(
+        asking.ask(&line, A_LISTING_TAKES_AT_MOST),
+        Ok(crate::hookwire::Answer::Said { .. })
+    )
+}
+
+/// Where there is no unix socket there is no app to tell.
+#[cfg(not(unix))]
+pub(crate) fn read_here_where(
+    _ctx: &Ctx,
+    _vault: &str,
+    _keys: &[String],
+    _read: ReadHere,
+    _located: &dyn Fn() -> super::setup::Sandboxed,
+) -> bool {
+    false
+}
+
 /// What would read a vault in a chat, for [`refused_in_this_chat`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reader {

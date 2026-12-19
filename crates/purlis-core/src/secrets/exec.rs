@@ -59,6 +59,28 @@ pub struct Request {
     pub argv0: Option<String>,
 }
 
+/// **The vault keys `req` names**, sorted and once each, as `--env`, `--file` and `--dotenv`
+/// name them: what the app's log line of a read in a sandboxed chat's own process names
+/// (#9897). Never a value. A spec that does not parse names nothing; [`prepare`] refuses it.
+pub(crate) fn keys_asked(req: &Request) -> Vec<String> {
+    let mut keys: Vec<String> = req
+        .env
+        .iter()
+        .chain(&req.file)
+        .filter_map(|spec| spec.split_once('=').map(|(_, key)| key))
+        .chain(req.dotenv.iter().filter_map(|spec| {
+            spec.split_once('=')
+                .and_then(|(_, entry)| entry.split_once(':'))
+                .map(|(_, key)| key)
+        }))
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
 /// Every temp file this call created, removed when it goes out of scope — on a return, on an
 /// error, and on the way out after a caught signal.
 #[derive(Default)]
@@ -564,6 +586,14 @@ pub fn exec(ctx: &Ctx, req: &Request, io: &mut dyn Io) -> i32 {
         io.say(Say::Err(Markup::lines_of(&why)));
         return 1;
     }
+    // Read here: in a sandboxed chat, the app's log says so (#9897), before the read can fail
+    // on what the chat's sandbox denies.
+    super::brokered::read_here(
+        ctx,
+        &req.vault,
+        &keys_asked(req),
+        super::brokered::ReadHere::Exec,
+    );
 
     let env = match child_env(ctx, &req.vault) {
         Ok(env) => env,

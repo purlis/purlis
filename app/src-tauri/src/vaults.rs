@@ -384,6 +384,50 @@ pub(crate) fn list_for_chat(
     }
 }
 
+/// **The app's log line for a vault read a sandboxed chat made in its own process**
+/// ([`purlis_core::hookwire::Ask::VaultReadHere`], #9897): a `secret list` or `secret exec` no
+/// app answered for it, which its sandbox may deny. Written under this app's record of the open
+/// chat whose token the line carries, and only for a vault the project registers and key names
+/// with no control character; anything else is refused and nothing is written. **Never a
+/// value**: the line carries none, and the log's own check holds every line it writes.
+pub(crate) fn read_here_for_chat(
+    held: &crate::planes::Held,
+    read: &purlis_core::hookwire::VaultReadHereAsk,
+) -> purlis_core::hookwire::Answer {
+    use purlis_core::hookwire::Answer;
+    let no = |why: &str| Answer::No {
+        why: format!("purlis kept no log line: {why}"),
+    };
+    let Some(id) = held.chats().id_of(read.chat) else {
+        return no(&format!("chat {} is not open in this project", read.chat));
+    };
+    if registry::vault(&Ctx::new(held.root(), Env::of(&[])), &read.vault).is_err() {
+        return no("it names no vault this project registers");
+    }
+    if read
+        .keys
+        .iter()
+        .any(|key| key.is_empty() || key.chars().any(char::is_control))
+    {
+        return no("it names a key no vault holds");
+    }
+    tracing::warn!(
+        target: "purlis::vaults",
+        chat = read.chat,
+        chat_id = %id,
+        vault = %read.vault,
+        keys = ?read.keys,
+        command = read.read.command(),
+        "a sandboxed chat read a vault in its own process: no app answered its {} for it, so \
+         the read ran where the chat's sandbox may deny the vault's storage",
+        read.read.command(),
+    );
+    Answer::Said {
+        lines: Vec::new(),
+        code: 0,
+    }
+}
+
 /// Answers `purlis secret list <vault>` for chat `chat` of `held` (qw385): the vault's key
 /// names, where the persona this app started the chat as may use it
 /// (`purlis_core::secrets::brokered::keys_for`, the authorisation a brokered `secret exec`

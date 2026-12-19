@@ -1738,6 +1738,28 @@ pub enum Ask {
     /// diagnostics` asks in a chat. The app answers [`Answer::PoolStandings`], as it answers
     /// [`Ask::PoolStatus`] for each pool. No ticket: it reads.
     PoolStandings(PoolStandingsAsk),
+    /// **A vault read this sandboxed chat made in its own process** (#9897): a `secret list`
+    /// or a `secret exec` that no app answered for it, so the chat's own process read the
+    /// vault, which its sandbox may deny. The app writes one line in its log, under its own
+    /// record of the chat, naming the vault and the keys, never a value, and nothing else. It
+    /// answers [`Answer::Said`] with no lines. No ticket, for a record's reason: it changes
+    /// nothing but the app's log.
+    VaultReadHere(VaultReadHereAsk),
+}
+
+/// **A sandboxed chat's word that it read a vault in its own process** ([`Ask::VaultReadHere`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultReadHereAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The vault, as the command named it.
+    pub vault: String,
+    /// The keys the command named, sorted, once each: none for a listing. Never a value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
+    /// What read it.
+    pub read: crate::secrets::brokered::ReadHere,
 }
 
 /// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
@@ -3050,6 +3072,7 @@ impl Ask {
             Self::Prerequisites(asked) => asked.chat,
             Self::PoolStatus(asked) => asked.chat,
             Self::PoolStandings(asked) => asked.chat,
+            Self::VaultReadHere(read) => read.chat,
         }
     }
 }
