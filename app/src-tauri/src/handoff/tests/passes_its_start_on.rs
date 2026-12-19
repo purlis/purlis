@@ -155,6 +155,9 @@ fn keep_starts_the_waiting_task_sandboxed() {
     assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
 
     crate::passon::answer(&held, root, false, &ids_of(&held, root)).expect("kept");
+    // However long the test takes to settle it, the start is the test's to see (#9992): the
+    // answer's own settle, on a thread of the app's, never takes it first.
+    std::thread::sleep(std::time::Duration::from_millis(500));
     let started = settled(&held, &id);
 
     assert_eq!(started.len(), 1, "{started:?}");
