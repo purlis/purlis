@@ -2374,72 +2374,114 @@ fn a_chat_in_a_branch_folder_of_this_host_commits_here_and_no_window_is_asked() 
     assert_eq!(asked.lock().unwrap().len(), 2);
 }
 
-/// **A chat this host composed in a branch folder brings it up to date here** (#9923): the
-/// runner's own purlis, which holds the folder's git data, fetches and merges for it, as the
-/// app does for a chat on the person's own machine. The window, whose machine holds none of
-/// that folder's work, is never asked, and is told to fetch once the branch has moved.
-#[test]
-fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_window_is_asked() {
-    use crate::hookwire::{GitAsk, GitWork, UpdateStep};
-    fn git(dir: &std::path::Path, args: &[&str]) -> String {
-        let done = crate::testgit::run(dir, args);
-        assert!(done.ok(), "git {args:?} failed: {done:?}");
-        done.out.trim().to_owned()
+/// A forge (a bare repository by its file address), someone else's checkout of it, and a
+/// project whose workspace `app` has a clone `web` of it with branch folder `task-1` cut, as a
+/// runner's project holds them (#9923). Only `theirs` has an identity: the runner's clone has
+/// none, so whatever the host's git commits is made as the identity the host gives it.
+struct ARunnersProject {
+    _dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+    theirs: std::path::PathBuf,
+    tree: std::path::PathBuf,
+}
+
+fn run_git(dir: &std::path::Path, args: &[&str]) -> String {
+    let done = crate::testgit::run(dir, args);
+    assert!(done.ok(), "git {args:?} failed: {done:?}");
+    done.out.trim().to_owned()
+}
+
+impl ARunnersProject {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("plane");
+        std::fs::create_dir_all(root.join("workspaces/app")).unwrap();
+        std::fs::write(root.join("charter.toml"), "").unwrap();
+        let forge = base.join("forge.git");
+        run_git(
+            &base,
+            &["init", "-q", "--bare", "-b", "main", forge.to_str().unwrap()],
+        );
+        let url = format!("file://{}", forge.display());
+        let theirs = base.join("theirs");
+        run_git(&base, &["clone", "-q", &url, theirs.to_str().unwrap()]);
+        run_git(&theirs, &["config", "user.name", "Someone"]);
+        run_git(&theirs, &["config", "user.email", "someone"]);
+        run_git(&theirs, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(theirs.join("README.md"), "one\n").unwrap();
+        run_git(&theirs, &["add", "README.md"]);
+        run_git(&theirs, &["commit", "-q", "-m", "one"]);
+        run_git(&theirs, &["push", "-q", "origin", "HEAD:main"]);
+        let clone = root.join("workspaces/app/web");
+        run_git(&base, &["clone", "-q", &url, clone.to_str().unwrap()]);
+        let mut cut = Vec::new();
+        let code =
+            crate::worktree::git::isolated(&crate::worktree::git::Isolated::default(), || {
+                crate::piececmd::add(
+                    &root,
+                    "app",
+                    "web",
+                    "task-1",
+                    None,
+                    None,
+                    None,
+                    None,
+                    &crate::pieces::Who::here(None, Some("3".to_owned()), None),
+                    jiff::Timestamp::now(),
+                    &mut |line| cut.push(line),
+                )
+            });
+        assert_eq!(code, 0, "{cut:?}");
+        let tree = root.join("workspaces/app/.worktrees/web/task-1");
+        Self {
+            _dir: dir,
+            root,
+            theirs,
+            tree,
+        }
     }
-    fn identity(dir: &std::path::Path) {
-        git(dir, &["config", "user.name", "Person"]);
-        git(dir, &["config", "user.email", "person"]);
-        git(dir, &["config", "commit.gpgsign", "false"]);
+
+    /// Someone else's commit of `file` on the forge's `main`; answers its id.
+    fn they_commit(&self, file: &str, text: &str) -> String {
+        if let Some(parent) = std::path::Path::new(file).parent() {
+            std::fs::create_dir_all(self.theirs.join(parent)).unwrap();
+        }
+        std::fs::write(self.theirs.join(file), text).unwrap();
+        run_git(&self.theirs, &["add", file]);
+        run_git(&self.theirs, &["commit", "-q", "-m", file]);
+        run_git(&self.theirs, &["push", "-q", "origin", "HEAD:main"]);
+        run_git(&self.theirs, &["rev-parse", "HEAD"])
     }
-    let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().canonicalize().unwrap();
-    let root = base.join("plane");
-    std::fs::create_dir_all(root.join("workspaces/app")).unwrap();
-    std::fs::write(root.join("charter.toml"), "").unwrap();
-    // The forge: a bare repository by its file address, and someone else's checkout of it.
-    let forge = base.join("forge.git");
-    git(
-        &base,
-        &[
-            "init",
-            "-q",
-            "--bare",
-            "-b",
-            "main",
-            forge.to_str().unwrap(),
-        ],
-    );
-    let url = format!("file://{}", forge.display());
-    let theirs = base.join("theirs");
-    git(&base, &["clone", "-q", &url, theirs.to_str().unwrap()]);
-    identity(&theirs);
-    git(&theirs, &["commit", "-q", "--allow-empty", "-m", "one"]);
-    git(&theirs, &["push", "-q", "origin", "HEAD:main"]);
-    let clone = root.join("workspaces/app/web");
-    git(&base, &["clone", "-q", &url, clone.to_str().unwrap()]);
-    identity(&clone);
-    let mut cut = Vec::new();
-    let code = crate::worktree::git::isolated(&crate::worktree::git::Isolated::default(), || {
-        crate::piececmd::add(
-            &root,
-            "app",
-            "web",
-            "task-1",
-            None,
-            None,
-            None,
-            None,
-            &crate::pieces::Who::here(None, Some("3".to_owned()), None),
-            jiff::Timestamp::now(),
-            &mut |line| cut.push(line),
-        )
-    });
-    assert_eq!(code, 0, "{cut:?}");
-    let tree = root.join("workspaces/app/.worktrees/web/task-1");
-    // main moves on the forge after the folder was cut.
-    git(&theirs, &["commit", "-q", "--allow-empty", "-m", "two"]);
-    git(&theirs, &["push", "-q", "origin", "HEAD:main"]);
-    let two = git(&theirs, &["rev-parse", "HEAD"]);
+
+    /// The chat's own commit in its branch folder, made as the chat's git makes it.
+    fn chat_commits(&self, file: &str) {
+        std::fs::write(self.tree.join(file), "mine\n").unwrap();
+        run_git(&self.tree, &["add", file]);
+        run_git(
+            &self.tree,
+            &[
+                "-c",
+                "user.name=Chat",
+                "-c",
+                "user.email=chat",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "mine",
+            ],
+        );
+    }
+
+    fn holds(&self, commit: &str) -> bool {
+        crate::testgit::run(&self.tree, &["merge-base", "--is-ancestor", commit, "HEAD"]).ok()
+    }
+}
+
+/// A host relaying for the project at `root`, and every line it handed to the window.
+fn a_runners_host(root: &std::path::Path) -> (Arc<Relaying>, Hearing, Arc<Mutex<Vec<Heard>>>) {
     let asked: Arc<Mutex<Vec<Heard>>> = Arc::default();
     let relaying = Relaying::new({
         let asked = Arc::clone(&asked);
@@ -2448,39 +2490,75 @@ fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_windo
             false
         })
     });
-    relaying.of_project_at(&root);
+    relaying.of_project_at(root);
     let host = relaying.hearing(Arc::new(ChatTokens::default()));
-    let update = |chat, step| {
-        Ask::Git(Box::new(GitAsk {
-            chat,
-            workspace: "app".to_owned(),
-            work: GitWork::WorktreeUpdate {
-                repo: "web".to_owned(),
-                piece: "task-1".to_owned(),
-                step,
-            },
-            alive: false,
-        }))
-    };
+    (relaying, host, asked)
+}
+
+fn update_of_task_1(chat: u32, step: crate::hookwire::UpdateStep) -> Ask {
+    Ask::Git(Box::new(crate::hookwire::GitAsk {
+        chat,
+        workspace: "app".to_owned(),
+        work: crate::hookwire::GitWork::WorktreeUpdate {
+            repo: "web".to_owned(),
+            piece: "task-1".to_owned(),
+            step,
+        },
+        alive: false,
+    }))
+}
+
+/// How chat 3 started in the branch folder: through a route (one with nothing to add, which a
+/// forge by its file address needs), as the person whose name the start carried.
+fn started_routed() -> HowItStarted {
+    HowItStarted {
+        route: Some(Ok(crate::worktree::git::NetworkRoute::default())),
+        name: Some("Person".to_owned()),
+        email: Some("person".to_owned()),
+        confined: false,
+    }
+}
+
+/// **A chat this host composed in a branch folder brings it up to date here** (#9923): the
+/// runner's own purlis, which holds the folder's git data, fetches, rebases and merges for it,
+/// as the app does for a chat on the person's own machine, committing as the person its start
+/// named. The window, whose machine holds none of that folder's work, is never asked, and is
+/// told to fetch each time the branch has moved.
+#[test]
+fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_window_is_asked() {
+    use crate::hookwire::UpdateStep;
+    let project = ARunnersProject::new();
+    project.chat_commits("mine.txt");
+    let two = project.they_commit("two.txt", "two\n");
+    let (relaying, host, asked) = a_runners_host(&project.root);
 
     // Another chat's update is the window's to answer.
-    relaying.commits_in(3, &tree, None, Some("01J9CHAT000000000000000000"));
-    (host.answer)(1, update(4, UpdateStep::FetchOnly));
+    relaying.commits_in(3, &project.tree, None, Some("01J9CHAT000000000000000000"));
+    relaying.started_as(3, started_routed());
+    (host.answer)(1, update_of_task_1(4, UpdateStep::FetchOnly));
     assert_eq!(asked.lock().unwrap().len(), 1, "asked of the window");
 
-    let fetched = (host.answer)(2, update(3, UpdateStep::FetchOnly));
+    let fetched = (host.answer)(2, update_of_task_1(3, UpdateStep::FetchOnly));
 
-    assert!(
-        matches!(fetched, Answer::Said { code: 0, .. }),
-        "{fetched:?}"
-    );
-    assert_eq!(git(&tree, &["rev-parse", "origin/main"]), two);
+    assert!(matches!(fetched, Answer::Said { code: 0, .. }), "{fetched:?}");
+    assert_eq!(run_git(&project.tree, &["rev-parse", "origin/main"]), two);
     // Fetching moves no branch, so the window is told nothing.
     assert_eq!(asked.lock().unwrap().len(), 1);
 
+    // The default step rebases the chat's own commit onto main.
+    let rebased = (host.answer)(3, update_of_task_1(3, UpdateStep::Start { base: None }));
+
+    assert!(matches!(rebased, Answer::Said { code: 0, .. }), "{rebased:?}");
+    assert!(project.holds(&two), "main's newest commit is not in the branch");
+    assert_eq!(
+        run_git(&project.tree, &["log", "-1", "--format=%s %an %cn"]),
+        "mine Chat Person"
+    );
+
+    let three = project.they_commit("three.txt", "three\n");
     let merged = (host.answer)(
-        3,
-        update(
+        4,
+        update_of_task_1(
             3,
             UpdateStep::Merge {
                 base: None,
@@ -2490,12 +2568,91 @@ fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_windo
     );
 
     assert!(matches!(merged, Answer::Said { code: 0, .. }), "{merged:?}");
-    assert!(
-        crate::testgit::run(&tree, &["merge-base", "--is-ancestor", &two, "HEAD"]).ok(),
-        "main's newest commit is not in the branch"
-    );
+    assert!(project.holds(&three), "main's newest commit is not in the branch");
+    assert!(project.tree.join("mine.txt").exists());
+    let committed = Heard::Committed(crate::hookwire::CommitMade { chat: 3 });
+    assert_eq!(asked.lock().unwrap()[1..], [committed.clone(), committed]);
+}
+
+/// **A chat whose start wired no forge route is not updated here** (#9923, ADR 0128): as on the
+/// person's own machine, the host's git never reaches a forge with anything but the chat's own
+/// route, and the chat is told the Mac's sentence. Nothing is fetched or asked of the window.
+#[test]
+fn a_chat_with_no_forge_route_is_refused_its_update_and_nothing_is_fetched() {
+    use crate::hookwire::UpdateStep;
+    let project = ARunnersProject::new();
+    let before = run_git(&project.tree, &["rev-parse", "origin/main"]);
+    project.they_commit("two.txt", "two\n");
+    let (relaying, host, asked) = a_runners_host(&project.root);
+    relaying.commits_in(3, &project.tree, None, Some("01J9CHAT000000000000000000"));
+
+    let answer = (host.answer)(1, update_of_task_1(3, UpdateStep::FetchOnly));
+
     assert_eq!(
-        asked.lock().unwrap()[1..],
-        [Heard::Committed(crate::hookwire::CommitMade { chat: 3 })]
+        answer,
+        Answer::No {
+            why: crate::gitbroker::NO_ROUTE.to_owned()
+        }
     );
+    assert_eq!(run_git(&project.tree, &["rev-parse", "origin/main"]), before);
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+/// **A route git cannot use refuses the update, with nothing run** (#9923).
+#[test]
+fn a_chat_whose_route_git_cannot_use_is_refused_its_update_and_nothing_is_fetched() {
+    use crate::hookwire::UpdateStep;
+    let project = ARunnersProject::new();
+    let before = run_git(&project.tree, &["rev-parse", "origin/main"]);
+    project.they_commit("two.txt", "two\n");
+    let (relaying, host, asked) = a_runners_host(&project.root);
+    relaying.commits_in(3, &project.tree, None, Some("01J9CHAT000000000000000000"));
+    relaying.started_as(
+        3,
+        HowItStarted {
+            route: Some(Err("the proxy is off the loopback port".to_owned())),
+            ..started_routed()
+        },
+    );
+
+    let answer = (host.answer)(1, update_of_task_1(3, UpdateStep::FetchOnly));
+
+    let Answer::No { why } = &answer else {
+        panic!("not refused: {answer:?}");
+    };
+    assert!(why.contains("the proxy is off the loopback port"), "{why}");
+    assert_eq!(run_git(&project.tree, &["rev-parse", "origin/main"]), before);
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+/// **A chat its start confined is judged as sandboxed** (#9923), whatever the runner's project
+/// says of a sandbox: a rebase that would write a file its sandbox never lets it write does not
+/// start, and the branch stays where it was.
+#[test]
+fn a_confined_chats_update_that_would_write_a_denied_file_does_not_start() {
+    use crate::hookwire::UpdateStep;
+    let project = ARunnersProject::new();
+    project.chat_commits("mine.txt");
+    // Upstream adds an editor's tasks file, which a chat's sandbox never lets it write.
+    project.they_commit(".vscode/tasks.json", "{}\n");
+    let before = run_git(&project.tree, &["rev-parse", "HEAD"]);
+    let (relaying, host, _asked) = a_runners_host(&project.root);
+    relaying.commits_in(3, &project.tree, None, Some("01J9CHAT000000000000000000"));
+    relaying.started_as(
+        3,
+        HowItStarted {
+            confined: true,
+            ..started_routed()
+        },
+    );
+
+    let answer = (host.answer)(1, update_of_task_1(3, UpdateStep::Start { base: None }));
+
+    assert!(
+        format!("{answer:?}").contains(".vscode/tasks.json"),
+        "{answer:?}"
+    );
+    assert!(!matches!(answer, Answer::Said { code: 0, .. }), "{answer:?}");
+    assert_eq!(run_git(&project.tree, &["rev-parse", "HEAD"]), before);
+    assert!(!project.tree.join(".vscode").exists());
 }

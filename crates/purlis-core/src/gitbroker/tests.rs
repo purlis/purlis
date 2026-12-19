@@ -247,6 +247,22 @@ fn a_holder_not_back_since_a_restart_is_answered_no_and_not_held() {
     assert!(why.contains("has not come back"), "{why}");
 }
 
+/// **A chat its host started confined is sandboxed, whatever the project says** (#9923): a
+/// runner's project may name no sandbox while the runner's host confines the chat, and the
+/// brokered git judges what it would write as the chat's sandbox would.
+#[test]
+fn a_chat_its_host_started_confined_is_sandboxed_whatever_the_project_says() {
+    let (_dir, root) = tree();
+    std::fs::write(crate::names::manifest(&root), "").unwrap();
+    let mut confined = asker(Some(&root));
+    assert_eq!(commit::sandboxed(&root, &confined), Ok(false));
+    confined.confined = true;
+    assert_eq!(commit::sandboxed(&root, &confined), Ok(true));
+    // Started without the sandbox by the person, it is not, however it was held.
+    confined.unsandboxed = true;
+    assert_eq!(commit::sandboxed(&root, &confined), Ok(false));
+}
+
 #[test]
 fn a_shell_tab_or_a_chat_started_without_the_sandbox_has_no_host_limit() {
     // Neither reads the manifest: a shell is the operator's own, and the opt-out is a person's.
