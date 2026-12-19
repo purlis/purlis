@@ -139,6 +139,13 @@ pub trait Code: Send + Sync + 'static {
         self.take(project, repo, bundle, refs, checkout)
     }
 
+    /// Whether [`Code::take_cut`] records a cut (#9929): the host says it cuts
+    /// ([`session::Ability::CutsShallow`]) only where it does, so a window sends a binary that
+    /// records none the whole history, as before 1.118.
+    fn records_cuts(&self) -> bool {
+        false
+    }
+
     /// Bundle the branches of the repository at `repo` in the project at `project` into `into`,
     /// leaving out what `have` reaches. Answers the branches, and whether it wrote a bundle.
     fn give(

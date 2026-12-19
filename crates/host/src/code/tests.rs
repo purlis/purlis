@@ -77,6 +77,8 @@ struct Recorded {
     fetch_runs_on: Arc<std::sync::atomic::AtomicBool>,
     /// What each take was told to record as cut first (1.118, #9929).
     cuts: Arc<Mutex<Vec<Vec<String>>>>,
+    /// Whether it says it records no cut, as a binary of before 1.118 does (#9929).
+    records_no_cut: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// One forge fetch the runner's binary was asked for.
@@ -218,6 +220,12 @@ impl Code for Recorded {
     ) -> Result<Vec<CodeRef>, Refusal> {
         self.cuts.lock().unwrap().push(shallow.to_vec());
         self.take(project, repo, bundle, refs, checkout)
+    }
+
+    fn records_cuts(&self) -> bool {
+        !self
+            .records_no_cut
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn give(
@@ -1271,6 +1279,30 @@ async fn heads_held_answers_the_runners_abilities() {
         ]
     );
     assert_eq!(held.abilities, session::ABILITIES);
+}
+
+/// #9929: **a host whose code records no cut does not say it cuts**, so a window sends it the
+/// whole history and never a cut it would refuse.
+#[tokio::test]
+async fn a_host_whose_code_records_no_cut_does_not_say_it_cuts() {
+    let runner = a_runner();
+    runner
+        .recorded
+        .records_no_cut
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (client, _streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+
+    let held = tokio::time::timeout(PATIENCE, client.heads_held(PROJECT, REPO))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(
+        !held.abilities.contains(&session::Ability::CutsShallow),
+        "{:?}",
+        held.abilities
+    );
 }
 
 /// **A host that keeps no partial sends does not say it resumes** (#9353).
