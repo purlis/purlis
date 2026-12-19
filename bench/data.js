@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797667064954,
+  "lastUpdate": 1797667744740,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80556,6 +80556,48 @@ window.BENCHMARK_DATA = {
             "value": 102.23460949999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.468, 101.953, 102.235, 102.489, 102.704 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "817bdbcb18d8b3da4e11fef5c7504a60a2f3df0e",
+          "message": "Phone layout: inbox, answer card, report, diff and a masked screen (#9763) (#9927)\n\n* Operator workflow: the kind run starts for the client protocol crate too (#9758)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA25299MDA3J605FV8Z2G601\nPurlis-Persona: steward\n\n* Pairing: the first full CI run's failures fixed (#9758, #9759, #9760)\n\nThe app's phone commands answer through the door from their own bodies, and the UI RPC's\nclient has the phones' types as the generator writes them. The whole command line is parsed in\ntests on a stack as deep as the main thread's. The tests that list every scope, dialog, live\nregion, settings group and palette row know the phones' ones, and a chat's connection to the\nphones' route is expected refused at once, never held to be asked about. Story pictures are\nthe pull request's own stories run's.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2K4XDYCY9SBT0YEXWD6XGZ\nPurlis-Persona: steward\n\n* Phone layout: the Inbox, on the home's snapshot (#9763)\n\nThe layout is drawn from the client protocol's snapshot and reaches the home through one\ninterface, so it runs on sample data now and on the link later. A test reads the crate's\nrecorded frames, so a field or an outcome it adds is noticed here.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2TZNMYBPS3BWN8CB92C762\nPurlis-Persona: steward\n\n* Buttons and list rows: a finger's size, at least 44 px (#9763)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2TZNMYBPS3BWN8CB92C762\nPurlis-Persona: steward\n\n* Phone layout: an ask, its answers and the phone's unlock (#9763)\n\nAn Allow waits for the ask to have stood and for the phone's unlock; an unlock that answers\nafter Cancel, after the ask changed or after the card has gone sends nothing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2TZNMYBPS3BWN8CB92C762\nPurlis-Persona: steward\n\n* Phone layout: a chat's report (#9763)\n\nWhat could not be masked is not shown, and is said to be read on the computer.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2TZNMYBPS3BWN8CB92C762\nPurlis-Persona: steward\n\n* Phone layout: what a branch changed, in one column (#9763)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2TZNMYBPS3BWN8CB92C762\nPurlis-Persona: steward\n\n* Phone layout: a chat's masked screen, and the layout that holds them all (#9763)\n\nOne screen at a time at phone width, the Inbox beside what is open where there is room.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2TZNMYBPS3BWN8CB92C762\nPurlis-Persona: steward\n\n* Phone layout: cite #9913 for what protocol 1.0 does not send, and name home.test.ts a Rust reader (#9763)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5HJ4K4887959B3646DMYA2\nPurlis-Persona: steward\n\n* Phone layout: the story baselines its own stories run drew (#9763)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5HJ4K4887959B3646DMYA2\nPurlis-Persona: steward\n\n* CI: the web job's part 2 runs the phone's Rust reader, home.test.ts (#9763)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5HJ4K4887959B3646DMYA2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T07:08:25Z",
+          "tree_id": "141c2ccc36d0ed6aa2e8c59658bb2e7aa377b077",
+          "url": "https://github.com/purlis/purlis/commit/817bdbcb18d8b3da4e11fef5c7504a60a2f3df0e"
+        },
+        "date": 1797667727660,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.558818,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.559, 0.559, 0.561, 0.564 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2482495,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.216, 16.226, 16.248, 16.255, 16.261 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.49936149999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.029, 100.071, 100.499, 101.221, 101.948 ms"
           }
         ]
       }
