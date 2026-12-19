@@ -3,14 +3,15 @@
 purlis's client on a phone (#9910, milestone M82 · Phone inbox; the spec is
 [`docs/phone-inbox.md`](../docs/phone-inbox.md)). It is a thin native shell that shows the window's
 own interface from its bundle, and a bridge to the client protocol's Rust. It pairs with a computer
-(#9911) and shows an empty inbox. The live link to a home (#9912) comes next.
+(#9911), then shows what that computer waits on, live, and sends the person's answers, messages
+and stops (#9912).
 [`TRIAL.md`](TRIAL.md) is what the trial that came before it found (#9761).
 
 | Where | What |
 |---|---|
 | `web/` | The page. It is built from the window's own theme, stylesheet and component families in `app/src`, with an entry and a layout of its own |
-| `bridge/` | The Rust that Swift calls: functions over `crates/client-protocol`, and the phone's own copy of the pairing link (`pairing.rs`, `link.rs`, `websocket.rs`), tested against the home's own end. A Cargo workspace of its own, so the desktop's build, lint and tests never reach it |
-| `App/` | The Swift shell: one web view over the page in the bundle, a closed list of questions the page may ask (`Bridge.swift`), the camera that reads a pairing code (`Scanner.swift`), the keys (`Keys.swift`) and the pairing's connection (`Pairer.swift`) |
+| `bridge/` | The Rust that Swift calls: functions over `crates/client-protocol`, the phone's own copy of the pairing link (`pairing.rs`, `link.rs`, `websocket.rs`) and of a paired phone's link (`phone_link.rs`), and its client of the home (`client.rs`), each tested against the home's own end. A Cargo workspace of its own, so the desktop's build, lint and tests never reach it |
+| `App/` | The Swift shell: one web view over the page in the bundle, a closed list of questions the page may ask (`Bridge.swift`), the camera that reads a pairing code (`Scanner.swift`), the keys (`Keys.swift`), the pairing's connection (`Pairer.swift`) and the live link (`Linker.swift`) |
 | `Tests/` | Unit tests of the native half: the bridge's answers, from Rust |
 | `UITests/` | The app as a person meets it, on a simulator |
 | `build.sh` | Makes `dist/`: the page and its licence notices, the launch screen's colour, the Rust library and the Swift that UniFFI generates |
@@ -28,8 +29,9 @@ sh ios/test.sh
 ```
 
 To run it from Xcode instead, run `sh ios/build.sh` first, then open `ios/Purlis.xcodeproj`.
-`build.sh aarch64-apple-ios` builds the library for a real iPhone. Signing for one is #9762: the
-project names no team, and CI builds for the simulator alone.
+`build.sh aarch64-apple-ios` builds the library for a real iPhone. The project names no team, and
+CI builds for the simulator alone; [Try it on your own iPhone](#try-it-on-your-own-iphone) signs it
+with yours.
 
 ## The C interface, and its `unsafe`
 
@@ -60,10 +62,69 @@ unlock. Swift carries the connection with Network's TCP, never over a cellular n
 them, then `paired` or why not. Only a pairing that pairs takes the place of the one the phone
 had; one that does not forgets its own key set, unless the phone introduced itself and the
 connection ended before the computer said, when the set is kept for #9912's ordinary link to find
-out (ADR 0136 §4, step 10). Remove pairing forgets it on the phone; the computer
-keeps its record until the person removes it there, and the signed removal over the link is
-#9912's.
+out (ADR 0136 §4, step 10). A pairing that pairs, and Remove pairing, forget every other key set
+kept aside for that computer, so a removed pairing never comes back. Keychain items are updated in
+place.
 - Nothing the page keeps outlives the app's run.
+
+## The live link
+
+As ADR 0135 and ADR 0136 §3 and §6 have it (#9912). While the app is in front, `Linker.swift` keeps
+a connection to the computer, at the address it pinned and, every other try, by its Bonjour name;
+after a lost link it tries again, waiting longer each time up to half a minute. Every byte on it is
+Rust's `Client`: the WebSocket asking for `purlis-phone.1`, the hello, Noise `XK` to the key pinned
+at pairing, the device key's signature over the handshake (no unlock), then the client protocol.
+
+- **The view.** Rust follows from the cursor it read to, applies each change, and hands the page
+  the whole snapshot each time it moves. While the computer cannot be reached, the page keeps the
+  last one and the layout says so and offers no answer. A link that hears nothing for 30 seconds
+  is taken as gone.
+- **An action.** The page names what it acts on; Rust makes the action from its own view, so the
+  words the unlock asks for, and the bytes the signing key signs, are the computer's. An Allow, a
+  message and Remove pairing ask for the phone's unlock; a Deny and a stop do not. Each action
+  keeps its id until its outcome comes, and goes again under it on the next link, once the
+  computer has had its settle time; an Allow with no outcome after five minutes is dropped.
+- **Remove pairing** sends the signed `remove_this_phone` where the computer is reached, then
+  forgets the pairing here; where it is not, the computer keeps the phone until the person removes
+  it there.
+- **A pairing that introduced itself and heard nothing** is tried on an ordinary link where the
+  phone has no pairing for that computer (ADR 0136 §4, step 10), and becomes the pairing if it is
+  let in. It never takes the place of a pairing the phone has. Such a phone never heard its own
+  device id, so it reads but cannot act until it pairs again.
+- **Not yet:** a chat's report, changes and screen (#9913), starting a chat, replies and marks.
+
+## Try it on your own iPhone
+
+You need a Mac with Xcode, an iPhone with a passcode set, a free or paid Apple developer account
+signed in to Xcode (Xcode > Settings > Accounts), and purlis on the same Mac or another computer
+on the same Wi-Fi network as the phone.
+
+1. **Build what Xcode takes in**, for a real iPhone: `npm ci` in `app/`, then
+   `rustup target add aarch64-apple-ios` once, then `sh ios/build.sh aarch64-apple-ios`.
+2. **Open `ios/Purlis.xcodeproj`.** Choose the **Purlis** target, then **Signing & Capabilities**.
+   Keep **Automatically manage signing** on, and choose your own team under **Team**. With a free
+   account, change **Bundle Identifier** to one of your own, such as `dev.purlis.phone.yourname`:
+   `dev.purlis.phone` is taken.
+3. **Connect the iPhone** by cable, unlock it, and choose it as the run destination at the top of
+   the window. The first time, turn on **Developer Mode** on the phone (Settings > Privacy &
+   Security > Developer Mode) and restart it as it asks.
+4. **Press Run** (⌘R). With a free account, the phone first refuses an app from an untrusted
+   developer: trust yours in Settings > General > VPN & Device Management, then run again.
+5. **On the computer, open purlis's Settings > Phones**, turn on **Let phones connect**, choose the Wi-Fi network under **Network**, and
+   choose **Pair a phone**.
+6. **On the phone, choose Scan pairing code**, allow the camera and the local network when asked,
+   scan the code, unlock when asked, and type the six digits the phone shows into the computer.
+7. **The phone shows the computer's Inbox.** Make a chat ask for something on the computer: the
+   ask appears on the phone without reopening the app. Open it and press **Allow once** (the phone
+   asks for Face ID or the passcode) or **Deny**, and the chat goes on once. Open a running chat to
+   send it a message (after the unlock) or stop it.
+8. **Turn Wi-Fi off on the phone, or quit purlis on the computer:** the Inbox says the computer
+   can't be reached and offers no answer, and comes back by itself once it can.
+9. **This phone's pairing > Remove pairing** removes the phone on the computer too, after the
+   unlock.
+
+Run `sh ios/build.sh aarch64-apple-ios` again after each change to the page or the Rust. To go back
+to the simulator, run `sh ios/build.sh` (or `sh ios/test.sh`).
 
 ## Licences
 
