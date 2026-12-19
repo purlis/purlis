@@ -1022,6 +1022,45 @@ fn a_runner_chat_whose_host_opens_forge_streams_is_wired_to_doors_held_with_its_
     assert_eq!(host.held.borrow().len(), 1, "its doors, held with it");
 }
 
+/// **#10019: a runner chat wired to its doors starts with the route its host's git reads**: the
+/// host runs the chat's `purlis worktree update` only through the route it reads from the
+/// environment the chat started with (#9923), so a chat started without it has every update
+/// refused as having no route.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_runner_chat_wired_to_its_doors_starts_with_the_route_its_hosts_git_reads() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let opens: purlis_session_protocol::forge::Opens = std::sync::Arc::new(|_| {
+        let (near, _far) = std::os::unix::net::UnixStream::pair()?;
+        Ok(near)
+    });
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        opens: Some(opens),
+        ..Host::default()
+    };
+
+    let launch = composed_starting(
+        &project,
+        &on_a_runner_with_its_forge_route(),
+        a_sandboxed_opencode_start(&project),
+        &project.kit(),
+        &host,
+    )
+    .expect("composed");
+
+    let route = purlis_core::forgewire::this_chats_git_route(
+        &|name: &str| set(&launch, name),
+        Path::new("/usr/local/bin/purlis"),
+    );
+    assert!(
+        matches!(route, Some(Ok(_))),
+        "{route:?} in {:?}",
+        launch.set
+    );
+}
+
 /// #2636: the line a sandboxed Claude Code start is composed with is read as Claude Code's own
 /// sandbox, by the line alone, with no confinement counted.
 #[test]

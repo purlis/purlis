@@ -9,7 +9,7 @@ import { lazy, Suspense, useCallback } from "react";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import { RowLabel, RowTrail } from "../ui/list/Row";
-import type { ChangedFile, Home } from "./home";
+import { drawn, type ChangedFile, type Home } from "./home";
 import { PhonePage, type Back } from "./Page";
 import { Reading } from "./Reading";
 import { oneLine } from "./said";
@@ -78,7 +78,7 @@ export function ChangesPage({
 }
 
 export function FilePage({ file, back }: { file: ChangedFile; back: Back }) {
-  const { diff } = file;
+  const diff = drawn(file.diff);
   const path = oneLine(file.path);
   return (
     <PhonePage title={path} back={back}>

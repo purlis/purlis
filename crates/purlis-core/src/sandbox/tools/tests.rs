@@ -1684,6 +1684,47 @@ fn an_undeclared_glab_gets_a_shim_that_says_to_sign_in_and_exits_1() {
     let _ = std::fs::remove_dir_all(system);
 }
 
+/// #9986: a tool named `GLAB` is no `glab`, so the guard is still written, and after every
+/// tool's shim: where case is ignored, as on macOS, the two are one file and it is the guard's,
+/// so `glab` never runs the tool's program with its values without its own line.
+#[cfg(not(feature = "forge-wiring"))]
+#[test]
+fn a_tool_named_glab_in_another_case_never_takes_the_place_of_the_guard() {
+    let root = outside_temp("glab-case-root");
+    let system = outside_temp("glab-case-system");
+    program(&system, "glab");
+    let purlis = Path::new("/usr/local/bin/purlis");
+    let mut upper = Tool {
+        program: Some("glab".to_owned()),
+        ..Tool::one("GLAB", "forge", "GITLAB_TOKEN", Handed::Env, "token")
+    };
+    upper.host = Some("gitlab.example.com".to_owned());
+    let resolved = resolve(
+        &root,
+        "devops",
+        &[upper],
+        &Locks::none(),
+        std::slice::from_ref(&system),
+        &[],
+    );
+
+    let guarded = guard_forges(resolved, &root, "devops").expect("tools");
+
+    assert_eq!(
+        guarded.guards,
+        [("glab".to_owned(), super::GLAB_SIGN_IN_SAID.to_owned())]
+    );
+    let written = guarded.write(purlis).expect("written").expect("shims");
+    let guard = std::fs::read_to_string(written.bin.join("glab")).expect("the guard");
+    assert!(guard.contains("exit 1"), "{guard}");
+    assert!(
+        !guard.contains(&purlis.display().to_string()),
+        "the guard runs nothing: {guard}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(system);
+}
+
 /// A persona's declared `glab` has its own shim, which a guard never replaces; with another tool
 /// ready, the guard sits in the same folder and a start without it takes it away again.
 #[cfg(not(feature = "forge-wiring"))]

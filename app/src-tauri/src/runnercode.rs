@@ -1144,15 +1144,22 @@ fn folder_of(root: &Path, rel: &str) -> Result<std::path::PathBuf, String> {
     }
 }
 
-/// **Send every clone of `workspace`** to the runner, before a chat starts there.
+/// **Send every clone of `workspace`** to the runner, before a chat starts there, but for the
+/// clone named `leaving`, whose branch folder the chat stands in (#10018): that branch goes on its
+/// own ([`send_branch`]), and the clone's own checkout, often a `main` left far behind, would put
+/// a second tree and a stale cut on the runner.
 pub(crate) fn send_workspace(
     link: &HostLink,
     project: &str,
     root: &Path,
     workspace: &str,
+    leaving: Option<&str>,
     sent: &Sent,
 ) -> Result<(), String> {
     for rel in clones_of(root, workspace) {
+        if leaving.is_some() && rel.rsplit('/').next() == leaving {
+            continue;
+        }
         send(link, project, root, &rel, sent)?;
     }
     Ok(())

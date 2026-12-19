@@ -113,14 +113,15 @@ import { Onboarding } from "./Onboarding";
 import { useGitPresence } from "./gitPresence";
 import { useOnboarding } from "./useOnboarding";
 import { SettingsTab } from "./settings/SettingsTab";
-import {
-  askSettingsLink,
-  levelOf,
-  linkToGroup,
-  settingsPlace,
-  type SettingsLink,
-} from "./settings/links";
+import { levelOf, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
 import { enterSettings } from "./settings/entering";
+import {
+  hearSettingsShown,
+  showSettings,
+  showSettingsLink,
+  type SettingsAt,
+  type SettingsOrigin,
+} from "./settings/show";
 import { machineChanged, whenRecentSettled } from "./settings/thisMachine";
 import { useExtensionsOn, useExtensionsOnUnread } from "./extensionsOn";
 import { useProjectTheme } from "./projectTheme";
@@ -380,22 +381,28 @@ function App() {
   const focusMode = useFocusMode();
   const toggleFocusMode = focusMode.toggle;
   /**
-   * The last ask for a project's Settings tab at the Project level (SE-19, #1213; the retired
-   * Project settings page before it, charter-app#252): which project, and a count so
-   * that asking twice opens it twice — the second ask brings forward a tab the operator may
-   * have left behind. The project's own `PlaneView` opens it, because its tabs are its own.
+   * **The window's one Settings state** (#9997, spec #9987 § Window state): what the last way
+   * into Settings asked for (`settings/show.ts`), the target project it resolved to, and a count
+   * so that asking twice opens it twice, the second ask bringing forward a tab the person may
+   * have left behind. With a project, that project's own `PlaneView` opens its Settings tab,
+   * because its tabs are its own. With none, `shows` draws Settings at You where the opener is,
+   * because there is no strip to open a tab on and a text size is still worth changing.
    */
-  const [settingsAsk, setSettingsAsk] = useState<{ plane: PlaneId; at: number }>();
+  const [settings, setSettings] = useState<WindowSettings>({
+    level: "you",
+    shows: false,
+    asked: 0,
+  });
   /**
    * How many times the project switcher has been asked for from outside the palette (FR-27) —
-   * the title bar's button, or the row run from a menu. A count, `settingsAsk`'s shape, so that
-   * asking twice opens it twice; the palette opens on each new value.
+   * the title bar's button, or the row run from a menu. A count, so that asking twice opens it
+   * twice; the palette opens on each new value.
    */
   const [switcherAsk, setSwitcherAsk] = useState(0);
   /**
-   * The last file ⌘P was asked to open (FM-7): its project, its branch, its path and a count,
-   * the shape `settingsAsk` has. The project's own `PlaneView` opens its file tab, because its
-   * tabs are its own; the window brings the project to the front first.
+   * The last file ⌘P was asked to open (FM-7): its project, its branch, its path and a count.
+   * The project's own `PlaneView` opens its file tab, because its tabs are its own; the window
+   * brings the project to the front first.
    */
   const [fileAsk, setFileAsk] = useState<{
     plane: PlaneId;
@@ -429,22 +436,12 @@ function App() {
     }));
   }, []);
   useJumpAsks(jumped);
-  /** The last ask for a project's Saving tab (charter-app#294), the same shape as `settingsAsk`. */
+  /** The last ask for a project's Saving tab (charter-app#294): which project, and a count. */
   const [savingAsk, setSavingAsk] = useState<{ plane: PlaneId; at: number }>();
   const [poolSetupAsk, setPoolSetupAsk] = useState<{ plane: PlaneId; at: number }>();
   /** The last ask for the Licences tab from About (#1719): the project in front when it was
    *  asked, which opens it, as Saving's ask is. */
   const [licencesAsk, setLicencesAsk] = useState<{ plane: PlaneId; at: number }>();
-  /**
-   * The last ask for the Settings tab (SE-16), the same shape as `settingsAsk`: the project in
-   * front when it was asked, whose strip the tab opens on. It opens at that project's focused
-   * level (SE-23) — its focused workspace's, else the project's — which only that project knows,
-   * so the project answers the ask (`PlaneView`). With no project open it is You, at the opener.
-   */
-  const [settingsTabAsk, setSettingsTabAsk] = useState<{ plane: PlaneId; at: number }>();
-  /** The same, for the Settings tab at the You level (SE-23's Your settings…): on the project in
-   *  front's strip, since You is the machine's and any strip will do. */
-  const [yourSettingsAsk, setYourSettingsAsk] = useState<{ plane: PlaneId; at: number }>();
   /** The Inbox the title bar's ✋ asked for (#1692, I-2): the project it opens on, and a count;
    *  and the chat whose group it opens at, for a clicked notification (#1694). */
   const [inboxAsk, setInboxAsk] = useState<{
@@ -455,18 +452,8 @@ function App() {
     update?: string;
   }>();
   /**
-   * The last link into a Settings group the window followed (SE-22): the project in front, the
-   * link, and a count. Its own ask and not `settingsTabAsk`, because a link names its level and
-   * Settings… opens at whatever level ⌘, decides.
-   */
-  const [settingsLinkAsk, setSettingsLinkAsk] = useState<{
-    plane: PlaneId;
-    link: SettingsLink;
-    at: number;
-  }>();
-  /**
    * The first chat a repo opened into the local project asks for (FR-4): the workspace named
-   * after the repo, the clone the chat starts in, and a count, the shape `settingsAsk` has.
+   * after the repo, the clone the chat starts in, and a count.
    * `plane` is the project once it is open; until the trust question about it is answered it
    * is `null` and `asking` names the path that question is about. The project's own
    * `PlaneView` starts the chat, because the picker and the tabs are its own.
@@ -492,9 +479,6 @@ function App() {
   const [repoForgeAsk, setRepoForgeAsk] = useState<ForgeAsk>();
   /** The New project dialog's, for either of its forms. */
   const [createForgeAsk, setCreateForgeAsk] = useState<ForgeAsk>();
-  /** Settings asked for with no project in front: drawn where the opener is, because there is
-   *  no strip to open a tab on and a text size is still worth changing. */
-  const [settingsAlone, setSettingsAlone] = useState(false);
   /** Where the window's own lines are listed while no project is in front: the top of the
    *  opener's page (D-LB-1). Unset, they stand under the title bar. */
   const [windowLinesAt, setWindowLinesAt] = useState<HTMLDivElement | null>(null);
@@ -1334,6 +1318,44 @@ function App() {
     });
   }, []);
 
+  /**
+   * **Where every way into Settings lands** (#9997, `settings/show.ts`): the window resolves
+   * the target project (the one asked for, else the one in front), brings it to the front, and
+   * records the ask in its one Settings state, which that project's `PlaneView` opens as a tab.
+   * With no project open, only You can be shown: its group is linked at You's place and Settings
+   * is drawn where the opener is. A chat origin is given the tab window the press was in.
+   */
+  const tabWindowNumber = tabWindow?.number;
+  useEffect(
+    () =>
+      hearSettingsShown((at: SettingsAt) => {
+        const front = inFrontNow.current;
+        const plane = at.plane ?? front;
+        const origin: SettingsOrigin | undefined =
+          at.origin === undefined ? undefined : { ...at.origin, window: tabWindowNumber };
+        if (plane === undefined) {
+          if (at.level !== "you") return;
+          const link = at.link;
+          if (link !== undefined)
+            linkToGroup(settingsPlace("you"), link.group, link.setting, link.control);
+          setSettings((was) => ({ level: "you", link, origin, shows: true, asked: was.asked + 1 }));
+          enterSettings(settingsPlace("you"));
+          return;
+        }
+        if (plane !== front) setShowing({ at: "plane", plane });
+        setSettings((was) => ({
+          level: at.level,
+          plane,
+          workspace: at.workspace,
+          link: at.link,
+          origin,
+          shows: false,
+          asked: was.asked + 1,
+        }));
+      }),
+    [tabWindowNumber],
+  );
+
   const windowDoes = useMemo<WindowDoing>(
     () => ({
       openProject: () => setShowing({ at: "opener" }),
@@ -1350,10 +1372,7 @@ function App() {
       closeProject,
       moveProject,
       pinProject,
-      openSettings: (plane: string) => {
-        setShowing({ at: "plane", plane });
-        setSettingsAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-      },
+      openSettings: (plane: string) => showSettings({ level: "project", plane }),
       openSaving: (plane: string) => {
         setShowing({ at: "plane", plane });
         setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
@@ -1362,62 +1381,46 @@ function App() {
         setShowing({ at: "plane", plane });
         setPoolSetupAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
       },
+      // ⌘, and Settings… (SE-16) open at the focused level (SE-23): the focused workspace's,
+      // else the project's (the plane root is not a workspace), else You with no project.
       openSettingsTab: () => {
         const plane = inFrontNow.current;
-        if (plane === undefined) showSettingsAlone(setSettingsAlone);
-        else setSettingsTabAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
+        if (plane === undefined) return showSettings({ level: "you" });
+        const focused = reportsNow.current[plane]?.workspaces?.focused;
+        const workspace = focused === undefined || focused === OUTSIDE ? undefined : focused;
+        showSettings(
+          workspace === undefined
+            ? { level: "project", plane }
+            : { level: "workspace", plane, workspace },
+        );
       },
-      openYourSettings: () => {
-        const plane = inFrontNow.current;
-        if (plane === undefined) showSettingsAlone(setSettingsAlone);
-        else setYourSettingsAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-      },
+      openYourSettings: () => showSettings({ level: "you" }),
       quit: () => void commands.askToQuit().catch(() => undefined),
     }),
     [closeProject, moveProject, pinProject, retryProject, toggleFocusMode],
   );
 
   /**
-   * **Follows a link into a You group, or into a project's** (SE-22, `settings/links.ts`). A You
-   * group opens on the strip of the project in front (`PlaneView`'s `settingsLinkAsked`); with
-   * none, the group is shown at You's place and Settings is drawn where the opener is. A
-   * project's group — what an alert about that project names in its Inbox (NO-6) — brings that
-   * project to the front and opens its Settings there. Never through Settings… (⌘,), which
-   * opens at the level that is focused rather than the one the link names.
+   * **Follows a link into a You group, or into a project's** (SE-22, `settings/links.ts`): a
+   * You group opens in the project in front, or where the opener is with none. A project's
+   * group — what an alert about that project names in its Inbox (NO-6) — brings that project to
+   * the front and opens its Settings there; one about no project opens nothing. Never through
+   * Settings… (⌘,), which opens at the level that is focused rather than the one the link names.
    */
   const openSettingsAt = useCallback((group: string, about?: PlaneId, setting?: string) => {
     const level = levelOf(group);
     // The setting itself, where the row names one: the link focuses its control (#1289).
     const link: SettingsLink = setting === undefined ? { group } : { group, setting };
-    if (level === "project" && about !== undefined) {
-      setShowing({ at: "plane", plane: about });
-      setSettingsLinkAsk((was) => ({ plane: about, link, at: (was?.at ?? 0) + 1 }));
-      return;
-    }
-    if (level !== "you") return;
-    const plane = inFrontNow.current;
-    if (plane === undefined) {
-      linkToGroup(settingsPlace("you"), group, setting);
-      showSettingsAlone(setSettingsAlone);
-    } else setSettingsLinkAsk((was) => ({ plane, link, at: (was?.at ?? 0) + 1 }));
+    if (level === "project" && about !== undefined) showSettingsLink(link, about);
+    else if (level === "you") showSettingsLink(link);
   }, []);
 
   /**
    * **Follows a refusal's way to its setting** (#1201): the link beside the last action's words,
-   * on the line under the title bar or in the palette. Into the project in front's window, which
-   * opens that level's Settings tab at the group; with none, a You group is shown where the
-   * opener is.
+   * on the line under the title bar or in the palette, in the project in front, at the link's
+   * level and group. A refusal of the person's own action has no origin (spec #9987).
    */
-  const followSaid = useCallback((link: SettingsLink) => {
-    const plane = inFrontNow.current;
-    if (plane !== undefined) {
-      askSettingsLink(plane, link);
-      return;
-    }
-    if (levelOf(link.group) !== "you") return;
-    linkToGroup(settingsPlace("you"), link.group, link.setting, link.control);
-    showSettingsAlone(setSettingsAlone);
-  }, []);
+  const followSaid = useCallback((link: SettingsLink) => showSettingsLink(link), []);
 
   /** What the alerts' ways out do in the window (NO-6), from whichever project's Inbox. */
   const alertsDo = useMemo<InboxAlertsDo>(
@@ -1705,7 +1708,7 @@ function App() {
     inFrontNow.current = inFront;
     // A project arriving ends the stand-in: from here Settings is a tab, and the opener a later
     // close brings back must be the opener rather than a Settings left behind.
-    if (inFront !== undefined) setSettingsAlone(false);
+    if (inFront !== undefined) setSettings((was) => (was.shows ? { ...was, shows: false } : was));
   }, [inFront]);
   // The profiles of the project the palette is over are read as it opens, and again when another
   // project comes to front under it (#1201); never as it closes (#4351).
@@ -3218,7 +3221,7 @@ function App() {
           dismissal or the session bus's answer is never lost when a project comes or goes. */}
               <NoticeList
                 into={
-                  openerUp && !settingsAlone
+                  openerUp && !settings.shows
                     ? windowLinesAt
                     : inFront !== undefined
                       ? (inboxLinesAt ?? undefined)
@@ -3226,7 +3229,7 @@ function App() {
                 }
                 onCount={onWindowLines}
                 at={
-                  openerUp && !settingsAlone
+                  openerUp && !settings.shows
                     ? "page"
                     : inFront !== undefined && inboxLinesAt != null
                       ? "lines"
@@ -3293,7 +3296,7 @@ function App() {
                   .filter((gone) => !goneDismissed.has(gone.path))
                   .filter(
                     (gone) =>
-                      !(openerUp && !settingsAlone) ||
+                      !(openerUp && !settings.shows) ||
                       (openerGone !== "unread" && !openerGone.includes(gone.path)),
                   )
                   .map((gone) => (
@@ -3323,7 +3326,7 @@ function App() {
                 <ForgeSignInEnded />
                 {/* Whether purlis may send reports, asked once on this machine (#5688), once the
                 launch has settled and while no other question has the window. */}
-                {launch !== undefined && !restoring && !settingsAlone && (
+                {launch !== undefined && !restoring && !settings.shows && (
                   <ReportConsentAsk quiet={approving.length > 0 || asking} />
                 )}
                 {/* Asked again once, after the next crash, for someone who chose Not now (#5700). */}
@@ -3352,7 +3355,7 @@ function App() {
             flashed up in between would be purlis telling a newcomer there is nothing here half
             a second before eight projects arrive.
             Inside the window's list, so the welcome's own lines are listed with the window's. */}
-                {openerUp && !settingsAlone && (
+                {openerUp && !settings.shows && (
                   <div className="body">
                     <div className="panes">
                       <WindowLinesAt.Provider value={setWindowLinesAt}>
@@ -3414,21 +3417,12 @@ function App() {
                     contributed={contributedPanels}
                     views={extensionViews}
                     commands={extensionCommands}
-                    settingsAsked={settingsAsk?.plane === plane ? settingsAsk.at : undefined}
+                    settingsShown={settings.plane === plane ? settings : undefined}
                     savingAsked={savingAsk?.plane === plane ? savingAsk.at : undefined}
                     poolSetupAsked={poolSetupAsk?.plane === plane ? poolSetupAsk.at : undefined}
                     licencesAsked={licencesAsk?.plane === plane ? licencesAsk.at : undefined}
                     focusMode={focusMode.on}
                     tabWindow={tabWindow?.number}
-                    settingsTabAsked={
-                      settingsTabAsk?.plane === plane ? settingsTabAsk.at : undefined
-                    }
-                    settingsLinkAsked={
-                      settingsLinkAsk?.plane === plane ? settingsLinkAsk : undefined
-                    }
-                    yourSettingsAsked={
-                      yourSettingsAsk?.plane === plane ? yourSettingsAsk.at : undefined
-                    }
                     firstChatAsked={firstChat?.plane === plane ? firstChat : undefined}
                     shellAsked={shellAsk?.plane === plane ? shellAsk : undefined}
                     fileAsked={fileAsk?.plane === plane ? fileAsk : undefined}
@@ -3452,13 +3446,15 @@ function App() {
               ))}
 
               {/* Settings drawn where the opener is, with no project open (#1206). */}
-              {openerUp && settingsAlone && (
+              {openerUp && settings.shows && (
                 <div className="body">
                   <div className="panes">
                     <section className="view-pane" aria-label={SETTINGS_TAB_TITLE}>
                       <header className="view-head">
                         <h2>{SETTINGS_TAB_TITLE}</h2>
-                        <Button onPress={() => setSettingsAlone(false)}>Done</Button>
+                        <Button onPress={() => setSettings((was) => ({ ...was, shows: false }))}>
+                          Done
+                        </Button>
                       </header>
                       <div className="view-body">
                         <SettingsTab />
@@ -3585,13 +3581,11 @@ function calledOn(plane: string): string {
   return parts[parts.length - 1] ?? plane;
 }
 
-/**
- * Settings drawn where the opener is, with no project open: a way into it, so the keyboard
- * goes there too (#1206, `settings/entering.ts`).
- */
-function showSettingsAlone(show: (alone: boolean) => void): void {
-  show(true);
-  enterSettings(settingsPlace("you"));
-}
+/** The window's one Settings state (#9997): `settings` in `App` says what each part is for. */
+type WindowSettings = SettingsAt & {
+  /** Settings is drawn by the window itself: the no-project stand-in today, the cover in 4b. */
+  shows: boolean;
+  asked: number;
+};
 
 export default App;

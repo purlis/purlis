@@ -3522,3 +3522,22 @@ fn a_phones_message_is_taken_back_once_the_line_typed_for_it_is_not_taken() {
     assert!(!ledger.talk.holds(5, number));
     assert!(ledger.talk.from_person(5).is_empty());
 }
+
+#[test]
+fn what_a_phone_may_read_a_chat_said_is_only_what_was_heard_since_its_start() {
+    let mut ledger = Ledger::default();
+    ledger.said_last(7, "Before the restart.".to_owned());
+    let started = std::time::Instant::now();
+    assert_eq!(ledger.last_said_since(7, started), None);
+    ledger.said_last(7, "After it.".to_owned());
+    assert_eq!(ledger.last_said_since(7, started), Some("After it."));
+}
+
+#[test]
+fn words_a_board_from_the_session_host_handed_back_are_never_what_a_phone_may_read() {
+    let mut ledger = Ledger::default();
+    let started = std::time::Instant::now();
+    ledger.said_again(7, vec!["An earlier process heard this.".to_owned()]);
+    assert_eq!(ledger.last_said(7), Some("An earlier process heard this."));
+    assert_eq!(ledger.last_said_since(7, started), None);
+}

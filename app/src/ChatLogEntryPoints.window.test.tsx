@@ -29,7 +29,7 @@ import { aTabForEachChat } from "./laidOut.testkit";
 import { forgetInbox } from "./inboxRules";
 import { chatList, pressMenuPath } from "./menus.testkit";
 import { forgetProjectViews } from "./projectViews";
-import { askSettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { findTree } from "./ui/tree/tree.testkit";
 import { showThePanel, stripNamed } from "./test-strips";
 
@@ -413,10 +413,10 @@ describe("the Chat log opens from each of its five entry points", () => {
     await screen.findAllByTestId("pane");
 
     act(() =>
-      askSettingsLink(PLANE, {
-        group: "project.sandbox.network",
-        setting: "project.sandbox.network.blocked",
-      }),
+      showSettingsLink(
+        { group: "project.sandbox.network", setting: "project.sandbox.network.blocked" },
+        PLANE,
+      ),
     );
     const log = await screen.findByRole("list", { name: "Blocked log" }, { timeout: 3000 });
     const [row] = within(log).getAllByRole("listitem");

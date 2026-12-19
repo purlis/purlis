@@ -12,7 +12,15 @@ import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import { RowBelow, RowLabel, RowTrail } from "../ui/list/Row";
 import { inOrder, type Shown } from "./home";
-import { ago, askerSaid, chatSaid, oneLine, projectSaid, standingSaid } from "./said";
+import {
+  NOT_MASKED_SAID,
+  ago,
+  askerSaid,
+  chatSaid,
+  oneLine,
+  projectSaid,
+  standingSaid,
+} from "./said";
 
 const waitingSaid = (count: number) =>
   count === 1 ? "1 ask waits for you" : `${count} asks wait for you`;
@@ -29,7 +37,8 @@ export function PhoneInbox({
   onAsk: (ask: string) => void;
   onChat: (chat: string) => void;
 }) {
-  const { snapshot, finished = [] } = shown;
+  const { snapshot } = shown;
+  const finished = snapshot.finished ?? [];
   const asks = inOrder(snapshot.asks);
   const standing = standingSaid(shown);
   const named = (id: string) => snapshot.chats.find((chat) => chat.chat === id);
@@ -98,8 +107,8 @@ export function PhoneInbox({
             >
               {finished.map((one) => {
                 const chat = named(one.chat);
-                const name = chat === undefined ? "A chat" : chatSaid(chat, shown);
-                const says = oneLine(one.says);
+                const name = chat === undefined ? "A chat" : chatSaid(chat);
+                const says = one.says === undefined ? NOT_MASKED_SAID : oneLine(one.says);
                 return (
                   <ListRow key={one.chat} id={one.chat} textValue={`${name}: ${says}`}>
                     <RowLabel>{name}</RowLabel>
@@ -122,7 +131,7 @@ export function PhoneInbox({
               onAction={(key) => onChat(String(key))}
             >
               {snapshot.chats.map((chat) => {
-                const name = chatSaid(chat, shown);
+                const name = chatSaid(chat);
                 const project = projectSaid(chat.project, shown);
                 const state = chat.state === "running" ? "Running" : "Ended";
                 return (

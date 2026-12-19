@@ -53,6 +53,15 @@ export function Reading<T>({
         }
       />
     );
+  if (!got.read.masked && got.read.tooLarge)
+    return (
+      <EmptyState
+        role="status"
+        variant="panel"
+        headline={`The ${what} is too large to show on a phone`}
+        body="Open the chat on your computer to read it."
+      />
+    );
   if (!got.read.masked)
     return (
       <EmptyState
