@@ -14190,6 +14190,71 @@ fn a_dispatch_to_a_pool_starts_in_its_runners_sandbox_where_your_level_is_no_san
     );
 }
 
+/// **A dispatch to a pool, approved in its card, carries its forge route to the pool's runner**
+/// (#10019): the runner's host runs the chat's `purlis worktree update` only through the route its
+/// start carried (#9923), so a start that carried none had every update refused as having no
+/// route, though the desktop holds one for the project.
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_dispatch_to_a_pool_approved_in_its_card_carries_its_forge_route_to_the_runner() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, config) = planes_keeping_pools(&host, &[]);
+    a_pool_with_its_runner(config.path(), "builds");
+    // The desktop's forge routes, of a project with one repository: each process holds one set,
+    // and nextest runs each test in a process of its own.
+    let forge = tempfile::tempdir().expect("the stand-in forge's folder");
+    let fake = fake_forge::FakeForge::new(forge.path());
+    let routes = tempfile::Builder::new()
+        .prefix("fr")
+        .tempdir()
+        .expect("the routes' folder");
+    crate::forgeroute::install_for_a_test(
+        routes.path().to_path_buf(),
+        PathBuf::from("purlis"),
+        crate::forgeroute::stand_in::seams(
+            &fake,
+            crate::forgeroute::stand_in::Refusing::Nothing,
+            &plane.root,
+            config.path(),
+        ),
+    );
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let ticket = ticket(&held, &id, &tickets, asking);
+    let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+        unreachable!("a dispatch");
+    };
+    ask.runs_on = Some("pool:builds".to_owned());
+    host.on_pool("builds");
+    assert!(matches!(
+        answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {}),
+        Answer::HeldToMove { .. }
+    ));
+    let waiting = held.runner_dispatches().every()[0].id;
+
+    let said = crate::runnerdispatches::approved_keeping(
+        &held,
+        &id,
+        waiting,
+        crate::runnerdispatches::Keep::Chat,
+        None,
+        &|_| {},
+    )
+    .expect("approved, it starts");
+
+    assert!(said.starts_with("Started chat"), "{said}");
+    let named = host.named();
+    assert_eq!(named.len(), 1, "started on the runner: {named:?}");
+    assert!(
+        named[0].1.forge.is_some(),
+        "its start carries the route its runner's host updates it through: {:?}",
+        named[0].1
+    );
+}
+
 /// **A dispatch naming a pool this machine doesn't keep is refused before anyone is asked**
 /// (#4965): no start could take it, so it starts nothing, holds nothing, and the chat is told why
 /// in words, as a word purlis can't read is. A pool this machine keeps still waits for Approve.
