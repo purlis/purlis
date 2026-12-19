@@ -93,6 +93,9 @@ pub struct PoolToolWaits {
     pub declared: String,
     /// The persona's declared line for the tool, whole: what Always allow covers.
     pub line: String,
+    /// The sentences said beside its line where the desktop's Notice says them (T-4, and #9986's
+    /// for a name purlis knows), by its names alone: the program is the runner's, not found here.
+    pub caution: Option<String>,
     /// The day the person always allowed it, and what changed since, where they did.
     pub changed: Option<(u64, Vec<Thing>)>,
     /// When it began to wait, in seconds since 1970.
@@ -929,6 +932,7 @@ fn asked_the_person(
         vault: checked.tool.vault.clone(),
         declared: declared.to_owned(),
         line: checked.declared.whole(),
+        caution: tools::caution(&checked.declared, &[]),
         changed,
         since: waiting.now,
         waited: ask.waited,

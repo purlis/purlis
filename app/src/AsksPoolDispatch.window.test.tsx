@@ -200,6 +200,58 @@ describe("a pool dispatch's start, in its card (#9606)", () => {
   });
 });
 
+describe("a pool dispatch's start, as it goes (#9928)", () => {
+  it("shows the code sent as a bar, with its rate, the time it needs and when it gives up", async () => {
+    mockIPC((cmd) =>
+      cmd === "start_chat_step"
+        ? {
+            name: "code_send",
+            sent: {
+              mib: 120,
+              of_mib: 412,
+              of_kib: 421_888,
+              all: false,
+              kib_per_second: 2048,
+              needs_secs: 146,
+            },
+            gives_up_secs: 540,
+          }
+        : null,
+    );
+    card([
+      {
+        ...POOL_MOVE,
+        options: [],
+        dispatch: { brief: BRIEF, pool: "docker-local", starting: "01STARTING" },
+      },
+    ]);
+
+    const bar = await screen.findByRole("progressbar", { name: "Code sent" });
+    expect(bar).toHaveAttribute("aria-valuenow", "120");
+    expect(bar).toHaveAttribute("aria-valuemax", "412");
+    // The MiB are the bar's to say, once; the line beside it says the pace.
+    const pace = screen.getByText(/^at 2\.0 MiB\/s, about 2 min 26 s to go/);
+    expect(pace).not.toHaveTextContent(/of 412 MiB/);
+    expect(screen.getByText(/gives up in 9 min/)).toBeInTheDocument();
+  });
+
+  it("shows no bar for a step that sends nothing", async () => {
+    mockIPC((cmd) =>
+      cmd === "start_chat_step" ? { name: "hold_project", sent: null, gives_up_secs: null } : null,
+    );
+    card([
+      {
+        ...POOL_MOVE,
+        options: [],
+        dispatch: { brief: BRIEF, pool: "docker-local", starting: "01STARTING" },
+      },
+    ]);
+
+    expect(await screen.findByText("Holding the project…")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+});
+
 describe("a pool dispatch's card, as the review asked (#9922, #9606)", () => {
   it("lists what it would start, never cut: who it runs as, where, and its profile", () => {
     mockIPC(() => null);

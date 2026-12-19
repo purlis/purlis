@@ -19,6 +19,7 @@ import {
 } from "./LockOpenNotice";
 import { windowOnlyResult } from "./uiRpcLink";
 import { DEPLOY_KEYS_SAYS, gapOf } from "./settings/lockRows.testkit";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 
 /** What the core last told of chat 4's repos, which the test sets and the pane re-reads. */
 const held = vi.hoisted(() => ({
@@ -42,9 +43,6 @@ vi.mock("./chatState", async (importOriginal) => {
       ),
   };
 });
-
-const askSettingsLink = vi.hoisted(() => vi.fn());
-vi.mock("./settings/links", () => ({ askSettingsLink }));
 
 const TAGS = "No active ruleset protects every tag.";
 
@@ -131,7 +129,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   held.unlocked = [];
   held.lockUnread = [];
-  askSettingsLink.mockClear();
 });
 
 describe("LockOpenNotice", () => {
@@ -154,11 +151,21 @@ describe("LockOpenNotice", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("opens Settings at Repo locks", async () => {
+  it("opens Settings at Repo locks, from this chat", async () => {
     held.unlocked = [unlocked()];
     render(<LockOpenNotice plane="/p" session={4} />);
+    const heard: SettingsAt[] = [];
+    const stop = hearSettingsShown((at) => heard.push(at));
     await userEvent.click(screen.getByRole("button", { name: OPEN_REPO_LOCKS }));
-    expect(askSettingsLink).toHaveBeenCalledWith("/p", { group: "project.lock" });
+    stop();
+    expect(heard).toEqual([
+      {
+        level: "project",
+        plane: "/p",
+        link: { group: "project.lock" },
+        origin: { plane: "/p", chat: 4 },
+      },
+    ]);
   });
 
   it("accepts every gap it names through the window's accept press", async () => {

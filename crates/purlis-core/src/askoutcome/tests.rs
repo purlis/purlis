@@ -495,7 +495,7 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
             },
             "Put in `main`'s merge queue by the person's press, so it merges in its turn — don't \
              merge it or push to its branch meanwhile; purlis tells you if it sees it merge or leave \
-             the queue while it runs.",
+             the queue while this chat is open.",
         ),
         (
             Answer::LeftQueue {
@@ -547,7 +547,7 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
                 by: PutAwayBy::AlreadyQueued,
             },
             "Put away: the forge has it in a merge queue already, so nothing was done — purlis \
-             tells you if it sees it merge or leave the queue while it runs.",
+             tells you if it sees it merge or leave the queue while this chat is open.",
         ),
         (
             Answer::PutAway {

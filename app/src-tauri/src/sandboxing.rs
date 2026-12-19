@@ -2804,10 +2804,13 @@ fn pool_tool_rows(
             // By its name, with the program it runs where that is another (#6966), as its
             // declaration says now; by the name it was allowed under where it says none.
             let (declared, _) = sandbox::tools::declared_and_allowed_here(root, &one.persona);
-            let named = declared
-                .iter()
-                .find(|tool| tool.name == one.tool)
-                .map_or_else(|| one.tool.clone(), sandbox::tools::Tool::named);
+            let found = declared.iter().find(|tool| tool.name == one.tool);
+            let named = found.map_or_else(|| one.tool.clone(), sandbox::tools::Tool::named);
+            // The sentences beside its line on the desktop (T-4, #9986), by its names alone: the
+            // program is the runner's, not found here.
+            let cautions = found
+                .and_then(|tool| sandbox::tools::caution(tool, &[]))
+                .map(|said| vec![said]);
             SandboxGrant {
                 id: format!(
                     "machine{SEP}{POOL_TOOL}{SEP}{}{SEP}{}{SEP}{}",
@@ -2827,7 +2830,7 @@ fn pool_tool_rows(
                     .or_else(|| (!one.lasting).then(|| HELD_FOR_THIS_RUN.to_owned())),
                 for_no_persona: false,
                 expected: false,
-                cautions: None,
+                cautions,
             }
         })
         .collect()

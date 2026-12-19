@@ -28,7 +28,7 @@ import {
   reading,
   smartIde,
 } from "./ReposView.fixtures";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import {
   atTwiceTheText,
   expectFocusInSight,
@@ -231,9 +231,8 @@ async function with_no_repos_the_view_offers_add_a_repo(canvas: Canvas) {
   const story = within(canvas);
   await waitFor(() => expect(story.getByText("No repos in this workspace")).toBeVisible());
   await expect(story.getByText("Add a repo and its branch folders are listed here.")).toBeVisible();
-  const asked: SettingsLinkAsk[] = [];
-  const hear = (event: Event) => asked.push((event as CustomEvent<SettingsLinkAsk>).detail);
-  window.addEventListener(SETTINGS_LINK, hear);
+  const asked: SettingsAt[] = [];
+  const hear = hearSettingsShown((at) => asked.push(at));
   try {
     const add = story.getByRole("button", { name: "Add a repo…" });
     await tabInto(() => add);
@@ -242,11 +241,16 @@ async function with_no_repos_the_view_offers_add_a_repo(canvas: Canvas) {
     await userEvent.keyboard("{Enter}");
     await waitFor(() =>
       expect(asked).toEqual([
-        { plane: PLANE, link: { group: "workspace.repos", workspace: WORKSPACE } },
+        {
+          level: "workspace",
+          plane: PLANE,
+          workspace: WORKSPACE,
+          link: { group: "workspace.repos", workspace: WORKSPACE },
+        },
       ]),
     );
   } finally {
-    window.removeEventListener(SETTINGS_LINK, hear);
+    hear();
   }
 }
 

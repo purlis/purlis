@@ -6,7 +6,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { PausedNotice } from "./PausedNotice";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import type { Shown } from "./bindings";
 
 /**
@@ -92,17 +92,18 @@ describe("a chat paused into an ask, on its tab", () => {
 
   it("opens Settings at the dispatch limits on Raise the budget, and answers its ask", async () => {
     const sent = core();
-    const linked: SettingsLinkAsk[] = [];
-    const heard = (event: Event) => linked.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const linked: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => linked.push(at));
     try {
       render(<PausedNotice plane={PLANE} session={SESSION} asks={[budget]} />);
       await userEvent.click(screen.getByRole("button", { name: "Raise the budget" }));
       await vi.waitFor(() =>
         expect(linked).toEqual([
           {
+            level: "project",
             plane: PLANE,
             link: { group: "project.dispatch", setting: "project.dispatch.limits" },
+            origin: { plane: PLANE, chat: SESSION },
           },
         ]),
       );
@@ -114,7 +115,7 @@ describe("a chat paused into an ask, on its tab", () => {
         ]),
       );
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
   });
 

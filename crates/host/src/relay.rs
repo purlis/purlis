@@ -1981,6 +1981,7 @@ async fn push_on(
             | Pushed::AskChanged(_)
             | Pushed::CarryAnswer(_)
             | Pushed::DeliverMessage(_)
+            | Pushed::ReadForAPhone(_)
             | Pushed::PhonesChanged {} => {}
             pushed => client.tell(pushed).await,
         }

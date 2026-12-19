@@ -66,6 +66,7 @@ import { RepoInstructionsTab } from "./RepoInstructionsTab";
 import { FirstTaskTab, type FirstTaskDoes } from "./FirstTaskTab";
 import { SettingsTab } from "./settings/SettingsTab";
 import { DispatchLimitsTable } from "./settings/dispatch";
+import { showSettings } from "./settings/show";
 import {
   commands,
   type ExtensionCommand,
@@ -826,7 +827,7 @@ export function ViewPane({
             plane={plane}
             workspace={workspace}
             onOpenChat={onNewChatOn}
-            onOpenPools={() => onOpenView(settingsView("you"), SETTINGS_TAB_TITLE)}
+            onOpenPools={() => showSettings({ level: "you", plane })}
           />
         ) : isSaving(view) ? (
           /* The plane's save standing and its save button (charter-app#294). Keyed by the
