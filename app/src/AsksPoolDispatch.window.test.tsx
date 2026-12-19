@@ -58,7 +58,12 @@ const POOL_MOVE: Shown = {
 };
 
 function card(asks: Shown[] = [POOL_MOVE]) {
-  return render(
+  return render(inbox(asks));
+}
+
+/** The Asks list holding `asks`. */
+function inbox(asks: Shown[]) {
+  return (
     <Inbox
       part="asks"
       plane={PLANE}
@@ -71,7 +76,7 @@ function card(asks: Shown[] = [POOL_MOVE]) {
       oneWorkspace
       onGo={() => {}}
       onLeave={() => {}}
-    />,
+    />
   );
 }
 
@@ -192,5 +197,71 @@ describe("a pool dispatch's start, in its card (#9606)", () => {
     expect(await screen.findByText("Linking to docker-local…")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Refuse" })).toBeNull();
+  });
+});
+
+describe("a pool dispatch's card, as the review asked (#9922, #9606)", () => {
+  it("lists what it would start, never cut: who it runs as, where, and its profile", () => {
+    mockIPC(() => null);
+    card([
+      {
+        ...POOL_MOVE,
+        dispatch: {
+          brief: BRIEF,
+          pool: "docker-local",
+          starting: null,
+          facts: {
+            persona: "steward",
+            name: "n".repeat(120),
+            works: "smart-ide",
+            runs_on: "Pool docker-local, as the chat asks",
+            profile: "work",
+            long: true,
+            handoff: false,
+          },
+        },
+      },
+    ]);
+
+    const facts = screen.getByRole("group", { name: "What it would start" });
+    expect(facts).toHaveTextContent("Runs assteward");
+    expect(facts).toHaveTextContent("Works insmart-ide");
+    expect(facts).toHaveTextContent("Runs onPool docker-local, as the chat asks");
+    expect(facts).toHaveTextContent("Profilework");
+    expect(facts).toHaveTextContent("Runslong-running");
+  });
+
+  it("still says what it started once its card has left the list", async () => {
+    let answer: (said: string) => void = () => {};
+    const approved = new Promise<string>((resolve) => (answer = resolve));
+    mockIPC((cmd) => (cmd === "approve_runner_dispatch_keeping" ? approved : null));
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const { rerender } = card();
+
+    read();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    rerender(inbox([]));
+    await act(async () => answer("Started chat 12."));
+
+    expect(await screen.findByText(/Started chat 12\./)).toBeInTheDocument();
+  });
+
+  it("still says why it didn't start once its card has left the list", async () => {
+    let answer: (said: string) => void = () => {};
+    const approved = new Promise<string>((resolve) => (answer = resolve));
+    mockIPC((cmd) => (cmd === "approve_runner_dispatch_keeping" ? approved : null));
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const { rerender } = card();
+
+    read();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    rerender(inbox([]));
+    await act(async () =>
+      answer(
+        "Not started: pool docker-local refused the sign-in. Sign in again in Settings › Pools.",
+      ),
+    );
+
+    expect(await screen.findByText(/Sign in again in Settings › Pools\./)).toBeInTheDocument();
   });
 });

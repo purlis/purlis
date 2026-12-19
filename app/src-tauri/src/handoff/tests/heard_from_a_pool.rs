@@ -415,3 +415,31 @@ fn a_chat_on_a_runner_never_uses_what_was_let_for_chats_of_this_machine() {
     });
     assert!(!on_the_runner, "a chat on the runner is still asked");
 }
+
+/// **A dispatch heard from a runner shows its facts in its card, never cut** (#9922 review): who
+/// it runs as, where it works and runs, its profile, whatever the length of its task's name.
+#[test]
+fn a_runners_dispatch_with_a_long_name_still_shows_its_facts_in_its_card() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("devops"), &plane.root);
+    let name = "a task name that runs on and on ".repeat(8);
+    let (_, _) = dispatch_from_the_pool(&held, &id, asking, Some("devops"), &name);
+
+    let card = crate::asking::runner_dispatch(&held.runner_dispatches().every()[0]);
+
+    let facts = card.dispatch.expect("its card").facts.expect("its facts");
+    assert_eq!(facts.persona.as_deref(), Some("devops"));
+    assert!(!facts.works.is_empty(), "where it works");
+    assert!(!facts.runs_on.is_empty(), "where it runs");
+    assert!(!facts.handoff);
+    assert_eq!(
+        facts.profile,
+        held.runner_dispatches().every()[0]
+            .facts
+            .as_ref()
+            .and_then(|f| f.profile.clone())
+    );
+}

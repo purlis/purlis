@@ -555,16 +555,16 @@ fn an_approved_dispatch_stays_in_its_card_as_starting_with_nothing_to_press_unti
         .expect("held");
     held.describe(id, vec![Keep::Once, Keep::Chat], None, None);
 
-    let one = held.begin_start(id, "01START").expect("it starts");
+    let claim = held.claim(id, "01START").expect("it starts");
 
-    assert_eq!(one.id, id);
+    assert_eq!(claim.one().id, id);
     let shown = crate::asking::runner_dispatch(&held.every()[0]);
     assert!(shown.options.is_empty(), "nothing to press while it starts");
     let dispatch = shown.dispatch.expect("its card");
     assert_eq!(dispatch.starting.as_deref(), Some("01START"));
     assert_eq!(dispatch.pool.as_deref(), Some("docker-local"));
     assert_eq!(
-        held.begin_start(id, "01OTHER").map(|_| ()),
+        held.claim(id, "01OTHER").map(|_| ()),
         Err(STARTING_ALREADY.to_owned()),
         "a second Approve starts nothing"
     );
@@ -572,8 +572,8 @@ fn an_approved_dispatch_stays_in_its_card_as_starting_with_nothing_to_press_unti
         held.refuse(id).is_none(),
         "a dispatch starting is not refused"
     );
-    assert!(held.take(id).is_some(), "its start answered");
-    assert!(held.every().is_empty());
+    drop(claim);
+    assert!(held.every().is_empty(), "its start answered");
 }
 
 /// **A dispatch heard from a pool's runner starts on this machine** (#9606): its card's start
@@ -585,7 +585,7 @@ fn a_dispatch_from_a_runner_starts_here_so_its_card_names_no_pool() {
         .note(Some("builds"), None, a_task(4, "t", "b"), 100)
         .expect("held");
 
-    held.begin_start(id, "01START").expect("it starts");
+    let _claim = held.claim(id, "01START").expect("it starts");
 
     let dispatch = crate::asking::runner_dispatch(&held.every()[0])
         .dispatch
@@ -600,7 +600,102 @@ fn a_dispatch_from_a_runner_starts_here_so_its_card_names_no_pool() {
 fn approve_of_a_dispatch_no_longer_held_says_it_waits_no_more() {
     let held = RunnerDispatches::default();
     assert_eq!(
-        held.begin_start(7, "01START").map(|_| ()),
+        held.claim(7, "01START").map(|_| ()),
         Err(WAITS_NO_MORE.to_owned())
     );
+}
+
+/// **Undo of a chat's keep follows the chat through a restart** (#9922 review): the keep the
+/// restarted chat carries goes too, and an Undo that finds nothing says so.
+#[test]
+fn undo_of_a_chat_keep_follows_the_chat_through_a_restart() {
+    let held = RunnerDispatches::default();
+    held.let_chat_use(4, "builds");
+    held.followed(4, 9);
+
+    assert!(held.forget_kept(&chat_keep_id(4, "builds")));
+
+    assert!(
+        !held.chat_may_use(9, "builds"),
+        "the restarted chat is asked again"
+    );
+    assert!(!held.chat_may_use(4, "builds"));
+    assert!(
+        !held.forget_kept(&chat_keep_id(4, "builds")),
+        "nothing was left to take away"
+    );
+}
+
+/// **A chat's keep ends with the chat, and names its rule once nothing carries it** (#9922
+/// review): a restart carries it on, so the rule stays until the last chat holding it closes.
+#[test]
+fn a_closed_chats_keep_names_its_rule_once_no_restart_carries_it() {
+    let held = RunnerDispatches::default();
+    held.let_chat_use(4, "builds");
+    held.followed(4, 9);
+
+    assert_eq!(held.forget(4), Vec::<String>::new(), "chat 9 carries it");
+    assert_eq!(held.forget(9), vec![chat_keep_id(4, "builds")]);
+}
+
+/// **A start claimed and dropped takes its dispatch out** (#9922 review), a panic in the start
+/// included, so nothing stays starting for ever; one released waits on the person again.
+#[test]
+fn a_claimed_start_dropped_takes_the_dispatch_out_even_on_a_panic_and_one_released_waits_again() {
+    let held = RunnerDispatches::default();
+    let first = held
+        .note(None, None, a_task(4, "t", "b"), 100)
+        .expect("held");
+    let second = held
+        .note(None, None, a_task(5, "t", "b"), 100)
+        .expect("held");
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _claim = held.claim(first, "01START").expect("claimed");
+        panic!("the start fell over");
+    }));
+    held.claim(second, "01START").expect("claimed").release();
+
+    assert!(panicked.is_err());
+    let left = held.every();
+    assert_eq!(left.len(), 1, "the panicked one is out");
+    assert_eq!(left[0].id, second);
+    assert_eq!(
+        left[0].starting, None,
+        "released: it waits on the person again"
+    );
+}
+
+/// **A held dispatch's name is held to [`MOST_TASK_NAME`]** (#9922 review): a chat's name for its
+/// task never pushes what the card says of it out of sight.
+#[test]
+fn a_held_dispatchs_name_is_capped() {
+    let held = RunnerDispatches::default();
+    held.note(None, None, a_task(4, &"n".repeat(300), "b"), 100)
+        .expect("held");
+
+    assert_eq!(held.every()[0].wanted.name.chars().count(), MOST_TASK_NAME);
+}
+
+/// **A kept Approve's rule names its request** (#9922 review): the pool, as a host's rule
+/// names its host, never an empty request.
+#[test]
+fn a_kept_approves_rule_names_the_pool_as_its_request() {
+    let held = RunnerDispatches::default();
+    let mut wanted = a_task(4, "t", "b");
+    wanted.runs_on = Some(StartChoice::Pool("builds".to_owned()));
+    let id = held
+        .note(None, Some("devops".to_owned()), wanted, 100)
+        .expect("held");
+    held.describe(id, vec![Keep::Once, Keep::Chat], None, None);
+
+    let rule = kept_rule(
+        std::path::Path::new("/projects/shop"),
+        &held.every()[0],
+        Keep::Chat,
+        200,
+    )
+    .expect("a rule");
+
+    assert_eq!(rule.request, r#"["pool-move","builds"]"#);
 }

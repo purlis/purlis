@@ -17637,3 +17637,74 @@ fn in_a_sandboxed_project_the_person_s_ask_starts_a_chat_compiled_to_the_project
     assert_eq!(chat.persona.as_deref(), Some("devops"));
     held.chats().end_all();
 }
+
+/// **A dispatch to a pool with a long name still shows who it runs as and where** (#9922
+/// review): its card's facts, never cut, beside a line that is.
+#[test]
+fn a_move_to_a_pool_with_a_long_name_still_shows_its_persona_and_pool_in_its_card() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, _config) = planes_keeping_pools(&host, &["builds"]);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let ticket = ticket(&held, &id, &tickets, asking);
+    let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+        unreachable!("a dispatch");
+    };
+    ask.runs_on = Some("pool:builds".to_owned());
+    ask.name = "n".repeat(210);
+    answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {});
+
+    let card = crate::asking::runner_dispatch(&held.runner_dispatches().every()[0]);
+
+    let facts = card.dispatch.expect("its card").facts.expect("its facts");
+    assert_eq!(facts.persona.as_deref(), Some("alpha"));
+    assert!(facts.runs_on.contains("builds"), "{}", facts.runs_on);
+}
+
+/// **Approve claims the start before it keeps anything** (#9922 review): a second Approve, from
+/// another window, while the first starts, writes no keep; and an Approve after a Refuse leaves
+/// no standing grant.
+#[test]
+fn a_second_approve_or_one_after_refuse_keeps_nothing() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, _config) = planes_keeping_pools(&host, &["builds"]);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let dispatched = || {
+        let ticket = ticket(&held, &id, &tickets, asking);
+        let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+            unreachable!("a dispatch");
+        };
+        ask.runs_on = Some("pool:builds".to_owned());
+        answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {});
+        held.runner_dispatches().every().last().expect("held").id
+    };
+    let keep = crate::runnerdispatches::Keep::Chat;
+
+    let first = dispatched();
+    let claim = held
+        .runner_dispatches()
+        .claim(first, "01OTHERWINDOW")
+        .expect("claimed");
+    let again = crate::runnerdispatches::approved_keeping(&held, &id, first, keep, None, &|_| {});
+    drop(claim);
+    let second = dispatched();
+    crate::runnerdispatches::refused(&held, second).expect("refused");
+    let late = crate::runnerdispatches::approved_keeping(&held, &id, second, keep, None, &|_| {});
+
+    assert_eq!(
+        again,
+        Err(crate::runnerdispatches::STARTING_ALREADY.to_owned())
+    );
+    assert!(late.is_err(), "{late:?}");
+    assert!(
+        !held.runner_dispatches().chat_may_use(asking, "builds"),
+        "no keep was written"
+    );
+}
