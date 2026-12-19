@@ -267,7 +267,10 @@ impl Hosting {
                     Some((chat.project.clone(), summary.clone()))
                 })
                 .collect();
-            (summaries, state.phone_reads.marks())
+            let marks = state
+                .phone_reads
+                .marks(|project, ask| state.asks.holds(project, ask));
+            (summaries, marks)
         };
         let mut finished = Vec::new();
         let chats = listed
@@ -673,6 +676,16 @@ impl AtWork {
                             .sent_by_a_phone(device, chat, run, last_turn, words)
                             .await
                     }
+                    Doing::Mark {
+                        project,
+                        item,
+                        digest,
+                        mark,
+                    } => {
+                        hosting
+                            .marked_by_a_phone(device, project, item, digest, mark)
+                            .await
+                    }
                     Doing::RemoveThisPhone {} => {
                         match hosting
                             .removed(device.to_owned(), RemovedBy::ThePhone)
@@ -748,14 +761,14 @@ impl Hosting {
             return refused("a phone does this only with its own unlock");
         }
         match doing {
-            Doing::Stop { .. } | Doing::RemoveThisPhone {} => Ok(()),
+            // Seen or snoozed, and nothing wider: it only takes an ask out of sight (#9757).
+            Doing::Stop { .. } | Doing::RemoveThisPhone {} | Doing::Mark { .. } => Ok(()),
             // A start is not done from a phone at all, stopped or not: nothing says it would be
             // once every chat starts again.
             Doing::Send { .. } => Ok(()),
             Doing::Start { .. }
             | Doing::StartAgain { .. }
             | Doing::Reply { .. }
-            | Doing::Mark { .. }
             | Doing::Answer { .. } => Err(not_from_a_phone_yet()),
         }
     }

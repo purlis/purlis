@@ -834,6 +834,8 @@ struct Subscriber {
     reads: bool,
     /// Whether its link is told whether the person is at a phone (1.120, #9757): a window's.
     at_a_phone: bool,
+    /// Whether its link keeps a phone's mark of an ask (1.120, #9757): a window's.
+    marks: bool,
 }
 
 /// A chat's confinement the host holds (#1999), whose it is, and who may act on it (#2444).
@@ -5431,6 +5433,12 @@ impl session::Host for Hosting {
                     .answered(link_of(peer), question, read);
                 Ok(Answer::Done)
             }
+            Command::PhoneMarked { question, outcome } => {
+                self.state()
+                    .phone_reads
+                    .marked(link_of(peer), question, outcome);
+                Ok(Answer::Done)
+            }
             Command::FollowAsks { since } => self.follow_asks(since.as_ref(), peer),
             Command::Phones => self.phones_now().await,
             Command::RemovePhone { device } => self.remove_phone(device, peer.scope()).await,
@@ -5594,6 +5602,8 @@ impl session::Host for Hosting {
                     && peer.scope().may(Power::HoldAsks),
                 at_a_phone: peer.version() >= session::TELLS_AT_A_PHONE
                     && peer.scope().may(Power::Phones),
+                marks: peer.version() >= session::KEEPS_PHONE_MARKS
+                    && peer.scope().may(Power::HoldAsks),
             });
             // What it is told from now on is what moved: so first, where it is not the default.
             if peer.version() >= session::TELLS_AT_A_PHONE

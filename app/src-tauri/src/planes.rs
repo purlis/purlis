@@ -4580,6 +4580,17 @@ impl crate::hostedasks::AsksHere for AsksOf {
             None => purlis_session_protocol::phones::PhoneRead::Gone {},
         }
     }
+
+    fn mark_for_a_phone(
+        &self,
+        mark: &purlis_session_protocol::phones::MarkForAPhone,
+        asks_of_its_chat: &[String],
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        match self.0.upgrade() {
+            Some(held) => crate::phonereads::mark(&held, mark, asks_of_its_chat),
+            None => purlis_session_protocol::asks::AskOutcome::Gone {},
+        }
+    }
 }
 
 impl Planes {

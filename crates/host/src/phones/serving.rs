@@ -272,14 +272,15 @@ async fn send<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let known = |frame: &&FromHome| match frame {
+    let known = |frame: &FromHome| match frame {
         FromHome::Change(change) => change.moved.known_at(minor),
         _ => true,
     };
-    for frame in sent.frames.iter().filter(known) {
-        write(io, frame).await?;
+    for frame in sent.frames.into_iter().filter(known) {
+        let frame = marks_known_at(frame, minor);
+        write(io, &frame).await?;
         let at = Instant::now();
-        match frame {
+        match &frame {
             FromHome::Snapshot(snapshot) => {
                 *shown = snapshot
                     .asks
@@ -300,6 +301,24 @@ where
         revision: sent.revision,
         told_at: Instant::now(),
     })
+}
+
+/// `frame`, its marks as a phone of `minor` knows them: one before 1.3 is sent no seen or
+/// snoozed (#9757).
+fn marks_known_at(frame: FromHome, minor: u16) -> FromHome {
+    match frame {
+        FromHome::Snapshot(mut snapshot) => {
+            snapshot.marks = std::mem::take(&mut snapshot.marks).known_at(minor);
+            FromHome::Snapshot(snapshot)
+        }
+        FromHome::Change(mut change) => {
+            if let Moved::Marks(marks) = &mut change.moved {
+                *marks = std::mem::take(marks).known_at(minor);
+            }
+            FromHome::Change(change)
+        }
+        frame => frame,
+    }
 }
 
 async fn write<S>(io: &mut Framed<S, LengthDelimitedCodec>, frame: &FromHome) -> Result<(), Refused>

@@ -625,6 +625,31 @@ impl Book {
             .map(|one| one.allows)
     }
 
+    /// **The window's link that gave `project`'s ask `ask`, and the chat that asks it**, where a
+    /// phone's mark of it, shown as `digest`, may be kept (#9757): an ask held no more is gone, and
+    /// one that shows something else since is changed.
+    pub(crate) fn marked(
+        &self,
+        project: &str,
+        ask: &str,
+        digest: &str,
+    ) -> Result<(u64, u32), AskOutcome> {
+        let held = self
+            .held
+            .get(&(project.to_owned(), ask.to_owned()))
+            .ok_or(AskOutcome::Gone {})?;
+        if held.ask.digest != digest {
+            return Err(AskOutcome::Changed { ask: None });
+        }
+        Ok((held.link, held.ask.shown.chat))
+    }
+
+    /// Whether `project`'s ask `ask` is held here now.
+    pub(crate) fn holds(&self, project: &str, ask: &str) -> bool {
+        self.held
+            .contains_key(&(project.to_owned(), ask.to_owned()))
+    }
+
     /// Whether an answer to `project`'s ask `ask` is being carried out, so nobody knows yet
     /// whether it is the ask's first.
     pub(crate) fn is_being_answered(&self, project: &str, ask: &str) -> bool {

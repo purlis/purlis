@@ -5349,6 +5349,31 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A phone's mark of an ask (#9757): kept in the project's records off the runtime,
+            // since it writes a file.
+            Told::Pushed(Pushed::MarkForAPhone(mark)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&mark.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::asks::AskOutcome;
+                    let question = mark.question;
+                    let outcome = match here {
+                        Some(here) => crate::off_the_window_background(
+                            "a_mark_from_a_phone",
+                            "keeping what the person marked on their phone",
+                            move || Ok(here.mark_for_a_phone(&mark)),
+                        )
+                        .await
+                        .unwrap_or(AskOutcome::NotKnown {}),
+                        None => AskOutcome::Gone {},
+                    };
+                    let _ = client
+                        .call(Command::PhoneMarked { question, outcome })
+                        .await;
+                });
+            }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
             // The paired phones: the window asks for them where it shows them (#9758).
