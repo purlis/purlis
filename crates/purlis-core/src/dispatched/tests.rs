@@ -3373,3 +3373,100 @@ fn what_a_chat_said_masked_again_is_handed_once_to_whoever_keeps_it_past_the_win
     );
     assert!(ledger.said_masked_again().is_empty());
 }
+
+/// **A phone's message whose line is typed stays for the turn that line starts** (#9764): taken
+/// back, that turn would run on nothing and the phone's next try would find the turn moved.
+#[test]
+fn a_phones_message_is_kept_for_the_turn_purlis_s_typed_line_starts() {
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.line_typed(5);
+
+    assert_eq!(
+        ledger.phone_message_taken_back(5, number),
+        PhoneMessage::OnItsWay
+    );
+
+    assert!(ledger.talk.holds(5, number), "it stays for that turn");
+    assert_eq!(ledger.talk.from_person(5).len(), 1);
+}
+
+/// **A phone's message no line was typed for is taken back whole**, and one the chat's hook has
+/// read is the chat's.
+#[test]
+fn a_phones_message_no_line_was_typed_for_is_taken_back_and_one_read_is_handed() {
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    assert_eq!(
+        ledger.phone_message_taken_back(5, number),
+        PhoneMessage::TakenBack
+    );
+    assert!(ledger.talk.from_person(5).is_empty());
+
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.line_typed(5);
+    ledger.talk.read_from_person(5);
+    assert_eq!(
+        ledger.phone_message_taken_back(5, number),
+        PhoneMessage::Handed
+    );
+}
+
+/// **A phone's message that went without its chat's hook reading it was never handed over**
+/// (#9764): its typed line not taken, or its chat closed, says it was taken back, never that the
+/// chat has it.
+#[test]
+fn a_phones_message_gone_unread_is_taken_back_never_handed() {
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.line_typed(5);
+    assert_eq!(
+        ledger.phone_message_looked_at(5, number),
+        None,
+        "still kept"
+    );
+    ledger.line_not_taken(5);
+    assert_eq!(
+        ledger.phone_message_looked_at(5, number),
+        Some(PhoneMessage::TakenBack)
+    );
+
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.talk.forget(5);
+    assert_eq!(
+        ledger.phone_message_taken_back(5, number),
+        PhoneMessage::TakenBack
+    );
+}
+
+/// **A phone's message the chat's hook read is handed**, even once the chat has said it has it
+/// and nothing of it is kept.
+#[test]
+fn a_phones_message_read_is_handed_even_once_the_chat_said_it_has_it() {
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.talk.read_from_person(5);
+    ledger.handed_from_person(5, &[number]);
+    assert_eq!(
+        ledger.phone_message_looked_at(5, number),
+        Some(PhoneMessage::Handed)
+    );
+}
+
+/// **A phone's message kept for a typed line that no turn took is taken back** (#9764): the
+/// window holds one no longer than a line is given to start a turn.
+#[test]
+fn a_phones_message_is_taken_back_once_the_line_typed_for_it_is_not_taken() {
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.line_typed(5);
+    assert_eq!(
+        ledger.phone_message_taken_back(5, number),
+        PhoneMessage::OnItsWay
+    );
+
+    assert!(ledger.line_not_taken(5));
+
+    assert!(!ledger.talk.holds(5, number));
+    assert!(ledger.talk.from_person(5).is_empty());
+}

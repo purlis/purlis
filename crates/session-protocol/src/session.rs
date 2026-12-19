@@ -795,7 +795,10 @@ use crate::view::{Limits, Views};
 /// that used it by the number the phone shows ([`Command::ConfirmPhone`]) and cancels it
 /// ([`Command::CancelPairing`]). None of it is relayed, since a runner has no phones.
 ///
-/// 1.117 is the phone's send (#9764, #9930), which says what it adds where it lands.
+/// 1.117 has a host hand the window a message the person sent a chat from a paired phone
+/// (#9764): [`Pushed::DeliverMessage`], to a window's link of 1.117 or later that holds the
+/// chat's project ([`DELIVERS_MESSAGES`]), answered with [`Command::MessageDelivered`]. A host
+/// with no such window refuses the phone's message, and a host before 1.117 never pushes one.
 ///
 /// 1.118 has a first send of code be the tips alone (#9929, ADR 0078 as amended 2026-12-19).
 /// `take_code` may name `shallow`, the commits its bundle carries without their parents, cut by
@@ -807,6 +810,12 @@ use crate::view::{Limits, Views};
 pub const VERSION: Version = Version {
     major: 1,
     minor: 118,
+};
+
+/// The version whose window delivers a message from a phone (#9764).
+pub const DELIVERS_MESSAGES: Version = Version {
+    major: 1,
+    minor: 117,
 };
 
 /// The version whose host records a send's cut commits, so a first send may be the tips alone
@@ -1466,6 +1475,10 @@ pub enum Command {
     /// ([`Pushed::CarryAnswer`], 1.115). Answered [`Answer::Done`], also where nobody waits for
     /// it any more.
     AnswerCarried { question: u64, outcome: AskOutcome },
+    /// **The window took, or could not take, the message the host handed it** as `question`
+    /// ([`Pushed::DeliverMessage`], 1.117, #9764): [`AskOutcome::Done`] once it is kept for the
+    /// chat's next turn. Answered [`Answer::Done`], also where nobody waits for it any more.
+    MessageDelivered { question: u64, outcome: AskOutcome },
     /// **Follow the asks the host holds** (1.115, #9756), on a link that subscribed: the changes
     /// after the cursor `since`, or, without one or where the host cannot continue from it, a new
     /// snapshot, each pushed in order on the link's subscription ([`Pushed::Asks`],
@@ -4205,6 +4218,11 @@ pub enum Pushed {
     /// ([`Command::AnswerCarried`]). This machine's own host's word alone: a relaying host hands
     /// on none a runner's host says.
     CarryAnswer(AnswerToCarry),
+    /// **Deliver this message from a phone** (1.117, #9764): pushed to a window's link that holds
+    /// the chat's project, which keeps it for the chat's next turn and says so
+    /// ([`Command::MessageDelivered`]). This machine's own host's word alone, as
+    /// [`Pushed::CarryAnswer`] is.
+    DeliverMessage(crate::phones::MessageToDeliver),
     /// **Something of the phones paired with this host changed** (1.116, M82): one was removed,
     /// linked or let go. A client asks again ([`Command::Phones`]). Pushed to a link that
     /// subscribed, whose scope reads them and which speaks 1.116.
@@ -4351,6 +4369,7 @@ wire_words!(Command {
     Answer => "answer",
     HoldAsks => "hold_asks",
     AnswerCarried => "answer_carried",
+    MessageDelivered => "message_delivered",
     FollowAsks => "follow_asks",
     Phones => "phones",
     RemovePhone => "remove_phone",
@@ -4452,7 +4471,9 @@ impl Command {
             Command::Write { .. } => Power::Write,
             Command::Resize { .. } => Power::Resize,
             Command::Answer { .. } => Power::Answer,
-            Command::HoldAsks { .. } | Command::AnswerCarried { .. } => Power::HoldAsks,
+            Command::HoldAsks { .. }
+            | Command::AnswerCarried { .. }
+            | Command::MessageDelivered { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
             Command::SetRoute { .. }
             | Command::PairPhone
@@ -4565,7 +4586,7 @@ impl Pushed {
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
             Pushed::Asks(_) | Pushed::AskChanged(_) => Some(Power::FollowAsks),
-            Pushed::CarryAnswer(_) => Some(Power::HoldAsks),
+            Pushed::CarryAnswer(_) | Pushed::DeliverMessage(_) => Some(Power::HoldAsks),
             Pushed::PhonesChanged {} => Some(Power::Phones),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
@@ -4654,6 +4675,7 @@ wire_words!(Pushed {
     Asks => "asks",
     AskChanged => "ask_changed",
     CarryAnswer => "carry_answer",
+    DeliverMessage => "deliver_message",
     PhonesChanged => "phones_changed",
 });
 
@@ -5085,8 +5107,9 @@ impl Lane {
             | Command::OpenChatsOf { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
-            // Never behind the answer it ends the wait of (1.115).
+            // Never behind the answer it ends the wait of (1.115), nor the message (1.117).
             | Command::AnswerCarried { .. }
+            | Command::MessageDelivered { .. }
             // A read, and what waits for no other command (1.116).
             | Command::Phones
             | Command::RemovePhone { .. }
@@ -5727,6 +5750,17 @@ impl Client {
         outcome: AskOutcome,
     ) -> Result<(), CallError> {
         self.done(Command::AnswerCarried { question, outcome })
+            .await
+    }
+
+    /// **Says what became of the message the host handed this window** as `question` (1.117,
+    /// #9764).
+    pub async fn message_delivered(
+        &self,
+        question: u64,
+        outcome: AskOutcome,
+    ) -> Result<(), CallError> {
+        self.done(Command::MessageDelivered { question, outcome })
             .await
     }
 
@@ -6917,6 +6951,7 @@ impl Subscribed {
                 | Pushed::Asks(_)
                 | Pushed::AskChanged(_)
                 | Pushed::CarryAnswer(_)
+                | Pushed::DeliverMessage(_)
                 | Pushed::PhonesChanged {} => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));

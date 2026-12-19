@@ -546,6 +546,11 @@ fn every_command() -> Vec<Command> {
             question: 1,
             outcome: purlis_session_protocol::asks::AskOutcome::Done {},
         },
+        // A message from a phone, taken by the window (1.117, #9764).
+        Command::MessageDelivered {
+            question: 1,
+            outcome: purlis_session_protocol::asks::AskOutcome::Done {},
+        },
         Command::FollowAsks { since: None },
         // The phones paired with a host (1.116, #9758): the window's and a terminal's.
         Command::Phones,
@@ -697,6 +702,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "log_end",
             "hold_asks",
             "answer_carried",
+            "message_delivered",
             "follow_asks",
             "phones",
             "remove_phone",

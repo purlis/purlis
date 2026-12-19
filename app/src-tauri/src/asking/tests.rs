@@ -1634,6 +1634,7 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         pushed_here: false,
         performing: None,
         first_gaps: String::new(),
+        unaccepted: false,
     }
 }
 
@@ -1693,6 +1694,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 digest: a_held_merge(3)
                     .facts
                     .digest(purlis_core::mergehold::LandAs::Merge),
+                unaccepted: false,
             },
             performing: None,
         }
