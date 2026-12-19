@@ -2302,11 +2302,13 @@ impl Store {
 /// stops coming back at every launch. Its Allows are taken out through a holder of this call's
 /// own: where the project is open in the app, [`forget_project_with`] its live holder.
 pub fn forget_project(config_root: &Path, plane: &Path) -> io::Result<bool> {
-    forget_project_with(
-        config_root,
-        plane,
+    let forgot = forget_project_but_allows(config_root, plane)?;
+    forget_tool_allows(
         &crate::poollogins::OptIns::stored_in(config_root),
-    )
+        plane,
+        Holder::OfThisCall,
+    );
+    Ok(forgot)
 }
 
 /// [`forget_project`], its tools' Allows taken out through `allows` (#9840): the holder of the
@@ -2317,6 +2319,16 @@ pub fn forget_project_with(
     plane: &Path,
     allows: &crate::poollogins::OptIns,
 ) -> io::Result<bool> {
+    let forgot = forget_project_but_allows(config_root, plane)?;
+    // Its tools' standing Allows on pools go with it (#9739), through `allows`. Where the store
+    // cannot be rewritten, the file deleted or the keyring's list voided, `allows` holds the
+    // removal for as long as it lives, and the log says what lasts.
+    forget_tool_allows(allows, plane, Holder::Live);
+    Ok(forgot)
+}
+
+/// [`forget_project`] but for its tools' Allows on pools.
+fn forget_project_but_allows(config_root: &Path, plane: &Path) -> io::Result<bool> {
     let mut forgot = false;
     update(config_root, |store| forgot = store.forget(plane))?;
     // The name its window's link kept goes with it (#2738), so the project, opened again, takes
@@ -2328,16 +2340,22 @@ pub fn forget_project_with(
             plane.display()
         );
     }
-    // Its tools' standing Allows on pools go with it (#9739), through `allows`. Where the store
-    // cannot be rewritten, the file deleted or the keyring's list voided, `allows` holds the
-    // removal for as long as it lives, and the log says what lasts.
-    forget_tool_allows(allows, plane);
     Ok(forgot)
+}
+
+/// Whose holder a forget takes a project's Allows out through, which decides what the log says
+/// of a removal the store could not take.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holder {
+    /// The open project's own, in the app: it holds the removal while purlis runs.
+    Live,
+    /// One made for the call alone, dropped when it returns: nothing holds the removal.
+    OfThisCall,
 }
 
 /// Takes the standing Allows of the project at `plane`'s tools out through `allows`, and logs a
 /// removal the store could not take: what it holds, and what to do.
-fn forget_tool_allows(allows: &crate::poollogins::OptIns, plane: &Path) {
+fn forget_tool_allows(allows: &crate::poollogins::OptIns, plane: &Path, holder: Holder) {
     if let Err(why) = allows.forget_project(plane) {
         tracing::warn!(
             "purlis: a pool tool's Allow of {} could not be taken out of the store ({}); {}",
@@ -2345,9 +2363,12 @@ fn forget_tool_allows(allows: &crate::poollogins::OptIns, plane: &Path) {
             why.why,
             if why.lasting {
                 "every kept pool answer is asked again"
-            } else {
+            } else if holder == Holder::Live {
                 "they no longer apply while purlis runs, and stand again after a restart: open \
                  the project there again and remove them in its Allowed list"
+            } else {
+                "its kept Allows still stand: open the project there again and remove them in \
+                 its Allowed list"
             }
         );
     }
@@ -2401,7 +2422,11 @@ pub fn locate_project(config_root: &Path, gone: &Path, picked: &Path) -> Result<
     // they are not carried to another, and do not stay under the old path for a later project
     // there. The project is gone, so no holder of the app has it open.
     if found != gone {
-        forget_tool_allows(&crate::poollogins::OptIns::stored_in(config_root), gone);
+        forget_tool_allows(
+            &crate::poollogins::OptIns::stored_in(config_root),
+            gone,
+            Holder::OfThisCall,
+        );
     }
     Ok(found)
 }
