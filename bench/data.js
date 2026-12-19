@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797674997533,
+  "lastUpdate": 1797680243703,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80766,6 +80766,48 @@ window.BENCHMARK_DATA = {
             "value": 101.334644,
             "unit": "ms",
             "extra": "median of 5 runs: 100.494, 100.990, 101.335, 101.649, 101.765 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bebab0d3fe9635072543d1224c23ab742cc68e53",
+          "message": "T24: pass-on and pool follow-ups (#9960, #9939, #9940, #9943) (#9966)\n\n* The question about a chat's tasks' sandbox: small follow-ups after #9936\n\n- Audit wording: an answer refused at the second check, after its audit\n  line is written, keeps nothing but leaves the line. The doc comments in\n  passon.rs now say so, and that the log claims more, never less.\n- \"(new)\" marks are kept against the list's first draw until the person\n  answers, so a Cancel or a later join never takes an earlier mark away\n  (joinedSince, tested).\n- The serde test's waiting row carries a waiting row's words, not the\n  Running state's.\n- The First task tab's placeOf finds the root where one of the two paths\n  carries folders in front (/var and /private/var, \\\\?\\ before a drive)\n  or the drive letter is in the other case, and never by its last\n  folder's name alone.\n- The Explain rule drops U+2800 BRAILLE PATTERN BLANK, which draws as an\n  empty cell, so Ex<blank>plain no longer passes as two words.\n\nCloses #9960\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6F1HP9HYRWSJ5KSZFD88ZF\nPurlis-Persona: steward\n\n* A chat without the sandbox that moves to a pool says on its tab that it runs sandboxed again\n\nA run on a runner never inherits an opt-out (#9794). Its tab now says so\nwhen the move lands, as a restart's or a wake's does (SANDBOXED_AGAIN):\nSANDBOXED_ON_ITS_RUNNER, said by Chats::says_sandboxed_on_its_runner\nwhile the run it replaces is still open.\n\nThe sandbox mark follows on its own: the move gives the chat a new\nnumber, which moves the window's chatsOpen key and so asks\nchatsOnOlderSandbox, and chatsLevelWhy after it, again.\n\nCloses #9939\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6F1HP9HYRWSJ5KSZFD88ZF\nPurlis-Persona: steward\n\n* A chat cancels its own task that waits on its question about running without the sandbox\n\nA task waiting on the question has no chat yet, so What::Cancel, which\ntakes a chat number, could not reach it. The dispatch wire gains\nWhat::CancelWaiting { waiting }, its number in the question, answered\nwith Answered::CancelledWaiting. Each waiting row in dispatch list now\ncarries that number (Row.waiting) and says how to cancel it.\n\n- CLI: purlis dispatch cancel --waiting <number>.\n- MCP: dispatch_cancel takes waiting in place of chat.\n- App: passon::cancel_by_its_chat. Only the chat that asked for the task\n  may cancel it; another chat's number reads as one that is gone. The\n  cancel is audited as trust.sandbox.pass_on (asked: cancel) before it\n  is kept, so an audit refused cancels nothing. It takes one task off\n  the question and settles nothing: no task starts or is let go, and\n  the question's answer and lapse are as they were.\n\nADR 0067 is amended (2026-12-19, a chat cancels its own task waiting on\nthe question).\n\nCloses #9940\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6F1HP9HYRWSJ5KSZFD88ZF\nPurlis-Persona: steward\n\n* The record lists only what outlasts a restart of the app\n\nAn Always allow on a pool's tool that purlis could not keep on this\nmachine is held in memory for this run of the app, and recorded as its\nmachine-level grant followed by its removal. The grant levels have no\nlevel for one run of the app, and the record is not given one: it lists\nonly what outlasts a restart, and the Allowed list alone says what holds\nfor this run (the second way #9943 offers).\n\ndocs/plane-format.md says so where it describes the network record and\nthe sandbox grant audit, and names the pool tool's grant (what\npool-tool, level machine), which the network record has no word for and\nso is in the event log alone.\n\nCloses #9943\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6F1HP9HYRWSJ5KSZFD88ZF\nPurlis-Persona: steward\n\n* plane-format: a hold for this run shows in the Allowed list, not in the record\n\nPlainer wording for #9943's rule, linking #9967, the grant level for\none run of the app that waits on #8871.\n\nRefs #9943, #9967\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6F1HP9HYRWSJ5KSZFD88ZF\nPurlis-Persona: steward\n\n* passon tests: a waiting task listed for its chat carries its number\n\nThe unit test of waiting_of built TaskOnTheQuestion without the id\n#9940 added to it.\n\nRefs #9940\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6F1HP9HYRWSJ5KSZFD88ZF\nPurlis-Persona: steward\n\n* The Explain rule reads blank-drawing characters as spaces too\n\nA character that draws as an empty cell without being a space is read both\nas a gap inside the first word and as the space that ends it, and either\nreading is enough. The Hangul fillers join U+2800 in that set; zero-width\ncharacters are still left out. Follows #9960.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6F1HP9HYRWSJ5KSZFD88ZF\nPurlis-Persona: steward\n\n* Review follow-ups: record wording, cancel's front doors, placeOf's aliases\n\n- plane-format: the network record's Allows and removals are only those that\n  outlast a restart; a run-only Always allow is in the event log, never here\n  (#9943, #9967). The event-log row records both shapes of\n  trust.sandbox.pass_on.\n- dispatch_cancel refuses chat and waiting together, as the CLI does; a\n  waiting row says it has no chat number, and the list names both forms.\n- ADR 0067 amendment: the gap between a chat's own waiting numbers says how\n  many others waited, and nothing more.\n- placeOf reads the root only from the folder's start or behind a known\n  alias front (/private, \\\\?\\), never further down another place.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6F1HP9HYRWSJ5KSZFD88ZF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T10:50:56Z",
+          "tree_id": "0ffad0807201d03efcfc528f4b02139425c2a888",
+          "url": "https://github.com/purlis/purlis/commit/bebab0d3fe9635072543d1224c23ab742cc68e53"
+        },
+        "date": 1797680226675,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.356131,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.341, 0.349, 0.356, 0.363, 0.364 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.1960975,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.150, 16.159, 16.196, 16.275, 16.678 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7232015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.058, 101.221, 101.723, 102.388, 102.588 ms"
           }
         ]
       }
