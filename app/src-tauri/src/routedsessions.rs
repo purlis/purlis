@@ -1609,8 +1609,6 @@ impl Fetches {
     }
 }
 
-/// The branches of `workspaces` back from `pool`, each off what is owed once its fetch has no
-/// failure and nothing more can come, and one that has still owed for the next.
 /// **Whether a fetch back's failure `why` is one to say as a failure**: a runner that holds no
 /// repository there has nothing to fetch, which is no failure, and is logged as the reason nothing
 /// came (#9931).
@@ -1624,6 +1622,8 @@ fn not_held_there(why: &str, pool: &str, workspace: &str) -> bool {
     true
 }
 
+/// The branches of `workspaces` back from `pool`, each off what is owed once its fetch has no
+/// failure and nothing more can come, and one that has still owed for the next.
 fn fetch_back_owed(
     shared: &Arc<Shared>,
     to_a_pool: &ToAPool,
