@@ -109,9 +109,9 @@ fn instead_of(first: &str) -> Option<&'static str> {
              todo_done tools do the same.",
         ),
         "memory" | "memories" | "remember" => Some(
-            "Memory is `purlis recall \"<keywords>\"`, which searches every base, and `purlis \
-             workspace remember \"<fact>\"`, which records one. In a chat, the memory_search and \
-             memory_add tools do the same.",
+            "Memory is searched with `purlis recall \"<keywords>\"`. In a chat, the \
+             memory_search and memory_add tools search and record it; from a terminal, `purlis \
+             workspace remember -w <workspace> \"<fact>\"` records one.",
         ),
         _ => None,
     }
