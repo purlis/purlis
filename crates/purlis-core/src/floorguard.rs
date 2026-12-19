@@ -1452,8 +1452,9 @@ fn a_fill_may_name_a_held_command(cmd: &str, held: &[HeldByWords]) -> bool {
             if !fills(tok) {
                 return false;
             }
-            // A program the shell fills in, with a held word later in its command.
-            let a_program = (starts && !is_an_assignment(tok)) || tok.contains(['(', '`']);
+            // A program the shell fills in, with a held word later in its command: in a
+            // command's first place, or first in a substitution the word opens (`$($g`, `` `$g ``).
+            let a_program = (starts && !is_an_assignment(tok)) || opens_with_a_fill(tok);
             if a_program && held_later[i] {
                 return true;
             }
@@ -1493,6 +1494,14 @@ fn with_operators_apart(line: &str) -> String {
         }
     }
     out
+}
+
+/// Whether what follows the last group or substitution `tok` opens is itself filled in
+/// (`$($g`, `` `$g ``, `($g`): the program of the command that runs there. A code span in prose
+/// (`` `gh` ``) or a substitution whose program is written out (`$(printf`) is none.
+fn opens_with_a_fill(tok: &str) -> bool {
+    tok.rfind(['(', '`'])
+        .is_some_and(|at| holds_a_fill(&tok[at + 1..]))
 }
 
 /// Whether `tok` only joins commands (`;`, `&&`, `|`, `)`).
@@ -4377,6 +4386,8 @@ mod tests {
             ),
             ("g=$(printf %s g h)\n$g $n merge 5", Some(true)),
             ("g=$(printf %s g h)\nx=1 $g $n merge 5", Some(true)),
+            ("g=$(printf %s g h)\nx=$($g $n merge 5)", Some(true)),
+            ("g=$(printf %s g h)\necho `$g $n merge 5`", Some(true)),
         ]);
     }
 
@@ -4518,6 +4529,17 @@ mod tests {
         assert!(may_name_a_held_verb("x=`gh pr \\`printf me\\`rge 5`", true));
         assert!(may_name_a_held_verb("x=`gh pr $v 5`", true));
         assert!(may_name_a_held_verb("echo `gh` `pr` `merge`", true));
+        // A span or substitution whose program is written out fills in no program of its own.
+        assert!(!may_name_a_held_verb(
+            "echo \"see `x y` to get a new one\"\necho '",
+            true
+        ));
+        assert!(!may_name_a_held_verb(
+            "echo \"$(date) new, then merge\"\necho '",
+            true
+        ));
+        assert!(may_name_a_held_verb("x=$($g $n merge 5)", true));
+        assert!(may_name_a_held_verb("echo `$g $n merge 5`", true));
     }
 
     /// A word filled in away from a held program or a held command's words is no held command,

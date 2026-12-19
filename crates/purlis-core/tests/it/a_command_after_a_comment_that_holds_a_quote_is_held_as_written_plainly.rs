@@ -145,7 +145,7 @@ impl Project {
         for line in lines {
             let through = cells
                 .iter()
-                .filter(|cell| self.refusal(&line, cell).is_none())
+                .filter(|cell| self.refusal(line, cell).is_none())
                 .count();
             if through > 0 {
                 missed.push(format!(
