@@ -115,7 +115,7 @@ import { useOnboarding } from "./useOnboarding";
 import { SettingsCover } from "./settings/Cover";
 import { levelOf, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
 import { enterSettings, PATIENCE } from "./settings/entering";
-import { closeTheDialog, dialogPressedIn } from "./settings/entryGate";
+import { closeTheDialog, dialogPressedIn, openOverSettings } from "./settings/entryGate";
 import {
   hearSettingsShown,
   showSettings,
@@ -188,6 +188,7 @@ import { unsavedOf } from "./SavingView";
 import { useRailMode } from "./railMode";
 import { Measured } from "./slowLog";
 import { mergeFocusOf, useMergeFocus } from "./mergeFocus";
+import { SETTINGS_COVER } from "./keys/contexts";
 
 /**
  * Puts the app's own `charter` on a terminal's `PATH`, and answers what the core said — the
@@ -1343,8 +1344,15 @@ function App() {
         const front = inFrontNow.current;
         const plane = at.plane ?? front;
         if (plane === undefined && at.level !== "you") return;
+        // A project this window does not hold is no target: its Settings is another window's.
+        if (plane !== undefined && !planesNow.current.includes(plane)) return;
         const origin: SettingsOrigin | undefined =
-          at.origin === undefined ? undefined : { ...at.origin, window: tabWindowNumber };
+          at.origin === undefined
+            ? undefined
+            : {
+                ...at.origin,
+                ...(tabWindowNumber === undefined ? {} : { window: tabWindowNumber }),
+              };
         const show = () => {
           const workspace = at.level === "workspace" ? at.workspace : undefined;
           const level = at.level === "workspace" && workspace === undefined ? "project" : at.level;
@@ -2160,7 +2168,13 @@ function App() {
   // in closes it.
   useEffect(() => {
     const listening = listen("settings-asked", () => {
-      if (settingsNow.current.shows) return leaveSettings();
+      if (settingsNow.current.shows) {
+        // A dialog over Settings keeps it, as a dialog over the work keeps Settings out (spec
+        // #9987: ⌘, is ignored while a dialog is up); the title bar's popover is closed with it.
+        const switched = closeTheSwitch();
+        if (!switched && openOverSettings(document.querySelector(`[${SETTINGS_COVER}]`))) return;
+        return leaveSettings();
+      }
       const slot = projectSlotNow.current;
       if (!closeTheSwitch() && slot !== null && drawnOverTheWindow(slot)) return;
       windowDoes.openSettingsTab();

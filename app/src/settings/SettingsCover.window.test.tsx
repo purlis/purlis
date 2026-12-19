@@ -350,13 +350,16 @@ describe("the rail while Settings shows", () => {
     expect(terminals.stopped).toBe(0);
   }, 60_000);
 
-  it("at You keeps the filter's typed text", async () => {
+  it("at You keeps the scroll and the filter's typed text", async () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Your settings…");
     await settled(asked);
     await waitFor(() => expect(level()).toBe("You"));
     const filter = within(covering()).getByRole("searchbox", { name: "Search settings" });
     await userEvent.type(filter, "text");
+    const page = covering().querySelector(".ui-settings-body");
+    if (!(page instanceof HTMLElement)) throw new Error("no scrolling page");
+    page.scrollTop = 120;
 
     fireEvent.click(projectTab(1));
     await settled(asked);
@@ -364,6 +367,9 @@ describe("the rail while Settings shows", () => {
     expect(level()).toBe("You");
     expect(within(covering()).getByRole("searchbox", { name: "Search settings" })).toBe(filter);
     expect(filter).toHaveValue("text");
+    // The same page, so where it was scrolled to is kept.
+    expect(covering().querySelector(".ui-settings-body")).toBe(page);
+    expect(page.scrollTop).toBe(120);
   }, 60_000);
 
   it("leaving lands on the last target, and the visits leave the recent order alone", async () => {
@@ -458,5 +464,44 @@ describe("Esc", () => {
     await settled(asked);
 
     expect(cover()).toBeNull();
+  }, 60_000);
+
+  it("never fires inside the raw editor", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+    await userEvent.click(
+      within(within(covering()).getByRole("navigation", { name: "Edit as TOML" })).getByRole(
+        "button",
+        { name: "charter.toml" },
+      ),
+    );
+    const editor = await within(covering()).findByRole("textbox", {
+      name: "charter.toml, as TOML",
+    });
+    editor.focus();
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+
+    expect(cover()).not.toBeNull();
+  }, 60_000);
+});
+
+describe("a second ⌘,", () => {
+  it("is ignored while a dialog is up over Settings", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    await userEvent.keyboard("{F2}");
+    await screen.findByRole("dialog", { name: "Command palette" });
+
+    await core.say("settings-asked");
+    await settled(core.asked);
+
+    expect(cover()).not.toBeNull();
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
   }, 60_000);
 });

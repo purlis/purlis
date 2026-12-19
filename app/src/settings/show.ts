@@ -45,10 +45,13 @@ export type SettingsAt = {
  * {@link showSettingsLink} instead, so no level typed by hand sits beside a link and disagrees
  * with the level its group is at.
  */
-export type SettingsAsk = {
-  level: Level;
+export type SettingsAsk = (
+  | { level: Exclude<Level, "workspace">; workspace?: never }
+  // A workspace's level is asked with the workspace it is about: none, and there is nothing
+  // to show at it.
+  | { level: "workspace"; workspace: string }
+) & {
   plane?: string;
-  workspace?: string;
   origin?: ChatOrigin;
   link?: never;
 };
