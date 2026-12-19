@@ -40,7 +40,10 @@ fn each_step_a_start_reaches_is_told_once_and_nothing_between_steps() {
         notes.heard(at, step("hold_project")).as_deref(),
         Some("holding the project on pool lab")
     );
-    assert_eq!(notes.heard(at + Duration::from_secs(40), step("hold_project")), None);
+    assert_eq!(
+        notes.heard(at + Duration::from_secs(40), step("hold_project")),
+        None
+    );
     assert_eq!(notes.heard(at + Duration::from_secs(41), None), None);
     assert_eq!(
         notes
@@ -56,7 +59,10 @@ fn steps_that_follow_each_other_fast_are_told_no_closer_than_the_least_gap() {
     let mut notes = Notes::new(Some("lab".to_owned()));
     let at = Instant::now();
     assert!(notes.heard(at, step("link_check")).is_some());
-    assert_eq!(notes.heard(at + Duration::from_secs(1), step("link_prepare")), None);
+    assert_eq!(
+        notes.heard(at + Duration::from_secs(1), step("link_prepare")),
+        None
+    );
     assert_eq!(
         notes
             .heard(at + AT_LEAST_BETWEEN, step("link_handshake"))
@@ -71,9 +77,17 @@ fn a_send_is_told_at_most_every_half_minute_with_what_has_gone_its_rate_and_its_
     let at = Instant::now();
     assert_eq!(
         notes.heard(at, sending(0, 800, 0, Some(600))).as_deref(),
-        Some("sending the code to pool lab: 0 of 800 MiB; it gives up in 10 min if not done (the pool's Longest code send)")
+        Some(
+            "sending the code to pool lab: 0 of 800 MiB; it gives up in 10 min if not done (the pool's Longest code send)"
+        )
     );
-    assert_eq!(notes.heard(at + Duration::from_secs(29), sending(40, 800, 29, Some(571))), None);
+    assert_eq!(
+        notes.heard(
+            at + Duration::from_secs(29),
+            sending(40, 800, 29, Some(571))
+        ),
+        None
+    );
     assert_eq!(
         notes
             .heard(at + SENDS_SAID_EVERY, sending(60, 800, 30, Some(570)))
@@ -121,8 +135,14 @@ fn every_step_of_the_contract_has_words_for_the_chat_with_the_pool_or_without() 
             assert!(!said.contains('_') && !said.contains('{'), "{said}");
         }
     }
-    assert_eq!(stage_said("code_send", None), "sending the code to the pool's runner");
-    assert_eq!(stage_said("a_step_from_a_newer_purlis", Some("lab")), "a_step_from_a_newer_purlis");
+    assert_eq!(
+        stage_said("code_send", None),
+        "sending the code to the pool's runner"
+    );
+    assert_eq!(
+        stage_said("a_step_from_a_newer_purlis", Some("lab")),
+        "a_step_from_a_newer_purlis"
+    );
 }
 
 #[test]
@@ -154,7 +174,10 @@ fn a_start_that_stopped_says_where_it_stopped_why_and_the_change_that_lets_it_st
          then dispatch it again."
     );
     // With no stage seen and no limit hit: why alone, as before.
-    assert_eq!(stopped_said(None, "the runner refused it", None), "the runner refused it");
+    assert_eq!(
+        stopped_said(None, "the runner refused it", None),
+        "the runner refused it"
+    );
 }
 
 #[test]
@@ -165,7 +188,11 @@ fn a_size_over_the_pools_limit_names_largest_code_sent_to_a_runner() {
         pool: "lab".to_owned(),
         hits: vec![hit],
     };
-    let said = stopped_said(Some("sending the code to pool lab"), "it needs 1300 MiB", Some(&refused));
+    let said = stopped_said(
+        Some("sending the code to pool lab"),
+        "it needs 1300 MiB",
+        Some(&refused),
+    );
     assert!(
         said.contains(
             "To change: the person raises Largest code sent to a runner to 1632 MiB on pool \

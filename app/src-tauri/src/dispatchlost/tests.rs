@@ -27,8 +27,18 @@ fn what_waited_or_started_when_purlis_stopped_is_told_to_its_chat_once_it_is_ope
     let first = record(dir.path());
     assert!(first.told(|_| None).is_empty(), "nothing before");
     first.keep(&[
-        (3, "check the queue".to_owned(), Some("lab".to_owned()), false),
-        (4, "check the queue".to_owned(), Some("lab".to_owned()), true),
+        (
+            3,
+            "check the queue".to_owned(),
+            Some("lab".to_owned()),
+            false,
+        ),
+        (
+            4,
+            "check the queue".to_owned(),
+            Some("lab".to_owned()),
+            true,
+        ),
         // No lasting id: nothing could name it after a restart.
         (400, "lost for good".to_owned(), None, false),
     ]);

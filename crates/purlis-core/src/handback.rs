@@ -2026,7 +2026,10 @@ mod tests {
     #[test]
     fn a_dispatch_lost_as_purlis_closed_is_told_to_dispatch_it_again() {
         let told = context(
-            &[answered(Answered::Lost, "it was sending the code to pool lab")],
+            &[answered(
+                Answered::Lost,
+                "it was sending the code to pool lab",
+            )],
             false,
         )
         .expect("context");

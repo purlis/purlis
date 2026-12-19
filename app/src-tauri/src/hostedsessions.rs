@@ -4213,7 +4213,11 @@ impl HostLink {
         // attempt as one, never the runner's bare `out_of_time`.
         let sent = sent.map_err(|not_sent| match late {
             Some(hit) if not_sent.code == session::OUT_OF_TIME => NotSent {
-                why: format!("{}. The runner said: {}", self.limit_said(hit), not_sent.why),
+                why: format!(
+                    "{}. The runner said: {}",
+                    self.limit_said(hit),
+                    not_sent.why
+                ),
                 ..not_sent
             },
             _ => not_sent,

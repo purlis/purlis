@@ -314,7 +314,13 @@ impl Watch {
         every: Duration,
         tell: impl Fn(&str) + Send + 'static,
     ) -> Watch {
-        Watch::watching(start, key, Notes::with_gaps(pool, every, every), every, tell)
+        Watch::watching(
+            start,
+            key,
+            Notes::with_gaps(pool, every, every),
+            every,
+            tell,
+        )
     }
 
     fn watching(

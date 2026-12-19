@@ -455,7 +455,7 @@ describe("a start already running (GL-1)", () => {
       const said: (string | null)[] = ["first_link", null, null, "code_send"];
       const readStep = vi.fn(async () => {
         const name = (said.length > 1 ? said.shift() : said[0]) ?? null;
-        return name === null ? null : { name, sent: null };
+        return name === null ? null : { name, sent: null, gives_up_secs: null };
       });
       render(
         <StartChat

@@ -820,7 +820,10 @@ export const StartingBetweenSteps: Story = {
     starting: true,
     readStep: (() => {
       let asked = 0;
-      return () => Promise.resolve(asked++ === 0 ? { name: "first_link", sent: null } : null);
+      return () =>
+        Promise.resolve(
+          asked++ === 0 ? { name: "first_link", sent: null, gives_up_secs: null } : null,
+        );
     })(),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],

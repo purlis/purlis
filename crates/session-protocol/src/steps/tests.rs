@@ -378,7 +378,10 @@ fn a_step_under_way_says_how_long_it_has_run_and_how_long_until_it_gives_up() {
     let _start = starting(id.clone());
     let step = begin(Name::CodeSend);
     let first = now_for(&id).expect("its step is under way");
-    assert_eq!(first.left, None, "no wait is said until the step is told one");
+    assert_eq!(
+        first.left, None,
+        "no wait is said until the step is told one"
+    );
 
     step.gives_up_within(Duration::from_secs(600));
     std::thread::sleep(Duration::from_millis(30));
@@ -426,7 +429,10 @@ fn a_moving_steps_rate_and_time_needed_come_from_what_it_moved_in_the_time_it_ra
         moved: Some((0, 400 << 20)),
         ..now
     };
-    assert_eq!((nothing_yet.per_second(), nothing_yet.needs_yet()), (None, None));
+    assert_eq!(
+        (nothing_yet.per_second(), nothing_yet.needs_yet()),
+        (None, None)
+    );
     let not_a_send = Now { moved: None, ..now };
     assert_eq!(not_a_send.per_second(), None);
 }
