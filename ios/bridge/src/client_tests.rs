@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use p256::ecdsa::{SigningKey, VerifyingKey};
 use purlis_client_protocol::{
-    Act, Acted, AskShown, Change, ChatShown, ChoiceShown, FromClient, FromHome, Moved, Outcome,
-    Snapshot,
+    Act, Acted, AskShown, Change, ChatShown, ChoiceShown, FromClient, FromHome, Marks, Moved,
+    Outcome, Snapshot,
 };
 use purlis_session_protocol::hostlink::Liveness;
 use purlis_session_protocol::version::{self, Speaks, Version};
@@ -79,6 +79,8 @@ fn chat() -> ChatShown {
         run: Some("r1".into()),
         state: "running".into(),
         turn: Some("t1".into()),
+        name: None,
+        project_name: None,
     }
 }
 
@@ -91,6 +93,8 @@ fn snapshot(revision: u64) -> Snapshot {
         now: 1_000,
         chats: vec![chat()],
         asks: vec![ask("d1")],
+        finished: Vec::new(),
+        marks: Marks::default(),
     }
 }
 

@@ -840,10 +840,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "beside the field and buttons that send again",
   },
   "phone/Reading.tsx": {
-    count: 3,
+    count: 4,
     why:
       "a read of the home's, in the place it is drawn in (#9763): under way, not answered, with " +
-      "its Try again, or holding what could not be masked, which is read on the computer",
+      "its Try again, or holding what could not be masked or too large to send (#9913), which " +
+      "is read on the computer",
   },
   "phone/UnlockStep.tsx": {
     count: 1,

@@ -27,3 +27,17 @@
 {"acted":{"id":7,"acted":{"class":"nothing_done","outcome":{"too_old":{}}}}}
 {"acted":{"id":8,"acted":{"class":"nothing_done","outcome":{"refused":{"why":"this phone is no longer paired"}}}}}
 {"acted":{"id":9,"acted":{"class":"not_known","outcome":{"not_known":{}}}}}
+{"snapshot":{"home":"01J9HME0000000000000000000","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":9,"now":1797500009,"chats":[{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","project":"01J9PRJCT00000000000000000","number":4,"run":"01J9ZQ3V7K8M2N4P6R8T0V2X5B","state":"running","turn":"01JB2Z3V5K7M9P1R3T5W7Y9A1E.2","name":"Fix the flaky test","project_name":"purlis"}],"asks":[],"finished":[{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","says":"All tests pass.","at":1797500008}],"marks":{"quiet":{"until":1797503600},"away":{"since":1797500000}}}}
+{"change":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":10,"now":1797500010,"moved":{"finished":{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","at":1797500010}}}}
+{"change":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":11,"now":1797500011,"moved":{"finished_gone":{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A"}}}}
+{"change":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":12,"now":1797500012,"moved":{"marks":{"quiet":{}}}}}
+{"change":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":13,"now":1797500013,"moved":{"marks":{}}}}
+{"read":{"id":11,"read":{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5B","what":"report"}}}
+{"read":{"id":12,"read":{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5B","what":"changes"}}}
+{"read_answer":{"id":11,"read":{"shown":{"report":{"text":"All tests pass. The token is ***."}}}}}
+{"read_answer":{"id":11,"read":{"shown":{"report":{}}}}}
+{"read_answer":{"id":12,"read":{"shown":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"changed","diff":{"kind":"text","base_lines":9,"head_lines":10,"hunks":[{"old_start":3,"old_lines":4,"new_start":3,"new_lines":5,"lines":[" fn main() {","-    one();","+    two();","+    three();"," }"," "]}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"src/c.rs","mark":"renamed","from":"src/old.rs","diff":{"kind":"too-large","bytes":3000000}}]}}}}}
+{"read_answer":{"id":12,"read":{"open_on_your_computer":{}}}}
+{"read_answer":{"id":12,"read":{"too_large":{}}}}
+{"read_answer":{"id":12,"read":{"gone":{}}}}
+{"read_answer":{"id":11,"read":{"refused":{"why":"no purlis window that holds this chat's project could be reached. Open the project on your computer"}}}}

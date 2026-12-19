@@ -2718,6 +2718,7 @@ fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_
         vault: "team".into(),
         declared: "d".into(),
         line: long_line(),
+        caution: None,
         changed: None,
         since: 1_700_000_000,
         waited,
@@ -3917,6 +3918,7 @@ fn a_runner_chats_login_and_tool_are_vault_uses_naming_the_pool() {
         vault: "team".into(),
         declared: "d".into(),
         line: "kubectl".into(),
+        caution: None,
         changed: None,
         since: 1_700_000_000,
         waited: false,
@@ -4386,4 +4388,56 @@ fn a_merge_row_says_what_is_running_only_while_a_press_of_it_is() {
         waits.performing = Some(Running { press: 1, act });
         assert_eq!(said(&waits), Some(running.to_owned()));
     }
+}
+
+/// #9986: a pool tool's Ask says the sentences its line has on the desktop, after what Allow
+/// does and in full, and so does the Always allow it confirms.
+#[test]
+fn a_pool_tools_ask_says_the_cautions_beside_its_line_in_full() {
+    let caution = "git (runs curl) takes the name of the program git, so git in this persona's \
+                   chats runs curl instead; allow it only if you meant that.";
+    let waits = crate::pooltools::PoolToolWaits {
+        session: 6,
+        run: 1,
+        persona: "devops".into(),
+        bound: purlis_core::poollogins::Bound {
+            pool: "builds".into(),
+            definition: "d".repeat(64),
+            image: "a".repeat(64),
+            runner: "01JB0RUNNER0000000000000000".into(),
+            runner_key: "ab".repeat(32),
+            runner_image: "a".repeat(64),
+            pod: String::new(),
+            engine: "this machine's Docker".into(),
+            marked: false,
+        },
+        tool: "git".into(),
+        vault: "team".into(),
+        declared: "d".into(),
+        line: "git (runs curl) with token from vault team as T env".into(),
+        caution: Some(caution.into()),
+        changed: None,
+        since: 1_700_000_000,
+        waited: false,
+    };
+
+    let ask = super::pool_tool(&waits);
+
+    assert!(ask.says.ends_with(&format!(" {caution}")), "{}", ask.says);
+    assert!(ask.says.contains("the runner keeps none"), "{}", ask.says);
+    let covers = ask.options[1].confirm.as_deref().expect("asked once more");
+    assert!(
+        covers.contains(&format!("as T env. {caution} It covers every run")),
+        "{covers}"
+    );
+    // With none, the Ask says what it said before.
+    let plain = super::pool_tool(&crate::pooltools::PoolToolWaits {
+        caution: None,
+        ..waits
+    });
+    assert!(
+        plain.says.ends_with("the runner keeps none"),
+        "{}",
+        plain.says
+    );
 }

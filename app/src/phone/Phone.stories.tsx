@@ -89,9 +89,12 @@ export const Inbox: Story = {
 export const NothingWaits: Story = {
   args: {
     shown: {
-      ...withAsks([]),
-      finished: [],
-      marks: { quiet: { until: NOW + 5_400 }, away: { since: NOW - 3_600 } },
+      reached: true,
+      snapshot: {
+        ...withAsks([]).snapshot,
+        finished: [],
+        marks: { quiet: { until: NOW + 5_400 }, away: { since: NOW - 3_600 } },
+      },
     },
   },
   play: async ({ canvas, userEvent }) => {

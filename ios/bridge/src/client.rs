@@ -645,6 +645,12 @@ impl State {
                         .asks
                         .retain(|one| !(one.ask == ask && one.project == project)),
                     Moved::Nothing {} => {}
+                    Moved::Finished(finished) => {
+                        view.finished.retain(|one| one.chat != finished.chat);
+                        view.finished.insert(0, *finished);
+                    }
+                    Moved::FinishedGone { chat } => view.finished.retain(|one| one.chat != chat),
+                    Moved::Marks(marks) => view.marks = marks,
                 }
                 self.viewed(now, step);
             }
@@ -661,6 +667,8 @@ impl State {
                     step.events.push(ClientEvent::Acted { action, acted });
                 }
             }
+            // This app reads nothing on its own, so no read is answered to it.
+            FromHome::ReadAnswer { .. } => {}
         }
     }
 

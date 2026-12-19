@@ -551,6 +551,15 @@ fn every_command() -> Vec<Command> {
             question: 1,
             outcome: purlis_session_protocol::asks::AskOutcome::Done {},
         },
+        // What a phone's screens show, and a phone's read the window answers (1.119, #9913).
+        Command::PhoneSummary {
+            project: "01J9PRJCT00000000000000000".into(),
+            summary: purlis_session_protocol::phones::PhoneSummary::default(),
+        },
+        Command::PhoneRead {
+            question: 1,
+            read: purlis_session_protocol::phones::PhoneRead::Gone {},
+        },
         Command::FollowAsks { since: None },
         // The phones paired with a host (1.116, #9758): the window's and a terminal's.
         Command::Phones,
@@ -703,6 +712,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "hold_asks",
             "answer_carried",
             "message_delivered",
+            "phone_summary",
+            "phone_read",
             "follow_asks",
             "phones",
             "remove_phone",

@@ -76,7 +76,8 @@ describe("the Inbox", () => {
     const { show } = phone({ shown: SHOWN });
     expect(screen.queryByText(/Quiet|away/)).toBeNull();
     const { now } = SHOWN.snapshot;
-    show({ ...SHOWN, marks: { quiet: { until: now + 5_400 }, away: { since: now - 3_600 } } });
+    const marks = { quiet: { until: now + 5_400 }, away: { since: now - 3_600 } };
+    show({ ...SHOWN, snapshot: { ...SHOWN.snapshot, marks } });
     expect(screen.getByText("Quiet is on for another 2h.")).toBeInTheDocument();
     expect(screen.getByText("You've been away from your computer for 1h.")).toBeInTheDocument();
   });
