@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797636915093,
+  "lastUpdate": 1797645852974,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -39878,6 +39878,126 @@ window.BENCHMARK_DATA = {
             "value": 134.5,
             "unit": "ms",
             "extra": "median of 10 switches: 141, 144, 135, 138, 134, 128, 132, 123, 127, 144 ms; worst 144 ms; commit add1c106e733f539ee4f79ca756e50302642b21a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "173232ac2fad50d2a53fa1e75dd2793ae0f522da",
+          "message": "A held merge that conflicts puts its ask away; a merge left set for later keeps its warning (#9845) (#9938)\n\n* A press of a held merge whose request conflicts with its base puts the ask away, in purlis's words (#9845)\n\nThe press reads the forge's conflict flag and refuses with NotMerged::Conflicts\nbefore asking the forge; a forge refusal is read once more and turned into the\nconflict where the request now conflicts with the ask's base. The ask is put\naway, as a pinned ask a push moved is (#9070), so the same Merge or Enqueue is\nnever offered again at a head no press can land. The chat's Chat log records\nit (answer word 'conflicts', by the forge) and the chat is told to merge its\nbase in, push, and ask again at the new head.\n\nA merge held only because this machine has not accepted the project's policy\n(#7779) now says so on its ask, and points to Settings > Project > Policy.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* Guard oracle: the marker, so this run draws the whole public list (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* Guard oracle marker removed, to bring a fix and main in (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* A press tells of a conflict through a named helper the copy check reads (#9845)\n\nThe window's copy check reads a command's error passed on through a call by\nname, not an inspect_err: the conflict is told in pressed_at_the_forge.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* Guard oracle: the marker, so this run draws the whole public list (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* Guard oracle marker removed (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* A merge left set for later keeps its warning; Accept clears a row's unaccepted line (#9845)\n\n- A forge that set the request to merge later, which purlis could not cancel or\n  confirm cancelled, is NotMerged::SetToMergeLater: the read after a refusal skips\n  it, so its warning to cancel the auto-merge is never replaced by \"nothing was\n  done ... put away\".\n- A merge row's \"policy not accepted\" mark is read again as Asks lists it, so it\n  goes once the person presses Accept.\n- A closed request is never read as conflicting with its base.\n- Tests for a read after a refusal that fails or shows a moved base.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA599V4QZARK21TG48ZA9DT7\nPurlis-Persona: steward\n\n* Guard oracle: the marker, so this run draws the whole public list (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA599V4QZARK21TG48ZA9DT7\nPurlis-Persona: steward\n\n* Guard oracle marker removed, to take main (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA599V4QZARK21TG48ZA9DT7\nPurlis-Persona: steward\n\n* Guard oracle: the marker, so this run draws the whole public list (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA599V4QZARK21TG48ZA9DT7\nPurlis-Persona: steward\n\n* Guard oracle marker removed (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA599V4QZARK21TG48ZA9DT7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T01:10:42Z",
+          "tree_id": "0e55846952714c5aa0a4e1fad4ea28d819717931",
+          "url": "https://github.com/purlis/purlis/commit/173232ac2fad50d2a53fa1e75dd2793ae0f522da"
+        },
+        "date": 1797645836532,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 42, 39, 39, 39, 41, 41, 43, 43 ms; worst 46 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 45, 42, 45, 46, 44, 44, 44, 46, 45 ms; worst 53 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 68, 52, 50, 51, 50, 51, 53, 49, 52 ms; worst 68 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 49, 54, 46, 46, 51, 48, 51, 47, 51 ms; worst 58 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 38, 46, 41, 37, 37, 65, 43, 36, 45 ms; worst 65 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 313.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 332, 304, 309, 308, 327, 312, 315, 305, 330, 336 ms; worst 336 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 48, 42, 55, 47, 42, 42, 36, 50, 40 ms; worst 55 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 144, 127, 121, 129, 127, 129, 128, 131, 123 ms; worst 144 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 41, 43, 38, 36, 38, 41, 43, 43 ms; worst 48 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 39, 38, 37, 40, 38, 40, 39, 37, 38 ms; worst 40 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 44, 43, 45, 44, 44, 42, 46, 42 ms; worst 46 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 38, 42, 39, 43, 42, 43, 42, 44, 39 ms; worst 44 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 39, 47, 41, 43, 36, 42, 43, 39, 42 ms; worst 50 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 265,
+            "unit": "ms",
+            "extra": "median of 10 switches: 271, 266, 282, 284, 259, 260, 264, 263, 283, 260 ms; worst 284 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 41, 40, 40, 40, 40, 38, 45, 60, 43 ms; worst 60 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 132.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 133, 125, 135, 131, 132, 129, 137, 132, 150, 135 ms; worst 150 ms; commit 173232ac2fad50d2a53fa1e75dd2793ae0f522da, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
