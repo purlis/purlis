@@ -1330,14 +1330,19 @@ pub fn keyed(
     }
     // Two names that differ only in case never run (#9986): their shims would be one file where
     // the file system ignores case, as macOS's does by default. Both are left out, so neither
-    // depends on the order they are written in.
+    // depends on the order they are written in. A secret-fill line is never armed and writes no
+    // shim, so it folds with nothing: one Always wrote beside a tool stays, and so does the tool.
+    // A browser login does write one, which says how to ask for it, so it folds.
     let folded: Vec<(String, String)> = tools
         .iter()
+        .filter(|tool| tool.fill.is_none())
         .filter_map(|tool| {
             let others: Vec<&str> = tools
                 .iter()
                 .filter(|other| {
-                    other.name != tool.name && other.name.eq_ignore_ascii_case(&tool.name)
+                    other.fill.is_none()
+                        && other.name != tool.name
+                        && other.name.eq_ignore_ascii_case(&tool.name)
                 })
                 .map(|other| other.name.as_str())
                 .collect();
