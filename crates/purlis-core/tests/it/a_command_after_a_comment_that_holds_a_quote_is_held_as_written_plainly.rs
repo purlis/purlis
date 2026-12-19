@@ -318,3 +318,89 @@ fn a_read_after_a_heredoc_or_an_escaped_backslash_is_let_through() {
         }
     }
 }
+
+/// A command the floor holds past its table is held in the same texts (#9956's review): a
+/// merge, auto-merge or queueing through the API, a release through the API, the repository's
+/// auto-merge setting and a print of the forge token.
+#[test]
+fn a_command_held_past_the_floors_table_after_a_heredoc_or_an_escaped_backslash_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for held in [
+        "gh api -X POST repos/o/r/releases -f tag_name=v1.2.3",
+        "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+        "gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+        "gh api graphql -f query='mutation{enqueuePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+        "gh api -X PATCH repos/o/r -F allow_auto_merge=true",
+        "gh auth token",
+    ] {
+        p.refused_where(UNPLACED, held);
+    }
+}
+
+/// A held command whose program, noun or verb the shell fills in is held in the same texts
+/// (#9956's review).
+#[test]
+fn a_held_command_with_a_word_filled_in_after_a_heredoc_or_an_escaped_backslash_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for held in [
+        "g=$(printf %s g h)\n$g pr merge 5",
+        "n=$(printf %s rel ease)\ngh $n create v1.2.3",
+        "gh pr me${zz}rge 5",
+        "g=${zz:-g}h\n$g pr merge 5",
+        "n=${zz:-rel}ease\ngh $n create v1.2.3",
+        "n=${zz:-sk}ill\npurlis $n publish x",
+        "v=${zz:-la}nd\npurlis change $v x",
+    ] {
+        p.refused_where(UNPLACED, held);
+    }
+}
+
+/// A held command spelled through an ANSI-C quotation is held in the same texts (#9956's
+/// review).
+#[test]
+fn a_held_command_spelled_through_an_ansi_c_quotation_after_a_heredoc_or_an_escaped_backslash_is_held()
+ {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for held in [
+        "gh pr $'\\x6derge' 5",
+        "gh pr $'\\155erge' 5",
+        "$'\\x67'h pr merge 5",
+        "glab mr $'\\x61'ccept 5",
+        "g$''h pr merge 5",
+        "gh pr me$'r'ge 5",
+    ] {
+        p.refused_where(UNPLACED, held);
+    }
+}
+
+/// A word filled in beside no held command in the same texts is no held command to the
+/// floor. (The plane-root guard may still refuse such a line, as one that may name git.)
+#[test]
+fn a_filled_in_word_beside_no_held_command_after_a_heredoc_or_an_escaped_backslash_is_no_floor_refusal()
+ {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for shape in UNPLACED {
+        for call in [
+            "gh pr view \"$n\"",
+            "gh pr create --title \"$t\" --body x",
+            "echo \"$HOME\" x",
+            "gh pr view '^$' 5",
+        ] {
+            let line = shape.replace("{}", call);
+            for cell in p.cells() {
+                let said = p.refusal(&line, &cell);
+                assert!(
+                    !said
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with("Some(ReleaseFloor)")),
+                    "{line:?} runs no held command, but the floor refused it from {}: {said:?}",
+                    cell.cwd.display()
+                );
+            }
+        }
+    }
+}

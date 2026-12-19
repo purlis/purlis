@@ -311,18 +311,6 @@ const VERB_ALIASES: &[(&str, &str, &str, &str)] = &[
     ("gh", "release", "new", "create"),
 ];
 
-/// A forge CLI's own aliases of `cli noun verb`, a verb the floor holds.
-pub(super) fn aliases_of<'a>(
-    cli: &'a str,
-    noun: &'a str,
-    verb: &'a str,
-) -> impl Iterator<Item = &'static str> + 'a {
-    VERB_ALIASES
-        .iter()
-        .filter(move |row| row.0 == cli && row.1 == noun && row.3 == verb)
-        .map(|row| row.2)
-}
-
 /// A forge CLI's spellings of a verb the floor already holds, mapped to that verb.
 pub(super) fn canonical_verb<'a>(name: &str, noun: &str, verb: &'a str) -> &'a str {
     VERB_ALIASES

@@ -5,4 +5,6 @@
   checked by none of them. A `#` that purlis cannot place as text or as a comment in such a text is
   refused as unreadable (#9810). Where a heredoc or a line ending in backslashes stands before
   such a line, an unattended merge, release or skill publishing in the text, by any spelling the
-  floor holds written plainly, is refused as unreadable too.
+  floor holds written plainly, is refused as unreadable too, as is a call of the forge's API, a
+  print of the forge token, a held command with a word the shell fills in, and any text with an
+  ANSI-C quotation.
