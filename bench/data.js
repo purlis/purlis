@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797702995625,
+  "lastUpdate": 1797704786258,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81144,6 +81144,48 @@ window.BENCHMARK_DATA = {
             "value": 103.260782,
             "unit": "ms",
             "extra": "median of 5 runs: 101.566, 101.812, 103.261, 103.657, 104.376 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fe696c73cc32a990649df430d841f77861531eb5",
+          "message": "Settings cutover 4a: one window Settings state and one funnel (#10025)\n\n* One window Settings state and one funnel, showSettings (#9997)\n\nEvery way into Settings now calls showSettings({ level, plane, workspace,\nlink, origin }) in app/src/settings/show.ts, which the window (App) alone\nhears. One WindowSettings state replaces the four ask counters and the\nno-project flag; PlaneView takes one settingsShown prop in place of four,\nand the charter-settings-link event and askSettingsLink are gone. A chat's\nown notices and Inbox asks about a chat pass a chat origin. Behaviour is\nunchanged: Settings still opens as a tab, or alone with no project.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA79RRZDCCMD5DCMVXWM9927\nPurlis-Persona: steward\n\n* Review fixes: showSettingsLink, a guard on Settings tab openers (#9997)\n\nThe code review's findings: the five sites that turned a link into the\nfunnel's ask now call showSettingsLink, which drops linkedAt and its unused\norigin parameter. The guard also holds that a Settings tab is opened only\nwhere the funnel lands and by the level switcher inside Settings. A stale\ncomment on savingAsked and a doubled doc on WindowSettings are fixed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA79RRZDCCMD5DCMVXWM9927\nPurlis-Persona: steward\n\n* Settings funnel: a link carries its own level, the window alone hears it (#9997 review)\n\n- ReposView's Empty story expects the event the funnel sends (level, workspace, link).\n- showSettings takes no link; showSettingsLink(link, plane?, origin?) reads the level from the\n  link's group, so no hand-typed level can disagree with it. Link callers moved onto it.\n- Callers give a ChatOrigin (Omit<SettingsOrigin, \"window\">); the window adds the tab window.\n- Guard: hearSettingsShown( only in App.tsx and settings/show.ts outside stories and tests.\n- WindowSettings.shows documented; redundant settings.asked > 0 dropped.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA7FRQZ59JSMVHKMVP0FY9S6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T17:43:57Z",
+          "tree_id": "eab6d501f5cf365df5f658fc01c31ddec5be69f2",
+          "url": "https://github.com/purlis/purlis/commit/fe696c73cc32a990649df430d841f77861531eb5"
+        },
+        "date": 1797704761656,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.362059,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.342, 0.350, 0.362, 0.386, 0.399 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4162075,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.379, 16.383, 16.416, 16.430, 16.465 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.822499,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.596, 100.629, 100.822, 101.538, 101.824 ms"
           }
         ]
       }
