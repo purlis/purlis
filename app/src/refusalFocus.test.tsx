@@ -95,4 +95,40 @@ describe("the keyboard after a refusal (#9850)", () => {
     await waitFor(() => expect(host).toBeEnabled());
     expect(document.activeElement).toBe(document.body);
   });
+
+  it("gives at once when no act was at work, and keeps nothing for a later one", async () => {
+    render(<AtOnce />);
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await userEvent.click(name);
+    await userEvent.keyboard("{Enter}");
+    expect(name).toHaveFocus();
+    const toggle = screen.getByRole("button", { name: "Toggle" });
+    await userEvent.click(toggle);
+    await userEvent.click(toggle);
+    expect(toggle).toHaveFocus();
+  });
 });
+
+/** A refusal said before anything is at work: Return in the box hands the keyboard to the box,
+ *  and Toggle runs an act's start and end later on. */
+function AtOnce() {
+  const [working, setWorking] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  const keyboard = useRefusalFocus(working);
+  return (
+    <div>
+      <input
+        aria-label="Name"
+        ref={box}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          keyboard.hold();
+          keyboard.give(box.current);
+        }}
+      />
+      <button type="button" onClick={() => setWorking((now) => !now)}>
+        Toggle
+      </button>
+    </div>
+  );
+}

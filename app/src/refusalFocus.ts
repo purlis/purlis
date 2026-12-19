@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * **The keyboard goes back where it was, after a refusal** (#9850). A form whose fields are
@@ -13,6 +13,9 @@ import { useEffect, useRef } from "react";
  * once `working` is false and the field is enabled, if nothing else has taken it meanwhile;
  * `give(field)` hands it to that field whatever has it. An act that goes through gives nothing
  * back: the dialog it was in goes, or moves the keyboard itself.
+ *
+ * A `give()` while `working` is already false is done once the next render is drawn, never kept
+ * for a later act's end: each call draws once more, so its effect runs whether `working` moves.
  */
 export function useRefusalFocus(working: boolean): {
   hold: () => void;
@@ -20,6 +23,7 @@ export function useRefusalFocus(working: boolean): {
 } {
   const held = useRef<HTMLElement | null>(null);
   const given = useRef<{ to: HTMLElement; always: boolean } | null>(null);
+  const [asked, ask] = useState(0);
   useEffect(() => {
     if (working || given.current === null) return;
     const { to, always } = given.current;
@@ -27,7 +31,7 @@ export function useRefusalFocus(working: boolean): {
     if (!to.isConnected) return;
     const now = to.ownerDocument.activeElement;
     if (always || now === null || now === to.ownerDocument.body) to.focus();
-  }, [working]);
+  }, [working, asked]);
   return {
     hold: () => {
       const now = document.activeElement;
@@ -37,6 +41,7 @@ export function useRefusalFocus(working: boolean): {
       if (to !== undefined && to !== null) given.current = { to, always: true };
       else if (held.current !== null) given.current = { to: held.current, always: false };
       held.current = null;
+      ask((n) => n + 1);
     },
   };
 }
