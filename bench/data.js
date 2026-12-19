@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797673461163,
+  "lastUpdate": 1797673863285,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80682,6 +80682,48 @@ window.BENCHMARK_DATA = {
             "value": 101.05714950000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.039, 101.042, 101.057, 101.391, 101.633 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "320c9e7524de31444d64b4ab1ac714a4b0c1249e",
+          "message": "A chat is told what became of its held merge (#9920) (#9968)\n\n* A chat is told what became of its held merge (#9920)\n\nThe person's Merge, Enqueue or Don't merge on a chat's held merge Ask now\ntells the asking chat on its next turn, through Chats::tell_outcome, once:\nmerged (with the merge commit the forge's record names), queued (and later,\nfrom the watch, merged by the queue or left it), refused in the forge's\nwords, asked again because what the person was shown moved, or put away\n(Don't merge, a push past the pin, or the forge already had it queued or\nmerged). A press that does nothing at the forge tells nothing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5FVQPY5WEHC9MA7SFDANCP\nPurlis-Persona: steward\n\n* A closed request is told as closed, a queue's end only on a sure read, and Stop waiting tells the chat (#9920)\n\nReview round on #9955:\n- A request closed on the forge settles its ask as PutAwayBy::AlreadyClosed, never as already queued.\n- The queued words promise only what purlis sees while it runs; Stop waiting tells the chat it hears nothing more (Answer::NoLongerWatched).\n- One Open read of a queued request is taken as having left only when the next round reads it open too; a press's chat is named on its queue entry only after it was told Queued.\n- pressed_in tests: a conflicting press tells one Conflicts; GitLab's merge later tells Refused in the forge's words.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA67V4QETH4ZXX8PQMJ4NWWV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T08:56:57Z",
+          "tree_id": "25db9b50bb5717ab78f46fc40da3a9c151e13de4",
+          "url": "https://github.com/purlis/purlis/commit/320c9e7524de31444d64b4ab1ac714a4b0c1249e"
+        },
+        "date": 1797673845586,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5936675,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.566, 0.588, 0.594, 0.611, 0.642 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.430449,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.329, 16.407, 16.430, 16.466, 16.474 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.99282,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.380, 101.968, 101.993, 102.266, 102.795 ms"
           }
         ]
       }
