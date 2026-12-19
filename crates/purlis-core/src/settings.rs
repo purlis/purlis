@@ -40,6 +40,7 @@ use crate::profiles::{self, COMMITTED_FILE, LOCAL_FILE};
 pub mod always_allow;
 pub mod browser_sites;
 pub mod collection;
+pub mod declaring;
 pub mod dispatch;
 pub mod forges;
 pub mod harness_profiles;
