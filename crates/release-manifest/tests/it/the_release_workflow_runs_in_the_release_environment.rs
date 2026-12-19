@@ -27,7 +27,7 @@ use workflow::{Job, release_jobs};
 /// when the run publishes, so it names the environment outright. And `x && 'release' || ''`,
 /// never `x && '' || 'release'`: an empty string is falsy in a workflow expression, so the
 /// second form is `release` every time.
-const EXPECTED: [(&str, &str); 8] = [
+const EXPECTED: [(&str, &str); 9] = [
     // Reads the secrets as booleans: is the updater key set, is a Developer ID.
     (
         "keys",
@@ -43,6 +43,8 @@ const EXPECTED: [(&str, &str); 8] = [
     ("sign-macos", "release"),
     // Signs the runner image's line with the updater's key (#2749).
     ("runner-image-signature", "release"),
+    // Signs the dev-lane image's line with the updater's key, as the dev-lane image (#9610).
+    ("runner-image-dev-lane-signature", "release"),
     // Builds the Linux aarch64 runner binary with the Report intake's address compiled in, as
     // `build` does, keyed on what `plan` decided as `build` is (#723).
     (
