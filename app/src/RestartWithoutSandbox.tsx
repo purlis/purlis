@@ -93,6 +93,7 @@ export function RestartWithoutSandbox({
       cancel={{ isDisabled: busy }}
       main={{
         children: "Restart without the sandbox",
+        working: "Restarting without the sandbox…",
         variant: "grants",
         // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
         "aria-disabled": busy || left || undefined,

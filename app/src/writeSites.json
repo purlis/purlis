@@ -196,7 +196,7 @@
       "by": ["alwaysAllowPoolTool"]
     },
     {
-      "at": "runnerdispatches.rs approved_keeping",
+      "at": "runnerdispatches.rs kept",
       "writes": "the project's dispatch grants, this machine's acceptances and nevers, and the dispatches held",
       "by": ["approveRunnerDispatchKeeping"]
     },

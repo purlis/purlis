@@ -1764,3 +1764,47 @@ fn deleting_a_vault_the_plane_does_not_register_is_refused() {
     assert!(err.contains("nope"), "{err}");
     assert_eq!(list(&ctx).unwrap().len(), 2);
 }
+
+#[test]
+fn a_read_here_line_names_at_most_its_limit_of_key_names_and_only_key_names() {
+    let most = purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST;
+    let names = |n: usize| (0..n).map(|n| format!("KEY_{n}")).collect::<Vec<_>>();
+    assert!(names_a_line_may_carry(&names(most)).is_ok());
+    assert!(names_a_line_may_carry(&names(most + 1)).is_err());
+    for bad in [
+        "",
+        "has space",
+        "line\nbreak",
+        "\u{1b}[31mred",
+        "\u{202e}reversed",
+        "zero\u{200b}width",
+        "ghp/live+s3cret==",
+    ] {
+        assert!(
+            names_a_line_may_carry(&[bad.to_owned()]).is_err(),
+            "{bad:?}"
+        );
+    }
+    let long = "K".repeat(purlis_core::secrets::needs::MOST_KEY_BYTES + 1);
+    assert!(names_a_line_may_carry(&[long]).is_err());
+    assert!(names_a_line_may_carry(&["db.url".to_owned(), "TOKEN".to_owned()]).is_ok());
+}
+
+#[test]
+fn a_chats_read_here_lines_are_written_once_each_interval_and_the_ones_between_counted() {
+    let every = std::time::Duration::from_secs(10);
+    let limited = PerChat::new(every);
+    let start = std::time::Instant::now();
+    let at = |secs: u64| start + std::time::Duration::from_secs(secs);
+
+    assert_eq!(limited.say(7, at(0)).as_deref(), Some(""));
+    assert_eq!(limited.say(7, at(1)), None);
+    assert_eq!(limited.say(7, at(2)), None);
+    // Another chat is limited apart: chat 7 does not spend chat 8's line.
+    assert_eq!(limited.say(8, at(3)).as_deref(), Some(""));
+    let next = limited
+        .say(7, at(11))
+        .expect("a line once the interval is out");
+    assert!(next.contains("2 more"), "{next}");
+    assert_eq!(limited.say(7, at(30)).as_deref(), Some(""));
+}

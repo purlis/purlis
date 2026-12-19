@@ -347,3 +347,73 @@ fn a_rule_kept_before_tool_lines_were_reads_as_one_with_none() {
     assert_eq!(kept.declared, None);
     assert!(!serde_json::to_string(&kept).unwrap().contains("declared"));
 }
+
+/// **Rules let go by the grant they name** (#9922 review): a chat's keep of a pool ends with the
+/// chat, and its rule with it; another rule stays.
+#[test]
+fn rules_are_let_go_by_the_grant_they_name() {
+    let data = tempfile::tempdir().expect("a data home");
+    let store = Store::in_data(data.path());
+    let rule = |id: &str, grant: &str| Rule {
+        id: id.to_owned(),
+        at: 100,
+        project: "p".to_owned(),
+        root: std::path::PathBuf::from("/p"),
+        session: 4,
+        request: String::new(),
+        source: "pool-move".to_owned(),
+        says: String::new(),
+        label: String::new(),
+        option: "approve-chat".to_owned(),
+        scope: Scope::Chat,
+        grant: Some(grant.to_owned()),
+        declared: None,
+    };
+    store.make(rule("a", "keep-a")).expect("kept");
+    store.make(rule("b", "keep-b")).expect("kept");
+
+    assert_eq!(
+        store
+            .let_go_granting(&["keep-a".to_owned()])
+            .expect("written"),
+        1
+    );
+
+    let left: Vec<String> = store.read().rules.into_iter().map(|one| one.id).collect();
+    assert_eq!(left, vec!["b".to_owned()]);
+}
+
+/// **An empty request is no request** (#9922 review): an ask with none never offers a rule,
+/// however often it was allowed, and a rule with none holds back no other request's offer.
+#[test]
+fn an_empty_request_offers_nothing_and_holds_back_nothing() {
+    let none = Asked {
+        request: String::new(),
+        ..asked("p", 1)
+    };
+    let here = asked("p", 1);
+    let mut kept = record(vec![
+        answered(&none, "once", true, NOW - 3 * HOUR),
+        answered(&none, "once", true, NOW - 2 * HOUR),
+        answered(&here, "once", true, NOW - 2 * HOUR),
+        answered(&here, "once", true, NOW - HOUR),
+    ]);
+    kept.rules.push(Rule {
+        id: "pool".to_owned(),
+        at: NOW - 30 * 60,
+        project: "p".to_owned(),
+        root: std::path::PathBuf::from("/p"),
+        session: 1,
+        request: String::new(),
+        source: "pool-move".to_owned(),
+        says: String::new(),
+        label: String::new(),
+        option: "approve-chat".to_owned(),
+        scope: Scope::Chat,
+        grant: None,
+        declared: None,
+    });
+
+    assert_eq!(offer(&kept, &none, NOW), None);
+    assert_eq!(offer(&kept, &here, NOW).map(|offer| offer.times), Some(2));
+}
