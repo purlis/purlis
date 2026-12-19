@@ -749,9 +749,6 @@ describe("answering in place", () => {
     const other = permission(3, "01J0A", ["steward 3"]);
     const { again, props } = draw([ask, other]);
     await userEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
-    const confirm = await screen.findByRole("group", { name: covers });
-    read();
-    await userEvent.click(within(confirm).getByRole("button", { name: /^Always allow/ }));
     await waitFor(() =>
       expect(calls).toContainEqual({
         cmd: "always_allow_pool_tool",
