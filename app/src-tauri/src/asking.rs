@@ -288,6 +288,10 @@ pub struct MergeShown {
     /// The digest of what these facts show (`purlis_core::mergehold::Facts::digest`): Merge
     /// hands it back, and merges only while the ask shows the same.
     pub digest: String,
+    /// **Held only because this machine has not accepted the project's policy** (#9845, #7779):
+    /// the committed policy lets the chat's merges through, and the row says Accept is what lets
+    /// them through here.
+    pub unaccepted: bool,
 }
 
 /// **What the person has seen of a merge's head** (T1-41, R-122), as its row says it.
@@ -377,6 +381,7 @@ impl MergeShown {
             since_viewed,
             pushed_here,
             digest: facts.digest(act),
+            unaccepted: false,
         }
     }
 }
@@ -2277,14 +2282,17 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
             repo: key.repo.as_str().to_owned(),
             number: u32::try_from(key.number).unwrap_or(u32::MAX),
             head: key.head.as_str().to_owned(),
-            facts: MergeShown::of(
-                &waits.facts,
-                key.base.as_str(),
-                waits.look.clone(),
-                waits.pushed_here,
-                waits.act,
-                waits.lock_changed(),
-            ),
+            facts: MergeShown {
+                unaccepted: waits.unaccepted,
+                ..MergeShown::of(
+                    &waits.facts,
+                    key.base.as_str(),
+                    waits.look.clone(),
+                    waits.pushed_here,
+                    waits.act,
+                    waits.lock_changed(),
+                )
+            },
             performing: waits.performing.map(|running| {
                 match running.act {
                     LandAs::Merge => "Merging now. Waiting for the forge's answer.",
@@ -5236,7 +5244,8 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             (waits, holds)
         })
         .collect();
-    let merges = held.merge_holds().every();
+    // Read as each row says it now: an ask held by an unaccepted policy is asked again (#9845).
+    let merges = crate::mergeholds::waiting_now(held);
     for one in &merges {
         since.insert(merge_key(one.session, &one.key), one.since);
     }

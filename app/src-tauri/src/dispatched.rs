@@ -636,7 +636,7 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         // What the person said to the chat that asks (#1496), and to no other: the chat is
         // the one whose token the line carried. Read, and kept until it says it has it.
         What::FromThePerson => task(Answered::FromThePerson {
-            said: held.tasks().ledger().talk.from_person(asker),
+            said: held.tasks().ledger().talk.read_from_person(asker),
         }),
         // Its turn has those: by the number of the question each is about, never by how
         // many, so what the person said since it read its list stays for the next turn.
@@ -3522,6 +3522,63 @@ pub fn settle_above(held: &Held, chat: u32) {
             .map(|from| from.chat);
     }
 }
+
+/// **Hands chat `chat` a message the person sent it from their paired phone** (#9764), at the
+/// turn purlis's own line starts, by the chat's own hook, as the person's words in the window
+/// are: quoted as data inside purlis's own words. Nothing of the message is ever typed.
+///
+/// **Done only once the chat has it.** A chat at work, or showing a prompt, is sent nothing,
+/// since the turn the phone saw is not the one it would reach. A message the chat has not taken
+/// within [`HANDED_WITHIN`] is taken back, so nothing kept only in this window's memory is ever
+/// said to be sent, and a later try is a message of its own.
+pub fn from_a_phone(
+    held: &Held,
+    chat: u32,
+    text: String,
+) -> purlis_session_protocol::asks::AskOutcome {
+    use purlis_session_protocol::asks::AskOutcome;
+    let glance = held.board().glance(chat);
+    if glance.in_its_turn() || glance.asking {
+        return AskOutcome::Refused {
+            why: "this chat is at work, so nothing was sent. Send it once the chat waits for you"
+                .to_owned(),
+        };
+    }
+    let number = held.tasks().ledger().from_a_phone(chat, text);
+    tell_the_chat(held, chat);
+    let until = std::time::Instant::now() + HANDED_WITHIN;
+    // Done only where the chat's hook read it: one no longer kept for another reason (its line
+    // not taken, its chat closed) was never handed over.
+    let came_to = loop {
+        if let Some(came_to) = held.tasks().ledger().phone_message_looked_at(chat, number) {
+            break came_to;
+        }
+        if std::time::Instant::now() >= until {
+            // Taken back under the hold the hook hands it under: the chat has it, it never
+            // will, or the line typed for it is still to start its turn, which then hands it
+            // over.
+            break held.tasks().ledger().phone_message_taken_back(chat, number);
+        }
+        std::thread::sleep(HANDED_LOOKED_AT_EVERY);
+    };
+    match came_to {
+        purlis_core::dispatched::PhoneMessage::Handed => AskOutcome::Done {},
+        purlis_core::dispatched::PhoneMessage::TakenBack => AskOutcome::Refused {
+            why: "the chat did not take the message in time, so nothing was sent. Send it again \
+                  once the chat waits for you"
+                .to_owned(),
+        },
+        // Neither sent nor refused: the phone looks at the chat before it sends again.
+        purlis_core::dispatched::PhoneMessage::OnItsWay => AskOutcome::NotKnown {},
+    }
+}
+
+/// How long a message from a phone waits for its chat's hook to take it: well inside the host's
+/// own wait for the window's answer, so the window's answer is always the one the phone hears.
+const HANDED_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// How often a message from a phone is looked at while it waits to be taken.
+const HANDED_LOOKED_AT_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// **Chat `chat` may now be told what was left for its next turn**: typed purlis's one line,
 /// where it may be sent one. Never called under `Chats::deciding()`.

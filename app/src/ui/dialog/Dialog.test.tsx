@@ -8,12 +8,12 @@
  * (`Dialog.stories.tsx`).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { ProjectShownProvider } from "../../projectShown";
 import { Button } from "../button/Button";
-import { AlertDialog, Dialog, DialogSurface } from "./Dialog";
+import { AlertDialog, Dialog, DialogAnswers, DialogSurface } from "./Dialog";
 import { Reserved } from "./Reserved";
 import { Menu, MenuItem, MenuTrigger, MenuWords, Submenu } from "../menu/Menu";
 import { List, ListRow } from "../list/List";
@@ -664,6 +664,127 @@ describe("a dialog", () => {
     );
     expect(said).toHaveBeenCalledWith(expect.stringContaining("no dialog opens another"));
     said.mockRestore();
+  });
+});
+
+/**
+ * **A main action made unavailable by hand** (#9835): a busy answer is `aria-disabled`, never
+ * disabled, so the keyboard stays on it for a refusal. The dialog presses it no more than the
+ * button does: not from Return in a field, not from a submit that reaches the form however it
+ * came, not from ⌘⏎.
+ */
+describe("a main action made unavailable by hand", () => {
+  const formOf = (field: HTMLElement) => {
+    const form = field.closest("form");
+    if (form === null) throw new Error("the field is in no form");
+    return form;
+  };
+  const chord = (on: Element) => {
+    const mac = navigator.platform.startsWith("Mac");
+    act(() => {
+      fireEvent.keyDown(on, { key: "Enter", metaKey: mac, ctrlKey: !mac });
+    });
+  };
+
+  it("is not pressed by Return in a field, nor by a submit of the dialog's form", async () => {
+    const saved = vi.fn();
+    render(
+      <Dialog
+        onClose={() => {}}
+        title="Rename workspace"
+        main={{ children: "Rename", "aria-disabled": true, "aria-busy": true, onPress: saved }}
+      >
+        <label>
+          Name
+          <input />
+        </label>
+      </Dialog>,
+    );
+    const field = screen.getByRole("textbox", { name: "Name" });
+    await waitFor(() => expect(field).toHaveFocus());
+    await userEvent.type(field, "steward{Enter}");
+    fireEvent.submit(formOf(field));
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it("is not pressed by ⌘⏎, though it says ⌘⏎ presses it", async () => {
+    const asked = vi.fn();
+    render(
+      <Dialog
+        onClose={() => {}}
+        title="Ask a persona"
+        main={{
+          children: "Ask",
+          byReturn: false,
+          byChord: true,
+          "aria-disabled": true,
+          "aria-busy": true,
+          onPress: asked,
+        }}
+      >
+        <label>
+          Question
+          <textarea />
+        </label>
+      </Dialog>,
+    );
+    const field = screen.getByRole("textbox", { name: "Question" });
+    await waitFor(() => expect(field).toHaveFocus());
+    chord(field);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("is not pressed from answers drawn inside the body, by Return or a submit", async () => {
+    const sent = vi.fn();
+    render(
+      <Dialog onClose={() => {}} title="Sign in">
+        <label>
+          Code
+          <input />
+        </label>
+        <DialogAnswers
+          main={{ children: "Send", "aria-disabled": true, "aria-busy": true, onPress: sent }}
+        />
+      </Dialog>,
+    );
+    const field = screen.getByRole("textbox", { name: "Code" });
+    await waitFor(() => expect(field).toHaveFocus());
+    await userEvent.type(field, "1234{Enter}");
+    fireEvent.submit(formOf(field));
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("is pressed by each of them again once it is available", async () => {
+    const asked = vi.fn();
+    const { rerender } = render(
+      <Dialog
+        onClose={() => {}}
+        title="Ask a persona"
+        main={{ children: "Ask", byChord: true, "aria-disabled": true, onPress: asked }}
+      >
+        <label>
+          Question
+          <input />
+        </label>
+      </Dialog>,
+    );
+    rerender(
+      <Dialog
+        onClose={() => {}}
+        title="Ask a persona"
+        main={{ children: "Ask", byChord: true, "aria-disabled": undefined, onPress: asked }}
+      >
+        <label>
+          Question
+          <input />
+        </label>
+      </Dialog>,
+    );
+    const field = screen.getByRole("textbox", { name: "Question" });
+    await waitFor(() => expect(field).toHaveFocus());
+    fireEvent.submit(formOf(field));
+    chord(field);
+    expect(asked).toHaveBeenCalledTimes(2);
   });
 });
 

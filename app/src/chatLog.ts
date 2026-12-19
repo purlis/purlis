@@ -194,13 +194,15 @@ const ALLOWED_SAID: Readonly<Record<string, string>> = {
 /**
  * **An ask nobody answered because the forge settled it** (#9038): its request was already in
  * the merge queue, or merged, at the head it asked about, or closed without merging (#8659), or
- * a push moved it past the head the chat pinned (#9070), so the ask was put away.
+ * a push moved it past the head the chat pinned (#9070), or a press found it conflicts with its
+ * base (#9845), so the ask was put away.
  */
 const SETTLED_SAID: Readonly<Record<string, string>> = {
   already_queued: "Put away: the forge already had it in the merge queue",
   already_merged: "Put away: the forge had already merged it",
   already_closed: "Put away: it was closed without merging",
   head_moved: "Put away: a push moved it past the head the chat pinned",
+  conflicts: "Put away: it conflicts with its base, which its branch must take first",
 };
 
 /** Who answered, as an ask's row says it. */

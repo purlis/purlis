@@ -421,6 +421,32 @@ jobs:
         with:
           shared-key: rust
           save-if: false
+      # **Measured where the disk is steady** (#9805). In 586 runs on `main`, from the test's
+      # first day (2026-11-26) to 2026-12-18, 96 failed, on the same code as their neighbours.
+      # Of their 1,758 rounds, two thirds had a write p95 under 10 ms and a quarter one over
+      # 50 ms, up to 4 s, and the first round was slow most often (44% of runs, against 17% and
+      # 20% for the other two). That is the runner's disk, not the log, and no commit began it:
+      # the logs went to /tmp, on the network-attached OS disk that
+      # had just taken gigabytes of `target/` from the build. So the build comes first and is
+      # written out (`sync`) before anything is timed, and the logs go to the runner's local
+      # resource disk (/mnt), as a person's local SSD is what L5 is a budget for. The budget
+      # itself is unchanged. The disk's state is logged, so a stall that is still there is
+      # read from the run.
+      - name: The test built, and the build written to disk before anything is timed
+        shell: bash
+        run: |
+          cargo test -p purlis-core --test it --no-run
+          grep -E '^(Dirty|Writeback):' /proc/meminfo
+          sync
+          grep -E '^(Dirty|Writeback):' /proc/meminfo
+      - name: The event logs on the runner's local disk
+        shell: bash
+        run: |
+          sudo mkdir -p /mnt/t1
+          sudo chown "$(id -u):$(id -g)" /mnt/t1
+          findmnt -T /mnt/t1
+          findmnt -T /tmp
+          echo "TMPDIR=/mnt/t1" >> "$GITHUB_ENV"
       # `shell: bash` for `pipefail`, so the test's own failure is the step's.
       - name: 1,000 events a second into the event log, each write inside L5
         shell: bash
@@ -481,14 +507,25 @@ jobs:
     # each miss is a warning, every number goes to the job summary and to an artifact, and the
     # budgets fail the run by hand on the operator's machine. A run that breaks — a wrong
     # answer, a panic — still fails.
+    #
+    # **macOS runs nightly and by hand, not on each push to `main`** (#9805, changed 2026-12-18),
+    # as `fifty tabs` does. Its two jobs hit the 40-minute limit on nearly every push from
+    # 2026-12-09 to 2026-12-18 and measured nothing: each started with no cache ("No cache
+    # found"), a cancelled job saves none, and the release build of `purlis-core`'s `it` alone
+    # took 10 minutes on one runner and more than 38 on its neighbour, for the same commit and
+    # image (run 49802662592). Even the quick one needed 32 minutes at 300,000 files: 10 to
+    # build, 9 to generate the repo, 10 to measure. A timed-out job is `cancelled`, which
+    # `continue-on-error` does not cover, so the whole run ended cancelled. Nightly, a macOS
+    # job has 90 minutes, room for a cold build on a slow runner, so its numbers are recorded;
+    # Ubuntu still measures every merge (11 to 19 minutes).
     name: search at scale (${{ matrix.os }}, ${{ matrix.files }} files, evidence only)
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     continue-on-error: true
-    timeout-minutes: 40
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 90 || 40 }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-24.04]
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04"]' || '["macos-latest", "ubuntu-24.04"]') }}
         files: ["100000", "300000"]
     runs-on: ${{ matrix.os }}
     steps:

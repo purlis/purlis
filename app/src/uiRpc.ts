@@ -5329,8 +5329,8 @@ reason: string | null } |
 { kind: "ask_raised"; at: string | null; ask: string } | 
 /**
  *  The chat's ask was answered: `allowed` or `refused`, or, for a merge ask the forge
- *  settled, `already_queued`, `already_merged` or `already_closed`; and by whom: `window`,
- *  `inbox` or `forge`.
+ *  settled, `already_queued`, `already_merged`, `already_closed`, `head_moved` or
+ *  `conflicts` (#9845); and by whom: `window`, `inbox` or `forge`.
  */
 { kind: "ask_answered"; at: string | null; ask: string; answer: string; by: string } | 
 /**
@@ -10149,6 +10149,12 @@ export type MergeShown = {
 	 *  hands it back, and merges only while the ask shows the same.
 	 */
 	digest: string,
+	/**
+	 *  **Held only because this machine has not accepted the project's policy** (#9845, #7779):
+	 *  the committed policy lets the chat's merges through, and the row says Accept is what lets
+	 *  them through here.
+	 */
+	unaccepted: boolean,
 };
 
 /**  **How the merge watch stands** (design §4.3). */

@@ -36,6 +36,7 @@ export function RemoveFromWorkspace({
   const [trouble, setTrouble] = useState<string | null>(null);
 
   const confirm = async () => {
+    if (busy) return;
     setBusy(true);
     setTrouble(null);
     try {
@@ -72,7 +73,9 @@ export function RemoveFromWorkspace({
         children: busy ? "Removing…" : "Remove from workspace",
         reserve: ["Remove from workspace", "Removing…"],
         variant: "danger",
-        isDisabled: busy,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
         onPress: () => void confirm(),
       }}
     >
