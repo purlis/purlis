@@ -214,11 +214,10 @@ fn fits(read: &PhoneRead) -> bool {
 fn report(held: &Held, chat: u32) -> Option<PhoneRead> {
     let since = held.chats().started_here_at(chat)?;
     let mut ledger = held.tasks().ledger();
-    let said = match ledger.last_said_since(chat, since) {
-        Some(said) => Some(said.to_owned()),
-        None if ledger.last_said(chat).is_some() => return None,
-        None => None,
-    };
+    let said = ledger.last_said_since(chat, since).map(str::to_owned);
+    if said.is_none() && ledger.last_said(chat).is_some() {
+        return None;
+    }
     drop(ledger);
     Some(PhoneRead::Report {
         text: match said {
