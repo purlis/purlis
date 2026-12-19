@@ -55,6 +55,7 @@ pub struct HowItRuns {
 /// every secret the chat could hold came to it through this process, and only in that run.
 pub fn may_read(how: &HowItRuns, run: &str) -> bool {
     how.started_by_this_process
+        && !how.resumes_an_earlier_conversation
         && !how.composed_by_its_host
         && how.sandboxed
         && how.whole

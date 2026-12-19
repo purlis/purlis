@@ -1791,7 +1791,9 @@ impl Ledger {
     /// chat's start, for what a phone may read. None for words heard before it, by an earlier
     /// run or an earlier process.
     pub fn last_said_since(&mut self, chat: u32, since: std::time::Instant) -> Option<&str> {
-        let _ = (self.heard_at.get(&chat), since);
+        if self.heard_at.get(&chat).is_none_or(|at| *at <= since) {
+            return None;
+        }
         self.last_said(chat)
     }
 

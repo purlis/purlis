@@ -12264,8 +12264,11 @@ pub(crate) fn task_of(
 /// (#9913): a resume, or a session its own arguments name. What such a chat says may repeat what
 /// that run held, which this process never saw, so a phone reads none of it.
 fn resumes_an_earlier_conversation(how: &Reopened) -> bool {
-    let _ = how;
-    false
+    matches!(
+        how,
+        Reopened::Resumed(_)
+            | Reopened::Fresh(purlis_core::reopen::Fresh::SessionNamedByTheOperator)
+    )
 }
 
 fn names_a_branch_folder(project: &Path, cwd: &Path) -> Option<(String, String)> {
