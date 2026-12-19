@@ -179,7 +179,7 @@ impl View {
             asks: self.asks.values().cloned().collect(),
             finished: {
                 let mut finished: Vec<FinishedShown> = self.finished.values().cloned().collect();
-                finished.sort_by(|a, b| b.at.cmp(&a.at));
+                finished.sort_by_key(|a| std::cmp::Reverse(a.at));
                 finished
             },
             marks: self.marks.clone(),
