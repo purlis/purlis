@@ -1,0 +1,466 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import Foundation
+import Network
+import UIKit
+
+/// **This phone's live link to the computer it is paired with** (#9912; ADR 0135, ADR 0136 §3 and
+/// §6). It connects with Network's TCP, never over a cellular network, to the address the phone
+/// pinned and, failing that, to the computer's Bonjour name; every byte on it is Rust's
+/// (`Client`). The page reads what the computer shows and asks for what to do; it never sees a key
+/// and opens no socket.
+///
+/// - **While the app is in front it stays linked**, connecting again after a lost link, waiting
+///   longer each time up to half a minute, and the page is told whether the computer is reached.
+/// - **The words the unlock asks for are drawn here, from what the computer sent** (ADR 0136 §6):
+///   the page names an ask and a choice, Rust makes the action from its own view, and the signing
+///   key signs it after the phone's unlock. The page's text can never change what is unlocked for.
+/// - **A pairing that introduced itself and never heard back** is tried on an ordinary link where
+///   the phone has no pairing for that computer (ADR 0136 §4, step 10): let in, it is paired.
+@MainActor
+final class Linker {
+    static let shared = Linker()
+
+    /// What the page is told of the link.
+    struct Said {
+        var version = 0
+        var reached = false
+        /// Why the link will not come back by itself: a word the page has words for.
+        var ended: String?
+        var snapshot: String?
+    }
+
+    private let keys: Keys
+    private var pinned: PinnedHome?
+    /// Whether `pinned` is a pairing kept aside, tried on an ordinary link (step 10).
+    private var trying = false
+    private var client: Client?
+    private var connection: NWConnection?
+    /// Counts connections, so what an old one says late is not taken as the new one's.
+    private var generation = 0
+    private var attempts = 0
+    private var retry: DispatchWorkItem?
+    private var ticking: Timer?
+    private var inFront = true
+    private(set) var said = Said()
+    private var followers: [(after: Int, continuation: CheckedContinuation<Said, Never>)] = []
+    private var outcomes: [String: CheckedContinuation<[String: Any], Never>] = [:]
+    /// Signatures made after an unlock, by the action they are for, until the page sends it.
+    private var signed: [String: Data] = [:]
+
+    /// The longest wait between two tries.
+    private static let waits: [TimeInterval] = [1, 2, 5, 10, 30]
+
+    init(keys: Keys = .standard) {
+        self.keys = keys
+        let center = NotificationCenter.default
+        center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.wentBehind() }
+        }
+        center.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cameToFront() }
+        }
+    }
+
+    // MARK: What the page asks
+
+    /// What the link says once its version passes `after`, or at once where it has.
+    func follow(after: Int) async -> Said {
+        if said.version > after { return said }
+        return await withCheckedContinuation { continuation in
+            MainActor.assumeIsolated { followers.append((after, continuation)) }
+        }
+    }
+
+    /// **The phone's unlock for the action the page names** (the protocol's `Doing`, in JSON):
+    /// Rust makes it from what the computer showed, and the signing key signs it once the person
+    /// unlocks for the computer's own words. The answer is the page's `Unlocked`: its proof is
+    /// the action's id.
+    func unlock(_ doing: String) async -> [String: Any] {
+        guard let client, let pinned else { return ["is": "failed", "why": Self.notLinked] }
+        let made = client.prepare(doing: doing)
+        guard let prepared = made.prepared else {
+            return ["is": "failed", "why": Self.notMadeSaid(made.refused)]
+        }
+        guard prepared.needsUnlock else { return ["is": "unlocked", "proof": prepared.action] }
+        let keys = keys
+        let signature: Result<Data, Error> = await Task.detached(priority: .userInitiated) {
+            Result {
+                try keys.sign(
+                    prepared.signs, with: .signing, of: pinned.keys, reason: prepared.reason)
+            }
+        }.value
+        switch signature {
+        case .success(let made):
+            signed[prepared.action] = made
+            return ["is": "unlocked", "proof": prepared.action]
+        case .failure(let failure):
+            client.forget(action: prepared.action)
+            if (failure as? Keys.Failure) == .unlockCancelled { return ["is": "declined"] }
+            return ["is": "failed", "why": "this phone's keys refused it"]
+        }
+    }
+
+    /// **Sends the action**: the one the unlock made, by its `proof`, or one that needs none,
+    /// made now. Answers with the protocol's outcome once the computer gives it, on this link or
+    /// a later one.
+    func act(_ doing: String, proof: String?) async -> [String: Any] {
+        guard let client else { return Self.refused(Self.notLinked) }
+        let action: String
+        if let proof {
+            action = proof
+        } else {
+            let made = client.prepare(doing: doing)
+            guard let prepared = made.prepared else {
+                return Self.notMade(made.refused)
+            }
+            // An act that needs the unlock never goes without its proof.
+            guard !prepared.needsUnlock else {
+                client.forget(action: prepared.action)
+                return Self.refused("it needs this phone's unlock")
+            }
+            action = prepared.action
+        }
+        let signature = signed.removeValue(forKey: action)
+        return await withCheckedContinuation { continuation in
+            MainActor.assumeIsolated {
+                outcomes[action] = continuation
+                took(client.act(action: action, signature: signature))
+            }
+        }
+    }
+
+    /// **Removes this phone from the computer, then forgets the pairing here** (ADR 0136 §8). The
+    /// removal is signed after the phone's unlock. A computer not reached keeps its record until
+    /// the person removes it there. The answer says which: `removed`, `not_reached` or
+    /// `declined`, when nothing was forgotten.
+    func removeThisPhone(_ home: String) async -> String {
+        var computer = "not_reached"
+        if said.reached, pinned?.home == home, !trying {
+            let doing = #"{"remove_this_phone":{}}"#
+            let unlocked = await unlock(doing)
+            if unlocked["is"] as? String == "declined" { return "declined" }
+            if let proof = unlocked["proof"] as? String {
+                let outcome = await outcome(of: doing, proof: proof, within: 15)
+                if (outcome?["class"] as? String) == "done" { computer = "removed" }
+            }
+        }
+        stop()
+        keys.forget(home)
+        pinned = nil
+        said = Said(version: said.version)
+        tell()
+        return computer
+    }
+
+    /// What sending the action came to, or none where the computer gave no outcome within
+    /// `seconds`. The action stays sent: its outcome is only not waited for.
+    private func outcome(of doing: String, proof: String, within seconds: TimeInterval) async
+        -> [String: Any]?
+    {
+        final class Once {
+            var done = false
+        }
+        let once = Once()
+        return await withCheckedContinuation { continuation in
+            let finish: @MainActor ([String: Any]?) -> Void = { outcome in
+                guard !once.done else { return }
+                once.done = true
+                continuation.resume(returning: outcome)
+            }
+            Task { @MainActor in finish(await self.act(doing, proof: proof)) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                MainActor.assumeIsolated { finish(nil) }
+            }
+        }
+    }
+
+    // MARK: The link
+
+    /// Starts linking to the computer this phone is paired with, where it is not linked.
+    func start() {
+        guard inFront, connection == nil, retry == nil else { return }
+        guard let (home, aside) = chosen() else {
+            pinned = nil
+            client = nil
+            return
+        }
+        if pinned?.keys != home.keys {
+            pinned = home
+            trying = aside
+            client = try? Client(
+                home: home.home, homeKey: home.key, address: home.address, port: home.port,
+                device: home.device)
+            said = Said(version: said.version)
+        }
+        connect()
+    }
+
+    /// Ends the link, and tries no more until `start`.
+    func stop() {
+        retry?.cancel()
+        retry = nil
+        ticking?.invalidate()
+        ticking = nil
+        generation += 1
+        connection?.cancel()
+        connection = nil
+        _ = client?.closed()
+        if said.reached {
+            said.reached = false
+            tell()
+        }
+    }
+
+    /// The pairing to link with: the computer's, or one kept aside for a computer the phone has
+    /// no pairing with, and whether it is the second.
+    private func chosen() -> (PinnedHome, Bool)? {
+        if let home = keys.homes().first { return (home, false) }
+        if let aside = keys.aside().first(where: \.introduced) { return (aside, true) }
+        return nil
+    }
+
+    private func wentBehind() {
+        inFront = false
+        stop()
+    }
+
+    private func cameToFront() {
+        inFront = true
+        attempts = 0
+        start()
+    }
+
+    private func connect() {
+        guard let pinned, let client, let linkKey = keys.linkKey(pinned.keys) else { return }
+        generation += 1
+        let mine = generation
+        let parameters = NWParameters.tcp
+        // A route is on the person's own network, never reached over a cellular one.
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        // Every other try goes by the computer's Bonjour name, where the address it had has moved.
+        let endpoint: NWEndpoint
+        if attempts % 2 == 1, let service = pinned.service {
+            endpoint = .service(name: service, type: "_purlis._tcp", domain: "local.", interface: nil)
+        } else {
+            endpoint = .hostPort(
+                host: NWEndpoint.Host(pinned.address),
+                port: NWEndpoint.Port(rawValue: pinned.port) ?? .any)
+        }
+        let connection = NWConnection(to: endpoint, using: parameters)
+        self.connection = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated { self?.moved(to: state, of: mine) }
+        }
+        connection.start(queue: .main)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == mine, !self.said.reached else { return }
+                if case .ready = connection.state { return }
+                self.lost()
+            }
+        }
+        guard let opening = try? client.connect(linkKey: linkKey) else { return lost() }
+        pendingOpening = opening
+    }
+
+    /// The upgrade request, sent once the connection is ready.
+    private var pendingOpening: Data?
+
+    private func moved(to state: NWConnection.State, of mine: Int) {
+        guard mine == generation else { return }
+        switch state {
+        case .ready:
+            if let opening = pendingOpening { send(opening) }
+            pendingOpening = nil
+            receive(mine)
+            ticking?.invalidate()
+            ticking = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let client = self.client else { return }
+                    self.took(client.tick())
+                }
+            }
+        case .failed:
+            lost()
+        default:
+            break
+        }
+    }
+
+    private func send(_ bytes: Data) {
+        guard !bytes.isEmpty, let connection else { return }
+        connection.send(content: bytes, completion: .contentProcessed { _ in })
+    }
+
+    private func receive(_ mine: Int) {
+        connection?.receive(minimumIncompleteLength: 1, maximumLength: 70_000) {
+            [weak self] data, _, complete, error in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == mine, let client = self.client else { return }
+                if let data, !data.isEmpty { self.took(client.heard(bytes: data)) }
+                guard self.generation == mine else { return }
+                if complete || error != nil {
+                    self.ended(client.closed())
+                } else {
+                    self.receive(mine)
+                }
+            }
+        }
+    }
+
+    /// Sends what a step says to, and takes in what happened.
+    private func took(_ step: ClientStep) {
+        send(step.send)
+        for event in step.events {
+            switch event {
+            case .sign(let bytes):
+                prove(bytes)
+            case .linked:
+                attempts = 0
+                if trying, let pinned {
+                    trying = false
+                    if (try? keys.promote(pinned)) != true { return lostTheAside() }
+                    self.pinned = keys.homes().first
+                }
+                said.reached = true
+                said.ended = nil
+                tell()
+            case .shown(let snapshot):
+                said.snapshot = snapshot
+                tell()
+            case .acted(let action, let acted):
+                let outcome =
+                    (try? JSONSerialization.jsonObject(with: Data(acted.utf8))) as? [String: Any]
+                outcomes.removeValue(forKey: action)?.resume(returning: outcome ?? [:])
+            case .ended(let why):
+                ended(why)
+            }
+        }
+    }
+
+    /// Signs the link's handshake with the device key, which needs no unlock, and proves it.
+    private func prove(_ bytes: Data) {
+        guard let pinned else { return }
+        let (keys, id, mine) = (keys, pinned.keys, generation)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let signature = try? keys.sign(bytes, with: .device, of: id, reason: "")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard self.generation == mine, let client = self.client else { return }
+                    guard let signature else { return self.lost() }
+                    self.took(client.prove(signature: signature))
+                }
+            }
+        }
+    }
+
+    private func ended(_ why: LinkEnded) {
+        generation += 1
+        connection?.cancel()
+        connection = nil
+        ticking?.invalidate()
+        ticking = nil
+        said.reached = false
+        switch why {
+        case .noLongerPaired:
+            // An aside the computer does not know is no pairing: it goes, and nothing is told.
+            if trying { return lostTheAside() }
+            said.ended = "no_longer_paired"
+            tell()
+        case .notThisComputer:
+            if trying { return lostTheAside() }
+            said.ended = "not_this_computer"
+            tell()
+        case .outdated:
+            said.ended = "outdated"
+            tell()
+        case .refused, .notUnderstood, .wentAway, .silent:
+            tell()
+            later()
+        }
+    }
+
+    /// The connection did not open, or went: try again later.
+    private func lost() {
+        generation += 1
+        connection?.cancel()
+        connection = nil
+        ticking?.invalidate()
+        ticking = nil
+        _ = client?.closed()
+        if said.reached {
+            said.reached = false
+        }
+        tell()
+        later()
+    }
+
+    private func later() {
+        guard inFront else { return }
+        let wait = Self.waits[min(attempts, Self.waits.count - 1)]
+        attempts += 1
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.retry = nil
+                self?.start()
+            }
+        }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
+    }
+
+    /// A pairing kept aside was not let in, or a pairing took its place: it goes, and the phone
+    /// links with what it has, if anything.
+    private func lostTheAside() {
+        if let pinned { keys.forgetAside(pinned) }
+        stop()
+        pinned = nil
+        client = nil
+        trying = false
+        said = Said(version: said.version)
+        tell()
+        start()
+    }
+
+    /// Tells the page's waiting follows what the link says now.
+    private func tell() {
+        said.version += 1
+        let waiting = followers
+        followers = []
+        for one in waiting { one.continuation.resume(returning: said) }
+    }
+
+    // MARK: Words
+
+    private static let notLinked = "this phone isn't linked to your computer now"
+
+    private static func notMadeSaid(_ word: String?) -> String {
+        switch word {
+        case "changed": return "it changed on your computer since you read it"
+        case "gone": return "it's no longer on your computer"
+        case "no_device":
+            return "this phone was paired without hearing its name, so pair it again to answer from it"
+        case "nothing_shown": return "nothing has come from your computer yet"
+        default: return "this phone doesn't do that"
+        }
+    }
+
+    /// An outcome where nothing was sent: the protocol's own where it has one.
+    private static func notMade(_ word: String?) -> [String: Any] {
+        switch word {
+        case "changed": return ["class": "nothing_done", "outcome": ["changed": [String: Any]()]]
+        case "gone": return ["class": "nothing_done", "outcome": ["gone": [String: Any]()]]
+        default: return refused(notMadeSaid(word))
+        }
+    }
+
+    private static func refused(_ why: String) -> [String: Any] {
+        ["class": "nothing_done", "outcome": ["refused": ["why": why]]]
+    }
+}
