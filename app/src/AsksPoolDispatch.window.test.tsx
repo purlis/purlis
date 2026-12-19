@@ -229,6 +229,39 @@ describe("a pool dispatch's card, as the review asked (#9922, #9606)", () => {
     expect(facts).toHaveTextContent("Runs onPool docker-local, as the chat asks");
     expect(facts).toHaveTextContent("Profilework");
     expect(facts).toHaveTextContent("Runslong-running");
+    expect(facts).toHaveTextContent(
+      "the chat that asked can send it more instructions, read what it says, and get its report",
+    );
+    expect(facts).not.toHaveTextContent("hands the chat's work off");
+  });
+
+  it("says a hand-off hands the chat's work off, with nothing to report back", () => {
+    mockIPC(() => null);
+    card([
+      {
+        ...POOL_MOVE,
+        dispatch: {
+          brief: BRIEF,
+          pool: "docker-local",
+          starting: null,
+          facts: {
+            persona: "steward",
+            name: "",
+            works: "workspace runners",
+            runs_on: "Pool docker-local, as the chat asks",
+            profile: null,
+            long: false,
+            handoff: true,
+          },
+        },
+      },
+    ]);
+
+    const facts = screen.getByRole("group", { name: "What it would start" });
+    expect(facts).toHaveTextContent("It hands the chat's work off.");
+    expect(facts).not.toHaveTextContent("get its report");
+    expect(facts).not.toHaveTextContent("Task");
+    expect(facts).toHaveTextContent("Profilenone this machine offers");
   });
 
   it("still says what it started once its card has left the list", async () => {

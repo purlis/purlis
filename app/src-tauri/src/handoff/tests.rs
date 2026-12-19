@@ -7609,7 +7609,11 @@ fn planes_keeping_pools(host: &Pretend, pools: &[&str]) -> (Planes, tempfile::Te
         )
         .expect("kept");
     }
-    let planes = planes_on(host).keeping_pools_in(Some(config.path().to_path_buf()));
+    // The rules made from the person's answers, kept beside its pools: a chat's keep of a pool
+    // needs somewhere to list it (#9922 review), and no test touches this machine's own.
+    let planes = planes_on(host)
+        .keeping_pools_in(Some(config.path().to_path_buf()))
+        .keeping_ask_rules(Some(purlis_core::askrules::Store::in_data(config.path())));
     (planes, config)
 }
 
@@ -17691,7 +17695,8 @@ fn a_move_to_a_pool_with_a_long_name_still_shows_its_persona_and_pool_in_its_car
 fn a_second_approve_or_one_after_refuse_keeps_nothing() {
     let plane = Plane::new();
     let host = Pretend::default();
-    let (planes, _config) = planes_keeping_pools(&host, &["builds"]);
+    let (planes, config) = planes_keeping_pools(&host, &["builds"]);
+    let rules = purlis_core::askrules::Store::in_data(config.path());
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
     let asking = a_chat_on_work(&held, &plane.root);
@@ -17706,6 +17711,7 @@ fn a_second_approve_or_one_after_refuse_keeps_nothing() {
         held.runner_dispatches().every().last().expect("held").id
     };
     let keep = crate::runnerdispatches::Keep::Chat;
+    let persona = crate::runnerdispatches::Keep::Persona;
 
     let first = dispatched();
     let claim = held
@@ -17713,18 +17719,119 @@ fn a_second_approve_or_one_after_refuse_keeps_nothing() {
         .claim(first, "01OTHERWINDOW")
         .expect("claimed");
     let again = crate::runnerdispatches::approved_keeping(&held, &id, first, keep, None, &|_| {});
+    let again_as_persona =
+        crate::runnerdispatches::approved_keeping(&held, &id, first, persona, None, &|_| {});
+    // A Refuse racing the Approve that claimed it refuses nothing: the Approve goes on.
+    let refused_while_claimed = crate::runnerdispatches::refused(&held, first);
     drop(claim);
     let second = dispatched();
     crate::runnerdispatches::refused(&held, second).expect("refused");
     let late = crate::runnerdispatches::approved_keeping(&held, &id, second, keep, None, &|_| {});
+    let late_as_persona =
+        crate::runnerdispatches::approved_keeping(&held, &id, second, persona, None, &|_| {});
 
+    let starting = Err(crate::runnerdispatches::STARTING_ALREADY.to_owned());
+    assert_eq!(again, starting);
+    assert_eq!(again_as_persona, starting);
     assert_eq!(
-        again,
+        refused_while_claimed,
         Err(crate::runnerdispatches::STARTING_ALREADY.to_owned())
     );
-    assert!(late.is_err(), "{late:?}");
+    let gone = Err(crate::runnerdispatches::WAITS_NO_MORE.to_owned());
+    assert_eq!(late, gone);
+    assert_eq!(late_as_persona, gone);
     assert!(
         !held.runner_dispatches().chat_may_use(asking, "builds"),
         "no keep was written"
     );
+    assert!(rules.read().rules.is_empty(), "no rule was listed");
+    assert!(
+        purlis_core::dispatchpool::yours(&plane.root).is_empty(),
+        "no persona was let use the pool"
+    );
+}
+
+/// A rule in Rules I made for chat `session`'s keep of `pool` (#9922 review), as a kept
+/// Approve lists one, or another rule where `grant` is any other.
+fn a_kept_pool_rule(id: &str, session: u32, grant: &str) -> purlis_core::askrules::Rule {
+    purlis_core::askrules::Rule {
+        id: id.to_owned(),
+        at: 100,
+        project: "p".to_owned(),
+        root: std::path::PathBuf::from("/p"),
+        session,
+        request: r#"["pool-move","builds"]"#.to_owned(),
+        source: "pool-move".to_owned(),
+        says: String::new(),
+        label: "Approve, and let this chat use pool builds".to_owned(),
+        option: "approve-chat".to_owned(),
+        scope: purlis_core::askrules::Scope::Chat,
+        grant: Some(grant.to_owned()),
+        declared: None,
+    }
+}
+
+/// **A chat's keep of a pool, and its rule, end when the chat closes** (#9922 review): the rule
+/// is let go of the store the app keeps rules in, and another rule stays.
+#[test]
+fn closing_a_chat_lets_go_of_the_rule_its_keep_of_a_pool_made() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, config) = planes_keeping_pools(&host, &["builds"]);
+    let rules = purlis_core::askrules::Store::in_data(config.path());
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    held.runner_dispatches().let_chat_use(asking, "builds");
+    let keep = crate::runnerdispatches::chat_keep_id(asking, "builds");
+    rules.make(a_kept_pool_rule("keep", asking, &keep)).expect("kept");
+    rules
+        .make(a_kept_pool_rule("other", asking, "another grant"))
+        .expect("kept");
+
+    held.close_chat(asking).expect("closed");
+
+    let left: Vec<String> = rules.read().rules.into_iter().map(|one| one.id).collect();
+    assert_eq!(left, vec!["other".to_owned()]);
+    assert!(!held.runner_dispatches().chat_may_use(asking, "builds"));
+}
+
+/// **A chat's keep is never left with nothing to undo it** (#9922 review): where its rule
+/// can't be listed in Rules I made, nothing is kept, nothing starts, and the dispatch waits on
+/// the person again.
+#[test]
+fn a_chat_keep_whose_rule_cannot_be_listed_keeps_nothing_and_waits_again() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, config) = planes_keeping_pools(&host, &["builds"]);
+    // The rules' folder is a file, so the rule can't be written.
+    let unwritable = config.path().join("not-a-folder");
+    std::fs::write(&unwritable, "").expect("a file");
+    let planes = planes.keeping_ask_rules(Some(purlis_core::askrules::Store::in_data(&unwritable)));
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let ticket = ticket(&held, &id, &tickets, asking);
+    let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+        unreachable!("a dispatch");
+    };
+    ask.runs_on = Some("pool:builds".to_owned());
+    answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {});
+    let waiting = held.runner_dispatches().every()[0].id;
+
+    let said = crate::runnerdispatches::approved_keeping(
+        &held,
+        &id,
+        waiting,
+        crate::runnerdispatches::Keep::Chat,
+        None,
+        &|_| {},
+    );
+
+    assert!(said.is_err(), "{said:?}");
+    assert!(!held.runner_dispatches().chat_may_use(asking, "builds"));
+    let still = held.runner_dispatches().every();
+    assert_eq!(still.len(), 1, "it waits on the person again");
+    assert_eq!(still[0].starting, None);
 }

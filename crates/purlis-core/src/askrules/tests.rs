@@ -382,3 +382,38 @@ fn rules_are_let_go_by_the_grant_they_name() {
     let left: Vec<String> = store.read().rules.into_iter().map(|one| one.id).collect();
     assert_eq!(left, vec!["b".to_owned()]);
 }
+
+/// **An empty request is no request** (#9922 review): an ask with none never offers a rule,
+/// however often it was allowed, and a rule with none holds back no other request's offer.
+#[test]
+fn an_empty_request_offers_nothing_and_holds_back_nothing() {
+    let none = Asked {
+        request: String::new(),
+        ..asked("p", 1)
+    };
+    let here = asked("p", 1);
+    let mut kept = record(vec![
+        answered(&none, "once", true, NOW - 3 * HOUR),
+        answered(&none, "once", true, NOW - 2 * HOUR),
+        answered(&here, "once", true, NOW - 2 * HOUR),
+        answered(&here, "once", true, NOW - HOUR),
+    ]);
+    kept.rules.push(Rule {
+        id: "pool".to_owned(),
+        at: NOW - 30 * 60,
+        project: "p".to_owned(),
+        root: std::path::PathBuf::from("/p"),
+        session: 1,
+        request: String::new(),
+        source: "pool-move".to_owned(),
+        says: String::new(),
+        label: String::new(),
+        option: "approve-chat".to_owned(),
+        scope: Scope::Chat,
+        grant: None,
+        declared: None,
+    });
+
+    assert_eq!(offer(&kept, &none, NOW), None);
+    assert_eq!(offer(&kept, &here, NOW).map(|offer| offer.times), Some(2));
+}
