@@ -26,14 +26,22 @@ const BUSY =
   /\b(?:busy|pending|loading|checking|saving|running|sending|deleting|making|removing|working|adding|creating|marking|writing|renaming|pinning|stopping|starting|signing|answering|publishing|opening|closing|copying|moving|updating|applying|submitting|fetching)\b/;
 
 /**
- * Names that read as a busy flag in a file but say what the act lacks, not that it is at work,
- * per file, each with why. Only shrinks, and each entry is a reason, not a way past the guard.
+ * Names that read as a busy flag in one answer but say what its act lacks, not that it is at
+ * work, each with why. Keyed by the file and the answer's own words (its `children`), so another
+ * answer in the same file whose busy flag has the same name is still counted (#9850's review).
+ * Only shrinks, and each entry is a reason, not a way past the guard.
  */
-const NOT_AT_WORK: Record<string, readonly string[]> = {
+const NOT_AT_WORK: readonly { file: string; action: string; name: string }[] = [
   // Save and leave waits on the view's check, which is still to run: what the save lacks.
-  "UnsavedWorkQuestion.tsx": ["checking"],
-  // `busy` is another fix at work in the Doctor's dialog; this form's own act is `sending`.
-  "GitIdentityForm.tsx": ["busy"],
+  { file: "UnsavedWorkQuestion.tsx", action: "Save and leave", name: "checking" },
+];
+
+/** The names `NOT_AT_WORK` leaves in the answer `action` of `file`. */
+const notAtWorkIn = (file: string, action: string): string[] => {
+  const words = valueOf(action, "children");
+  return NOT_AT_WORK.filter((one) => one.file === file && words === JSON.stringify(one.action)).map(
+    (one) => one.name,
+  );
 };
 
 /** The `main` and `alternative` object literals in `text`: `main={{ … }}` and `main: { … }`. */
@@ -74,17 +82,24 @@ function valueOf(body: string, key: string): string | undefined {
   return body.slice(start, at).trim();
 }
 
-/** Whether a tooltip is always there: given, and never left out by a condition. */
+/**
+ * Whether a tooltip is always there: given, never left out by a condition, and not a bare name,
+ * which may hold `undefined` (`tooltip: hint`). A constant in capitals (`tooltip: BUSY`) is
+ * taken as there, as a string or a call is.
+ */
 const alwaysTipped = (tip: string | undefined): boolean =>
-  tip !== undefined && !/\?|&&|\|\||\bundefined\b/.test(tip);
+  tip !== undefined &&
+  !/\?|&&|\|\||\bundefined\b/.test(tip) &&
+  !/^[a-z_$][\w$]*(?:\.[\w$]+)*$/.test(tip);
 
-/** Whether an answer is disabled by a busy flag, with no hint that keeps it focusable. */
+/** Whether an answer is disabled by a busy flag, with no hint that keeps it focusable; the
+ *  names `notAtWork` gives for it are left out. */
 const disabledWhileBusy =
-  (notAtWork: readonly string[] = []) =>
+  (notAtWork: (action: string) => readonly string[] = () => []) =>
   (action: string): boolean => {
     const disabled = valueOf(action, "isDisabled");
     if (disabled === undefined) return false;
-    const read = notAtWork.reduce(
+    const read = notAtWork(action).reduce(
       (text, name) => text.replace(new RegExp(`\\b${name}\\b`, "g"), ""),
       disabled,
     );
@@ -97,7 +112,9 @@ function found(): Record<string, number> {
   const drawn = (name: string) => /\.tsx$/.test(name) && !/\.(test|stories)\.tsx$/.test(name);
   for (const file of sourceFiles(drawn)) {
     const text = withoutComments(readFileSync(join(SRC, file), "utf8"), "ts");
-    const many = actions(text).filter(disabledWhileBusy(NOT_AT_WORK[file])).length;
+    const many = actions(text).filter(
+      disabledWhileBusy((action) => notAtWorkIn(file, action)),
+    ).length;
     if (many > 0) counted[file] = many;
   }
   return counted;
@@ -108,8 +125,8 @@ describe("a main action at work (#9835)", () => {
     expect(found()).toEqual({});
   });
 
-  const busyIn = (text: string, notAtWork?: readonly string[]) =>
-    actions(text).filter(disabledWhileBusy(notAtWork)).length;
+  const busyIn = (text: string, file = "Any.tsx") =>
+    actions(text).filter(disabledWhileBusy((action) => notAtWorkIn(file, action))).length;
 
   it("finds one disabled while busy, and leaves one unavailable while busy alone", () => {
     expect(busyIn("main={{ children: 'Go', isDisabled: busy, onPress: go }}")).toBe(1);
@@ -139,8 +156,21 @@ describe("a main action at work (#9835)", () => {
     expect(busyIn("main={{ isDisabled: busy, tooltip: 'Wait for the check' }}")).toBe(0);
   });
 
-  it("leaves a name a file says is not its act at work, and only that name", () => {
-    expect(busyIn("main={{ isDisabled: blocked || checking }}", ["checking"])).toBe(0);
-    expect(busyIn("main={{ isDisabled: checking || saving }}", ["checking"])).toBe(1);
+  it("counts a tooltip given as a bare name as one that may be left out", () => {
+    expect(busyIn("main={{ isDisabled: busy, tooltip: hint }}")).toBe(1);
+    expect(busyIn("main={{ isDisabled: busy, tooltip: props.hint }}")).toBe(1);
+    expect(busyIn("main={{ isDisabled: busy, tooltip: BUSY_TIP }}")).toBe(0);
+    expect(busyIn("main={{ isDisabled: busy, tooltip: tipOf(busy) }}")).toBe(0);
+  });
+
+  it("leaves a name only in the answer it is listed for, and only that name", () => {
+    const save = (disabled: string) =>
+      `main={{ children: "Save and leave", isDisabled: ${disabled} }}`;
+    const question = "UnsavedWorkQuestion.tsx";
+    expect(busyIn(save("blocked || checking"), question)).toBe(0);
+    expect(busyIn(save("checking || saving"), question)).toBe(1);
+    // Another answer of the same file, or the same answer in another file, is counted.
+    expect(busyIn(`alternative={{ children: "Discard", isDisabled: checking }}`, question)).toBe(1);
+    expect(busyIn(save("blocked || checking"), "Other.tsx")).toBe(1);
   });
 });

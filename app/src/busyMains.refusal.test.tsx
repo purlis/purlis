@@ -3,11 +3,14 @@
 
 import { useEffect, useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ChatAsk } from "./ChatAsk";
 import { DeleteWorkspace } from "./DeleteWorkspace";
+import { useFixForm, type Fixer } from "./Doctor";
+import type { IdentityRefused } from "./GitIdentityForm";
+import { Dialog } from "./ui/dialog/Dialog";
 import { RemovePersona } from "./RemovePersona";
 import { TaskEndAsk, TaskEndConfirm, type TaskEndAsked } from "./TaskEnd";
 import { LeaveQuestion } from "./UnsavedWorkQuestion";
@@ -246,4 +249,85 @@ describe("a busy main action given by its parent, through a refusal (#9850)", ()
     );
     await pressedAndRefused("Delete workspace", "Deleting…");
   });
+});
+
+/**
+ * **The git identity form's Set identity keeps the keyboard through its own send** (#9850's
+ * review). Its fixer counts the form's own send as a fix at work, as the Doctor's and an alert's
+ * do; the form must not be disabled by that, only by another fix. {@link Identity} draws the form
+ * as `useFixForm` does, with a fixer that is busy while its send waits on {@link answer}.
+ */
+let answer: (refused: IdentityRefused) => void = none;
+const answered = (given: (refused: IdentityRefused) => void) => {
+  answer = given;
+};
+
+function Identity({
+  inADialog,
+  onAnswer = answered,
+}: {
+  inADialog: boolean;
+  onAnswer?: (given: (refused: IdentityRefused) => void) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const fixer: Fixer = {
+    apply: none,
+    busy,
+    identity: async () => {
+      pressed();
+      setBusy(true);
+      const refused = await new Promise<IdentityRefused>((done) => onAnswer(done));
+      setBusy(false);
+      return refused;
+    },
+    identityNow: () => Promise.resolve({ name: "", email: "" }),
+  };
+  const { press, form } = useFixForm("git-identity", fixer);
+  const [opened, setOpened] = useState(false);
+  // Opened once, as its Fix button would open it.
+  useEffect(() => {
+    if (opened) return;
+    setOpened(true);
+    press();
+  }, [opened, press]);
+  return inADialog ? (
+    <Dialog onClose={none} title="Doctor">
+      {form}
+    </Dialog>
+  ) : (
+    <>{form}</>
+  );
+}
+
+describe("the git identity form's own send, through a refusal (#9850)", () => {
+  for (const inADialog of [true, false])
+    it(`keeps the keyboard on Set identity ${inADialog ? "in a dialog" : "on its own"}`, async () => {
+      pressed.mockClear();
+      render(<Identity inADialog={inADialog} />);
+      const form = await screen.findByRole("form", { name: "Git identity" });
+      const name = within(form).getByLabelText("Name");
+      const email = within(form).getByLabelText("Email");
+      await waitFor(() => expect(name).toHaveFocus());
+      await userEvent.type(name, "Ann", { skipClick: true });
+      act(() => email.focus());
+      await userEvent.type(email, "nope", { skipClick: true });
+
+      const set = screen.getByRole("button", { name: "Set identity" });
+      act(() => set.focus());
+      await waitFor(() => expect(set).toHaveFocus());
+      await userEvent.keyboard("{Enter}");
+      const busy = await screen.findByRole("button", { name: "Setting…" });
+      expect(busy).not.toBeDisabled();
+      expect(busy).toHaveAttribute("aria-disabled", "true");
+      expect(busy).toHaveAttribute("aria-busy", "true");
+      expect(busy).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      expect(pressed).toHaveBeenCalledTimes(1);
+
+      act(() => answer({ name: [], email: ["That does not look like an email."] }));
+      // The keyboard goes to the field the core refused, never to the page.
+      await waitFor(() => expect(email).toHaveAccessibleDescription(/does not look like an email/));
+      await waitFor(() => expect(email).toHaveFocus());
+      expect(screen.getByRole("button", { name: "Set identity" })).not.toBeDisabled();
+    });
 });

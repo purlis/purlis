@@ -453,16 +453,25 @@ export function useFixForm(fix: DoctorFix | undefined, fixer: Fixer) {
     else if (open) setCurrent(undefined);
     else void (fixer.identityNow?.() ?? Promise.resolve({ name: "", email: "" })).then(setCurrent);
   };
+  // **The form's own send is not another fix at work** (#9850): its fixer counts it busy while
+  // it runs, and the form's main action stays where the keyboard is through a refusal only if it
+  // is not disabled for its own act.
+  const [sending, setSending] = useState(false);
   const form = withForm && current !== undefined && fixer.identity && (
     <GitIdentityForm
       id={id}
       current={current}
-      busy={fixer.busy}
+      anotherAtWork={fixer.busy && !sending}
       onCancel={() => setCurrent(undefined)}
       submit={async (name, email) => {
-        const refused = await fixer.identity?.(name, email);
-        if (refused === undefined) setCurrent(undefined);
-        return refused;
+        setSending(true);
+        try {
+          const refused = await fixer.identity?.(name, email);
+          if (refused === undefined) setCurrent(undefined);
+          return refused;
+        } finally {
+          setSending(false);
+        }
       }}
     />
   );
