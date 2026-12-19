@@ -190,7 +190,8 @@ export const Starting: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByText("Sending the code to builds…")).toBeInTheDocument();
-    await expect(canvas.getByText(/120 of 412 MiB at 2\.0 MiB\/s/)).toBeInTheDocument();
+    await expect(canvas.getAllByText(/120 of 412 MiB/)).toHaveLength(1);
+    await expect(canvas.getByText(/^at 2\.0 MiB\/s/)).toBeInTheDocument();
     // The code sent as a bar, and when the send gives up (#9928).
     await expect(canvas.getByRole("progressbar", { name: "Code sent" })).toBeInTheDocument();
     await expect(canvas.getByText(/gives up in 9 min/)).toBeInTheDocument();

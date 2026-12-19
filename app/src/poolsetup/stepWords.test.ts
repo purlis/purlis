@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { STEP_NAMES } from "../bindings";
 import type { SentSoFar } from "../bindings";
-import { givesUpSaid, sentSaid, stepSaid } from "./stepWords";
+import { givesUpSaid, paceSaid, sentSaid, stepSaid } from "./stepWords";
 
 /** `mib` of `of_mib` gone, at no rate known yet. */
 function sent(mib: number, of_mib: number): SentSoFar {
@@ -49,6 +49,10 @@ describe("a step in words", () => {
     expect(sentSaid({ ...going, mib: 412, all: true })).toBe(
       "412 MiB sent, the runner is taking it in",
     );
+    // Its pace alone, beside a bar that says the MiB: once known, and never once all is gone.
+    expect(paceSaid(going)).toBe("at 2.0 MiB/s, about 2 min 26 s to go");
+    expect(paceSaid(sent(120, 412))).toBeUndefined();
+    expect(paceSaid({ ...going, mib: 412, all: true })).toBeUndefined();
   });
 
   it("says when a step's wait gives up, and nothing where it has none (#9928)", () => {
