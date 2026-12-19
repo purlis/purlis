@@ -304,6 +304,92 @@ fn a_first_fetch_brings_the_tip_alone_and_the_clone_holds_it_shallow() {
     );
 }
 
+/// #9929: **two wants whose histories part are each fetched as their tip alone**: the second
+/// stands on nothing the first brought, and still brings none of its history.
+#[test]
+fn two_wants_whose_histories_part_are_each_fetched_as_their_tip_alone() {
+    purlis_core::unsteered!();
+    let (_forge, app, address) = forge();
+    let big = commit_of_size(&app, "main", 200_000);
+    let small = blob(&app, b"small\n");
+    let upstream = commit_with(&app, "main", &format!("100644 blob {small}\tmain.txt\n"));
+    must(app.git_dir(), &["update-ref", "refs/heads/feature", &big]);
+    let other = blob(&app, b"other\n");
+    let default = commit_with(
+        &app,
+        "feature",
+        &format!("100644 blob {other}\tfeature.txt\n"),
+    );
+    let runner = Runner::new();
+    let heard = Heard::default();
+
+    let held = fetched(
+        &runner,
+        &address,
+        &[
+            want(ForgeRole::Upstream, &upstream),
+            want(ForgeRole::BaseDefault, &default),
+        ],
+        &[],
+        (1 << 30, Duration::from_secs(60)),
+        &AtomicBool::new(false),
+        &heard,
+    )
+    .unwrap();
+
+    assert_eq!(
+        held,
+        [
+            want(ForgeRole::Upstream, &upstream),
+            want(ForgeRole::BaseDefault, &default),
+        ]
+    );
+    assert!(
+        heard.most() < 20_000,
+        "only the tips came: {}",
+        heard.most()
+    );
+}
+
+/// #9929: **the quarantine records only the cuts its own fetches made**: a base the clone holds
+/// cut is not taken from it, and the forge sends it instead.
+#[test]
+fn a_base_the_clone_holds_cut_is_not_taken_and_the_quarantine_records_only_its_own_cuts() {
+    purlis_core::unsteered!();
+    let (_forge, app, address) = forge();
+    let base = tip(&app);
+    let first_runner = Runner::new();
+    fetch(&first_runner, &address, &[want(ForgeRole::Upstream, &base)]).unwrap();
+    let runner = Runner::new();
+    let held_ref = format!("{FORGE}upstream");
+    must(
+        &runner.clone,
+        &[
+            "fetch",
+            "--quiet",
+            "--update-shallow",
+            &first_runner.clone.display().to_string(),
+            &format!("{held_ref}:{held_ref}"),
+        ],
+    );
+    let newer = app.commit("main", "small");
+
+    let held = fetched(
+        &runner,
+        &address,
+        &[want(ForgeRole::Upstream, &newer)],
+        std::slice::from_ref(&base),
+        (1 << 30, Duration::from_secs(60)),
+        &AtomicBool::new(false),
+        &Heard::default(),
+    )
+    .unwrap();
+
+    assert_eq!(held, [want(ForgeRole::Upstream, &newer)]);
+    let cut = std::fs::read_to_string(runner.quarantined(&address).join("shallow")).unwrap();
+    assert_eq!(cut.lines().collect::<Vec<_>>(), [newer.as_str()]);
+}
+
 #[test]
 fn an_unclean_name_gets_a_safe_folder_or_no_fetch() {
     purlis_core::unsteered!();

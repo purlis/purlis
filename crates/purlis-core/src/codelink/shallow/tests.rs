@@ -295,6 +295,102 @@ fn a_link_in_place_of_the_shallow_file_is_replaced_and_what_it_names_is_untouche
     assert!(file.is_file(), "a file of its own now");
 }
 
+/// A git folder that is a link is never written through: what it names keeps its own shallow file.
+#[cfg(unix)]
+#[test]
+fn a_git_folder_that_is_a_link_is_refused_and_what_it_names_is_untouched() {
+    let world = World::new();
+    let (sent, into) = world.cut(&[], Cut::Tips);
+    let runner = world.runner();
+    made(&runner).unwrap();
+    let elsewhere = world.top.join("elsewhere.git");
+    std::fs::rename(runner.join(".git"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, runner.join(".git")).unwrap();
+
+    let refused = receive_cut(
+        &runner,
+        sent_bundle(&sent, &into).as_deref(),
+        &sent.refs,
+        None,
+        &sent.shallow,
+    );
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(
+        !elsewhere.join("shallow").exists(),
+        "nothing written through it"
+    );
+    assert!(!elsewhere.join("shallow.lock").exists());
+}
+
+/// A link planted in place of git's lock is never written through, and the take is refused.
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_the_shallow_lock_is_refused_and_what_it_names_is_untouched() {
+    let world = World::new();
+    let (sent, into) = world.cut(&[], Cut::Tips);
+    let runner = world.runner();
+    made(&runner).unwrap();
+    let elsewhere = world.top.join("elsewhere");
+    std::fs::write(&elsewhere, "kept\n").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, runner.join(".git/shallow.lock")).unwrap();
+
+    let refused = receive_cut(
+        &runner,
+        sent_bundle(&sent, &into).as_deref(),
+        &sent.refs,
+        None,
+        &sent.shallow,
+    );
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "kept\n");
+}
+
+/// #9929: **a whole send to a runner that holds the tip cut fills its history in**: once what a
+/// cut commit stands on is held, the commit is no longer recorded as cut.
+#[test]
+fn a_whole_send_to_a_runner_that_holds_the_tip_cut_fills_its_history_in() {
+    let world = World::new();
+    let runner = world.runner();
+    let (sent, into) = world.cut(&[], Cut::Tips);
+    receive_cut(
+        &runner,
+        sent_bundle(&sent, &into).as_deref(),
+        &sent.refs,
+        Some("refs/heads/fix"),
+        &sent.shallow,
+    )
+    .unwrap();
+    let scratch = world.scratch("whole");
+    let whole = scratch.join("whole.bundle");
+    let sent = bundle_branch_cut(
+        &world.desktop,
+        None,
+        "fix",
+        &[],
+        &whole,
+        &scratch,
+        Cut::Whole,
+    )
+    .unwrap();
+    assert!(sent.shallow.is_empty());
+
+    receive(
+        &runner,
+        sent_bundle(&sent, &whole).as_deref(),
+        &sent.refs,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(
+        git(&runner, &["rev-parse", "--is-shallow-repository"]),
+        "false"
+    );
+    assert_eq!(git(&runner, &["rev-list", "--count", "fix"]), "3");
+}
+
 #[test]
 fn a_runner_commit_on_a_cut_tip_comes_home_though_the_branch_here_moved_back() {
     let world = World::new();
