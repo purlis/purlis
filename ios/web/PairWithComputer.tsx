@@ -46,6 +46,8 @@ export function PairWithComputer({
 }) {
   const [step, setStep] = useState<Step>({ at: "reading" });
   const [asking, setAsking] = useState(false);
+  // A removal under way: Remove pairing is busy, so a second press removes nothing twice.
+  const [removing, setRemoving] = useState(false);
   const gone = useRef(false);
 
   useEffect(() => {
@@ -104,19 +106,24 @@ export function PairWithComputer({
 
   const remove = (home: PairedHome) => {
     setAsking(false);
-    native.unpair(home.home).then(
-      (removed) => {
-        if (removed === "declined")
-          return setStep({
-            at: "paired",
-            home,
-            said: "Your phone wasn't unlocked, so the pairing stays.",
-          });
-        setStep({ at: "unpaired", said: REMOVED[removed] });
-        onUnpaired?.();
-      },
-      () => setStep({ at: "paired", home }),
-    );
+    if (removing) return;
+    setRemoving(true);
+    native
+      .unpair(home.home)
+      .finally(() => setRemoving(false))
+      .then(
+        (removed) => {
+          if (removed === "declined")
+            return setStep({
+              at: "paired",
+              home,
+              said: "Your phone wasn't unlocked, so the pairing stays.",
+            });
+          setStep({ at: "unpaired", said: REMOVED[removed] });
+          onUnpaired?.();
+        },
+        () => setStep({ at: "paired", home }),
+      );
   };
 
   switch (step.at) {
@@ -169,8 +176,13 @@ export function PairWithComputer({
             body={step.said ?? `This phone is paired with the computer at ${step.home.address}.`}
             role={step.said === undefined ? undefined : "status"}
             action={
-              <Button size="touch" onPress={() => setAsking(true)}>
-                Remove pairing…
+              <Button
+                size="touch"
+                aria-disabled={removing || undefined}
+                aria-busy={removing || undefined}
+                onPress={() => setAsking(true)}
+              >
+                {removing ? "Removing…" : "Remove pairing…"}
               </Button>
             }
           />

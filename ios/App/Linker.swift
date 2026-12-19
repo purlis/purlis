@@ -63,6 +63,10 @@ final class Linker {
     /// How many closes at the first message in a row say the computer no longer takes this key.
     static let closesThatSayNotThisComputer = 3
 
+    /// How long after a pairing introduced itself the computer may still confirm it: its pairing
+    /// waits 120 s for the six digits, and a little more is allowed for the two clocks.
+    static let mayStillConfirmFor: TimeInterval = 130
+
     init(
         keys: Keys = .standard,
         pairing: @escaping @MainActor () -> Bool = { Pairer.shared.isGoing }
@@ -424,7 +428,12 @@ final class Linker {
         said.reached = false
         switch why {
         case .noLongerPaired:
-            // An aside the computer does not know is no pairing: it goes, and nothing is told.
+            // An aside the computer does not know is no pairing: it goes, and nothing is told. One
+            // whose six digits the computer may still be waiting for is tried again later.
+            if trying, mayStillBeConfirmed() {
+                tell()
+                return later()
+            }
             if trying { return lostTheAside() }
             said.ended = "no_longer_paired"
             tell()
@@ -446,6 +455,13 @@ final class Linker {
             tell()
             later()
         }
+    }
+
+    /// Whether the pairing kept aside and tried now introduced itself so lately that the computer
+    /// may still confirm it.
+    private func mayStillBeConfirmed() -> Bool {
+        guard let at = pinned?.introducedAt else { return false }
+        return Date().timeIntervalSince(at) < Self.mayStillConfirmFor
     }
 
     /// The connection did not open, or went: try again later.

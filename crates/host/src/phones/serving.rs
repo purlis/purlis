@@ -7,9 +7,11 @@
 //! **The link's first bytes are the client protocol's magic**, and a link that opens with any
 //! other ends. There is no way from here to the session protocol.
 //!
-//! **The link ends at once as its phone is removed**: that is waited for beside everything else,
-//! so a link whose phone reads nothing, or whose host is writing to it, ends all the same. An
-//! action it had begun is judged again as it is carried out, and finds no record.
+//! **The link ends as its phone is removed**, once the outcome of each action the phone had begun
+//! is written, so a phone that removed itself hears that it did. That is waited for beside
+//! everything else, and for [`LAST_WORDS`] at most, so a link whose phone reads nothing, or whose
+//! host is writing to it, ends all the same. An action it had begun is judged again as it is
+//! carried out, and finds no record.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -47,6 +49,9 @@ const MOST_AT_WORK: usize = 8;
 /// and its chats.
 const MOST_HOME_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
+/// The longest a link whose phone was removed is kept open to write what the phone had begun.
+const LAST_WORDS: Duration = Duration::from_secs(1);
+
 /// **Serves `linked` over `io`** until either side ends it or its phone is removed.
 pub(crate) async fn serve<S>(hosting: Hosting, linked: Linked, io: S) -> Result<(), Refused>
 where
@@ -56,8 +61,11 @@ where
     seen(&hosting, &device, true).await;
     let served = tokio::select! {
         biased;
-        () = linked.ended() => Ok(()),
-        served = follow_and_act(&hosting, &device, io) => served,
+        () = async {
+            linked.ended().await;
+            tokio::time::sleep(LAST_WORDS).await;
+        } => Ok(()),
+        served = follow_and_act(&hosting, &linked, io) => served,
     };
     drop(linked);
     seen(&hosting, &device, false).await;
@@ -85,10 +93,11 @@ struct Following {
     told_at: Instant,
 }
 
-async fn follow_and_act<S>(hosting: &Hosting, device: &str, io: S) -> Result<(), Refused>
+async fn follow_and_act<S>(hosting: &Hosting, linked: &Linked, io: S) -> Result<(), Refused>
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
+    let device = linked.device.as_str();
     let Some(phones) = hosting.phones().cloned() else {
         return Ok(());
     };
@@ -111,6 +120,15 @@ where
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
+            () = linked.ended() => {
+                // What the phone had begun is answered before the link ends: its own removal too.
+                while let Some(done) = at_work.join_next().await {
+                    if let Ok(said) = done {
+                        write(&mut io, &said).await?;
+                    }
+                }
+                return Ok(());
+            }
             frame = io.next(), if at_work.len() < MOST_AT_WORK => {
                 let Some(frame) = frame else { return Ok(()) };
                 let frame = frame?;
