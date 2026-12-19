@@ -8,6 +8,11 @@ import SwiftUI
 /// `launch-ground.mjs`), so nothing flashes between the two.
 @main
 struct PurlisApp: App {
+    init() {
+        // Keys a deleted install left in the Keychain are not this install's (ADR 0136 §8).
+        Keys.standard.wipeWhatAnOldInstallLeft()
+    }
+
     var body: some Scene {
         WindowGroup {
             Page()

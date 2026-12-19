@@ -2,15 +2,15 @@
 
 purlis's client on a phone (#9910, milestone M82 · Phone inbox; the spec is
 [`docs/phone-inbox.md`](../docs/phone-inbox.md)). It is a thin native shell that shows the window's
-own interface from its bundle, and a bridge to the client protocol's Rust. For now it shows an
-empty inbox and the client protocol it speaks. Pairing (#9911) and the live link to a home (#9912)
-come next. [`TRIAL.md`](TRIAL.md) is what the trial that came before it found (#9761).
+own interface from its bundle, and a bridge to the client protocol's Rust. It pairs with a computer
+(#9911) and shows an empty inbox. The live link to a home (#9912) comes next.
+[`TRIAL.md`](TRIAL.md) is what the trial that came before it found (#9761).
 
 | Where | What |
 |---|---|
 | `web/` | The page. It is built from the window's own theme, stylesheet and component families in `app/src`, with an entry and a layout of its own |
-| `bridge/` | The Rust that Swift calls: pure functions over `crates/client-protocol`. A Cargo workspace of its own, so the desktop's build, lint and tests never reach it |
-| `App/` | The Swift shell: one web view over the page in the bundle, and a closed list of questions the page may ask (`Bridge.swift`) |
+| `bridge/` | The Rust that Swift calls: functions over `crates/client-protocol`, and the phone's own copy of the pairing link (`pairing.rs`, `link.rs`, `websocket.rs`), tested against the home's own end. A Cargo workspace of its own, so the desktop's build, lint and tests never reach it |
+| `App/` | The Swift shell: one web view over the page in the bundle, a closed list of questions the page may ask (`Bridge.swift`), the camera that reads a pairing code (`Scanner.swift`), the keys (`Keys.swift`) and the pairing's connection (`Pairer.swift`) |
 | `Tests/` | Unit tests of the native half: the bridge's answers, from Rust |
 | `UITests/` | The app as a person meets it, on a simulator |
 | `build.sh` | Makes `dist/`: the page and its licence notices, the launch screen's colour, the Rust library and the Swift that UniFFI generates |
@@ -44,8 +44,21 @@ on `unsafe` written by hand there, and on UniFFI used by any crate but `bridge/`
 
 - The page is served from the bundle under the app's own scheme, and the web view goes to no
   other address.
-- Its content policy allows no connection, and no script but the bundle's. The network will be
-  Rust's (#9912), never the page's.
+- Its content policy allows no connection, and no script but the bundle's. The network is the
+  native half's, never the page's.
+
+## Pairing
+
+As ADR 0136 §4 has it. The page asks `pair`; Swift scans the code (`Scanner.swift`), and Rust reads
+it, so the pairing code stays in Rust. Swift then makes this phone's keys for that computer and
+keeps them before it connects (`Keys.swift`): the link key in the Keychain, on this device only,
+and the device and signing keys in the Secure Enclave, the signing key usable only after the
+phone's unlock. Swift carries the connection with Network's TCP (`Pairer.swift`); every byte on it
+is Rust's `Pairing`: the WebSocket upgrade, the hello, Noise `XKpsk0` and the sealed frames. The
+page hears the six digits only once the computer waits for them, then `paired` or why not. A
+pairing that does not pair forgets its keys. Remove pairing forgets them on the phone; the computer
+keeps its record until the person removes it there, and the signed removal over the link is
+#9912's.
 - Nothing the page keeps outlives the app's run.
 
 ## Licences
