@@ -677,7 +677,7 @@ impl KeptBoard {
 
     /// What hands each line on through `hand_on`, the board moved by one no window took. A line
     /// a window took is kept until it replies ([`KeptBoard::replied`]), so one it moved on
-    /// before it went is not heard here again ([`KeptBoard::unheard`]).
+    /// before it went is not heard here again as it goes.
     pub fn handing_on(&self, hand_on: purlis_host::HandOn) -> crate::hookwire::relay::HandOn {
         let kept = self.clone();
         Box::new(move |id, heard| {
