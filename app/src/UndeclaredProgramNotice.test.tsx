@@ -101,6 +101,8 @@ describe("UndeclaredProgramNotice (#9736)", () => {
     expect(screen.queryByRole("button", { name: "Copy the line" })).toBeNull();
     expect(document.body.textContent).toContain("did not run a program");
     expect(document.body.textContent).toContain("not a plain program name");
+    // Said once, in the core's sentence, not again in the Notice's own.
+    expect(document.body.textContent).not.toContain("There is no line to show for it");
   });
 
   it("is put away by Dismiss and brought back by another refused program", async () => {

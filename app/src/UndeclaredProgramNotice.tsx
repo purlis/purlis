@@ -66,6 +66,7 @@ export function UndeclaredProgramLine({
     onPress: () => askSettingsLink(plane, SANDBOX_SETTINGS),
   };
   const ran = program === null ? "a program" : program;
+  // Where the core left something out, its own sentences say why there is no line.
   return (
     <Notice
       // The chat and the program: another program is a new cause.
@@ -80,9 +81,8 @@ export function UndeclaredProgramLine({
     >
       {Self} runner did not run {ran}: {persona} declares no tool for it, and a chat on a runner is
       offered no Run grant.{" "}
-      {line === null ? (
-        <>There is no line to show for it.</>
-      ) : (
+      {line === null && dropped.length === 0 && <>There is no line to show for it.</>}
+      {line !== null && (
         <>
           Add this line under <code className="ui-text-code">{table}</code> in{" "}
           <code className="ui-text-code">{file}</code>, then allow it in Sandbox settings:{" "}
