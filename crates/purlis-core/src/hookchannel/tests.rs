@@ -98,6 +98,68 @@ fn a_move_the_host_cannot_read_moves_nothing() {
     assert!(as_a_window_takes(&board).chats().next().is_none());
 }
 
+/// A project at a folder of its own whose reopen record holds `chats`
+/// ([`crate::state::kept::tests::a_record_holding`]): the records a window keeps of what a chat
+/// waits on (#2244).
+fn a_project_whose_record_holds(
+    chats: &[(u32, Option<(u32, bool)>)],
+) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    crate::reopen::write(&root, &crate::state::kept::tests::a_record_holding(chats)).unwrap();
+    (dir, root)
+}
+
+/// The host's board of the project at `root`, with `chats` opened on it by a window that has
+/// gone since, and what hands on a line with no window to take it.
+fn a_board_no_window_holds(
+    root: &Path,
+    chats: &[u32],
+) -> (KeptBoard, crate::hookwire::relay::HandOn) {
+    let board = KeptBoard::of_project_at(root);
+    for &chat in chats {
+        board.moved(
+            chat,
+            serde_json::to_value(crate::state::Move::Opened {
+                reports_its_process: false,
+                conversation: None,
+                kept_from_the_window: false,
+            })
+            .unwrap(),
+        );
+    }
+    let hand_on = board.handing_on(std::sync::Arc::new(|_, _| false));
+    (board, hand_on)
+}
+
+/// Chat `chat`'s turn, begun and ended with no window there.
+fn a_turn_of(hand_on: &crate::hookwire::relay::HandOn, chat: u32) {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    hand_on(1, &Heard::Report(a_report(chat, Event::UserPromptSubmit)));
+    hand_on(2, &Heard::Report(a_report(chat, Event::Stop)));
+}
+
+#[test]
+fn with_no_window_a_turn_that_ends_while_its_task_works_is_held_and_raised_as_the_task_ends() {
+    use crate::state::State;
+    let (_dir, root) = a_project_whose_record_holds(&[(1, None), (2, Some((1, false)))]);
+    let (board, hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+
+    a_turn_of(&hand_on, 1);
+
+    let kept = as_a_window_takes(&board);
+    assert_eq!(kept.state(1), State::Waiting);
+    assert!(kept.held(1), "its task is still at work");
+    assert!(kept.needs_you().is_empty(), "{:?}", kept.needs_you());
+
+    board.ended(2, &session::Exit::Code(0));
+
+    let kept = as_a_window_takes(&board);
+    assert!(!kept.held(1));
+    assert_eq!(kept.needs_you(), [1], "nothing is left for it to wait on");
+}
+
 /// One of every move a board makes, each named by its place here. The match names every
 /// variant with no catch-all, so a move added to the core does not compile until it is placed,
 /// and the test below fails until it is in [`one_of_every_move`].

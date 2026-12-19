@@ -282,16 +282,31 @@ impl Board {
     /// [`Board::hear`], with `now`, the hearing process's clock in seconds since 1970: what a
     /// turn's end on work of its own is stamped at (#3878, [`Waits::now`]).
     pub fn hear_at(&mut self, heard: &crate::hookwire::relay::Heard, now: i64) -> bool {
+        self.hear_by(heard, now, None)
+    }
+
+    /// [`Board::hear_at`], where the project's reopen record `record` says what each chat waits
+    /// on (#2244, [`Board::waits_by_the_record`]): the end of a turn a task below still works
+    /// for, or the chat that dispatched it can still answer, is held as the window would hold
+    /// it, not the person's. With no record, nothing is said of what a chat waits on.
+    pub fn hear_by(
+        &mut self,
+        heard: &crate::hookwire::relay::Heard,
+        now: i64,
+        record: Option<&crate::reopen::Record>,
+    ) -> bool {
         use crate::hookwire::relay::Heard;
         match heard {
             Heard::Report(report) => {
-                let changed = self.reported_while(
-                    report,
-                    Waits {
-                        now,
-                        ..Waits::default()
-                    },
-                );
+                // Asked only of what can end the chat's own turn or nudge it after one, as the
+                // window asks.
+                let waits = match record {
+                    Some(record) if ends_or_nudges_a_turn(report) => {
+                        self.waits_by_the_record(record, report.chat)
+                    }
+                    _ => Waits::default(),
+                };
+                let changed = self.reported_while(report, Waits { now, ..waits });
                 // A turn the person began answers what the last ones said (#4709), as the
                 // window's ledger has it; a background turn over their wait leaves it.
                 if report.event == crate::state::Event::UserPromptSubmit
@@ -343,7 +358,91 @@ impl Board {
     pub fn chats(&self) -> impl Iterator<Item = u32> + '_ {
         self.chats.keys().copied()
     }
+
+    /// **What chat `chat` waits on that is not the person, by the project's reopen record
+    /// `record` and this board, where no window is there to say** (#2244): the records the
+    /// window reads its own answer from (its chats' task links, each kept in the record), so a
+    /// window that comes back finds what it would have found had it stayed.
+    ///
+    /// - **The tasks below it still owing their report**, at any depth, down task links only and
+    ///   through every task on the way, as the window's walk goes: not a task the person asked
+    ///   for from its tab, nor anything below one. A task is still at work while its program
+    ///   runs, which this board says: on it and not ended.
+    /// - **Whether it is a task the chat that dispatched it waits on**, while that chat's program
+    ///   runs: its next move is that chat's.
+    ///
+    /// What only the window holds is said as none: a question a task has open with its asker, a
+    /// line of purlis's own about to start a turn, a sandbox block's Notice. With no window,
+    /// none of them can move.
+    pub fn waits_by_the_record(&self, record: &crate::reopen::Record, chat: u32) -> Waits {
+        use crate::reopen::{Mode, Owed};
+        let runs = |number: u32| {
+            self.chats
+                .get(&number)
+                .is_some_and(|tracked| !tracked.chat.ended)
+        };
+        // Each task in the record, with the chat that dispatched it.
+        let tasks: Vec<(u32, &crate::reopen::HandedFrom)> = record
+            .chats
+            .iter()
+            .filter_map(|one| Some((one.number?, one.from.as_ref()?)))
+            .filter(|(number, from)| from.mode == Mode::Task && from.chat != *number)
+            .collect();
+        let its_dispatcher = tasks
+            .iter()
+            .find(|(number, _)| *number == chat)
+            .is_some_and(|(_, from)| !from.by_person && runs(from.chat));
+        let mut owing: u32 = 0;
+        let mut seen = vec![chat];
+        let mut below = vec![(chat, crate::dispatchdecision::DEEPEST)];
+        while let Some((asker, deeper)) = below.pop() {
+            if deeper == 0 {
+                continue;
+            }
+            for (number, from) in &tasks {
+                if from.chat != asker || from.by_person || seen.contains(number) {
+                    continue;
+                }
+                seen.push(*number);
+                below.push((*number, deeper - 1));
+                if from.report == Owed::Due && runs(*number) {
+                    owing = owing.saturating_add(1);
+                }
+            }
+        }
+        Waits {
+            tasks: owing,
+            its_dispatcher,
+            ..Waits::default()
+        }
+    }
+
+    /// **Each end of turn held on this board that waits on nothing now, by the project's reopen
+    /// record `record`, is the person's** (#2244, [`Board::waits_by_the_record`]): asked where
+    /// no window is there to, as a program ends. Whether anything a reader can see changed.
+    pub fn settle_by_the_record(&mut self, record: &crate::reopen::Record) -> bool {
+        let held: Vec<u32> = self
+            .chats
+            .iter()
+            .filter(|(_, tracked)| tracked.chat.held())
+            .map(|(number, _)| *number)
+            .collect();
+        let mut changed = false;
+        for chat in held {
+            if !self.waits_by_the_record(record, chat).on_something() {
+                changed |= self.rested(chat);
+            }
+        }
+        changed
+    }
+}
+
+/// Whether `report` can end its chat's own turn, or nudge it after one: what the window asks
+/// what a chat waits on of (#1491).
+pub(crate) fn ends_or_nudges_a_turn(report: &crate::hookwire::Report) -> bool {
+    use crate::state::Event;
+    report.agent.is_none() && matches!(report.event, Event::Stop | Event::Notification)
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
