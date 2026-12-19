@@ -72,9 +72,13 @@ function doing({
         <LoaderCircle className="node-icon spinning" aria-hidden="true" />
       ) : undefined,
       variant: "danger",
-      isDisabled: running || disabled || done,
+      // Unavailable while it runs, never disabled: the keyboard stays on it, for a refusal.
+      isDisabled: disabled || done,
+      "aria-disabled": running || undefined,
       "aria-busy": running,
-      onPress: onAct,
+      onPress: () => {
+        if (!running) onAct();
+      },
     },
   };
 }
