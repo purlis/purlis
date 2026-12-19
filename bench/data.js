@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797659698464,
+  "lastUpdate": 1797666645645,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80430,6 +80430,48 @@ window.BENCHMARK_DATA = {
             "value": 101.100863,
             "unit": "ms",
             "extra": "median of 5 runs: 100.431, 100.511, 101.101, 101.179, 101.898 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "965042a37e6a99e3849f3c46f2f21e3204b21ef4",
+          "message": "The iPhone app in the repository, built by CI (#9910) (#9926)\n\n* Operator workflow: the kind run starts for the client protocol crate too (#9758)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA25299MDA3J605FV8Z2G601\nPurlis-Persona: steward\n\n* iPhone trial: a thin iOS app that draws the window's components and calls the client protocol (#9761)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA275JNWFVX92NTQTJKRTF7D\nPurlis-Persona: steward\n\n* iPhone trial: what a build makes goes in ios/dist, which the licence guard skips (#9761)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA275JNWFVX92NTQTJKRTF7D\nPurlis-Persona: steward\n\n* Merge main into m82-iphone-trial-on-the-simulator-9761-3sz8rpaz\n\n* iPhone trial: the script finds its tools in a plain Terminal and says why it stops (#9761)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA275JNWFVX92NTQTJKRTF7D\nPurlis-Persona: steward\n\n* iPhone trial: the verdict, and UI tests that find the list's end and ask what a reader is told (#9761)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA275JNWFVX92NTQTJKRTF7D\nPurlis-Persona: steward\n\n* iPhone trial: lines written as one string, and the verdict after the second run (#9761)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA275JNWFVX92NTQTJKRTF7D\nPurlis-Persona: steward\n\n* iPhone app: the trial's shell and bridge as a part of the repository (#9910)\n\nThe native shell and the bridge to the client protocol's Rust, without the trial's sample\ninbox, timing probes, Secure Enclave probe or run script (ios/TRIAL.md keeps what they found).\nThe page shows an empty inbox and the client protocol Rust answers with; pairing is #9911 and\nthe live link #9912.\n\n- A launch screen in the theme's ground, written by ios/launch-ground.mjs from the theme's\n  data file, so no colour is written in ios/; the app is drawn dark, as the theme it starts in.\n- Licence notices for what the app ships, in its bundle\n  (node tools/third-party-notices.mjs --phone), from ios/build.sh.\n- ios/test.sh: the script's tests, the bridge's Rust tests, and unit and UI tests on a\n  simulator of its own. Simulator only, with no team: signing is #9762.\n- The eighth unsafe exception, the operator's ruling of 2026-12-19: UniFFI's generated code in\n  ios/bridge only. seven_unsafe_blocks.rs now reads ios/ and fails on unsafe written by hand\n  there, and on UniFFI in any other crate.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5FAMZ53W8G1SM27PE2Q663\nPurlis-Persona: steward\n\n* CI: the iPhone app's job, and an ios scope that runs no desktop job (#9910)\n\n- ios (iphone app (simulator)), on macOS: sh ios/test.sh, on a pull request that touches ios/\n  or what its page and bridge are built from, and in the queue. Simulator only, unsigned, with\n  nothing from the repository's settings (signing is #9762). Not required yet, and not run on a\n  push to main.\n- tools/ci-scope.mjs: a new ios scope. ios/ runs ios and the tools' tests alone; READ_BY_IOS\n  (the window's families, theme and stylesheet, and crates/client-protocol) runs ios as well;\n  an ios/ change builds no desktop dev build. A draft runs no ios job.\n- seven_unsafe_blocks is a whole-tree guard now, run by recorded when Rust is out of scope,\n  since it reads ios/.\n- deny checks the iPhone app's own lockfile against deny.toml when ios is in scope.\n- A budget for the new job.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5FAMZ53W8G1SM27PE2Q663\nPurlis-Persona: steward\n\n* iPhone app: test.sh picks an iPhone the newest iOS runtime runs (#9910)\n\nAn iPod touch is in the iPhone family of simctl's device types, and the last of them was one, so\nno simulator could be made on CI's runner.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5FAMZ53W8G1SM27PE2Q663\nPurlis-Persona: steward\n\n* CI: cargo-deny finds deny.toml itself for the iPhone app's crates (#9910)\n\nThis cargo-deny takes no --config after check; it reads the root's deny.toml above ios/.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5FAMZ53W8G1SM27PE2Q663\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T07:06:42Z",
+          "tree_id": "b27021c2b57f66b82f888363e50840dac5324bf0",
+          "url": "https://github.com/purlis/purlis/commit/965042a37e6a99e3849f3c46f2f21e3204b21ef4"
+        },
+        "date": 1797666626918,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7015515000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.662, 0.698, 0.702, 0.709, 0.727 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6407995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.132, 16.602, 16.641, 16.674, 16.755 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.33765550000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.985, 102.061, 102.338, 102.543, 102.810 ms"
           }
         ]
       }
