@@ -451,7 +451,9 @@ pub fn ask_settings_in_holder(
     showing: tauri::State<'_, Showing>,
     at: SettingsInHolder,
 ) -> Result<String, String> {
-    asked_in_holder(&app, window.label(), &showing, at, |label| raise(&app, label))
+    asked_in_holder(&app, window.label(), &showing, at, |label| {
+        raise(&app, label)
+    })
 }
 
 /// [`ask_settings_in_holder`], with the raising handed in.
@@ -598,9 +600,10 @@ mod tests {
         showing.tab_window_made("window-2", &one, 1);
         let mut heard = std::collections::HashMap::new();
         for label in [MAIN, "window-2", "window-3"] {
-            let window = tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
-                .build()
-                .expect("a window");
+            let window =
+                tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
+                    .build()
+                    .expect("a window");
             let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let into = said.clone();
             window.listen(SETTINGS_ASKED_HERE, move |event| {
