@@ -211,6 +211,31 @@ pub struct Shown {
     /// ask that is never offered a rule nor cooled off.
     #[specta(optional)]
     pub rule: Option<RuleShown>,
+    /// **What a held dispatch would start** (#9922): its brief whole, which its card holds
+    /// folded, so it is approved there and never on a page of its own. Absent for any other ask.
+    #[specta(optional)]
+    pub dispatch: Option<DispatchShown>,
+}
+
+/// **A held dispatch, as its card holds it** (#9922).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct DispatchShown {
+    /// The brief whole, with its line breaks: drawn inertly, every credential shape masked.
+    /// Data, never markup.
+    pub brief: String,
+    /// The pool it starts on, as the chat asked; none where it starts on this machine. What its
+    /// start's steps are said of (#9606).
+    #[specta(optional)]
+    pub pool: Option<String>,
+    /// **The Start under way since the person's Approve** (#9606): its steps name it, and the
+    /// card says the step under way in place of its answers until the start answers. None
+    /// while it waits on the person.
+    #[specta(optional)]
+    pub starting: Option<String>,
+    /// **What it would start, listed whole** (#9922 review): who it runs as, where it works and
+    /// runs, its profile, whatever its line cuts. None where it could not be read when held.
+    #[specta(optional)]
+    pub facts: Option<crate::runnerdispatches::DispatchFacts>,
 }
 
 /// **An ask's request, and the rule it offers** (#6010).
@@ -834,8 +859,8 @@ pub enum AnswerPath {
     /// `apply_runner_write` for Apply and `dismiss_runner_write` for Dismiss, on held runner
     /// write `id` (#2046); Open opens its own tab, which shows it whole, and sends nothing.
     RunnerWrite { id: u32 },
-    /// `refuse_runner_dispatch` for Refuse, on held runner dispatch `id`; Open opens its own
-    /// tab, which shows it whole with Approve (`approve_runner_dispatch`), and sends nothing.
+    /// `approve_runner_dispatch_keeping` for Approve, kept as its option says, and
+    /// `refuse_runner_dispatch` for Refuse, on held runner dispatch `id`, both in its card (#9922).
     RunnerDispatch { id: u32 },
     /// Sign in sends nothing: it opens a shell tab where the core types the harness's own
     /// sign-in for `profile` (`type_profile_sign_in`), naming the provider an option names, and
@@ -1131,6 +1156,7 @@ pub fn permission(raised: Raised) -> Option<Shown> {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -1593,6 +1619,7 @@ pub fn dispatch(told: &crate::dispatchgrants::DispatchPending) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -1645,6 +1672,7 @@ pub fn sandbox_host(
             login: None,
             fill: None,
             earlier_messages: None,
+            dispatch: None,
             rule: None,
             secret: None,
             run: None,
@@ -1689,6 +1717,7 @@ pub fn sandbox_host(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -1767,6 +1796,7 @@ pub fn sandbox_write(
             login: None,
             fill: None,
             earlier_messages: None,
+            dispatch: None,
             rule: None,
             secret: None,
             run: None,
@@ -1801,6 +1831,7 @@ pub fn sandbox_write(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -1875,6 +1906,7 @@ pub fn sandbox_runner(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -1960,6 +1992,7 @@ pub fn sandbox_port(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2042,6 +2075,7 @@ pub fn sandbox_local(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2091,6 +2125,7 @@ pub fn terminal(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2121,6 +2156,7 @@ pub fn question(session: u32, last_message: Option<String>, earlier: Vec<String>
         login: None,
         fill: None,
         earlier_messages: (!earlier.is_empty()).then_some(earlier),
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2160,6 +2196,7 @@ pub fn task_question(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2228,6 +2265,7 @@ pub fn workspace_removal(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2325,6 +2363,7 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2364,6 +2403,7 @@ pub fn held_act(act: &crate::heldacts::HeldActShown) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2465,6 +2505,7 @@ pub fn pass_on(one: &crate::passon::PassOnShown, since: Option<i64>) -> Option<S
         rule: None,
         secret: None,
         run: None,
+        dispatch: None,
     })
 }
 
@@ -2570,6 +2611,7 @@ pub fn window_only(refused: &purlis_core::windowonly::Refusal) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2656,6 +2698,7 @@ pub fn trust_these_clones(ask: &purlis_core::windowonly::TrustTheseClones) -> Sh
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2822,6 +2865,7 @@ pub fn browser_posture(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2901,6 +2945,7 @@ pub fn browser_needs_you(waiting: &crate::browserneedsyou::Waiting) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -2981,6 +3026,7 @@ pub fn secret_fill(
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -3132,6 +3178,7 @@ pub fn browser_login(
             }),
         }),
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -3228,6 +3275,7 @@ pub fn pool_login(waits: &crate::chatbrowsers::PoolLoginWaits) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -3343,6 +3391,7 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -3435,6 +3484,7 @@ pub fn vault_refused(one: &crate::vaultroute::VaultRefused) -> Shown {
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         fill: None,
@@ -3588,6 +3638,7 @@ pub fn secret_ask(open: &purlis_core::secrets::ask::Open, may_remember: bool) ->
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         fill: None,
         secret: Some(SecretShown {
@@ -3795,6 +3846,7 @@ pub fn run_grant(
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         fill: None,
         secret: None,
@@ -3916,6 +3968,7 @@ pub fn browser_sites(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4072,6 +4125,7 @@ pub fn proposed_change(
             login: None,
             fill: None,
             earlier_messages: None,
+            dispatch: None,
             secret: None,
             run: None,
             expires: None,
@@ -4163,6 +4217,7 @@ pub fn proposed_change(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4174,64 +4229,57 @@ fn runner_dispatch_key(id: u32) -> String {
     format!("runner-dispatch:{id}")
 }
 
-/// **The runner dispatch adapter**: an open or a dispatch a chat on a pool's runner asked for,
-/// said in words, held until the person answers. Its row cuts the brief, so **Open** shows it
-/// whole in its own tab, where Approve is pressed; **Refuse** starts nothing. Never "always
-/// approve".
+/// **The runner dispatch adapter**: an open or a dispatch held for the person, said in words,
+/// answered in its card (#9922). Its line is cut; its brief is whole in the card's fold
+/// ([`DispatchShown`]), so **Approve** is pressed there, never on a page of its own. A dispatch of
+/// a chat here that names a pool offers #9680's keeps beside it (#9677): for this chat, or its
+/// persona in its workspace. **Refuse** starts nothing. Never "always approve" for a dispatch
+/// heard from a pool's runner.
 pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
     use crate::runnerdispatches::Keep;
-    let line = one.said();
-    let says = said_inertly(&line);
-    // **A dispatch of a chat here that names a pool is answered in its ask** (#9677): Approve,
-    // and how long to keep it, where the row shows it whole, so what is read is what starts.
-    let pool_word = match &one.wanted.runs_on {
-        Some(purlis_core::machine::StartChoice::Pool(pool)) if one.pool.is_none() => {
-            Some(pool.as_str())
-        }
-        _ => None,
+    let yes = |id: &str, label: String| Offered {
+        id: id.to_owned(),
+        label: said_inertly(&label),
+        allows: true,
+        preselected: None,
+        scope: None,
+        confirm: None,
     };
-    let reading = || vec![refuses(OPEN, "Open"), refuses(REFUSE, "Refuse")];
-    let (options, source) = match pool_word {
-        Some(pool) if says == line && !one.offers.is_empty() => {
-            let yes = |id: &str, label: String| Offered {
-                id: id.to_owned(),
-                label: said_inertly(&label),
-                allows: true,
-                preselected: None,
-                scope: None,
-                confirm: None,
-            };
-            let mut options: Vec<Offered> = one
-                .offers
-                .iter()
-                .map(|keep| match keep {
-                    Keep::Once => yes(APPROVE, "Approve".to_owned()),
-                    Keep::Chat => yes(
-                        APPROVE_CHAT,
-                        format!("Approve, and let this chat use pool {pool}"),
-                    ),
-                    Keep::Persona => yes(
-                        APPROVE_PERSONA,
-                        format!(
-                            "Approve, and let {} in {} use pool {pool}",
-                            one.from.as_deref().unwrap_or("this persona"),
-                            one.works_in.as_deref().unwrap_or("this workspace"),
-                        ),
-                    ),
-                })
-                .collect();
-            options.push(refuses(REFUSE, "Refuse"));
-            (options, AskSource::PoolMove)
-        }
-        Some(_) => (reading(), AskSource::PoolMove),
-        None => (reading(), AskSource::RunnerDispatch),
+    let pool_move = matches!(
+        &one.wanted.runs_on,
+        Some(purlis_core::machine::StartChoice::Pool(_)) if one.pool.is_none()
+    );
+    let mut options: Vec<Offered> = if one.starting.is_some() {
+        // **Approved, and starting** (#9606): nothing to press until its start answers.
+        Vec::new()
+    } else if one.offers.is_empty() {
+        vec![yes(APPROVE, "Approve".to_owned())]
+    } else {
+        one.offers
+            .iter()
+            .filter_map(|keep| {
+                let id = match keep {
+                    Keep::Once => APPROVE,
+                    Keep::Chat => APPROVE_CHAT,
+                    Keep::Persona => APPROVE_PERSONA,
+                };
+                crate::runnerdispatches::keep_label(one, *keep).map(|label| yes(id, label))
+            })
+            .collect()
     };
+    if one.starting.is_none() {
+        options.push(refuses(REFUSE, "Refuse"));
+    }
     Shown {
         session: one.session,
         ask: runner_dispatch_key(one.id),
-        says,
+        says: said_inertly(&one.said()),
         options,
-        source,
+        source: if pool_move {
+            AskSource::PoolMove
+        } else {
+            AskSource::RunnerDispatch
+        },
         chain: Vec::new(),
         answer: AnswerPath::RunnerDispatch { id: one.id },
         since: None,
@@ -4249,7 +4297,22 @@ pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
         rule: None,
         secret: None,
         run: None,
+        dispatch: Some(DispatchShown {
+            brief: brief_shown(&one.wanted.brief),
+            pool: match &one.wanted.runs_on {
+                Some(purlis_core::machine::StartChoice::Pool(pool)) => Some(said_inertly(pool)),
+                _ => None,
+            },
+            starting: one.starting.clone(),
+            facts: one.facts.clone(),
+        }),
     }
+}
+
+/// **A dispatch's brief as its card holds it** (#9922): whole, its line breaks kept, drawn
+/// inertly, and every credential shape masked as a line's is.
+pub(crate) fn brief_shown(brief: &str) -> String {
+    purlis_core::dispatchrecord::masked(&purlis_core::dispatchgrant::inert(brief))
 }
 
 /// The key of held runner write `id`.
@@ -4312,6 +4375,7 @@ pub fn runner_write(one: &crate::runnerwrites::HeldWrite) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4381,6 +4445,7 @@ pub fn sign_in(wait: &purlis_core::profilestore::sign_in::Wait) -> Shown {
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4450,6 +4515,7 @@ pub fn pool_sign_in(wait: &purlis_core::profilestore::onrunner::PoolWait) -> Sho
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4533,6 +4599,7 @@ pub fn sandbox_only(wait: &purlis_core::profilestore::sandbox_only::Wait) -> Sho
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4572,6 +4639,7 @@ pub fn old_harness_plugins(old: &crate::oldplugins::OldHarnessPlugins) -> Shown 
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4696,6 +4764,7 @@ pub fn signing_waiting(root: &std::path::Path, on: impl FnOnce() -> bool) -> Opt
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -4750,6 +4819,7 @@ pub fn pool_setup_ready(root: &std::path::Path, config: &std::path::Path) -> Opt
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,

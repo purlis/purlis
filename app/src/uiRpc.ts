@@ -3352,8 +3352,8 @@ export type AnswerPath =
  */
 { via: "runner-write"; id: number } | 
 /**
- *  `refuse_runner_dispatch` for Refuse, on held runner dispatch `id`; Open opens its own
- *  tab, which shows it whole with Approve (`approve_runner_dispatch`), and sends nothing.
+ *  `approve_runner_dispatch_keeping` for Approve, kept as its option says, and
+ *  `refuse_runner_dispatch` for Refuse, on held runner dispatch `id`, both in its card (#9922).
  */
 { via: "runner-dispatch"; id: number } | 
 /**
@@ -6436,6 +6436,27 @@ export type DispatchDormant = {
 	was: string,
 };
 
+/**
+ *  **What a held dispatch would start, as its card lists it, never cut** (#9922 review): what
+ *  its own tab listed before its card took the ask.
+ */
+export type DispatchFacts = {
+	/**  The persona the new chat would run as, none for a chat on no persona. */
+	persona: string | null,
+	/**  The task's name; a handoff's may be empty. */
+	name: string,
+	/**  Where the new chat would work, in words. */
+	works: string,
+	/**  Where it would run, in words. */
+	runs_on: string,
+	/**  The profile it would start on, none where none is offered. */
+	profile: string | null,
+	/**  Whether it asks for a long-running task. */
+	long: boolean,
+	/**  Whether it hands the chat's work off, rather than asking for a task that reports back. */
+	handoff: boolean,
+};
+
 /**  One grant the person had accepted that the project took away, as the Notice says it. */
 export type DispatchGone = {
 	/**  What "told" is sent by. */
@@ -6773,6 +6794,31 @@ export type DispatchRow = {
 	 *  stands. `null` for a dispatch that worked in a folder that was already there.
 	 */
 	worktree: RowWorktree | null,
+};
+
+/**  **A held dispatch, as its card holds it** (#9922). */
+export type DispatchShown = {
+	/**
+	 *  The brief whole, with its line breaks: drawn inertly, every credential shape masked.
+	 *  Data, never markup.
+	 */
+	brief: string,
+	/**
+	 *  The pool it starts on, as the chat asked; none where it starts on this machine. What its
+	 *  start's steps are said of (#9606).
+	 */
+	pool?: string | null,
+	/**
+	 *  **The Start under way since the person's Approve** (#9606): its steps name it, and the
+	 *  card says the step under way in place of its answers until the start answers. None
+	 *  while it waits on the person.
+	 */
+	starting?: string | null,
+	/**
+	 *  **What it would start, listed whole** (#9922 review): who it runs as, where it works and
+	 *  runs, its profile, whatever its line cuts. None where it could not be read when held.
+	 */
+	facts?: DispatchFacts | null,
 };
 
 /**
@@ -17039,6 +17085,11 @@ export type Shown = {
 	 *  ask that is never offered a rule nor cooled off.
 	 */
 	rule?: RuleShown | null,
+	/**
+	 *  **What a held dispatch would start** (#9922): its brief whole, which its card holds
+	 *  folded, so it is approved there and never on a page of its own. Absent for any other ask.
+	 */
+	dispatch?: DispatchShown | null,
 };
 
 /**

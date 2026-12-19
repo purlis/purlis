@@ -539,6 +539,7 @@ fn what_named(what: &What) -> &'static str {
         What::Read { .. } => "read",
         What::Close { .. } => "close",
         What::Cancel { .. } => "cancel",
+        What::CancelWaiting { .. } => "cancel waiting",
         What::Wait { .. } => "wait",
         What::AwaitAnswer { .. } => "await answer",
         _ => "other",
@@ -606,6 +607,15 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             })
         }
         What::Cancel { of } => cancel(held, asker, *of).unwrap_or_else(no),
+        // **Its own task waiting on a question about the sandbox, by its number there** (#9940).
+        What::CancelWaiting { waiting } => crate::passon::cancel_by_its_chat(held, asker, *waiting)
+            .map(|name| {
+                task(Answered::CancelledWaiting {
+                    waiting: *waiting,
+                    name,
+                })
+            })
+            .unwrap_or_else(no),
         What::Output { of } => output(held, asker, *of).unwrap_or_else(no),
         What::Close { of } => {
             let mut steps = CloseSteps::default();
@@ -2940,6 +2950,7 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
                 last_note: last_note.and_then(|note| note.text.clone()),
                 noted_secs: last_note.map(|note| note.ago(now).as_secs()),
                 waits_to_start: false,
+                waiting: None,
                 liveness: Some(ledger.liveness(listed.session, running, now)),
             })
         })
@@ -3001,6 +3012,7 @@ fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            waiting: None,
             liveness: None,
         })
         .collect()
@@ -3010,14 +3022,15 @@ fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
 pub(crate) fn waiting_on_the_sandbox(root: u32) -> String {
     format!(
         "waiting on the person's answer about the sandbox, asked on chat {root}'s pane: it has \
-         no chat yet, so no number, and starts on their answer, or sandboxed once nobody has \
+         no chat yet, so no chat number, and starts on their answer, or sandboxed once nobody has \
          answered for {} minutes",
         purlis_core::sandbox::passon::WAITS_FOR.as_secs() / 60
     )
 }
 
 /// **The rows of chat `asker`'s tasks waiting on a question about the sandbox** (#9842), each
-/// under chat 0: no chat has started for it, so a wait or a cancel has no number to take.
+/// under chat 0: no chat has started for it, so a wait has no number to take. Each carries its
+/// number in the question, which a cancel takes (#9940).
 fn waiting_on_the_sandbox_rows(held: &Held, asker: u32) -> Vec<Row> {
     held.chats()
         .pass_on()
@@ -3039,6 +3052,7 @@ fn waiting_on_the_sandbox_rows(held: &Held, asker: u32) -> Vec<Row> {
             last_note: None,
             noted_secs: None,
             waits_to_start: true,
+            waiting: Some(waiting.id),
             liveness: None,
         })
         .collect()
