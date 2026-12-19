@@ -544,6 +544,9 @@ pub fn send(
             held_by: None,
         }) => Ok(held_for_the_person(from.as_deref(), &to, &name)),
         Ok(Answer::HeldToMove { runs_on, .. }) => Ok(held_to_move(&runs_on, &name)),
+        // Held, not refused: the person is asked whether this chat's tasks run without the
+        // sandbox, as it does (#7612).
+        Ok(Answer::HeldForTheSandbox { to }) => Ok(held_for_the_sandbox(&to, &name)),
         // Not held: the person is already being asked about this pair for another task, and
         // this one was dropped. Nothing of it will start, so it is a refusal.
         Ok(Answer::NeedsGrant {
@@ -683,6 +686,23 @@ fn held_to_move(runs_on: &str, task: &str) -> String {
          dispatches to run {place} are refused from then on without asking them. Carry on with \
          other work, and do not dispatch it again.",
         one(task)
+    )
+}
+
+/// What a chat is told where its task waits for the person's answer on whether this chat's tasks
+/// of `to` run without the sandbox, as it does (#7612 part 2).
+fn held_for_the_sandbox(to: &str, task: &str) -> String {
+    let one = purlis_core::personas::one_line;
+    format!(
+        "{SAYS} held for the person. This chat runs without the sandbox, so the person is asked \
+         once, on this chat's pane and in the Inbox, whether its '{}' tasks run without the \
+         sandbox too. Nothing has started. '{}' starts once they answer, without the sandbox or \
+         in it, or in the sandbox if nobody has answered within {} minutes, and its report \
+         reaches this chat as context on a later turn. Carry on with other work, and do not \
+         dispatch it again.",
+        one(to),
+        one(task),
+        purlis_core::sandbox::passon::WAITS_FOR.as_secs() / 60
     )
 }
 
@@ -896,6 +916,7 @@ pub fn report(outcome: &str, text: &str, changed: Option<&str>) -> Result<String
             | Answer::Dispatched { .. }
             | Answer::NeedsGrant { .. }
             | Answer::HeldToMove { .. }
+            | Answer::HeldForTheSandbox { .. }
             | Answer::WaitingOnMemory { .. }
             | Answer::Task(_)
             | Answer::Browsed { .. }

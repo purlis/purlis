@@ -318,9 +318,16 @@ pub fn status(
     let offered = crate::guest::read_offered(plane);
     let mut rows = found(plane, dir, want_all, &record, &offered);
     rows.extend(
-        unwanted(plane, dir, want_all, &record, &offered)
-            .into_iter()
-            .map(|rel| (rel, Found::Unwanted)),
+        unwanted(
+            plane,
+            dir,
+            want_all,
+            &record,
+            &offered,
+            crate::guest::Look::Glance,
+        )
+        .into_iter()
+        .map(|rel| (rel, Found::Unwanted)),
     );
     rows
 }
@@ -404,12 +411,17 @@ fn found(
 /// **Never a held path**: a plane file charter cannot READ is not a plane that stopped
 /// declaring something, and withdrawing over it took every workspace's `enabledPlugins`,
 /// `env` and `deny` away over a typo.
+///
+/// **The generated settings only where the project stopped generating them on a settled tree**
+/// ([`crate::guest::stopped_generating`]), as a checkout's are, looked at as `look` says, and
+/// asked last, after every cheap reading.
 fn unwanted(
     plane: &Path,
     dir: &Path,
     want_all: &BTreeMap<String, String>,
     record: &Record,
     offered: &BTreeMap<String, Vec<String>>,
+    look: crate::guest::Look,
 ) -> Vec<String> {
     let held = layer::held(plane);
     let mut roots: BTreeSet<&str> = GENERATED_ROOTS.into_iter().collect();
@@ -443,6 +455,7 @@ fn unwanted(
         if record.recorded(rel).contains(&have)
             && offered_here(rel)
             && crate::guest::vouched(offered, rel, &have)
+            && (rel.as_str() != layer::SETTINGS || crate::guest::stopped_generating(plane, look))
         {
             out.push(rel.clone());
         }
@@ -498,7 +511,14 @@ fn withdraw(
     offered: &BTreeMap<String, Vec<String>>,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
-    for rel in unwanted(plane, dir, want_all, record, offered) {
+    for rel in unwanted(
+        plane,
+        dir,
+        want_all,
+        record,
+        offered,
+        crate::guest::Look::Settled,
+    ) {
         // Not a path checked and then removed by path: the classification's answer is stale
         // by the unlink, so the unlink happens inside the folders the walk down held, and a
         // folder swapped for a link on the way cannot carry it out of `dir` (#1583).

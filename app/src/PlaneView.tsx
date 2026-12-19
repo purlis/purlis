@@ -270,6 +270,7 @@ import { FinishRowWays } from "./BlockWaysOut";
 import { openTheChatLogOf } from "./chatLog";
 import { taskBlockGroups, whoseOf, withoutGrouped, type TaskBlockGroup } from "./taskAsks";
 import { TaskBlocksAnswered, TaskBlocksNotice } from "./TaskBlocksNotice";
+import { asksThePerson, PassOnNotice, passOnRow, passOnSaid, usePassOn } from "./PassOnNotice";
 import {
   chatArrived,
   clonesRefused,
@@ -2692,15 +2693,27 @@ export const PlaneView = memo(function PlaneView({
   );
   /** How much chat `session`'s sandbox holds (#2071), as the plane's chats say it, or `null`. */
   const levelWhys = useLevelWhys(plane);
+  /** What each chat the person runs without the sandbox passes on to its tasks (#7612). */
+  const passOn = usePassOn(plane);
+  /** The same, as Asks draws them: kept while the answer is, so Asks draws nothing again. */
+  const passOnRoots = useMemo(() => [...passOn.values()], [passOn]);
   const sandboxOf = useCallback(
     (session: number | undefined): SandboxSaid | null => {
       const found = listedChatOf(session);
       if (found?.sandbox == null) return null;
       // Why it runs at its level (#5207), where its start did not say already.
       const why = found.sandbox_why ?? levelWhys.get(found.session);
-      return { level: found.sandbox, why, sites: found.browser_sites };
+      // And which way its question about its tasks went, after it (#7612 part 2).
+      const passes = passOnSaid(passOn.get(found.session));
+      const said =
+        passes === undefined
+          ? why
+          : why
+            ? `${why} And ${passes}.`
+            : `${passes[0]?.toUpperCase()}${passes.slice(1)}.`;
+      return { level: found.sandbox, why: said, sites: found.browser_sites };
     },
-    [levelWhys, listedChatOf],
+    [levelWhys, listedChatOf, passOn],
   );
   /** What chat `session`'s row reads its state from beside the board (#4935), as the plane's
    *  chats say it: so its tab says its row's word. */
@@ -8386,6 +8399,42 @@ export const PlaneView = memo(function PlaneView({
     (session: number) => setSwitchingSandbox({ session, to: "in" }),
     [],
   );
+  /** **What a chat the person runs without the sandbox passes on to its tasks** (#7612 part 2),
+   *  as its list's row offers it ({@link passOnRow}): nothing while tasks wait on its question,
+   *  whose Notice answers for them, nor under a policy that keeps every task sandboxed. */
+  const passOnOf = useCallback((session: number) => passOnRow(passOn.get(session)), [passOn]);
+  /** The chat whose tasks the person is asked to run without the sandbox, from its row: one
+   *  question before the answer, as the Notice's own second press is. */
+  const [passingOn, setPassingOn] = useState<number>();
+  const [passOnTrouble, setPassOnTrouble] = useState<string>();
+  const [passOnBusy, setPassOnBusy] = useState(false);
+  const answerPassOn = useCallback(
+    (session: number, run: boolean) => {
+      setPassOnBusy(true);
+      setPassOnTrouble(undefined);
+      void commands
+        // The row is offered only while no task waits: it answers for none, and the core
+        // refuses it where one has joined since.
+        .answerPassOn(plane, session, run, [])
+        .then((done) => {
+          if (done.status === "error") setPassOnTrouble(done.error);
+          else setPassingOn(undefined);
+        })
+        .catch((err: unknown) => setPassOnTrouble(`purlis could not answer it: ${String(err)}`))
+        .finally(() => setPassOnBusy(false));
+    },
+    [plane],
+  );
+  /** Its row's press: running them without the sandbox asks first, keeping them does not. */
+  const pressPassOn = useCallback(
+    (session: number, run: boolean) => {
+      if (run) {
+        setPassOnTrouble(undefined);
+        setPassingOn(session);
+      } else answerPassOn(session, false);
+    },
+    [answerPassOn],
+  );
   const hibernatable = useCallback(
     (session: number) => rowOf(session)?.hibernates === true,
     [rowOf],
@@ -9226,6 +9275,7 @@ export const PlaneView = memo(function PlaneView({
       restartChat,
       restartWithoutSandbox,
       restartInSandbox,
+      passOn: pressPassOn,
       hibernateChat,
       moveChat,
       endChat,
@@ -9384,6 +9434,7 @@ export const PlaneView = memo(function PlaneView({
       restartChat,
       restartWithoutSandbox,
       restartInSandbox,
+      pressPassOn,
       hibernateChat,
       moveChat,
       endChat,
@@ -9865,9 +9916,13 @@ export const PlaneView = memo(function PlaneView({
     for (const one of frontShown) {
       const groups = frontGroups[one.pane] ?? [];
       const answered = taskBlocksAnswered.filter((said) => said.session === one.own);
-      if (groups.length === 0 && answered.length === 0) continue;
+      // What the pane's own chat asks about its tasks' sandbox (#7612 part 2).
+      const root = passOn.get(one.own);
+      const passes = root !== undefined && asksThePerson(root) ? root : undefined;
+      if (groups.length === 0 && answered.length === 0 && passes === undefined) continue;
       asked[one.pane] = (
         <>
+          {passes !== undefined && <PassOnNotice plane={plane} root={passes} />}
           {groups.map((group) => (
             <TaskBlocksNotice
               key={group.key}
@@ -9903,7 +9958,16 @@ export const PlaneView = memo(function PlaneView({
       );
     }
     return asked;
-  }, [blockAnswered, frontGroups, frontShown, oweRestart, plane, taskBlocksAnswered, waiting]);
+  }, [
+    blockAnswered,
+    frontGroups,
+    frontShown,
+    oweRestart,
+    passOn,
+    plane,
+    taskBlocksAnswered,
+    waiting,
+  ]);
 
   /** Every chat that lives in a tab of this window: a session's own chat, and each task
    *  below one. What a tab can be wearing the hand for. */
@@ -10366,6 +10430,7 @@ export const PlaneView = memo(function PlaneView({
             planeUpdated: planeUpdates,
             restartable,
             sandboxSwitch,
+            passOn: passOnOf,
             conversational,
             hibernatable,
             hibernateGreyed,
@@ -10448,6 +10513,7 @@ export const PlaneView = memo(function PlaneView({
       planeUpdates,
       restartable,
       sandboxSwitch,
+      passOnOf,
       conversational,
       hibernatable,
       hibernateGreyed,
@@ -12788,6 +12854,7 @@ export const PlaneView = memo(function PlaneView({
                     <Inbox
                       part="asks"
                       plane={plane}
+                      passOn={passOnRoots}
                       seen={seenRows}
                       asks={waiting}
                       onGo={goToAsking}
@@ -13673,6 +13740,17 @@ export const PlaneView = memo(function PlaneView({
                       chatRestarted(switchingSandbox.session, chat);
                     }}
                     onCancel={() => setSwitchingSandbox(undefined)}
+                  />
+                )}
+                {passingOn !== undefined && (
+                  <ChatAsk
+                    title={`Run ${nameOf(passingOn)}'s ${passOn.get(passingOn)?.persona ?? ""} tasks without the sandbox?`}
+                    says={`Each can read and write what you can, and so can the ${passOn.get(passingOn)?.persona ?? ""} tasks they start, until ${nameOf(passingOn)} restarts or closes. Tasks as other personas, and tasks on a pool, stay sandboxed. Tasks already running keep what they started with.`}
+                    answer="Run them without the sandbox"
+                    trouble={passOnTrouble}
+                    busy={passOnBusy}
+                    onAnswer={() => answerPassOn(passingOn, true)}
+                    onCancel={() => setPassingOn(undefined)}
                   />
                 )}
                 {switchingSandbox?.to === "in" && (
