@@ -3686,6 +3686,9 @@ impl HostLink {
             .named(named)
             .within_at_most(left);
         let given = held.given;
+        // What the start's progress says of its time left (#9928): this try's share of the
+        // pool's Code send time.
+        step.gives_up_within(held.within);
         self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client

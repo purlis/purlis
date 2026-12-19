@@ -463,12 +463,16 @@ impl Now {
     /// **The bytes it moves a second**, over the time it has run (#9928): none for a step that
     /// moves nothing, before a second has gone, or while nothing has moved.
     pub fn per_second(&self) -> Option<u64> {
-        None
+        let (moved, _) = self.moved?;
+        let ms = u64::try_from(self.took.as_millis()).unwrap_or(u64::MAX);
+        (ms >= 1000 && moved > 0).then(|| moved.saturating_mul(1000) / ms)
     }
 
     /// **How long it needs yet to move the rest**, at [`Self::per_second`] (#9928).
     pub fn needs_yet(&self) -> Option<Duration> {
-        None
+        let (moved, of) = self.moved?;
+        let rate = self.per_second().filter(|rate| *rate > 0)?;
+        Some(Duration::from_secs(of.saturating_sub(moved).div_ceil(rate)))
     }
 }
 
@@ -811,7 +815,13 @@ impl Step {
     /// **Says this step's wait gives up `left` from now** (#9928): what a start's progress reads
     /// its time left from ([`now_for`]). A wait past any clock says none.
     pub fn gives_up_within(&self, left: Duration) {
-        let _ = left;
+        if let Some(serial) = self.under_way
+            && let Some(one) = steps_under_way()
+                .iter_mut()
+                .find(|one| one.serial == serial)
+        {
+            one.gives_up = Instant::now().checked_add(left);
+        }
     }
 
     /// Ends the step as it was for: its line reads `done`.
