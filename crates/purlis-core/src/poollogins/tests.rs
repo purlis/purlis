@@ -1503,6 +1503,54 @@ fn a_located_project_leaves_no_tool_allow_under_the_path_it_was_at() {
     assert!(restarted.tool_grants(&moved).is_empty(), "nor carried over");
 }
 
+/// #9840: a project that only aged out of this machine's recents was never forgotten, so its
+/// Always allow is kept; one forgotten and then opened again keeps its own too.
+#[test]
+fn an_always_allow_of_a_project_aged_out_of_the_recents_or_opened_again_is_kept() {
+    let config = tempfile::tempdir().unwrap();
+    let (aged, again, other) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (aged, again) = (
+        aged.path().canonicalize().unwrap(),
+        again.path().canonicalize().unwrap(),
+    );
+    // The store names other projects alone: `aged` is in none of its recents.
+    crate::machine::update(config.path(), |store| {
+        store.remember(&other.path().canonicalize().unwrap(), 1);
+        store.remember(&again, 2);
+    })
+    .unwrap();
+    let live = OptIns::stored_in(config.path());
+    assert_eq!(
+        live.allow_tool(
+            &used(&aged, "cluster", "digest-1"),
+            bound("ci", "d1", "i1"),
+            1
+        ),
+        ToolAllow::Kept
+    );
+
+    crate::machine::forget_project_with(config.path(), &again, &live).unwrap();
+    crate::machine::update(config.path(), |store| {
+        store.remember(&again, 3);
+    })
+    .unwrap();
+    assert_eq!(
+        live.allow_tool(
+            &used(&again, "cluster", "digest-1"),
+            bound("ci", "d1", "i1"),
+            4
+        ),
+        ToolAllow::Kept
+    );
+    let restarted = after_a_restart(config.path());
+    assert_eq!(restarted.tool_grants(&aged).len(), 1);
+    assert_eq!(restarted.tool_grants(&again).len(), 1);
+}
+
 /// #9840: an Always allow being kept while its project is forgotten on this machine takes
 /// none, kept or held: the forget is never undone by the press that came before it.
 #[test]

@@ -408,6 +408,9 @@ pub struct OptIns {
     stored: Option<PathBuf>,
     /// The nonces of kept answers whose removal failed in this run: never read again.
     revoked: Mutex<HashSet<String>>,
+    /// The projects, by their anchor, this holder took the Allows of because this machine forgot
+    /// them (#9840): an Always allow still being kept for one keeps nothing.
+    forgotten: Mutex<HashSet<String>>,
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -643,24 +646,19 @@ impl OptIns {
         }
     }
 
-    /// **Whether this machine forgot `project`** (You › This machine; #9840): its store is there
-    /// and names it nowhere. With no store, or one that cannot be read, nothing says it was.
+    /// **Whether this machine forgot `project`** (You › This machine; #9840): this holder was told
+    /// to forget it ([`Self::forget_project`]), and the machine store does not remember it again
+    /// since, as an open of it would. A project that only aged out of the recents was never
+    /// forgotten here, so its Allows are kept.
     fn forgot(&self, project: &Path) -> bool {
-        let Some(root) = self.stored.as_deref() else {
-            return false;
-        };
-        if !crate::machine::dir(root)
-            .join(crate::machine::FILE)
-            .exists()
-        {
-            return false;
-        }
-        let loaded = crate::machine::read(root);
-        if loaded.unreadable.is_some() {
-            return false;
-        }
         let key = crate::sandbox::local::anchor_key(project);
-        !loaded
+        if !lock(&self.forgotten).contains(&key) {
+            return false;
+        }
+        let Some(root) = self.stored.as_deref() else {
+            return true;
+        };
+        !crate::machine::read(root)
             .store
             .recents
             .iter()
@@ -808,6 +806,8 @@ impl OptIns {
         project: &Path,
     ) -> Result<(), NotTaken> {
         let project = crate::sandbox::local::anchor_key(project);
+        // Marked first, so an Always allow kept from here on sees it (`allow_tool`).
+        lock(&self.forgotten).insert(project.clone());
         lock(&self.held_tools).retain(|(of, _, _, _), _| *of != project);
         self.take_out(wait, |kind, one| of_a_tool(kind) && one.project == project)
     }
@@ -914,8 +914,8 @@ impl OptIns {
     /// place of any standing Allow kept for that persona's tool on that pool. Whether it was kept
     /// on this machine: where the store could not take it, it is held for this run of the app
     /// only, and the person is told so (#9740). A project this machine forgot while it was being
-    /// kept takes none (#9840): the store is asked once its file is held alone, which a forget's
-    /// own removal waits on, so no Allow comes back after the forget.
+    /// kept takes none (#9840): asked once the file is held alone, and again after the write, so
+    /// no Allow comes back after the forget.
     #[must_use = "an Allow held for this run only is said to the person"]
     pub fn allow_tool(&self, used: &ToolUse<'_>, bound: Bound, at: u64) -> ToolAllow {
         let project = crate::sandbox::local::anchor_key(used.project);
