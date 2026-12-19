@@ -777,6 +777,9 @@ impl Deliveries {
 
     /// The window's link `link` said `question` came to `outcome`. A link that was not handed
     /// it says nothing of it.
+    ///
+    /// **A window that says it does not know the end leaves the chat in doubt**, as a wait that
+    /// ran out does: the message may reach the chat yet.
     pub(super) fn said(&mut self, link: u64, question: u64, outcome: AskOutcome) {
         if self
             .waiting
@@ -784,6 +787,10 @@ impl Deliveries {
             .is_some_and(|waiting| waiting.link == link)
             && let Some(waiting) = self.waiting.remove(&question)
         {
+            if matches!(outcome, AskOutcome::NotKnown {}) {
+                self.in_doubt
+                    .insert(waiting.chat.clone(), (waiting.turn.clone(), Instant::now()));
+            }
             let _ = waiting.tell.send(outcome);
         }
     }
@@ -928,6 +935,20 @@ mod deliveries_tests {
         assert!(!deliveries.in_doubt("chat-b", "e.3", now));
         let past = Instant::now() + IN_DOUBT_FOR;
         assert!(!deliveries.in_doubt("chat-a", "e.3", past));
+    }
+
+    /// **A message whose window said its end is not known keeps its chat from a second** at the
+    /// turn it was sent at (#9764), as one whose link went does.
+    #[test]
+    fn a_message_whose_window_does_not_know_its_end_keeps_its_chat_from_another() {
+        let mut deliveries = Deliveries::default();
+        let (question, _ended) = deliveries.ask(7, "chat-a", "e.3");
+
+        deliveries.said(7, question, AskOutcome::NotKnown {});
+
+        let now = Instant::now();
+        assert!(deliveries.in_doubt("chat-a", "e.3", now));
+        assert!(!deliveries.in_doubt("chat-a", "e.4", now));
     }
 
     /// One the window said the end of, or that was never handed over, leaves its chat free.

@@ -1667,19 +1667,34 @@ impl Ledger {
     /// **Never once a line of purlis's is typed into the chat** and its turn has not begun: that
     /// turn begins all the same, and its hook hands the message over then. Taken back, the turn
     /// would run on nothing, and the turn the phone saw would have moved under it.
+    ///
+    /// **Handed only where the chat's hook read it.** One that is no longer kept for any other
+    /// reason (a line typed for it that no turn took, or its chat closed) was never handed
+    /// over, and is said to be taken back.
     pub fn phone_message_taken_back(&mut self, chat: u32, number: u32) -> PhoneMessage {
+        if self.talk.phone_wait_ended(number) {
+            return PhoneMessage::Handed;
+        }
         if self.typed.contains(&chat) && self.talk.holds(chat, number) {
             return PhoneMessage::OnItsWay;
         }
-        if !self.talk.take_back(chat, number) {
-            return PhoneMessage::Handed;
-        }
-        if !self.talk.holds_from_a_phone(chat)
+        if self.talk.take_back(chat, number)
+            && !self.talk.holds_from_a_phone(chat)
             && let Some(told) = self.landed.get_mut(&chat)
         {
             told.retain(|one| *one != Landed::FromAPhone);
         }
         PhoneMessage::TakenBack
+    }
+
+    /// **What the message from a phone kept for chat `chat` as `number` has come to so far**
+    /// (#9764): nothing while it is kept for the chat's hook, and otherwise its end, as
+    /// [`Self::phone_message_taken_back`] says it.
+    pub fn phone_message_looked_at(&mut self, chat: u32, number: u32) -> Option<PhoneMessage> {
+        if self.talk.holds(chat, number) {
+            return None;
+        }
+        Some(self.phone_message_taken_back(chat, number))
     }
 
     /// Chat `chat`'s harness said its turn ended on `text` (#1981), masked by the app already.

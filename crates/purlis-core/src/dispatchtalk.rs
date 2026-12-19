@@ -244,6 +244,11 @@ pub struct Talk {
     /// **The messages from a phone a chat's hook has read and not yet said it has** (#9764), by
     /// number: no longer taken back, since the chat may have them.
     phone_read: HashSet<u32>,
+    /// **The messages from a phone the window still waits on, by number, and whether a chat's
+    /// hook has read each** (#9764). Kept apart from `phone_read`, which the chat's own word
+    /// that it has one empties: only a read says the chat has it, and a message that went
+    /// any other way (taken back, or its chat closed) was never handed over.
+    phone_waited: HashMap<u32, bool>,
     /// The tasks whose question was closed (their report came) while they still held an
     /// answer of the person's they had not been handed: what their record says as it ends,
     /// whichever comes first, the report's delivery or the record's close.
@@ -1971,7 +1976,19 @@ impl Talk {
             .entry(chat)
             .or_default()
             .push(PersonSaid::FromAPhone { number, text });
+        self.phone_waited.insert(number, false);
         number
+    }
+
+    /// Whether a chat's hook has read the message from a phone kept as `number`.
+    pub fn phone_reached(&self, number: u32) -> bool {
+        self.phone_waited.get(&number).copied().unwrap_or(false)
+    }
+
+    /// Nothing waits on the message from a phone kept as `number` any more: says whether a
+    /// chat's hook had read it.
+    pub fn phone_wait_ended(&mut self, number: u32) -> bool {
+        self.phone_waited.remove(&number).unwrap_or(false)
     }
 
     /// Whether chat `chat`'s hook has yet to read what the person said as `number`.
@@ -1987,11 +2004,14 @@ impl Talk {
     /// a phone among them is no longer taken back.
     pub fn read_from_person(&mut self, chat: u32) -> Vec<PersonSaid> {
         let said = self.from_person(chat);
-        self.phone_read.extend(
-            said.iter()
-                .filter(|one| matches!(one, PersonSaid::FromAPhone { .. }))
-                .map(PersonSaid::number),
-        );
+        for one in &said {
+            if matches!(one, PersonSaid::FromAPhone { .. }) {
+                self.phone_read.insert(one.number());
+                if let Some(reached) = self.phone_waited.get_mut(&one.number()) {
+                    *reached = true;
+                }
+            }
+        }
         said
     }
 

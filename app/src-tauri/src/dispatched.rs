@@ -3492,18 +3492,20 @@ pub fn from_a_phone(
     let number = held.tasks().ledger().from_a_phone(chat, text);
     tell_the_chat(held, chat);
     let until = std::time::Instant::now() + HANDED_WITHIN;
-    loop {
-        if !held.tasks().ledger().talk.holds(chat, number) {
-            return AskOutcome::Done {};
+    // Done only where the chat's hook read it: one no longer kept for another reason (its line
+    // not taken, its chat closed) was never handed over.
+    let came_to = loop {
+        if let Some(came_to) = held.tasks().ledger().phone_message_looked_at(chat, number) {
+            break came_to;
         }
         if std::time::Instant::now() >= until {
-            break;
+            // Taken back under the hold the hook hands it under: the chat has it, it never
+            // will, or the line typed for it is still to start its turn, which then hands it
+            // over.
+            break held.tasks().ledger().phone_message_taken_back(chat, number);
         }
         std::thread::sleep(HANDED_LOOKED_AT_EVERY);
-    }
-    // Taken back under the hold the hook hands it under: the chat has it, it never will, or the
-    // line typed for it is still to start its turn, which then hands it over.
-    let came_to = held.tasks().ledger().phone_message_taken_back(chat, number);
+    };
     match came_to {
         purlis_core::dispatched::PhoneMessage::Handed => AskOutcome::Done {},
         purlis_core::dispatched::PhoneMessage::TakenBack => AskOutcome::Refused {
