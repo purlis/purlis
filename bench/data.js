@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797636132340,
+  "lastUpdate": 1797645156273,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80262,6 +80262,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3956865,
             "unit": "ms",
             "extra": "median of 5 runs: 101.062, 101.137, 101.396, 102.161, 102.673 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "173232ac2fad50d2a53fa1e75dd2793ae0f522da",
+          "message": "A held merge that conflicts puts its ask away; a merge left set for later keeps its warning (#9845) (#9938)\n\n* A press of a held merge whose request conflicts with its base puts the ask away, in purlis's words (#9845)\n\nThe press reads the forge's conflict flag and refuses with NotMerged::Conflicts\nbefore asking the forge; a forge refusal is read once more and turned into the\nconflict where the request now conflicts with the ask's base. The ask is put\naway, as a pinned ask a push moved is (#9070), so the same Merge or Enqueue is\nnever offered again at a head no press can land. The chat's Chat log records\nit (answer word 'conflicts', by the forge) and the chat is told to merge its\nbase in, push, and ask again at the new head.\n\nA merge held only because this machine has not accepted the project's policy\n(#7779) now says so on its ask, and points to Settings > Project > Policy.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* Guard oracle: the marker, so this run draws the whole public list (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* Guard oracle marker removed, to bring a fix and main in (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* A press tells of a conflict through a named helper the copy check reads (#9845)\n\nThe window's copy check reads a command's error passed on through a call by\nname, not an inspect_err: the conflict is told in pressed_at_the_forge.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* Guard oracle: the marker, so this run draws the whole public list (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* Guard oracle marker removed (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EZJMYGZF70NZY51S8NSZS\nPurlis-Persona: steward\n\n* A merge left set for later keeps its warning; Accept clears a row's unaccepted line (#9845)\n\n- A forge that set the request to merge later, which purlis could not cancel or\n  confirm cancelled, is NotMerged::SetToMergeLater: the read after a refusal skips\n  it, so its warning to cancel the auto-merge is never replaced by \"nothing was\n  done ... put away\".\n- A merge row's \"policy not accepted\" mark is read again as Asks lists it, so it\n  goes once the person presses Accept.\n- A closed request is never read as conflicting with its base.\n- Tests for a read after a refusal that fails or shows a moved base.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA599V4QZARK21TG48ZA9DT7\nPurlis-Persona: steward\n\n* Guard oracle: the marker, so this run draws the whole public list (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA599V4QZARK21TG48ZA9DT7\nPurlis-Persona: steward\n\n* Guard oracle marker removed, to take main (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA599V4QZARK21TG48ZA9DT7\nPurlis-Persona: steward\n\n* Guard oracle: the marker, so this run draws the whole public list (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA599V4QZARK21TG48ZA9DT7\nPurlis-Persona: steward\n\n* Guard oracle marker removed (#9845)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA599V4QZARK21TG48ZA9DT7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T01:10:42Z",
+          "tree_id": "0e55846952714c5aa0a4e1fad4ea28d819717931",
+          "url": "https://github.com/purlis/purlis/commit/173232ac2fad50d2a53fa1e75dd2793ae0f522da"
+        },
+        "date": 1797645142828,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6969045,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.673, 0.683, 0.697, 0.701, 0.715 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.388605,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.304, 16.312, 16.389, 16.561, 16.785 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8981565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.163, 101.850, 101.898, 102.124, 103.149 ms"
           }
         ]
       }
