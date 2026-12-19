@@ -8,7 +8,7 @@ import { ForgeGitLabSignIn } from "../ForgeGitLabSignIn";
 import { forgeAccountsChanged } from "../ForgeSignInEnded";
 import { ForgeTokenSignIn } from "../ForgeTokenSignIn";
 import { type SettingsLink } from "../settings/links";
-import { showSettings } from "../settings/show";
+import { showSettingsLink } from "../settings/show";
 import { Badge } from "../ui/badge/Badge";
 import { Button } from "../ui/button/Button";
 import { Action, Say, StepHead } from "./parts";
@@ -101,10 +101,7 @@ export function IdentityStep({
         <p className="pool-setup-p">{POOL_TODAY}</p>
         <p className="pool-setup-does">To see your accounts or sign out, open them in Settings.</p>
         <Action main="Continue to Try it" onMain={onNext}>
-          <Button
-            variant="ghost"
-            onPress={() => showSettings({ level: "you", plane, link: ACCOUNTS })}
-          >
+          <Button variant="ghost" onPress={() => showSettingsLink(ACCOUNTS, plane)}>
             Open accounts
           </Button>
         </Action>

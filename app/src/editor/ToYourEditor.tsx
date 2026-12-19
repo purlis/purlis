@@ -4,7 +4,7 @@
 import { useState, type ReactNode } from "react";
 import { commands, type PlaneId } from "../bindings";
 import type { Place } from "../pieceViews";
-import { showSettings } from "../settings/show";
+import { showSettingsLink } from "../settings/show";
 import { CHOOSE_EDITOR, NO_EDITOR, useYourEditor } from "../yourEditor";
 import { Button } from "../ui/button/Button";
 
@@ -71,10 +71,7 @@ export function ToYourEditor({
           {trouble === NO_EDITOR && (
             <>
               {" "}
-              <Button
-                size="sm"
-                onPress={() => showSettings({ level: "you", plane, link: CHOOSE_EDITOR })}
-              >
+              <Button size="sm" onPress={() => showSettingsLink(CHOOSE_EDITOR, plane)}>
                 Choose your editor
               </Button>
             </>

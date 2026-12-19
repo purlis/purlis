@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ALLOWED_LIST, OPEN_ALLOWED_LIST } from "./settings/links";
-import { showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 import {
   memo,
   useCallback,
@@ -939,14 +939,11 @@ export const Inbox = memo(function Inbox({
                       ? {
                           label: OPEN_ALLOWED_LIST,
                           onPress: () =>
-                            showSettings({
-                              level: "project",
+                            showSettingsLink(
+                              ALLOWED_LIST,
                               plane,
-                              link: ALLOWED_LIST,
-                              ...(one.session === undefined
-                                ? {}
-                                : { origin: { plane, chat: one.session } }),
-                            }),
+                              one.session === undefined ? undefined : { plane, chat: one.session },
+                            ),
                         }
                       : undefined
                   }

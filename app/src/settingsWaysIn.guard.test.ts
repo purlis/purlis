@@ -24,6 +24,21 @@ describe("the ways into Settings", () => {
   });
 
   /**
+   * The window alone hears the funnel: `App` holds the one Settings state from what it hears,
+   * and `settings/show.ts` keeps the hearers. A second hearer elsewhere would open Settings by a
+   * state of its own, around the window. Stories and tests hear it to see what a press asked.
+   */
+  it("are heard by the window alone", () => {
+    const hearing = sourceFiles(isScript).filter((file) => {
+      if (/\.stories\.tsx?$/.test(file)) return false;
+      const text = withoutComments(readFileSync(join(SRC, file), "utf8"), "ts");
+      // The name at all, not only a call: an import under another name names it too.
+      return /\bhearSettingsShown\b/.test(text);
+    });
+    expect(hearing.sort()).toEqual(["App.tsx", "settings/show.ts"]);
+  });
+
+  /**
    * **No way in opens a Settings tab** (#10011): Settings is shown over the window, never as a
    * tab, so nothing makes a Settings view. `tabs.ts` alone names one, to put none back at a
    * launch and to keep the rename tables until the core's rename arms go (spec #9987, T9).

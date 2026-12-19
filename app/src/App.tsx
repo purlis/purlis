@@ -1435,8 +1435,8 @@ function App() {
     const level = levelOf(group);
     // The setting itself, where the row names one: the link focuses its control (#1289).
     const link: SettingsLink = setting === undefined ? { group } : { group, setting };
-    if (level === "project" && about !== undefined) showSettings({ level, plane: about, link });
-    else if (level === "you") showSettings({ level, link });
+    if (level === "project" && about !== undefined) showSettingsLink(link, about);
+    else if (level === "you") showSettingsLink(link);
   }, []);
 
   /**
@@ -3667,6 +3667,9 @@ function calledOn(plane: string): string {
 }
 
 /** The window's one Settings state (#9997): `settings` in `App` says what each part is for. */
-type WindowSettings = SettingsAt & { shows: boolean };
+type WindowSettings = SettingsAt & {
+  /** Whether Settings is drawn over the window (#10011). */
+  shows: boolean;
+};
 
 export default App;

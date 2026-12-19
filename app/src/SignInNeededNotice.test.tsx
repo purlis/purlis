@@ -6,6 +6,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import type { SignInNeeded } from "./bindings";
 import { SignInNeededNotice } from "./SignInNeededNotice";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 
 /** What the core last told of chat 4's sign-in, which the test sets and the pane re-reads. */
 const held = vi.hoisted(() => ({ needed: [] as SignInNeeded[] }));
@@ -27,9 +28,6 @@ vi.mock("./chatState", async (importOriginal) => {
   };
 });
 
-const showSettings = vi.hoisted(() => vi.fn());
-vi.mock("./settings/show", () => ({ showSettings }));
-
 const tell = (...needed: SignInNeeded[]) =>
   act(() => {
     held.needed = needed;
@@ -39,7 +37,6 @@ const tell = (...needed: SignInNeeded[]) =>
 afterEach(() => {
   cleanup();
   held.needed = [];
-  showSettings.mockClear();
 });
 
 describe("SignInNeededNotice", () => {
@@ -51,13 +48,18 @@ describe("SignInNeededNotice", () => {
   it("opens Settings at Accounts on Sign in, from this chat", async () => {
     held.needed = [{ host: "github.com", ended: false }];
     render(<SignInNeededNotice plane="/p" session={4} />);
+    const heard: SettingsAt[] = [];
+    const stop = hearSettingsShown((at) => heard.push(at));
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(showSettings).toHaveBeenCalledWith({
-      level: "you",
-      plane: "/p",
-      link: { group: "you.accounts" },
-      origin: { plane: "/p", chat: 4 },
-    });
+    stop();
+    expect(heard).toEqual([
+      {
+        level: "you",
+        plane: "/p",
+        link: { group: "you.accounts" },
+        origin: { plane: "/p", chat: 4 },
+      },
+    ]);
   });
 
   it("is put away by Dismiss and brought back by a new cause", async () => {

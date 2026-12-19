@@ -6,7 +6,7 @@ import { commands, type GitlabRow, type GitlabShown, type PlaneId } from "./bind
 import { answer, whyOf } from "./commandAnswer";
 import { Notice } from "./Notice";
 import { type SettingsLink } from "./settings/links";
-import { showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 import { KeyRound } from "lucide-react";
 import { Badge } from "./ui/badge/Badge";
 import { EmptyState } from "./ui/empty-state/EmptyState";
@@ -120,7 +120,7 @@ export function GitLabAccessTab({ plane }: { plane: PlaneId }) {
         fixes={[
           {
             label: "Open accounts",
-            onPress: () => showSettings({ level: "you", plane, link: ACCOUNTS }),
+            onPress: () => showSettingsLink(ACCOUNTS, plane),
           },
         ]}
       >

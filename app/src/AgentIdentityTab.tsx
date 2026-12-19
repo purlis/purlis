@@ -15,7 +15,7 @@ import {
 import { answer, whyOf } from "./commandAnswer";
 import { Notice } from "./Notice";
 import { type SettingsLink } from "./settings/links";
-import { showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { Fact, Facts } from "./ui/card/Facts";
@@ -202,7 +202,7 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
         fixes={[
           {
             label: "Open accounts",
-            onPress: () => showSettings({ level: "you", plane, link: ACCOUNTS }),
+            onPress: () => showSettingsLink(ACCOUNTS, plane),
           },
         ]}
       >

@@ -87,7 +87,7 @@ import { askForAMenu } from "./ui/menu/ContextMenu";
 import { useRevealedTask, type Reveal } from "./revealTask";
 import { stateClock, useNow, useStateSince, type StateClock } from "./stateClock";
 import { onAMac } from "./mac";
-import { showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 import { DISPATCH } from "./settings/dispatch";
 import { Button, IconButton } from "./ui/button/Button";
 import { SandboxMark, type SandboxSaid } from "./SandboxMark";
@@ -759,7 +759,7 @@ export function ChatsSection({
   /** **Where a limit is changed** (#1498): Settings › Project › Dispatch, which a row at its
    *  task limit links to. */
   const limits = useCallback(() => {
-    if (plane !== undefined) showSettings({ level: "project", plane, link: { group: DISPATCH } });
+    if (plane !== undefined) showSettingsLink({ group: DISPATCH }, plane);
   }, [plane]);
   const own = useMemo(() => {
     void plane;

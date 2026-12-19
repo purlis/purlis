@@ -6,7 +6,7 @@ import type { PlaneId, SignInNeeded } from "./bindings";
 import { signInNeededOf, useChatsHere, useChatsSelect } from "./chatState";
 import { Notice } from "./Notice";
 import { type SettingsLink } from "./settings/links";
-import { showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 
 /** Settings › You › Accounts, where one sign-in per forge host is made (ADR 0128). */
 const ACCOUNTS: SettingsLink = { group: "you.accounts" };
@@ -53,8 +53,7 @@ export function SignInNeededNotice({ plane, session }: { plane: PlaneId; session
         tone="trouble"
         link={{
           label: "Sign in",
-          onPress: () =>
-            showSettings({ level: "you", plane, link: ACCOUNTS, origin: { plane, chat: session } }),
+          onPress: () => showSettingsLink(ACCOUNTS, plane, { plane, chat: session }),
         }}
         onDismiss={() => setDismissed(new Set(dismissed).add(cause))}
       >

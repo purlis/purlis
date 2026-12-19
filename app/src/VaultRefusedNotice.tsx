@@ -10,7 +10,7 @@ import { Notice, NoticeOf, type NoticeAction } from "./Notice";
 import { runGrantsMoved } from "./sandboxAsked";
 import { useVaultRefusals } from "./vaultRefusals";
 import { ALLOWED_LIST, OPEN_ALLOWED_LIST } from "./settings/links";
-import { showSettings } from "./settings/show";
+import { showSettingsLink } from "./settings/show";
 
 /** What a press answers: the sentence the Notice then says, or nothing for Keep blocked. */
 type Answer =
@@ -141,13 +141,7 @@ export function VaultRefusedNotice({
           answered.allowedList
             ? {
                 label: OPEN_ALLOWED_LIST,
-                onPress: () =>
-                  showSettings({
-                    level: "project",
-                    plane,
-                    link: ALLOWED_LIST,
-                    origin: { plane, chat: session },
-                  }),
+                onPress: () => showSettingsLink(ALLOWED_LIST, plane, { plane, chat: session }),
               }
             : undefined
         }

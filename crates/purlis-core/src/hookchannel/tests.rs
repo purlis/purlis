@@ -98,6 +98,181 @@ fn a_move_the_host_cannot_read_moves_nothing() {
     assert!(as_a_window_takes(&board).chats().next().is_none());
 }
 
+/// A project at a folder of its own whose reopen record holds `chats`
+/// ([`crate::state::kept::tests::a_record_holding`]): the records a window keeps of what a chat
+/// waits on (#2244).
+fn a_project_whose_record_holds(
+    chats: &[(u32, Option<(u32, bool)>)],
+) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    crate::reopen::write(&root, &crate::state::kept::tests::a_record_holding(chats)).unwrap();
+    (dir, root)
+}
+
+/// The host's board of the project at `root`, with `chats` opened on it by a window that has
+/// gone since, each run by this host, and what hands on a line with no window to take it.
+fn a_board_no_window_holds(
+    root: &Path,
+    chats: &[u32],
+) -> (KeptBoard, crate::hookwire::relay::HandOn) {
+    let board = KeptBoard::of_project_at(root);
+    for &chat in chats {
+        board.runs_here(chat);
+        board.moved(
+            chat,
+            serde_json::to_value(crate::state::Move::Opened {
+                reports_its_process: false,
+                conversation: None,
+                kept_from_the_window: false,
+            })
+            .unwrap(),
+        );
+    }
+    let hand_on = board.handing_on(std::sync::Arc::new(|_, _| false));
+    (board, hand_on)
+}
+
+/// Chat `chat`'s turn, begun and ended with no window there.
+fn a_turn_of(hand_on: &crate::hookwire::relay::HandOn, chat: u32) {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    hand_on(1, &Heard::Report(a_report(chat, Event::UserPromptSubmit)));
+    hand_on(2, &Heard::Report(a_report(chat, Event::Stop)));
+}
+
+#[test]
+fn with_no_window_a_turn_that_ends_while_its_task_works_is_held_and_raised_as_the_task_ends() {
+    use crate::state::State;
+    let (_dir, root) = a_project_whose_record_holds(&[(1, None), (2, Some((1, false)))]);
+    let (board, hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+
+    a_turn_of(&hand_on, 1);
+
+    let kept = as_a_window_takes(&board);
+    assert_eq!(kept.state(1), State::Waiting);
+    assert!(kept.held(1), "its task is still at work");
+    assert!(kept.needs_you().is_empty(), "{:?}", kept.needs_you());
+
+    board.ended(2, &session::Exit::Code(0));
+
+    let kept = as_a_window_takes(&board);
+    assert!(!kept.held(1));
+    assert_eq!(kept.needs_you(), [1], "nothing is left for it to wait on");
+}
+
+#[test]
+fn with_no_window_a_task_and_its_dispatcher_ending_their_turns_leave_one_for_the_person() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    let (_dir, root) = a_project_whose_record_holds(&[(1, None), (2, Some((1, false)))]);
+    let (board, hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+    hand_on(1, &Heard::Report(a_report(1, Event::UserPromptSubmit)));
+
+    // The task ends its turn without its report while its dispatcher is mid-turn, then the
+    // dispatcher ends its turn while the task still owes.
+    a_turn_of(&hand_on, 2);
+    hand_on(2, &Heard::Report(a_report(1, Event::Stop)));
+
+    let kept = as_a_window_takes(&board);
+    assert!(kept.held(1), "its task still owes");
+    assert_eq!(kept.needs_you(), [2], "the task's end is the person's");
+}
+
+#[test]
+fn with_no_window_a_task_this_host_does_not_run_holds_no_turn() {
+    let (_dir, root) = a_project_whose_record_holds(&[(1, None), (2, Some((1, false)))]);
+    let (board, hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+    // The task runs on a pool, or its vendor runs it: neither its lines nor its end reach here.
+    board.runs_here_no_more(2);
+
+    a_turn_of(&hand_on, 1);
+
+    let kept = as_a_window_takes(&board);
+    assert!(!kept.held(1));
+    assert_eq!(
+        kept.needs_you(),
+        [1],
+        "nothing here would ever end its wait"
+    );
+}
+
+/// Chat `chat`'s turn, begun and ended while a window held the project, its end held by the
+/// window for `waits`, as the window tells the host's board.
+fn a_turn_the_window_held(board: &KeptBoard, chat: u32, waits: crate::state::Waits) {
+    use crate::state::{Event, Move, Waits};
+    for (event, waits) in [
+        (Event::UserPromptSubmit, Waits::default()),
+        (Event::Stop, waits),
+    ] {
+        board.moved(
+            chat,
+            serde_json::to_value(Move::Reported {
+                report: a_report(chat, event),
+                waits,
+            })
+            .unwrap(),
+        );
+    }
+}
+
+#[test]
+fn a_turn_the_window_held_on_a_task_that_reported_as_it_went_is_the_persons_once_it_goes() {
+    use crate::state::Waits;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let mut record =
+        crate::state::kept::tests::a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    if let Some(from) = record.chats[1].from.as_mut() {
+        from.report = crate::reopen::Owed::Sent;
+    }
+    crate::reopen::write(&root, &record).unwrap();
+    let (board, _hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+    // The window held its end on the task, which reported just before the window went, and
+    // the line it would have typed the dispatcher was never typed.
+    a_turn_the_window_held(
+        &board,
+        1,
+        Waits {
+            tasks: 1,
+            line_coming: true,
+            ..Waits::default()
+        },
+    );
+    assert!(as_a_window_takes(&board).held(1));
+
+    board.window_went();
+
+    let kept = as_a_window_takes(&board);
+    assert!(!kept.held(1));
+    assert_eq!(
+        kept.needs_you(),
+        [1],
+        "the task's program still runs, and owes nothing"
+    );
+}
+
+#[test]
+fn as_the_window_goes_a_turn_held_on_a_task_still_at_work_stays_held() {
+    use crate::state::Waits;
+    let (_dir, root) = a_project_whose_record_holds(&[(1, None), (2, Some((1, false)))]);
+    let (board, _hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+    a_turn_the_window_held(
+        &board,
+        1,
+        Waits {
+            tasks: 1,
+            ..Waits::default()
+        },
+    );
+
+    board.window_went();
+
+    let kept = as_a_window_takes(&board);
+    assert!(kept.held(1), "its task still owes and runs here");
+    assert!(kept.needs_you().is_empty(), "{:?}", kept.needs_you());
+}
+
 /// One of every move a board makes, each named by its place here. The match names every
 /// variant with no catch-all, so a move added to the core does not compile until it is placed,
 /// and the test below fails until it is in [`one_of_every_move`].
