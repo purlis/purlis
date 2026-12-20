@@ -1938,7 +1938,7 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
     let ((readings, unread), met) = met_within(|| unread_within(|| read_segments(cmd)));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
-        if kept.len() >= LARGE_READINGS_KEPT {
+        if kept.len() >= READINGS_KEPT {
             kept.remove(0);
         }
         kept.push((cmd.to_owned(), reading, unread, met, readings.clone()));
@@ -1949,8 +1949,14 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
 /// A text this long is read once however often it is asked for ([`segment_readings`]).
 const LARGE_READING: usize = 4096;
 /// How many large texts one thread keeps the reading of: the floor's two whole-text reads of a
-/// body, with room for the merge reading's.
-const LARGE_READINGS_KEPT: usize = 4;
+/// body, with room for the merge reading's, on each of the four readings the `#` and the comment
+/// rules ask for ([`on_either_hash_reading`], #9791, and [`on_either_reading`]'s comment
+/// reading, #9810). A reading is kept with the reading it was read on ([`reading_now`]), and
+/// the readings take turns as each nested reader reads its text both ways: at four, one
+/// reading's texts pushed out the other's on every turn, so each was read again from the
+/// start where one `#` in an ordinary commit message asked for both (#10053). Also the layout
+/// memo's ([`crate::heredoc`]).
+pub(crate) const READINGS_KEPT: usize = 16;
 
 /// A large text [`segment_readings`] kept: the text, the reading it was read on
 /// ([`reading_now`]), whether its walk met a nesting past [`MAX_NESTING`], what it met that is

@@ -211,7 +211,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Handshaken<S> {
     }
 
     /// The home lets it in: the stream inside is the client protocol's, and when the link last
-    /// heard the phone, which pings it while it runs (#9757).
+    /// heard the phone, which answers its pings while it runs (#9757).
     pub async fn admit(self, liveness: Liveness) -> Result<(DuplexStream, Heard), LinkRefused> {
         let (stream, ends) = channel::admit(self.messages, self.seal, self.open, liveness).await?;
         Ok((stream, ends.heard))
