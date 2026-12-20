@@ -820,14 +820,21 @@ fn choose_machine_of(
 /// person's choice there on this machine, never in a project file. With no choice there yet,
 /// the choice that draws the theme there is made the person's, with the value. Answers a
 /// sentence for each value the choice held that its theme no longer has, which is dropped.
+///
+/// At a project or workspace, refused from a window that does not show the project: only its
+/// own window or one of its tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn theme_choose_option(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     at: Option<ThemeAt>,
     option: String,
     value: Option<String>,
 ) -> Result<Vec<String>, String> {
+    if let Some(at) = &at {
+        crate::settings::written_from(&window, &at.plane)?;
+    }
     let (config, plane, workspace) = place_of(&planes, at).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let place = Place::read(config, plane, workspace);

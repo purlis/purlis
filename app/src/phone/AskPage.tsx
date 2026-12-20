@@ -7,7 +7,8 @@
  * - **Its whole words, never cut**, each character a reader would not see drawn as its mark.
  * - **Allow is drawn only where the home sent one**, which it does for a command it can show
  *   whole. Where it sent none, the card says to answer on the computer.
- * - **An Allow waits for the ask to have stood** ({@link SETTLE_MS}), as the window's does, then
+ * - **Every answer waits for the ask to have stood** ({@link SETTLE_MS}), as the window's does, so
+ *   a second tap on the row that opened it answers nothing. An Allow then waits
  *   for the phone's own unlock. An unlock that answers after Cancel, after the ask changed or
  *   after the card has gone sends nothing. A Deny needs no unlock.
  * - **An answer is bound to what was read**: it names the ask's digest, and an ask that changes
@@ -33,7 +34,7 @@ import { PhonePage, type Back } from "./Page";
 import { askerSaid, NOT_KNOWN, oneLine, outcomeSaid, waitSaid, whole } from "./said";
 import { UnlockStep, type UnlockAt } from "./UnlockStep";
 
-/** What a press on an Allow drawn just now says. */
+/** What a press on an answer drawn just now says. */
 export const DRAWN_JUST_NOW =
   "This was drawn just now, so nothing was done. Read it and press again.";
 
@@ -130,9 +131,10 @@ function Answers({
     );
   };
   const choose = (choice: Choice) => {
-    if (!choice.allows) return send(choice);
+    // Every answer waits, a Deny too: the tap that opened the card may land again where it is.
     if (stoodFor(drawnAt.current) < settleMs)
       return setAt({ is: "choosing", said: DRAWN_JUST_NOW });
+    if (!choice.allows) return send(choice);
     askToUnlock(choice);
   };
 

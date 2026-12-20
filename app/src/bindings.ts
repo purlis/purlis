@@ -969,6 +969,9 @@ export const commands = {
 	/**
 	 *  **Revoke** on Settings' Granted list (#1348): the grant called `id` is taken out of every
 	 *  later start, and audited. Answers the list as it is now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	revokeSandboxGrant: (plane: PlaneId, id: string) => typedError<SandboxGrant[], string>(__TAURI_INVOKE("revoke_sandbox_grant", { plane, id })),
 	/**
@@ -1016,9 +1019,17 @@ export const commands = {
 	 *  Lists `folder` as one chats here may be granted (D-1342-10), this machine only: every refusal
 	 *  a write grant makes, but the allowlist it adds to. Answers the list as it is now, and what
 	 *  the folder holds that later code is loaded from, for the warning Settings shows.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	listGrantableFolder: (plane: PlaneId, folder: string) => typedError<GrantableListed, string>(__TAURI_INVOKE("list_grantable_folder", { plane, folder })),
-	/**  Takes `folder` off the folders chats here may be granted. Answers the list as it is now. */
+	/**
+	 *  Takes `folder` off the folders chats here may be granted. Answers the list as it is now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
+	 */
 	unlistGrantableFolder: (plane: PlaneId, folder: string) => typedError<string[], string>(__TAURI_INVOKE("unlist_grantable_folder", { plane, folder })),
 	/**  The vaults chat `session` was refused and the person has not answered, oldest first. */
 	vaultRefusals: (plane: PlaneId, session: number) => typedError<VaultRefused[], string>(__TAURI_INVOKE("vault_refusals", { plane, session })),
@@ -1395,6 +1406,9 @@ export const commands = {
 	 *  **Sets project `plane`'s `[chats] hibernate_after` to `after`** (SC-4h, #7637), in its local
 	 *  file alone, and answers it as the files spell it. Refused for a value under 10 minutes or of
 	 *  another shape, with nothing written. The gate arms its one deadline anew.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	setHibernateAfter: (plane: PlaneId, after: string) => typedError<string, string>(__TAURI_INVOKE("set_hibernate_after", { plane, after })),
 	/**
@@ -1552,6 +1566,9 @@ export const commands = {
 	/**
 	 *  Confirms `level`, the level the row showed for `persona` (the project's for `None`), as
 	 *  yours: refused where the file no longer says it.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	confirmSandboxLevel: (plane: PlaneId, persona: string | null, level: string) => typedError<string, string>(__TAURI_INVOKE("confirm_sandbox_level", { plane, persona, level })),
 	/**
@@ -3852,6 +3869,9 @@ export const commands = {
 	/**
 	 *  **Turns keeping tasks' screens on or off in project `plane`** (#6306), in its local file
 	 *  alone; off deletes every kept screen. The window asks the person before it turns it off.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	setTaskScreens: (plane: PlaneId, keep: boolean) => typedError<TaskScreens, string>(__TAURI_INVOKE("set_task_screens", { plane, keep })),
 	/**
@@ -4051,6 +4071,9 @@ export const commands = {
 	 *  Answer the question a plane with no mode is asked once (ADR 0051): how far its saves go.
 	 *  Written as `[plane] mode` into `charter.toml`, through the core's own writer, and answered
 	 *  with the plane's save standing as it now is.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	choosePlaneMode: (plane: PlaneId, mode: string) => typedError<PlaneSaving, string>(__TAURI_INVOKE("choose_plane_mode", { plane, mode })),
 	/**
@@ -5314,15 +5337,30 @@ export const commands = {
 	approveRunnerDispatchKeeping: (plane: PlaneId, id: number, keep: Keep, start: string | null) => typedError<string, string>(__TAURI_INVOKE("approve_runner_dispatch_keeping", { plane, id, keep, start })),
 	/**  **Refuse** on a held dispatch: nothing starts. Window-only. */
 	refuseRunnerDispatch: (plane: PlaneId, id: number) => typedError<null, string>(__TAURI_INVOKE("refuse_runner_dispatch", { plane, id })),
-	/**  **Sets where a workspace's chats run** (#2046): the person's choice in its settings. */
+	/**
+	 *  **Sets where a workspace's chats run** (#2046): the person's choice in its settings.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
+	 */
 	setChatsRunOn: (plane: PlaneId, workspace: string, pool: string | null) => typedError<ChatsRunOn, string>(__TAURI_INVOKE("set_chats_run_on", { plane, workspace, pool })),
-	/**  **Sets a workspace to follow its project** (#4536): the person's choice in its settings. */
+	/**
+	 *  **Sets a workspace to follow its project** (#4536): the person's choice in its settings.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
+	 */
 	followProjectChatsRunOn: (plane: PlaneId, workspace: string) => typedError<ChatsRunOn, string>(__TAURI_INVOKE("follow_project_chats_run_on", { plane, workspace })),
 	/**  **Where a project's workspaces run their chats by default** (#4536), as its settings show it. */
 	projectChatsRunOn: (plane: PlaneId) => typedError<ProjectChatsRunOn, string>(__TAURI_INVOKE("project_chats_run_on", { plane })),
 	/**  **Where a new chat in `workspace` would run, and why**, for Start chat's Runs on row (#4536). */
 	startRunsOn: (plane: PlaneId, workspace: string | null) => typedError<StartRunsOn, string>(__TAURI_INVOKE("start_runs_on", { plane, workspace })),
-	/**  **Sets where a project's workspaces run their chats by default** (#4536). */
+	/**
+	 *  **Sets where a project's workspaces run their chats by default** (#4536).
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
+	 */
 	setProjectChatsRunOn: (plane: PlaneId, pool: string | null) => typedError<ProjectChatsRunOn, string>(__TAURI_INVOKE("set_project_chats_run_on", { plane, pool })),
 	/**  **What names a pool** (#4678): the projects and workspaces its removal sets back to this machine. */
 	poolNamedBy: (name: string) => typedError<PoolNamedBy[], string>(__TAURI_INVOKE("pool_named_by", { name })),
@@ -5342,6 +5380,9 @@ export const commands = {
 	/**
 	 *  **Sets what a workspace's sends to a pool's runner leave out** (#2046): the person's list in
 	 *  its settings, one file or folder in a clone per entry. Answers what it holds after.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	setSendLeavesOut: (plane: PlaneId, workspace: string, entries: string[]) => typedError<string[], string>(__TAURI_INVOKE("set_send_leaves_out", { plane, workspace, entries })),
 	/**
@@ -5353,6 +5394,9 @@ export const commands = {
 	/**
 	 *  **Sets whether a pool's runners may take a workspace's history from the forge** (#9364): the
 	 *  person's choice in its settings, which only ever asks for less. Answers what it holds after.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	setSendFromForge: (plane: PlaneId, workspace: string, allow: boolean) => typedError<boolean, string>(__TAURI_INVOKE("set_send_from_forge", { plane, workspace, allow })),
 	/**  Look for a newer charter now. The answer arrives as [`CHECKED`] or [`FAILED`]. */
@@ -5569,6 +5613,9 @@ export const commands = {
 	 *  **Maps today's in-plane theme picks into the person's choices, once** (#2323,
 	 *  [`purlis_core::theme::levels::adopt`]): a sentence for each pick copied, which the window says
 	 *  in a Notice; none when there was nothing to copy.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	themeLevelsAdopt: (plane: PlaneId, workspace: string | null) => typedError<string[], string>(__TAURI_INVOKE("theme_levels_adopt", { plane, workspace })),
 	/**
@@ -5585,6 +5632,9 @@ export const commands = {
 	 *  kept in machine config by the project's id and never in a project file; `theme` of `None`
 	 *  takes the choice away. A choice of the theme already chosen there keeps its option values
 	 *  (#2527). What Settings › Theme writes at the Project and Workspace levels.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	themeChoose: (plane: PlaneId, workspace: string | null, theme: string | null, appearance: string | null, from: string | null) => typedError<null, string>(__TAURI_INVOKE("theme_choose", { plane, workspace, theme, appearance, from })),
 	/**
@@ -5666,6 +5716,9 @@ export const commands = {
 	 *  person's choice there on this machine, never in a project file. With no choice there yet,
 	 *  the choice that draws the theme there is made the person's, with the value. Answers a
 	 *  sentence for each value the choice held that its theme no longer has, which is dropped.
+	 * 
+	 *  At a project or workspace, refused from a window that does not show the project: only its
+	 *  own window or one of its tab windows writes its settings (#10003).
 	 */
 	themeChooseOption: (at: {
 	plane: PlaneId,
@@ -5870,6 +5923,9 @@ export const commands = {
 	 *  The core refuses a profile the project does not offer on this machine. The window sends a
 	 *  name it listed; a name it did not is refused all the same, because the line is read back as
 	 *  what a chat starts on.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	personaSetProfile: (plane: PlaneId, name: string, profile: string | null) => typedError<null, string>(__TAURI_INVOKE("persona_set_profile", { plane, name, profile })),
 	/**  Record a todo in `workspace`, and answer with what was said. */
@@ -6328,6 +6384,9 @@ export const commands = {
 	 * 
 	 *  `base` is the text the window read (`null`: the file was not there), so a file changed on
 	 *  disk since is refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	saveProjectSettings: (plane: PlaneId, which: SettingsWhich, base: string | null, change: SettingsChange) => typedError<SettingsSaved, string>(__TAURI_INVOKE("save_project_settings", { plane, which, base, change })),
 	/**
@@ -6337,6 +6396,9 @@ export const commands = {
 	 * 
 	 *  `shared_base` and `local_base` are the texts the window read (`null`: not there), so a file
 	 *  changed on disk since is refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	moveProjectSettings: (plane: PlaneId, to: SettingsWhich, sharedBase: string | null, localBase: string | null, paths: SettingsStep[][]) => typedError<SettingsMoved, string>(__TAURI_INVOKE("move_project_settings", { plane, to, sharedBase, localBase, paths })),
 	/**
@@ -6345,6 +6407,9 @@ export const commands = {
 	 * 
 	 *  `base` is the text the window read (`null`: not there), so a file changed on disk since is
 	 *  refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	addProjectForge: (plane: PlaneId, base: string | null, entry: ForgeEntry) => typedError<EntryWritten, string>(__TAURI_INVOKE("add_project_forge", { plane, base, entry })),
 	/**
@@ -6353,6 +6418,9 @@ export const commands = {
 	 * 
 	 *  `base` is the text the entries were drawn from, so an entry that moved or changed since is
 	 *  refused rather than another removed.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	removeProjectForge: (plane: PlaneId, base: string | null, id: string) => typedError<EntryWritten, string>(__TAURI_INVOKE("remove_project_forge", { plane, base, id })),
 	/**
@@ -6362,12 +6430,18 @@ export const commands = {
 	 * 
 	 *  `base` is the text the window read (`null`: not there), so a file changed on disk since is
 	 *  refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	addProjectProfile: (plane: PlaneId, base: string | null, entry: ProfileEntry) => typedError<EntryWritten, string>(__TAURI_INVOKE("add_project_profile", { plane, base, entry })),
 	/**
 	 *  Remove the profile called `id` (as the local file's `entries` list it) — refused, naming
 	 *  them, while a `[harness] default` uses it
 	 *  (`purlis_core::settings::harness_profiles::remove`).
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	removeProjectProfile: (plane: PlaneId, base: string | null, id: string) => typedError<EntryWritten, string>(__TAURI_INVOKE("remove_project_profile", { plane, base, id })),
 	/**
@@ -6377,6 +6451,9 @@ export const commands = {
 	 *  follows in one write, and is refused the same way while one does not (#1380;
 	 *  `purlis_core::settings::harness_profiles::rename_everywhere`). Answers the renamed entry's
 	 *  identity as `added`: what its Undo renames back, the same way.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	renameProjectProfile: (plane: PlaneId, base: string | null, id: string, to: string, everywhere: boolean) => typedError<EntryWritten, string>(__TAURI_INVOKE("rename_project_profile", { plane, base, id, to, everywhere })),
 	/**
@@ -6395,17 +6472,26 @@ export const commands = {
 	 * 
 	 *  `base` is the text the window read (`null`: not there), so a file changed on disk since is
 	 *  refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	addSandboxHost: (plane: PlaneId, which: SettingsWhich, base: string | null, host: string) => typedError<EntryWritten, string>(__TAURI_INVOKE("add_sandbox_host", { plane, which, base, host })),
 	/**
 	 *  Remove the host called `id` (as the file's `entries` list it) from the sandbox's Internet
 	 *  access at `which`'s level (`purlis_core::settings::hosts::remove`).
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	removeSandboxHost: (plane: PlaneId, which: SettingsWhich, base: string | null, id: string) => typedError<EntryWritten, string>(__TAURI_INVOKE("remove_sandbox_host", { plane, which, base, id })),
 	/**
 	 *  Confirm your own host called `id` in `charter.local.toml` (#1341): one Settings did not add
 	 *  on this machine (a chat's edit, or a file from elsewhere) reaches nothing until it is
 	 *  confirmed here (`purlis_core::settings::hosts::confirm`).
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	confirmSandboxHost: (plane: PlaneId, base: string | null, id: string) => typedError<EntryWritten, string>(__TAURI_INVOKE("confirm_sandbox_host", { plane, base, id })),
 	/**
@@ -6424,6 +6510,9 @@ export const commands = {
 	 * 
 	 *  `base` is the text the window read (`null`: the file was not there), so a file changed on
 	 *  disk since is refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	saveWorkspaceSettings: (plane: PlaneId, workspace: string, base: string | null, change: SettingsChange) => typedError<WorkspaceSettingsSaved, string>(__TAURI_INVOKE("save_workspace_settings", { plane, workspace, base, change })),
 	/**
@@ -6495,10 +6584,14 @@ export const commands = {
 	 */
 	installCliOnPath: () => typedError<string, string>(__TAURI_INVOKE("install_cli_on_path")),
 	/**
-	 *  Keeps the window's layout, replacing what the file held.
+	 *  Keeps what the window changed in its layout: only those keys, each put into the file under
+	 *  its lock, every other key kept as the file has it (#9988).
 	 * 
-	 *  `text` is the document as JSON text; the core parses it and writes it back out itself, so
-	 *  what lands on disk is always a document charter wrote.
+	 *  `text` is the patch as JSON text, a key sent as `null` taken out; the core parses it and
+	 *  writes the document out itself, so what lands on disk is always a document purlis wrote. Once
+	 *  it has landed, and still under the file's lock, every window is told `layout-changed` with
+	 *  the patch and this window's label, so the others put it in force in the order the file took
+	 *  the writes.
 	 */
 	writeLayout: (text: string) => typedError<null, string>(__TAURI_INVOKE("write_layout", { text })),
 	/**

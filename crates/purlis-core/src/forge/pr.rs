@@ -277,6 +277,14 @@ pub enum ReviewState {
     Commented,
 }
 
+/// **Where `enqueue_at` put the request** (#9949): its place in its target branch's queue or
+/// train, as the forge's answer names it (GitHub's `mergeQueueEntry.position`), or `None` where
+/// the answer names none (GitLab's car does not).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Enqueued {
+    pub position: Option<u32>,
+}
+
 /// What `merge_at` got the forge to do, when it did not refuse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergedAt {

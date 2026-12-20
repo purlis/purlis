@@ -2,6 +2,7 @@
 mutation Enqueue($id: ID!, $head: GitObjectID!) {
   enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head }) {
     mergeQueueEntry {
+      position
       state
       headCommit {
         oid

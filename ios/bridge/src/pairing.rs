@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::BridgeError;
 use crate::link::{Heard, Link};
-use crate::websocket::{Messages, NotUpgraded, Upgrade};
+use crate::websocket::{self, Messages, NotUpgraded, Upgrade};
 
 /// The words the home refuses a code with that another phone spent first.
 const CODE_USED: &str = "This code has already been used";
@@ -118,7 +118,7 @@ impl Pairing {
             .try_into()
             .map_err(|_| BridgeError::NotALinkKey)?;
         let at = std::net::SocketAddr::new(read.address, read.port).to_string();
-        let (upgrade, request) = Upgrade::asked(&at).map_err(|_| BridgeError::NoRandomness)?;
+        let (upgrade, request) = Upgrade::asked(&at, websocket::PAIRING).map_err(|_| BridgeError::NoRandomness)?;
         Ok(Arc::new(Self {
             home: ScannedHome {
                 home: read.home.clone(),
@@ -285,7 +285,7 @@ const MOST_SAID_CHARS: usize = 200;
 
 /// The home's words `said` as the phone shows them: one line of at most [`MOST_SAID_CHARS`], with
 /// no control or direction characters.
-fn shown(said: &str) -> String {
+pub(crate) fn shown(said: &str) -> String {
     let hidden = |one: char| {
         one.is_control()
             || matches!(one, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
@@ -316,6 +316,6 @@ pub fn on_a_private_network(address: IpAddr) -> bool {
 }
 
 /// `bytes` in lowercase hex, as the home reads a key or a signature.
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

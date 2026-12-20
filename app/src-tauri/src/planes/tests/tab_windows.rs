@@ -101,3 +101,29 @@ fn a_tab_window_gone_is_forgotten_once_and_its_label_is_never_handed_out_while_o
     assert_eq!(showing.tab_window_gone(&label), None);
     assert_eq!(showing.window_set(&alpha), Vec::<String>::new());
 }
+
+#[test]
+fn a_project_s_settings_are_written_only_from_its_window_or_one_of_its_tab_windows() {
+    let (alpha, beta) = (id("/work/alpha"), id("/work/beta"));
+    let showing = Showing::default();
+    showing.in_window("main", holding(&[&alpha]));
+    showing.in_window("window-7", holding(&[&beta]));
+    showing.tab_window_made("window-2", &alpha, 1);
+    showing.tab_window_made("window-4", &beta, 1);
+
+    assert_eq!(showing.settings_written_from("main", &alpha), Ok(()));
+    assert_eq!(showing.settings_written_from("window-2", &alpha), Ok(()));
+
+    let refused = showing
+        .settings_written_from("window-7", &alpha)
+        .expect_err("another project's window is refused");
+    assert!(refused.contains("settings"), "{refused}");
+    assert!(
+        showing.settings_written_from("window-4", &alpha).is_err(),
+        "another project's tab window is refused"
+    );
+    assert!(
+        showing.settings_written_from("artifact-1", &alpha).is_err(),
+        "a window that shows no project is refused"
+    );
+}

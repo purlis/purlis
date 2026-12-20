@@ -1065,7 +1065,8 @@ pub trait Requests {
     ) -> Result<MergedAt, ForgeError>;
 
     /// Put `pr` in its target branch's queue, only while its head is `head_sha` (ruling Q16).
-    /// `Ok` once the forge's answer names the entry.
+    /// `Ok` once the forge's answer names the entry, with its place in the queue where the
+    /// answer names one (#9949). An answer naming no entry is [`ForgeError::unconfirmed`].
     fn enqueue_at(
         &self,
         caller: &Caller,
@@ -1073,7 +1074,7 @@ pub trait Requests {
         pr: &Pr,
         head_sha: &str,
         how: &MergeAs,
-    ) -> Result<(), ForgeError>;
+    ) -> Result<super::pr::Enqueued, ForgeError>;
 
     /// The checks at exactly `sha` (ADR 0060). `request` is the request's number: GitLab reads
     /// a merge request's own pipelines, and GitHub reads a commit's checks with no request at
@@ -1827,6 +1828,19 @@ impl Asker {
         call: &Call,
         doing: &str,
     ) -> Result<Value, ForgeError> {
+        self.ask_with_headers(caller, call, doing)
+            .map(|(answer, _)| answer)
+    }
+
+    /// As [`Asker::ask`], with the headers the transport kept of the answer
+    /// ([`Reply::headers`]; none from a transport that sees none), for a read that pages by
+    /// them.
+    pub(super) fn ask_with_headers(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        doing: &str,
+    ) -> Result<(Value, Vec<(String, String)>), ForgeError> {
         let kind = self.kind();
         let answer = self.sent(caller, call, doing)?;
         if !answer.ok() {
@@ -1835,7 +1849,9 @@ impl Asker {
                 format!("{doing} failed: {}", answer.said(kind)),
             ));
         }
-        read_json(&answer.out, answer.status).map_err(|e| malformed(kind, &answer, doing, &e))
+        let json = read_json(&answer.out, answer.status)
+            .map_err(|e| malformed(kind, &answer, doing, &e))?;
+        Ok((json, answer.headers))
     }
 
     /// **As [`Asker::ask`], for an answer that holds secrets** (#7214: a CI/CD variables list,
@@ -1849,12 +1865,15 @@ impl Asker {
     ///   caches and shows.
     /// - **An answer that is not JSON** is said to be so without its first line, which
     ///   [`Asker::ask`]'s error quotes.
+    ///
+    /// The headers the transport kept of the answer come with it, for a read that pages by them
+    /// (#9436): a header holds no secret of the answer's.
     pub(super) fn ask_holding_secrets(
         &self,
         caller: &Caller,
         call: &Call,
         doing: &str,
-    ) -> Result<Value, ForgeError> {
+    ) -> Result<(Value, Vec<(String, String)>), ForgeError> {
         let kind = self.kind();
         let call = call.clone().never_kept();
         let answer = self.sent(caller, &call, doing)?;
@@ -1870,12 +1889,13 @@ impl Asker {
                 ),
             ));
         }
-        read_json(&answer.out, answer.status).map_err(|e| {
+        let json = read_json(&answer.out, answer.status).map_err(|e| {
             ForgeError::new(format!(
                 "{doing}: {} answered malformed JSON: {e}",
                 kind.cli()
             ))
-        })
+        })?;
+        Ok((json, answer.headers))
     }
 
     /// Send a write and keep the forge's refusal apart from a transport that could not answer:
