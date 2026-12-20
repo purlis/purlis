@@ -312,9 +312,10 @@ impl Relaying {
             Err(why) => {
                 // A program its persona declares no tool for: its desktop is told what was
                 // asked, names only, so the window can show the line that declares it (#9736).
-                // It is offered no Run grant (#5234), and the run is refused as before.
+                // It is offered no Run grant (#5234), and the run is refused as before. With no
+                // window to hear it, the newest waits for one (#10009).
                 if let Some(undeclared) = brokered::undeclared(&asker, &ask.secret_exec) {
-                    self.tell(&Heard::Undeclared(undeclared));
+                    self.tell_undeclared(undeclared);
                 }
                 return brokered::refused(writer, why);
             }
