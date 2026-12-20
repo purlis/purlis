@@ -57,7 +57,8 @@ pub struct ChatNoticed {
     pub lock_unread: Vec<crate::lockwarning::RepoLockUnread>,
     /// **The newest run its runner refused of a program its persona declares no tool for**
     /// (#9736), with the line that would declare it: a standing fault its pane says in a Notice
-    /// until it is dismissed or the chat closes. One per chat, so a runner can't fill the window.
+    /// until it is dismissed, the chat closes or the project's file comes to declare the program
+    /// for its persona (#10010). One per chat, so a runner can't fill the window.
     pub undeclared: Option<UndeclaredProgram>,
 }
 
@@ -313,6 +314,66 @@ impl Noticed {
     /// report again tells nothing and a runner can't stack Notices on the chat.
     pub fn undeclared(&self, chat: u32, shown: UndeclaredProgram) {
         self.tell_if_changed(chat, |said| said.undeclared = Some(shown));
+    }
+
+    /// **The watcher said the project moved on disk** (#10010): where the change may be the
+    /// project's file ([`crate::dispatchgrants::concerns_grants`]) and a chat shows an undeclared
+    /// Notice, the file is read again off the watcher's thread, and each Notice whose program is
+    /// declared now for the persona it was shown under goes ([`Self::declared_since`]).
+    pub fn project_moved(self: &Arc<Self>, what: Option<&[purlis_core::planechange::Change]>) {
+        if !crate::dispatchgrants::concerns_grants(what) || !self.shows_an_undeclared() {
+            return;
+        }
+        let Some(root) = self
+            .held
+            .get()
+            .and_then(Weak::upgrade)
+            .map(|held| held.root().to_path_buf())
+        else {
+            return;
+        };
+        let noticed = Arc::clone(self);
+        let spawned = std::thread::Builder::new()
+            .name("purlis-undeclared".to_owned())
+            .spawn(move || {
+                noticed.declared_since(&|persona, program| {
+                    purlis_core::settings::declaring::declared(&root, persona, program)
+                });
+            });
+        if let Err(why) = spawned {
+            // Not read now: the Notice stays until it is dismissed, or the file's next change.
+            tracing::warn!("purlis: the undeclared Notices were not checked again ({why})");
+        }
+    }
+
+    /// Whether any chat shows an undeclared Notice now.
+    fn shows_an_undeclared(&self) -> bool {
+        held_lock(&self.said)
+            .values()
+            .any(|said| said.undeclared.is_some())
+    }
+
+    /// **Each chat's undeclared Notice whose program `declared` says is declared now goes**
+    /// (#10010): asked with the persona it was shown under and its program, and dropped only where
+    /// it is still the one shown when the answer comes. One that names no program stays, since
+    /// it showed no line to add.
+    pub fn declared_since(&self, declared: &dyn Fn(&str, &str) -> bool) {
+        let shown: Vec<(u32, UndeclaredProgram)> = held_lock(&self.said)
+            .iter()
+            .filter_map(|(chat, said)| Some((*chat, said.undeclared.clone()?)))
+            .collect();
+        for (chat, one) in shown {
+            let Some(program) = one.program.as_deref() else {
+                continue;
+            };
+            if declared(&one.persona, program) {
+                self.tell_if_changed(chat, |said| {
+                    if said.undeclared.as_ref() == Some(&one) {
+                        said.undeclared = None;
+                    }
+                });
+            }
+        }
     }
 
     /// **Whether a report of an undeclared run for chat `chat` is taken now** (#9736): not where

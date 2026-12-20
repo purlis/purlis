@@ -242,3 +242,42 @@ fn nothing_the_report_held_that_failed_reaches_what_is_shown() {
     let said = format!("{shown:?}");
     assert!(!said.contains(marker), "{said}");
 }
+
+/// **The line the Notice shows, once in the project's file under its table, declares the
+/// program** (#10010), read as a runner reads a persona's tools before it refuses a run: so the
+/// window can drop the Notice by the same reading. Under another persona it declares nothing.
+#[test]
+fn the_line_shown_declares_the_program_once_it_is_in_the_project_file_under_its_table() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("charter.toml");
+    std::fs::write(&manifest, "[sandbox]\nmode = \"on\"\n").unwrap();
+    let shown = any_vault(
+        "devops",
+        &asked("psql", "db", vec![value("PGPASSWORD", "pass", "env")]),
+    );
+    assert!(!declared(project.path(), "devops", "psql"), "not yet");
+
+    std::fs::write(
+        &manifest,
+        format!(
+            "[sandbox]\nmode = \"on\"\n\n{}\n{}\n",
+            shown.table,
+            shown.line.expect("a line")
+        ),
+    )
+    .unwrap();
+
+    assert!(declared(project.path(), "devops", "psql"));
+    assert!(
+        declared(project.path(), "devops", "/usr/local/bin/psql"),
+        "by its file name"
+    );
+    assert!(
+        !declared(project.path(), "ops", "psql"),
+        "another persona's"
+    );
+    assert!(
+        !declared(project.path(), "devops", "pg_dump"),
+        "another program"
+    );
+}
