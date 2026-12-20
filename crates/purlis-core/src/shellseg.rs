@@ -2751,7 +2751,7 @@ fn walk(
         doubts,
     } = found;
     while i < until {
-        let here = quoted_now(&stack);
+        let here = quoted_now(stack);
         flags[i] = here;
         let c = chars[i];
         let top = stack.last().copied().unwrap_or("");
@@ -2783,7 +2783,7 @@ fn walk(
                     continue;
                 }
                 '#' => {
-                    let placed = begins_a_comment(&chars, i, top, in_test);
+                    let placed = begins_a_comment(chars, i, top, in_test);
                     *doubts += usize::from(placed.is_none());
                     if placed.unwrap_or(doubtful) {
                         let start = i;
@@ -2819,7 +2819,7 @@ fn walk(
             if c == '\'' {
                 stack.pop();
             }
-        } else if let Some(end) = spliced_end(&chars, i, "$(") {
+        } else if let Some(end) = spliced_end(chars, i, "$(") {
             // `$\<newline>(` too: the shell removes the pair first, in `"…"` as outside.
             stack.push("(");
             flags[i + 1..end].fill(here);
@@ -2839,14 +2839,14 @@ fn walk(
                 stack.pop();
             }
         } else if let Some(end) =
-            spliced_end(&chars, i, "$'").filter(|_| dollar_opens_quote(&chars, i))
+            spliced_end(chars, i, "$'").filter(|_| dollar_opens_quote(chars, i))
         {
             stack.push("$'");
             flags[i + 1..end].fill(here);
             i = end;
             continue;
         } else if let Some(end) =
-            spliced_end(&chars, i, "$\"").filter(|_| dollar_opens_quote(&chars, i))
+            spliced_end(chars, i, "$\"").filter(|_| dollar_opens_quote(chars, i))
         {
             // A double-quoted run whose `$` the shell drops: the same context `"` opens, so a
             // `$(`/backtick inside is live and a heredoc opener in it is real.
