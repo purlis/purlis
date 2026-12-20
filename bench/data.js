@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797788706656,
+  "lastUpdate": 1797793966158,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81732,6 +81732,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2044215,
             "unit": "ms",
             "extra": "median of 5 runs: 101.331, 101.677, 102.204, 102.769, 103.320 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "49c72be6954ed8c2090f6ca0eb5cc0596d547aa0",
+          "message": "ADR 0137: Settings is shown over the window, never as a tab (#9995) (#10016)\n\nThe ADR records the decision, the rejected alternatives (a re-keyed tab, a\ndialog-family modal, a separate OS window, a mode that replaces the work), the\naccepted loss of watching a chat beside Settings and a possible pop-out. It\nnames ADR 0054's superseding amendments and supersedes the phrase \"Settings\ntab\" in ADRs 0048, 0050 (+2 amendments), 0051, 0056/2026-09-25, 0058, 0096,\n0100/2026-10-23 and 0128 without editing them. ADR 0038 gets an amendment\nnaming it. CONTEXT.md gets the spec's Settings entry and a Project rail entry.\n\nCloses #9995\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01MA79BF0W8Q552ZG1614RP9E0\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T17:45:53Z",
+          "tree_id": "e0c983a8fe23ecd5845f9d4b600d0704d6f32db3",
+          "url": "https://github.com/purlis/purlis/commit/49c72be6954ed8c2090f6ca0eb5cc0596d547aa0"
+        },
+        "date": 1797793944088,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.69661,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.664, 0.694, 0.697, 0.701, 0.710 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.553516000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.512, 16.543, 16.554, 16.596, 16.688 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.777924,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.958, 101.559, 101.778, 102.214, 102.677 ms"
           }
         ]
       }
