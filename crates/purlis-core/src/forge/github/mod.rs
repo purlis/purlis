@@ -1456,7 +1456,7 @@ impl Requests for GitHub {
                 message: None,
             };
             return Ok(match self.enqueue_at(caller, path, pr, head_sha, &how) {
-                Ok(()) => Ready::Queued(format!(
+                Ok(_) => Ready::Queued(format!(
                     "#{number} is in its base branch's merge queue, which merges it in its turn"
                 )),
                 // GitHub's words for a branch that takes only signed commits (#5630): named.
@@ -1561,8 +1561,9 @@ impl Requests for GitHub {
         let call = Call::write(Method::Put, api, fields);
         let doing = format!("merging pull request #{} of {path} ({method})", pr.number);
         let answer = self.0.ask(caller, &call, &doing)?;
+        // A 200 that does not say merged leaves the merge unknown (#9949).
         if answer["merged"] != Value::Bool(true) {
-            return Err(ForgeError::new(format!(
+            return Err(ForgeError::unconfirmed(format!(
                 "{doing}: GitHub did not confirm a merge ({})",
                 answer["message"].as_str().unwrap_or("no message")
             )));
@@ -1579,7 +1580,7 @@ impl Requests for GitHub {
         pr: &Pr,
         head_sha: &str,
         _how: &MergeAs,
-    ) -> Result<(), ForgeError> {
+    ) -> Result<super::pr::Enqueued, ForgeError> {
         let found = self.queue_probe(caller, path, pr)?;
         let Some(id) = found["id"].as_str() else {
             return Err(ForgeError::new(format!(
@@ -1603,12 +1604,18 @@ impl Requests for GitHub {
         // `expectedHeadOid` is what pins the head: GitHub refuses the mutation at any other.
         // The entry's `headCommit` is no check of it, since an entry still waiting for its
         // checks names none (the schema lets it be null), so any entry GitHub answers is one.
-        if !answer["data"]["enqueuePullRequest"]["mergeQueueEntry"].is_object() {
-            return Err(ForgeError::new(format!(
+        let entry = &answer["data"]["enqueuePullRequest"]["mergeQueueEntry"];
+        if !entry.is_object() {
+            // Whether it was queued is not known (#9949): never read as a refusal.
+            return Err(ForgeError::unconfirmed(format!(
                 "{doing}: GitHub answered with no merge queue entry"
             )));
         }
-        Ok(())
+        Ok(super::pr::Enqueued {
+            position: entry["position"]
+                .as_u64()
+                .and_then(|at| u32::try_from(at).ok()),
+        })
     }
 
     /// The pull request's `merged`, `closed`, `headRefOid`, `baseRefName` and `mergeQueueEntry`,

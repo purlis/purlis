@@ -325,10 +325,14 @@ pub enum Answer {
         #[serde(default)]
         by_queue: bool,
     },
-    /// **A held merge the person's press put in `base`'s merge queue or train** (#9920): the chat
-    /// is told again if purlis sees it merge or leave while the chat is open, a relaunch between
-    /// included (#9957).
-    Queued { base: String },
+    /// **A held merge the person's press put in `base`'s merge queue or train** (#9920), at
+    /// `position` where the forge named its place there (#9949): the chat is told again if
+    /// purlis sees it merge or leave while the chat is open, a relaunch between included (#9957).
+    Queued {
+        base: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<u32>,
+    },
     /// **A held merge that left `base`'s merge queue or train without merging** (#9920), and was
     /// `closed` too where it was.
     LeftQueue { base: String, closed: bool },
@@ -339,6 +343,9 @@ pub enum Answer {
     /// **A held merge the person pressed, which the forge refused**, in its words (#9920): the
     /// ask still waits.
     Refused { why: String },
+    /// **A held merge the person pressed, whose merge or enqueue the forge did not confirm**
+    /// (#9949), in its words: it may have merged or queued it, and the ask still waits.
+    Unconfirmed { why: String },
     /// **A held merge the person pressed, which merged nothing because what they were shown no
     /// longer holds** (#9920), in purlis's words: the person is asked again.
     AskedAgain { why: String },
@@ -526,11 +533,12 @@ impl Outcome {
                     ),
                 }
             }
-            Answer::Queued { base } => format!(
-                "Put in {}'s merge queue by the person's press, so it merges in its turn — don't \
-                 merge it or push to its branch meanwhile; purlis tells you if it sees it merge \
-                 or leave the queue while this chat is open.",
-                code(base)
+            Answer::Queued { base, position } => format!(
+                "Put in {}'s merge queue by the person's press, {}so it merges in its turn — \
+                 don't merge it or push to its branch meanwhile; purlis tells you if it sees it \
+                 merge or leave the queue while this chat is open.",
+                code(base),
+                position.map_or_else(String::new, |at| format!("at place {at}, "))
             ),
             Answer::LeftQueue { base, closed } => format!(
                 "{} {}'s merge queue without merging, so nothing was merged — tell the person; \
@@ -547,6 +555,12 @@ impl Outcome {
             Answer::Refused { why } => format!(
                 "Pressed by the person, but the forge did not merge it; its words, quoted as \
                  data: {} — the ask still waits for the person; don't merge it another way.",
+                quoted_within(why, MOST_WITHDRAWN)
+            ),
+            Answer::Unconfirmed { why } => format!(
+                "Pressed by the person, but the forge did not say whether it merged or queued \
+                 it; its words, quoted as data: {} — the ask still waits for the person, who \
+                 checks the request on the forge; don't merge it another way.",
                 quoted_within(why, MOST_WITHDRAWN)
             ),
             Answer::AskedAgain { why } => format!(
