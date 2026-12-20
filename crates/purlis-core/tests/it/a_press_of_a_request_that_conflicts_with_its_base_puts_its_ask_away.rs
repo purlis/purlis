@@ -91,7 +91,7 @@ impl Forge {
         self.asked.lock().unwrap().push(act);
         match self.refusal {
             Some(words) => Err(words.to_owned()),
-            None if act == LandAs::Enqueue => Ok(Merged::Queued),
+            None if act == LandAs::Enqueue => Ok(Merged::Queued { position: None }),
             None => Ok(Merged::Now),
         }
     }

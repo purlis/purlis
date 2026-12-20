@@ -1917,6 +1917,8 @@ impl Refused {
             NotMerged::Forge(words) | NotMerged::SetToMergeLater(words) => {
                 Some(Told::Refused { why: words.clone() })
             }
+            // Whether the forge merged or queued it is not known (#9949): never said as refused.
+            NotMerged::Unconfirmed(words) => Some(Told::Unconfirmed { why: words.clone() }),
             NotMerged::BaseMoved { .. }
             | NotMerged::MethodMoved { .. }
             | NotMerged::RulesetChanged => Some(Told::AskedAgain { why: said.clone() }),
@@ -2024,7 +2026,9 @@ pub(crate) fn pressed_in(
                 told(project, session, &now, surprise);
             }
             match (answer, on) {
-                (Told::Queued { .. }, Some(on)) => told_queued(project, session, &now, &on),
+                (Told::Queued { position, .. }, Some(on)) => {
+                    told_queued(project, session, &now, &on, position);
+                }
                 (answer, _) => tell(project, session, &now, answer),
             }
             Ok(surprise)
@@ -2039,12 +2043,19 @@ pub(crate) fn pressed_in(
 }
 
 /// **Chat `session` is told that its press put `key`'s request in `on`'s merge queue or train,
-/// and then how it ends there** (#9920, #9957).
+/// at `position` where the forge named its place (#9949), and then how it ends there** (#9920,
+/// #9957).
 /// **A merge the watch saw before the chat was named is told then** (#9957), unless it was told
 /// to the chat already.
-fn told_queued(project: &dyn Project, session: u32, key: &MergeKey, on: &OnForge) {
+fn told_queued(
+    project: &dyn Project,
+    session: u32,
+    key: &MergeKey,
+    on: &OnForge,
+    position: Option<u32>,
+) {
     let base = key.base.as_str().to_owned();
-    tell(project, session, key, Told::Queued { base });
+    tell(project, session, key, Told::Queued { base, position });
     let chat = Asker::of(project, session);
     match project.holds().tell_when_landed(key, on, chat.clone()) {
         Attached::Named => {}
@@ -2091,7 +2102,7 @@ impl mergehold::MergeForge for Marked<'_> {
         act: mergehold::LandAs,
     ) -> Result<mergehold::Merged, mergehold::NotMerged> {
         let landed = self.forge.land(key, squash, act);
-        if matches!(landed, Ok(mergehold::Merged::Queued)) {
+        if matches!(landed, Ok(mergehold::Merged::Queued { .. })) {
             (self.queued)();
         }
         landed
@@ -2246,7 +2257,10 @@ fn press(
         }),
         // One that is queued has no ask now, but a retarget of it still moves what it lands into
         // (#9463): it was kept as queued as the forge took it ([`Marked`]).
-        mergehold::Merged::Queued => plain(Told::Queued { base: asked }),
+        mergehold::Merged::Queued { position } => plain(Told::Queued {
+            base: asked,
+            position,
+        }),
         // A retarget raced the press (#9444): it merged, into a base the person was not asked of.
         mergehold::Merged::NowInto { base } => {
             tracing::error!(

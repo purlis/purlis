@@ -69,8 +69,13 @@ export function keptExplorer(project: string | undefined): ExplorerKept {
 }
 
 /** Keeps `parts` as Explorer's for `project`, beside what it kept of the rest: the lists in
- *  their order, empty ones left out, and the whole held to {@link EXPLORER_MOST_BYTES}. */
-export function keepExplorer(project: string | undefined, parts: ExplorerKept): void {
+ *  their order, empty ones left out, and the whole held to {@link EXPLORER_MOST_BYTES}.
+ *  `alongside` is `keepFacet`'s: the file's other keys the same change changed. */
+export function keepExplorer(
+  project: string | undefined,
+  parts: ExplorerKept,
+  alongside: readonly string[] = [],
+): void {
   if (project === undefined) return;
   const was = keptExplorer(project);
   const next: ExplorerKept = {};
@@ -80,7 +85,7 @@ export function keepExplorer(project: string | undefined, parts: ExplorerKept): 
     if (list !== undefined && (list.length > 0 || part === "closed")) next[part] = [...list];
   }
   within(next);
-  keepFacet(project, "explorer", Object.keys(next).length === 0 ? undefined : next);
+  keepFacet(project, "explorer", Object.keys(next).length === 0 ? undefined : next, alongside);
 }
 
 /** The lists let go of first, oldest first, when an entry is over its budget. */

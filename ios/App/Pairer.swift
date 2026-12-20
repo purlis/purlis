@@ -16,8 +16,6 @@ import UIKit
 /// as far as the number, and `pairWait` waits for the person to type it on the computer.
 @MainActor
 final class Pairer {
-    static let shared = Pairer()
-
     /// What a step of pairing came to, as the page is answered.
     enum Outcome: Equatable {
         case number(String)
@@ -25,6 +23,8 @@ final class Pairer {
         /// Not paired: why, as a word the page has words for, and what the computer said.
         case ended(String, said: String?)
         case cancelled
+        /// Another wait is under way: this one is answered at once, and the pairing goes on.
+        case alreadyWaiting
 
         var answer: [String: Any] {
             switch self {
@@ -38,13 +38,15 @@ final class Pairer {
                 return answer
             case .cancelled:
                 return ["says": "cancelled"]
+            case .alreadyWaiting:
+                return ["says": "waiting"]
             }
         }
 
         /// Whether nothing comes after it.
         var isLast: Bool {
             switch self {
-            case .number: return false
+            case .number, .alreadyWaiting: return false
             default: return true
             }
         }
@@ -52,18 +54,32 @@ final class Pairer {
 
     private let keys: Keys
     private let connectsWithin: TimeInterval
+    private let begins: @MainActor () -> Void
     private var going: Going?
 
     /// `connectsWithin` is how long the connection may take to open: the system may first ask the
-    /// person to let the app use the local network.
-    init(keys: Keys = .standard, connectsWithin: TimeInterval = 60) {
+    /// person to let the app use the local network. `begins` is called as a pairing makes its keys,
+    /// before it connects.
+    init(
+        keys: Keys = .standard, connectsWithin: TimeInterval = 60,
+        begins: @escaping @MainActor () -> Void = {}
+    ) {
         self.keys = keys
         self.connectsWithin = connectsWithin
+        self.begins = begins
     }
 
-    /// The computers this phone is paired with, as the page shows them.
+    static let shared = Pairer(begins: { Linker.shared.pairingBegins() })
+
+    /// Whether a pairing is under way: its key set is kept aside, and nothing else may use it.
+    var isGoing: Bool {
+        going.map { !$0.isOver } ?? false
+    }
+
+    /// The computers this phone is paired with, as the page shows them: one a pairing kept aside
+    /// became, on an ordinary link, too, though the phone never heard its device id there.
     func paired() -> [[String: Any]] {
-        keys.homes().filter { $0.device != nil }.map(Self.shown)
+        keys.homes().map(Self.shown)
     }
 
     nonisolated static func shown(_ home: PinnedHome) -> [String: Any] {
@@ -100,6 +116,8 @@ final class Pairer {
         guard let pairing = try? Pairing(scanned: text, linkKey: linkKey) else {
             return .ended("not_a_code", said: nil)
         }
+        // A pairing kept aside and tried on the live link is let go before this one's keys exist.
+        begins()
         let id: String
         do {
             id = try keys.makeKeySet(linkKey: linkKey)
@@ -155,6 +173,9 @@ final class Going {
     private var waiting: CheckedContinuation<Pairer.Outcome, Never>?
     private var over = false
 
+    /// Whether it has come to its end.
+    var isOver: Bool { over }
+
     /// How long a pairing may take, from the scan: the computer's code lives two minutes.
     private static let within: TimeInterval = 150
 
@@ -190,10 +211,11 @@ final class Going {
     }
 
     /// The next thing the pairing came to. One step is waited for at a time: a second asking
-    /// while one waits is answered at once.
+    /// while one waits is answered at once that one waits, and ends nothing.
     func next() async -> Pairer.Outcome {
         if !outcomes.isEmpty { return outcomes.removeFirst() }
-        if over || waiting != nil { return .cancelled }
+        if waiting != nil { return .alreadyWaiting }
+        if over { return .cancelled }
         return await withCheckedContinuation { continuation in
             // Run at once, on the main actor this was called on.
             MainActor.assumeIsolated { waiting = continuation }
@@ -330,6 +352,7 @@ final class Going {
             guard let introduction else { return end(.ended("not_understood", said: nil)) }
             send(introduction)
             pinned.introduced = true
+            pinned.introducedAt = Date()
             try? keys.pinAside(pinned)
         case .failure(let failure):
             let cancelled = (failure as? Keys.Failure) == .unlockCancelled

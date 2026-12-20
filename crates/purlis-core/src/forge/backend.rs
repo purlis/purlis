@@ -1068,7 +1068,8 @@ pub trait Requests {
     ) -> Result<MergedAt, ForgeError>;
 
     /// Put `pr` in its target branch's queue, only while its head is `head_sha` (ruling Q16).
-    /// `Ok` once the forge's answer names the entry.
+    /// `Ok` once the forge's answer names the entry, with its place in the queue where the
+    /// answer names one (#9949). An answer naming no entry is [`ForgeError::unconfirmed`].
     fn enqueue_at(
         &self,
         caller: &Caller,
@@ -1076,7 +1077,7 @@ pub trait Requests {
         pr: &Pr,
         head_sha: &str,
         how: &MergeAs,
-    ) -> Result<(), ForgeError>;
+    ) -> Result<super::pr::Enqueued, ForgeError>;
 
     /// The checks at exactly `sha` (ADR 0060). `request` is the request's number: GitLab reads
     /// a merge request's own pipelines, and GitHub reads a commit's checks with no request at

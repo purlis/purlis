@@ -1260,8 +1260,9 @@ pub struct At {
 pub enum Merged {
     /// Merged now.
     Now,
-    /// Put in its base branch's merge queue or train, which merges it in its turn.
-    Queued,
+    /// Put in its base branch's merge queue or train, which merges it in its turn: at
+    /// `position`, where the forge's answer named its place there (#9949).
+    Queued { position: Option<u32> },
     /// **Merged now, but into `base`, not the base the ask was raised at** (#9444): the forge
     /// said so when the merged request was read after the merge. Neither forge's merge call can
     /// be held to a base, so a retarget that lands between the last read and the merge is seen
@@ -1425,13 +1426,15 @@ impl MergeForge for ByForge<'_> {
             return self
                 .backend
                 .enqueue_at(&self.caller, &self.path, &pr, head, &how)
-                .map(|()| Merged::Queued)
-                .map_err(|why| NotMerged::Forge(why.to_string()));
+                .map(|entry| Merged::Queued {
+                    position: entry.position,
+                })
+                .map_err(not_landed);
         }
         match self
             .backend
             .merge_at(&self.caller, &self.path, &pr, head, &how)
-            .map_err(|why| NotMerged::Forge(why.to_string()))?
+            .map_err(not_landed)?
         {
             crate::forge::pr::MergedAt::Now => Ok(self.merged_into(key)),
             crate::forge::pr::MergedAt::Later(why) => Err(NotMerged::SetToMergeLater(format!(
@@ -1442,14 +1445,30 @@ impl MergeForge for ByForge<'_> {
     }
 }
 
+/// **Why the forge's merge or enqueue call landed nothing, as far as purlis knows** (#9949): a
+/// call that may still have been made ([`ForgeError::may_have_acted`]: no answer, a failure on
+/// the forge's side, or an answer that does not say it was done) is
+/// [`NotMerged::Unconfirmed`], and only a refusal the forge made outright is
+/// [`NotMerged::Forge`].
+///
+/// [`ForgeError::may_have_acted`]: crate::forge::ForgeError::may_have_acted
+fn not_landed(why: crate::forge::ForgeError) -> NotMerged {
+    if why.may_have_acted() {
+        NotMerged::Unconfirmed(why.to_string())
+    } else {
+        NotMerged::Forge(why.to_string())
+    }
+}
+
 /// **A press's refusal, read again where the forge refused it** (#9845): the forge may refuse a
 /// request whose mergeability it had not worked out when the press read it, in its own words
 /// ("Pull request is not mergeable"). Where a read after the refusal says the request, into the
 /// ask's base, conflicts with it, the refusal is [`NotMerged::Conflicts`]; otherwise it is the
 /// forge's, as it was. Only a refusal of the forge's own that leaves nothing pending at the
 /// forge ([`NotMerged::Forge`]) is read again: one that left a merge set to happen later
-/// ([`NotMerged::SetToMergeLater`]) keeps its own words, which say the forge may still merge it.
-/// Nothing is landed here.
+/// ([`NotMerged::SetToMergeLater`]) keeps its own words, which say the forge may still merge it,
+/// and so does a call whose outcome the forge did not make known ([`NotMerged::Unconfirmed`],
+/// #9949), where a merge or a queue entry may exist. Nothing is landed here.
 fn conflicted(forge: &dyn MergeForge, key: &MergeKey, act: LandAs, why: NotMerged) -> NotMerged {
     if !matches!(why, NotMerged::Forge(_)) {
         return why;
@@ -1467,7 +1486,9 @@ fn conflicted(forge: &dyn MergeForge, key: &MergeKey, act: LandAs, why: NotMerge
 /// the forge's.
 fn forge_words(why: NotMerged) -> String {
     match why {
-        NotMerged::Forge(words) | NotMerged::SetToMergeLater(words) => words,
+        NotMerged::Forge(words)
+        | NotMerged::SetToMergeLater(words)
+        | NotMerged::Unconfirmed(words) => words,
         other => other.to_string(),
     }
 }
@@ -1686,6 +1707,16 @@ pub enum NotMerged {
     /// still waits, and the person is told to cancel the auto-merge on the forge.
     #[error("the forge did not merge it: {0}")]
     SetToMergeLater(String),
+    /// **The forge's merge or enqueue call may have been made, but the forge did not say so**
+    /// (#9949), in these words: no answer came, the forge failed on its own side, or its answer
+    /// named no merge or queue entry. A merge or a queue entry may exist, so this is never read
+    /// as a conflict and the ask is never put away for it: it waits, and the person is told to
+    /// check the request on the forge before pressing again.
+    #[error(
+        "the forge did not say whether it was done: {0}. Check the request on the forge before \
+         you press again"
+    )]
+    Unconfirmed(String),
     /// **The forge says the request conflicts with its base** (#9845): it refuses to merge or
     /// queue it until its branch takes the base, so no press of this ask can land it. The ask
     /// is put away, as a pinned ask a push moved is (#9070), and nothing is offered again at
@@ -1859,6 +1890,8 @@ impl Holds {
     /// **A pinned ask whose head moved is retired, and nothing is raised** (#9070): the chat
     /// reviewed the head it pinned, so no ask at another head is the person's to press
     /// ([`Refreshed::Retired`]).
+    /// **An ask whose press is at the forge is neither moved nor retired** (#9949): the read is
+    /// refused ([`NotMerged::Performing`]), as Don't merge is, and the press answers the ask.
     pub fn refresh(
         &self,
         session: u32,
@@ -1887,6 +1920,11 @@ impl Holds {
         }
         if !was.same_request(&now) {
             return Err(NotMerged::NotHeld);
+        }
+        // An ask whose press is at the forge is its press's to answer (#9949): retired or moved
+        // here, its Chat log would be answered twice for the one press.
+        if let Some(running) = held[at].performing {
+            return Err(NotMerged::Performing(running.act));
         }
         let since = facts.read_at;
         let act = held[at].act;

@@ -4200,6 +4200,47 @@ mod tests {
         }
     }
 
+    /// #9963: a text of [`UNPLACED`] whose heredoc body runs to hundreds of lines is answered as
+    /// the same text with its one-line body: a held command it names is refused as unreadable
+    /// unattended, one that is not held is let through as before, and default mode hears
+    /// nothing. The layout reads such a body as one quoted command line after the comment's
+    /// quote, which it now reads as it grows.
+    #[test]
+    fn a_long_heredoc_body_in_a_text_whose_lines_cannot_be_placed_is_read_as_a_short_one() {
+        let body = "  some text on a line\n".repeat(400);
+        let mut wrong = Vec::new();
+        for shape in UNPLACED {
+            let long = shape
+                .replacen("<<E\nx\n", &format!("<<E\n{body}"), 1)
+                .replacen("<<'E'\nx\n", &format!("<<'E'\n{body}"), 1)
+                .replacen("<<E\nit's\n", &format!("<<E\n{body}it's\n"), 1);
+            if long == *shape {
+                continue;
+            }
+            for call in [
+                "gh pr merge 5",
+                "glab mr merge 5",
+                "gh release create v1.2.3",
+                "gh pr view 5",
+                "echo done",
+                "git status",
+            ] {
+                let (short, long) = (shape.replace("{}", call), long.replace("{}", call));
+                let said = release_floor_reason(&long, true);
+                if said.is_some() != release_floor_reason(&short, true).is_some() {
+                    wrong.push(format!("{short:?} with a long body: {said:?}"));
+                }
+                if call.contains("merge") && !said.is_some_and(|s| s.contains(merge::UNREADABLE)) {
+                    wrong.push(format!("{short:?} with a long body is not refused unread"));
+                }
+                if release_floor_reason(&long, false).is_some() {
+                    wrong.push(format!("{short:?} with a long body, attended"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// #9899's review: every verb the floor holds written plainly is held in the same texts, not
     /// only `merge`: a forge CLI's own alias of a held verb, each name charter has had, a
     /// release and a skill's publishing. Only the merges are the merge half's.

@@ -719,6 +719,9 @@ pub struct ForgeError {
     failure: Failure,
     said: String,
     passing: bool,
+    /// The forge answered a write, but its answer did not say the write was made
+    /// ([`ForgeError::unconfirmed`], #9949).
+    unconfirmed: bool,
 }
 
 /// What kind of failure a [`ForgeError`] is (ADR 0070 §1).
@@ -756,6 +759,7 @@ impl ForgeError {
             passing: matches!(failure, Failure::Transport | Failure::RateLimited { .. }),
             failure,
             said: said.into(),
+            unconfirmed: false,
         }
     }
 
@@ -773,6 +777,27 @@ impl ForgeError {
     /// changed by the person. Any other refusal stands until something is.
     pub fn passing(&self) -> bool {
         self.passing
+    }
+
+    /// **A write the forge answered without saying it was made** (#9949), in these words: a
+    /// merge it did not confirm, a queue or train answer naming no entry for the request.
+    /// Whether the forge acted is not known, so it is never read as a refusal.
+    pub fn unconfirmed(said: impl Into<String>) -> ForgeError {
+        ForgeError {
+            unconfirmed: true,
+            ..ForgeError::of(Failure::Unrecognised, said)
+        }
+    }
+
+    /// **Whether a write that failed this way may still have been made** (#9949): its answer did
+    /// not say ([`ForgeError::unconfirmed`]), no answer came ([`Failure::Transport`]), or the
+    /// forge failed on its own side or timed out (a 5xx or a 408, [`ForgeError::passing`]). A
+    /// spent budget is no such failure: the forge refused before acting. Any other refusal is
+    /// the forge's outright, and nothing was done.
+    pub fn may_have_acted(&self) -> bool {
+        self.unconfirmed
+            || matches!(self.failure, Failure::Transport)
+            || (self.passing && !matches!(self.failure, Failure::RateLimited { .. }))
     }
 
     /// charter could not ask.

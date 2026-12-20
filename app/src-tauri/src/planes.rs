@@ -630,6 +630,7 @@ fn applying(
     start_answers: Arc<crate::startkept::StartAnswers>,
     root: PathBuf,
     skills_now: Arc<crate::chats::SkillsNow>,
+    noticed: Arc<crate::stuck::Noticed>,
     tell: crate::planewatch::Changed,
 ) -> crate::planewatch::Changed {
     Arc::new(move |plane, what: crate::planewatch::What| {
@@ -650,6 +651,8 @@ fn applying(
         // settled on a thread of their own, and the window is told again then (#1506).
         tell(plane.clone(), what.clone());
         crate::dispatchgrants::project_moved(&plane, &root, what.as_deref());
+        // And a chat's undeclared Notice goes once the file declares its program (#10010).
+        noticed.project_moved(what.as_deref());
     })
 }
 
@@ -7178,6 +7181,7 @@ impl Planes {
             Arc::clone(&start_answers),
             root.clone(),
             chats.skills_now(),
+            Arc::clone(&noticed),
             Arc::clone(&self.changes),
         );
         // A reader of the kept standing (the Saving rows, the alerts) was answered from an older

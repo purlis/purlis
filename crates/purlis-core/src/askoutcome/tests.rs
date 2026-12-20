@@ -492,10 +492,20 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
         (
             Answer::Queued {
                 base: "main".to_owned(),
+                position: None,
             },
             "Put in `main`'s merge queue by the person's press, so it merges in its turn — don't \
              merge it or push to its branch meanwhile; purlis tells you if it sees it merge or leave \
              the queue while this chat is open.",
+        ),
+        (
+            Answer::Queued {
+                base: "main".to_owned(),
+                position: Some(3),
+            },
+            "Put in `main`'s merge queue by the person's press, at place 3, so it merges in its \
+             turn — don't merge it or push to its branch meanwhile; purlis tells you if it sees it \
+             merge or leave the queue while this chat is open.",
         ),
         (
             Answer::LeftQueue {
@@ -520,6 +530,15 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
             "Pressed by the person, but the forge did not merge it; its words, quoted as data: \
              \"Pull Request is not mergeable\" — the ask still waits for the person; don't merge \
              it another way.",
+        ),
+        (
+            Answer::Unconfirmed {
+                why: "GitHub answered with no merge queue entry".to_owned(),
+            },
+            "Pressed by the person, but the forge did not say whether it merged or queued it; its \
+             words, quoted as data: \"GitHub answered with no merge queue entry\" — the ask still \
+             waits for the person, who checks the request on the forge; don't merge it another \
+             way.",
         ),
         (
             Answer::AskedAgain {

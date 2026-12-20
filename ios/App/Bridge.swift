@@ -6,8 +6,9 @@ import UIKit
 import WebKit
 
 /// **What the page may ask**: a closed list. Each question is answered, or refused in words.
-/// The answers come from Rust (`bridge/`), through the Swift UniFFI generates for it, and from the
-/// pairing (`Pairer`), which keeps every key away from the page: the page hears only what to show.
+/// The answers come from Rust (`bridge/`), through the Swift UniFFI generates for it, from the
+/// pairing (`Pairer`) and from the live link (`Linker`), which keep every key away from the page:
+/// the page hears only what to show, and names only what it acts on.
 final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(
         _ controller: WKUserContentController, didReceive message: WKScriptMessage
@@ -30,19 +31,48 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "pair":
             guard var on = presenter else { return (nil, "the app has no window to scan in") }
             while let shown = on.presentedViewController { on = shown }
-            return (await pairer.pair(from: on).answer, nil)
+            return (linked(await pairer.pair(from: on)).answer, nil)
         case "pair_wait":
-            return (await pairer.pairWait().answer, nil)
+            return (linked(await pairer.pairWait()).answer, nil)
         case "pair_cancel":
             pairer.cancel()
+            Linker.shared.pairingEnded()
             return ([String: Any](), nil)
         case "unpair":
             guard let home = said["home"] as? String else { return (nil, "which computer?") }
-            pairer.unpair(home)
-            return ([String: Any](), nil)
+            return (["computer": await Linker.shared.removeThisPhone(home)], nil)
+        case "home_follow":
+            let after = (said["after"] as? NSNumber)?.intValue ?? -1
+            let link = await Linker.shared.follow(after: after)
+            var answer: [String: Any] = ["version": link.version, "reached": link.reached]
+            if let ended = link.ended { answer["ended"] = ended }
+            if let snapshot = link.snapshot { answer["snapshot"] = snapshot }
+            return (answer, nil)
+        case "home_unlock":
+            guard let doing = json(said["doing"]) else { return (nil, "which act?") }
+            return (await Linker.shared.unlock(doing), nil)
+        case "home_act":
+            guard let doing = json(said["doing"]) else { return (nil, "which act?") }
+            return (await Linker.shared.act(doing, proof: said["proof"] as? String), nil)
         case let ask:
             return answer(ask)
         }
+    }
+
+    /// A pairing that came to its end lets the link go on at once: with the pairing it made, or
+    /// with what the phone had, or with one it kept aside, which no pairing under way holds now.
+    @MainActor
+    private static func linked(_ outcome: Pairer.Outcome) -> Pairer.Outcome {
+        if outcome.isLast { Linker.shared.pairingEnded() }
+        return outcome
+    }
+
+    /// What the page sent as an object, in JSON, for Rust to read.
+    private static func json(_ said: Any?) -> String? {
+        guard let said, JSONSerialization.isValidJSONObject(said),
+            let data = try? JSONSerialization.data(withJSONObject: said)
+        else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     /// The answer to the question `ask`, which needs nothing but Rust, or why there is none.
