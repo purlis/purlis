@@ -47,6 +47,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             var answer: [String: Any] = ["version": link.version, "reached": link.reached]
             if let ended = link.ended { answer["ended"] = ended }
             if let snapshot = link.snapshot { answer["snapshot"] = snapshot }
+            if let answers = link.answers { answer["answers"] = answers }
             return (answer, nil)
         case "home_unlock":
             guard let doing = json(said["doing"]) else { return (nil, "which act?") }
