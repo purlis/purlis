@@ -90,3 +90,58 @@ fn a_branch_folder_in_a_tip_alone_fetches_its_base_and_pushes_without_the_histor
         "the push's fetch brought the history the clone was cut without"
     );
 }
+
+/// The clone cut to `tip` alone, as a runner's is after a first send of a branch folder (#10022):
+/// `tip` in its `shallow` file, no branch but the folder's, and nothing below `tip` held.
+fn cut_to(w: &World, tip: &str) {
+    git(&w.clone, &["checkout", "-q", "--detach", tip]);
+    for gone in ["refs/heads/main", "refs/remotes/origin/main"] {
+        git(&w.clone, &["update-ref", "-d", gone]);
+    }
+    std::fs::write(w.clone.join(".git").join("shallow"), format!("{tip}\n")).unwrap();
+    git(&w.clone, &["reflog", "expire", "--expire=now", "--all"]);
+    git(&w.clone, &["gc", "-q", "--prune=now"]);
+}
+
+#[test]
+fn a_tip_one_commit_ahead_of_an_older_main_is_rebased_onto_main_moved_since_and_pushed() {
+    purlis_core::unsteered!();
+    let w = world();
+    for n in 0..3 {
+        w.they_commit(&format!("history-{n}.txt"), "history\n");
+    }
+    let (code, cut) = add(&w, "p1", None);
+    assert_eq!(code, 0, "{cut}");
+    let piece = w.piece("p1");
+    let older_main = out(&piece, &["rev-parse", "HEAD"]);
+    commit_in(&piece, "mine.txt", "mine\n");
+    let tip = out(&piece, &["rev-parse", "HEAD"]);
+    cut_to(&w, &tip);
+    assert!(
+        !holds(&w.clone, &older_main),
+        "the clone holds the tip alone"
+    );
+    // Main moves since, in a file the tip has too: replaying the tip as though it stood on
+    // nothing would conflict on it.
+    w.they_commit("shared.txt", "a\nb\nc\nmoved on main\n");
+    let main = forge_has(&w, "main");
+
+    let (code, said) = update(&w, "p1", &start(None), &Reach::default());
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(out(&piece, &["rev-parse", "HEAD^"]), main, "{said}");
+    assert_eq!(
+        out(&piece, &["log", "--format=%s", &format!("{main}..HEAD")]),
+        "mine.txt",
+        "only the folder's own commit is replayed"
+    );
+    assert!(
+        std::fs::read_to_string(piece.join("shared.txt"))
+            .unwrap()
+            .contains("moved on main")
+    );
+
+    let (code, said) = push(&w, "p1");
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(forge_has(&w, "p1"), out(&piece, &["rev-parse", "HEAD"]));
+    assert_eq!(out(&w.forge, &["rev-parse", "p1^"]), main);
+}
