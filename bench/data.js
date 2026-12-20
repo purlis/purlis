@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797801110894,
+  "lastUpdate": 1797802132792,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81816,6 +81816,48 @@ window.BENCHMARK_DATA = {
             "value": 101.899879,
             "unit": "ms",
             "extra": "median of 5 runs: 101.626, 101.812, 101.900, 102.317, 103.603 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "88390a24fcda14f6684efe13142b691a8a080d1b",
+          "message": "A pool chat's fetch and push in a tip-only clone ask only for the branches they read, at their tips (#10067) (#10071)\n\n* Tests: a branch folder in a tip-only clone fetches and pushes without the history below its tip (#10067)\n\nRed by measurement: from a depth-1 tip, fetch_remote's plain 'git fetch --prune <remote>'\nasks for every branch, and git sends a shallow clone the whole history of each ref that does\nnot descend from what it holds. In a file:// loop it pulled 296 of 300 commits; here the\nclone ends up holding the forge's first commit and old-side's.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9SD8YAQZ6HMJBP5ESS6SH8\nPurlis-Persona: steward\n\n* Tests: a tip one commit ahead of an older main is rebased onto main moved since, and pushed (#10067)\n\nA runner's clone holds the folder's branch tip alone, no main and no origin/main (#10022).\nMain moves since, in a file the tip also has. Red by reasoning: the update refuses at once,\nbecause worktree::fresh::named finds no branch main in the clone. And were main fetched at its\ntip alone, git would find no merge base and replay the cut tip as a root commit, conflicting\non shared.txt.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9SD8YAQZ6HMJBP5ESS6SH8\nPurlis-Persona: steward\n\n* A branch folder in a tip-only clone fetches only the branches it reads, at their tips, and deepens only to where they part (#10067)\n\nCause, measured: fetch_remote ran a plain 'git fetch --prune <remote>', every branch with\nno bound. git sends a shallow clone the whole history of each ref that does not descend from\nwhat it holds. purlis/purlis has 1632 branches and is 3.09 GB, so a pool chat's update,\nfetch-only and push asked for nearly all of it and ran past git's 120 s. The relay was not\nwhere the time went.\n\n- repocmd::sync::fetch_branches: a full clone fetches as before. A shallow one asks the remote\n  (ls-remote) which of the base and the folder's own branch it has, and fetches those at\n  --depth=1.\n- repocmd::sync::joined: before an update rebases or merges, deepen those branches by\n  32/128/512/2048 until merge-base exists, as shallow CI checkouts do. After each step, drop\n  a cut commit whose parents are now all held (codelink::shallow's uncut rule), which joins a\n  tip the forge never had to its base. Past the last step the update is refused, and the\n  whole history is never asked for.\n- A runner's clone has no main or origin/main (#10022). Where it is shallow, a base it lacks\n  is fetched from its remote and named as the remote-tracking branch (#8365).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9SD8YAQZ6HMJBP5ESS6SH8\nPurlis-Persona: steward\n\n* The refusal past the deepening steps reads as one sentence (#10067)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9SD8YAQZ6HMJBP5ESS6SH8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T18:36:01Z",
+          "tree_id": "700f70e697936e93f70e62281bd96ada6a0fadb7",
+          "url": "https://github.com/purlis/purlis/commit/88390a24fcda14f6684efe13142b691a8a080d1b"
+        },
+        "date": 1797802114395,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.530816,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.511, 0.521, 0.531, 0.542, 0.546 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3267175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.308, 16.313, 16.327, 16.437, 16.715 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.199096,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.570, 102.111, 102.199, 102.278, 103.821 ms"
           }
         ]
       }
