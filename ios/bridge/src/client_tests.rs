@@ -128,7 +128,7 @@ async fn let_in(
         link.refuse("not proved").await;
         return None;
     }
-    let inside = link.admit(Liveness::default()).await.ok()?;
+    let (inside, _heard) = link.admit(Liveness::default()).await.ok()?;
     let speaks = Speaks::new([Version { major: 1, minor: 1 }]);
     let (_, io) = version::answer_to(inside, &speaks, purlis_client_protocol::MAGIC)
         .await
