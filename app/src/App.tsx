@@ -407,8 +407,17 @@ function App() {
   /** The same, as the last draw left it: read by what is heard between draws. */
   const settingsNow = useRef(settings);
   /** **The workspace Settings last showed in each project** (spec #9987 § Targeting): what its
-   *  Workspace select starts on where no way in names one. Held for this launch. */
-  const lastShownWorkspace = useRef(new Map<string, string>());
+   *  Workspace select starts on where no way in names one. Held for this launch, and written
+   *  only where a workspace is named (a way in, the select, a chip or a switcher's row), never
+   *  with one the select fell back on. */
+  const [lastShownWorkspace, setLastShownWorkspace] = useState<ReadonlyMap<PlaneId, string>>(
+    () => new Map(),
+  );
+  const rememberShownWorkspace = useCallback((plane: PlaneId, workspace: string) => {
+    setLastShownWorkspace((was) =>
+      was.get(plane) === workspace ? was : new Map(was).set(plane, workspace),
+    );
+  }, []);
   /**
    * How many times the project switcher has been asked for from outside the palette (FR-27) —
    * the title bar's button, or the row run from a menu. A count, so that asking twice opens it
@@ -1364,6 +1373,8 @@ function App() {
         if (link !== undefined) linkToGroup(place, link.group, link.setting, link.control);
         if (plane !== undefined && plane !== inFrontNow.current) setShowing({ at: "plane", plane });
         setSettings({ level, plane, workspace, link, origin: at.origin, shows: true });
+        if (plane !== undefined && workspace !== undefined)
+          rememberShownWorkspace(plane, workspace);
         enterSettings(place);
       };
       if (settingsWaiting.current !== undefined) clearTimeout(settingsWaiting.current);
@@ -1423,7 +1434,7 @@ function App() {
       stopHearing();
       void listening.then((stop) => stop?.());
     };
-  }, [tabWindowNumber]);
+  }, [tabWindowNumber, rememberShownWorkspace]);
   useEffect(() => () => clearTimeout(settingsWaiting.current), []);
   /** **Leaves Settings**: the work comes back as it was, the keyboard where it was in it. A way
    *  in still waiting at the entry gate is let go with it, or it would show Settings again. */
@@ -1875,7 +1886,7 @@ function App() {
    */
   const workspacesInFront = inFront === undefined ? undefined : reports[inFront]?.workspaces;
   const focusedInFront = workspacesInFront?.focused;
-  const shownBefore = inFront === undefined ? undefined : lastShownWorkspace.current.get(inFront);
+  const shownBefore = inFront === undefined ? undefined : lastShownWorkspace.get(inFront);
   const settingsWorkspace =
     (settings.plane === inFront ? settings.workspace : undefined) ??
     (shownBefore !== undefined && workspacesInFront?.names.includes(shownBefore) === true
@@ -1885,16 +1896,15 @@ function App() {
     workspacesInFront?.names[0];
   const settingsLevel =
     settings.level === "workspace" && settingsWorkspace === undefined ? "project" : settings.level;
-  useEffect(() => {
-    if (!settings.shows || settingsLevel !== "workspace") return;
-    if (inFront === undefined || settingsWorkspace === undefined) return;
-    lastShownWorkspace.current.set(inFront, settingsWorkspace);
-  }, [settings.shows, settingsLevel, inFront, settingsWorkspace]);
   /** **The Workspace select, a chip or a switcher's row picked `workspace` of `plane`**: Settings
    *  shows it, at the level it is at (the level changes only when the person picks another). */
-  const pickSettingsWorkspace = useCallback((plane: PlaneId, workspace: string) => {
-    setSettings((was) => ({ ...was, plane, workspace, link: undefined }));
-  }, []);
+  const pickSettingsWorkspace = useCallback(
+    (plane: PlaneId, workspace: string) => {
+      setSettings((was) => ({ ...was, plane, workspace, link: undefined }));
+      rememberShownWorkspace(plane, workspace);
+    },
+    [rememberShownWorkspace],
+  );
   // The profiles of the project the palette is over are read as it opens, and again when another
   // project comes to front under it (#1201); never as it closes (#4351).
   useEffect(() => {
@@ -3303,8 +3313,10 @@ function App() {
   );
   /** **The projects as the title bar draws them**: while Settings shows at the Workspace level,
    *  the lit chip of the project in front follows the Workspace select, so the title bar never
-   *  contradicts the header. At You and Project the chips are dimmed and name the work under
-   *  Settings, as they do outside it. */
+   *  contradicts the header. So at Workspace the lit chip's context menu acts on the select's
+   *  workspace, not on the work under Settings: on purpose, as the chips name the target there.
+   *  At You and Project the chips are dimmed and name the work under Settings, as they do
+   *  outside it. */
   const switchProjectsShown = useMemo<SwitchProject[]>(
     () =>
       !settings.shows || settingsLevel !== "workspace" || settingsWorkspace === undefined

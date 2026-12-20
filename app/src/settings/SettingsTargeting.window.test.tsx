@@ -186,7 +186,7 @@ describe("the Workspace select", () => {
     expect(chosenIn(workspaceSelect())).toBe("w2");
   }, 60_000);
 
-  it("on ⌘,, defaults to the focused workspace over the last one shown", async () => {
+  it("on ⌘,, an explicit entry, defaults to the focused workspace over the last one shown", async () => {
     const core = await aWindow(SHAPE, ANSWERS);
     act(() => showSettings({ level: "workspace", plane: rootOf(0), workspace: "w0" }));
     await settled(core.asked);
@@ -201,6 +201,51 @@ describe("the Workspace select", () => {
     await settled(core.asked);
     await waitFor(() => expect(cover()).not.toBeNull());
     expect(chosenIn(workspaceSelect())).toBe("w0");
+  }, 60_000);
+
+  it("with nothing named or shown in the project, starts on its focused workspace", async () => {
+    const { asked } = await aWindow(SHAPE, ANSWERS);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await choose(asked, "workspace");
+    // w0, the workspace the window came back on, where the select's first is w1.
+    expect(chosenIn(workspaceSelect())).toBe("w0");
+    expect(await offeredIn(workspaceSelect())).toEqual(["w1", "w0", "w2"]);
+  }, 60_000);
+
+  it("with the plane root focused, starts on the project's first workspace", async () => {
+    const { asked } = await aWindow(SHAPE, ANSWERS);
+    await userEvent.click(within(titleBar()).getByRole("button", { name: "Plane root" }));
+    await settled(asked);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await choose(asked, "workspace");
+    expect(chosenIn(workspaceSelect())).toBe("w1");
+  }, 60_000);
+
+  it("never remembers a workspace it started on for want of one named", async () => {
+    const { asked } = await aWindow(SHAPE, ANSWERS);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    // The focused workspace, w0, shown for want of one named.
+    await choose(asked, "workspace");
+    expect(chosenIn(workspaceSelect())).toBe("w0");
+    fireEvent.click(within(covering()).getByRole("button", { name: "Done" }));
+    await settled(asked);
+
+    // The plane root focused, the select starts on the first workspace, not on w0.
+    await userEvent.click(within(titleBar()).getByRole("button", { name: "Plane root" }));
+    await settled(asked);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    await choose(asked, "workspace");
+    expect(chosenIn(workspaceSelect())).toBe("w1");
   }, 60_000);
 
   it("else to the last one shown in that project, remembered per project", async () => {
@@ -325,6 +370,35 @@ describe("with the rail hidden, the project switcher", () => {
     expect(
       asked.filter((one) => one.cmd === "project_settings" && one.plane === rootOf(1)).length,
     ).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("a workspace row at the Project level sets the select and keeps the level", async () => {
+    const { asked } = await aWindow(SHAPE, ANSWERS);
+    act(() => RAIL_MODE.set("auto"));
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await userEvent.click(within(titleBar()).getByTestId("title-project"));
+    await screen.findByRole("combobox", { name: "Go to a project or workspace…" });
+    await userEvent.click(
+      within(screen.getByRole("listbox", { name: "Projects" })).getByRole("option", {
+        name: nameOf(1),
+      }),
+    );
+    await userEvent.click(
+      within(screen.getByRole("listbox", { name: `Workspaces in ${nameOf(1)}` })).getByRole(
+        "option",
+        { name: "w2" },
+      ),
+    );
+    await settled(asked);
+
+    expect(cover()).not.toBeNull();
+    expect(level()).toBe("project");
+    expect(editing()).toBe(`Project · ${nameOf(1)}`);
+    await choose(asked, "workspace");
+    expect(chosenIn(workspaceSelect())).toBe("w2");
   }, 60_000);
 
   it("a workspace row in another project retargets the project and sets the select", async () => {
