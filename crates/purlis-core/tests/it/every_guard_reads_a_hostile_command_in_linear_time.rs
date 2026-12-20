@@ -1791,6 +1791,106 @@ fn a_real_square_is_over_the_whole_verdicts_bound_however_often_it_is_timed() {
     );
 }
 
+/// A paragraph of an ordinary pull request body or commit message, as `purlis-cli`'s
+/// `an_ordinary_large_commit_message_or_pr_body_still_passes` sends it: markdown, an issue
+/// number, quotes, and substitutions named in backquotes.
+const ORDINARY_PARAGRAPH: &str = "## Why\n\nThe guard didn't read `\"$(cat <<'EOF'` the way bash \
+                                  does (see #917), so `echo \"$(date)\"` was refused. It's \
+                                  fixed: `$((1+2))`, `<(sort a)` and `${x:-y}` are read as \
+                                  substitutions.\n\n- 1) the reader (shellseg)\n- 2) the \
+                                  floor's \"eval\" walk\n\n";
+
+/// A pull request body and a commit message of about `bytes`, each `paragraph` over and over in
+/// a quoted heredoc. An odd count of paragraphs, as at 64 KB: each leaves a quote open, so the
+/// commit message's body is read as commands too, as bash 3.2 may run it (#7131), the slower
+/// reading.
+fn ordinary_lines(paragraph: &str, bytes: usize) -> [(&'static str, String); 2] {
+    let body = paragraph.repeat((bytes / paragraph.len()) | 1);
+    [
+        (
+            "a pull request body",
+            format!("gh pr create --title t --body-file - <<'EOF'\n{body}EOF"),
+        ),
+        (
+            "a commit message",
+            format!("git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\""),
+        ),
+    ]
+}
+
+/// How many times what the same body without a `#` costs the whole verdict a body with one may
+/// cost: three. A `#` read as word text is read again as a comment
+/// (`shellseg::on_either_hash_reading`, #9791), at most twice the work of what reads it; the
+/// third is the load's. Both bodies are timed a moment apart on the same machine, on the CPU,
+/// so how fast the runner is does not move the ratio.
+const A_HASH_ALLOWANCE: u32 = 3;
+
+/// Each guard family's CPU time on `hashed` and on `plain`, as a miss prints them.
+fn by_family(root: &Path, hashed: &str, plain: &str) -> String {
+    families(root)
+        .iter()
+        .enumerate()
+        .map(|(which, (name, _))| {
+            format!(
+                "{name} {:?} / {:?}",
+                family_time(root, which, hashed),
+                family_time(root, which, plain)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// **An issue number in an ordinary large body costs the whole verdict no more than a second
+/// reading** (#10053). A `#` is in nearly every commit message and pull request body, and from
+/// #9831 on one alone made the verdict on a 64 KB commit message about seven times as slow: 3.4
+/// s of the Bash hook's 5 s in an optimised build, against 0.47 s for the same body without
+/// it, so on a loaded machine the hook refused an ordinary commit as out of time. A ratio of two
+/// bodies of one size on the CPU, so it holds the guards' own work and not the runner's speed or
+/// load; the hook's budget behind it is `purlis-cli`'s.
+#[test]
+fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
+    purlis_core::unsteered!();
+    let ground = Ground::new();
+    let within = |plain: Duration, hashed: Duration| {
+        hashed < plain * A_HASH_ALLOWANCE + TOO_QUICK_TO_COMPARE
+    };
+    let hashed = ordinary_lines(ORDINARY_PARAGRAPH, SMALL);
+    let plain = ordinary_lines(&ORDINARY_PARAGRAPH.replace('#', ""), SMALL);
+    let mut wrong = Vec::new();
+    for ((what, hashed), (_, plain)) in hashed.iter().zip(&plain) {
+        assert_eq!(guardcaps::refusal(hashed), None, "{what}");
+        for mode in MODES {
+            // The least of up to [`TRIES`] runs of each, timed again only on a miss: another
+            // thread's work adds CPU time to a verdict and never takes it away.
+            let mut took = (
+                ground.verdict_time(plain, mode),
+                ground.verdict_time(hashed, mode),
+            );
+            for _ in 1..TRIES {
+                if within(took.0.cpu, took.1.cpu) {
+                    break;
+                }
+                took = (
+                    took.0.least(ground.verdict_time(plain, mode)),
+                    took.1.least(ground.verdict_time(hashed, mode)),
+                );
+            }
+            if !within(took.0.cpu, took.1.cpu) {
+                wrong.push(format!(
+                    "{what}, {mode}, {} KB: {} on the CPU without a `#`, {} with one; each \
+                     family with and without: {}",
+                    hashed.len() / 1024,
+                    took.0.told(),
+                    took.1.told(),
+                    by_family(Path::new(&ground.root), hashed, plain)
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The most the whole verdict on one command may take in an optimised build. The Bash hook's
 /// budget is five seconds (`purlis-cli`'s `BASH_BUDGET`), three of which a merge may wait on
 /// the session host; this is half of the two left. Measured on the slowest shape here (#1355),
