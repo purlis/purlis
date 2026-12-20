@@ -137,6 +137,10 @@ async function theLimitsStacked() {
   });
 }
 
+/** The widest Settings view under the cover where a settings table is its form (App.css's cover
+ *  cap, #9998). */
+const COVER_CAP = 1100;
+
 describe("the limits' lines and the set's native controls, in the real WebView", () => {
   let was = { width: 1280, height: 800 };
   /** The chat the time-limit case starts, by the number its start answered. */
@@ -282,39 +286,79 @@ describe("the limits' lines and the set's native controls, in the real WebView",
     }
   });
 
-  it("keeps the limits a table, none cut and nothing scrolling sideways, just above the cover's cap (#9998)", async () => {
-    // Under the cover a settings table is its form where Settings' view is 1100 px or less
-    // (App.css). Just past that it keeps its columns in what the view leaves it (about 793 px),
-    // and that has to hold them: none cut, and nothing scrolls sideways. The window is sized so
-    // the view itself is 1101 px, whatever the window's own edges take.
+  it("keeps the limits a table above the cover's cap: none cut, scrolling only inside its own frame, the page never sideways (#9998)", async () => {
+    // Under the cover a settings table is its form where Settings' view is COVER_CAP px or less
+    // (App.css). Above that it keeps its columns. The limits table needs about 988 px, more than
+    // the 860 px a settings page is at most, so it scrolls inside its own frame there, at the
+    // default window too: the table's own design ("Between that and its full width it scrolls
+    // inside its frame", `dispatch.tsx`). What has to hold is that no cell is cut, the scroll is
+    // the frame's alone, and neither the cover nor the page scrolls sideways. Held just above the
+    // cap, between, and at the default window; the window is sized so the view itself is each
+    // width, whatever the window's own edges take.
     const viewWidth = () =>
       browser.execute(
         () => document.querySelector("[data-settings-cover] .view-body")?.clientWidth ?? -1,
       );
+    const theCover = () =>
+      browser.execute(() => {
+        const sideways = (el: Element | null) =>
+          el === null ? null : el.scrollWidth > el.clientWidth + 1;
+        const frame = document
+          .querySelector('table[aria-label="Dispatch limits"]')
+          ?.closest('[data-part="frame"][data-stacks]');
+        const page = frame?.closest(".ui-settings-page") ?? null;
+        const box = (el: Element | null | undefined) => {
+          if (!el) return null;
+          const { left, right } = el.getBoundingClientRect();
+          return { left, right };
+        };
+        return {
+          cover: sideways(document.querySelector("[data-settings-cover] .view-body")),
+          body: sideways(document.querySelector("[data-settings-cover] .ui-settings-body")),
+          page: sideways(page),
+          document: sideways(document.documentElement),
+          frame: box(frame),
+          column: box(page),
+        };
+      });
     try {
       await windowIs(1280, 800);
       await goTo("Project", "Dispatch");
       await $('table[aria-label="Dispatch limits"]').waitForDisplayed({ timeout: 20_000 });
       const atDefault = await viewWidth();
       if (atDefault < 0) throw new Error("Settings' view under the cover is not drawn");
-      // The table's frame at the default window, and the width the table needs, for the failure.
-      const wide = await theLimitsStacked();
-      const atDefaultFrame =
-        wide === null ? "not drawn" : `${wide.room.width} px, needing ${wide.room.needs} px`;
-      await windowIs(1280 - (atDefault - 1101), 800);
-      const view = await viewWidth();
-      if (view <= 1100 || view > 1102)
-        throw new Error(`Settings' view is ${view} px, not just above the 1100 px cap`);
-      const seen = await theLimitsStacked();
-      if (seen === null) throw new Error("the limits table is not drawn");
-      if (seen.headings === "none")
-        throw new Error(`the table stacked in a ${view} px view, above the cover's cap`);
-      const cut = seen.rows.filter((row) => row.cut);
-      if (seen.scrolls || cut.length > 0)
-        throw new Error(
-          `in a ${view} px view the table's frame is ${seen.room.width} px and the table needs ${seen.room.needs} px (at the default window's ${atDefault} px view: ${atDefaultFrame}): it scrolls ${seen.scrolls}, cut ${JSON.stringify(cut.map((row) => row.cutCells))}`,
-        );
-      expect(seen.rows.length).toBeGreaterThanOrEqual(1);
+      for (const wanted of [COVER_CAP + 1, 1180, 1280]) {
+        await windowIs(1280 - (atDefault - wanted), 800);
+        const view = await viewWidth();
+        if (view < wanted || view > wanted + 1)
+          throw new Error(`Settings' view is ${view} px, not the ${wanted} px asked for`);
+        const seen = await theLimitsStacked();
+        if (seen === null) throw new Error(`the limits table is not drawn in a ${view} px view`);
+        if (seen.headings === "none")
+          throw new Error(`the table stacked in a ${view} px view, above the cover's cap`);
+        expect(seen.rows.length).toBeGreaterThanOrEqual(1);
+        const cut = seen.rows.filter((row) => row.cut);
+        if (cut.length > 0)
+          throw new Error(
+            `in a ${view} px view a cell is cut, in a frame ${seen.room.width} px wide: ${JSON.stringify(cut.map((row) => row.cutCells))}`,
+          );
+        const around = await theCover();
+        if (around.frame === null || around.column === null)
+          throw new Error(`the table's frame or its page is not drawn in a ${view} px view`);
+        // The frame keeps inside the page's column, give or take a pixel of rounding.
+        expect(around.frame.left).toBeGreaterThanOrEqual(around.column.left - 1);
+        expect(around.frame.right).toBeLessThanOrEqual(around.column.right + 1);
+        const scrolled = {
+          cover: around.cover,
+          body: around.body,
+          page: around.page,
+          document: around.document,
+        };
+        if (Object.values(scrolled).some((one) => one !== false))
+          throw new Error(
+            `in a ${view} px view something past the table's frame scrolls sideways (or is not drawn): ${JSON.stringify(scrolled)}`,
+          );
+      }
     } finally {
       await windowIs(1280, 800);
     }
