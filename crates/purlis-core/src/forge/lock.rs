@@ -100,6 +100,14 @@ pub struct Protection {
     /// gap already does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub roles_only: bool,
+    /// **The group whose protected branch rules are not read** (#9436): a GitLab project in a
+    /// group may answer to rules its group sets (Premium), which its own list of protected
+    /// branches may leave out, and which may let others push where the project's rules do not.
+    /// The lock does not read them, so it names the gap ([`Gap::GroupBranchRulesUnread`]).
+    /// `None` for a project of a user's own, and wherever a forge has no such rules (GitHub's
+    /// organization rulesets are read as rulesets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread_group_rules: Option<Named>,
 }
 
 /// **What a pipeline on a chat's branch reaches** (#7214, `docs/research/gitlab-ci-route.md`):
@@ -517,6 +525,10 @@ pub enum Gap {
     /// A protected branch rule a branch a chat makes can match: such a branch is protected, so
     /// its pipelines get the protected variables and runners.
     CiProtectedBranchPattern { rule: ProtectedPattern },
+    /// The project is in a group, whose protected branch rules (or those of a group above it)
+    /// may apply to its branches: the lock does not read them, so it cannot say none lets
+    /// someone else push (#9436).
+    GroupBranchRulesUnread { group: Named },
 }
 
 /// A ref the lock must cover, as a gap names it: a branch by name, or every tag.
@@ -857,6 +869,11 @@ fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> 
     }
     if protection.sign_in_can_bypass == Some(true) {
         gaps.insert(Gap::PersonCanBypass);
+    }
+    if let Some(group) = &protection.unread_group_rules {
+        gaps.insert(Gap::GroupBranchRulesUnread {
+            group: group.clone(),
+        });
     }
     if let Some(ci) = protection.ci.as_ref().filter(|ci| ci.on) {
         gaps.extend(

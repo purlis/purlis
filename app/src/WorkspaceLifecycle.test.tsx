@@ -953,15 +953,17 @@ describe("picking a new workspace's repos (ADR 0055)", () => {
 });
 
 describe("a workspace's settings (charter-app#280, SE-20)", () => {
-  it("open Settings at that workspace's level from its tab's menu, on that workspace's strip", async () => {
+  it("open Settings at that workspace's level from its tab's menu, over the window", async () => {
     const { calls } = core();
     render(<App />);
     await settled();
+    const before = workspaceInFront();
+    expect(before).not.toBe("beta");
 
     await menuOn("beta");
     await userEvent.click(screen.getByRole("menuitem", { name: "Settings…" }));
 
-    expect(await screen.findByRole("region", { name: "Settings · beta" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Settings" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Workspace" })).toBeChecked();
     await vi.waitFor(() =>
       expect(calls("workspace_settings").map((one) => one.args)).toContainEqual({
@@ -969,8 +971,9 @@ describe("a workspace's settings (charter-app#280, SE-20)", () => {
         workspace: "beta",
       }),
     );
-    // Filed on beta, which is now the one in front.
-    expect(workspaceInFront()).toBe("beta");
+    // The work under Settings is left as it was (#10011): no workspace is brought forward.
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(workspaceInFront()).toBe(before);
   });
 
   it("untick a repo to remove it, and show the core's refusal when it holds work", async () => {

@@ -139,6 +139,9 @@ type Core = {
   /** Writes every `plane_sidebar` answer from now on with each object's keys in reverse order:
    *  the same answer, as a core built another way could send it. */
   reverseSidebarKeys: () => void;
+  /** Says `event` with `payload` to every listener of it, as the core does (the app menu's
+   *  `settings-asked`, for one). */
+  say: (event: string, payload?: unknown) => Promise<void>;
 };
 
 /** `value` with the keys of every object in it in reverse order. */
@@ -375,6 +378,12 @@ function core(shape: Shape, answers: Answers = {}): Core {
     },
     reverseSidebarKeys: () => {
       reversed = true;
+    },
+    say: async (event, payload = null) => {
+      await act(async () => {
+        for (const handler of listening.get(event) ?? [])
+          window.__TAURI_INTERNALS__.runCallback(handler, { event, id: 1, payload });
+      });
     },
   };
 }

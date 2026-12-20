@@ -2,15 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useSyncExternalStore } from "react";
-import {
-  SETTINGS_TAB_TITLE,
-  settingsView,
-  workspaceSettingsTitle,
-  workspaceSettingsView,
-  type ViewRef,
-} from "../tabs";
 import type { EntryReferrer } from "./driver";
 import { LEVELS, type GroupLink, type Level } from "./groups";
+import { leaveSettingsFor } from "./leaving";
 
 /**
  * **Deep links into Settings** (SE-22, #1172; the spec on #558, V89c). A group's stable id
@@ -18,13 +12,11 @@ import { LEVELS, type GroupLink, type Level } from "./groups";
  * change a setting — a doctor row, a notice — names the group, and following it opens Settings
  * at that group's level with that group shown.
  *
- * **The group is not part of the view** (D-SE22a). The Settings tab is keyed by its level and
- * target (`tabs.settingsView`, `tabs.workspaceSettingsView`), so a link to a group of a level
- * whose tab is open brings that tab forward rather than opening another. Which group a tab
- * shows is held here instead, per level and target — a **place** — for as long as the window
- * runs: the group last looked at there, or the one a link last landed on. That is also how
- * each level remembers its last group (V89b, user story 31), and why it is not written to the
- * launch's record: it is this session's, not the tab's.
+ * **The group is held per level and target** (D-SE22a): Settings shows one level of one target
+ * at a time, over the window (#10011), and which group it shows there is held here — a
+ * **place** — for as long as the window runs: the group last looked at there, or the one a link
+ * last landed on. That is also how each level remembers its last group (V89b, user story 31),
+ * and why it is not written to the launch's record: it is this session's.
  */
 
 /**
@@ -138,11 +130,17 @@ export const SETTINGS_ACTION = "charter-settings-action";
 /** What a link out of Settings asked of a project's window: which project, and the row's id. */
 export type SettingsActionAsk = { plane: string; action: string };
 
-/** Asks the window of the project `plane` to run the catalogue's row `action`. */
+/** Asks the window of the project `plane` to run the catalogue's row `action`: from Settings,
+ *  once Settings has closed and the project offers it (`leaving.ts`). */
 export function askSettingsAction(plane: string, action: string): void {
-  window.dispatchEvent(
-    new CustomEvent<SettingsActionAsk>(SETTINGS_ACTION, { detail: { plane, action } }),
-  );
+  leaveSettingsFor({
+    plane,
+    row: action,
+    go: () =>
+      window.dispatchEvent(
+        new CustomEvent<SettingsActionAsk>(SETTINGS_ACTION, { detail: { plane, action } }),
+      ),
+  });
 }
 
 /**
@@ -164,9 +162,13 @@ export type ProfileSignOutAsk = { plane: string; profile: string; pool: string }
 
 /** Asks the window of the project `plane` to sign `profile` out on pool `pool`'s runner. */
 export function askProfileSignOut(plane: string, profile: string, pool: string): void {
-  window.dispatchEvent(
-    new CustomEvent<ProfileSignOutAsk>(PROFILE_SIGN_OUT, { detail: { plane, profile, pool } }),
-  );
+  leaveSettingsFor({
+    plane,
+    go: () =>
+      window.dispatchEvent(
+        new CustomEvent<ProfileSignOutAsk>(PROFILE_SIGN_OUT, { detail: { plane, profile, pool } }),
+      ),
+  });
 }
 
 /** What Sign in asked of a project's window: which project, the profile's name, the plan's
@@ -190,11 +192,15 @@ export function askProfileSignIn(
   pool?: string,
   device?: boolean,
 ): void {
-  window.dispatchEvent(
-    new CustomEvent<ProfileSignInAsk>(PROFILE_SIGN_IN, {
-      detail: { plane, profile, provider, pool, device },
-    }),
-  );
+  leaveSettingsFor({
+    plane,
+    go: () =>
+      window.dispatchEvent(
+        new CustomEvent<ProfileSignInAsk>(PROFILE_SIGN_IN, {
+          detail: { plane, profile, provider, pool, device },
+        }),
+      ),
+  });
 }
 
 /**
@@ -217,7 +223,10 @@ export type ThemeChatAsk = {
 
 /** Asks the window of the project `ask.plane` to open a theme chat. */
 export function askThemeChat(ask: ThemeChatAsk): void {
-  window.dispatchEvent(new CustomEvent<ThemeChatAsk>(THEME_CHAT, { detail: ask }));
+  leaveSettingsFor({
+    plane: ask.plane,
+    go: () => window.dispatchEvent(new CustomEvent<ThemeChatAsk>(THEME_CHAT, { detail: ask })),
+  });
 }
 
 /** The catalogue's rows a link out of Settings runs, by the ids `actions.ts` gives them. */
@@ -248,38 +257,11 @@ export function forgetGroups(): void {
 }
 
 /**
- * **Where a link lands in a project's window**: the place it is remembered at, and the Settings
- * tab to open or bring forward — its view, its title and, for a workspace's, the workspace whose
- * strip it is filed on. `undefined` for a link this window cannot follow: a group of no level
- * it offers, or a workspace's group with no workspace named.
- */
-export function landing(
-  link: SettingsLink,
-  plane: string,
-): { place: string; view: ViewRef; title: string; workspace?: string } | undefined {
-  const level = levelOf(link.group);
-  if (level === "you" || level === "project")
-    return {
-      place: settingsPlace(level, plane),
-      view: settingsView(level),
-      title: SETTINGS_TAB_TITLE,
-    };
-  if (level === "workspace" && link.workspace !== undefined)
-    return {
-      place: settingsPlace(level, plane, link.workspace),
-      view: workspaceSettingsView(link.workspace),
-      title: workspaceSettingsTitle(link.workspace),
-      workspace: link.workspace,
-    };
-  return undefined;
-}
-
-/**
  * **Where a referrer changed at another level is followed** (#1241, D-1241-5): a collection's
  * refusal names what uses an entry, and one kept somewhere other than the entry's own level
  * says which level and which workspace or persona. A persona's is its tab, through the
  * catalogue's row ({@link showPersona}); a group of another level's Settings is a link, which
- * the project's window lands through {@link landing}.
+ * the window shows through `show.ts`.
  *
  * `undefined` for a referrer at the entry's own level (no `level`, as every referrer was before
  * #1241): its group opens in the tab it was refused in. `null` for one that names a level and

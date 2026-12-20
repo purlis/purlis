@@ -70,6 +70,7 @@ pub(crate) const GITLAB_SCENES: &[&str] = &[
     "deploy_key",
     "default_branch",
     "wildcard",
+    "wildcard_overlap",
     "publishing",
     "tags",
     "tags_nested",
@@ -111,6 +112,52 @@ pub(crate) const GITLAB_SCENES: &[&str] = &[
     "ci_off_wide_rule",
     "ci_variables_page_cap",
     "ci_runners_page_cap",
+    "group_rules",
+    "page_said",
+    "page_unsaid",
+    "page_contradicts",
+];
+
+/// **The GitLab doc shape class each GitLab lock recording stands for** (#9436), as its `shape`
+/// names it: what part of GitLab's documented answers the row pins, so a live probe settles a
+/// class at once, not one row at a time.
+const GITLAB_SHAPES: &[(&str, &str)] = &[
+    (
+        "access-levels",
+        "protected_branches.md, protected_tags.md: who an access level entry names (a role, a \
+         user, a group, a deploy key, no one), and projects.md's permissions",
+    ),
+    (
+        "branch-exact",
+        "protected_branches.md: a rule naming a branch by its name, or no rule at all",
+    ),
+    (
+        "branch-wildcard",
+        "protected_branches.md, wildcard protected branches: a `*` names a branch within one \
+         `/`-separated part; one only a `*` past a `/` names reads as not covered",
+    ),
+    (
+        "tag-some",
+        "protected_tags.md: a tag rule other than `*`, which names only some tags",
+    ),
+    (
+        "unread-or-unknown",
+        "a read the sign-in is refused, or an answer in words purlis does not know: cannot read",
+    ),
+    (
+        "paging",
+        "pagination: `x-next-page` says where a list ends; a full page that does not say, or a \
+         page that contradicts itself, cannot be read",
+    ),
+    (
+        "ci-route",
+        "projects.md, project_level_variables.md, runners.md: the CI route",
+    ),
+    (
+        "group-rules",
+        "a project in a group, whose protected branch rules (group protected branches, Premium) \
+         and variables the lock does not read",
+    ),
 ];
 
 /// The lock scenes of `kind` (`github` or `gitlab`).
@@ -237,6 +284,26 @@ fn every_lock_scene_is_listed_once_and_its_recording_is_on_disk() {
             let file = recordings().join(kind).join(format!("lock.{scene}.json"));
             assert!(file.is_file(), "{kind}: no recording for lock.{scene}");
         }
+    }
+}
+
+/// **Every GitLab lock recording names the doc shape class it stands for** (#9436): one of
+/// [`GITLAB_SHAPES`], so that what a live probe confirms or refutes is known per class.
+#[test]
+fn every_gitlab_lock_recording_names_the_doc_shape_class_it_stands_for() {
+    purlis_core::unsteered!();
+    let lock_facts = std::iter::once("lock_facts".to_owned());
+    for name in GITLAB_SCENES
+        .iter()
+        .map(|scene| format!("lock.{scene}"))
+        .chain(lock_facts)
+    {
+        let recording: Value = serde_json::from_str(&recording("gitlab", &name)).unwrap();
+        let shape = recording["shape"].as_str();
+        assert!(
+            GITLAB_SHAPES.iter().any(|(class, _)| Some(*class) == shape),
+            "gitlab/{name}.json names the shape {shape:?}, none of GITLAB_SHAPES"
+        );
     }
 }
 
@@ -1015,14 +1082,14 @@ mod gitlab {
         }
     }
 
-    /// GitLab's `*` runs past a `/`, where GitHub's stops: `release/*` protects
-    /// `release/v1/next` on GitLab.
+    /// `release/*` names `release/next` whichever way GitLab's `*` reads a `/`, so it covers
+    /// that publishing branch.
     #[test]
-    fn a_gitlab_wildcard_protects_a_publishing_branch_nested_below_it() {
+    fn a_gitlab_wildcard_protects_a_publishing_branch_within_one_part() {
         purlis_core::unsteered!();
         for how in HOWS {
             assert_eq!(
-                lock_of("wildcard", how, &["release/v1/next"]).state,
+                lock_of("wildcard", how, &["release/next"]).state,
                 with_the_person(vec![
                     maintainers(main_rule()),
                     maintainers((
@@ -1032,11 +1099,10 @@ mod gitlab {
                             Target::Branch,
                             "protected branch release/*",
                         ),
-                        covers(&["refs/heads/release/v1/next"]),
+                        covers(&["refs/heads/release/next"]),
                     )),
                     maintainers(tags_rule()),
-                    // `release/*` covers the publishing branch, and any branch a chat makes
-                    // under it is protected too (#7214).
+                    // A branch a chat makes under `release/*` is protected too (#7214).
                     Gap::CiProtectedBranchPattern {
                         rule: ProtectedPattern {
                             id: 2,
@@ -1044,6 +1110,81 @@ mod gitlab {
                         },
                     },
                 ])
+            );
+        }
+    }
+
+    /// **A `*` that would have to run past a `/` covers nothing** (#9436): GitLab documents
+    /// that its `*` does, but no answer recorded from a GitLab shows it, so `release/*` is not
+    /// read as protecting `release/v1/next`, which reads outside every rule.
+    #[test]
+    fn a_gitlab_wildcard_never_reads_as_protecting_a_branch_nested_below_it() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("wildcard", how, &["release/v1/next"]).state,
+                with_the_person(vec![
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                    Gap::PublishingBranchOutside {
+                        branch: "release/v1/next".to_owned()
+                    },
+                    Gap::CiProtectedBranchPattern {
+                        rule: ProtectedPattern {
+                            id: 2,
+                            pattern: "release/*".to_owned(),
+                        },
+                    },
+                ])
+            );
+        }
+    }
+
+    /// **A wider rule's Developers count on a nested branch an exact rule covers** (#10044's
+    /// review, H1): `team/a/release` is held for Maintainers by its own rule, and `team/*`, which
+    /// GitLab documents as naming it too, lets Developers push. GitLab grants the most permissive
+    /// rule that names a branch, so with every Maintainer gap accepted the lock still reads not
+    /// locked, with the Developers named: never locked on the narrow reading alone.
+    #[test]
+    fn a_wider_gitlab_rules_developers_keep_a_nested_branch_its_exact_rule_covers_not_locked() {
+        purlis_core::unsteered!();
+        let exact = (
+            ruleset(
+                RulesetId::Id(2),
+                Level::Repository,
+                Target::Branch,
+                "protected branch team/a/release",
+            ),
+            covers(&["refs/heads/team/a/release"]),
+        );
+        let team = (
+            ruleset(
+                RulesetId::Id(3),
+                Level::Repository,
+                Target::Branch,
+                "protected branch team/*",
+            ),
+            covers(&["refs/heads/team/a/release"]),
+        );
+        let accepted = vec![
+            Gap::PersonCanBypass,
+            maintainers(main_rule()),
+            maintainers(exact),
+            maintainers(team.clone()),
+            maintainers(tags_rule()),
+        ];
+        for how in HOWS {
+            let state = lock::read(
+                &facts("wildcard_overlap", how, &["team/a/release"]),
+                &accepted,
+            )
+            .state;
+            let LockState::NotLocked { open, .. } = &state else {
+                panic!("{state:?} is not not locked");
+            };
+            assert_eq!(
+                open,
+                &[past(team.clone(), role("developer"), BypassMode::Always)]
             );
         }
     }
@@ -1215,6 +1356,83 @@ mod gitlab {
                 "no_permissions",
                 how,
                 &["reading acme/app", "what the sign-in may do"],
+            );
+        }
+    }
+
+    /// **A project in a group never reads as if its group's rules were read** (#9436): a group
+    /// may set protected branch rules (Premium) that the project's list leaves out and that let
+    /// others push. They are not read, so the group is named, with CI/CD off as well as on.
+    #[test]
+    fn a_gitlab_project_in_a_group_names_its_groups_branch_rules_unread() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let lock = lock_of("group_rules", how, &[]);
+            assert_eq!(
+                lock.state,
+                with_the_person(vec![
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                    Gap::GroupBranchRulesUnread {
+                        group: named(7, "acme"),
+                    },
+                ])
+            );
+        }
+    }
+
+    /// **Where a list ends is GitLab's `x-next-page` to say** (#9436): a host that serves one
+    /// rule a page has its second page read, and no page past the one it says is the last.
+    #[test]
+    fn a_gitlab_list_is_read_to_the_page_x_next_page_says_is_the_last() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("page_said", how, &["nightly"]).state,
+                with_the_person(vec![
+                    maintainers(main_rule()),
+                    maintainers((
+                        ruleset(
+                            RulesetId::Id(2),
+                            Level::Repository,
+                            Target::Branch,
+                            "protected branch nightly",
+                        ),
+                        covers(&["refs/heads/nightly"]),
+                    )),
+                    maintainers(tags_rule()),
+                ])
+            );
+        }
+    }
+
+    /// A full page that does not say whether another follows could be a list cut short.
+    #[test]
+    fn a_full_gitlab_page_that_does_not_say_whether_another_follows_cannot_be_read() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            cannot_read(
+                "page_unsaid",
+                how,
+                &[
+                    "protected branches of acme/app",
+                    "a full page 1 without saying whether another follows",
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn a_gitlab_page_whose_x_next_page_skips_a_page_cannot_be_read() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            cannot_read(
+                "page_contradicts",
+                how,
+                &[
+                    "protected branches of acme/app",
+                    "the page after page 1 is \"3\"",
+                ],
             );
         }
     }
@@ -1412,7 +1630,8 @@ mod gitlab {
         }
 
         /// A project in a group gets the variables its groups hand down, which the lock does
-        /// not read: unread, never shown as none.
+        /// not read: unread, never shown as none. Its group's protected branch rules are
+        /// unread too (#9436).
         #[test]
         fn a_gitlab_project_in_a_group_reads_its_groups_variables_unread() {
             purlis_core::unsteered!();
@@ -1420,9 +1639,14 @@ mod gitlab {
                 let state = lock_of("ci_group", how, &[]).state;
                 assert_eq!(
                     state,
-                    with(vec![Gap::CiGroupVariablesUnread {
-                        group: named(7, "acme"),
-                    }])
+                    with(vec![
+                        Gap::CiGroupVariablesUnread {
+                            group: named(7, "acme"),
+                        },
+                        Gap::GroupBranchRulesUnread {
+                            group: named(7, "acme"),
+                        },
+                    ])
                 );
                 let LockState::NotLocked { open, .. } = &state else {
                     unreachable!()
@@ -1850,7 +2074,10 @@ mod agreeing {
         ("gitlab", "group", Seen::Protects),
         ("gitlab", "deploy_key", Seen::Protects),
         ("gitlab", "default_branch", Seen::None),
-        ("gitlab", "wildcard", Seen::Protects),
+        // #9436: `release/*` is not read as covering `release/v1/next`.
+        ("gitlab", "wildcard", Seen::None),
+        // #10044 H1: `team/a/release` is covered by its exact rule.
+        ("gitlab", "wildcard_overlap", Seen::Protects),
         ("gitlab", "publishing", Seen::None),
         ("gitlab", "tags", Seen::Protects),
         ("gitlab", "tags_nested", Seen::Protects),
@@ -1892,6 +2119,10 @@ mod agreeing {
         ("gitlab", "ci_off_wide_rule", Seen::Protects),
         ("gitlab", "ci_variables_page_cap", Seen::Unknown),
         ("gitlab", "ci_runners_page_cap", Seen::Unknown),
+        ("gitlab", "group_rules", Seen::Protects),
+        ("gitlab", "page_said", Seen::Protects),
+        ("gitlab", "page_unsaid", Seen::Unknown),
+        ("gitlab", "page_contradicts", Seen::Unknown),
     ];
 
     pub(super) fn kind(kind: &str) -> Kind {
@@ -1906,6 +2137,7 @@ mod agreeing {
         let branches: &[&str] = match (kind, scene) {
             ("github", "publishing") => &["gh-pages"],
             ("gitlab", "wildcard") => &["release/v1/next"],
+            ("gitlab", "wildcard_overlap") => &["team/a/release"],
             ("gitlab", "publishing") => &["pages"],
             _ => &[],
         };

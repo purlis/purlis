@@ -57,7 +57,8 @@ pub struct ChatNoticed {
     pub lock_unread: Vec<crate::lockwarning::RepoLockUnread>,
     /// **The newest run its runner refused of a program its persona declares no tool for**
     /// (#9736), with the line that would declare it: a standing fault its pane says in a Notice
-    /// until it is dismissed or the chat closes. One per chat, so a runner can't fill the window.
+    /// until it is dismissed, the chat closes or the project's file comes to declare the program
+    /// for its persona (#10010). One per chat, so a runner can't fill the window.
     pub undeclared: Option<UndeclaredProgram>,
 }
 
@@ -153,6 +154,16 @@ pub struct Noticed {
     said: Mutex<HashMap<u32, Said>>,
     /// When each chat's last report of an undeclared run was taken ([`Self::undeclared_due`]).
     undeclared_at: Mutex<HashMap<u32, std::time::Instant>>,
+    /// The reading of the project's file for the undeclared Notices ([`Self::project_moved`]).
+    reading: Mutex<Reading>,
+}
+
+/// **Whether the project's file is being read for the undeclared Notices** (#10010), and whether
+/// a change came while it was: one thread a project, never one an event.
+#[derive(Debug, Default)]
+struct Reading {
+    runs: bool,
+    owed: bool,
 }
 
 /// **The least time between two reports of an undeclared run taken for one chat** (#9736): one
@@ -190,6 +201,7 @@ impl Noticed {
             limits: Mutex::new(HashMap::new()),
             said: Mutex::new(HashMap::new()),
             undeclared_at: Mutex::new(HashMap::new()),
+            reading: Mutex::new(Reading::default()),
         }
     }
 
@@ -313,6 +325,105 @@ impl Noticed {
     /// report again tells nothing and a runner can't stack Notices on the chat.
     pub fn undeclared(&self, chat: u32, shown: UndeclaredProgram) {
         self.tell_if_changed(chat, |said| said.undeclared = Some(shown));
+    }
+
+    /// **The watcher said the project moved on disk** (#10010): where the change may be the
+    /// project's file ([`crate::dispatchgrants::concerns_grants`]) and a chat shows an undeclared
+    /// Notice, the file is read again off the watcher's thread, and each Notice whose program is
+    /// declared now for the persona it was shown under goes ([`Self::declared_since`]).
+    ///
+    /// It reads this machine's copy of the file, which a runner's own clone may not have pulled
+    /// yet: then the runner refuses again and the Notice comes back, which only shows advice
+    /// again. And it goes once the program is declared, before this machine's Allow arms it, as
+    /// #10010 asks: the runner's refusal then is of a tool declared and not armed, which is no
+    /// undeclared run.
+    pub fn project_moved(self: &Arc<Self>, what: Option<&[purlis_core::planechange::Change]>) {
+        if !crate::dispatchgrants::concerns_grants(what) || !self.shows_an_undeclared() {
+            return;
+        }
+        let Some(root) = self
+            .held
+            .get()
+            .and_then(Weak::upgrade)
+            .map(|held| held.root().to_path_buf())
+        else {
+            return;
+        };
+        // One reading at a time for the project: a change while one runs is read once after it.
+        if !self.reading_starts() {
+            return;
+        }
+        let noticed = Arc::clone(self);
+        let spawned = std::thread::Builder::new()
+            .name("purlis-undeclared".to_owned())
+            .spawn(move || {
+                loop {
+                    noticed.declared_since(&|persona, program| {
+                        purlis_core::settings::declaring::declared(&root, persona, program)
+                    });
+                    if !noticed.reading_again() {
+                        break;
+                    }
+                }
+            });
+        if let Err(why) = spawned {
+            *held_lock(&self.reading) = Reading::default();
+            // Not read now: the Notice stays until it is dismissed, or the file's next change.
+            tracing::warn!("purlis: the undeclared Notices were not checked again ({why})");
+        }
+    }
+
+    /// **Whether a reading of the project's file for the undeclared Notices starts now**
+    /// ([`Self::project_moved`]): not while one runs, which then reads once more as it ends.
+    fn reading_starts(&self) -> bool {
+        let mut reading = held_lock(&self.reading);
+        if reading.runs {
+            reading.owed = true;
+            return false;
+        }
+        reading.runs = true;
+        true
+    }
+
+    /// **Whether the reading that just ended reads again**: where a change came while it ran.
+    /// Otherwise it ends, and the next change starts one.
+    fn reading_again(&self) -> bool {
+        let mut reading = held_lock(&self.reading);
+        if std::mem::take(&mut reading.owed) {
+            return true;
+        }
+        reading.runs = false;
+        false
+    }
+
+    /// Whether any chat shows an undeclared Notice now.
+    fn shows_an_undeclared(&self) -> bool {
+        held_lock(&self.said)
+            .values()
+            .any(|said| said.undeclared.is_some())
+    }
+
+    /// **Each chat's undeclared Notice whose program `declared` says is declared now goes**
+    /// (#10010): asked with the persona it was shown under and its program, and dropped only where
+    /// it is still the one shown when the answer comes. One that names no program stays, since
+    /// it showed no line to add.
+    pub fn declared_since(&self, declared: &dyn Fn(&str, &str) -> bool) {
+        let shown: Vec<(u32, UndeclaredProgram)> = held_lock(&self.said)
+            .iter()
+            .filter_map(|(chat, said)| Some((*chat, said.undeclared.clone()?)))
+            .collect();
+        for (chat, one) in shown {
+            let Some(program) = one.program.as_deref() else {
+                continue;
+            };
+            if declared(&one.persona, program) {
+                self.tell_if_changed(chat, |said| {
+                    if said.undeclared.as_ref() == Some(&one) {
+                        said.undeclared = None;
+                    }
+                });
+            }
+        }
     }
 
     /// **Whether a report of an undeclared run for chat `chat` is taken now** (#9736): not where

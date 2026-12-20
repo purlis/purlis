@@ -2403,8 +2403,7 @@ describe("the window the stored arrangement asks for", () => {
       // (#1673).
       regions: arrangement,
       projects: { [PLANE]: { regions: arrangement } },
-      // The machine's text sizes share the file (charter-app#283), written as they stand.
-      text: { window: 14, terminal: 13 },
+      // Only what the change changed (#9988): the text sizes beside it are the file's to keep.
     });
   });
 });

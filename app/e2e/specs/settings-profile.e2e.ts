@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { $, browser, expect } from "@wdio/globals";
 import { closesTheTabsItOpens } from "../reach.js";
-import { SETTINGS_GROUPS, openProjectSettings } from "../settingsTab.js";
+import { SETTINGS_GROUPS, openProjectSettings } from "../settings.js";
 import { theProfilesWrapper } from "../harness.js";
 
 /**
@@ -22,8 +22,8 @@ import { theProfilesWrapper } from "../harness.js";
  * window reads back what they wrote, page and all. `ProfilesCollection.test.tsx` holds the rest.
  *
  * **It leaves the window and the project as it found them**: one app process serves the whole
- * run, so `charter.local.toml` is put back byte for byte whatever happened, and a Settings tab
- * this spec opened is closed.
+ * run, so `charter.local.toml` is put back byte for byte whatever happened, and Settings, which
+ * this spec opened, is left with Done.
  */
 
 const NAME = "e2e-profile";
