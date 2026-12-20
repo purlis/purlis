@@ -633,15 +633,52 @@ fn creation_script_from(kept: &TheirsKept, config_root: Option<&Path>) -> String
 /// its lock, every other key kept as the file has it (#9988).
 ///
 /// `text` is the patch as JSON text, a key sent as `null` taken out; the core parses it and
-/// writes the document out itself, so what lands on disk is always a document purlis wrote.
+/// writes the document out itself, so what lands on disk is always a document purlis wrote. Once
+/// it has landed, and still under the file's lock, every window is told `layout-changed` with
+/// the patch and this window's label, so the others put it in force in the order the file took
+/// the writes.
 #[tauri::command]
 #[specta::specta]
-pub async fn write_layout(text: String) -> Result<(), String> {
+pub async fn write_layout(window: tauri::Window, text: String) -> Result<(), String> {
+    use tauri::Manager as _;
     let root = config_root()?;
-    tauri::async_runtime::spawn_blocking(move || windowprefs::write_layout(&root, &text))
+    let app = window.app_handle().clone();
+    let from = window.label().to_owned();
+    tauri::async_runtime::spawn_blocking(move || keep_layout(&app, &root, Some(&from), &text))
         .await
         .map_err(|err| format!("keeping the layout did not finish: {err}"))?
         .map_err(|err| err.to_string())
+}
+
+/// **A layout changed** (#9988): what every window hears once a write landed (`regions.ts`'s
+/// `LAYOUT_CHANGED`).
+pub(crate) const LAYOUT_CHANGED: &str = "layout-changed";
+
+/// **Who wrote, for a session link's client**: a label no window has, so every window takes in
+/// what the client wrote, and none mistakes it for its own.
+pub(crate) const LINK_CLIENT: &str = "session-link";
+
+/// What [`LAYOUT_CHANGED`] carries: who wrote, and the patch, less the dismissals.
+#[derive(Clone, serde::Serialize)]
+struct LayoutChanged<'a> {
+    from: &'a str,
+    patch: &'a serde_json::Value,
+}
+
+/// Writes the patch `text` into the layout under `root` and, under the file's lock once it has
+/// landed, tells every window [`LAYOUT_CHANGED`]: from the window labelled `from`, or, with no
+/// window, from [`LINK_CLIENT`].
+fn keep_layout<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    root: &Path,
+    from: Option<&str>,
+    text: &str,
+) -> std::io::Result<()> {
+    use tauri::Emitter as _;
+    let from = from.unwrap_or(LINK_CLIENT);
+    windowprefs::write_layout_then(root, text, |patch| {
+        let _ = app.emit(LAYOUT_CHANGED, LayoutChanged { from, patch });
+    })
 }
 
 /// Moves the arrangement web storage held into the layout file — **only when there is no file
@@ -2104,5 +2141,65 @@ mod tests {
             took[took.len() - 1].0
         );
         assert!(median < std::time::Duration::from_secs(2), "{median:?}");
+    }
+
+    // ------------------------------------------------------------- layout-changed (#9988)
+
+    /// Every `layout-changed` the app told, as JSON, for the keeps `keep` makes.
+    fn told_for(
+        keep: impl FnOnce(&tauri::AppHandle<tauri::test::MockRuntime>),
+    ) -> Vec<serde_json::Value> {
+        use tauri::Listener as _;
+        let app = tauri::test::mock_builder()
+            .build(tauri_context!(test = true))
+            .expect("the app builds");
+        let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = told.clone();
+        app.listen_any(LAYOUT_CHANGED, move |event| {
+            heard
+                .lock()
+                .unwrap()
+                .push(serde_json::from_str::<serde_json::Value>(event.payload()).unwrap());
+        });
+        keep(app.handle());
+        told.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_layout_write_is_told_to_every_window_with_the_writer_and_the_patch() {
+        let home = tempfile::tempdir().unwrap();
+        let told = told_for(|app| {
+            keep_layout(
+                app,
+                home.path(),
+                Some("window-2"),
+                r#"{"version":2,"rail":"auto","dismissed":{"/p":["c"]}}"#,
+            )
+            .expect("kept");
+        });
+        assert_eq!(
+            told,
+            [serde_json::json!({"from": "window-2", "patch": {"version": 2, "rail": "auto"}})]
+        );
+    }
+
+    #[test]
+    fn a_session_link_clients_write_is_told_from_a_label_no_window_has() {
+        let home = tempfile::tempdir().unwrap();
+        let told = told_for(|app| {
+            keep_layout(app, home.path(), None, r#"{"version":2,"rail":"auto"}"#).expect("kept");
+        });
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0]["from"], LINK_CLIENT);
+        assert!(!crate::windows::is_charter_window(LINK_CLIENT));
+    }
+
+    #[test]
+    fn a_refused_layout_write_is_told_to_nobody() {
+        let home = tempfile::tempdir().unwrap();
+        let told = told_for(|app| {
+            keep_layout(app, home.path(), Some("main"), r#"{"version":9}"#).expect_err("refused");
+        });
+        assert_eq!(told, Vec::<serde_json::Value>::new());
     }
 }

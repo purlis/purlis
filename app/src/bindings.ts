@@ -6499,7 +6499,10 @@ export const commands = {
 	 *  its lock, every other key kept as the file has it (#9988).
 	 * 
 	 *  `text` is the patch as JSON text, a key sent as `null` taken out; the core parses it and
-	 *  writes the document out itself, so what lands on disk is always a document purlis wrote.
+	 *  writes the document out itself, so what lands on disk is always a document purlis wrote. Once
+	 *  it has landed, and still under the file's lock, every window is told `layout-changed` with
+	 *  the patch and this window's label, so the others put it in force in the order the file took
+	 *  the writes.
 	 */
 	writeLayout: (text: string) => typedError<null, string>(__TAURI_INVOKE("write_layout", { text })),
 	/**
