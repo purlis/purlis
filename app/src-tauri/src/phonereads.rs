@@ -658,6 +658,31 @@ mod tests {
     }
 
     #[test]
+    fn a_phones_snooze_that_would_not_hold_leaves_the_windows_snooze_of_the_chat_as_it_was() {
+        let (_dir, root, store) = records();
+        store
+            .snooze(
+                &root,
+                [(3, vec!["A".to_owned()])].into_iter().collect(),
+                None,
+            )
+            .expect("the window's snooze");
+
+        let outcome = mark_in(
+            Some(&store),
+            &root,
+            &a_mark(PhoneMark::Snoozed { until: 90 }),
+            &["A".to_owned()],
+            &["A".to_owned()],
+            100,
+        );
+
+        assert!(matches!(outcome, AskOutcome::Refused { .. }), "{outcome:?}");
+        assert!(still_snoozed(&store, &root, &["A"], 100));
+        assert_eq!(store.snoozed(&root)[&3].until, None);
+    }
+
+    #[test]
     fn a_phones_seen_mark_is_the_key_the_window_notes_an_ask_seen_by() {
         let (_dir, root, store) = records();
 
