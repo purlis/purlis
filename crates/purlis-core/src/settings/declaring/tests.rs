@@ -313,3 +313,53 @@ fn a_line_that_only_looks_like_the_declaration_declares_nothing() {
     .unwrap();
     assert!(declared(project.path(), "devops", "psql"));
 }
+
+/// **The line in place waits for this machine's Allow, and only that Allow arms it** (#10050):
+/// read as Settings' Allow of the persona's hosts and tools is kept, for the list as it is now.
+/// A list changed since waits for the Allow again, and another persona's tools never stand in.
+#[test]
+fn a_declared_line_waits_for_the_allow_and_is_armed_once_the_list_as_it_is_is_allowed() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("charter.toml");
+    let line = r#"psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }"#;
+    std::fs::write(&manifest, "[sandbox]\nmode = \"on\"\n").unwrap();
+    assert_eq!(
+        standing(project.path(), "devops", "psql"),
+        Standing::Undeclared
+    );
+
+    let declared = format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{line}\n");
+    std::fs::write(&manifest, &declared).unwrap();
+    assert_eq!(
+        standing(project.path(), "devops", "psql"),
+        Standing::WaitsForTheAllow
+    );
+
+    let allow = |root: &Path| {
+        let shown = crate::sandbox::persona::shown(root)
+            .into_iter()
+            .find(|one| one.persona == "devops")
+            .expect("devops's list is shown for its Allow");
+        crate::sandbox::local::allow_persona_hosts(root, "devops", &shown.digest).unwrap();
+    };
+    allow(project.path());
+    assert_eq!(standing(project.path(), "devops", "psql"), Standing::Armed);
+    assert_eq!(
+        standing(project.path(), "ops", "psql"),
+        Standing::Undeclared,
+        "another persona's"
+    );
+
+    // Another tool joins the list: the Allow kept is of the old one, so it grants nothing.
+    std::fs::write(
+        &manifest,
+        format!(
+            "{declared}pg_dump = {{ vault = \"db\", as = \"PGPASSWORD env\", key = \"pass\" }}\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        standing(project.path(), "devops", "psql"),
+        Standing::WaitsForTheAllow
+    );
+}

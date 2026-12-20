@@ -39,6 +39,7 @@ const PSQL: UndeclaredProgram = {
   table: "[sandbox.personas.devops.tools]",
   file: "purlis.toml",
   dropped: [],
+  waits_for_the_allow: false,
 };
 
 const tell = (undeclared: UndeclaredProgram | null) =>
@@ -107,6 +108,37 @@ describe("UndeclaredProgramNotice (#9736)", () => {
     expect(document.body.textContent).toContain("not a plain program name");
     // Said once, in the core's sentence, not again in the Notice's own.
     expect(document.body.textContent).not.toContain("There is no line to show for it");
+  });
+
+  it("says only the Allow is left once the line is in place, with Sandbox settings and nothing to copy (#10050)", async () => {
+    held.undeclared = { ...PSQL, waits_for_the_allow: true };
+    render(<UndeclaredProgramNotice plane="/p" session={4} />);
+    const said = document.body.textContent;
+    expect(said).toContain("This chat's runner did not run psql.");
+    expect(said).toContain(
+      "Its line is in place under [sandbox.personas.devops.tools] in purlis.toml",
+    );
+    expect(said).toContain("only the Allow is left");
+    expect(said).toContain("allow devops's hosts and tools in Sandbox settings");
+    expect(said).not.toContain("declares no tool for it");
+    expect(screen.queryByTestId("undeclared-line")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy the line" })).toBeNull();
+    // The Notice grants nothing: its only ways are Sandbox settings and Dismiss.
+    expect(screen.queryByRole("button", { name: /Allow/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Run/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Open Sandbox settings" }));
+    expect(showSettingsLink).toHaveBeenCalledWith({ group: "project.sandbox" }, "/p", {
+      plane: "/p",
+      chat: 4,
+    });
+  });
+
+  it("goes once the Allow is given and the core tells no undeclared run (#10050)", async () => {
+    held.undeclared = { ...PSQL, waits_for_the_allow: true };
+    render(<UndeclaredProgramNotice plane="/p" session={4} />);
+    expect(screen.getByText(/only the Allow is left/)).toBeTruthy();
+    tell(null);
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("is put away by Dismiss and brought back by another refused program", async () => {

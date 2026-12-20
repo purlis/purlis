@@ -328,10 +328,12 @@ fn an_undeclared_run_reported_again_at_once_is_not_taken() {
     assert!(noticed.undeclared_due(CHAT));
 }
 
-/// **The Notice goes once its program is declared for the persona it was shown under** (#10010),
-/// and only then: a program still undeclared, or declared under another persona, keeps it.
+/// **The Notice says only the Allow is left once its program is declared for the persona it was
+/// shown under, and goes once it is armed** (#10010, #10050), and only then: a program still
+/// undeclared, or declared under another persona, keeps it as it was.
 #[test]
-fn an_undeclared_notice_goes_once_its_program_is_declared_for_its_persona() {
+fn an_undeclared_notice_waits_for_the_allow_once_declared_and_goes_once_armed() {
+    use purlis_core::settings::declaring::Standing;
     let (noticed, told) = noticed();
     let shown = undeclared_shown(
         running_as("devops", "devops"),
@@ -340,24 +342,72 @@ fn an_undeclared_notice_goes_once_its_program_is_declared_for_its_persona() {
         &|_, _| true,
     )
     .expect("shown");
-    noticed.undeclared(CHAT, shown);
+    assert!(!shown.waits_for_the_allow, "undeclared as reported");
+    noticed.undeclared(CHAT, shown.clone());
 
-    noticed.declared_since(&|persona, program| persona == "ops" && program == "psql");
-    noticed.declared_since(&|_, program| program == "mysql");
-    assert!(noticed.all()[0].undeclared.is_some(), "still undeclared");
+    let only = |persona: &'static str, program: &'static str, then: Standing| {
+        move |asked_persona: &str, asked_program: &str| {
+            if asked_persona == persona && asked_program == program {
+                then
+            } else {
+                Standing::Undeclared
+            }
+        }
+    };
+    noticed.stood_since(&only("ops", "psql", Standing::Armed));
+    noticed.stood_since(&only("devops", "mysql", Standing::Armed));
+    assert_eq!(
+        noticed.all()[0].undeclared.as_ref(),
+        Some(&shown),
+        "still undeclared"
+    );
 
-    noticed.declared_since(&|persona, program| persona == "devops" && program == "psql");
+    noticed.stood_since(&only("devops", "psql", Standing::WaitsForTheAllow));
+    let waiting = noticed.all()[0].undeclared.clone().expect("kept");
+    assert!(waiting.waits_for_the_allow, "only the Allow is left");
+    assert_eq!(
+        UndeclaredProgram {
+            waits_for_the_allow: false,
+            ..waiting
+        },
+        shown,
+        "nothing else of it changed"
+    );
+    noticed.stood_since(&only("devops", "psql", Standing::WaitsForTheAllow));
+    assert_eq!(told.lock().expect("held").len(), 2, "said once");
+
+    noticed.stood_since(&only("devops", "psql", Standing::Armed));
     assert!(noticed.all().is_empty(), "nothing else was said of it");
     let told = told.lock().expect("held");
-    assert_eq!(told.len(), 2);
-    assert_eq!(told[1].undeclared, None);
+    assert_eq!(told.len(), 3);
+    assert_eq!(told[2].undeclared, None);
+}
+
+/// A Notice that names no program showed no line, so no reading takes it down or rewords it.
+#[test]
+fn an_undeclared_notice_naming_no_program_stays_whatever_is_armed() {
+    use purlis_core::settings::declaring::Standing;
+    let (noticed, _told) = noticed();
+    let mut asked = undeclared_asked("devops");
+    asked.program = "sh -c".into();
+    let shown = undeclared_shown(
+        running_as("devops", "devops"),
+        &asked,
+        "purlis.toml",
+        &|_, _| true,
+    )
+    .expect("shown");
+    assert_eq!(shown.program, None);
+    noticed.undeclared(CHAT, shown.clone());
+    noticed.stood_since(&|_, _| Standing::Armed);
+    assert_eq!(noticed.all()[0].undeclared, Some(shown));
 }
 
 /// Where no chat shows an undeclared Notice, nothing is read for a change of the project's file.
 #[test]
 fn with_no_undeclared_notice_nothing_is_read_for_a_declaration() {
     let (noticed, _told) = noticed();
-    noticed.declared_since(&|_, _| panic!("nothing to read"));
+    noticed.stood_since(&|_, _| panic!("nothing to read"));
 }
 
 /// **One reading of the project's file at a time** (#10010): a change while one runs starts none,
