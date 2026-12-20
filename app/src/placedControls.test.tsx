@@ -83,18 +83,40 @@ function Result({ words, project = PLANE }: { words: string; project?: string })
 function SettingAt({ group, id }: { group: SettingsGroup; id: string }) {
   const setting = group.settings.find((one) => one.id === id) as LiveSetting;
   const { control } = setting.useControl();
-  return <Row id={id}>{control({ id: "row", labelledBy: "row-label" })}</Row>;
+  return (
+    <Row id={id} page={group.label}>
+      {control({ id: "row", labelledBy: "row-label" })}
+    </Row>
+  );
 }
 
 /** A setting's row in a Settings tab at You, which lands the keyboard a link asks for. */
-function Row({ id, at = YOU, children }: { id: string; at?: string; children: ReactNode }) {
+function Row({
+  id,
+  at = YOU,
+  page,
+  children,
+}: {
+  id: string;
+  at?: string;
+  /** The group's page the row stands on, under its heading, as Settings draws it. */
+  page?: string;
+  children: ReactNode;
+}) {
   const holder = useRef<HTMLDivElement>(null);
   useEnteringFocus(at, holder);
   return (
     <div ref={holder}>
-      <div data-setting={id}>
-        <div className="ui-setting-control">{children}</div>
-      </div>
+      <section className="ui-setting-page" aria-labelledby={`${id}-page`}>
+        {page !== undefined && (
+          <h2 id={`${id}-page`} tabIndex={-1}>
+            {page}
+          </h2>
+        )}
+        <div data-setting={id}>
+          <div className="ui-setting-control">{children}</div>
+        </div>
+      </section>
     </div>
   );
 }
@@ -170,7 +192,7 @@ describe("each window message that names a control links to it focused", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Resolve" })).toHaveFocus());
   });
 
-  it("Update the pin: opens Settings › You › Profiles with the keyboard on the profile's Update the pin", async () => {
+  it("Update the pin: opens Settings › You › Profiles with the keyboard on its heading, since profiles widen reach (#10000)", async () => {
     const profile = (name: string): MachineProfileRow => ({
       name,
       kind: "claude",
@@ -200,9 +222,14 @@ describe("each window message that names a control links to it focused", () => {
 
     await go("Update the pin");
 
+    // A link never puts a control that widens what chats may reach under the next key press
+    // (spec #9987 story 16): the keyboard is on the group's heading, the button in view.
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Update the pin of work to 3.0.0" })).toHaveFocus(),
+      expect(document.activeElement?.closest(".ui-setting-page")).toContainElement(
+        screen.getByRole("button", { name: "Update the pin of work to 3.0.0" }),
+      ),
     );
+    expect(document.activeElement?.tagName).toBe("H2");
   });
 
   it("Accept the folders: opens the Skill studio's Needs you at the project's folders, with the keyboard on Accept the folders", async () => {

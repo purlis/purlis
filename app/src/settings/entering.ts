@@ -195,7 +195,7 @@ export function landOnTheSetting(place: string, holder: HTMLElement | null): boo
   // keyboard goes to its group's heading, so the next key press never lands on the control.
   const group = linkedGroup(place);
   if (group !== undefined && widensReach(group)) {
-    const page = row.closest("[aria-labelledby]");
+    const page = row.closest(".ui-setting-page");
     const heading = document.getElementById(page?.getAttribute("aria-labelledby") ?? "");
     if (heading !== null && heading !== document.activeElement) {
       row.scrollIntoView?.({ block: "nearest" });

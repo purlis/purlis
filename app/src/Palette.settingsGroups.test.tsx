@@ -142,14 +142,17 @@ const nav = () => screen.getByRole("navigation", { name: "Groups" });
 const level = (name: string) => screen.getByRole("radio", { name });
 
 /** The keyboard is on the group nav's current group, named `group` when given. */
-async function onTheCurrentGroup(group?: string) {
+/** The keyboard is on Settings' own heading (#10000), the nav's current group named `group`. */
+async function onTheHeading(group?: string) {
   await waitFor(() => {
     const current = within(nav())
       .getAllByRole("button")
       .find((one) => one.getAttribute("aria-current") === "page");
     expect(current).toBeDefined();
     if (group !== undefined) expect(current).toHaveAccessibleName(group);
-    expect(document.activeElement).toBe(current);
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "Settings", level: 2 }),
+    );
   });
 }
 
@@ -178,7 +181,7 @@ describe("the palette's row for one Settings group", () => {
     await palette("Project settings: Forges");
 
     await waitFor(() => expect(level("Project")).toBeChecked());
-    await onTheCurrentGroup("Forges");
+    await onTheHeading("Forges");
   });
 
   it("opens the focused workspace's Settings at that group", async () => {
@@ -189,7 +192,7 @@ describe("the palette's row for one Settings group", () => {
     await palette("Workspace settings: Repos");
 
     await waitFor(() => expect(level("Workspace")).toBeChecked());
-    await onTheCurrentGroup("Repos");
+    await onTheHeading("Repos");
   });
 
   it("opens Your settings at that group with a project in front", async () => {
@@ -200,7 +203,7 @@ describe("the palette's row for one Settings group", () => {
     await palette("Your settings: Editor");
 
     await waitFor(() => expect(level("You")).toBeChecked());
-    await onTheCurrentGroup("Editor");
+    await onTheHeading("Editor");
   });
 
   it("opens Your settings at that group with no project open", async () => {
@@ -216,6 +219,6 @@ describe("the palette's row for one Settings group", () => {
     await palette("Your settings: Chats list");
 
     await waitFor(() => expect(level("You")).toBeChecked());
-    await onTheCurrentGroup("Chats list");
+    await onTheHeading("Chats list");
   });
 });
