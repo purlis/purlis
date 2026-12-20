@@ -1354,7 +1354,7 @@ describe("You › This machine › Pools", () => {
     expect(within(group).queryByRole("button", { name: "Update runner" })).toBeNull();
   });
 
-  it("says a newer runner image is available, and Update runner moves the pool to it (#10066)", async () => {
+  it("says a newer runner image is available, and Update runner asks first, then moves the pool to it (#10066)", async () => {
     pools = [a_pool("builds")];
     version = {
       runner: "0.4.2-dev.16",
@@ -1382,7 +1382,12 @@ describe("You › This machine › Pools", () => {
     ).toBeInTheDocument();
     expect(group).not.toHaveTextContent(/until 0\.4\.2-dev\.17 needs a newer one/);
 
-    await userEvent.click(within(group).getByRole("button", { name: "Update runner" }));
+    await userEvent.click(within(group).getByRole("button", { name: "Update runner…" }));
+    const asked = await screen.findByRole("alertdialog", { name: "Replace pool builds's runner?" });
+    expect(asked).toHaveTextContent(/Chats running now carry on on the old runner until they end/);
+    expect(calls).not.toContainEqual({ cmd: "pool_setup_move_runner", args: { pool: "builds" } });
+
+    await userEvent.click(within(asked).getByRole("button", { name: "Replace the runner" }));
 
     await vi.waitFor(() =>
       expect(calls).toContainEqual({ cmd: "pool_setup_move_runner", args: { pool: "builds" } }),

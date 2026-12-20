@@ -768,17 +768,31 @@ pub fn desktop_version() -> &'static str {
 /// **How `kept`'s version stands against this desktop's** (#2749), in a sentence, where it is
 /// another, or could not be read; `None` where it is this desktop's own.
 pub fn behind(machine: &Machine, kept: &Kept) -> Option<String> {
-    let ours = desktop_version();
-    match version_of(machine, kept) {
+    how_it_stands(
+        kept.name(),
+        version_of(machine, kept),
+        || None,
+        desktop_version(),
+    )
+}
+
+/// **[`behind`]'s answer for runner `name`**, whose purlis is `theirs` and whose image says the
+/// runner contract `contract` asks, where this desktop runs `ours`.
+fn how_it_stands(
+    name: &str,
+    theirs: Result<String, String>,
+    contract: impl FnOnce() -> Option<String>,
+    ours: &str,
+) -> Option<String> {
+    let _ = contract;
+    match theirs {
         Ok(theirs) if theirs == ours => None,
         Ok(theirs) => Some(format!(
-            "runner {} runs purlis {theirs}, and this desktop runs {ours}",
-            kept.name()
+            "runner {name} runs purlis {theirs}, and this desktop runs {ours}"
         )),
         Err(why) => Some(format!(
-            "runner {}'s version could not be read, so it may not run this desktop's {ours}: \
-             {why}",
-            kept.name()
+            "runner {name}'s version could not be read, so it may not run this desktop's {ours}: \
+             {why}"
         )),
     }
 }
