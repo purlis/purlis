@@ -196,6 +196,169 @@ pub fn fetch_remote(
     }
 }
 
+/// **Fetches what a verb in the clone at `clone` needs of remote `remote`** (#10067): the whole
+/// remote, as [`fetch_remote`] does, where the clone holds its whole history.
+///
+/// **Where the clone is shallow**, as a runner's clone is when its first send was the tip alone
+/// (#10022), only `branches` of the remote are fetched, each its tip alone (`--depth=1`), into
+/// its remote-tracking branch. git sends a shallow clone the whole history of every ref that does
+/// not descend from what it holds, so a plain fetch of a forge with many branches asks for nearly
+/// all of it, and took longer than [`git::NETWORK`] on a pool. A branch the remote does not have
+/// is left out, as it would have no remote-tracking branch after a whole fetch either.
+pub fn fetch_branches(
+    root: &Path,
+    clone: &Path,
+    remote: &str,
+    branches: &[&str],
+    hosts: Option<&[String]>,
+) -> Result<(), String> {
+    if !shallow(clone) {
+        return fetch_remote(root, clone, remote, hosts);
+    }
+    let (_, helper) = reach(root, clone, remote, hosts, false)?;
+    crate::worktree::ref_records_refused(&clone.join(".git"))?;
+    let refspecs = held_by(clone, helper.as_deref(), remote, branches)?;
+    // The tips alone: the history below them is what the clone was cut without.
+    fetched_as(clone, helper.as_deref(), remote, &refspecs, "--depth=1")
+}
+
+/// **How far below their tips [`joined`] deepens a shallow clone's branches, step by step**, to
+/// find the commit two of them part from (#10067). Each step fetches that many more commits of
+/// each branch; past the last, the update is refused rather than the whole history asked for.
+pub const DEEPENED_BY: [u32; 4] = [32, 128, 512, 2048];
+
+/// **Makes the shallow clone at `clone` hold the commit `ours` and `theirs` part from** (#10067),
+/// where it is cut above it, so an update can rebase onto or merge `theirs`: `branches` of remote
+/// `remote` (fetched by [`fetch_branches`]) are deepened by each of [`DEEPENED_BY`] in turn, and
+/// after each, a cut commit whose parents the clone now holds all of is no longer cut. Shallow CI
+/// checkouts deepen the same way. `ours` and `theirs` are read in `folder`. Nothing is done
+/// where the clone holds its whole history or the two already meet.
+pub fn joined(
+    root: &Path,
+    clone: &Path,
+    folder: &Path,
+    remote: &str,
+    branches: &[&str],
+    (ours, theirs): (&str, &str),
+    hosts: Option<&[String]>,
+) -> Result<(), String> {
+    if !shallow(clone) {
+        return Ok(());
+    }
+    let meet = || {
+        crate::codelink::uncut_what_is_held(clone)
+            .map_err(|why| format!("purlis could not read the clone's shallow file: {why}"))?;
+        Ok::<bool, String>(
+            git::run(folder, &["merge-base", ours, theirs], git::READ)
+                .is_ok_and(|run| run.ok() && !run.line().trim().is_empty()),
+        )
+    };
+    if meet()? {
+        return Ok(());
+    }
+    let (_, helper) = reach(root, clone, remote, hosts, false)?;
+    crate::worktree::ref_records_refused(&clone.join(".git"))?;
+    let refspecs = held_by(clone, helper.as_deref(), remote, branches)?;
+    for step in DEEPENED_BY {
+        let deepen = format!("--deepen={step}");
+        fetched_as(clone, helper.as_deref(), remote, &refspecs, &deepen)?;
+        if meet()? {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "the clone holds only the tips of its history, and {ours} and {theirs} part further          than {} commits below them, so purlis did not fetch the rest",
+        DEEPENED_BY.iter().sum::<u32>()
+    ))
+}
+
+/// The refspecs that fetch each of `branches` that remote `remote` has into its remote-tracking
+/// branch, asked of the remote (`git ls-remote`). A branch it does not have is left out, as it
+/// would have no remote-tracking branch after a whole fetch either.
+fn held_by(
+    clone: &Path,
+    helper: Option<&str>,
+    remote: &str,
+    branches: &[&str],
+) -> Result<Vec<String>, String> {
+    let mut asked: Vec<String> = Vec::new();
+    for branch in branches {
+        crate::worktree::name::branch_name_ok(branch).map_err(|e| e.to_string())?;
+        let wanted = format!("refs/heads/{branch}");
+        if !asked.contains(&wanted) {
+            asked.push(wanted);
+        }
+    }
+    if asked.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec!["ls-remote", "--heads", remote];
+    args.extend(asked.iter().map(String::as_str));
+    let listed = git::run_network(clone, helper, &args).map_err(|e| e.to_string())?;
+    if !listed.ok() {
+        return Err(format!(
+            "git could not ask '{remote}' for its branches (access or network): {}",
+            listed.err.lines().next().unwrap_or("").trim()
+        ));
+    }
+    let held: Vec<&str> = listed
+        .out
+        .lines()
+        .filter_map(|line| line.split_once('\t').map(|(_, name)| name.trim()))
+        .collect();
+    Ok(asked
+        .iter()
+        .filter(|wanted| held.contains(&wanted.as_str()))
+        .map(|wanted| {
+            let branch = wanted.trim_start_matches("refs/heads/");
+            format!("+{wanted}:refs/remotes/{remote}/{branch}")
+        })
+        .collect())
+}
+
+/// Fetches `refspecs` of remote `remote` into the shallow clone at `clone`, `bound` saying how
+/// much history (`--depth=1`, `--deepen=<n>`). Nothing where there are none.
+fn fetched_as(
+    clone: &Path,
+    helper: Option<&str>,
+    remote: &str,
+    refspecs: &[String],
+    bound: &str,
+) -> Result<(), String> {
+    if refspecs.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec![
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        "--no-auto-maintenance",
+        bound,
+        remote,
+    ];
+    args.extend(refspecs.iter().map(String::as_str));
+    let fetched = git::run_network(clone, helper, &args).map_err(|e| e.to_string())?;
+    if fetched.ok() {
+        if remote == "origin" {
+            crate::staleclone::heard(clone, &fetched.err);
+        }
+        Ok(())
+    } else {
+        Err(format!(
+            "git could not fetch from '{remote}' (access or network): {}",
+            fetched.err.lines().next().unwrap_or("").trim()
+        ))
+    }
+}
+
+/// Whether the clone at `clone` is shallow, as git itself says: its history is cut below some
+/// commits it holds.
+pub fn shallow(clone: &Path) -> bool {
+    git::run(clone, &["rev-parse", "--is-shallow-repository"], git::READ)
+        .is_ok_and(|run| run.ok() && run.line().trim() == "true")
+}
+
 /// Fetches `refspec`, one ref of `remote` such as a request's head (#5439), into `clone`'s
 /// objects alone: no ref is written for it, and no `FETCH_HEAD`. Reached as [`fetch_remote`]
 /// reaches the remote.
