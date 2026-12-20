@@ -36,12 +36,8 @@ import {
   contentsOf,
   renameTab,
   workspaceSettingsTitle,
-  workspaceSettingsView,
   stopWaiting,
   viewKey,
-  settingsView,
-  settingsLevelOf,
-  viewNamedNow,
   goneWithItsLaunch,
   showInstead,
   findView,
@@ -833,7 +829,13 @@ describe("a tab that shows a view (ADR 0043, as amended 2026-09-23)", () => {
   });
 
   it("follows its workspace to its new name, and the workspace's settings tab is renamed with it", () => {
-    // charter#367.
+    // charter#367. Settings is no tab since #10011; the rename tables keep its record's view
+    // until the core's rename arms go with them (spec #9987, T9).
+    const workspaceSettingsView = (key: string): ViewRef => ({
+      from: null,
+      view: "workspace-settings",
+      key,
+    });
     let tabs = openView(noTabs(), STEWARD, "steward", "alpha");
     tabs = openView(tabs, workspaceSettingsView("alpha"), workspaceSettingsTitle("alpha"), "alpha");
     tabs = openView(tabs, workspaceSettingsView("other"), workspaceSettingsTitle("other"), "other");
@@ -945,77 +947,56 @@ describe("a workspace's rename, in the keys of its views (#1248)", () => {
   });
 });
 
-describe("the Settings tab's level (SE-17, D-SE17a)", () => {
-  it("is keyed by its level, so You and Project are told apart", () => {
-    expect(viewKey(settingsView("you"))).not.toBe(viewKey(settingsView("project")));
-  });
+describe("a view shown instead of another (D-SE17a, a memory moved)", () => {
+  const ONE: ViewRef = { from: null, view: "memory", key: "plane/one" };
+  const TWO: ViewRef = { from: null, view: "memory", key: "plane/two" };
 
-  it("moves to another level in place: the same tab shows it, keyed by it", () => {
-    const opened = openView(openTab(noTabs(), 11), settingsView("you"), "Settings", "alpha");
+  it("moves to the other view in place: the same tab shows it, keyed by it", () => {
+    const opened = openView(openTab(noTabs(), 11), ONE, "one", "alpha");
     const id = front(opened);
 
-    const moved = showInstead(opened, settingsView("you"), settingsView("project"), "Settings");
+    const moved = showInstead(opened, ONE, TWO, "two");
 
     expect(moved.order).toEqual(opened.order);
-    expect(findView(moved, settingsView("project"))?.tab).toBe(id);
-    expect(findView(moved, settingsView("you"))).toBeUndefined();
+    expect(findView(moved, TWO)?.tab).toBe(id);
+    expect(findView(moved, ONE)).toBeUndefined();
   });
 
-  it("brings forward the tab already at that level rather than showing it twice", () => {
-    const project = openView(noTabs(), settingsView("project"), "Settings", "alpha");
-    const both = openView(project, settingsView("you"), "Settings", "alpha");
-    const you = front(both);
+  it("brings forward the tab already showing it rather than showing it twice", () => {
+    const two = openView(noTabs(), TWO, "two", "alpha");
+    const both = openView(two, ONE, "one", "alpha");
+    const one = front(both);
 
-    const moved = showInstead(both, settingsView("you"), settingsView("project"), "Settings");
+    const moved = showInstead(both, ONE, TWO, "two");
 
-    expect(front(moved)).toBe(findView(project, settingsView("project"))?.tab);
-    expect(findView(moved, settingsView("you"))?.tab).toBe(you);
+    expect(front(moved)).toBe(findView(two, TWO)?.tab);
+    expect(findView(moved, ONE)?.tab).toBe(one);
   });
 });
 
-describe("a view an older launch left open (SE-16, SE-19)", () => {
+describe("a view an older launch left open", () => {
   it("puts no held dispatch's tab back: it is answered in its Asks card now (#9922)", () => {
     expect(goneWithItsLaunch({ from: null, view: "runner-dispatch", key: "4" })).toBe(true);
-    expect(goneWithItsLaunch(settingsView("you"))).toBe(false);
     expect(goneWithItsLaunch({ from: "acme", view: "runner-dispatch", key: "4" })).toBe(false);
   });
 
-  it("puts the retired Project settings page back as Settings at the Project level", () => {
-    const old: ViewRef = { from: null, view: "settings", key: "" };
-
-    const now = viewNamedNow(old, "Project settings");
-
-    expect(now).toEqual({ view: settingsView("project"), title: "Settings" });
-    expect(settingsLevelOf(now.view)).toBe("project");
+  it("puts no tab of Settings back, at any level or in any older form (#10011)", () => {
+    for (const view of [
+      { from: null, view: "settings", key: "you" },
+      { from: null, view: "settings", key: "project" },
+      // The retired Project settings page, and Preferences before it.
+      { from: null, view: "settings", key: "" },
+      { from: null, view: "preferences", key: "" },
+      { from: null, view: "workspace-settings", key: "alpha" },
+    ])
+      expect(goneWithItsLaunch(view)).toBe(true);
+    // An extension's view of the same name is its own, and comes back; so does Saving.
+    expect(goneWithItsLaunch({ from: "acme", view: "settings", key: "" })).toBe(false);
+    expect(goneWithItsLaunch({ from: null, view: "saving", key: "" })).toBe(false);
   });
 
-  it("puts Preferences back as Settings at the You level, and leaves every other view as it is", () => {
-    expect(viewNamedNow({ from: null, view: "preferences", key: "" }, "Preferences")).toEqual({
-      view: settingsView("you"),
-      title: "Settings",
-    });
-    const theirs: ViewRef = { from: "acme", view: "settings", key: "" };
-    expect(viewNamedNow(theirs, "Acme settings")).toEqual({ view: theirs, title: "Acme settings" });
-  });
-
-  it("titles a workspace's Settings tab from before D-1192-1 the way every level is titled", () => {
-    // #1192: "Workspace settings · <ws>" is "Settings · <ws>" now, and only that exact title.
-    const alpha = workspaceSettingsView("alpha");
-
+  it("keeps the title a workspace's Settings tab had, for the rename tables (D-1192-1)", () => {
     expect(workspaceSettingsTitle("alpha")).toBe("Settings · alpha");
-    expect(viewNamedNow(alpha, "Workspace settings · alpha")).toEqual({
-      view: alpha,
-      title: "Settings · alpha",
-    });
-    expect(viewNamedNow(alpha, "Settings · alpha")).toEqual({
-      view: alpha,
-      title: "Settings · alpha",
-    });
-    // A title that names another workspace is not this view's, and is left as it is.
-    expect(viewNamedNow(alpha, "Workspace settings · beta")).toEqual({
-      view: alpha,
-      title: "Workspace settings · beta",
-    });
   });
 });
 

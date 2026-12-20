@@ -203,6 +203,9 @@ pub struct Server {
 /// `workspace_tree` and `workspace_file` do the same for a workspace's own files (#5375).
 pub const WINDOW_ONLY: &[&str] = &[
     "answer_ask",
+    // Settings shown in the window holding a project, asked by its tab window (#10012): it opens
+    // only on the person's own press (spec #9987 story 17), so no chat or link asks it.
+    "ask_settings_in_holder",
     // Who holds this machine's build slots and who waits (#9561): this machine's own load, asked
     // of its own session host, which refuses a remote link the same question. A link's window
     // asks its own machine's host.

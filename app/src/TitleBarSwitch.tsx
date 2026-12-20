@@ -133,6 +133,21 @@ const rootMark = (
   </SwitcherIcon>
 );
 
+/** The open switches' ways to close, one per title bar drawn. */
+const closers = new Set<() => boolean>();
+
+/**
+ * **Closes the title bar's popover, if one is open**: the workspace popover, or the project
+ * switcher while the rail hides. A way into Settings closes it in the same press, then shows
+ * Settings (#10011, the spike #9994's finding): it is the title bar's own, so it never keeps
+ * Settings out. `true` when one was open.
+ */
+export function closeTheSwitch(): boolean {
+  let closed = false;
+  for (const close of closers) closed = close() || closed;
+  return closed;
+}
+
 /**
  * **The project in front and its workspaces, in the title bar** (#2916, spec #2897 R90–R115,
  * N22): after the window controls, and after the rail's show while the rail hides itself, the
@@ -161,6 +176,7 @@ export function TitleBarSwitch({
   does,
   menuOf,
   notices,
+  dimmed = false,
 }: {
   /** The notices hung from the chips of the project in front (#3648): each chip's dot, and the
    *  card that is up. */
@@ -175,6 +191,8 @@ export function TitleBarSwitch({
   /** A chip's context menu, around the chip: the workspace's rows of the catalogue, or the
    *  plane root's for its chip (`OUTSIDE`). */
   menuOf?: (workspace: string, chip: ReactNode) => ReactNode;
+  /** Its chips are dimmed: Settings shows, and they name the work under it (#10012). */
+  dimmed?: boolean;
 }) {
   const mac = onAMac();
   const front = projects.find((one) => one.plane === inFront);
@@ -182,6 +200,22 @@ export function TitleBarSwitch({
   const pins = workspaces?.pins ?? NO_PINS;
   const focused = workspaces?.focused;
   const [open, setOpen] = useState<Open>();
+  const openNow = useRef(open);
+  useLayoutEffect(() => {
+    openNow.current = open;
+  });
+  useEffect(() => {
+    const close = () => {
+      if (openNow.current === undefined) return false;
+      openNow.current = undefined;
+      setOpen(undefined);
+      return true;
+    };
+    closers.add(close);
+    return () => {
+      closers.delete(close);
+    };
+  }, []);
   const crumb = useRef<HTMLButtonElement>(null);
   const all = useRef<HTMLButtonElement>(null);
   const strip = useRef<HTMLDivElement>(null);
@@ -441,6 +475,7 @@ export function TitleBarSwitch({
         ref={dragged?.sortable.setNodeRef}
         style={dragged?.style}
         data-dragging={dragged?.sortable.isDragging === true ? "" : undefined}
+        data-dimmed={dimmed ? "" : undefined}
       >
         {shows !== undefined && notices !== undefined && dotShown(workspace) && (
           <NoticeDot

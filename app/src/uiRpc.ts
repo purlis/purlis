@@ -267,6 +267,7 @@ export const commands = {
 	 *  on a chat that is in another window, asks this rather than taking the project in twice.
 	 */
 	showWindowHolding: (plane: PlaneId) => __TAURI_INVOKE<string | null>("show_window_holding", { plane }),
+	askSettingsInHolder: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **Move to new window** (`to` null) or **Move to window ▸** (`to` a window of the project,
 	 *  `0` the project window): the `tab`th tab of the asking window, or the pane at `pane` in it
@@ -16732,6 +16733,15 @@ export type SetAsideWhy = { kind: "changed_after_removal" } | { kind: "could_not
 /**  What a save is: Edit as TOML's whole text, or a form's changes to the text it was read as. */
 export type SettingsChange = { kind: "raw"; text: string } | { kind: "edits"; edits: SettingsEdit[] };
 
+/**
+ *  A setting's control a link into Settings lands on: its label's words, and the one whose name
+ *  holds `about` where several say them.
+ */
+export type SettingsControl = {
+	words: string,
+	about: string | null,
+};
+
 /**  Set the key at `path` to `value`, or remove it when `value` is `null`. */
 export type SettingsEdit = {
 	path: SettingsStep[],
@@ -16794,10 +16804,43 @@ export type SettingsFile = {
 	entries?: SettingsEntry[] | null,
 };
 
+/**
+ *  **What a tab window asks the window holding its project to show** (spec #9987 § Windows):
+ *  Settings at `level` for `plane`, with the workspace, the link and the origin a way in gave.
+ */
+export type SettingsInHolder = {
+	level: SettingsLevel,
+	plane: PlaneId,
+	workspace: string | null,
+	link: SettingsLinkAsked | null,
+	origin: SettingsOriginAsked | null,
+};
+
+/**  The level Settings is asked at, as the window's own `Level` spells it. */
+export type SettingsLevel = "you" | "project" | "workspace" | "persona";
+
+/**  A link into Settings: the group, the workspace it is about, the setting and its control. */
+export type SettingsLinkAsked = {
+	group: string,
+	workspace: string | null,
+	setting: string | null,
+	control: SettingsControl | null,
+};
+
 /**  What a move answered: both files as they now stand, or every reason neither was written. */
 export type SettingsMoved = 
 /**  Boxed: both files are far larger than a refusal. */
 { kind: "moved"; settings: ProjectSettings } | { kind: "refused"; reasons: string[] };
+
+/**
+ *  The chat a way into Settings came from: its project, its number, and the tab window it is
+ *  shown in.
+ */
+export type SettingsOriginAsked = {
+	plane: PlaneId,
+	chat: number,
+	window: number | null,
+};
 
 /**
  *  **One thing charter does not take from a settings file as it stands** (#1292): the core's

@@ -2,14 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, type RefObject } from "react";
-import { settingsLevelOf, type ViewRef } from "../tabs";
-import {
-  focusedSetting,
-  linkedControl,
-  linkedSetting,
-  settingsPlace,
-  type LinkedControl,
-} from "./links";
+import { focusedSetting, linkedControl, linkedSetting, type LinkedControl } from "./links";
 import { reveal } from "../ui/reveal";
 
 /**
@@ -59,14 +52,6 @@ type Taker = { take: () => boolean; inFront: () => boolean };
 let asked: { place: string; until: number; landed: boolean } | undefined;
 let again: ReturnType<typeof setTimeout> | undefined;
 const takers = new Map<string, Set<Taker>>();
-
-/** The place Settings at `view` is remembered at, in the project `plane`; `undefined` for a
- *  view that is not a Settings tab. */
-export function placeOfView(view: ViewRef, plane?: string): string | undefined {
-  const level = settingsLevelOf(view);
-  if (level === undefined) return undefined;
-  return settingsPlace(level, plane, level === "workspace" ? view.key : undefined);
-}
 
 /** A way into Settings at `place` was taken: the tab there takes the keyboard once it can. */
 export function enterSettings(place: string): void {

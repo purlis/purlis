@@ -629,7 +629,7 @@ describe("the title bar in the window, and the project rail below it (#2915)", (
   });
 
   it("shows the level of the chat in front, follows the chat brought to the front, and none for a view (#2071)", async () => {
-    const { tell } = core((plane) => [
+    core((plane) => [
       { ...chat(plane, 1, `${plane.split("/").pop()}.1`), sandbox: "full" },
       {
         ...chat(plane, 2, `${plane.split("/").pop()}.2`),
@@ -653,8 +653,10 @@ describe("the title bar in the window, and the project rail below it (#2915)", (
       }),
     ).toBeInTheDocument();
 
-    // A view in front, such as Settings, is no chat: the bar says no level.
-    tell("settings-asked");
+    // A view in front, such as Saving, is no chat: the bar says no level.
+    await userEvent.keyboard("{F2}");
+    await screen.findByRole("dialog", { name: "Command palette" });
+    await userEvent.keyboard("Saving…{Enter}");
     await waitFor(() =>
       expect(within(bar()).queryByRole("img", { name: /The chat in front/ })).toBeNull(),
     );

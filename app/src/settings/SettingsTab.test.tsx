@@ -46,12 +46,11 @@ describe("the Settings tab, at the You level", () => {
   it("opens at You, with Text, Editor, Chats list and This machine in the nav and Text's settings on the right", () => {
     render(<SettingsTab />);
 
+    // With no project, Project and Workspace are offered out of reach (spec #9987 story 79).
     const levels = screen.getByRole("radiogroup", { name: "Level" });
-    expect(
-      within(levels)
-        .getAllByRole("radio")
-        .map((one) => one.closest("label")?.textContent),
-    ).toEqual(["You"]);
+    expect(within(levels).getAllByRole("radio")).toHaveLength(3);
+    expect(within(levels).getByRole("radio", { name: "Project" })).toBeDisabled();
+    expect(within(levels).getByRole("radio", { name: "Workspace" })).toBeDisabled();
     expect(within(levels).getByRole("radio", { name: "You" })).toBeChecked();
     expect(
       within(nav())

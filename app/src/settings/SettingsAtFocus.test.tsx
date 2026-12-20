@@ -18,13 +18,13 @@ import {
 } from "../test-strips";
 
 /**
- * **The quiet gears, and ⌘, at the focused level** (SE-23, #1173; V89g, V89i on #558).
+ * **⌘, at the focused level** (SE-23, #1173; V89i on #558; renamed from the gears' file, #9998,
+ * since no gears exist since #2915).
  *
- * A gear on the project in front's tab and one on the focused workspace's tab, each the same
- * catalogue row its right-click menu and the palette run, and nowhere else: no gear on a tab
- * behind, and no settings button of its own in the title bar. The app menu's Settings… (`⌘,`,
- * `Ctrl+,` off a Mac, which the core says with an event) opens Settings at the focused
- * workspace's level, else the project's, else You. What each level shows is `ProjectLevel`'s and `WorkspaceLevel`'s.
+ * The app menu's Settings… (`⌘,`, `Ctrl+,` off a Mac, which the core says with an event) shows
+ * Settings at the focused workspace's level, else the project's, else You, and a second press
+ * leaves it (#10011). The menu key opens a tab's menu, whose Settings… row is the same catalogue
+ * row the palette runs. What each level shows is `ProjectLevel`'s and `WorkspaceLevel`'s.
  */
 
 vi.mock("../SessionPane", () => ({
@@ -103,12 +103,8 @@ function core(plane: string | null) {
 
 const projects = () => stripNamed("Projects");
 const chatTabs = () => within(stripNamed("Tabs")).queryAllByRole("tab");
-const inFront = () =>
-  within(stripNamed("Tabs"))
-    .queryAllByRole("tab")
-    .find((tab) => tab.getAttribute("aria-selected") === "true");
 
-/** The level the Settings tab on screen is at, by its switcher. */
+/** The level Settings is at, by its switcher. */
 const level = () =>
   within(screen.getByRole("radiogroup", { name: /level/i }))
     .getAllByRole("radio")
@@ -139,7 +135,8 @@ describe("⌘, opens Settings at the focused level", () => {
     await menuSettings();
 
     await waitFor(() => expect(level()).toBe("Workspace"));
-    expect(inFront()).toHaveTextContent("Settings · alpha");
+    // Over the window, never a tab (#10011).
+    expect(screen.getByRole("region", { name: "Settings" })).toBeInTheDocument();
   });
 
   it("opens the project's level when no workspace is focused", async () => {
@@ -170,17 +167,19 @@ describe("⌘, opens Settings at the focused level", () => {
     await waitFor(() => expect(level()).toBe("You"));
   });
 
-  it("brings the tab already open forward rather than opening a second", async () => {
+  it("leaves Settings on a second press, and adds no tab (#10011)", async () => {
     core(PLANE);
     render(<App />);
     await goToWorkspace("alpha");
     await settled();
+    const tabs = chatTabs().map((tab) => tab.textContent);
 
     await menuSettings();
     await waitFor(() => expect(level()).toBe("Workspace"));
     await menuSettings();
 
-    expect(chatTabs().filter((tab) => /Settings · /.test(tab.textContent ?? ""))).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "Settings" })).not.toBeInTheDocument();
+    expect(chatTabs().map((tab) => tab.textContent)).toEqual(tabs);
   });
 });
 

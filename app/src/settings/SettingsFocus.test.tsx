@@ -12,11 +12,12 @@ import { forgetThisLaunch } from "../regions";
 import { GLOBAL } from "../windowprefs";
 import { useRef } from "react";
 import { enterSettings, forgetEntering, landSettingsFocus, useEnteringFocus } from "./entering";
+import { showSettingsLink } from "./show";
 import { chipName, findTheWorkspaces, workspaceChips } from "../test-strips";
 
 /**
  * **The keyboard goes into Settings on every way in** (#1206; the spec on #558, user story 32):
- * the palette, `⌘,` and the app menu, the quiet gears, a doctor row's and a notice's link, a
+ * the palette, `⌘,` and the app menu, a project's menu, a doctor row's and a notice's link, a
  * link that brings an open tab forward, and the level switcher each leave `document.activeElement`
  * on the group nav's current group — never on the page, and never back on the button a closed
  * dialog or drawer was opened from.
@@ -224,7 +225,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     );
   });
 
-  it("a setting's own row, with the keyboard already in Settings, on that setting's field (#2920)", async () => {
+  it("a link to a setting, with the keyboard already in Settings, on that setting's field (#2920)", async () => {
     core(PLANE);
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
@@ -234,7 +235,10 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     const toggle = await screen.findByRole("button", { name: "Set here" });
     toggle.focus();
 
-    await palette("Saving › Target branch");
+    // A link pressed while Settings shows (the palette's setting rows under Settings are T4's).
+    act(() =>
+      showSettingsLink({ group: "project.saving", setting: "project.saving.plane.branch" }),
+    );
 
     await waitFor(() =>
       expect(document.activeElement?.closest("[data-setting]")).toHaveAttribute(
@@ -333,14 +337,14 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     await onTheCurrentGroup("Saving");
   });
 
-  it("a link that brings the open tab forward", async () => {
+  it("a link once Settings was left", async () => {
     core(PLANE);
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
     await fromTheDoctor();
     await onTheCurrentGroup("Saving");
-    // Another tab in front, and the keyboard elsewhere.
-    await palette("Saving…");
+    // Left, and the keyboard back in the work.
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("navigation", { name: "Groups" })).toBeNull());
 
     await fromTheDoctor();
@@ -366,7 +370,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     expect(document.activeElement).not.toBe(opener);
   });
 
-  it("the level switcher, moving the tab to another level", async () => {
+  it("the level switcher, moving Settings to another level", async () => {
     core(PLANE);
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });

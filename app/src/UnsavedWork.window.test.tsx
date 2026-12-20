@@ -21,7 +21,7 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
 import { closeFromTheRail, stripNamed } from "./test-strips";
-import { settingsView, type ViewRef } from "./tabs";
+import { SAVING_VIEW, type ViewRef } from "./tabs";
 import type { OpenChat } from "./bindings";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { keepUnsaved, unsavedNow, type UnsavedWork } from "./unsavedWork";
@@ -32,10 +32,11 @@ vi.mock("./SessionPane", () => ({
   ),
 }));
 
-// The Settings tab stands for any view tab: what it draws is not what these tests are about.
-vi.mock("./settings/SettingsTab", async (actual) => ({
-  ...(await actual<typeof import("./settings/SettingsTab")>()),
-  SettingsTab: () => <div data-testid="settings-tab">Settings</div>,
+// The Saving tab stands for any view tab: what it draws is not what these tests are about.
+// (Settings did until #10011, which made it no tab.)
+vi.mock("./SavingView", async (actual) => ({
+  ...(await actual<typeof import("./SavingView")>()),
+  SavingView: () => <div data-testid="saving-tab">Saving</div>,
 }));
 
 const render = (ui: React.ReactElement) => renderBare(<StrictMode>{ui}</StrictMode>);
@@ -121,7 +122,7 @@ function core(restore: string[], chats: Record<string, OpenChat[]> = {}) {
 }
 
 /** A view's unsaved work in `plane`, as the view registers it. */
-function work(plane: string, view: ViewRef = settingsView("project")): UnsavedWork {
+function work(plane: string, view: ViewRef = SAVING_VIEW): UnsavedWork {
   const one: UnsavedWork = {
     key: `${plane}\u0000deploy`,
     plane,
@@ -239,35 +240,36 @@ describe("a close answered with Discard and leave, then not carried out", () => 
 
 describe("a view tab's close, with its unsaved work", () => {
   it("asks about the work first, and closes the tab on a leave", async () => {
-    const { fire, listening } = core([ONE]);
+    core([ONE]);
     render(<App />);
-    // The project in front first: Settings opens as its tab.
+    // The project in front first: Saving opens as its tab.
     await waitFor(() => expect(projectTabs()).toEqual(["one"]));
-    await vi.waitFor(() => expect(listening("settings-asked")).toBe(true));
-    fire("settings-asked", null);
+    await userEvent.keyboard("{F2}");
+    await screen.findByRole("dialog", { name: "Command palette" });
+    await userEvent.keyboard("Saving…{Enter}");
     /** The view tabs on the strip, by their names. */
     const tabs = () =>
       within(stripNamed("Tabs"))
         .queryAllByRole("tab")
-        .map((tab) => (tab.textContent ?? "").includes("Settings"));
+        .map((tab) => (tab.textContent ?? "").includes("Saving"));
     // Beside the empty tab every strip keeps (#4758).
     await waitFor(() => expect(tabs()).toEqual([false, true]));
     const deploy = work(ONE);
 
     await userEvent.keyboard("{F2}");
     await screen.findByRole("dialog", { name: "Command palette" });
-    await userEvent.keyboard("Close Settings{Enter}");
+    await userEvent.keyboard("Close Saving{Enter}");
     await userEvent.click(within(await question()).getByRole("button", { name: "Keep editing" }));
     expect(tabs()).toEqual([false, true]);
 
     await userEvent.keyboard("{F2}");
     await screen.findByRole("dialog", { name: "Command palette" });
-    await userEvent.keyboard("Close Settings{Enter}");
+    await userEvent.keyboard("Close Saving{Enter}");
     await userEvent.click(
       within(await question()).getByRole("button", { name: "Discard and leave" }),
     );
     expect(deploy.discard).toHaveBeenCalledOnce();
-    // Settings is gone, and the empty tab stays (#4756).
+    // Saving is gone, and the empty tab stays (#4756).
     await vi.waitFor(() => expect(tabs()).toEqual([false]));
   });
 });

@@ -3,8 +3,10 @@
 
 import { describe, expect, it } from "vitest";
 import { OUTSIDE } from "./actions";
+import type { LaidNode, LaidOut, LaidTab } from "./bindings";
 import { EVEN, layoutOf, pathTo, type Reopening, type Saying, tabsOf, withShare } from "./laidOut";
 import {
+  goneWithItsLaunch,
   noTabs,
   openTab,
   openView,
@@ -269,5 +271,93 @@ describe("the window's tabs as the core holds them (#4751)", () => {
     expect(pathTo(tab.layout, (a as { pane: number }).pane)).toBe("a");
     expect(pathTo(tab.layout, (b as { pane: number }).pane)).toBe("b");
     expect(pathTo(tab.layout, 999)).toBeUndefined();
+  });
+});
+
+describe("a Settings tab a record from before #10011 holds", () => {
+  /** What a launch puts back: every chat, and every view but the ones gone with their launch. */
+  const asALaunch: Reopening = {
+    ...allBack,
+    view: (view, title) => (goneWithItsLaunch(view) ? undefined : { view, title }),
+  };
+  const view = (name: string, key: string): LaidNode => ({
+    kind: "view",
+    view: {
+      from: null,
+      view: name,
+      key,
+      title: "Settings",
+      workspace: "ops",
+      at: 0,
+      active: false,
+      pinned: false,
+    },
+  });
+  const tab = (tree: LaidNode, front: boolean, pinned = false): LaidTab => ({
+    workspace: "ops",
+    pinned,
+    window: 0,
+    front,
+    focused: "",
+    tree,
+  });
+
+  it("is not put back, and the strip's first tab left comes to the front in its place", () => {
+    const laid: LaidOut = {
+      strip: "ops",
+      tabs: [
+        tab({ kind: "chat", chat: 1 }, false),
+        tab(view("settings", "project"), true),
+        tab({ kind: "chat", chat: 2 }, false),
+      ],
+    };
+
+    const back = tabsOf(laid, noTabs(), asALaunch);
+
+    expect(back.tabs.order).toHaveLength(2);
+    expect(back.inFront).toBe(back.tabs.order[0]);
+    expect(back.fronts.ops).toBe(back.tabs.order[0]);
+  });
+
+  it("pinned, is not put back either", () => {
+    const laid: LaidOut = {
+      strip: "ops",
+      tabs: [
+        tab(view("workspace-settings", "ops"), true, true),
+        tab({ kind: "chat", chat: 1 }, false),
+      ],
+    };
+
+    const back = tabsOf(laid, noTabs(), asALaunch);
+
+    expect(back.tabs.order).toHaveLength(1);
+    expect(back.tabs.byId[back.tabs.order[0]].pinned).toBeUndefined();
+    expect(back.inFront).toBe(back.tabs.order[0]);
+  });
+
+  it("in a split, leaves its place to the other side, and the tab stays in front", () => {
+    const laid: LaidOut = {
+      strip: "ops",
+      tabs: [
+        tab({ kind: "chat", chat: 1 }, false),
+        tab(
+          {
+            kind: "split",
+            direction: "row",
+            share: EVEN,
+            a: view("settings", "you"),
+            b: { kind: "chat", chat: 2 },
+          },
+          true,
+        ),
+      ],
+    };
+
+    const back = tabsOf(laid, noTabs(), asALaunch);
+
+    expect(back.tabs.order).toHaveLength(2);
+    const front = back.tabs.byId[back.tabs.order[1]];
+    expect(front.layout).toMatchObject({ kind: "pane", content: { session: 2 } });
+    expect(back.inFront).toBe(front.id);
   });
 });

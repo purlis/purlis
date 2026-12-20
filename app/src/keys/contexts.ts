@@ -85,3 +85,19 @@ export const VIEW_HOLDER = "data-view-keys";
 export function inAView(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(`[${VIEW_HOLDER}]`) !== null;
 }
+
+/**
+ * **What Settings is marked with while it is shown** (#10011, `settings/Cover.tsx`): `work` while
+ * it covers a project's work, `welcome` as the Welcome's Settings, with no project open.
+ */
+export const SETTINGS_COVER = "data-settings-cover";
+
+/**
+ * Whether Settings covers a project's work: the work under it takes none of the window's keys.
+ * The Welcome's Settings covers no work, so the window's keys (⌘P) act there as on the Welcome.
+ */
+export function settingsCovers(): boolean {
+  return (
+    typeof document !== "undefined" && document.querySelector(`[${SETTINGS_COVER}="work"]`) !== null
+  );
+}
