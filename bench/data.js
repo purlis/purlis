@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797739520887,
+  "lastUpdate": 1797748607245,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81438,6 +81438,48 @@ window.BENCHMARK_DATA = {
             "value": 101.481713,
             "unit": "ms",
             "extra": "median of 5 runs: 100.988, 101.258, 101.482, 101.688, 102.558 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "07dd23d4b02e860858d80f3828d84eeb193e9c88",
+          "message": "A runner chat's undeclared program shows its declaring line in a Notice (#9736) (#10030)\n\n* Tests: a runner tells its desktop of an undeclared program, and the window's line is built from checked fields (#9736)\n\nRed by reasoning: Heard::Undeclared, brokered::undeclared and settings::declaring do not\nexist on main.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* A runner tells its desktop of a run its persona declares no tool for, and the core builds the declaring line from checked fields (#9736)\n\nThe runner's host refused a secret exec of an undeclared program with text only. It now\ntells its desktop, on the hook-line channel it already uses, a new line kind naming the\npersona, the program's file name, the vault and each hand-over: names only, never a value\nor an argument. A window older than it drops the kind, as with Heard::Committed.\n\nsettings::declaring builds the line from that report alone. Each field is checked by the\nrules a declaration is read with; one that fails is left out with a fixed sentence that\nrepeats nothing of it. The line is read back through tools::keyed and shown only where it\nreads as exactly the reported tool.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* Tests: the desktop hears an undeclared run from its chat's own runner, and the chat's pane shows its line (#9736)\n\nRed by reasoning: Hooks::when_undeclared, stuck::undeclared_shown, Noticed::undeclared and\nUndeclaredProgramNotice do not exist on main.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* A runner chat's undeclared program shows its declaring line in a Notice on the chat's pane (#9736)\n\nThe desktop hears the runner's new line only from the host the chat runs on, takes the\npersona from its own record of the chat (and shows nothing where the runner names another),\nand builds the line with settings::declaring. Only the newest is kept per chat, with the\nchat's other standing facts, and told only when it changed, so a runner cannot stack\nNotices. The pane's Notice says why, shows the line and the table and file it goes in, and\noffers Copy the line, Open Sandbox settings and Dismiss. No Run grant (#5234 stays closed).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* rustfmt the new tests and the declaring module (#9736)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* The undeclared program's Notice says once why there is no line, and its With The Line baselines (#9736)\n\nWhere the core left the program or vault out, its own sentence already says there is no\nline, so the Notice's general one is left out. Baselines for the With The Line story are\ntaken from run 50473650930 (story-baselines-pull.mjs). The No Line To Show pictures follow\nfrom the next run, since this change moves them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* No Line To Show baselines for the undeclared program's Notice (#9736)\n\nTaken from run 50476992065 with story-baselines-pull.mjs, after the copy fix moved them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* Review fixes for the undeclared program's Notice (#9736)\n\n- The line goes under the persona whose tools the chat runs with by the app's record, never\n  the one it was started as; a report naming any other draws nothing.\n- No line for a program ADR 0112 offers no Run grant (tools::not_for_a_run_grant, now\n  public), nor for a vault the persona may not use here, judged by brokered::authorise.\n- Every left-out field gets a fixed sentence; a refused program's name is not repeated.\n- tools::plain_name is the one plainness test; a vault name is held to tools::MOST_NAME.\n- A report within two seconds of the last one taken for a chat is dropped before it is read.\n- Dismiss holds for as long as the window runs, so a pane that comes back keeps it away.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* The undeclared program's Notice opens Settings through showSettingsLink (#9736)\n\nMain's settings cutover (#10025) replaced askSettingsLink with the window's one funnel,\nshowSettingsLink; the Notice and its test move onto it, with the chat as the origin as\nChatNotices gives it. No behaviour changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA7WR7MMAX3B2TSXB4E7RAJA\nPurlis-Persona: steward\n\n* Prettier's layout for the undeclared Notice's Settings assertion (#9736)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA7WR7MMAX3B2TSXB4E7RAJA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T05:50:48Z",
+          "tree_id": "ea5703e08d04905d3fad610636ba01ff7881d9c6",
+          "url": "https://github.com/purlis/purlis/commit/07dd23d4b02e860858d80f3828d84eeb193e9c88"
+        },
+        "date": 1797748592484,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.459142,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.450, 0.452, 0.459, 0.462, 0.480 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.363324,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.163, 16.225, 16.363, 16.464, 16.473 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8155705,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.861, 101.619, 101.816, 102.255, 102.912 ms"
           }
         ]
       }
