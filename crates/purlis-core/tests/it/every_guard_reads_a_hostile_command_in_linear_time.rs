@@ -1800,11 +1800,14 @@ const ORDINARY_PARAGRAPH: &str = "## Why\n\nThe guard didn't read `\"$(cat <<'EO
                                   substitutions.\n\n- 1) the reader (shellseg)\n- 2) the \
                                   floor's \"eval\" walk\n\n";
 
+/// What a body is sent as, and the command that sends it.
+type OrdinaryLine = (&'static str, String);
+
 /// A pull request body and a commit message of about `bytes`, each `paragraph` over and over in
 /// a quoted heredoc. An odd count of paragraphs, as at 64 KB: each leaves a quote open, so the
 /// commit message's body is read as commands too, as bash 3.2 may run it (#7131), the slower
 /// reading.
-fn ordinary_lines(paragraph: &str, bytes: usize) -> [(&'static str, String); 2] {
+fn ordinary_lines(paragraph: &str, bytes: usize) -> [OrdinaryLine; 2] {
     let body = paragraph.repeat((bytes / paragraph.len()) | 1);
     [
         (
@@ -1856,7 +1859,7 @@ fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
     let within = |plain: Duration, hashed: Duration| {
         hashed < plain * A_HASH_ALLOWANCE + TOO_QUICK_TO_COMPARE
     };
-    let lines: Vec<((&str, String), (&str, String))> = [SMALL, SMALL * GROWTH]
+    let lines: Vec<(OrdinaryLine, OrdinaryLine)> = [SMALL, SMALL * GROWTH]
         .into_iter()
         .flat_map(|bytes| {
             let hashed = ordinary_lines(ORDINARY_PARAGRAPH, bytes);
