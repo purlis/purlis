@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797729073596,
+  "lastUpdate": 1797734514458,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81354,6 +81354,48 @@ window.BENCHMARK_DATA = {
             "value": 102.72604000000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.191, 101.856, 102.726, 103.708, 104.808 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "66086cafa128c77aab7216763b8148b390d0f49c",
+          "message": "Guards: the unplaced-lines rule reads a program glued to an operator, a root flag before the noun, a filled-in program, and an ANSI-C escape a level in (#9810) (#10032)\n\n* Guards: the line after a comment that holds a quote is read on its own (#9810)\n\nIn a text whose quotes do not balance, the line fallback split lines with\na quote map that knows no comment, so a quote in a comment joined the\nnext line to it and no guard read the command there. Where comments\nchange the split, every guard now judges the text again on the split\nthat reads them; the old split is still judged first, so this only adds\nrefusals. A # whose reading needs #9791's rule is read both ways, and\nwhere the two splits differ the text is refused as unreadable. A # in a\nheredoc body no shell runs is the body's own.\n\nAdds the guard oracle's whole-list marker; the next commit removes it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2RKFANRTRJV90N2GZZWWYV\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2RKFANRTRJV90N2GZZWWYV\nPurlis-Persona: steward\n\n* Floor: a merge in a text whose lines the fallback cannot place is refused unattended (#9810, #9829 review)\n\nA text that does not lex is read line by line. A heredoc before a comment that holds a quote,\nor a line ending in a run of backslashes, moves where its lines begin in a way the fallback\ndoes not read as a shell does. Where either is in such a text and it names a forge merge, the\nrelease floor now refuses it as unreadable, unattended only, as the plane-root guard refuses\nan unread line that may name git. Default mode still hears nothing from the floor.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA3KSB6A5HYBACQDTJQHYJTF\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA3KSB6A5HYBACQDTJQHYJTF\nPurlis-Persona: steward\n\n* Guards: a # only the shared rule can place is read both ways where a text does not lex (#9810, #9831)\n\n#9810's line split failed closed on any # whose reading needs #9791's\nrule, where #9831's rule reads such a # both ways. A Python heredoc\n#9831 lets through was refused as unreadable once both had landed. Now\none such # is word text on the first reading and a comment on the\nsecond, as every other reader takes it; where a second one stands, the\nshell may read one each way, a split neither reading makes, so the text\nis still refused as unreadable.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3KSB6A5HYBACQDTJQHYJTF\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker before the fix round's marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3KSB6A5HYBACQDTJQHYJTF\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3KSB6A5HYBACQDTJQHYJTF\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3KSB6A5HYBACQDTJQHYJTF\nPurlis-Persona: steward\n\n* Guards: every verb the floor holds is read where a text's lines cannot be placed (#9810, #9899 review)\n\nThe unplaced-lines rule fired only on a forge merge or charter's land. It now takes\nits words from the floor's own tables (PUBLISH_FORGE, PUBLISH_SINCE, the CLIs' verb\naliases, each name charter has had), so a CLI's alias of its merge, charter's land\nunder its other names, a release and a skill's publishing are held there too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5FR7YFRRE0AGJPFWFV0A4S\nPurlis-Persona: steward\n\n* Guards: rewrap the unplaced-lines rule's doc comment (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5FR7YFRRE0AGJPFWFV0A4S\nPurlis-Persona: steward\n\n* Guards: a held verb in an unplaced text is read as a word, with its noun outside a merge (#9810)\n\nRead as substrings, a CLI's short alias (gh release new) and charter's land matched\nprose in python heredocs: 84 replayed commands newly refused. The rule now reads\nthe text's unquoted words; a row that merges is named by its verb alone (a merge\nreaches the forge through the raw API too), any other row needs its noun as well.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5FR7YFRRE0AGJPFWFV0A4S\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5FR7YFRRE0AGJPFWFV0A4S\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5FR7YFRRE0AGJPFWFV0A4S\nPurlis-Persona: steward\n\n* Guards: every command the floor holds, a filled-in word and an ANSI-C escape are read where a text's lines cannot be placed (#9810, #9956 review)\n\nThe unplaced-lines rule read only the floor's table and its aliases. It now reads every\ncommand the floor holds by its words (the raw API, alias-making, the token's commands), a\nmerge's verb as any word that speaks of merging, a word the shell fills in beside a held\nprogram or before a held command's words, and an ANSI-C quotation that holds an escape\nthat may decode to a letter. The rule runs only for a text whose lines cannot be placed,\nand refuses unattended only.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6EM86B5EHHNRANZPA72YJS\nPurlis-Persona: steward\n\n* Guards: the unplaced-lines rule reads an ANSI-C escape only in the text as handed, and a span's closing backtick as no fill (#9810, #9956 review)\n\nThe floor's readings a level in rebuild words through shell quoting and spell some characters\nback as ANSI-C, so an ANSI-C escape is asked only of the text the floor was handed, and only\na hex, Unicode or octal escape counts. A held program inside an open backtick span is followed\nby the backtick that closes it, which fills nothing in; an escaped backtick still does. An\nassignment in front of a word no longer hides the program it names.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6EM86B5EHHNRANZPA72YJS\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6EM86B5EHHNRANZPA72YJS\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6EM86B5EHHNRANZPA72YJS\nPurlis-Persona: steward\n\n* Guards: the unplaced-lines rule reads a program glued to an operator, a root flag's value before the noun, a filled-in program before a held verb, and an ANSI-C escape in a string handed to a shell (#9810, #9974 review)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA721WGQFC2SE9FEV1FACXNQ\nPurlis-Persona: steward\n\n* Guards: a filled-in program counts only where a program stands or first in a substitution it opens, and the let-through rows a placed reading refuses are asserted on the rule (#9810, #9974 review)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA721WGQFC2SE9FEV1FACXNQ\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA721WGQFC2SE9FEV1FACXNQ\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (#9810)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA721WGQFC2SE9FEV1FACXNQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T01:57:23Z",
+          "tree_id": "dd2cb2cfb175a94bcbf517409c4a5cf8473579ed",
+          "url": "https://github.com/purlis/purlis/commit/66086cafa128c77aab7216763b8148b390d0f49c"
+        },
+        "date": 1797734496981,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.57885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.563, 0.573, 0.579, 0.579, 0.584 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3800025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.224, 16.342, 16.380, 16.394, 16.435 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.31616299999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.658, 102.253, 102.316, 102.560, 103.258 ms"
           }
         ]
       }
