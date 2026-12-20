@@ -2864,10 +2864,14 @@ export const commands = {
 	diagnosticsHere: __WINDOW_ONLY,
 	installCliOnPath: __WINDOW_ONLY_RESULT,
 	/**
-	 *  Keeps the window's layout, replacing what the file held.
+	 *  Keeps what the window changed in its layout: only those keys, each put into the file under
+	 *  its lock, every other key kept as the file has it (#9988).
 	 * 
-	 *  `text` is the document as JSON text; the core parses it and writes it back out itself, so
-	 *  what lands on disk is always a document charter wrote.
+	 *  `text` is the patch as JSON text, a key sent as `null` taken out; the core parses it and
+	 *  writes the document out itself, so what lands on disk is always a document purlis wrote. Once
+	 *  it has landed, and still under the file's lock, every window is told `layout-changed` with
+	 *  the patch and this window's label, so the others put it in force in the order the file took
+	 *  the writes.
 	 */
 	writeLayout: (text: string) => typedError<null, string>(__TAURI_INVOKE("write_layout", { text })),
 	/**
@@ -5478,7 +5482,8 @@ export type ChatNoticed = {
 	/**
 	 *  **The newest run its runner refused of a program its persona declares no tool for**
 	 *  (#9736), with the line that would declare it: a standing fault its pane says in a Notice
-	 *  until it is dismissed or the chat closes. One per chat, so a runner can't fill the window.
+	 *  until it is dismissed, the chat closes or the project's file comes to declare the program
+	 *  for its persona (#10010). One per chat, so a runner can't fill the window.
 	 */
 	undeclared: UndeclaredProgram | null,
 };

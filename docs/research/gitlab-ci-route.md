@@ -198,14 +198,46 @@ readiness view of its own:
   here close.
 - A project whose rules name roles only (no user, no group: GitLab Free) says so as a residual.
   A rule naming a deploy key still names roles only in this sense.
-- Every list (protected rules, variables, runners) is read until a page comes back empty, never
-  stopped at a short page, since a host may serve fewer than the 100 asked. A list still not
-  empty after three pages cannot be read, and says so.
+- Every list (protected rules, variables, runners) ends where `x-next-page` says (#9436): empty
+  on the last page, else the next page's number, which must be the next one. A short page never
+  ends a list, since a host may serve fewer than the 100 asked. Where the header is not there (a
+  transport that keeps none), an empty page ends the list and a short one does not; a full page
+  that does not say whether another follows cannot be read, and neither can a page whose header
+  contradicts it. A list still not ended after three pages cannot be read, and says so.
 - GitHub's reader does not read its CI route; its lock says so as a residual.
 
 The chat that built this could not open `docs.gitlab.com` either (refused before the network),
 so the shapes are still from memory. Every GitLab recording is hand-written; the probe below,
 run by the person (#9436), is what turns them into live recordings.
+
+### 5.1 Three shapes read so that no answer of them reads locked on a guess (#9436)
+
+Three assumptions of the protected rules' read decide a lock state and are not yet seen against a
+live GitLab. Until the probe settles them, each is read the way that fails closed, and every
+GitLab lock recording names the doc shape class it stands for (its `shape`, one of
+`GITLAB_SHAPES` in `tests/it/forge_contract/lock.rs`), so the probe confirms or refutes a class
+at once:
+
+- **Group protected branches** (Premium). Whether `GET /projects/:id/protected_branches` lists the
+  rules a group sets is not known, nor which rule wins where both name a branch, so a group rule
+  could let others push where the project's rules do not. A project in a group names its group's
+  protected branch rules as unread, a gap the person may accept, with CI/CD off as well as on.
+  The group's own list is not read: it would rest on more unconfirmed shapes (its tier, whether a
+  group below the top one has one, which rule wins) and on a role in the group the person often
+  does not hold, as row 3's variables do.
+- **A wildcard over nested names.** GitLab documents its `*` as running past a `/`. The lock
+  claims only what holds whichever way it reads: a `*` within one `/`-separated part
+  (`release/*` covers `release/next`). A branch only a `*` past a `/` would name
+  (`release/v1/next`) reads as not covered. A tag rule `*` names every tag, and any other tag
+  rule names only some, which covers none of what the lock reads. A rule wider than the lock
+  (row 13) is still any wildcard, since there the wider reading is the one that fails closed.
+- **Paging.** As the list item above: by `x-next-page`, never by a short page.
+
+What the probe should record to settle each: row 13a on a project whose group has a protected
+branch rule of its own; a rule `release/*` and a branch `release/v1/next` (does
+`GET /projects/:id/repository/branches/release%2Fv1%2Fnext` answer `protected: true`?), and a
+tag `a/b` under the tag rule `*`; and row 13a with `per_page=1` on a project with two rules,
+keeping the response headers (`curl -D`).
 
 ## Appendix A. Read-only probe
 

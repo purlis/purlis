@@ -43,7 +43,7 @@ describe("the Skills view's folded groups", () => {
     expect(JSON.parse(written[1]).skills).toEqual({ folded: [] });
     SKILLS_VIEW.set(DEFAULT_SKILLS_VIEW);
     await expect.poll(() => written.length).toBe(3);
-    expect(JSON.parse(written[2]).skills).toBeUndefined();
+    expect(JSON.parse(written[2]).skills).toBeNull();
   });
 
   it("come back from the file the window was handed, as a restart reads them", () => {

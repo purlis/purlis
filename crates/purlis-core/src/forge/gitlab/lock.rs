@@ -35,17 +35,34 @@
 //! "can this sign-in bypass" of its own.
 //!
 //! **Which refs a rule names** is GitLab's to say: a rule's name is the branch or tag itself, or a
-//! wildcard where `*` stands for any run of characters, `/` included. G5 reads an include list
-//! with GitHub's glob meaning, where the same text can name other refs (GitLab's `**/*` names only
-//! refs holding a `/`; GitHub's, every ref), so no GitLab pattern is ever handed on as one:
+//! wildcard where `*` stands for a run of characters. GitLab documents its `*` as running past a
+//! `/` too, but no answer recorded from a GitLab shows it (#9436), so the lock claims only what
+//! holds either way. G5 reads an include list with GitHub's glob meaning, where the same text can
+//! name other refs (GitLab's `**/*` names only refs holding a `/`; GitHub's, every ref), so no
+//! GitLab pattern is ever handed on as one:
 //!
 //! - **A branch rule** is matched here against the default branch and the publishing branches,
-//!   and names the ones it matches (`~DEFAULT_BRANCH`, or the full ref). A branch name holds no
-//!   `*`, `?`, `[` or `\` (`git check-ref-format`), so G5's glob reads it as itself.
-//! - **A tag rule** `*`, exactly, names every tag (`~ALL`). Any other names only some, so it
-//!   includes nothing the lock reads, and its pattern stays in the ruleset's name (and its id,
-//!   where GitLab answers none) only: the lock covers every tag, and such a rule never reads as
-//!   covering them.
+//!   and names the ones it matches (`~DEFAULT_BRANCH`, or the full ref), with each `*` held
+//!   within one `/`-separated part ([`gitlab_matches`]): `release/*` names `release/next`, and
+//!   not `release/v1/next`, which only a `*` running past a `/` would name. Such a branch reads
+//!   as not covered, never as covered on a guess. Where another rule covers it, the wider rule's
+//!   push and merge lists still count there ([`branch_rulesets`]): GitLab grants the most
+//!   permissive rule that names a branch. A branch name holds no `*`, `?`, `[` or `\`
+//!   (`git check-ref-format`), so G5's glob reads it as itself.
+//! - **A tag rule** `*`, exactly, names every tag (`~ALL`): GitLab's documented rule for every
+//!   tag. Any other names only some, so it includes nothing the lock reads, and its pattern stays
+//!   in the ruleset's name (and its id, where GitLab answers none) only: the lock covers every
+//!   tag, and such a rule never reads as covering them.
+//! - **A rule wider than the lock** ([`wider_than_the_lock`]) is any wildcard, whichever way its
+//!   `*` reads: there the wider reading is the one that fails closed.
+//!
+//! **A project in a group** may answer to protected branch rules its group sets (Premium), which
+//! the project's own list may leave out, and which may let others push where the project's rules
+//! do not (#9436). They are not read: the group is named instead
+//! ([`Protection::unread_group_rules`]), which leaves the lock not locked until the person
+//! accepts it. Reading the group's list would rest on more unconfirmed shapes (its tier, whether
+//! a group below the top one has one, which rule wins where both name a branch) and on a role in
+//! the group the person often does not hold, as the group's variables do.
 //!
 //! **Identity** (#9434): a branch rule is named by GitLab's id, a tag rule by its id where GitLab
 //! answers one and else by its pattern ([`RulesetId`]); a group by its id, with its
@@ -89,9 +106,9 @@
 //! which reads as cannot read, never as "nothing protected". So does an answer in words these
 //! types do not name (an access level GitLab may add, an entry naming nobody), a missing list,
 //! an empty one (GitLab answers "no one" as an entry of its own, so an empty list is one not
-//! shown), and a list still not ended by an empty page after the pages read.
+//! shown), and a list whose pages do not say where it ends ([`next_page`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -206,23 +223,23 @@ fn protection(
         ),
     };
 
-    let mut rulesets = Vec::new();
-    let mut rules = Vec::new();
+    let group =
+        group_of(&answer["namespace"]).map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
+
     let mut protected_patterns = Vec::new();
     let what = format!("the protected branches of {path}");
-    for rule in listed(
+    let mut rules = listed(
         asker,
         caller,
         &format!("{project}/protected_branches"),
         &what,
         "rules",
         Quoted::Yes,
-    )? {
-        let ruleset = branch_rule(&rule, &default_branch, publishing, &person)
-            .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
-        rulesets.extend(ruleset);
-        protected_patterns.extend(wider_than_the_lock(&rule, &default_branch, publishing));
-        rules.push(rule);
+    )?;
+    let mut rulesets = branch_rulesets(&rules, &default_branch, publishing, &person)
+        .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
+    for rule in &rules {
+        protected_patterns.extend(wider_than_the_lock(rule, &default_branch, publishing));
     }
     let what = format!("the protected tags of {path}");
     for rule in listed(
@@ -238,7 +255,15 @@ fn protection(
         rulesets.push(ruleset);
         rules.push(rule);
     }
-    let ci = ci_route(asker, caller, &project, path, &answer, protected_patterns)?;
+    let ci = ci_route(
+        asker,
+        caller,
+        &project,
+        path,
+        &answer,
+        group.clone(),
+        protected_patterns,
+    )?;
 
     Ok(Protection {
         repo_id,
@@ -249,6 +274,7 @@ fn protection(
         sign_in_can_bypass: None,
         ci: Some(ci),
         roles_only: !rules.is_empty() && !rules.iter().any(names_a_user_or_group),
+        unread_group_rules: group,
     })
 }
 
@@ -284,14 +310,16 @@ fn wider_than_the_lock(
 }
 
 /// **The project's CI route**, from its answer `project_answer` and, where CI/CD is on, its
-/// variables and runners (the module's doc says what each means). `protected_patterns` are the
-/// project's protected branch rules wider than the lock ([`wider_than_the_lock`]).
+/// variables and runners (the module's doc says what each means). `group` is the group the
+/// project is in, and `protected_patterns` are the project's protected branch rules wider than
+/// the lock ([`wider_than_the_lock`]).
 fn ci_route(
     asker: &Asker,
     caller: &Caller,
     project: &str,
     path: &str,
     project_answer: &Value,
+    group: Option<Named>,
     protected_patterns: Vec<ProtectedPattern>,
 ) -> Result<CiRoute, ForgeError> {
     let doing = format!("reading {path}");
@@ -362,8 +390,6 @@ fn ci_route(
                  this GitLab may be too old to have the setting"
             ))
         })?;
-    let group = group_of(&project_answer["namespace"])
-        .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
 
     Ok(CiRoute {
         on,
@@ -502,11 +528,9 @@ enum Quoted {
 /// Every entry of a list (protected rules, variables, runners), a page at a time, `noun` naming
 /// its entries.
 ///
-/// **The list ends on an empty page**, never on a short one: no header is read, as GitLab's
-/// other paged reads here do (the transports keep `link` but not `x-next-page`, and a recording
-/// keeps neither), and a host that serves fewer than the `per_page=100` asked would otherwise
-/// end the list at its first page, the rest unread. A list whose page past [`PAGES`] is not
-/// empty is unreadable rather than cut short, and says so.
+/// **Where the list ends is GitLab's `x-next-page` to say** ([`next_page`]), never a page
+/// shorter than the `per_page=100` asked: a host may serve fewer. A list whose page past
+/// [`PAGES`] is not empty is unreadable rather than cut short, and says so.
 fn listed(
     asker: &Asker,
     caller: &Caller,
@@ -524,43 +548,131 @@ fn listed(
         )
         // Kept unless it holds secrets: `ask_holding_secrets` sends it never kept.
         .keepable();
-        let answer = match quoted {
-            Quoted::Yes => asker.ask(caller, &call, &doing)?,
+        let (answer, headers) = match quoted {
+            Quoted::Yes => asker.ask_with_headers(caller, &call, &doing)?,
             Quoted::Never => asker.ask_holding_secrets(caller, &call, &doing)?,
         };
         let Value::Array(entries) = answer else {
             return Err(ForgeError::new(format!("{doing}: GitLab answered no list")));
         };
-        if entries.is_empty() {
-            return Ok(all);
+        let said = headers
+            .iter()
+            .find(|(name, _)| name == "x-next-page")
+            .map(|(_, value)| value.as_str());
+        let ends = next_page(said, page, entries.len())
+            .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
+        if page > PAGES && !entries.is_empty() {
+            break;
         }
         all.extend(entries);
+        if ends {
+            return Ok(all);
+        }
     }
     Err(ForgeError::new(format!(
         "{doing}: GitLab listed more than {PAGES} pages of {noun}, more than purlis reads"
     )))
 }
 
-/// A protected branch rule as a [`Ruleset`] over the branches the lock covers that it names, or
-/// `None` where it names none of them.
+/// **Whether the list ends at page `page`**, which held `held` entries, by GitLab's
+/// `x-next-page` as `said` (#9436), or why that cannot be told:
+///
+/// - **Empty**: the last page. A number: the page after this one, which must be the next, on a
+///   page that held something; any other answer contradicts itself.
+/// - **Not said** (a transport that keeps no header, a proxy that drops it): an empty page ends
+///   the list, and a short one does not, so the next is read. A full page cannot be told from a
+///   list cut short, so it cannot be read.
+/// - **More than the [`PER_PAGE`] asked** cannot be read either.
+fn next_page(said: Option<&str>, page: usize, held: usize) -> Result<bool, String> {
+    if held > PER_PAGE {
+        return Err(format!(
+            "GitLab answered {held} entries on page {page}, more than the {PER_PAGE} asked"
+        ));
+    }
+    match said.map(str::trim) {
+        Some("") => Ok(true),
+        Some(next) => match next.parse::<usize>() {
+            Ok(next) if next == page + 1 && held > 0 => Ok(false),
+            _ => Err(format!(
+                "GitLab said the page after page {page} is {next:?}, which held {held} entries"
+            )),
+        },
+        None if held == 0 => Ok(true),
+        None if held == PER_PAGE => Err(format!(
+            "GitLab answered a full page {page} without saying whether another follows"
+        )),
+        None => Ok(false),
+    }
+}
+
+/// **The project's protected branch `rules` as [`Ruleset`]s** over the branches the lock covers,
+/// each rule's reading kept apart for what it decides (#9436, #10044's review):
+///
+/// - **Whether a branch is covered** under-counts: only [`gitlab_matches`], which holds each `*`
+///   within one `/`-separated part, names a branch a rule covers.
+/// - **Who may push or merge** over-counts: GitLab grants the most permissive of the rules that
+///   name a branch, so a rule that only a `*` running past a `/` names
+///   ([`held::wildcard_matches`](super::super::held::wildcard_matches), GitLab's documented
+///   reading) still lists its actors on that branch, where another rule covers it. Dropping them
+///   would read a branch an exact rule holds for Maintainers as locked, while a wider rule for
+///   Developers may let them push.
+///
+/// So a branch only the wide reading names joins that rule's include only where another rule
+/// covers it by the narrow reading: there it is covered whichever way GitLab's `*` reads, and
+/// the wide rule's bypass list is read with the rest. Where no rule covers it, it reads as not
+/// covered, which no bypass list can make worse.
+fn branch_rulesets(
+    rules: &[Value],
+    default_branch: &str,
+    publishing: &[String],
+    person: &Person,
+) -> Result<Vec<Ruleset>, String> {
+    let mut read = Vec::new();
+    for rule in rules {
+        read.extend(branch_rule(rule, default_branch, publishing, person)?);
+    }
+    let covered: BTreeSet<String> = read
+        .iter()
+        .flat_map(|(ruleset, _)| ruleset.include.iter().cloned())
+        .collect();
+    Ok(read
+        .into_iter()
+        .filter_map(|(mut ruleset, wide_only)| {
+            ruleset
+                .include
+                .extend(wide_only.into_iter().filter(|r| covered.contains(r)));
+            (!ruleset.include.is_empty()).then_some(ruleset)
+        })
+        .collect())
+}
+
+/// A protected branch rule as a [`Ruleset`] over the branches the lock covers that it names by
+/// [`gitlab_matches`], with the refs only GitLab's wider documented reading of its `*` names
+/// ([`branch_rulesets`] says what each is for), or `None` where it names none either way.
 fn branch_rule(
     rule: &Value,
     default_branch: &str,
     publishing: &[String],
     person: &Person,
-) -> Result<Option<Ruleset>, String> {
+) -> Result<Option<(Ruleset, Vec<String>)>, String> {
     let pattern = text(rule, "name")?;
     let name = format!("protected branch {pattern}");
     let id = rule["id"]
         .as_u64()
         .ok_or_else(|| format!("{name} has no id"))?;
     let mut include = Vec::new();
-    if gitlab_matches(pattern, default_branch) {
-        include.push("~DEFAULT_BRANCH".to_owned());
-    }
-    for branch in publishing {
-        if branch != default_branch && gitlab_matches(pattern, branch) {
-            include.push(format!("refs/heads/{branch}"));
+    let mut wide_only = Vec::new();
+    let refs = std::iter::once((default_branch, "~DEFAULT_BRANCH".to_owned())).chain(
+        publishing
+            .iter()
+            .filter(|branch| *branch != default_branch)
+            .map(|branch| (branch.as_str(), format!("refs/heads/{branch}"))),
+    );
+    for (branch, r) in refs {
+        if gitlab_matches(pattern, branch) {
+            include.push(r);
+        } else if super::super::held::wildcard_matches(pattern, branch) {
+            wide_only.push(r);
         }
     }
     let mut bypass = Bypassers::default();
@@ -577,15 +689,12 @@ fn branch_rule(
         &name,
     )?;
     bypass.unprotect(rule, person, &name)?;
-    if include.is_empty() {
+    if include.is_empty() && wide_only.is_empty() {
         return Ok(None);
     }
-    Ok(Some(ruleset(
-        RulesetId::Id(id),
-        name,
-        Target::Branch,
-        include,
-        bypass,
+    Ok(Some((
+        ruleset(RulesetId::Id(id), name, Target::Branch, include, bypass),
+        wide_only,
     )))
 }
 
@@ -759,10 +868,26 @@ fn role(level: u64, person: &Person, rule: &str) -> Result<Vec<Actor>, String> {
     Ok(actors)
 }
 
-/// Whether a protected rule's name names `branch`, as GitLab reads it: the name itself, or, with
-/// a `*`, a wildcard where each `*` stands for any run of characters, `/` included, matched
-/// against the whole name and case-sensitively.
+/// **Whether a protected rule's name is proven to name `branch`** (#9436): the name itself, or,
+/// with a `*`, a wildcard where each `*` stands for a run of characters within one
+/// `/`-separated part, matched against the whole name and case-sensitively.
+///
+/// GitLab documents its `*` as running past a `/` as well (`*gitlab*` naming
+/// `master/gitlab/production`), but no answer recorded from a GitLab shows it, so a branch only
+/// that reading names is not named here: the lock never reads a branch as covered on a guess.
+/// Whatever GitLab's `*` does, it names what this names, since the parts' `/`s then line up.
 fn gitlab_matches(pattern: &str, branch: &str) -> bool {
+    let parts = pattern.split('/');
+    let names = branch.split('/');
+    parts.clone().count() == names.clone().count()
+        && parts
+            .zip(names)
+            .all(|(part, name)| part_matches(part, name))
+}
+
+/// Whether one `/`-free part of a rule's name names one part of a branch: each `*` any run of
+/// characters.
+fn part_matches(pattern: &str, branch: &str) -> bool {
     let mut parts = pattern.split('*');
     let first = parts.next().unwrap_or_default();
     let Some(mut rest) = branch.strip_prefix(first) else {
@@ -850,6 +975,57 @@ mod tests {
         }
     }
 
+    /// **A wider rule's actors still count on a branch another rule covers** (#10044's review,
+    /// H1): coverage reads each `*` within one part, but GitLab grants the most permissive rule
+    /// that names a branch, so `team/*`, which GitLab's documented `*` stretches over
+    /// `team/a/release`, lists its Developers there beside the exact rule's Maintainers. With no
+    /// other rule covering the branch, `team/*` covers nothing, never on a guess.
+    #[test]
+    fn a_wider_gitlab_rules_actors_count_on_a_nested_branch_another_rule_covers() {
+        let developers =
+            json!([{"access_level": 30, "user_id": null, "group_id": null, "deploy_key_id": null}]);
+        let exact = json!({
+            "id": 1,
+            "name": "team/a/release",
+            "push_access_levels": maintainers_may_create(),
+            "merge_access_levels": maintainers_may_create(),
+        });
+        let wide = json!({
+            "id": 2,
+            "name": "team/*",
+            "push_access_levels": developers,
+            "merge_access_levels": maintainers_may_create(),
+        });
+        let publishing = ["team/a/release".to_owned()];
+        let developer_pushes = Bypass {
+            actor: Actor::RepositoryRole("developer".to_owned()),
+            mode: BypassMode::Always,
+        };
+
+        let both = branch_rulesets(
+            &[exact.clone(), wide.clone()],
+            "main",
+            &publishing,
+            &person(),
+        )
+        .unwrap();
+        let wide_read = both
+            .iter()
+            .find(|ruleset| ruleset.id == RulesetId::Id(2))
+            .unwrap_or_else(|| panic!("team/* is read on team/a/release: {both:?}"));
+        assert_eq!(wide_read.include, ["refs/heads/team/a/release"]);
+        assert!(
+            wide_read
+                .bypass
+                .as_ref()
+                .is_some_and(|bypass| bypass.contains(&developer_pushes)),
+            "{wide_read:?}"
+        );
+
+        let alone = branch_rulesets(&[wide], "main", &publishing, &person()).unwrap();
+        assert_eq!(alone, Vec::new(), "team/* alone covers nothing");
+    }
+
     #[test]
     fn a_gitlab_branch_rule_with_no_id_cannot_be_read() {
         let rule = json!({
@@ -861,19 +1037,26 @@ mod tests {
         assert!(why.contains("has no id"), "{why}");
     }
 
+    /// **A wildcard names a branch only where GitLab's `*` would, whichever way it reads a `/`**
+    /// (#9436): each `*` is held within one part, so a branch only a `*` running past a `/`
+    /// names is not named, and the lock reads it as not covered.
     #[test]
-    fn a_gitlab_wildcard_stands_for_any_run_of_characters_slashes_included() {
+    fn a_gitlab_wildcard_names_a_branch_only_where_no_star_runs_past_a_slash() {
         for (pattern, branch, matches) in [
             ("main", "main", true),
             ("main", "main2", false),
             ("main", "Main", false),
             ("release/*", "release/1.0", true),
-            ("release/*", "release/v1/next", true),
+            ("release/*", "release/v1/next", false),
             ("release/*", "release", false),
+            ("release/*/next", "release/v1/next", true),
+            ("*/*", "a/b", true),
             ("*-stable", "16-stable", true),
             ("*-stable", "16-stable-x", false),
             ("*gitlab*", "my-gitlab-branch", true),
-            ("*", "anything/at/all", true),
+            ("*gitlab*", "master/gitlab/production", false),
+            ("*", "main", true),
+            ("*", "anything/at/all", false),
             ("a*a", "a", false),
             ("a*a", "aa", true),
             ("a*b*c", "a-c-b-c", true),
@@ -885,6 +1068,40 @@ mod tests {
                 gitlab_matches(pattern, branch),
                 matches,
                 "{pattern} against {branch}"
+            );
+        }
+    }
+
+    /// **Where a list ends is GitLab's `x-next-page` to say** (#9436), never a short page: a
+    /// host may serve fewer than the 100 asked. Where it says nothing, a full page cannot be
+    /// told from a list cut short; where it contradicts itself, nothing can be told.
+    #[test]
+    fn a_gitlab_list_ends_where_x_next_page_says_and_a_full_page_unsaid_cannot_be_read() {
+        for (said, page, held, ends) in [
+            // GitLab says.
+            (Some(""), 1, 3, Some(true)),
+            (Some(""), 2, 100, Some(true)),
+            (Some(""), 2, 0, Some(true)),
+            (Some("2"), 1, 20, Some(false)),
+            (Some("2"), 1, 100, Some(false)),
+            (Some(" 3 "), 2, 20, Some(false)),
+            // GitLab contradicts itself.
+            (Some("3"), 1, 20, None),
+            (Some("1"), 1, 20, None),
+            (Some("2"), 1, 0, None),
+            (Some("next"), 1, 20, None),
+            // GitLab says nothing.
+            (None, 1, 0, Some(true)),
+            (None, 1, 20, Some(false)),
+            (None, 1, 100, None),
+            // More than asked.
+            (Some(""), 1, 101, None),
+            (None, 1, 101, None),
+        ] {
+            assert_eq!(
+                next_page(said, page, held).ok(),
+                ends,
+                "x-next-page {said:?} on page {page} holding {held}"
             );
         }
     }

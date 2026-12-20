@@ -18,7 +18,7 @@
 //! goes through ([`tools::keyed`]); it is shown only where that reads it as exactly the tool the
 //! report named. The persona, and so where the line goes, is the caller's own record of the chat.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::hookwire::UndeclaredProgram;
 use crate::sandbox::tools;
@@ -190,6 +190,18 @@ pub fn declaring(
         table,
         dropped,
     }
+}
+
+/// **Whether `program` is declared now under `persona`'s tools in the project at `root`**
+/// (#10010): read as a runner's host reads them before it refuses a run of an undeclared program
+/// (the project's file in force, through [`tools::keyed`]), by its file name, whatever its case.
+/// What lets the window drop a chat's Notice once the line it showed is in the project's file.
+pub fn declared(root: &Path, persona: &str, program: &str) -> bool {
+    tools::is_declared(
+        &[],
+        &crate::secrets::brokered::declared_now(root, persona),
+        program,
+    )
 }
 
 /// **Whether `text` reads, through the parser a declaration goes through, as exactly the one tool

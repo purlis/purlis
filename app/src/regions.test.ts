@@ -34,6 +34,7 @@ import {
   tabsOf,
   type Arrangement,
 } from "./regions";
+import { heldAfter } from "./layoutFile.fixtures";
 import { previewsDrawn, type ViewId } from "./sideViews";
 import { setYourEditor } from "./yourEditor";
 import {
@@ -82,6 +83,8 @@ beforeEach(() => {
   sent = [];
   answer = (cmd) => (cmd === "adopt_layout" ? true : null);
   mockIPC((cmd, args) => {
+    // The "layout changed" told to every window (#9988) is no command of the core's.
+    if (cmd.startsWith("plugin:event|")) return null;
     sent.push({ cmd, args });
     return answer(cmd);
   });
@@ -417,9 +420,8 @@ describe("the layout file", () => {
         { id: "aside", side: "left", order: 1, collapsed: false },
         ...THE_PANEL,
       ],
-      // The two text sizes live in the same file (charter-app#283), and a change to the
-      // arrangement writes them as they stand.
-      text: { window: 14, terminal: 13 },
+      // Only the arrangement, the one key the change changed (#9988): the text sizes beside
+      // it in the file are kept by the core as the file has them.
     });
   });
 
@@ -431,7 +433,9 @@ describe("the layout file", () => {
 
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     const kept = JSON.parse((sent[0].args as { text: string }).text);
-    expect(kept.text).toEqual({ window: 18, terminal: 11 });
+    // Not sent, so never put back stale (#9988): the file keeps them.
+    expect(kept.text).toBeUndefined();
+    expect(held().text).toEqual({ window: 18, terminal: 11 });
   });
 
   it("keeps your editor (RC-20) when the arrangement changes", async () => {
@@ -441,7 +445,8 @@ describe("the layout file", () => {
     act(() => result.current.toggle("aside"));
 
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(JSON.parse((sent[0].args as { text: string }).text).editor).toBe("zed");
+    expect(JSON.parse((sent[0].args as { text: string }).text).editor).toBeUndefined();
+    expect(held().editor).toBe("zed");
   });
 
   it("is rewritten with your editor when it is chosen", async () => {
@@ -606,7 +611,20 @@ describe("the arrangement as the slots it draws", () => {
   });
 });
 
-/** What the window wrote last, as the file would hold it. */
+/** The file as the core holds it after every write this window made (#9988): each write is only
+ *  the keys it changed, and the core keeps the rest as the file had them. */
+const held = () => {
+  const handed = (globalThis as Record<string, unknown>)[GLOBAL] as
+    { layout: { found: boolean; document: Record<string, unknown> | null } } | undefined;
+  return heldAfter(
+    handed?.layout.found ? (handed.layout.document ?? undefined) : undefined,
+    sent
+      .filter((one) => one.cmd === "write_layout")
+      .map((one) => JSON.parse((one.args as { text: string }).text)),
+  );
+};
+
+/** What the window wrote last: the keys that change changed. */
 const lastWritten = () => {
   const writes = sent.filter((one) => one.cmd === "write_layout");
   return JSON.parse((writes[writes.length - 1].args as { text: string }).text);
@@ -696,8 +714,8 @@ describe("a version 1 layout file, as every purlis before #1673 wrote it", () =>
       "panel-left",
       "panel-right",
     ]);
-    expect(written.text).toEqual({ window: 15, terminal: 14 });
-    expect(written.editor).toBe("zed");
+    expect(held().text).toEqual({ window: 15, terminal: 14 });
+    expect(held().editor).toBe("zed");
     // The dismissals are the core's to keep (NO-2): a window's write never carries them.
     expect(written.dismissed).toBeUndefined();
   });

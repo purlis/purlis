@@ -708,6 +708,144 @@ fn a_declared_tool_refused_for_another_reason_tells_its_desktop_nothing() {
     assert!(desktop.told.lock().unwrap().is_empty());
 }
 
+/// A `secret exec` of `program`, undeclared for the composed chat's persona, handing one value.
+fn an_undeclared_run_of(program: &str) -> brokered::Ask {
+    let mut ask = kubectl_asked();
+    ask.secret_exec.vault = "db".into();
+    ask.secret_exec.env = vec!["PGPASSWORD=pass".into()];
+    ask.secret_exec.file = Vec::new();
+    ask.secret_exec.command = vec![format!("/usr/local/bin/{program}")];
+    ask
+}
+
+/// The programs of the undeclared runs `told` holds, in the order they were told.
+fn undeclared_told(told: &[Heard]) -> Vec<String> {
+    told.iter()
+        .filter_map(|heard| match heard {
+            Heard::Undeclared(asked) => Some(asked.program.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// **Refused while no window hears its host** (#10009): the newest undeclared run of the chat
+/// waits on the host, one for the chat, and is told once to a window as it holds the project,
+/// with no line of any chat's needed first. The run itself is refused at once, as it is with a window there.
+#[test]
+fn an_undeclared_run_refused_while_no_window_hears_waits_and_the_newest_is_told_once_one_does() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(false));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let host = Arc::new(desktop.host);
+    for program in ["psql", "pg_dump"] {
+        let (written, _asker, done) = an_exec_on(Arc::clone(&host), an_undeclared_run_of(program));
+        assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+        assert!(
+            matches!(the_frame(&written), brokered::Frame::Refused { .. }),
+            "{}",
+            said(&written)
+        );
+    }
+    assert!(desktop.told.lock().unwrap().is_empty());
+
+    there.store(true, Ordering::SeqCst);
+    desktop.relaying.a_window_holds();
+    desktop.relaying.a_window_holds();
+
+    assert_eq!(
+        undeclared_told(&desktop.told.lock().unwrap()),
+        ["pg_dump"],
+        "the newest, once"
+    );
+}
+
+/// An undeclared run that waited for a window is let go of with its chat (#10009): a chat that
+/// went has no pane to show it on.
+#[test]
+fn an_undeclared_run_that_waited_is_let_go_of_when_its_chat_goes() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(false));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let (_written, _asker, done) = an_exec_through(desktop.host, an_undeclared_run_of("psql"));
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+
+    desktop.relaying.chat_went(COMPOSED);
+    there.store(true, Ordering::SeqCst);
+    desktop.relaying.a_window_holds();
+
+    assert!(desktop.told.lock().unwrap().is_empty());
+}
+
+/// **At most [`MOST_WAITING`] chats' undeclared runs wait** (#10009): a runner can't grow what
+/// its host keeps for a window without bound. A chat already waiting still has its newest kept.
+#[test]
+fn undeclared_runs_wait_for_at_most_so_many_chats() {
+    let relaying = Relaying::new(Box::new(|_, _| false));
+    let asked = |chat: u32, program: &str| crate::hookwire::UndeclaredProgram {
+        chat,
+        persona: "devops".into(),
+        program: program.into(),
+        vault: "db".into(),
+        values: Vec::new(),
+    };
+    let most = u32::try_from(MOST_WAITING).unwrap();
+    for chat in 1..=most + 1 {
+        relaying.tell_undeclared(asked(chat, "psql"));
+    }
+    relaying.tell_undeclared(asked(1, "pg_dump"));
+
+    let kept = relaying.undeclared_waiting.lock().unwrap().clone();
+    assert_eq!(kept.len(), MOST_WAITING);
+    assert!(!kept.contains_key(&(most + 1)));
+    assert_eq!(kept[&1].program, "pg_dump");
+}
+
+/// **An undeclared run past the names' bound is not kept** (#10009): what one entry costs the
+/// host is bounded by [`UNDECLARED_NAME_KEPT_AT_MOST`] and a tool's values, not by a line's frame.
+#[test]
+fn an_undeclared_run_with_a_name_past_the_bound_or_too_many_values_is_not_kept() {
+    let relaying = Relaying::new(Box::new(|_, _| false));
+    let long = "p".repeat(UNDECLARED_NAME_KEPT_AT_MOST + 1);
+    let mut asked = crate::hookwire::UndeclaredProgram {
+        chat: 1,
+        persona: "devops".into(),
+        program: long.clone(),
+        vault: "db".into(),
+        values: Vec::new(),
+    };
+    relaying.tell_undeclared(asked.clone());
+    asked.chat = 2;
+    asked.program = "psql".into();
+    asked.values = vec![crate::hookwire::HandOver {
+        var: "V".into(),
+        key: long,
+        handed: "env".into(),
+    }];
+    relaying.tell_undeclared(asked.clone());
+    asked.chat = 3;
+    asked.values = (0..=crate::sandbox::tools::MOST_VALUES)
+        .map(|n| crate::hookwire::HandOver {
+            var: format!("V{n}"),
+            key: "k".into(),
+            handed: "env".into(),
+        })
+        .collect();
+    relaying.tell_undeclared(asked.clone());
+    assert!(relaying.undeclared_waiting.lock().unwrap().is_empty());
+
+    asked.chat = 4;
+    asked.values.truncate(crate::sandbox::tools::MOST_VALUES);
+    asked.program = "p".repeat(UNDECLARED_NAME_KEPT_AT_MOST);
+    relaying.tell_undeclared(asked);
+    assert_eq!(
+        relaying.undeclared_waiting.lock().unwrap().len(),
+        1,
+        "at the bound"
+    );
+}
+
 #[test]
 fn a_chat_its_host_did_not_compose_runs_in_the_window_and_its_own_claims_are_cleared() {
     let project = tempfile::tempdir().unwrap();
