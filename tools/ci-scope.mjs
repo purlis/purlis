@@ -328,6 +328,11 @@ export const WHOLE_TREE_GUARDS = [
   { crate: "purlis-core", test: "only_attendance_compares_permission_mode_with_bypass" },
   // It reads `crates/` and `app/src-tauri/`, which run Rust, and `ios/`, which does not (#9910).
   { crate: "purlis-core", test: "seven_unsafe_blocks" },
+  // It reads `runner-image/Dockerfile` and the plugin, whose changes alone run no Rust (#10066).
+  {
+    crate: "purlis-core",
+    test: "the_runner_image_and_its_plugin_change_only_with_the_runner_contract",
+  },
 ];
 
 // The files at the root a change to which runs the docs alone: what an agent reads to steer
