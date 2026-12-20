@@ -1051,9 +1051,12 @@ impl Requests for GitLab {
                 .as_bool()
                 .or_else(|| record["squash"].as_bool())
                 .unwrap_or(false),
-            // A closed or merged request is no conflict (#9845): it is settled.
-            conflicts: !matches!(record["state"].as_str(), Some("closed" | "merged"))
-                && mergeable_of(&record) == super::pr::Mergeable::Conflicts,
+            // A closed, merged or locked (being merged) request is no conflict (#9845, #9949):
+            // it is settled.
+            conflicts: !matches!(
+                record["state"].as_str(),
+                Some("closed" | "merged" | "locked")
+            ) && mergeable_of(&record) == super::pr::Mergeable::Conflicts,
         })
     }
 
@@ -1489,7 +1492,7 @@ impl Requests for GitLab {
                 message: None,
             };
             return Ok(match self.enqueue_at(caller, path, pr, head_sha, &how) {
-                Ok(()) => Ready::Queued(format!(
+                Ok(_) => Ready::Queued(format!(
                     "!{number} is on {path}'s merge train, which merges it in its turn"
                 )),
                 Err(why) => Ready::Refused(format!(
@@ -1601,8 +1604,9 @@ impl Requests for GitLab {
         if answer["state"] == "merged" {
             return Ok(MergedAt::Now);
         }
+        // Neither merged nor set to merge later: whether it merges is not known (#9949).
         if !set_to_merge_later(&answer) {
-            return Err(ForgeError::new(format!(
+            return Err(ForgeError::unconfirmed(format!(
                 "{doing}: GitLab did not confirm a merge (state {:?})",
                 answer["state"].as_str().unwrap_or("unknown")
             )));
@@ -1655,7 +1659,7 @@ impl Requests for GitLab {
         pr: &Pr,
         head_sha: &str,
         how: &MergeAs,
-    ) -> Result<(), ForgeError> {
+    ) -> Result<super::pr::Enqueued, ForgeError> {
         let api = format!(
             "projects/{}/merge_trains/merge_requests/{}",
             quote(path),
@@ -1682,12 +1686,14 @@ impl Requests for GitLab {
                 .any(|car| car["merge_request"]["iid"].as_u64() == Some(pr.number))
         });
         if !on_it {
-            return Err(ForgeError::new(format!(
+            // Whether it is on the train is not known (#9949): never read as a refusal.
+            return Err(ForgeError::unconfirmed(format!(
                 "{doing}: GitLab's answer names no car for !{}",
                 pr.number
             )));
         }
-        Ok(())
+        // A car names no place on its train.
+        Ok(super::pr::Enqueued { position: None })
     }
 
     /// The merge request's `state`, `sha` and `target_branch`: a closed one is closed at any head

@@ -668,14 +668,15 @@ fn a_merge_the_watch_saw_before_the_queued_telling_is_told_after_it() {
         },
         path: REPO.to_owned(),
     };
-    super::told_queued(&journey, SESSION, &key, &on);
+    super::told_queued(&journey, SESSION, &key, &on, Some(1));
     super::watched_once(&journey);
 
     assert_eq!(
         journey.told(number),
         [
             Told::Queued {
-                base: "main".to_owned()
+                base: "main".to_owned(),
+                position: Some(1),
             },
             Told::Merged {
                 base: "main".to_owned(),
@@ -708,7 +709,8 @@ fn a_queued_merge_is_told_to_its_chat_once_after_a_restart() {
     assert_eq!(
         journey.told(number),
         [Told::Queued {
-            base: "main".to_owned()
+            base: "main".to_owned(),
+            position: Some(1),
         }]
     );
 
@@ -794,7 +796,8 @@ fn two_chats_queued_on_one_request_are_each_told_its_merge_once() {
         journey.told_to(SESSION, number),
         [
             Told::Queued {
-                base: "main".to_owned()
+                base: "main".to_owned(),
+                position: Some(1),
             },
             merged.clone()
         ]
@@ -831,6 +834,7 @@ fn a_queued_merge_tells_its_chat_queued_then_merged_with_the_merge_commit() {
 
     let queued = Told::Queued {
         base: "main".to_owned(),
+        position: Some(1),
     };
     assert_eq!(journey.told(number), std::slice::from_ref(&queued));
     assert!(super::watched_once(&journey), "still queued: watched on");
