@@ -9253,7 +9253,8 @@ export type ChatNoticed = {
 	/**
 	 *  **The newest run its runner refused of a program its persona declares no tool for**
 	 *  (#9736), with the line that would declare it: a standing fault its pane says in a Notice
-	 *  until it is dismissed or the chat closes. One per chat, so a runner can't fill the window.
+	 *  until it is dismissed, the chat closes or the project's file comes to declare the program
+	 *  for its persona (#10010). One per chat, so a runner can't fill the window.
 	 */
 	undeclared: UndeclaredProgram | null,
 };
