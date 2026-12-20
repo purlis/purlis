@@ -204,6 +204,11 @@ fn mark_in(
                 .to_owned(),
         };
     };
+    // What the window had snoozed of the chat before: a snooze refused below puts it back.
+    let before = match mark.mark {
+        PhoneMark::Seen {} => None,
+        PhoneMark::Snoozed { .. } => store.snoozed(root).remove(&mark.chat),
+    };
     let kept = match mark.mark {
         PhoneMark::Seen {} => store
             .see(
@@ -248,6 +253,15 @@ fn mark_in(
             kept
         });
         if !away.contains_key(&mark.chat) {
+            // The phone's snooze took the window's place, and was let go of at once with it:
+            // a snooze refused leaves the window's as it was.
+            if let Some(before) = before.filter(|one| one.until.is_none_or(|until| now < until)) {
+                let _ = store.snooze(
+                    root,
+                    [(mark.chat, before.asks)].into_iter().collect(),
+                    before.until,
+                );
+            }
             return AskOutcome::Refused {
                 why: "this chat came back at once on your computer, so it was not snoozed"
                     .to_owned(),
@@ -662,6 +676,31 @@ mod tests {
 
         assert!(matches!(outcome, AskOutcome::Refused { .. }), "{outcome:?}");
         assert!(!still_snoozed(&store, &root, &["A"], 100));
+    }
+
+    #[test]
+    fn a_phones_snooze_that_would_not_hold_leaves_the_windows_snooze_of_the_chat_as_it_was() {
+        let (_dir, root, store) = records();
+        store
+            .snooze(
+                &root,
+                [(3, vec!["A".to_owned()])].into_iter().collect(),
+                None,
+            )
+            .expect("the window's snooze");
+
+        let outcome = mark_in(
+            Some(&store),
+            &root,
+            &a_mark(PhoneMark::Snoozed { until: 90 }),
+            &["A".to_owned()],
+            &["A".to_owned()],
+            100,
+        );
+
+        assert!(matches!(outcome, AskOutcome::Refused { .. }), "{outcome:?}");
+        assert!(still_snoozed(&store, &root, &["A"], 100));
+        assert_eq!(store.snoozed(&root)[&3].until, None);
     }
 
     #[test]
