@@ -246,16 +246,15 @@ export function SettingsLayout({
           aria-label="Level"
           value={level}
           onChange={(to) => {
-            // Picked on the switcher, by click or key (the focus is on it), the level drawn next
-            // takes the focus back: the tab is keyed by level, so the picked radio is drawn anew
-            // (R3). Forgotten once this pick is done, so a level the caller did not show never
-            // takes the focus later.
-            if (switcher.current?.contains(document.activeElement)) {
-              arrowedTo = to;
-              setTimeout(() => {
-                if (arrowedTo === to) arrowedTo = undefined;
-              });
-            }
+            // Picked on the switcher, by click or key, the level drawn next takes the focus back:
+            // the tab is keyed by level, so the picked radio is drawn anew (R3). Whatever has the
+            // focus now: in the app's WebKit a click on a level's words may never focus its
+            // hidden radio. Forgotten once this pick is done, so a level the caller did not show
+            // never takes the focus later.
+            arrowedTo = to;
+            setTimeout(() => {
+              if (arrowedTo === to) arrowedTo = undefined;
+            });
             onLevelChange(to);
           }}
         >

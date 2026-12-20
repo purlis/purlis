@@ -94,7 +94,7 @@ const covering = () => {
 /** Where Settings says the hand's count aloud: the live region in its head, which has no name
  *  of its own, so a screen reader reads out the count and not a label. */
 const handNews = () => {
-  const found = covering().querySelector<HTMLElement>('.view-head > [role="status"]');
+  const found = covering().querySelector<HTMLElement>('[data-part="hand-news"]');
   if (found === null) throw new Error("Settings has no live region for the hand");
   return found;
 };

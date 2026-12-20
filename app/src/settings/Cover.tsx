@@ -165,7 +165,7 @@ export function SettingsCover({
             {said}
             {/* No name of its own: a named live region may be read out by its name, not the
                 count it says. */}
-            <p className="sr-only" role="status" aria-live="polite">
+            <p className="sr-only" role="status" aria-live="polite" data-part="hand-news">
               {handNews}
             </p>
           </header>

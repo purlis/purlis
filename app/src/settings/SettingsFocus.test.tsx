@@ -437,7 +437,14 @@ describe("the level switcher is not a way in (R3)", () => {
     await palette("Settings…");
     await onTheHeading();
 
-    await userEvent.click(level("You"));
+    // The level's visible words, not its visually hidden radio: in the app's WebKit a click on
+    // a Segment's words may leave the radio unfocused, so the focus is not on the switcher when
+    // the pick lands (R3).
+    const words = level("You")
+      .closest("label")
+      ?.querySelector<HTMLElement>('[data-scope="segment"][data-part="label"]');
+    if (words == null) throw new Error("the level You has no words");
+    await userEvent.click(words);
 
     await waitFor(() => expect(level("You")).toBeChecked());
     // A click on the switcher is not a way in: the keyboard stays on it, as with the arrows (R3).
