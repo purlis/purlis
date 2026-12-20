@@ -675,6 +675,31 @@ mod tests {
     }
 
     #[test]
+    fn an_ask_whose_origin_is_another_projects_is_refused() {
+        // Done goes back to the origin: one in another project than Settings shows would take
+        // the person to a chat the ask never came from (#10012 review).
+        let (app, one, heard) = holder_and_tab_window();
+        let other = PlaneId::for_tests(std::path::Path::new("/projects/other"));
+        let mut asked = at_project(&one);
+        if let Some(origin) = asked.origin.as_mut() {
+            origin.plane = other;
+        }
+        let mut raised = Vec::new();
+
+        let answer = asked_in_holder(
+            app.handle(),
+            "window-2",
+            &app.state::<Showing>(),
+            asked,
+            |label| raised.push(label.to_owned()),
+        );
+
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(raised.is_empty(), "no window is raised");
+        assert!(heard.values().all(|said| said.lock().unwrap().is_empty()));
+    }
+
+    #[test]
     fn asking_settings_in_the_holder_is_the_windows_alone_never_a_chats_or_a_links() {
         // Settings opens only on the person's press (spec #9987 story 17): a chat reaches the
         // app through a session link, and a link is never served a window-only command.
