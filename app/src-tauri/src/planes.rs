@@ -1048,7 +1048,7 @@ impl Held {
     }
 
     /// Its chats' Stuck? and work left behind (#6014).
-    pub fn noticed(&self) -> &crate::stuck::Noticed {
+    pub fn noticed(&self) -> &Arc<crate::stuck::Noticed> {
         &self.noticed
     }
 

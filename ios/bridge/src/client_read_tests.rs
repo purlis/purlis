@@ -1,0 +1,286 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! A paired phone's reads of a chat's report and changes (#10076), against the home's own end of
+//! the link, answered as `purlis-host`'s `of_phone_reads` answers them.
+
+use purlis_client_protocol::{DiffShown, FileChanged, Hunk, ReadOf, ReadShown, Reading, Reads};
+
+use super::*;
+
+/// The page's `Read` the read `read` came to, where it came.
+fn answered(seen: &[ClientEvent], read: u64) -> Option<Option<serde_json::Value>> {
+    seen.iter().find_map(|event| match event {
+        ClientEvent::Read { read: one, answer } if *one == read => Some(
+            answer
+                .as_ref()
+                .map(|answer| serde_json::from_str(answer).unwrap()),
+        ),
+        _ => None,
+    })
+}
+
+/// A home that speaks `1.minor`, shows [`snapshot`], answers the one read it is sent with
+/// `reading` and gives back what was read.
+fn home_answering(
+    identity: &Arc<Identity>,
+    home_end: DuplexStream,
+    minor: u16,
+    reading: Reading,
+) -> tokio::task::JoinHandle<ReadOf> {
+    let identity = identity.clone();
+    tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &identity, minor)
+            .await
+            .expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        let FromClient::Read { id, read } = read_frame(&mut io).await else {
+            panic!("a read");
+        };
+        let answer = FromHome::ReadAnswer {
+            id,
+            read: Box::new(reading),
+        };
+        write_frame(&mut io, &answer).await;
+        // Held open until the phone has read the answer.
+        let _ = io.read_u8().await;
+        read
+    })
+}
+
+#[tokio::test]
+async fn a_chats_report_is_read_in_the_run_the_home_showed_and_handed_on_as_the_page_reads_it() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let reading = Reading::Shown(ReadShown::Report {
+        text: Some("Fixed the build.".into()),
+    });
+    let home = home_answering(&identity, home_end, 3, reading);
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let asked = client.read("c1".into(), "report".into());
+    let read = asked.read;
+    let seen = carry(&client, &mut phone_end, asked.step, |seen| {
+        answered(seen, read).is_some()
+    })
+    .await;
+    drop(phone_end);
+    let read_of = home.await.unwrap();
+    assert_eq!(
+        read_of,
+        ReadOf {
+            chat: "c1".into(),
+            run: "r1".into(),
+            what: Reads::Report,
+        },
+        "the run is the one the home showed, never one the page names"
+    );
+    assert_eq!(
+        answered(&seen, read),
+        Some(Some(serde_json::json!({
+            "masked": true,
+            "shown": { "text": "Fixed the build." }
+        })))
+    );
+}
+
+#[tokio::test]
+async fn a_chats_changes_are_handed_on_with_each_files_hunks_as_the_page_draws_them() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let reading = Reading::Shown(ReadShown::Changes {
+        base: "main".into(),
+        files: vec![
+            FileChanged {
+                path: "src/lib.rs".into(),
+                mark: "changed".into(),
+                from: None,
+                diff: DiffShown::Text {
+                    base_lines: 3,
+                    head_lines: 3,
+                    hunks: vec![Hunk {
+                        old_start: 2,
+                        old_lines: 1,
+                        new_start: 2,
+                        new_lines: 1,
+                        lines: vec!["-old".into(), "+new".into()],
+                    }],
+                },
+            },
+            FileChanged {
+                path: "logo.png".into(),
+                mark: "renamed".into(),
+                from: Some("old.png".into()),
+                diff: DiffShown::Binary,
+            },
+            FileChanged {
+                path: "big.json".into(),
+                mark: "added".into(),
+                from: None,
+                diff: DiffShown::TooLarge { bytes: 9_000_000 },
+            },
+        ],
+    });
+    let home = home_answering(&identity, home_end, 3, reading);
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let asked = client.read("c1".into(), "changes".into());
+    let read = asked.read;
+    let seen = carry(&client, &mut phone_end, asked.step, |seen| {
+        answered(seen, read).is_some()
+    })
+    .await;
+    drop(phone_end);
+    assert_eq!(home.await.unwrap().what, Reads::Changes);
+    assert_eq!(
+        answered(&seen, read),
+        Some(Some(serde_json::json!({
+            "masked": true,
+            "shown": {
+                "base": "main",
+                "files": [
+                    {
+                        "path": "src/lib.rs",
+                        "mark": "changed",
+                        "diff": {
+                            "kind": "text",
+                            "base_lines": 3,
+                            "head_lines": 3,
+                            "hunks": [{
+                                "old_start": 2, "old_lines": 1, "new_start": 2, "new_lines": 1,
+                                "lines": ["-old", "+new"]
+                            }]
+                        }
+                    },
+                    { "path": "logo.png", "mark": "renamed", "from": "old.png",
+                      "diff": { "kind": "binary" } },
+                    { "path": "big.json", "mark": "added",
+                      "diff": { "kind": "too-large", "bytes": 9_000_000 } }
+                ]
+            }
+        })))
+    );
+}
+
+#[test]
+fn what_the_home_withholds_is_opened_on_the_computer_and_what_it_cannot_read_is_not_answered() {
+    use crate::client::for_the_page;
+    let page = |what, reading| {
+        for_the_page(what, reading).map(|json| json.parse::<serde_json::Value>().unwrap())
+    };
+    let open: serde_json::Value = serde_json::json!({ "masked": false });
+    assert_eq!(
+        page(Reads::Report, Reading::OpenOnYourComputer {}),
+        Some(open)
+    );
+    assert_eq!(
+        page(Reads::Changes, Reading::TooLarge {}),
+        Some(serde_json::json!({ "masked": false, "tooLarge": true }))
+    );
+    assert_eq!(page(Reads::Report, Reading::Gone {}), None);
+    let refused = Reading::Refused {
+        why: "no window".into(),
+    };
+    assert_eq!(page(Reads::Report, refused), None);
+    let report = Reading::Shown(ReadShown::Report { text: None });
+    assert_eq!(
+        page(Reads::Report, report.clone()),
+        Some(serde_json::json!({ "masked": true, "shown": {} })),
+        "a chat that reported nothing has no text, never a null one"
+    );
+    assert_eq!(
+        page(Reads::Changes, report),
+        None,
+        "an answer of another thing than was read is not shown"
+    );
+}
+
+#[tokio::test]
+async fn a_home_that_sends_no_reads_is_never_sent_one_and_the_page_says_to_open_it_there() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let _home = tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &home_identity, 1)
+            .await
+            .expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        io
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let asked = client.read("c1".into(), "report".into());
+    assert!(
+        asked.step.send.is_empty(),
+        "a home at 1.1 does not know a read"
+    );
+    assert_eq!(
+        answered(&asked.step.events, asked.read),
+        Some(Some(serde_json::json!({ "masked": false })))
+    );
+}
+
+#[tokio::test]
+async fn a_read_with_no_link_or_of_a_chat_not_shown_is_answered_at_once_with_none() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let unlinked = client.read("c1".into(), "report".into());
+    assert!(unlinked.step.send.is_empty());
+    assert_eq!(answered(&unlinked.step.events, unlinked.read), Some(None));
+
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let _home = tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &home_identity, 3)
+            .await
+            .expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        io
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let elsewhere = client.read("c9".into(), "report".into());
+    assert!(elsewhere.step.send.is_empty());
+    assert_eq!(answered(&elsewhere.step.events, elsewhere.read), Some(None));
+    let unknown = client.read("c1".into(), "screen".into());
+    assert!(
+        unknown.step.send.is_empty(),
+        "the protocol has no read of a screen"
+    );
+    assert_eq!(answered(&unknown.step.events, unknown.read), Some(None));
+    assert_ne!(unlinked.read, elsewhere.read, "each read has its own id");
+}
+
+#[tokio::test]
+async fn a_read_the_home_does_not_answer_is_answered_with_none_once_its_link_goes() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let _home = tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &home_identity, 3)
+            .await
+            .expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        io
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let asked = client.read("c1".into(), "report".into());
+    assert!(!asked.step.send.is_empty(), "the read is sent");
+    assert_eq!(answered(&asked.step.events, asked.read), None);
+    let now = Instant::now();
+    let waits = client.tick_at(now + Duration::from_secs(5));
+    assert_eq!(answered(&waits.events, asked.read), None, "{waits:?}");
+    assert_eq!(client.closed(), LinkEnded::WentAway);
+    let gone = client.tick_at(now + Duration::from_secs(6));
+    assert_eq!(answered(&gone.events, asked.read), Some(None), "{gone:?}");
+    let after = client.tick_at(now + Duration::from_secs(7));
+    assert_eq!(
+        answered(&after.events, asked.read),
+        None,
+        "a read is answered once"
+    );
+}

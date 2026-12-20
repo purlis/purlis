@@ -5,7 +5,8 @@ purlis's client on a phone (#9910, milestone M82 · Phone inbox; the spec is
 own interface from its bundle, and a bridge to the client protocol's Rust. It pairs with a computer
 (#9911), then shows what that computer waits on, live, and sends the person's answers, messages
 and stops (#9912).
-[`TRIAL.md`](TRIAL.md) is what the trial that came before it found (#9761).
+[`TRIAL.md`](TRIAL.md) is what the trial that came before it found (#9761). The full app it grows
+into is designed in [`docs/phone-app-design.md`](../docs/phone-app-design.md) (#9915).
 
 | Where | What |
 |---|---|
