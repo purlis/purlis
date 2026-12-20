@@ -26,7 +26,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Inbox as InboxIcon, Laptop, MessagesSquare } from "lucide-react";
 import { IconButton } from "../ui/button/Button";
 import { EmptyState } from "../ui/empty-state/EmptyState";
-import { TabBar } from "../ui/tabs/TabBar";
+import { TabBar } from "../ui/tab-bar/TabBar";
 import { AskPage } from "./AskPage";
 import { ChangesPage, FilePage } from "./ChangesPage";
 import { ChatPage } from "./ChatPage";

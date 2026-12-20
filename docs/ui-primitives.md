@@ -1702,7 +1702,7 @@ owner's (`selected`, `onSelect`), so a view's history brings it back. Its parts 
 `page-tabs` family's: `tab`, `label`, `count`, `indicator`, `list` and `panel`. The segmented
 control is a radio group, never a page's tabs.
 
-**A phone's places are the `TabBar`** (#10099, `app/src/ui/tabs/TabBar.tsx`, the phone design's
+**A phone's places are the `TabBar`** (#10099, `app/src/ui/tab-bar/TabBar.tsx`, the phone design's
 "Navigation"): the phone's Inbox and Chats along the bottom of its screen. Each place keeps its own
 stack of screens, which its owner holds, so a tab is a way to a place and not a tab of a panel: the
 bar is a `nav` of React Aria `Link`s, the place you are in marked `aria-current="page"` and

@@ -23,7 +23,7 @@ const TAB_ROLES = new Set(["tab", "tablist", "tabpanel"]);
 const SCOPES = new Set(["tabs", "page-tabs", "tab-bar"]);
 
 const TABS_SAID =
-  "draw a page's tabs with `PageTabs` from `ui/tabs/PageTabs` (#3668), a phone's places with `TabBar` from `ui/tabs/TabBar` (#10099), and a strip's with `useTabStrip`, `TabStripRow` and `StripTab` from `ui/tabs/TabStrip` (React Aria's tabs), a tab's cell with `TabCell` and the panel it names with `tabPanelOf` from `ui/tabs/Tabs` (#3042).";
+  "draw a page's tabs with `PageTabs` from `ui/tabs/PageTabs` (#3668), a phone's places with `TabBar` from `ui/tab-bar/TabBar` (#10099), and a strip's with `useTabStrip`, `TabStripRow` and `StripTab` from `ui/tabs/TabStrip` (React Aria's tabs), a tab's cell with `TabCell` and the panel it names with `tabPanelOf` from `ui/tabs/Tabs` (#3042).";
 
 const tabsFamily = {
   meta: {

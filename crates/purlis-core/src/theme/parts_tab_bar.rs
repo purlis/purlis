@@ -3,7 +3,7 @@
 
 //! **The tab bar** (#10099, the phone design's "Navigation"): a phone app's places along the
 //! bottom of its screen, a member of the tabs family declared once here and once in its wrapper,
-//! `app/src/ui/tabs/TabBar.tsx`, whose stylesheet (`tabs.css`) draws the defaults
+//! `app/src/ui/tab-bar/TabBar.tsx`, whose stylesheet (`tab-bar.css`) draws the defaults
 //! [`super::Look`] holds a copy of.
 //!
 //! Its root is a tab, which carries React Aria's state attributes and the chosen place's
@@ -56,7 +56,7 @@ pub(super) const TAB_BAR: Family = Family {
     grounds: &["surface.raised"],
     keeps_size: &[],
     sized_apart: &[],
-    // 49 px whatever the text size, as iOS's bar is (`tabs.css`).
+    // 49 px whatever the text size, as iOS's bar is (`tab-bar.css`).
     height: Some(Length::Number(49.0)),
     font_size: "font-size.xs",
     line_height: 1.0,
@@ -74,7 +74,7 @@ pub(super) const TAB_BAR: Family = Family {
     later: &[],
 };
 
-/// **A tab's colours as `tabs.css` draws them**: the secondary words at rest, the accent's on the
+/// **A tab's colours as `tab-bar.css` draws them**: the secondary words at rest, the accent's on the
 /// place you are in, and the hover ground while pressed.
 pub(super) fn tab_bar_look(_variant: &str, states: &[State]) -> Look {
     Look {

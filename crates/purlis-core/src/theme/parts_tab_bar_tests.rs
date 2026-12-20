@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The tab bar at the engine's interface (#10099): in the manifest with its parts, a theme's
-//! keys reaching the chosen place, no size in a state, the defaults held to `tabs.css`, and both
+//! keys reaching the chosen place, no size in a state, the defaults held to `tab-bar.css`, and both
 //! built-ins drawing the family default.
 
 use serde_json::{Value, json};
@@ -100,8 +100,8 @@ fn token(css: &str, selector: &str, property: &str) -> String {
 }
 
 #[test]
-fn a_tab_s_defaults_are_what_tabs_css_draws() {
-    let css = include_str!("../../../../app/src/ui/tabs/tabs.css");
+fn a_tab_s_defaults_are_what_tab_bar_css_draws() {
+    let css = include_str!("../../../../app/src/ui/tab-bar/tab-bar.css");
     let look = |states: &[parts::State]| parts::look_of("tab-bar", "", states);
     assert_eq!(look(&[])[1], token(css, TAB, "color"));
     assert_eq!(

@@ -21,12 +21,12 @@
  * - **The chosen tab** is told by its icon and its words in the accent, which changes a colour
  *   only, so no tab moves; a press is shown, a hover is not (a phone has none).
  * - **Drawn by its parts**: `data-scope="tab-bar"` with `data-part` `bar`, `tab` (React Aria's
- *   state attributes on it), `icon`, `label` and `count`. `tabs.css` draws the defaults and a
- *   theme's parts reach the same attributes (`purlis theme parts`).
+ *   state attributes on it), `icon`, `label` and `count`. `tab-bar.css` draws the defaults and
+ *   a theme's parts reach the same attributes (`purlis theme parts`).
  */
 import { useId, type ReactNode } from "react";
 import { Link as AriaLink } from "react-aria-components";
-import { countShown } from "./PageTabs";
+import { countShown } from "../tabs/PageTabs";
 
 /** **One place on the tab bar**: its id, its words, its icon, and what its count says. */
 export interface BarTab {
@@ -59,7 +59,7 @@ function TabBarItem({
       data-scope="tab-bar"
       data-part="tab"
       aria-current={chosen ? "page" : undefined}
-      // The chosen place, keyed as every family's chosen state is (`tabs.css`, the theme's
+      // The chosen place, keyed as every family's chosen state is (`tab-bar.css`, the theme's
       // `selected`).
       data-selected={chosen || undefined}
       aria-describedby={counted ? said : undefined}
