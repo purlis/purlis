@@ -14,6 +14,7 @@ import { useRef } from "react";
 import { enterSettings, forgetEntering, landSettingsFocus, useEnteringFocus } from "./entering";
 import { showSettingsLink } from "./show";
 import { chipName, findTheWorkspaces, workspaceChips } from "../test-strips";
+import { levelRadio } from "./levels.testkit";
 
 /**
  * **The keyboard goes into Settings on every way in** (#1206; the spec on #558, user story 32):
@@ -150,8 +151,6 @@ const alphaChip = () =>
     if (chip === undefined) throw new Error("no alpha chip yet");
     return chip;
   });
-/** A level's radio, by the level: its label names what the level edits after it (#9999). */
-const level = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}\\b`) });
 
 /** The keyboard is on the group nav's current group, named `group` when given. */
 async function onTheCurrentGroup(group?: string) {
@@ -211,7 +210,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
 
     await palette("Saving › Target branch");
 
-    await waitFor(() => expect(level("Project")).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
     await waitFor(() =>
       expect(document.activeElement?.closest("[data-setting]")).toHaveAttribute(
         "data-setting",
@@ -231,7 +230,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
     await palette("Project settings…");
-    await waitFor(() => expect(level("Project")).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
     // The keyboard is in Settings, where the palette hands it back as it closes.
     const toggle = await screen.findByRole("button", { name: "Set here" });
     toggle.focus();
@@ -261,7 +260,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
 
     await palette("Your settings");
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     await onTheCurrentGroup();
   });
 
@@ -292,7 +291,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
       await emit("settings-asked");
     });
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     await onTheCurrentGroup();
   });
 
@@ -306,7 +305,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     await userEvent.keyboard("Project settings…");
     await userEvent.keyboard("{Enter}");
 
-    await waitFor(() => expect(level("Project")).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
     await onTheCurrentGroup();
   });
 
@@ -320,7 +319,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
       within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Settings…" }),
     );
 
-    await waitFor(() => expect(level("Workspace")).toBeChecked());
+    await waitFor(() => expect(levelRadio("workspace")).toBeChecked());
     await onTheCurrentGroup();
   });
 
@@ -365,7 +364,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
 
     await userEvent.click(within(machine).getByRole("button", { name: "Fix it in Settings" }));
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     await onTheCurrentGroup("Text");
     await settled();
     expect(document.activeElement).not.toBe(opener);
@@ -378,9 +377,9 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     await palette("Settings…");
     await onTheCurrentGroup();
 
-    await userEvent.click(level("You"));
+    await userEvent.click(levelRadio("you"));
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     await onTheCurrentGroup();
   });
   it("a tab's menu, and not back on the tab", async () => {
@@ -394,7 +393,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
 
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Settings…" }));
 
-    await waitFor(() => expect(level("Workspace")).toBeChecked());
+    await waitFor(() => expect(levelRadio("workspace")).toBeChecked());
     await onTheCurrentGroup();
     await settled();
     expect(document.activeElement).not.toBe(tab);

@@ -11,6 +11,7 @@ import { forgetThisLaunch } from "./regions";
 import { GLOBAL } from "./windowprefs";
 import { forgetGroups } from "./settings/links";
 import { goToWorkspace } from "./test-strips";
+import { levelRadio } from "./settings/levels.testkit";
 
 /**
  * **The palette's rows per Settings group** (#1201): "Project settings: Saving" and the rest
@@ -139,7 +140,6 @@ afterEach(() => {
 });
 
 const nav = () => screen.getByRole("navigation", { name: "Groups" });
-const level = (name: string) => screen.getByRole("radio", { name });
 
 /** The keyboard is on the group nav's current group, named `group` when given. */
 async function onTheCurrentGroup(group?: string) {
@@ -177,7 +177,7 @@ describe("the palette's row for one Settings group", () => {
 
     await palette("Project settings: Forges");
 
-    await waitFor(() => expect(level("Project")).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
     await onTheCurrentGroup("Forges");
   });
 
@@ -188,7 +188,7 @@ describe("the palette's row for one Settings group", () => {
 
     await palette("Workspace settings: Repos");
 
-    await waitFor(() => expect(level("Workspace")).toBeChecked());
+    await waitFor(() => expect(levelRadio("workspace")).toBeChecked());
     await onTheCurrentGroup("Repos");
   });
 
@@ -199,7 +199,7 @@ describe("the palette's row for one Settings group", () => {
 
     await palette("Your settings: Editor");
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     await onTheCurrentGroup("Editor");
   });
 
@@ -215,7 +215,7 @@ describe("the palette's row for one Settings group", () => {
 
     await palette("Your settings: Chats list");
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     await onTheCurrentGroup("Chats list");
   });
 });

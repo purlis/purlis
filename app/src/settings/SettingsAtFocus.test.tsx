@@ -16,6 +16,7 @@ import {
   workspaceChips,
   workspaceInFront,
 } from "../test-strips";
+import { levelShown } from "./levels.testkit";
 
 /**
  * **⌘, at the focused level** (SE-23, #1173; V89i on #558; renamed from the gears' file, #9998,
@@ -104,16 +105,6 @@ function core(plane: string | null) {
 const projects = () => stripNamed("Projects");
 const chatTabs = () => within(stripNamed("Tabs")).queryAllByRole("tab");
 
-/** The level Settings is at, by its switcher: the first word of its label, which names what
- *  the level edits after it (#9999). */
-const level = () =>
-  within(screen.getByRole("radiogroup", { name: /level/i }))
-    .getAllByRole("radio")
-    .find((radio) => (radio as HTMLInputElement).checked)
-    ?.closest("label")
-    ?.textContent?.trim()
-    .split(" ")[0];
-
 async function settled() {
   // The listeners register asynchronously; give them a turn.
   await act(async () => {
@@ -136,7 +127,7 @@ describe("⌘, opens Settings at the focused level", () => {
 
     await menuSettings();
 
-    await waitFor(() => expect(level()).toBe("Workspace"));
+    await waitFor(() => expect(levelShown()).toBe("workspace"));
     // Over the window, never a tab (#10011).
     expect(screen.getByRole("region", { name: "Settings" })).toBeInTheDocument();
   });
@@ -151,7 +142,7 @@ describe("⌘, opens Settings at the focused level", () => {
 
     await menuSettings();
 
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
   });
 
   it("opens You when no project is open", async () => {
@@ -166,7 +157,7 @@ describe("⌘, opens Settings at the focused level", () => {
 
     await menuSettings();
 
-    await waitFor(() => expect(level()).toBe("You"));
+    await waitFor(() => expect(levelShown()).toBe("you"));
   });
 
   it("leaves Settings on a second press, and adds no tab (#10011)", async () => {
@@ -177,7 +168,7 @@ describe("⌘, opens Settings at the focused level", () => {
     const tabs = chatTabs().map((tab) => tab.textContent);
 
     await menuSettings();
-    await waitFor(() => expect(level()).toBe("Workspace"));
+    await waitFor(() => expect(levelShown()).toBe("workspace"));
     await menuSettings();
 
     expect(screen.queryByRole("region", { name: "Settings" })).not.toBeInTheDocument();
@@ -196,7 +187,7 @@ describe("Your settings…, in the palette", () => {
     await userEvent.keyboard("Your settings");
     await userEvent.keyboard("{Enter}");
 
-    await waitFor(() => expect(level()).toBe("You"));
+    await waitFor(() => expect(levelShown()).toBe("you"));
   });
 });
 

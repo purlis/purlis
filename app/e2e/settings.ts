@@ -21,6 +21,67 @@ export const SETTINGS = '[aria-label="Settings"][data-settings-cover]';
 /** Settings' list of groups, drawn once it has opened. */
 export const SETTINGS_GROUPS = `${SETTINGS} nav[aria-label="Groups"]`;
 
+/**
+ * **Settings' level switcher, and its levels by id** (#9999). A level's label names what it
+ * edits after the level ("Project purlis", "Workspace ide"), so a spec reads and picks a level by
+ * its id, the radio's value, never by its words. The radios are asked for by their role: said
+ * outright, or the native radio whose implicit role it is.
+ */
+export const LEVEL = '[role="radiogroup"][aria-label="Level"]';
+
+/** A level's id, as the switcher's radio holds it. */
+export type LevelId = "you" | "project" | "workspace" | "persona";
+
+/** The level Settings shows, by its id: `""` while no level is checked. */
+export async function levelShown(): Promise<string> {
+  return browser.execute((switcher: string) => {
+    const radios = document.querySelectorAll<HTMLInputElement>(
+      `${switcher} [role="radio"], ${switcher} input[type="radio"]:not([role])`,
+    );
+    const shown = [...radios].find(
+      (one) => one.checked || one.getAttribute("aria-checked") === "true",
+    );
+    return shown?.value ?? shown?.getAttribute("value") ?? "";
+  }, LEVEL);
+}
+
+/** Presses the level `id` on the switcher, unless it is shown already. */
+export async function pickLevel(id: LevelId): Promise<void> {
+  await browser.execute(
+    (switcher: string, called: string) => {
+      const radio = [
+        ...document.querySelectorAll<HTMLInputElement>(
+          `${switcher} [role="radio"], ${switcher} input[type="radio"]:not([role])`,
+        ),
+      ].find((one) => (one.value ?? one.getAttribute("value")) === called);
+      if (radio !== undefined && !radio.checked && radio.getAttribute("aria-checked") !== "true")
+        radio.click();
+    },
+    LEVEL,
+    id,
+  );
+}
+
+/**
+ * Waits until Settings shows the level `id`. With `pick`, it presses the level on each try, as a
+ * person would press it again: a switcher still being drawn takes no press.
+ */
+export async function untilLevel(id: LevelId, { pick = false } = {}): Promise<void> {
+  let saw = "";
+  await browser.waitUntil(
+    async () => {
+      if (pick) await pickLevel(id);
+      saw = await levelShown();
+      return saw === id;
+    },
+    {
+      timeout: 30_000,
+      interval: 250,
+      timeoutMsg: `Settings stayed at ${JSON.stringify(saw)}, not ${id}`,
+    },
+  );
+}
+
 /** Whether Settings covers the window now. */
 export async function settingsShows(): Promise<boolean> {
   return browser.execute((cover: string) => document.querySelector(cover) !== null, SETTINGS);
@@ -122,7 +183,7 @@ export async function pressCommandComma(label?: string): Promise<void> {
 }
 
 /**
- * **Shows Settings' `group` at `level`** (You, Project, Workspace or Persona), as a person picks
+ * **Shows Settings' `group` at `level`** (by its id: you, project, workspace or persona), as a person picks
  * them: the level on its switcher, then the group in its list, until the group says it is the
  * one shown. Settings is open already ({@link openProjectSettings}).
  *
@@ -131,24 +192,8 @@ export async function pressCommandComma(label?: string): Promise<void> {
  * as any value but `false`: Settings' groups moved onto the panel family's view nav, which says
  * `page` where the old list said `true` (#2930).
  */
-export async function settingsAt(level: string, group: string): Promise<void> {
-  await browser.execute((called: string) => {
-    const radio = [
-      ...document.querySelectorAll<HTMLElement>(
-        '[role="radiogroup"][aria-label="Level"] [role="radio"], [role="radiogroup"][aria-label="Level"] input[type="radio"]:not([role])',
-      ),
-      // By the level, the first word of its label, which names what the level edits after it
-      // (#9999).
-    ].find(
-      (one) =>
-        (one.closest("label")?.textContent ?? one.textContent)?.trim().split(" ")[0] === called,
-    );
-    if (
-      radio?.getAttribute("aria-checked") !== "true" &&
-      !(radio as HTMLInputElement | undefined)?.checked
-    )
-      radio?.click();
-  }, level);
+export async function settingsAt(level: LevelId, group: string): Promise<void> {
+  await pickLevel(level);
   await browser.waitUntil(
     async () =>
       browser.execute((called: string) => {

@@ -15,6 +15,7 @@ import {
   pressCommandComma,
   untilSettingsIsGone,
   untilSettingsShows,
+  untilLevel,
 } from "../settings.js";
 
 /**
@@ -42,7 +43,6 @@ import {
  */
 
 const PROJECTS = '[data-strip="Projects"]';
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 
 const mine = (() => {
   const copied = copyFixturePlane();
@@ -95,27 +95,6 @@ async function ask<T>(command: string, args: Record<string, unknown> = {}): Prom
   );
   if (answer.trouble !== undefined) throw new Error(`${command} refused: ${answer.trouble}`);
   return answer.ok as T;
-}
-
-/** The level Settings is at, by its switcher: the first word of its label, which names what
- *  the level edits after it (#9999). */
-async function levelBecomes(want: string): Promise<void> {
-  let saw = "";
-  await browser.waitUntil(
-    async () => {
-      saw = await browser.execute(
-        (selector: string) =>
-          document
-            .querySelector(`${selector} input[type="radio"]:checked`)
-            ?.closest("label")
-            ?.textContent?.trim()
-            .split(" ")[0] ?? "",
-        LEVEL,
-      );
-      return saw === want;
-    },
-    { timeout: 30_000, timeoutMsg: `Settings stayed at ${JSON.stringify(saw)}, not ${want}` },
-  );
 }
 
 const sharedFile = () => join(mine, "charter.toml");
@@ -174,7 +153,7 @@ describe("Project settings… on the project's menu, and ⌘, at the focused lev
     await $('[role="menu"]').$('[role="menuitem"]*=Settings').click();
 
     await untilSettingsShows("the project's Settings… did not cover the window with Settings");
-    await levelBecomes("Project");
+    await untilLevel("project");
 
     await $('nav[aria-label="Groups"]').$("button=Saving").click();
     // An on/off key of the files is a switch at the value in force (#1865), off by default and
@@ -238,7 +217,7 @@ describe("Project settings… on the project's menu, and ⌘, at the focused lev
     await pressCommandComma();
 
     await untilSettingsShows("⌘, did not cover the window with Settings");
-    await levelBecomes("Workspace");
+    await untilLevel("workspace");
     // What it edits is said beside the level: that workspace, and no other.
     await expect($(`${SETTINGS} .ui-settings-about`)).toHaveText(
       expect.stringContaining(`The workspace ${focused},`),

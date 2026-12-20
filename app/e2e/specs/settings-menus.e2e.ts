@@ -8,7 +8,7 @@ import { pressMenuPath, ROW } from "../menus.js";
 import { ALL_WORKSPACES, CURRENT_CHIP, goToAWorkspace } from "../titleBarWorkspaces.js";
 import { anEmptyRecord, copyFixturePlane } from "../harness.js";
 import { closeProject, openThroughTheTrustQuestion } from "../opening.js";
-import { SETTINGS, leaveSettings, untilSettingsShows } from "../settings.js";
+import { SETTINGS, leaveSettings, untilSettingsShows, untilLevel } from "../settings.js";
 
 /**
  * **A tab's menu shows Settings at that tab's level**, in the built app (#1213): the menu key on
@@ -33,7 +33,6 @@ import { SETTINGS, leaveSettings, untilSettingsShows } from "../settings.js";
  */
 
 const PROJECTS = '[data-strip="Projects"]';
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 
 const mine = (() => {
   const copied = copyFixturePlane();
@@ -63,27 +62,6 @@ async function ask<T>(command: string, args: Record<string, unknown> = {}): Prom
   );
   if (answer.trouble !== undefined) throw new Error(`${command} refused: ${answer.trouble}`);
   return answer.ok as T;
-}
-
-/** The level Settings is at, by its switcher: the first word of its label, which names what
- *  the level edits after it (#9999). */
-async function levelBecomes(want: string): Promise<void> {
-  let saw = "";
-  await browser.waitUntil(
-    async () => {
-      saw = await browser.execute(
-        (selector: string) =>
-          document
-            .querySelector(`${selector} input[type="radio"]:checked`)
-            ?.closest("label")
-            ?.textContent?.trim()
-            .split(" ")[0] ?? "",
-        LEVEL,
-      );
-      return saw === want;
-    },
-    { timeout: 30_000, timeoutMsg: `Settings stayed at ${JSON.stringify(saw)}, not ${want}` },
-  );
 }
 
 /**
@@ -156,14 +134,14 @@ describe("a tab's menu shows Settings at that tab's level", function () {
     await fromItsMenu(`${PROJECTS} [role="tab"][aria-selected="true"]`, ROW.settings);
 
     await untilSettingsShows("the project's Project settings… did not cover the window");
-    await levelBecomes("Project");
+    await untilLevel("project");
     await leaveSettings();
 
     // The workspace's own menu, on its chip in the title bar (#2916).
     await fromItsMenu(CURRENT_CHIP, ROW.settings);
 
     await untilSettingsShows("the workspace's Workspace settings… did not cover the window");
-    await levelBecomes("Workspace");
+    await untilLevel("workspace");
     // What it edits is said beside the level: that workspace, and no other.
     await expect($(`${SETTINGS} .ui-settings-about`)).toHaveText(
       expect.stringContaining(`The workspace ${focused},`),

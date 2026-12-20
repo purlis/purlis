@@ -18,6 +18,8 @@ import {
 import { forgetEntering } from "./entering";
 import { forgetGroups } from "./links";
 import { showSettings } from "./show";
+import type { Level } from "./groups";
+import { levelLabels, levelRadio, levelShown } from "./levels.testkit";
 
 /**
  * **Settings' target, made obvious and easy to change** (#9999, spec #9987 § Targeting): the
@@ -88,16 +90,9 @@ const SHAPE = { projects: 2, chats: 1, workspaces: 3 };
 
 const covering = () => screen.getByRole("region", { name: "Settings" });
 const cover = () => screen.queryByRole("region", { name: "Settings" });
-/** The level switcher's labels, in order, and the one checked. */
-const labels = () =>
-  within(covering())
-    .getAllByRole("radio")
-    .map((one) => one.closest("label")?.textContent ?? "");
-const level = () =>
-  within(covering())
-    .getAllByRole("radio")
-    .find((one) => (one as HTMLInputElement).checked)
-    ?.closest("label")?.textContent;
+/** The level switcher's labels, in order, and the level shown, by its id. */
+const labels = () => levelLabels(covering());
+const level = () => levelShown(covering());
 /** What the header says Settings edits. */
 const editing = () => within(covering()).getByTestId("settings-editing").textContent;
 const workspaceSelect = () => selectNamed("Workspace", covering());
@@ -126,12 +121,8 @@ async function palette(row: string) {
   await userEvent.keyboard("{Enter}");
 }
 
-async function choose(asked: Parameters<typeof settled>[0], label: string) {
-  const radio = within(covering())
-    .getAllByRole("radio")
-    .find((one) => one.closest("label")?.textContent === label);
-  if (radio === undefined) throw new Error(`no level ${label}`);
-  fireEvent.click(radio);
+async function choose(asked: Parameters<typeof settled>[0], id: Level) {
+  fireEvent.click(levelRadio(id, covering()));
   await settled(asked);
 }
 
@@ -145,16 +136,16 @@ describe("the level labels and the header", () => {
     expect(labels()).toEqual(["You", `Project ${nameOf(0)}`, "Workspace w2"]);
     expect(editing()).toBe(`Workspace · w2 in ${nameOf(0)}`);
 
-    await choose(asked, `Project ${nameOf(0)}`);
+    await choose(asked, "project");
     expect(editing()).toBe(`Project · ${nameOf(0)}`);
 
-    await choose(asked, "You");
+    await choose(asked, "you");
     expect(editing()).toBe("You · This machine, every project");
 
     // At You, the rail changes only the project names in the labels.
     fireEvent.click(projectTab(1));
     await settled(asked);
-    expect(level()).toBe("You");
+    expect(level()).toBe("you");
     expect(labels()).toEqual(["You", `Project ${nameOf(1)}`, expect.stringMatching(/^Workspace /)]);
     expect(editing()).toBe("You · This machine, every project");
   }, 60_000);
@@ -172,7 +163,7 @@ describe("the Workspace select", () => {
 
     await pickIn(workspaceSelect(), "w2");
     await settled(asked);
-    expect(level()).toBe("Workspace w2");
+    expect(level()).toBe("workspace");
     expect(editing()).toBe(`Workspace · w2 in ${nameOf(0)}`);
     expect(readLast()).toMatchObject({ plane: rootOf(0), workspace: "w2" });
     // The select keeps the keyboard: it is not drawn afresh with the page it changed.
@@ -224,7 +215,7 @@ describe("the Workspace select", () => {
     // In the other project, w1 is picked.
     fireEvent.click(projectTab(1));
     await settled(asked);
-    expect(level()).toMatch(/^Workspace /);
+    expect(level()).toBe("workspace");
     await pickIn(workspaceSelect(), "w1");
     await settled(asked);
 
@@ -239,7 +230,7 @@ describe("the Workspace select", () => {
     await palette("Project settings…");
     await settled(asked);
     await waitFor(() => expect(cover()).not.toBeNull());
-    await choose(asked, "Workspace w2");
+    await choose(asked, "workspace");
     expect(chosenIn(workspaceSelect())).toBe("w2");
 
     // In the other project too.
@@ -301,15 +292,15 @@ describe("the title bar's chips while Settings shows", () => {
 
     await userEvent.click(chip("w1"));
     await settled(asked);
-    expect(level()).toBe(`Project ${nameOf(0)}`);
+    expect(level()).toBe("project");
     // Dimmed, they name the work under Settings, which is on w0 still.
     expect(litChip()).toBe("w0");
     // The press set the select, which the Workspace level then shows.
-    await choose(asked, "Workspace w1");
+    await choose(asked, "workspace");
     expect(dimmed()).toBe(0);
     expect(chosenIn(workspaceSelect())).toBe("w1");
 
-    await choose(asked, "You");
+    await choose(asked, "you");
     expect(dimmed()).toBeGreaterThan(0);
   }, 60_000);
 });
@@ -329,7 +320,7 @@ describe("with the rail hidden, the project switcher", () => {
     await settled(asked);
 
     expect(cover()).not.toBeNull();
-    expect(level()).toBe(`Project ${nameOf(1)}`);
+    expect(level()).toBe("project");
     expect(editing()).toBe(`Project · ${nameOf(1)}`);
     expect(
       asked.filter((one) => one.cmd === "project_settings" && one.plane === rootOf(1)).length,
@@ -359,7 +350,7 @@ describe("with the rail hidden, the project switcher", () => {
     await settled(asked);
 
     expect(cover()).not.toBeNull();
-    expect(level()).toBe("Workspace w2");
+    expect(level()).toBe("workspace");
     expect(editing()).toBe(`Workspace · w2 in ${nameOf(1)}`);
     expect(readLast()).toMatchObject({ plane: rootOf(1), workspace: "w2" });
   }, 60_000);

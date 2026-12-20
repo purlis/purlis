@@ -11,6 +11,7 @@ import { forgetThisLaunch } from "../regions";
 import { GLOBAL } from "../windowprefs";
 import { stripNamed } from "../test-strips";
 import { showSettingsLink } from "./show";
+import { levelRadio } from "./levels.testkit";
 
 /**
  * **Deep links into Settings** (SE-22, #1172; the spec on #558, V89c): a group's stable id is
@@ -120,8 +121,6 @@ const done = () => userEvent.click(screen.getByRole("button", { name: "Done" }))
 const linkAgain = () => act(() => showSettingsLink({ group: "project.saving" }));
 const nav = () => screen.getByRole("navigation", { name: "Groups" });
 const group = (name: string) => within(nav()).getByRole("button", { name });
-/** A level's radio, by the level: its label names what the level edits after it (#9999). */
-const level = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}\\b`) });
 const filterBox = () => screen.getByRole("searchbox", { name: "Search settings" });
 
 /** Opens the doctor from the status line and presses the row's way into Settings. */
@@ -140,7 +139,7 @@ describe("a link into Settings", () => {
     await fromTheDoctor();
 
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
-    expect(level("Project")).toBeChecked();
+    expect(levelRadio("project")).toBeChecked();
     expect(screen.getByRole("region", { name: "Saving" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Doctor" })).not.toBeInTheDocument();
     expect(cover()).toBeInTheDocument();
@@ -158,7 +157,7 @@ describe("a link into Settings", () => {
     linkAgain();
 
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
-    expect(level("Project")).toBeChecked();
+    expect(levelRadio("project")).toBeChecked();
   });
 
   it("shows the linked group again after Done, not the group last looked at", async () => {
@@ -172,7 +171,7 @@ describe("a link into Settings", () => {
     await fromTheDoctor();
 
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
-    expect(level("Project")).toBeChecked();
+    expect(levelRadio("project")).toBeChecked();
   });
 
   it("shows its group when the tab had a file open as TOML", async () => {
@@ -242,9 +241,9 @@ describe("a notice about this machine that names a setting", () => {
     // You was last left at Editor, reached through the level switcher.
     await fromTheDoctor();
     await waitFor(() => expect(group("Saving")).toBeInTheDocument());
-    await userEvent.click(level("You"));
+    await userEvent.click(levelRadio("you"));
     await userEvent.click(await screen.findByRole("button", { name: "Editor" }));
-    await userEvent.click(level("Project"));
+    await userEvent.click(levelRadio("project"));
     await waitFor(() => expect(group("Saving")).toBeInTheDocument());
     // The Notices item is the status bar's, which Settings covers.
     await done();
@@ -254,7 +253,7 @@ describe("a notice about this machine that names a setting", () => {
     const machine = await within(inbox).findByRole("region", { name: "Notices" });
     await userEvent.click(within(machine).getByRole("button", { name: "Fix it in Settings" }));
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     expect(group("Text")).toHaveAttribute("aria-current", "page");
   });
 });
@@ -308,17 +307,17 @@ describe("each level", () => {
     // Reached through a link and the level switcher, whatever Settings… opens at.
     await fromTheDoctor();
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
-    await userEvent.click(level("You"));
+    await userEvent.click(levelRadio("you"));
     await waitFor(() => expect(group("Text")).toHaveAttribute("aria-current", "page"));
     await userEvent.click(group("Editor"));
 
-    await userEvent.click(level("Project"));
+    await userEvent.click(levelRadio("project"));
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
     await userEvent.click(group("Sandbox"));
-    await userEvent.click(level("You"));
+    await userEvent.click(levelRadio("you"));
 
     await waitFor(() => expect(group("Editor")).toHaveAttribute("aria-current", "page"));
-    await userEvent.click(level("Project"));
+    await userEvent.click(levelRadio("project"));
     await waitFor(() => expect(group("Sandbox")).toHaveAttribute("aria-current", "page"));
   });
 });
@@ -334,7 +333,7 @@ describe("the Saving view's notice about a request mode no forge serves (NO-7, #
     await userEvent.click(within(line).getByRole("button", { name: "Change the mode" }));
 
     await waitFor(() => expect(group("Saving")).toHaveAttribute("aria-current", "page"));
-    expect(level("Project")).toBeChecked();
+    expect(levelRadio("project")).toBeChecked();
     await waitFor(() => expect(screen.getByLabelText("Mode")).toHaveFocus());
   });
 });

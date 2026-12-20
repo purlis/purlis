@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from
 import { dirname, join } from "node:path";
 import { $, browser, expect } from "@wdio/globals";
 import { anEmptyRecord, copyFixturePlane } from "../harness.js";
-import { leaveSettings, pressCommandComma } from "../settings.js";
+import { leaveSettings, pressCommandComma, LEVEL, untilLevel } from "../settings.js";
 import { ask, inFront, openFromTheStrip, PROJECTS } from "../switching.js";
 
 /**
@@ -25,7 +25,6 @@ import { ask, inFront, openFromTheStrip, PROJECTS } from "../switching.js";
  * Done, closes the project, and brings the launch's project back to the front.
  */
 
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 const GROUPS = 'nav[aria-label="Groups"]';
 const LIMITS = 'table[aria-label="Dispatch limits"]';
 const GRANTS = ".dispatch-table > table";
@@ -200,21 +199,7 @@ describe("Settings' tables, in the real WebView", function () {
 
     await pressCommandComma();
     await $(LEVEL).waitForExist({ timeout: 30_000 });
-    await browser.waitUntil(
-      async () =>
-        browser.execute((selector: string) => {
-          const radios = [
-            ...document.querySelectorAll<HTMLElement>(`${selector} input[type="radio"]`),
-          ];
-          const project = radios.find(
-            (one) => one.closest("label")?.textContent?.trim() === "Project",
-          );
-          if ((project as HTMLInputElement | undefined)?.checked === true) return true;
-          project?.click();
-          return false;
-        }, LEVEL),
-      { timeout: 30_000, interval: 250, timeoutMsg: "Settings never came to the Project level" },
-    );
+    await untilLevel("project", { pick: true });
     await openGroup("Dispatch");
   });
 

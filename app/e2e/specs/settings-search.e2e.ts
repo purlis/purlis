@@ -142,7 +142,7 @@ describe("one settings search across every level, in the real WebView", () => {
   });
 
   it("narrows to what this level's files set, with Set here", async () => {
-    await settingsAt("Project", "Saving");
+    await settingsAt("project", "Saving");
     await $(SETTINGS_GROUPS).waitForDisplayed({ timeout: 20_000 });
     await pressSetHere("true");
 
