@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797765778686,
+  "lastUpdate": 1797769489876,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81522,6 +81522,48 @@ window.BENCHMARK_DATA = {
             "value": 102.82101399999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.565, 100.644, 102.821, 102.868, 103.029 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "533e02a7e350f742f47dd1e2f5d6977f7ae3e028",
+          "message": "A held merge the forge did not confirm waits, one press is answered once, and a queued chat is told its place (#9949) (#10051)\n\n* A held merge the forge did not confirm waits, one press is answered once, and a queued chat is told its place (#9949)\n\n- conflicted() re-reads into Conflicts only after a definite refusal: a merge or enqueue\n  write that got no answer, failed on the forge's side, or was answered without naming a\n  merge or a queue entry is NotMerged::Unconfirmed, never put away (ForgeError::unconfirmed,\n  may_have_acted). GitLab's locked state counts with closed and merged.\n- A re-read (View changes, asking again) of an ask whose press is at the forge is refused\n  with Performing, so the press alone answers the ask in its Chat log.\n- enqueue_at returns Enqueued { position }: GitHub's mergeQueueEntry.position reaches\n  Merged::Queued and the chat's Queued outcome; GitLab's train car names none.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7AABPG153YHW3GNYC0Y765\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on #9949 (marker; the next commit removes it)\n\nmergehold.rs is a reader path.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7AABPG153YHW3GNYC0Y765\nPurlis-Persona: steward\n\n* Remove the guard oracle's marker (#9949)\n\nM (dd01a1d53e)'s run drew the whole list: 4 clean parts, runs 680, seeds=4, pinned=46, no FAIL.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7AABPG153YHW3GNYC0Y765\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T11:41:10Z",
+          "tree_id": "205808b5339b537d923461fb4f508869403d7894",
+          "url": "https://github.com/purlis/purlis/commit/533e02a7e350f742f47dd1e2f5d6977f7ae3e028"
+        },
+        "date": 1797769474426,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5667360000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.566, 0.567, 0.575, 0.588 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.345795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.288, 16.305, 16.346, 16.352, 16.357 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3047015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.158, 101.184, 101.305, 102.735, 103.273 ms"
           }
         ]
       }
