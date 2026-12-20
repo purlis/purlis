@@ -57,6 +57,7 @@ cc --version | head -n 1
 pkg-config --version
 node --version | grep "^v$WANT_NODE\." || fail "node is $(node --version), .nvmrc names $WANT_NODE"
 npm --version
+! command -v corepack >/dev/null || fail "corepack is on PATH, and reaches a package manager the repository does not use"
 node -e "process.exit(1 + 1 === 2 ? 0 : 1)" || fail "node did not run a line"
 
 cd "$HOME"

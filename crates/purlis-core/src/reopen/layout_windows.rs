@@ -354,7 +354,7 @@ impl Layout {
 
     /// Tab `gone` left place `at`: where it was its strip's front tab in its window, the tab
     /// beside it comes forward, or an empty pane takes its place on the project window's strip.
-    fn left(&mut self, gone: &Tab, at: usize) {
+    pub(in crate::reopen) fn left(&mut self, gone: &Tab, at: usize) {
         if !gone.front {
             return;
         }

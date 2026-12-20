@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
 
 use super::handshake::{Open, Seal, noise};
-use super::{Identity, LinkRefused, Liveness, Pinned, PublicKey, Zeroizing, channel};
+use super::{Heard, Identity, LinkRefused, Liveness, Pinned, PublicKey, Zeroizing, channel};
 use crate::version::{self, Speaks, Version};
 
 /// The version of a phone's link, apart from the runner link's ([`super::VERSION`]).
@@ -210,10 +210,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Handshaken<S> {
         }
     }
 
-    /// The home lets it in: the stream inside is the client protocol's.
-    pub async fn admit(self, liveness: Liveness) -> Result<DuplexStream, LinkRefused> {
-        let (stream, _ends) = channel::admit(self.messages, self.seal, self.open, liveness).await?;
-        Ok(stream)
+    /// The home lets it in: the stream inside is the client protocol's, and when the link last
+    /// heard the phone, which pings it while it runs (#9757).
+    pub async fn admit(self, liveness: Liveness) -> Result<(DuplexStream, Heard), LinkRefused> {
+        let (stream, ends) = channel::admit(self.messages, self.seal, self.open, liveness).await?;
+        Ok((stream, ends.heard))
     }
 
     /// The home refuses it, saying why, and closes it.

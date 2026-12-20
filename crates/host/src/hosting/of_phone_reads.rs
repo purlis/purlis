@@ -17,13 +17,15 @@ use std::time::Duration;
 use purlis_client_protocol::{
     self as client, DiffShown, FileChanged, Hunk, ReadOf, ReadShown, Reading, Reads as ClientReads,
 };
+use purlis_session_protocol::asks::AskOutcome;
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    PhoneDiff, PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
+    MarkForAPhone, PhoneDiff, PhoneMark, PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
 };
 use purlis_session_protocol::session::{Answer, Peer, ProgramKind, Pushed, Refusal};
 
 use super::{Hosting, held_by, link_of, no_such_project};
+use crate::phones::clients::{Client, Clients};
 
 /// How long a window has to answer a phone's read: a branch's changes are read from its clone.
 pub(super) const READ_WITHIN: Duration = Duration::from_secs(20);
@@ -37,6 +39,17 @@ pub(super) const MOST_READS_AT_ONCE: usize = 2;
 
 /// What a phone is told where it has [`MOST_READS_AT_ONCE`] at work already.
 const READING_ENOUGH: &str = "this phone is reading two things of your computer already. Wait                               for them, then try again";
+
+/// How long a window has to keep a phone's mark: a write of a small file.
+pub(super) const MARKED_WITHIN: Duration = Duration::from_secs(10);
+
+/// What a phone is told whose snooze is until a time gone by already.
+const SNOOZED_UNTIL_GONE_BY: &str = "the time to snooze this ask until has passed already, so it \
+                                     was not snoozed. Choose a later time";
+
+/// What a phone is told where no window that gave the ask could be asked to keep its mark.
+const NO_WINDOW_TO_MARK: &str = "no purlis window that shows this ask could be reached, so it \
+                                 was not marked. Open the project on your computer";
 
 /// What a phone is told where the window did not answer in time.
 const NOT_ANSWERED: &str = "the purlis window did not answer in time, so nothing was read. Try \
@@ -53,6 +66,14 @@ pub(super) struct Reads {
     summaries: HashMap<String, (u64, PhoneSummary)>,
     /// How many reads each phone has at work, by its device id.
     at_work: HashMap<String, usize>,
+    /// Each phone's mark handed to a window's link and not yet said kept, by its question (#9757).
+    marking: HashMap<u64, (u64, tokio::sync::oneshot::Sender<AskOutcome>)>,
+    /// Which paired phone has the person at its screen (#9757).
+    clients: Clients,
+    /// Whether the windows were last told the person is at a phone.
+    pub(super) told_at_a_phone: bool,
+    /// The host's own timer for when each phone's word lapses, by its device id.
+    lapses: HashMap<String, tokio::task::AbortHandle>,
 }
 
 /// One read of the phone `device` at work, until it is dropped.
@@ -82,6 +103,58 @@ impl Reads {
         (self.asked, told)
     }
 
+    /// Tells each of `windows` whether the person is at a phone, `at`, where that moved since
+    /// they were last told, and keeps that they were only where each still there was.
+    fn tell_windows<'a>(
+        &mut self,
+        at: bool,
+        windows: impl IntoIterator<Item = &'a tokio::sync::mpsc::Sender<Pushed>>,
+    ) {
+        if at == self.told_at_a_phone {
+            return;
+        }
+        let mut every = true;
+        for told in windows {
+            if let Err(tokio::sync::mpsc::error::TrySendError::Full(_)) =
+                told.try_send(Pushed::AtAPhone { at })
+            {
+                every = false;
+            }
+        }
+        // A window whose queue was full is told on the next try: the word moves once each that is
+        // still there has it.
+        if every {
+            self.told_at_a_phone = at;
+        }
+    }
+
+    /// Ends the host's timer for when `device`'s word lapses.
+    fn no_lapse_of(&mut self, device: &str) {
+        if let Some(lapse) = self.lapses.remove(device) {
+            lapse.abort();
+        }
+    }
+
+    fn ask_to_mark(&mut self, link: u64) -> (u64, tokio::sync::oneshot::Receiver<AskOutcome>) {
+        self.asked += 1;
+        let (tell, told) = tokio::sync::oneshot::channel();
+        self.marking.insert(self.asked, (link, tell));
+        (self.asked, told)
+    }
+
+    /// The window's link `link` says how the mark it was handed as `question` ended. A link that
+    /// was not handed it says nothing of it.
+    pub(super) fn marked(&mut self, link: u64, question: u64, outcome: AskOutcome) {
+        if self
+            .marking
+            .get(&question)
+            .is_some_and(|(asked, _)| *asked == link)
+            && let Some((_, tell)) = self.marking.remove(&question)
+        {
+            let _ = tell.send(crate::asks::said_by_the_window(outcome));
+        }
+    }
+
     /// The window's link `link` answered `question` with `read`. A link that was not handed it
     /// says nothing of it.
     pub(super) fn answered(&mut self, link: u64, question: u64, read: PhoneRead) {
@@ -103,6 +176,7 @@ impl Reads {
     /// projects goes with it.
     pub(super) fn link_gone(&mut self, link: u64) {
         self.waiting.retain(|_, (asked, _)| *asked != link);
+        self.marking.retain(|_, (asked, _)| *asked != link);
         self.summaries.retain(|_, (said_by, _)| *said_by != link);
     }
 
@@ -111,9 +185,12 @@ impl Reads {
         self.summaries.get(project).map(|(_, summary)| summary)
     }
 
-    /// The person's marks, as the window that said so last has them.
-    pub(super) fn marks(&self) -> client::Marks {
-        self.summaries
+    /// The person's marks: Quiet on the computer and away from it, as the window that said so
+    /// last has them, and each ask `holds` says is held that its project's window says is
+    /// snoozed or seen (#9757), in one order, so the same marks are the same view.
+    pub(super) fn marks(&self, holds: impl Fn(&str, &str) -> bool) -> client::Marks {
+        let mut marks = self
+            .summaries
             .values()
             .max_by_key(|(link, _)| *link)
             .map(|(_, summary)| client::Marks {
@@ -122,8 +199,217 @@ impl Reads {
                     .as_ref()
                     .map(|quiet| client::Quiet { until: quiet.until }),
                 away: summary.away_since.map(|since| client::Away { since }),
+                ..client::Marks::default()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        for (project, (_, summary)) in &self.summaries {
+            marks.snoozed.extend(
+                summary
+                    .snoozed
+                    .iter()
+                    .filter(|one| holds(project, &one.ask))
+                    .map(|one| client::Snoozed {
+                        project: project.clone(),
+                        ask: one.ask.clone(),
+                        until: one.until,
+                    }),
+            );
+            marks.seen.extend(
+                summary
+                    .seen
+                    .iter()
+                    .filter(|one| holds(project, &one.ask))
+                    .map(|one| client::AskNamed {
+                        project: project.clone(),
+                        ask: one.ask.clone(),
+                    }),
+            );
+        }
+        marks
+            .snoozed
+            .sort_by(|a, b| (&a.project, &a.ask).cmp(&(&b.project, &b.ask)));
+        marks
+            .seen
+            .sort_by(|a, b| (&a.project, &a.ask).cmp(&(&b.project, &b.ask)));
+        marks
+    }
+}
+
+impl Hosting {
+    /// **Keeps the phone `device`'s mark of `project`'s ask `ask`**, as it was shown it (#9757):
+    /// handed to the window's link that gave the ask, which notes it in the project's seen or
+    /// snooze record, so the same record every client reads. Refused where that window cannot be
+    /// asked, and not known where it did not say.
+    pub(super) async fn marked_by_a_phone(
+        &self,
+        device: &str,
+        project: &str,
+        ask: &str,
+        digest: &str,
+        mark: &client::Mark,
+    ) -> AskOutcome {
+        let now = self.phones_clock();
+        let mark = match *mark {
+            client::Mark::Seen {} => PhoneMark::Seen {},
+            client::Mark::Snoozed { until } if until <= now => {
+                return AskOutcome::Refused {
+                    why: SNOOZED_UNTIL_GONE_BY.to_owned(),
+                };
+            }
+            client::Mark::Snoozed { until } => PhoneMark::Snoozed {
+                until: until.min(now.saturating_add(crate::phones::LONGEST_SNOOZE_SECS)),
+            },
+        };
+        let handed = self.while_paired(device, || {
+            let mut state = self.state();
+            let state = &mut *state;
+            let (link, chat) = state.asks.marked(project, ask, digest)?;
+            let no_window = || AskOutcome::Refused {
+                why: NO_WINDOW_TO_MARK.to_owned(),
+            };
+            let told = state
+                .subscribers
+                .iter()
+                .rev()
+                .find(|one| one.link == link && one.marks && !one.told.is_closed())
+                .map(|one| one.told.clone())
+                .ok_or_else(no_window)?;
+            let (question, kept) = state.phone_reads.ask_to_mark(link);
+            let pushed = Pushed::MarkForAPhone(MarkForAPhone {
+                question,
+                project: project.to_owned(),
+                chat,
+                ask: ask.to_owned(),
+                by: format!("{}:{device}", Scope::Phone.word()),
+                mark,
+            });
+            if told.try_send(pushed).is_err() {
+                state.phone_reads.marking.remove(&question);
+                return Err(no_window());
+            }
+            Ok((question, kept))
+        });
+        let (question, kept) = match handed {
+            None => {
+                return AskOutcome::Refused {
+                    why: crate::phones::NO_LONGER_PAIRED.to_owned(),
+                };
+            }
+            Some(Err(outcome)) => return outcome,
+            Some(Ok(handed)) => handed,
+        };
+        match tokio::time::timeout(MARKED_WITHIN, kept).await {
+            Ok(Ok(outcome)) => outcome,
+            // Its window went, or did not say in time: it may have kept it.
+            Ok(Err(_)) => AskOutcome::NotKnown {},
+            Err(_) => {
+                self.state().phone_reads.marking.remove(&question);
+                AskOutcome::NotKnown {}
+            }
+        }
+    }
+
+    /// **Whether a paired phone has the person at its screen** now (#9757, ADR 0134 §2): the
+    /// window's half of away, which a window alone cannot know. Its own half, whether one of its
+    /// windows has the keyboard, it knows best itself. What the windows are told ([`Self::tell_at_a_phone`]).
+    #[cfg(test)]
+    pub(crate) fn at_a_phone(&self) -> bool {
+        let now = self.phones_clock();
+        self.state().phone_reads.clients.at_a_device(now)
+    }
+
+    /// **Tells each window that hears it whether the person is at a phone**, where that moved
+    /// since they were last told ([`Pushed::AtAPhone`], 1.120).
+    fn tell_at_a_phone(&self) {
+        let now = self.phones_clock();
+        let mut state = self.state();
+        let state = &mut *state;
+        let at = state.phone_reads.clients.at_a_device(now);
+        let windows = state
+            .subscribers
+            .iter()
+            .filter(|one| one.at_a_phone)
+            .map(|one| &one.told);
+        state.phone_reads.tell_windows(at, windows);
+    }
+
+    /// Whether the windows were last told the person is at a phone.
+    #[cfg(test)]
+    pub(crate) fn windows_told_at_a_phone(&self) -> bool {
+        self.state().phone_reads.told_at_a_phone
+    }
+
+    /// **The phone `device` has a link**, its key pinned: from now on its word of the person
+    /// counts (#9757).
+    pub(crate) fn phone_linked(&self, device: &str) {
+        // One past the most paired is no phone this host admits.
+        let _ = self.state().phone_reads.clients.register(device);
+    }
+
+    /// **The person is at the phone `device`** now: its link follows, which the phone's app does
+    /// only while it is in front, and it was heard lately (#9757). Said again while both hold,
+    /// as its word lapses. **Its lapse is looked at on the host's own timer**, so the windows
+    /// hear of it even where nothing else here moves, such as a link whose task is held up.
+    pub(crate) fn phone_attends(&self, device: &str) {
+        let now = self.phones_clock();
+        {
+            let mut state = self.state();
+            let reads = &mut state.phone_reads;
+            reads
+                .clients
+                .attends(&Client::Device(device.to_owned()), now);
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                let hosting = self.clone();
+                let lapse = runtime.spawn(async move {
+                    let lapses_in = crate::phones::clients::DEVICE_ATTENDS_FOR_SECS + 1;
+                    tokio::time::sleep(Duration::from_secs(lapses_in)).await;
+                    hosting.tell_at_a_phone();
+                });
+                reads.no_lapse_of(device);
+                reads.lapses.insert(device.to_owned(), lapse.abort_handle());
+            }
+        }
+        self.tell_at_a_phone();
+    }
+
+    /// **The phone `device` was heard no more lately**, though its link is up: its app is
+    /// suspended, or its network went, so the person is no longer at it (#9757).
+    pub(crate) fn phone_unheard(&self, device: &str) {
+        let now = self.phones_clock();
+        {
+            let mut state = self.state();
+            let reads = &mut state.phone_reads;
+            reads
+                .clients
+                .leaves(&Client::Device(device.to_owned()), now);
+            reads.no_lapse_of(device);
+        }
+        self.tell_at_a_phone();
+    }
+
+    /// **The phone `device`'s link ended**: the person is no longer at it (#9757).
+    pub(crate) fn phone_unlinked(&self, device: &str) {
+        let now = self.phones_clock();
+        {
+            let mut state = self.state();
+            let reads = &mut state.phone_reads;
+            reads
+                .clients
+                .connection_ended(&Client::Device(device.to_owned()), now);
+            reads.no_lapse_of(device);
+        }
+        self.tell_at_a_phone();
+    }
+
+    /// **The phone `device` was removed**: its word is forgotten, and a late one is not heard.
+    pub(super) fn phone_forgotten(&self, device: &str) {
+        {
+            let mut state = self.state();
+            let reads = &mut state.phone_reads;
+            reads.clients.removed(&Client::Device(device.to_owned()));
+            reads.no_lapse_of(device);
+        }
+        self.tell_at_a_phone();
     }
 }
 
@@ -307,5 +593,39 @@ fn for_a_phone(read: PhoneRead) -> Reading {
         PhoneRead::OpenOnYourComputer {} => Reading::OpenOnYourComputer {},
         PhoneRead::TooLarge {} => Reading::TooLarge {},
         PhoneRead::Gone {} => Reading::Gone {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_whose_queue_was_full_is_told_at_a_phone_again_on_the_next_try() {
+        let mut reads = Reads::default();
+        let (told, mut queued) = tokio::sync::mpsc::channel(1);
+        told.try_send(Pushed::PhonesChanged {}).unwrap();
+
+        reads.tell_windows(true, [&told]);
+        assert!(!reads.told_at_a_phone);
+
+        let _ = queued.try_recv();
+        reads.tell_windows(true, [&told]);
+        assert!(reads.told_at_a_phone);
+        assert!(matches!(
+            queued.try_recv(),
+            Ok(Pushed::AtAPhone { at: true })
+        ));
+    }
+
+    #[test]
+    fn a_window_that_is_gone_does_not_keep_the_others_told_again() {
+        let mut reads = Reads::default();
+        let (told, queued) = tokio::sync::mpsc::channel(1);
+        drop(queued);
+
+        reads.tell_windows(true, [&told]);
+
+        assert!(reads.told_at_a_phone);
     }
 }

@@ -265,3 +265,33 @@ fn a_key_is_written_one_way_however_it_came() {
     );
     assert!(PhoneKey::read(&[4; 65]).is_none(), "not a point");
 }
+
+#[test]
+fn a_client_before_1_3_is_sent_no_seen_or_snoozed_marks() {
+    let ask = || AskNamed {
+        project: "01J9PRJCT00000000000000000".into(),
+        ask: "01J9ASK0000000000000000001".into(),
+    };
+    let marks = Marks {
+        away: Some(Away { since: 5 }),
+        snoozed: vec![Snoozed {
+            project: ask().project,
+            ask: ask().ask,
+            until: None,
+        }],
+        seen: vec![ask()],
+        ..Marks::default()
+    };
+
+    let at_1_2 = marks.clone().known_at(2);
+    let at_1_3 = marks.clone().known_at(3);
+
+    assert_eq!(
+        at_1_2,
+        Marks {
+            away: Some(Away { since: 5 }),
+            ..Marks::default()
+        }
+    );
+    assert_eq!(at_1_3, marks);
+}

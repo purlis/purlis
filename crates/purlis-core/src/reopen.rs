@@ -41,6 +41,7 @@ pub mod studio_chats;
 pub use studio::{StudioJob, StudioWork};
 pub mod layout;
 pub use layout::Layout;
+mod settings_gone;
 pub mod upgrade;
 pub mod worked;
 

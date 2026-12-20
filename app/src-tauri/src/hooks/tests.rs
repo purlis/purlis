@@ -3795,6 +3795,32 @@ fn a_commit_is_heard_from_the_runner_its_chat_is_on_alone_and_at_once() {
     assert_eq!(*told.lock().unwrap(), [made]);
 }
 
+/// A runner's host's report of an undeclared run (#9736) is heard only from the host its chat runs
+/// on: one host can't draw a Notice on another's chat.
+#[test]
+fn an_undeclared_run_is_heard_from_the_runner_its_chat_is_on_alone() {
+    use purlis_core::hookwire::{UndeclaredProgram, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<UndeclaredProgram>>> = Arc::default();
+    hooks.when_undeclared({
+        let told = Arc::clone(&told);
+        Arc::new(move |asked| told.lock().unwrap().push(asked))
+    });
+    let asked = UndeclaredProgram {
+        chat: 7,
+        persona: "devops".into(),
+        program: "psql".into(),
+        vault: "db".into(),
+        values: Vec::new(),
+    };
+
+    here.take(1, 1, Heard::Undeclared(asked.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::Undeclared(asked.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [asked]);
+}
+
 #[test]
 fn a_desktop_chats_secret_exec_still_runs_once_a_runner_chat_has_started() {
     use purlis_core::hookwire::relay::Replied;

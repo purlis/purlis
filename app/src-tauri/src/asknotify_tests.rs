@@ -1435,3 +1435,11 @@ fn a_vault_asks_notification_says_blocked_as_the_inbox_does() {
         "a: Blocked from a vault its persona isn't tagged for"
     );
 }
+
+#[test]
+fn the_person_is_away_only_where_no_window_has_the_keyboard_and_no_phone_has_them() {
+    assert!(away_from_every_client(true, false));
+    assert!(!away_from_every_client(true, true));
+    assert!(!away_from_every_client(false, false));
+    assert!(!away_from_every_client(false, true));
+}

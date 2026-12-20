@@ -813,9 +813,32 @@ use crate::view::{Limits, Views};
 /// read of a chat's report or changes is pushed to a window's link of 1.119 or later
 /// that holds the chat's project ([`Pushed::ReadForAPhone`], [`READS_FOR_PHONES`]), which masks
 /// it and answers with [`Command::PhoneRead`].
+///
+/// 1.120 has a host tell the window whether a paired phone has the person at its screen
+/// (#9757): [`Pushed::AtAPhone`], to a link of 1.120 or later that reads the phones
+/// ([`TELLS_AT_A_PHONE`]), at once where a phone has them as it subscribes and then as that
+/// moves. The window counts the person away only where none of its windows has the keyboard and
+/// no phone has them; from a host before 1.120 it hears nothing, and goes by its windows alone.
+/// And it shares what was seen and snoozed: the window's summary names each ask snoozed and
+/// seen ([`crate::phones::PhoneSummary::snoozed`], [`crate::phones::PhoneSummary::seen`]), and a
+/// phone's mark of an ask is pushed to a window's link of 1.120 or later that holds its project
+/// ([`Pushed::MarkForAPhone`]), which keeps it in the project's records and answers with
+/// [`Command::PhoneMarked`]. A host with no such window refuses the phone's mark.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 119,
+    minor: 120,
+};
+
+/// The version whose host tells the window whether the person is at a phone (#9757).
+pub const TELLS_AT_A_PHONE: Version = Version {
+    major: 1,
+    minor: 120,
+};
+
+/// The version whose window keeps a phone's mark and names the asks snoozed and seen (#9757).
+pub const KEEPS_PHONE_MARKS: Version = Version {
+    major: 1,
+    minor: 120,
 };
 
 /// The version whose window answers a phone's read and gives what its screens show (#9913).
@@ -1505,6 +1528,10 @@ pub enum Command {
         question: u64,
         read: crate::phones::PhoneRead,
     },
+    /// **The window kept, or could not keep, the phone's mark the host handed it** as `question`
+    /// ([`Pushed::MarkForAPhone`], 1.120, #9757): [`AskOutcome::Done`] once it is in the project's
+    /// records. Answered [`Answer::Done`], also where nobody waits for it any more.
+    PhoneMarked { question: u64, outcome: AskOutcome },
     /// **Follow the asks the host holds** (1.115, #9756), on a link that subscribed: the changes
     /// after the cursor `since`, or, without one or where the host cannot continue from it, a new
     /// snapshot, each pushed in order on the link's subscription ([`Pushed::Asks`],
@@ -4253,10 +4280,22 @@ pub enum Pushed {
     /// project, which masks it and answers ([`Command::PhoneRead`]). This machine's own host's
     /// word alone, as [`Pushed::CarryAnswer`] is.
     ReadForAPhone(crate::phones::ReadForAPhone),
+    /// **Keep this mark a phone made** (1.120, #9757): pushed to a window's link that holds the
+    /// ask's project, which notes it in the project's seen or snooze record and says so
+    /// ([`Command::PhoneMarked`]). This machine's own host's word alone, as
+    /// [`Pushed::CarryAnswer`] is.
+    MarkForAPhone(crate::phones::MarkForAPhone),
     /// **Something of the phones paired with this host changed** (1.116, M82): one was removed,
     /// linked or let go. A client asks again ([`Command::Phones`]). Pushed to a link that
     /// subscribed, whose scope reads them and which speaks 1.116.
     PhonesChanged {},
+    /// **Whether a paired phone has the person at its screen** (1.120, #9757): its app is in
+    /// front and its link follows. Pushed to a link that subscribed, whose scope reads the phones
+    /// and which speaks 1.120, as it subscribes where it is so and then as it moves. This
+    /// machine's own host's word alone, as [`Pushed::PhonesChanged`] is.
+    AtAPhone {
+        at: bool,
+    },
     /// **Stop this grade** (1.63): the link that asked for it has gone. Pushed to the link it was
     /// asked of.
     StopGrade {
@@ -4402,6 +4441,7 @@ wire_words!(Command {
     MessageDelivered => "message_delivered",
     PhoneSummary => "phone_summary",
     PhoneRead => "phone_read",
+    PhoneMarked => "phone_marked",
     FollowAsks => "follow_asks",
     Phones => "phones",
     RemovePhone => "remove_phone",
@@ -4507,7 +4547,8 @@ impl Command {
             | Command::AnswerCarried { .. }
             | Command::MessageDelivered { .. }
             | Command::PhoneSummary { .. }
-            | Command::PhoneRead { .. } => Power::HoldAsks,
+            | Command::PhoneRead { .. }
+            | Command::PhoneMarked { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
             Command::SetRoute { .. }
             | Command::PairPhone
@@ -4620,10 +4661,11 @@ impl Pushed {
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
             Pushed::Asks(_) | Pushed::AskChanged(_) => Some(Power::FollowAsks),
-            Pushed::CarryAnswer(_) | Pushed::DeliverMessage(_) | Pushed::ReadForAPhone(_) => {
-                Some(Power::HoldAsks)
-            }
-            Pushed::PhonesChanged {} => Some(Power::Phones),
+            Pushed::CarryAnswer(_)
+            | Pushed::DeliverMessage(_)
+            | Pushed::ReadForAPhone(_)
+            | Pushed::MarkForAPhone(_) => Some(Power::HoldAsks),
+            Pushed::PhonesChanged {} | Pushed::AtAPhone { .. } => Some(Power::Phones),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
             | Pushed::EngineDownload { .. }
@@ -4713,7 +4755,9 @@ wire_words!(Pushed {
     CarryAnswer => "carry_answer",
     DeliverMessage => "deliver_message",
     ReadForAPhone => "read_for_a_phone",
+    MarkForAPhone => "mark_for_a_phone",
     PhonesChanged => "phones_changed",
+    AtAPhone => "at_a_phone",
 });
 
 /// One event, in ADR 0066's envelope.
@@ -5147,8 +5191,9 @@ impl Lane {
             // Never behind the answer it ends the wait of (1.115), nor the message (1.117).
             | Command::AnswerCarried { .. }
             | Command::MessageDelivered { .. }
-            // Nor the read a phone waits on (1.119).
+            // Nor the read a phone waits on (1.119), nor its mark (1.120).
             | Command::PhoneRead { .. }
+            | Command::PhoneMarked { .. }
             // A read, and what waits for no other command (1.116).
             | Command::Phones
             | Command::RemovePhone { .. }
@@ -5825,6 +5870,12 @@ impl Client {
         read: crate::phones::PhoneRead,
     ) -> Result<(), CallError> {
         self.done(Command::PhoneRead { question, read }).await
+    }
+
+    /// **Says how the phone's mark the host handed this window ended** as `question` (1.120,
+    /// #9757).
+    pub async fn phone_marked(&self, question: u64, outcome: AskOutcome) -> Result<(), CallError> {
+        self.done(Command::PhoneMarked { question, outcome }).await
     }
 
     /// **The phones paired with the host** (1.116, #9758).
@@ -7016,7 +7067,9 @@ impl Subscribed {
                 | Pushed::CarryAnswer(_)
                 | Pushed::DeliverMessage(_)
                 | Pushed::ReadForAPhone(_)
-                | Pushed::PhonesChanged {} => {}
+                | Pushed::MarkForAPhone(_)
+                | Pushed::PhonesChanged {}
+                | Pushed::AtAPhone { .. } => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));
             return false;

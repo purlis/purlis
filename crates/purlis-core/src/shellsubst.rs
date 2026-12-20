@@ -485,7 +485,7 @@ struct Closes {
 }
 
 /// What may stand in front of the `#` that begins a comment.
-const BEFORE_COMMENT: &str = " \t\n;|&()<>";
+pub(crate) const BEFORE_COMMENT: &str = " \t\n;|&()<>";
 
 /// **Where a comment starts in a text: the one rule every reader of a command line asks**
 /// (#9791). A `#` begins a comment only where a word begins, and the character before it does

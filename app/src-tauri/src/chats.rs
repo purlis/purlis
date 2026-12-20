@@ -10306,6 +10306,11 @@ impl Chats {
         let kept = record.chats.iter().filter_map(|chat| chat.number).max();
         self.sessions
             .already_dealt(record.dealt.max(kept.unwrap_or(0)));
+        // **Settings never comes back** (#9996): it covers the window and is never a tab, so the
+        // record's Settings tabs, and a tab window that held only them, are left out here, where
+        // the launch hands tabs to the window, and not in the record's reading, which a
+        // workspace rename shares.
+        let record = &record.clone().without_settings();
         // The view tabs start nothing, so they are simply held until the window asks for them
         // (`reopened_views`) — and written back out with everything else at the next change.
         *lock(&self.views) = record.views.clone();

@@ -55,7 +55,7 @@ use super::permission::{Left, PermissionAsked, Waiting};
 use super::{
     Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitMade, CommitRefused, Doing,
     GitAsk, GitWork, HarnessReason, Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand,
-    ToolCall, Touching, TurnOutput, UpdateStep,
+    ToolCall, Touching, TurnOutput, UndeclaredProgram, UpdateStep,
 };
 use crate::eventlog::Entry;
 use crate::harness::model::Choice;
@@ -98,6 +98,10 @@ pub enum Heard {
     /// A [`CommitMade`], said by the host that made it (#9796). Nothing is replied. A window
     /// older than it drops a kind it does not know, and fetches as the chat ends.
     Committed(CommitMade),
+    /// An [`UndeclaredProgram`], said by a runner's host as it refuses the run (#9736). Nothing
+    /// is replied. A window older than it drops a kind it does not know, and shows nothing, as
+    /// before.
+    Undeclared(UndeclaredProgram),
     /// A [`PermissionAsked`]: replied [`Replied::Held`] or [`Replied::NotHeld`], and once
     /// held, [`Replied::Chosen`] or [`Replied::Ended`].
     Permission(PermissionAsked),
@@ -132,6 +136,7 @@ impl Heard {
             Heard::Output(output) => Some(output.chat),
             Heard::Reason(said) => Some(said.chat),
             Heard::Committed(made) => Some(made.chat),
+            Heard::Undeclared(asked) => Some(asked.chat),
             Heard::Permission(asked) => Some(asked.chat),
             Heard::SecretExec(ask) => Some(ask.chat),
             Heard::Left { .. }
@@ -1857,7 +1862,7 @@ impl Heeding {
             Heard::Output(output) => (self.hearing.output)(output),
             Heard::Reason(said) => (self.hearing.reason)(said),
             // The window takes it as it comes, ahead of this hearing: no socket line is one.
-            Heard::Committed(_) => {}
+            Heard::Committed(_) | Heard::Undeclared(_) => {}
             Heard::Permission(asked) => self.hold((link, id), asked, &reply),
             Heard::Left { of, closed } => {
                 let why = if closed { Left::Closed } else { Left::TimedOut };

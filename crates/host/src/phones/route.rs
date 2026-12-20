@@ -741,10 +741,11 @@ async fn let_in(hosting: &Hosting, route: &Route, peer: IpAddr, arrived: Arrived
     route.throttle.linked(peer);
     // It is a phone's now, and counts no more among those that have proved nothing.
     drop(permit);
-    let Ok(io) = link.admit(Liveness::default()).await else {
+    let Ok((io, heard)) = link.admit(Liveness::default()).await else {
         return;
     };
-    let _ = super::serving::serve(hosting.clone(), linked, io).await;
+    let pace = super::serving::Pace::default();
+    let _ = super::serving::serve(hosting.clone(), linked, io, heard, pace).await;
 }
 
 impl Hosting {
