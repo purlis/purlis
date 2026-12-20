@@ -1,17 +1,20 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { chatLogId } from "../actions";
 import type { PlaneId } from "../bindings";
 import { askToOpenChatLog, BlockedMarkers, type BlockedMarkersHeld } from "../blockedMarkers";
 import { ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "../ReadOnlyLine";
 import { inAChat, inAnEditor, SETTINGS_COVER } from "../keys/contexts";
+import { handSaid } from "../NeedsYou";
 import { Button } from "../ui/button/Button";
 import type { Level } from "./groups";
+import { SETTINGS_HEADING } from "./entering";
 import { openOverSettings } from "./entryGate";
 import { leaveSettingsFor } from "./leaving";
 import { SettingsTab } from "./SettingsTab";
+import { StepBackHeld, useStepBackHolder } from "./stepBack";
 
 /**
  * **Swallows Esc until the key is let go**, after an Esc closed Settings: the keyboard goes back
@@ -53,12 +56,13 @@ export const SETTINGS_TITLE = "Settings";
  * workspace at Workspace. So a retarget that changes what is edited draws it afresh and a late
  * answer lands nowhere, and a rail press at You keeps its scroll, filter and typed text.
  *
- * **Esc closes it** only when nothing is open over the window and the keystroke is not in an
- * editor (the raw TOML) or a terminal (the inline sign-in), and nothing it landed in took it
- * first (the search box clears itself): Esc alone never loses a draft or a sign-in (T1's minimal
- * Esc; T3 makes it a ladder). A held Esc closes one thing: its repeats close nothing, and once it
+ * **Esc is a ladder** (#10000, spec #9987 § Keys and focus), one rung a press: an open dialog,
+ * menu or list closes; the inline sign-in terminal keeps Esc; a field holding text not yet added
+ * clears it (each such field takes the key, as the Add form does); the raw editor is put away,
+ * its draft kept; the filter is cleared; and only then does Settings close. So Esc alone never
+ * loses a draft or a sign-in. A held Esc takes one rung: its repeats do nothing, and once it
  * closed Settings the work hears no Esc until the key is let go. Nor does an Esc that ends a
- * composition close it.
+ * composition do anything.
  */
 export function SettingsCover({
   plane,
@@ -67,6 +71,7 @@ export function SettingsCover({
   onLevelChange,
   onDone,
   said,
+  hand,
 }: {
   /** The target project, the window's front one; none with no project open. */
   plane?: PlaneId;
@@ -77,8 +82,11 @@ export function SettingsCover({
   onDone: () => void;
   /** What an action taken in Settings answered (story 51), drawn in its head. */
   said?: ReactNode;
+  /** What the needs-you hand counts (`NeedsYou.tsx`): said aloud as it changes. */
+  hand?: { count: number; chats: boolean };
 }) {
   const own = useRef<HTMLElement>(null);
+  const stepBack = useStepBackHolder();
   const done = useRef(onDone);
   useEffect(() => {
     done.current = onDone;
@@ -96,7 +104,15 @@ export function SettingsCover({
       // ends a composition is the input method's.
       if (event.repeat || event.isComposing) return;
       const on = event.target;
-      if (inAnEditor(on) || inAChat(on) || (on instanceof Element && on.closest(".xterm"))) return;
+      // The inline terminal keeps Esc, as a chat's does.
+      if (inAChat(on) || (on instanceof Element && on.closest(".xterm"))) return;
+      // The level's rungs: the raw editor put away, then the filter cleared.
+      if (stepBack.current?.() === true) {
+        event.preventDefault();
+        return;
+      }
+      // Any other editor's Esc is its own.
+      if (inAnEditor(on)) return;
       holdEscapeUntilLetGo();
       done.current();
     };
@@ -106,7 +122,23 @@ export function SettingsCover({
       window.removeEventListener("keydown", before, true);
       window.removeEventListener("keydown", after);
     };
-  }, []);
+  }, [stepBack]);
+  /**
+   * **The hand's count, said aloud as it changes** (#10000, spec #9987 story 44): the question
+   * band that would say an arriving question is not drawn while Settings covers the work, so a
+   * screen reader hears the hand's new count instead. Nothing is said for the count Settings was
+   * shown with, nor for another project's after a retarget. Set as React keeps a value from
+   * the last draw.
+   */
+  const handNow = hand?.count ?? 0;
+  const [handAt, setHandAt] = useState({ plane, count: handNow });
+  const [handNews, setHandNews] = useState("");
+  if (handAt.plane !== plane || handAt.count !== handNow) {
+    setHandAt({ plane, count: handNow });
+    // Another project's count, after a retarget, is no arrival.
+    if (handAt.plane === plane)
+      setHandNews(handNow > 0 ? handSaid(handNow, hand?.chats) : "Nothing waits on you");
+  }
   const editing =
     level === "you" ? "you" : level === "project" ? `${plane}` : `${plane}\u0000${workspace}`;
   return (
@@ -119,20 +151,28 @@ export function SettingsCover({
           {...{ [SETTINGS_COVER]: plane === undefined ? "welcome" : "work" }}
         >
           <header className="view-head">
-            <h2>{SETTINGS_TITLE}</h2>
+            {/* Where the keyboard lands on a way in that names no setting (story 81). */}
+            <h2 tabIndex={-1} {...{ [SETTINGS_HEADING]: "" }}>
+              {SETTINGS_TITLE}
+            </h2>
             <Button onPress={onDone}>Done</Button>
             {said}
+            <p className="sr-only" role="status" aria-live="polite" aria-label="Needs you">
+              {handNews}
+            </p>
           </header>
           <div className="view-body">
-            <ForTheTarget plane={plane}>
-              <SettingsTab
-                key={editing}
-                plane={plane}
-                workspace={workspace}
-                level={level}
-                onLevelChange={onLevelChange}
-              />
-            </ForTheTarget>
+            <StepBackHeld.Provider value={stepBack}>
+              <ForTheTarget plane={plane}>
+                <SettingsTab
+                  key={editing}
+                  plane={plane}
+                  workspace={workspace}
+                  level={level}
+                  onLevelChange={onLevelChange}
+                />
+              </ForTheTarget>
+            </StepBackHeld.Provider>
           </div>
         </section>
       </div>

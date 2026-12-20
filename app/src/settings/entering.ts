@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, type RefObject } from "react";
-import { focusedSetting, linkedControl, linkedSetting, type LinkedControl } from "./links";
+import { widensReach } from "./catalogue";
+import {
+  focusedSetting,
+  linkedControl,
+  linkedGroup,
+  linkedSetting,
+  type LinkedControl,
+} from "./links";
 import { reveal } from "../ui/reveal";
 
 /**
@@ -32,6 +39,18 @@ import { reveal } from "../ui/reveal";
  * **Two Settings tabs of one level side by side** (#1292): the one in the window's focused pane
  * — the one the way in brought forward — takes it; with neither focused, the first one opened.
  */
+
+/** What Settings' own heading is marked with, where a way in that names no setting lands. */
+export const SETTINGS_HEADING = "data-settings-heading";
+
+/** Settings' own heading, in the cover `root` is drawn in; none where it is drawn on its own. */
+function settingsHeadingOver(root: HTMLElement): HTMLElement | undefined {
+  for (let at = root.parentElement; at !== null; at = at.parentElement) {
+    const heading = at.querySelector<HTMLElement>(`[${SETTINGS_HEADING}]`);
+    if (heading !== null) return heading;
+  }
+  return undefined;
+}
 
 /** How long a way in waits for its tab to take the keyboard before it is dropped. */
 export const PATIENCE = 2000;
@@ -170,6 +189,20 @@ export function landOnTheSetting(place: string, holder: HTMLElement | null): boo
     }
     return false;
   }
+  // **A setting that widens what chats may reach** (#10000, spec #9987 § Keys and focus): the
+  // keyboard goes to its group's heading, so the next key press never lands on the control.
+  const group = linkedGroup(place);
+  if (group !== undefined && widensReach(group)) {
+    const page = row.closest("[aria-labelledby]");
+    const heading = document.getElementById(page?.getAttribute("aria-labelledby") ?? "");
+    if (heading !== null && heading !== document.activeElement) {
+      row.scrollIntoView?.({ block: "nearest" });
+      heading.focus({ preventScroll: true });
+    }
+    const landed = heading !== null && heading === document.activeElement;
+    if (landed) focusedSetting(place);
+    return landed;
+  }
   // A row with nothing to focus is as near as the link can land.
   if (control === null) {
     focusedSetting(place);
@@ -233,6 +266,13 @@ export function useEnteringFocus(place: string, holder: RefObject<HTMLElement | 
       const onTheSetting = landOnTheSetting(place, root);
       if (onTheSetting !== undefined) return onTheSetting;
       if (root.contains(document.activeElement)) return true;
+      // **Settings' own heading**, where it covers the window (#10000, story 81); the nav's
+      // current group where it is drawn on its own.
+      const heading = settingsHeadingOver(root);
+      if (heading !== undefined) {
+        heading.focus({ preventScroll: true });
+        return heading === document.activeElement;
+      }
       const nav = root.querySelector<HTMLElement>(".ui-settings-nav");
       const target =
         nav?.querySelector<HTMLElement>('[aria-current="page"]') ??

@@ -389,7 +389,8 @@ export function SettingGroup({
     return (
       <section className="ui-setting-group ui-setting-page" aria-labelledby={heading}>
         <div className="ui-setting-head">
-          <h2 id={heading} className="ui-text-title">
+          {/* Focusable by script alone: a link to a setting that widens reach lands here (#10000). */}
+          <h2 id={heading} className="ui-text-title" tabIndex={-1}>
             {label}
           </h2>
           {help && <p className="ui-setting-blurb ui-text-secondary">{help}</p>}

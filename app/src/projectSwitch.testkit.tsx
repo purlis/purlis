@@ -317,7 +317,8 @@ function core(shape: Shape, answers: Answers = {}): Core {
     if (cmd === "theme_in_force") return themeInForce(args);
     if (cmd === "project_theme_drawn") return null;
     // One chat in five waits on the person: a populated Inbox, and counts on the project tabs.
-    if (cmd === "asks_waiting")
+    // A test that answers it itself changes what waits.
+    if (cmd === "asks_waiting" && answers.asks_waiting === undefined)
       return {
         plane,
         asks: open

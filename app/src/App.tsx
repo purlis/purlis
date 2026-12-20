@@ -82,6 +82,7 @@ import { OPEN_LICENCES } from "./LicencesView";
 import {
   catalogue,
   catalogued,
+  CHAT_KEYBOARD,
   OUTSIDE,
   perform,
   projectRows,
@@ -2550,14 +2551,31 @@ function App() {
     window.addEventListener("focusin", heard);
     return () => window.removeEventListener("focusin", heard);
   }, [projectSlot]);
+  /**
+   * **Where the keyboard goes as Settings is left** (#10000, spec #9987 § Keys and focus, story
+   * 45): back to the control that opened it, the last in the work to have the keyboard, if it is
+   * still in the project in front; else to that project's usual focus, its focused pane's chat or
+   * first control; else to a chat's input.
+   */
   const wasCovered = useRef(covered);
   useEffect(() => {
     const before = wasCovered.current;
     wasCovered.current = covered;
     if (!before || covered) return;
     const back = lastInTheWork.current;
-    if (back instanceof HTMLElement && back.isConnected && document.activeElement !== back)
-      back.focus({ preventScroll: true });
+    const slot = projectSlotNow.current;
+    if (back instanceof HTMLElement && slot?.contains(back) === true) {
+      if (document.activeElement !== back) back.focus({ preventScroll: true });
+      if (document.activeElement === back) return;
+    }
+    const pane = slot?.querySelector(".pane-frame[data-focused], .pane.focused");
+    const usual =
+      pane?.querySelector<HTMLElement>(`[${CHAT_KEYBOARD}] textarea`) ??
+      pane?.querySelector<HTMLElement>('[data-scope="view-frame"][data-part="root"]') ??
+      pane?.querySelector<HTMLElement>('button, [tabindex]:not([tabindex="-1"])') ??
+      pane?.querySelector<HTMLElement>("[tabindex]") ??
+      slot?.querySelector<HTMLElement>(`[${CHAT_KEYBOARD}] textarea`);
+    usual?.focus({ preventScroll: true });
   }, [covered]);
 
   /** The rows the project strip draws. The same rows `catalogue` splices into the palette —
@@ -2997,6 +3015,11 @@ function App() {
   /** **The hand's number: the project in front's asks alone** (ADR 0121 amended 2026-11-12,
    *  decision 1). Each project tab counts its own, and the Dock badge every one. */
   const askedCount = asked === undefined ? undefined : handOf(asked, inFront);
+  /** What the needs-you hand counts: the asks, or the chats in the queue before they are read. */
+  const hand = {
+    count: askedCount ?? needing.filter((one) => one.plane === inFront).length,
+    chats: askedCount === undefined,
+  };
   // The Dock badge is the total (#5999). A tab window says nothing of its own (#4768).
   useDockBadge(tabWindow === null ? asked : undefined);
   /** What a quit would end in every window: the main window is the one asked (`lifecycle.rs`),
@@ -3364,8 +3387,7 @@ function App() {
             sandbox={inFront !== undefined ? reports[inFront]?.sandbox : undefined}
             chats={ending}
             needing={{
-              count: askedCount ?? needing.filter((one) => one.plane === inFront).length,
-              chats: askedCount === undefined,
+              ...hand,
               quiet: everyQuiet,
               onInbox: pressHand,
             }}
@@ -3729,6 +3751,7 @@ function App() {
                     );
                   }}
                   onDone={leaveSettings}
+                  hand={inFront === undefined ? undefined : hand}
                   said={
                     saidInSettings && (
                       <ActionResultNotice

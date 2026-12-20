@@ -69,6 +69,7 @@ import { useWorkspaceLevel, workspaceGroups } from "./workspace";
 import { youGroups } from "./you";
 import { CollectionView, type Asked } from "./Collection";
 import { landOnTheSetting, useEnteringFocus } from "./entering";
+import { useStepBack } from "./stepBack";
 import { OutLink } from "./OutLink";
 import { standingIn, type Standing } from "./standing";
 import {
@@ -563,6 +564,35 @@ function Shown({
     setSearchPage(FOUND_PAGE);
     change();
   };
+  /**
+   * **Esc's rungs that are this level's** (#10000, spec #9987 § Keys and focus): a file's text
+   * on screen is put away first, its draft kept, and the keyboard goes to the file's link; else a
+   * filter that holds anything is cleared, the keyboard in its box. Neither: Settings closes.
+   */
+  const [leftFile, setLeftFile] = useState<{ file: string }>();
+  useStepBack(() => {
+    if (rawFile !== undefined) {
+      setEditing(undefined);
+      setLeftFile({ file: named(rawFile.file) });
+      return true;
+    }
+    if (searching) {
+      searchFor(() => {
+        setFilter("");
+        setSetHere(false);
+      });
+      own.current?.querySelector<HTMLElement>('input[type="search"]')?.focus();
+      return true;
+    }
+    return false;
+  });
+  useEffect(() => {
+    if (leftFile === undefined) return;
+    const link = [
+      ...(own.current?.querySelectorAll<HTMLElement>(".ui-settings-raw button") ?? []),
+    ].find((one) => one.textContent === leftFile.file);
+    link?.focus();
+  }, [leftFile]);
   /** A group's matches at this level, among every match: each with its control, but the fields
    *  of a collection's entries, which are changed in its page's list and are a way there. */
   const hereRows = (one: SettingsGroup): ReactNode[] => {
