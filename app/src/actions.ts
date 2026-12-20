@@ -4407,6 +4407,24 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
 }
 
 /**
+ * **Whether a row changes what Settings shows** (spec #9987 § What stays live): Settings…, Your
+ * settings…, a project's or a workspace's settings, a group's or a setting's row. Under Settings
+ * these retarget it; every other row closes Settings first, then runs.
+ */
+export function opensSettings(does: Does): boolean {
+  switch (does.verb) {
+    case "showSettingsAtFocus":
+    case "openYourSettings":
+    case "openSettings":
+    case "openWorkspaceSettings":
+    case "openSettingsGroup":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
  * **One row per Settings group** (#1201; SE-22's follow-ups): "Your settings: Text", "Project
  * settings: Saving", "Workspace settings: Repos". Each level's groups are named after the row
  * that opens the level (Your settings…, Project settings…, Workspace settings…), so a label two

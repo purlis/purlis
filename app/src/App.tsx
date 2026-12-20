@@ -82,6 +82,7 @@ import { OPEN_LICENCES } from "./LicencesView";
 import {
   catalogue,
   catalogued,
+  opensSettings,
   OUTSIDE,
   perform,
   projectRows,
@@ -93,6 +94,7 @@ import {
   type Said,
 } from "./actions";
 import { useScreenReaderMode } from "./screenReader";
+import { useSkillStudioSaid } from "./skillStudio";
 import { useLatestSaid } from "./latestSaid";
 import { passing, resultsFor, useKeptResults } from "./keptResults";
 import { useAlerts } from "./alerts";
@@ -2496,8 +2498,11 @@ function App() {
       openSettings: windowDoes.openSettings,
       openSaving: windowDoes.openSaving,
       openPoolSetup: windowDoes.openPoolSetup,
-      // A workspace is a project's, and there is no project here to have one.
-      openWorkspaceSettings: () => undefined,
+      // A workspace is a project's: the one Settings covers, from the palette under it.
+      openWorkspaceSettings: (workspace: string) => {
+        const plane = inFrontNow.current;
+        if (plane !== undefined) showSettings({ level: "workspace", plane, workspace });
+      },
       switchLive: () => undefined,
       renameWorkspace: () => undefined,
       showSettingsAtFocus: windowDoes.showSettingsAtFocus,
@@ -2803,6 +2808,72 @@ function App() {
   const press = useCallback(
     (offer: Offer) => {
       void run(offer);
+    },
+    [run],
+  );
+
+  /**
+   * **The palette under Settings** (#10001, spec #9987 § What stays live): the covered project
+   * builds no catalogue, so the window lists its own rows and the settings rows of what Settings
+   * shows (the target's groups, the workspace shown, each setting once typed, each profile's
+   * page), with the covered project's queue rows, which it still reports.
+   */
+  const studioOn = useSkillStudioSaid() === true;
+  const profilesInFront = inFront === undefined ? undefined : profileNames.of[inFront];
+  const coverOffers = useMemo(
+    () =>
+      !covered
+        ? undefined
+        : [
+            ...catalogue({
+              tabs: noTabs(),
+              workspaces: [],
+              focused: settingsLevel === "workspace" ? settingsWorkspace : undefined,
+              projects: drawn,
+              plane: inFront,
+              profiles: profilesInFront,
+              skillStudio: studioOn,
+              needsYou: [],
+              pinned: { workspaces: [], projects: pinnedProjects },
+              nameOf: String,
+              split,
+              screenReader,
+            }),
+            ...(paletteOffers ?? []),
+          ],
+    [
+      covered,
+      settingsLevel,
+      settingsWorkspace,
+      drawn,
+      inFront,
+      profilesInFront,
+      studioOn,
+      pinnedProjects,
+      split,
+      screenReader,
+      paletteOffers,
+    ],
+  );
+  /**
+   * **A row run from the palette under Settings**: a settings row changes what Settings shows,
+   * which stays; any other closes Settings first, then runs as the covered project offers it once
+   * it is back in front (`settings/leaving.ts`).
+   */
+  const runUnderSettings = useCallback(
+    (offer: Offer): Ran | Promise<Ran> => {
+      const plane = inFrontNow.current;
+      if (plane === undefined || opensSettings(offer.does)) return run(offer);
+      leaveSettingsFor({
+        plane,
+        row: offer.id,
+        go: () => {
+          const report = reportsNow.current[plane];
+          const now = report?.offers.find((one) => one.id === offer.id);
+          if (report !== undefined && now?.available === true) void report.run(now);
+        },
+      });
+      return { ok: true };
     },
     [run],
   );
@@ -3863,14 +3934,14 @@ function App() {
           rest of that project's report, and the window's own when there is none — whose
           refusals are #111's. */}
           <Palette
-            offers={paletteOffers ?? openerOffers}
+            offers={coverOffers ?? paletteOffers ?? openerOffers}
             projects={{ rows: switcherRows, asked: switcherAsk }}
             files={files}
             artifacts={paletteArtifacts}
             chats={paletteChats}
             said={said}
             onSettings={followSaid}
-            onRun={saying?.run ?? run}
+            onRun={covered ? runUnderSettings : (saying?.run ?? run)}
             onOpened={setPaletteOpen}
           />
 

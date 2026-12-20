@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 import type { EntryReferrer } from "./driver";
 import { LEVELS, type GroupLink, type Level } from "./groups";
 import { leaveSettingsFor } from "./leaving";
+import { showSettingsLink } from "./show";
 
 /**
  * **Deep links into Settings** (SE-22, #1172; the spec on #558, V89c). A group's stable id
@@ -130,9 +131,18 @@ export const SETTINGS_ACTION = "charter-settings-action";
 /** What a link out of Settings asked of a project's window: which project, and the row's id. */
 export type SettingsActionAsk = { plane: string; action: string };
 
+/** The catalogue's row of a settings group (`actions.ts`): `settings.group:<group>`, with
+ *  `:<workspace>` at the Workspace level. */
+const GROUP_ROW = "settings.group:";
+
 /** Asks the window of the project `plane` to run the catalogue's row `action`: from Settings,
- *  once Settings has closed and the project offers it (`leaving.ts`). */
+ *  once Settings has closed and the project offers it (`leaving.ts`). **A link to another group
+ *  stays in Settings** (spec #9987 § The asks table): it shows that group, never leaving. */
 export function askSettingsAction(plane: string, action: string): void {
+  if (action.startsWith(GROUP_ROW)) {
+    const [group = "", workspace] = action.slice(GROUP_ROW.length).split(":");
+    return showSettingsLink(workspace === undefined ? { group } : { group, workspace }, plane);
+  }
   leaveSettingsFor({
     plane,
     row: action,
