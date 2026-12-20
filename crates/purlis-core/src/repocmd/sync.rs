@@ -267,7 +267,7 @@ pub fn joined(
         }
     }
     Err(format!(
-        "the clone holds only the tips of its history, and {ours} and {theirs} part further          than {} commits below them, so purlis did not fetch the rest",
+        "the clone holds only the tips of its history, and {ours} and {theirs} part further than {} commits below them, so purlis did not fetch the rest",
         DEEPENED_BY.iter().sum::<u32>()
     ))
 }
