@@ -55,6 +55,30 @@ pub struct ChatNoticed {
     /// why: its pane head says 'Lock not read', so silence never reads as locked. Empty until
     /// one is found.
     pub lock_unread: Vec<crate::lockwarning::RepoLockUnread>,
+    /// **The newest run its runner refused of a program its persona declares no tool for**
+    /// (#9736), with the line that would declare it: a standing fault its pane says in a Notice
+    /// until it is dismissed or the chat closes. One per chat, so a runner can't fill the window.
+    pub undeclared: Option<UndeclaredProgram>,
+}
+
+/// **A run of a program its persona declares no tool for, refused on the chat's runner**
+/// (#9736), as its Notice shows it. Built by the app ([`purlis_core::settings::declaring`]) from
+/// the runner's report checked field by field, under the persona of the app's own record: nothing
+/// in it is the runner's text unchecked, and it never holds a value.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct UndeclaredProgram {
+    /// The persona whose tools the line goes under, by the app's record of the chat.
+    pub persona: String,
+    /// The program, where it is a name a tool may take.
+    pub program: Option<String>,
+    /// The line that declares it, where every field it needs passed.
+    pub line: Option<String>,
+    /// Where the line goes: the table's header, `[sandbox.personas.<persona>.tools]`.
+    pub table: String,
+    /// The project's settings file the table is in, by its name at the project's root.
+    pub file: String,
+    /// What was left out of the runner's report, and why, each in a fixed sentence.
+    pub dropped: Vec<String>,
 }
 
 /// **A chat's forge route had no usable sign-in**: the host, and whether there never was one
@@ -109,6 +133,8 @@ struct Said {
     unlocked: BTreeMap<String, crate::lockwarning::RepoUnlocked>,
     /// Each repo of its route whose lock was not read, by [`crate::lockwarning::key_of`].
     lock_unread: BTreeMap<String, crate::lockwarning::RepoLockUnread>,
+    /// The newest undeclared run its runner refused (#9736).
+    undeclared: Option<UndeclaredProgram>,
 }
 
 /// How long a turn's timer sleeps at most before it looks at the clock again: the machine's
@@ -125,7 +151,15 @@ pub struct Noticed {
     /// Each working chat's thresholds, read once as its turn began.
     limits: Mutex<HashMap<u32, Limits>>,
     said: Mutex<HashMap<u32, Said>>,
+    /// When each chat's last report of an undeclared run was taken ([`Self::undeclared_due`]).
+    undeclared_at: Mutex<HashMap<u32, std::time::Instant>>,
 }
+
+/// **The least time between two reports of an undeclared run taken for one chat** (#9736): one
+/// that comes sooner is dropped before anything is read for it, so a runner that sends report
+/// after report costs the window one Notice change at most this often. Protects the window from
+/// a runner, so it is never raised; the chat's next try after it is taken.
+const UNDECLARED_AT_MOST_EVERY: Duration = Duration::from_secs(2);
 
 fn held_lock<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
@@ -155,6 +189,7 @@ impl Noticed {
             watch: Mutex::new(Watch::default()),
             limits: Mutex::new(HashMap::new()),
             said: Mutex::new(HashMap::new()),
+            undeclared_at: Mutex::new(HashMap::new()),
         }
     }
 
@@ -273,6 +308,28 @@ impl Noticed {
         });
     }
 
+    /// **Chat `chat`'s runner refused a run of a program its persona declares no tool for**
+    /// (#9736): the window is told where that changed. Only the newest is kept, so the same
+    /// report again tells nothing and a runner can't stack Notices on the chat.
+    pub fn undeclared(&self, chat: u32, shown: UndeclaredProgram) {
+        self.tell_if_changed(chat, |said| said.undeclared = Some(shown));
+    }
+
+    /// **Whether a report of an undeclared run for chat `chat` is taken now** (#9736): not where
+    /// one was taken less than [`UNDECLARED_AT_MOST_EVERY`] ago. Taking it starts the wait again.
+    pub fn undeclared_due(&self, chat: u32) -> bool {
+        let now = std::time::Instant::now();
+        let mut at = held_lock(&self.undeclared_at);
+        if at
+            .get(&chat)
+            .is_some_and(|was| now.duration_since(*was) < UNDECLARED_AT_MOST_EVERY)
+        {
+            return false;
+        }
+        at.insert(chat, now);
+        true
+    }
+
     /// Chat `chat`'s forge route gave a credential for `host`: a missing or ended sign-in told
     /// for that host no longer stands. A Notice about another host stays.
     pub fn sign_in_ok(&self, chat: u32, host: &str) {
@@ -366,6 +423,7 @@ impl Noticed {
         held_lock(&self.watch).forget(chat);
         held_lock(&self.limits).remove(&chat);
         held_lock(&self.said).remove(&chat);
+        held_lock(&self.undeclared_at).remove(&chat);
     }
 
     /// The thresholds chat `chat` is held to now: those read as its turn began, or each
@@ -395,6 +453,7 @@ impl Noticed {
             sign_in: said.sign_in.values().cloned().collect(),
             unlocked: said.unlocked.values().cloned().collect(),
             lock_unread: said.lock_unread.values().cloned().collect(),
+            undeclared: said.undeclared.clone(),
         }
     }
 
@@ -478,6 +537,59 @@ pub fn attendance_heard(
             report.chat,
             ModeDiffers::of(differs, chats.harness(report.chat)),
         );
+    }
+}
+
+/// **What chat `asked.chat`'s Notice shows of its runner's report `asked`** (#9736), under the
+/// persona whose tools the chat runs with by the app's own record of it, `record`
+/// ([`crate::chats::ChatPersona::grants`]), never the one it was started as: a chat narrowed to
+/// another persona's grants is refused by that persona's tools, and a line under the persona it
+/// was started as would give a tool to every chat of that one. `None` where the app has no such
+/// chat open, the chat runs with no persona's grants, or the report names any other persona: then
+/// no Notice is drawn. `file` is the project's settings file; `usable` says whether the persona
+/// may use a vault here ([`purlis_core::settings::declaring::declaring`]).
+pub fn undeclared_shown(
+    record: Option<crate::chats::ChatPersona>,
+    asked: &purlis_core::hookwire::UndeclaredProgram,
+    file: &str,
+    usable: &dyn Fn(&str, &str) -> bool,
+) -> Option<UndeclaredProgram> {
+    let persona = record?.grants.filter(|grants| *grants == asked.persona)?;
+    let declaring = purlis_core::settings::declaring::declaring(&persona, asked, &|vault| {
+        usable(&persona, vault)
+    });
+    Some(UndeclaredProgram {
+        persona,
+        program: declaring.program,
+        line: declaring.line,
+        table: declaring.table,
+        file: file.to_owned(),
+        dropped: declaring.dropped,
+    })
+}
+
+/// **A runner's report that it refused chat `asked.chat` a run of an undeclared program**
+/// (#9736): told to the chat's pane as [`Noticed::undeclared`], where the report names the
+/// persona the app's record has the chat run as ([`undeclared_shown`]). The line came from the
+/// chat's own host: [`crate::hooks::Relayed`] refused it otherwise.
+pub fn undeclared_heard(held: &Held, asked: &purlis_core::hookwire::UndeclaredProgram) {
+    if !held.noticed().undeclared_due(asked.chat) {
+        return;
+    }
+    let file = purlis_core::settings::Which::Shared.file_at(held.root());
+    // As a run of the persona's would be judged here: the registry and your own grant.
+    let usable = |persona: &str, vault: &str| {
+        let ctx =
+            purlis_core::secrets::Ctx::new(held.root(), purlis_core::secrets::Env::from_process());
+        purlis_core::secrets::brokered::authorise(&ctx, Some(persona), vault).is_ok()
+    };
+    match undeclared_shown(held.chats().persona_of(asked.chat), asked, file, &usable) {
+        Some(shown) => held.noticed().undeclared(asked.chat, shown),
+        None => tracing::warn!(
+            "purlis: chat {}'s runner reported an undeclared run for a persona it does not run \
+             as, or for no open chat; nothing is shown",
+            asked.chat
+        ),
     }
 }
 
