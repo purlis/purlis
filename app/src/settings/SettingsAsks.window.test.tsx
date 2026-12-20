@@ -24,6 +24,7 @@ import {
   THEME_CHAT,
 } from "./links";
 import { levelShown } from "./levels.testkit";
+import { showSettingsLink } from "./show";
 import { stripNamed } from "../test-strips";
 import { offeredIn, pickIn, selectNamed } from "../ui/select/select.testkit";
 
@@ -228,7 +229,9 @@ describe("the asks table: a dialog over Settings", () => {
     it(`${entry}… from a picker shows its dialog over Settings, which stays`, async () => {
       const { asked } = await atProject();
       const before = covering();
-      await waitFor(async () => expect(await offeredIn(selectNamed(picker))).toContain(`${entry}…`));
+      await waitFor(async () =>
+        expect(await offeredIn(selectNamed(picker))).toContain(`${entry}…`),
+      );
 
       await pickIn(selectNamed(picker), `${entry}…`);
       await settled(asked);
@@ -312,4 +315,105 @@ describe("the asks table: leaves, by the ask each control makes", () => {
         window.removeEventListener(event, hear);
       }
     }, 60_000);
+});
+
+describe("the asks table: a dialog over Settings, from This machine › Phones", () => {
+  /** The route on, one phone paired. */
+  const WITH_A_PHONE: Answers = {
+    ...SETTINGS,
+    phones_shown: () => ({
+      phones: [
+        { device: "01JB", name: "Sam's iPhone", paired_at: 5, last_seen: null, linked: true },
+      ],
+      route: {
+        on: true,
+        port: 47_810,
+        network: { id: "en0", kind: "local", name: "en0", range: "192.168.8.0/24" },
+        networks: [{ id: "en0", kind: "local", name: "en0", range: "192.168.8.0/24" }],
+        listening: [],
+        trouble: null,
+      },
+      pairing: null,
+    }),
+    pair_phone: () => "PURLIS-PAIR-1:code;home;key;192.168.8.23;47810",
+  };
+  /** Settings at You › Phones, over the first project. */
+  async function phones() {
+    const { asked } = await atProject(WITH_A_PHONE);
+    act(() => showSettingsLink({ group: "you.machine.phones" }));
+    await settled(asked);
+    return { asked, page: await within(covering()).findByRole("region", { name: "Phones" }) };
+  }
+  /** Settings, under a dialog that hides the rest of the window from the screen reader. */
+  const under = () => screen.queryByRole("region", { name: "Settings", hidden: true });
+
+  it("pair a phone shows its dialog over Settings, which stays", async () => {
+    const { asked, page } = await phones();
+    const before = covering();
+    const pair = within(page).getByRole("button", { name: "Pair a phone…" });
+    await waitFor(() => expect(pair).toBeEnabled());
+
+    await userEvent.click(pair);
+    await settled(asked);
+
+    expect(await screen.findByRole("dialog", { name: "Pair a phone" })).toBeInTheDocument();
+    expect(under()).toBe(before);
+  }, 60_000);
+
+  it("a confirmation shows over Settings, which stays", async () => {
+    const { asked, page } = await phones();
+    const before = covering();
+
+    await userEvent.click(await within(page).findByRole("button", { name: "Remove Sam's iPhone" }));
+    await settled(asked);
+
+    expect(
+      await screen.findByRole("alertdialog", { name: "Remove Sam's iPhone?" }),
+    ).toBeInTheDocument();
+    expect(under()).toBe(before);
+  }, 60_000);
+});
+
+describe("the asks table: a dialog over Settings, from Accounts", () => {
+  it("a forge sign-in shows its dialog over Settings, which stays", async () => {
+    const { asked } = await atProject({
+      ...SETTINGS,
+      forge_accounts: () => [],
+      forge_token_help: () => ({
+        host: "github.com",
+        scopes: ["repo"],
+        create_at: "https://github.com",
+      }),
+    });
+    act(() => showSettingsLink({ group: "you.accounts" }));
+    await settled(asked);
+    const before = covering();
+
+    await userEvent.click(
+      await within(covering()).findByRole("button", { name: "Sign in with a token…" }),
+    );
+    await settled(asked);
+
+    expect(await screen.findByRole("dialog", { name: /Sign in with a token/ })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Settings", hidden: true })).toBe(before);
+  }, 60_000);
+});
+
+describe("a title-bar row that acts on work", () => {
+  it("a workspace's pin toggle closes Settings, then sets the pin", async () => {
+    const { asked } = await atProject();
+    const before = asked.length;
+
+    await userEvent.click(screen.getByRole("button", { name: "All workspaces" }));
+    const popover = await screen.findByRole("dialog", { name: "Switch workspace" });
+    await userEvent.click(
+      within(popover).getByRole("button", { name: /^(Pin w1 to the title bar|Unpin w1)$/ }),
+    );
+    await settled(asked);
+
+    expect(cover()).toBeNull();
+    await waitFor(() =>
+      expect(asked.slice(before).some((one) => one.cmd === "pin_workspace")).toBe(true),
+    );
+  }, 60_000);
 });
