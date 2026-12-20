@@ -807,7 +807,7 @@ impl ForgeError {
 
     /// **The same failure, of a write's answer that did not say it was made** (#10062): its kind
     /// and words kept, read as [`ForgeError::unconfirmed`].
-    pub(crate) fn as_unconfirmed(self) -> ForgeError {
+    pub(crate) fn left_unconfirmed(self) -> ForgeError {
         ForgeError {
             unconfirmed: true,
             ..self

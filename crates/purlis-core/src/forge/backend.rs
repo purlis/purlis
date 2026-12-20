@@ -1896,7 +1896,7 @@ impl Asker {
     }
 
     /// **As [`Asker::ask`], for a merge or enqueue write** (#10062): an answer that does not say
-    /// whether the write was made is [`ForgeError::as_unconfirmed`], never an outright refusal.
+    /// whether the write was made is [`ForgeError::left_unconfirmed`], never an outright refusal.
     /// Two such answers, besides those [`ForgeError::may_have_acted`] already reads so:
     ///
     /// - **GraphQL errors in an answer the forge gave as a success** (HTTP 200): GitHub reports
@@ -1916,13 +1916,13 @@ impl Asker {
             let refused =
                 ForgeError::answered(&answer, format!("{doing} failed: {}", answer.said(kind)));
             return Err(if graphql_errors_may_have_acted(call, &answer) {
-                refused.as_unconfirmed()
+                refused.left_unconfirmed()
             } else {
                 refused
             });
         }
         read_json(&answer.out, answer.status)
-            .map_err(|e| malformed(kind, &answer, doing, &e).as_unconfirmed())
+            .map_err(|e| malformed(kind, &answer, doing, &e).left_unconfirmed())
     }
 
     /// **As [`Asker::ask`], for an answer that holds secrets** (#7214: a CI/CD variables list,
