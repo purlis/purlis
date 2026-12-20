@@ -112,10 +112,6 @@ export function linkedSetting(place: string): string | undefined {
   return shown.get(place)?.setting;
 }
 
-/** The window event a view sends to follow a link into Settings in its project's window: the
- *  Saving view's Notice does (NO-7, #1232), as its ways out send `WAY_OUT`. */
-export const SETTINGS_LINK = "charter-settings-link";
-
 /**
  * **Settings › Sandbox › Network › Allowed** (#5939): the row of the project's Sandbox network group that
  * lists what was allowed, where a vault a persona holds by a row of it is removed. Its ids are
@@ -129,16 +125,6 @@ export const ALLOWED_LIST: SettingsLink = {
 
 /** The words of a link to [`ALLOWED_LIST`]. */
 export const OPEN_ALLOWED_LIST = "Open the Allowed list";
-
-/** What a link asked of a project's window: which project, and the link. */
-export type SettingsLinkAsk = { plane: string; link: SettingsLink };
-
-/** Asks the window of the project `plane` to follow `link` (`PlaneView` hears it). */
-export function askSettingsLink(plane: string, link: SettingsLink): void {
-  window.dispatchEvent(
-    new CustomEvent<SettingsLinkAsk>(SETTINGS_LINK, { detail: { plane, link } }),
-  );
-}
 
 /**
  * **A link out of Settings** (#1387, #1388; the spec on #1221, stories 37 and 38): what Settings

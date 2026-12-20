@@ -307,11 +307,15 @@ impl Board {
                     }
                     _ => Waits::default(),
                 };
+                let was_running = self.state(report.chat) == super::State::Running;
                 let mut changed = self.reported_while(report, Waits { now, ..waits });
-                // What this turn's end changed may be what another's held end waited on: a
-                // dispatcher whose own turn ended no longer answers its task (#2244).
+                // A chat that leaves its turn, by whatever line, may be what another's held end
+                // waited on: a dispatcher in no turn no longer answers its task (#2244). A
+                // `Stop`, an API error's `StopFailure`, a clear or a resume in the middle of the
+                // turn and a `SessionEnd` each leave it, so the board says, not the hook's name.
                 if let Some(by) = by
-                    && ends_or_nudges_a_turn(report)
+                    && was_running
+                    && self.state(report.chat) != super::State::Running
                 {
                     changed |= self.settle_by_the_record(by);
                 }
@@ -440,9 +444,10 @@ impl Board {
 
     /// **Each end of turn held on this board that waits on nothing now, by `by`, is the
     /// person's** (#2244, [`Board::waits_by_the_record`]): asked where no window is there to,
-    /// as a program ends, as a turn ends or nudges, and as the window goes. An end the window
-    /// held for what only it could move is asked the same, and is the person's where nothing
-    /// here holds it: one held on the chat's own work stays ([`crate::state::Chat::rested`]).
+    /// as a program ends, as a chat leaves its turn by whatever line, and as the window goes. An
+    /// end the window held for what only it could move is asked the same, and is the person's
+    /// where nothing here holds it: one held on the chat's own work stays
+    /// ([`crate::state::Chat::rested`]).
     /// Whether anything a reader can see changed.
     pub fn settle_by_the_record(&mut self, by: &ByTheRecord<'_>) -> bool {
         let held: Vec<u32> = self

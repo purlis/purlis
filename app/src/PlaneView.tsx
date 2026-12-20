@@ -727,16 +727,15 @@ import {
   PROFILE_SIGN_IN,
   PROFILE_SIGN_OUT,
   SETTINGS_ACTION,
-  SETTINGS_LINK,
   THEME_CHAT,
   askThemeChat,
   type ProfileSignInAsk,
   type ProfileSignOutAsk,
   type SettingsActionAsk,
   type SettingsLink,
-  type SettingsLinkAsk,
   type ThemeChatAsk,
 } from "./settings/links";
+import { showSettings, showSettingsLink, type SettingsAt } from "./settings/show";
 import { enterSettings, placeOfView } from "./settings/entering";
 import { onceTheKeyboardIsBack } from "./keyboardBack";
 import { SessionOffersLent } from "./sessionOffers";
@@ -1008,15 +1007,12 @@ export const PlaneView = memo(function PlaneView({
   contributed: surveyedPanels = NONE,
   views: surveyedViews = NONE,
   commands: surveyedCommands = NONE,
-  settingsAsked,
+  settingsShown,
   savingAsked,
   poolSetupAsked,
   licencesAsked,
   focusMode = false,
   tabWindow,
-  settingsTabAsked,
-  settingsLinkAsked,
-  yourSettingsAsked,
   firstChatAsked,
   shellAsked,
   fileAsked,
@@ -1075,10 +1071,15 @@ export const PlaneView = memo(function PlaneView({
   /** The palette commands approved extensions add (charter-app#341), the window's for the same
    *  reason, and filtered here by what this project has on, as the views are. */
   commands?: readonly ExtensionCommand[];
-  /** A count that goes up each time the window is asked for THIS project's Settings tab at the
-   *  Project level (`WindowDoing.openSettings`, SE-19); `undefined` until it is. */
-  settingsAsked?: number;
-  /** The same, for THIS project's Saving tab (`WindowDoing.openSaving`, charter-app#294). */
+  /**
+   * **The window's Settings state, while it targets THIS project** (#9997, `settings/show.ts`):
+   * the level, workspace and deep link the last way into Settings asked for, and how many ways
+   * in the window has been asked. This project opens its Settings tab once per `asked`;
+   * `undefined` while Settings targets another project or none.
+   */
+  settingsShown?: SettingsAt & { asked: number };
+  /** A count that goes up each time the window is asked for THIS project's Saving tab
+   *  (`WindowDoing.openSaving`, charter-app#294); `undefined` until it is. */
   savingAsked?: number;
   /** The same, for the Pool setup tab (spec #4469). */
   poolSetupAsked?: number;
@@ -1093,14 +1094,6 @@ export const PlaneView = memo(function PlaneView({
    * window's to announce. Absent in the project window.
    */
   tabWindow?: number;
-  /** The same, for the Settings tab (`WindowDoing.openSettingsTab`, SE-16): a count that goes
-   *  up each time the window asks for it on THIS project's strip. */
-  settingsTabAsked?: number;
-  /** A link into a Settings group the window followed (SE-22), once per `at`: Settings opens
-   *  at the link's level and group on THIS project's strip. */
-  settingsLinkAsked?: { link: SettingsLink; at: number };
-  /** The same, for the Settings tab at the You level (`WindowDoing.openYourSettings`, SE-23). */
-  yourSettingsAsked?: number;
   /** A file ⌘P found in THIS project (FM-7), opened in its file tab once per `at`; with a
    *  `line`, a jump to it (a search hit, FM-8), opened in the branch's file tab at that line. */
   fileAsked?: { place: Place; path: string; line?: number; at: number };
@@ -5459,21 +5452,6 @@ export const PlaneView = memo(function PlaneView({
     reread: rereadPanels,
   });
 
-  /**
-   * Settings at the Project level (SE-19; the Project settings page before it, charter-app#252),
-   * opened when the window asks for it — the project's menu and the palette. Asked
-   * through the window even from this project's own palette, so there is one way in: the
-   * window brings the project forward and this opens its tab. `handled` keeps a rebuilt
-   * `showView` — it changes with the focused workspace — from opening it a second time for
-   * the same ask.
-   */
-  const handled = useRef(settingsAsked);
-  useEffect(() => {
-    if (settingsAsked === undefined || handled.current === settingsAsked) return;
-    handled.current = settingsAsked;
-    showView(settingsView("project"), SETTINGS_TAB_TITLE);
-  }, [settingsAsked, showView]);
-
   /** The title bar's ✋ asked for this project's Asks (#1692, #5644): shown, and given the
    *  keyboard. A clicked notification asks it at a chat (`inboxGroup`), which is brought
    *  forward too, beside its ask's row (#6003, ADR 0121 decision 12). */
@@ -5615,48 +5593,43 @@ export const PlaneView = memo(function PlaneView({
     return () => window.removeEventListener(FIX_STARTED, started);
   }, [change, plane, showChat, showPlaced]);
 
-  /** Settings at a workspace's level (SE-20; charter-app#280), on that workspace's strip: what
-   *  its menu's and the palette's Workspace settings… open. */
+  /** Settings at a workspace's level (SE-20; charter-app#280), through the window's one way in
+   *  (#9997): what the workspace's menu's and the palette's Workspace settings… open. */
   const openWorkspaceSettings = useCallback(
-    (workspace: string) =>
-      showView(workspaceSettingsView(workspace), workspaceSettingsTitle(workspace), workspace),
-    [showView],
+    (workspace: string) => showSettings({ level: "workspace", plane, workspace }),
+    [plane],
+  );
+
+  /** **Follows a link into Settings** (SE-22, `settings/links.ts`) of this project's, through
+   *  the window's one way in (#9997), at the link's level. */
+  const openSettingsAt = useCallback(
+    (link: SettingsLink) => showSettingsLink(link, plane),
+    [plane],
   );
 
   /**
-   * **Follows a link into Settings** (SE-22, `settings/links.ts`): the group is shown at its
-   * place, and the Settings tab for its level and target is opened — or brought forward, when
-   * it is open. A link this window cannot follow opens nothing.
+   * **Opens the Settings tab the window's Settings state asks for** (#9997), once per ask: a
+   * link's group is shown at its place and the tab for its level and target opened, or brought
+   * forward when it is open (SE-22; a link this window cannot follow opens nothing); else the
+   * level's tab, a workspace's on that workspace's strip (SE-19, SE-20, SE-23). `handled` keeps
+   * a rebuilt `showView` — it changes with the focused workspace — from opening it a second time
+   * for the same ask.
    */
-  const openSettingsAt = useCallback(
-    (link: SettingsLink) => {
+  const settingsHandled = useRef(settingsShown?.asked);
+  useEffect(() => {
+    if (settingsShown === undefined || settingsHandled.current === settingsShown.asked) return;
+    settingsHandled.current = settingsShown.asked;
+    const { level, workspace, link } = settingsShown;
+    if (link !== undefined) {
       const to = landing(link, plane);
       if (to === undefined) return;
       linkToGroup(to.place, link.group, link.setting, link.control);
       showView(to.view, to.title, to.workspace);
-    },
-    [plane, showView],
-  );
-
-  /** A link a view of this project asked for — the Saving view's Notice (NO-7) — opened the
-   *  same way. */
-  useEffect(() => {
-    const asked = (event: Event) => {
-      const wanted = (event as CustomEvent<SettingsLinkAsk>).detail;
-      if (wanted.plane === plane) openSettingsAt(wanted.link);
-    };
-    window.addEventListener(SETTINGS_LINK, asked);
-    return () => window.removeEventListener(SETTINGS_LINK, asked);
-  }, [plane, openSettingsAt]);
-
-  /** A link the window followed, opened the same way and for the same reason (SE-22). */
-  const settingsLinkHandled = useRef(settingsLinkAsked?.at);
-  useEffect(() => {
-    if (settingsLinkAsked === undefined || settingsLinkHandled.current === settingsLinkAsked.at)
-      return;
-    settingsLinkHandled.current = settingsLinkAsked.at;
-    openSettingsAt(settingsLinkAsked.link);
-  }, [settingsLinkAsked, openSettingsAt]);
+    } else if (level === "workspace" && workspace !== undefined)
+      showView(workspaceSettingsView(workspace), workspaceSettingsTitle(workspace), workspace);
+    else if (level === "you" || level === "project")
+      showView(settingsView(level), SETTINGS_TAB_TITLE);
+  }, [plane, settingsShown, showView]);
 
   /** **Where a task's question is drawn** (#4565): a task's top is the chat it returns to,
    *  the nearest above it with a pane (`returnsTo`); Open task is the person's own press. */
@@ -5673,34 +5646,6 @@ export const PlaneView = memo(function PlaneView({
     }),
     [tabs, askedBy, showChat, openSettingsAt, showSideView, plane],
   );
-
-  /**
-   * The Settings tab, opened the same way and for the same reason (SE-16), **at the focused
-   * level** (SE-23, V89g): the focused workspace's, else this project's. The app menu's
-   * Settings… (`⌘,`, `Ctrl+,` off a Mac) and the palette's Settings… both land here; You is the
-   * window's answer when no project is open (`App.tsx`), and one press of the level switcher
-   * from here. The plane root is not a workspace, so it is the project's level.
-   */
-  const settingsTabHandled = useRef(settingsTabAsked);
-  useEffect(() => {
-    if (settingsTabAsked === undefined || settingsTabHandled.current === settingsTabAsked) return;
-    settingsTabHandled.current = settingsTabAsked;
-    const workspace = focused === OUTSIDE ? undefined : focused;
-    const open =
-      workspace === undefined
-        ? () => showView(settingsView("project"), SETTINGS_TAB_TITLE)
-        : () => openWorkspaceSettings(workspace);
-    open();
-  }, [focused, openWorkspaceSettings, settingsTabAsked, showView]);
-
-  /** Settings at the You level (SE-23's Your settings…), opened the same way. */
-  const yourSettingsHandled = useRef(yourSettingsAsked);
-  useEffect(() => {
-    if (yourSettingsAsked === undefined || yourSettingsHandled.current === yourSettingsAsked)
-      return;
-    yourSettingsHandled.current = yourSettingsAsked;
-    showView(settingsView("you"), SETTINGS_TAB_TITLE);
-  }, [yourSettingsAsked, showView]);
 
   /**
    * Focuses a workspace: the strip below it shows that workspace's chats, and one of them

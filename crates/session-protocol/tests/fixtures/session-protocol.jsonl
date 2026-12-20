@@ -397,3 +397,9 @@
 {"reply":{"re":272,"ok":"done"}}
 {"call":{"id":273,"command":"phone_read","question":6,"read":{"gone":{}}}}
 {"reply":{"re":273,"ok":"done"}}
+{"pushed":{"at_a_phone":{"at":true}}}
+{"call":{"id":274,"command":"phone_summary","project":"01J9PRJCT00000000000000000","summary":{"snoozed":[{"chat":3,"ask":"01J9ASK0000000000000000001","until":1797503600},{"chat":4,"ask":"01J9ASK0000000000000000002"}],"seen":[{"chat":3,"ask":"01J9ASK0000000000000000001"}]}}}
+{"reply":{"re":274,"ok":"done"}}
+{"pushed":{"mark_for_a_phone":{"question":7,"project":"01J9PRJCT00000000000000000","chat":3,"ask":"01J9ASK0000000000000000001","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","mark":{"snoozed":{"until":1797503600}}}}}
+{"call":{"id":275,"command":"phone_marked","question":7,"outcome":{"done":{}}}}
+{"reply":{"re":275,"ok":"done"}}

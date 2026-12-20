@@ -18,7 +18,7 @@ import { forgetThisLaunch } from "./regions";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { forgetYourEditor, setYourEditor } from "./yourEditor";
 import { showTheExplorer, stripNamed } from "./test-strips";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { findResult, theResult } from "./actionResult.testkit";
 
 /**
@@ -229,9 +229,8 @@ describe("a file or folder row's actions (FM-10)", () => {
 
   it("links the no-editor refusal to Settings › You › Editor (#1201)", async () => {
     core();
-    const links: SettingsLinkAsk[] = [];
-    const heard = (event: Event) => links.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const links: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => links.push(at));
     try {
       render(<App />);
 
@@ -247,10 +246,10 @@ describe("a file or folder row's actions (FM-10)", () => {
       await userEvent.click(within(said).getByRole("button", { name: "Choose your editor" }));
 
       expect(links).toEqual([
-        { plane: PLANE, link: { group: "you.editor", setting: "you.editor.yours" } },
+        { level: "you", link: { group: "you.editor", setting: "you.editor.yours" } },
       ]);
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
   });
 

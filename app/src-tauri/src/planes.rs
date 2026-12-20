@@ -1900,6 +1900,15 @@ impl Held {
         {
             self.chats.tell_outcome(session, lost.outcome());
         }
+        // And each whose dispatch waited on the person, or was starting, is told it was lost,
+        // and that dispatching it again asks again (#9928).
+        for (session, lost) in self
+            .runner_dispatches()
+            .told_lost(|id| self.chats.session_of_id(id))
+        {
+            let said = lost.said();
+            crate::handoff::tell_lost(self, session, lost.task, &said);
+        }
         self.chats.close_finished_left(screens);
         // What the session host still runs of this project from before this window and no
         // chat put back reattached ends now, so nothing runs with no tab (#2006).
@@ -4580,6 +4589,17 @@ impl crate::hostedasks::AsksHere for AsksOf {
             None => purlis_session_protocol::phones::PhoneRead::Gone {},
         }
     }
+
+    fn mark_for_a_phone(
+        &self,
+        mark: &purlis_session_protocol::phones::MarkForAPhone,
+        asks_of_its_chat: &[String],
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        match self.0.upgrade() {
+            Some(held) => crate::phonereads::mark(&held, mark, asks_of_its_chat),
+            None => purlis_session_protocol::asks::AskOutcome::Gone {},
+        }
+    }
 }
 
 impl Planes {
@@ -6034,6 +6054,16 @@ impl Planes {
                     Arc::new(move |session| weak.upgrade()?.chats().id_of(session))
                 },
             )));
+        // Which dispatches wait on the person, or start, is kept the same way, for a restart to
+        // tell their chats they were lost (#9928).
+        held.runner_dispatches()
+            .keep_record_in(Arc::new(crate::dispatchlost::Record::new(
+                held.root().to_path_buf(),
+                {
+                    let weak = Arc::downgrade(&held);
+                    Arc::new(move |session| weak.upgrade()?.chats().id_of(session))
+                },
+            )));
         // A chat's waiting Allow next time · once that ended, used up by its attempt or put out
         // without one (T1-34, Q278), is audited as the person's grant ending, and recorded, as a
         // removal is. Weak for the handoff's reason.
@@ -6432,7 +6462,8 @@ impl Planes {
             .filter_map(|root| {
                 // A record charter refuses to read puts nothing back, so it is not asked about;
                 // the refusal is said where it always was, when the project is opened.
-                let record = reopen::read_or_refusal(&root).ok()?;
+                // A launch puts back no Settings tab (#9996), so one alone is nothing to ask about.
+                let record = reopen::read_or_refusal(&root).ok()?.without_settings();
                 flagged |= record.relaunch_after_update;
                 record.holds_anything().then_some(Waiting {
                     chats: record.chats.len(),

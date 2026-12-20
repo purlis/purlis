@@ -3692,6 +3692,9 @@ impl HostLink {
             .named(named)
             .within_at_most(left);
         let given = held.given;
+        // What the start's progress says of its time left (#9928): this try's share of the
+        // pool's Code send time.
+        step.gives_up_within(held.within);
         self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
@@ -4222,6 +4225,20 @@ impl HostLink {
         let sent = sent.map_err(|not_sent| NotSent {
             went: went.load(Ordering::SeqCst),
             ..not_sent
+        });
+        // **The runner gave the send up at the time it was held to** (#9928): that is this pool's
+        // Longest code send, said as the limit it is, with what to raise it to, and kept for the
+        // attempt as one, never the runner's bare `out_of_time`.
+        let sent = sent.map_err(|not_sent| match late {
+            Some(hit) if not_sent.code == session::OUT_OF_TIME => NotSent {
+                why: format!(
+                    "{}. The runner said: {}",
+                    self.limit_said(hit),
+                    not_sent.why
+                ),
+                ..not_sent
+            },
+            _ => not_sent,
         });
         let also = match sent? {
             Ok(answer) => return Ok(answer),
@@ -5161,6 +5178,8 @@ fn finish_view(shared: &Shared, view: u32) {
 
 /// What the host pushes: a program's end, a view's, and its projects' hook lines.
 async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, lines: HookLines) {
+    // Whether this link said a phone has the person, which its loss takes back (#9757).
+    let mut said_at_a_phone = false;
     while let Some(told) = events.recv().await {
         match told {
             Told::Pushed(Pushed::Heard {
@@ -5347,10 +5366,40 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A phone's mark of an ask (#9757): kept in the project's records off the runtime,
+            // since it writes a file.
+            Told::Pushed(Pushed::MarkForAPhone(mark)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&mark.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::asks::AskOutcome;
+                    let question = mark.question;
+                    let outcome = match here {
+                        Some(here) => crate::off_the_window_background(
+                            "a_mark_from_a_phone",
+                            "keeping what the person marked on their phone",
+                            move || Ok(here.mark_for_a_phone(&mark)),
+                        )
+                        .await
+                        .unwrap_or(AskOutcome::NotKnown {}),
+                        None => AskOutcome::Gone {},
+                    };
+                    let _ = client
+                        .call(Command::PhoneMarked { question, outcome })
+                        .await;
+                });
+            }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
             // The paired phones: the window asks for them where it shows them (#9758).
             Told::Pushed(Pushed::PhonesChanged {}) => {}
+            // Whether a paired phone has the person, for the notifier's away (1.120, #9757).
+            Told::Pushed(Pushed::AtAPhone { at }) => {
+                said_at_a_phone = at;
+                crate::asknotify::at_a_phone(at);
+            }
             Told::Pushed(Pushed::StopGrade { grade }) => {
                 crate::skillgrade::stop_for_a_terminal(&grade);
             }
@@ -5494,6 +5543,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 let _ = client.subscribe(since).await;
             }
         }
+    }
+    if said_at_a_phone {
+        crate::asknotify::at_a_phone(false);
     }
 }
 
@@ -5916,12 +5968,38 @@ impl HostedSessions {
         its_code_is_there: bool,
         workspace: Option<&str>,
     ) -> Result<(), String> {
+        self.sends_the_workspace_leaving(link, project, its_code_is_there, workspace, None)
+    }
+
+    /// [`Self::sends_the_workspace`], but for the clone `leaving` (by its name), whose branch
+    /// folder the chat stands in: that branch goes alone ([`Self::sends_the_branch_folder`]),
+    /// and the clone's own checkout does not go at all (#10018).
+    fn sends_the_workspace_leaving(
+        &self,
+        link: &Arc<HostLink>,
+        project: &str,
+        its_code_is_there: bool,
+        workspace: Option<&str>,
+        leaving: Option<&str>,
+    ) -> Result<(), String> {
         match (self.kept_on_the_runner, its_code_is_there, workspace) {
-            (true, false, Some(workspace)) => {
-                crate::runnercode::send_workspace(link, project, &self.root, workspace, &self.sent)
-            }
+            (true, false, Some(workspace)) => crate::runnercode::send_workspace(
+                link, project, &self.root, workspace, leaving, &self.sent,
+            ),
             _ => Ok(()),
         }
+    }
+
+    /// **The branch folder a chat stands in**, by its workspace, where its start is on a runner
+    /// that keeps the project: None for a chat in no branch folder.
+    fn branch_folder_of(
+        &self,
+        named: &crate::host::Named,
+    ) -> Option<(String, session::BranchFolder)> {
+        self.kept_on_the_runner
+            .then_some(named.folder.as_deref())
+            .flatten()
+            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.root, cwd))
     }
 
     /// **The branch folder a chat stands in, sent to its pool's runner** (#9608): its branch
@@ -5933,12 +6011,8 @@ impl HostedSessions {
         link: &Arc<HostLink>,
         project: &str,
         named: &crate::host::Named,
+        stands: Option<(String, session::BranchFolder)>,
     ) -> Result<Option<session::BranchFolder>, String> {
-        let stands = self
-            .kept_on_the_runner
-            .then_some(named.folder.as_deref())
-            .flatten()
-            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.root, cwd));
         let Some((workspace, folder)) = stands else {
             return Ok(None);
         };
@@ -7651,13 +7725,21 @@ impl SessionHost for HostedSessions {
             return Err(SANDBOXED_ON_A_RUNNER.to_owned());
         }
         let (link, project) = self.link_of_a_start()?;
-        self.sends_the_workspace(
+        // The clone whose branch folder the chat stands in goes as that branch alone: its own
+        // checkout, often a `main` left far behind, is no part of the chat (#10018).
+        let stands_in = self.branch_folder_of(named);
+        let leaving = stands_in
+            .as_ref()
+            .filter(|(workspace, _)| named.workspace.as_deref() == Some(workspace.as_str()))
+            .map(|(_, folder)| folder.repo.as_str());
+        self.sends_the_workspace_leaving(
             &link,
             &project,
             named.its_code_is_there,
             named.workspace.as_deref(),
+            leaving,
         )?;
-        let branch_folder = self.sends_the_branch_folder(&link, &project, named)?;
+        let branch_folder = self.sends_the_branch_folder(&link, &project, named, stands_in)?;
         let stands = branch_folder
             .as_ref()
             .map(|folder| (folder.repo.clone(), folder.branch.clone()));

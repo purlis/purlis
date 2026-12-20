@@ -94,6 +94,10 @@ export interface Finished {
 export interface Marks {
   quiet?: { until?: number };
   away?: { since: number };
+  /** Each ask that waits snoozed, on any client (protocol 1.3, #9757): no screen draws it yet. */
+  snoozed?: { project: string; ask: string; until?: number }[];
+  /** Each ask that waits and was seen, on any client (protocol 1.3, #9757): no screen draws it. */
+  seen?: { project: string; ask: string }[];
 }
 
 /** Everything the layout draws. */
