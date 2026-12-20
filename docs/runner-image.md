@@ -41,7 +41,22 @@ own, as long as it keeps the contract below.
   that runner's image has the same label as the desktop's build, so the runner's home and the
   sign-ins in it stay. The Pool page then says a newer runner image is available and offers
   **Update runner**. An image with another label, or none (one built before the label), is
-  moved as below. The dev-lane image, built on this one, has the same label.
+  moved as below. The dev-lane image, built on this one, has the same label. A kept runner of
+  an older purlis signs profiles in and out as one of the desktop's own version does.
+- **When the runner contract rises** (#10066): raising `RUNNER_CONTRACT`
+  (`crates/purlis-core/src/runnerimage.rs`) is the only way a release reaches the runners that
+  updates keep. Raise it, and the Dockerfile's label with it, for:
+  - a fix of the image's own security: a CVE in its base, or the base's weekly pin
+    (`runner-image/base.json`), which carries those fixes;
+  - any fix of the runner's security in the `purlis` it runs;
+  - any change to the plugin at `/usr/local/lib/purlis/plugin` (`app/src-tauri/plugin`), whose
+    skills and hooks would otherwise go stale on kept runners;
+  - anything else a desktop needs that an older runner cannot do.
+
+  A test fails at each change to `runner-image/Dockerfile` or the plugin until
+  `runner-image/contract.sha256` is written again, with the line the test prints, so each such
+  change is a decision about the contract. The weekly re-pin of the base changes only
+  `base.json`, which the test does not read: raise the contract by hand for it.
 - **When it moves:** after an update past its runner contract, or when the person presses
   Update runner, a Docker pool of this image gets a runner of the new version beside its old
   one: new chats start on it, and

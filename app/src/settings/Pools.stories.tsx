@@ -394,7 +394,7 @@ export const NewerRunnerImage: Story = {
     await within(group).findByText(
       /A newer runner image, of purlis 0\.4\.2-dev\.17, is available\./,
     );
-    const update = within(group).getByRole("button", { name: "Update runner" });
+    const update = within(group).getByRole("button", { name: "Update runner…" });
     await tabInto(() => update);
     await untilFocused(() => update, "Tab reaches Update runner");
     expectFocusInSight();

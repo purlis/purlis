@@ -43,7 +43,7 @@ import {
   ControlTable,
 } from "../ui/table/ControlTable";
 import { Switch } from "../ui/choice/Switch";
-import { PoolLimits } from "./PoolLimits";
+import { PoolLimits, ReplaceRunner } from "./PoolLimits";
 import { WhoCanSignIn } from "../poolsetup/WhoCanSignIn";
 import { PoolProfiles } from "./PoolProfiles";
 import { notCheckedPoolSaid } from "../notChecked";
@@ -754,10 +754,12 @@ export function NewerRunnerNotice({
   version: PoolVersion | undefined;
   plane: string | undefined;
 }) {
+  const [asking, setAsking] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [refused, setRefused] = useState<string>();
   if (version?.newer !== true) return null;
   const update = () => {
+    setAsking(false);
     setUpdating(true);
     void moveRunnerToThisVersion(name, plane).then((why) => {
       setUpdating(false);
@@ -765,15 +767,25 @@ export function NewerRunnerNotice({
     });
   };
   return (
-    <Notice
-      cause={`pool-newer-runner:${name}`}
-      tone={refused === undefined ? "news" : "trouble"}
-      fixes={[{ label: "Update runner", onPress: update, busy: updating }]}
-    >
-      {refused === undefined
-        ? `A newer runner image, of purlis ${version.desktop}, is available. Pool ${name}'s runner still works with this version, so it keeps its sign-ins. Update runner starts new chats on a runner of ${version.desktop}, where they ask you to sign in until the chats running now end.`
-        : `purlis couldn't update pool ${name}'s runner: ${refused}`}
-    </Notice>
+    <>
+      <Notice
+        cause={`pool-newer-runner:${name}`}
+        tone={refused === undefined ? "news" : "trouble"}
+        fixes={[{ label: "Update runner…", onPress: () => setAsking(true), busy: updating }]}
+      >
+        {refused === undefined
+          ? `A newer runner image, of purlis ${version.desktop}, is available. Pool ${name}'s runner still works with this version, so it keeps its sign-ins. Update runner starts new chats on a runner of ${version.desktop}, where they ask you to sign in until the chats running now end.`
+          : `purlis couldn't update pool ${name}'s runner: ${refused}`}
+      </Notice>
+      {asking && (
+        <ReplaceRunner
+          pool={name}
+          onCurrentImage
+          onCancel={() => setAsking(false)}
+          onReplace={update}
+        />
+      )}
+    </>
   );
 }
 
