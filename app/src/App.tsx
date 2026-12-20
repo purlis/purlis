@@ -3741,7 +3741,7 @@ function App() {
                       workspace: level === "workspace" ? settingsWorkspace : was.workspace,
                       link: undefined,
                     }));
-                    // Another level is a way into it: the keyboard goes to its nav (#1206).
+                    // Another level is a way into it: the keyboard goes to the heading (#10000).
                     enterSettings(
                       settingsPlace(
                         level,

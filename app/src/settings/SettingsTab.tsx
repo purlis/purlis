@@ -540,7 +540,7 @@ function Shown({
   useEffect(() => {
     if (target !== undefined) landOnTheSetting(place, own.current);
   }, [linked, place, target, drawn, declared]);
-  /** Every way into Settings leaves the keyboard on the nav's current group (#1206). */
+  /** Every way into Settings leaves the keyboard on its heading, or the linked setting (#10000). */
   useEnteringFocus(place, own);
   /** Which of the nav's groups are open, as the window keeps it (R47). */
   const folds = useFolds();

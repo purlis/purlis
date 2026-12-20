@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { SETTINGS_GROUPS } from "./catalogue";
+import { SETTINGS_GROUPS, widensReach } from "./catalogue";
 import { youGroups } from "./you";
 
 /**
@@ -103,11 +103,39 @@ function built(level: "project" | "workspace"): Map<string, string> {
 describe("the catalogue of Settings groups", () => {
   it("holds the You level's groups, in its order, with the other words each is found by", () => {
     // The palette reads `also` here and the Settings filter reads the builder's: one list.
-    expect(SETTINGS_GROUPS.you).toEqual(
+    expect(SETTINGS_GROUPS.you.map(({ widensReach: _, ...one }) => one)).toEqual(
       youGroups().map(({ id, label, also }) =>
         also === undefined ? { id, label } : { id, label, also },
       ),
     );
+  });
+
+  it("marks the groups that widen what chats may reach, and finds a page's by its group (#10000)", () => {
+    const marked = Object.values(SETTINGS_GROUPS)
+      .flat()
+      .filter((one) => one.widensReach === true)
+      .map((one) => one.id);
+    // Sandbox hosts and network lists, vault and persona grants, dispatch grants, forge sign-in,
+    // profiles and the sandbox level (spec #9987 § Keys and focus).
+    expect(marked.sort()).toEqual(
+      [
+        "project.dispatch",
+        "project.forges",
+        "project.harness",
+        "project.sandbox",
+        "project.sandbox.mine",
+        "project.sandbox.network",
+        "project.sandbox.personas",
+        "project.sandbox.yours",
+        "workspace.dispatch",
+        "you.accounts",
+        "you.profiles",
+      ].sort(),
+    );
+    expect(widensReach("project.harness.profile.alt")).toBe(true);
+    expect(widensReach("you.accounts.forges")).toBe(true);
+    expect(widensReach("you.editor")).toBe(false);
+    expect(widensReach("nowhere.at.all")).toBe(false);
   });
 
   it.each(["project", "workspace"] as const)(

@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { createContext, useContext, useEffect, useRef, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, type RefObject } from "react";
 
 /**
  * **One step back inside Settings, as Esc asks for it** (#10000, spec #9987 § Keys and focus):
@@ -11,27 +11,31 @@ import { createContext, useContext, useEffect, useRef, type RefObject } from "re
  */
 export type StepBack = () => boolean;
 
-/** Where the level on screen leaves its step back for the cover to ask. */
-export const StepBackHeld = createContext<RefObject<StepBack | undefined> | undefined>(undefined);
+/** How the level on screen hands the cover its step back, and takes it away (`undefined`). */
+type Hold = (step: StepBack | undefined) => void;
 
-/** The cover's half: where the level's step back is held while it is drawn. */
-export function useStepBackHolder(): RefObject<StepBack | undefined> {
-  return useRef<StepBack | undefined>(undefined);
+/** The cover's way of being handed the level's step back. */
+export const StepBackHeld = createContext<Hold | undefined>(undefined);
+
+/** The cover's half: the level's step back as it was handed over, and the way to hand it over. */
+export function useStepBackHolder(): { stepBackRef: RefObject<StepBack | undefined>; hold: Hold } {
+  const stepBackRef = useRef<StepBack | undefined>(undefined);
+  const hold = useCallback<Hold>((step) => {
+    stepBackRef.current = step;
+  }, []);
+  return { stepBackRef, hold };
 }
 
 /** The level's half: offers `step` to the cover for as long as the level is drawn. */
 export function useStepBack(step: StepBack): void {
-  const held = useContext(StepBackHeld);
+  const hold = useContext(StepBackHeld);
   const latest = useRef(step);
   useEffect(() => {
     latest.current = step;
   });
   useEffect(() => {
-    if (held === undefined) return;
-    const own: StepBack = () => latest.current();
-    held.current = own;
-    return () => {
-      if (held.current === own) held.current = undefined;
-    };
-  }, [held]);
+    if (hold === undefined) return;
+    hold(() => latest.current());
+    return () => hold(undefined);
+  }, [hold]);
 }

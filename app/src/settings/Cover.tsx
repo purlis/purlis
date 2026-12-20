@@ -86,7 +86,7 @@ export function SettingsCover({
   hand?: { count: number; chats: boolean };
 }) {
   const own = useRef<HTMLElement>(null);
-  const stepBack = useStepBackHolder();
+  const { stepBackRef, hold } = useStepBackHolder();
   const done = useRef(onDone);
   useEffect(() => {
     done.current = onDone;
@@ -107,7 +107,7 @@ export function SettingsCover({
       // The inline terminal keeps Esc, as a chat's does.
       if (inAChat(on) || (on instanceof Element && on.closest(".xterm"))) return;
       // The level's rungs: the raw editor put away, then the filter cleared.
-      if (stepBack.current?.() === true) {
+      if (stepBackRef.current?.() === true) {
         event.preventDefault();
         return;
       }
@@ -122,7 +122,7 @@ export function SettingsCover({
       window.removeEventListener("keydown", before, true);
       window.removeEventListener("keydown", after);
     };
-  }, [stepBack]);
+  }, [stepBackRef]);
   /**
    * **The hand's count, said aloud as it changes** (#10000, spec #9987 story 44): the question
    * band that would say an arriving question is not drawn while Settings covers the work, so a
@@ -162,7 +162,7 @@ export function SettingsCover({
             </p>
           </header>
           <div className="view-body">
-            <StepBackHeld.Provider value={stepBack}>
+            <StepBackHeld.Provider value={hold}>
               <ForTheTarget plane={plane}>
                 <SettingsTab
                   key={editing}
