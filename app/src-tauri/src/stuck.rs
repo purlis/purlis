@@ -154,6 +154,16 @@ pub struct Noticed {
     said: Mutex<HashMap<u32, Said>>,
     /// When each chat's last report of an undeclared run was taken ([`Self::undeclared_due`]).
     undeclared_at: Mutex<HashMap<u32, std::time::Instant>>,
+    /// The reading of the project's file for the undeclared Notices ([`Self::project_moved`]).
+    reading: Mutex<Reading>,
+}
+
+/// **Whether the project's file is being read for the undeclared Notices** (#10010), and whether
+/// a change came while it was: one thread a project, never one an event.
+#[derive(Debug, Default)]
+struct Reading {
+    runs: bool,
+    owed: bool,
 }
 
 /// **The least time between two reports of an undeclared run taken for one chat** (#9736): one
@@ -191,6 +201,7 @@ impl Noticed {
             limits: Mutex::new(HashMap::new()),
             said: Mutex::new(HashMap::new()),
             undeclared_at: Mutex::new(HashMap::new()),
+            reading: Mutex::new(Reading::default()),
         }
     }
 
@@ -320,6 +331,12 @@ impl Noticed {
     /// project's file ([`crate::dispatchgrants::concerns_grants`]) and a chat shows an undeclared
     /// Notice, the file is read again off the watcher's thread, and each Notice whose program is
     /// declared now for the persona it was shown under goes ([`Self::declared_since`]).
+    ///
+    /// It reads this machine's copy of the file, which a runner's own clone may not have pulled
+    /// yet: then the runner refuses again and the Notice comes back, which only shows advice
+    /// again. And it goes once the program is declared, before this machine's Allow arms it, as
+    /// #10010 asks: the runner's refusal then is of a tool declared and not armed, which is no
+    /// undeclared run.
     pub fn project_moved(self: &Arc<Self>, what: Option<&[purlis_core::planechange::Change]>) {
         if !crate::dispatchgrants::concerns_grants(what) || !self.shows_an_undeclared() {
             return;
@@ -332,18 +349,51 @@ impl Noticed {
         else {
             return;
         };
+        // One reading at a time for the project: a change while one runs is read once after it.
+        if !self.reading_starts() {
+            return;
+        }
         let noticed = Arc::clone(self);
         let spawned = std::thread::Builder::new()
             .name("purlis-undeclared".to_owned())
             .spawn(move || {
-                noticed.declared_since(&|persona, program| {
-                    purlis_core::settings::declaring::declared(&root, persona, program)
-                });
+                loop {
+                    noticed.declared_since(&|persona, program| {
+                        purlis_core::settings::declaring::declared(&root, persona, program)
+                    });
+                    if !noticed.reading_again() {
+                        break;
+                    }
+                }
             });
         if let Err(why) = spawned {
+            *held_lock(&self.reading) = Reading::default();
             // Not read now: the Notice stays until it is dismissed, or the file's next change.
             tracing::warn!("purlis: the undeclared Notices were not checked again ({why})");
         }
+    }
+
+    /// **Whether a reading of the project's file for the undeclared Notices starts now**
+    /// ([`Self::project_moved`]): not while one runs, which then reads once more as it ends.
+    fn reading_starts(&self) -> bool {
+        let mut reading = held_lock(&self.reading);
+        if reading.runs {
+            reading.owed = true;
+            return false;
+        }
+        reading.runs = true;
+        true
+    }
+
+    /// **Whether the reading that just ended reads again**: where a change came while it ran.
+    /// Otherwise it ends, and the next change starts one.
+    fn reading_again(&self) -> bool {
+        let mut reading = held_lock(&self.reading);
+        if std::mem::take(&mut reading.owed) {
+            return true;
+        }
+        reading.runs = false;
+        false
     }
 
     /// Whether any chat shows an undeclared Notice now.

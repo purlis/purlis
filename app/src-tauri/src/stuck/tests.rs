@@ -359,3 +359,16 @@ fn with_no_undeclared_notice_nothing_is_read_for_a_declaration() {
     let (noticed, _told) = noticed();
     noticed.declared_since(&|_, _| panic!("nothing to read"));
 }
+
+/// **One reading of the project's file at a time** (#10010): a change while one runs starts none,
+/// and is read once more as it ends, however many came; then the next change starts one again.
+#[test]
+fn a_change_while_a_reading_runs_is_read_once_after_it_and_starts_no_thread() {
+    let (noticed, _told) = noticed();
+    assert!(noticed.reading_starts());
+    assert!(!noticed.reading_starts());
+    assert!(!noticed.reading_starts());
+    assert!(noticed.reading_again(), "once for the changes that came");
+    assert!(!noticed.reading_again());
+    assert!(noticed.reading_starts());
+}

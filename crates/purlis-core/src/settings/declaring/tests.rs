@@ -281,3 +281,33 @@ fn the_line_shown_declares_the_program_once_it_is_in_the_project_file_under_its_
         "another program"
     );
 }
+
+/// **What only looks like the line declares nothing** (#10010): commented out, under a table of
+/// a persona whose name starts the same, for a program whose name starts the same, or in a file
+/// whose sandbox is off. The Notice stays for each.
+#[test]
+fn a_line_that_only_looks_like_the_declaration_declares_nothing() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("charter.toml");
+    let line = r#"psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }"#;
+    let look_alikes = [
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n# {line}\n"),
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops-old.tools]\n{line}\n"),
+        format!(
+            "[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{}\n",
+            line.replacen("psql", "psql2", 1)
+        ),
+        format!("[sandbox]\nmode = \"off\"\n\n[sandbox.personas.devops.tools]\n{line}\n"),
+    ];
+    for text in look_alikes {
+        std::fs::write(&manifest, &text).unwrap();
+        assert!(!declared(project.path(), "devops", "psql"), "{text}");
+    }
+    // And the line itself does, so the look-alikes above fail for what they change.
+    std::fs::write(
+        &manifest,
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{line}\n"),
+    )
+    .unwrap();
+    assert!(declared(project.path(), "devops", "psql"));
+}
