@@ -838,10 +838,12 @@ mod tests {
         let piece = alpha.join(".worktrees").join("repo").join("fix-the-test");
         std::fs::create_dir_all(&piece).expect("a branch folder");
         std::fs::write(purlis_core::names::manifest(&root), "schema = 1\n").expect("the project");
+        let config = dir.path().join("config-home");
+        std::fs::create_dir_all(&config).expect("a config home");
         let planes = crate::planes::Planes::telling(
             std::sync::Arc::new(|_| {}),
             crate::Shipped::default(),
-            None,
+            Some(config),
         );
         let id = planes.open(&root);
         let held = planes.held(&id).expect("held");
