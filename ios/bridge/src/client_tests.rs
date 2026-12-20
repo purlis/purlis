@@ -368,6 +368,11 @@ async fn a_deny_goes_once_unsigned_and_its_outcome_comes_back_under_its_id() {
     let (action, acted) = acted_of(&seen).unwrap();
     assert_eq!(action, prepared.action);
     assert_eq!(acted.outcome, Outcome::Done {});
+    assert_eq!(
+        client.answers(),
+        "[]",
+        "a Deny answered on the link it was made on is not listed as sent later"
+    );
 }
 
 #[tokio::test]

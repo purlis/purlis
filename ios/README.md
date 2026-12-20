@@ -92,9 +92,10 @@ at pairing, the device key's signature over the handshake (no unlock), then the 
   this device only, never synced), so removing the pairing on the phone deletes it, and a computer
   that says it no longer knows the phone empties it. It is sent on the next link the app makes
   while in front. It names its ask and the digest it was shown with, so the computer lands it only
-  on that ask as it was read, and once, by its id; one ask has at most one answer waiting. What it
-  came to is kept as long, so the Inbox's *Answers sent later* says it after the app opens again:
-  sent, already answered (and where), changed, gone, or not sent within 24 hours.
+  on that ask as it was read, and once, by its id; one ask has at most one answer waiting. Where
+  it waited for a link, what it came to is kept as long, so the Inbox's *Answers sent later* says
+  it after the app opens again: sent, already answered (and where), changed, gone, or not sent
+  within 24 hours.
 - **Remove pairing** sends the signed `remove_this_phone` where the computer is reached, then
   forgets the pairing here. The page says whether the computer removed the phone, could not be
   reached (or gave no outcome in 15 seconds), or was reached and did not confirm it; in the last

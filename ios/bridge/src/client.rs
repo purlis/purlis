@@ -148,7 +148,7 @@ pub enum NotMade {
     Unsigned,
     #[error("no action was made under that id")]
     Unknown,
-    #[error("only an answer that lets nothing run, or a reply, is made while the computer is not reached")]
+    #[error("only a Deny or a reply is made while the computer is not reached")]
     NotReached,
     #[error("an answer to this is already waiting to be sent")]
     Waiting,
@@ -210,6 +210,9 @@ struct Pending {
     /// Where it is kept for the day: when it was made by the phone's clock, and what the page
     /// names it by.
     day: Option<(u64, Named)>,
+    /// Whether it waited for a link: made with none, carried over to another, or taken back after
+    /// the app closed. Only what waited is listed for the page with what it came to.
+    waited: bool,
 }
 
 /// An action made and not yet sent: whether it allows something, and what the page names it by.
@@ -301,6 +304,7 @@ impl Client {
                 None => state.pending.push(Pending {
                     made_at: Instant::now(),
                     sent: false,
+                    waited: true,
                     day: Some((
                         one.made_at,
                         Named {
@@ -343,6 +347,7 @@ impl Client {
         });
         for pending in &mut state.pending {
             pending.sent = false;
+            pending.waited = true;
         }
         Ok(request)
     }
@@ -518,11 +523,16 @@ impl Client {
         }
         let day = kept::kept_for_the_day(&act.doing, allows).then(|| (wall_secs(), named));
         state.kept_moved |= day.is_some();
+        let reached = state
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.viewed_at.is_some());
         state.pending.push(Pending {
             act,
             made_at: Instant::now(),
             sent: false,
             day,
+            waited: !reached,
         });
         let mut step = ClientStep::default();
         state.send_waiting(&mut step, false);
@@ -638,8 +648,10 @@ impl State {
                 self.pending.push(pending);
             }
         }
-        for pending in too_old {
+        for mut pending in too_old {
             step.events.push(acted(&pending.act.action, Outcome::TooOld {}));
+            // A day passed with no outcome: it waited, whatever links came and went.
+            pending.waited = true;
             self.settle(pending, Outcome::TooOld {}.into(), wall);
         }
         let before = self.settled.len();
@@ -651,11 +663,16 @@ impl State {
         self.kept_moved |= self.settled.len() != before;
     }
 
-    /// Keeps what `pending` came to for the page, where it was kept for the day.
+    /// Keeps what `pending` came to for the page, where it was kept for the day and waited for a
+    /// link: one answered on the link it was made on is told on its own card, and listed no more.
     fn settle(&mut self, pending: Pending, acted: Acted, wall: u64) {
         let Some((made_at, named)) = pending.day else {
             return;
         };
+        self.kept_moved = true;
+        if !pending.waited {
+            return;
+        }
         self.settled.push(Kept {
             act: pending.act,
             made_at,
