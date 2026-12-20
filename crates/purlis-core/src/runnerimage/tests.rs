@@ -25,7 +25,14 @@ impl Key {
     /// A signature of `line` as the release makes one: the updater's key, `version` in its
     /// trusted comment.
     fn sign(&self, line: &str, version: &str) -> String {
-        let trusted = format!("timestamp:1790077121\tfile:runner-image\tversion:{version}");
+        self.sign_as(Kind::Runner, line, version)
+    }
+
+    /// A signature of `line` as the release makes one for the image of `kind`: its `file:` in
+    /// the trusted comment beside the version.
+    fn sign_as(&self, kind: Kind, line: &str, version: &str) -> String {
+        let file = kind.signed_as();
+        let trusted = format!("timestamp:1790077121\tfile:{file}\tversion:{version}");
         let signature = minisign::sign(
             None,
             &self.0.sk,
@@ -125,6 +132,93 @@ fn a_signed_image_that_is_not_purlis_own_or_not_pinned_is_refused() {
             "{line}"
         );
     }
+}
+
+/// Both of a release's images, each under its key and signed as its kind (#9610).
+fn both(version: &str, runner: (&str, &str), dev_lane: (&str, &str)) -> serde_json::Value {
+    serde_json::json!({
+        "version": version,
+        "platforms": {},
+        "runnerImage": { "image": runner.0, "signature": runner.1 },
+        "devLaneImage": { "image": dev_lane.0, "signature": dev_lane.1 },
+    })
+}
+
+const DEV_LANE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+#[test]
+fn a_release_names_its_dev_lane_image_beside_its_runner_image() {
+    let key = Key::new();
+    let version = "0.5.2-dev.3001";
+    let doc = both(
+        version,
+        (IMAGE, &key.sign_as(Kind::Runner, IMAGE, version)),
+        (DEV_LANE, &key.sign_as(Kind::DevLane, DEV_LANE, version)),
+    );
+    let runner = of_this_version_as(Kind::Runner, &doc, &key.public(), version).unwrap();
+    let dev_lane = of_this_version_as(Kind::DevLane, &doc, &key.public(), version).unwrap();
+    assert_eq!(runner.unwrap().as_str(), IMAGE);
+    assert_eq!(dev_lane.unwrap().as_str(), DEV_LANE);
+    assert_eq!(
+        of_this_version(&doc, &key.public(), version)
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        IMAGE
+    );
+}
+
+/// **Neither image stands in for the other** (#9610): both are in one package, so only the
+/// signature's `file:` says which a line is. The runner image's line under the dev-lane key, or
+/// the dev-lane image's under the runner's, signed by the right key for the right version, is
+/// refused.
+#[test]
+fn an_image_signed_as_one_kind_is_refused_under_the_others_key() {
+    let key = Key::new();
+    let version = "0.5.2-dev.3001";
+    let swapped = both(
+        version,
+        (DEV_LANE, &key.sign_as(Kind::DevLane, DEV_LANE, version)),
+        (IMAGE, &key.sign_as(Kind::Runner, IMAGE, version)),
+    );
+    for kind in [Kind::Runner, Kind::DevLane] {
+        let refused = of_this_version_as(kind, &swapped, &key.public(), version).unwrap_err();
+        assert!(refused.contains("signed as"), "{kind:?}: {refused}");
+    }
+    // A signature whose trusted comment names no file at all is no kind's.
+    let unnamed = {
+        let trusted = format!("timestamp:1790077121\tversion:{version}");
+        let signature = minisign::sign(
+            None,
+            &key.0.sk,
+            std::io::Cursor::new(IMAGE.as_bytes()),
+            Some(&trusted),
+            None,
+        )
+        .unwrap();
+        b64(signature.into_string().as_bytes())
+    };
+    assert!(of_this_version(&manifest(version, IMAGE, &unnamed), &key.public(), version).is_err());
+}
+
+/// A release whose dev-lane image failed names only its runner image (#9610), and one from
+/// before it the same: no dev-lane image, and the runner image as before.
+#[test]
+fn a_manifest_with_no_dev_lane_image_names_none_and_keeps_its_runner_image() {
+    let key = Key::new();
+    let version = "0.5.2-dev.3001";
+    let doc = manifest(version, IMAGE, &key.sign(IMAGE, version));
+    assert_eq!(
+        of_this_version_as(Kind::DevLane, &doc, &key.public(), version),
+        Ok(None)
+    );
+    assert_eq!(
+        of_this_version_as(Kind::Runner, &doc, &key.public(), version)
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        IMAGE
+    );
 }
 
 /// **A new pool is offered this version's image, or a newer version's from the channel's newest
