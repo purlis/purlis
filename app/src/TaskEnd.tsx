@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { createContext, useContext, useEffect, useId, useRef } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import type { TaskEndWay } from "./actions";
 import type { TaskEnding } from "./bindings";
 import { Choice, SettingRow } from "./settings/components";
@@ -132,6 +132,13 @@ export function TaskEndAsk({
   onCancel: () => void;
 }) {
   const reports = asked.no_report === null && !asked.stopping;
+  // The answer last pressed: only it says it is at work (#9906); both stay unavailable.
+  const [pressed, setPressed] = useState<TaskEndWay>();
+  const answer = (way: TaskEndWay) => {
+    if (asked.busy) return;
+    setPressed(way);
+    onAnswer(way);
+  };
   const closeNow = {
     children: "Close now",
     working: "Ending the task…",
@@ -139,10 +146,8 @@ export function TaskEndAsk({
     // Unavailable while it is answered, never disabled: the keyboard stays on the answer
     // pressed, for a refusal.
     "aria-disabled": asked.busy || undefined,
-    "aria-busy": asked.busy,
-    onPress: () => {
-      if (!asked.busy) onAnswer("now");
-    },
+    "aria-busy": asked.busy && pressed === "now",
+    onPress: () => answer("now"),
   };
   return (
     <AlertDialog
@@ -161,10 +166,8 @@ export function TaskEndAsk({
               children: "Stop and get its report",
               working: "Ending the task…",
               "aria-disabled": asked.busy || undefined,
-              "aria-busy": asked.busy,
-              onPress: () => {
-                if (!asked.busy) onAnswer("report");
-              },
+              "aria-busy": asked.busy && pressed === "report",
+              onPress: () => answer("report"),
               className: "default-answer",
             },
           }
