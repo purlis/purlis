@@ -1052,6 +1052,20 @@ pub fn follow_when_needed(
     image: &crate::dockerpool::Image,
     desktop: &Pinned,
 ) -> Result<Option<Kept>, Refused> {
+    let keeps = runners::pools(config_root)?
+        .into_iter()
+        .find(|pool| pool.name() == name)
+        .is_some_and(|pool| {
+            pool.image().is_purlis_own()
+                && docker
+                    .runner_contract(pool.image())
+                    .ok()
+                    .flatten()
+                    .is_some_and(|said| said == crate::runnerimage::contract())
+        });
+    if keeps {
+        return Ok(None);
+    }
     follow(config_root, docker, name, image, desktop)
 }
 

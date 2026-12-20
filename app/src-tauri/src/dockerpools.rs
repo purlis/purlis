@@ -324,6 +324,11 @@ pub struct PoolVersion {
     /// one that named none leaves the pool where it is, not moving to this version; `None` until purlis has
     /// looked.
     pub named: Option<bool>,
+    /// **A newer runner image is available** (#10066): this version's release names an image of
+    /// purlis's own other than the pool's. An update keeps a runner that still keeps this build's
+    /// runner contract, with its sign-ins, so the pool stays on it until the person presses
+    /// Update runner.
+    pub newer: bool,
     /// How many chats those older runners still keep, as purlis last found them (#2865).
     pub waiting: u32,
     /// How its runner was made to suspend itself, as its container's command says (#3717): a
@@ -1449,6 +1454,9 @@ pub fn version_on(
         draining: u32::try_from(draining).unwrap_or(u32::MAX),
         held: u32::try_from(held).unwrap_or(u32::MAX),
         named: crate::poolfollow::this_versions_image_named(),
+        newer: pool.image().is_purlis_own()
+            && crate::poolfollow::this_versions_image_noted()
+                .is_some_and(|image| &image != pool.image()),
         waiting: crate::poolfollow::waiting_on(&machine.config, name),
         suspends: machine
             .for_pool(name)

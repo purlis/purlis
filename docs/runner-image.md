@@ -33,8 +33,18 @@ own, as long as it keeps the contract below.
   version it publishes, so the image's `purlis --version` says the version its app announces,
   a dev build's `<version>-dev.<run>` included (`PURLIS_VERSION_STAMP`). The release's update
   manifest names the image by digest as `runnerImage`, signed with the updater's key (see
-  [Updating](updating.md#the-runner-image-a-release-names)). After an update, a Docker pool of
-  this image gets a runner of the new version beside its old one: new chats start on it, and
+  [Updating](updating.md#the-runner-image-a-release-names)).
+- **Its runner contract** (#10066): the image carries the label `dev.purlis.runner-contract`,
+  such as `session-1.link-1.runner-1`. It holds the session protocol's major, the host link's
+  major and the runner contract's own number, which goes up whenever a desktop needs something
+  an older runner cannot do. After an update, a Docker pool of this image keeps its runner while
+  that runner's image has the same label as the desktop's build, so the runner's home and the
+  sign-ins in it stay. The Pool page then says a newer runner image is available and offers
+  **Update runner**. An image with another label, or none (one built before the label), is
+  moved as below. The dev-lane image, built on this one, has the same label.
+- **When it moves:** after an update past its runner contract, or when the person presses
+  Update runner, a Docker pool of this image gets a runner of the new version beside its old
+  one: new chats start on it, and
   the old runner keeps its chats until they end, then is removed, or is held with its home if it
   stops during that. One that had stopped already, or whose container was removed outside
   purlis, is held only where its home holds a chat's conversation, read by a short-lived

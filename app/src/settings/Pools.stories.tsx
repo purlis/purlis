@@ -23,7 +23,7 @@ import type {
   PoolVersion,
 } from "../bindings";
 import { askProfiles, dismissUnreachable, startAddingAPool, stopAddingAPool } from "../pools";
-import { expectFocusInSight, pictureNow, untilFocused } from "../stories.testkit";
+import { expectFocusInSight, pictureNow, tabInto, untilFocused } from "../stories.testkit";
 import { SettingGroup, SettingRow } from "./components";
 import type { LiveSetting } from "./groups";
 import { poolsGroup } from "./pools";
@@ -48,6 +48,7 @@ const LEVEL: PoolVersion = {
   draining: 0,
   held: 0,
   named: true,
+  newer: false,
   waiting: 0,
   owed: [],
   owed_why: null,
@@ -369,6 +370,36 @@ export const RunnerRemoved: Story = {
       within(group).getByRole("button", { name: "Make the runner again" }),
     ).toBeVisible();
     // Its profiles' line settles before the picture: no longer asking the runner.
+    await waitFor(() => expect(within(group).queryByText(/Asking the runner about/)).toBeNull(), {
+      timeout: 5000,
+    });
+  },
+};
+
+/** **A newer runner image is available** (#10066, ruled 2026-12-20): an update kept the pool's
+ *  runner, which still works with this version and keeps its sign-ins, so its row says a newer
+ *  image is there and offers Update runner, reached from the keyboard. */
+export const NewerRunnerImage: Story = {
+  parameters: {
+    pools: [BUILDS],
+    version: {
+      ...LEVEL,
+      runner: "0.4.2-dev.16",
+      desktop: "0.4.2-dev.17",
+      newer: true,
+    } satisfies PoolVersion,
+  },
+  play: async ({ canvas, userEvent }) => {
+    const group = await canvas.findByRole("region", { name: "Pools" });
+    await within(group).findByText(
+      /A newer runner image, of purlis 0\.4\.2-dev\.17, is available\./,
+    );
+    const update = within(group).getByRole("button", { name: "Update runner" });
+    await tabInto(() => update);
+    await untilFocused(() => update, "Tab reaches Update runner");
+    expectFocusInSight();
+    await userEvent.tab({ shift: true });
+    await waitFor(() => expect(update).not.toHaveFocus());
     await waitFor(() => expect(within(group).queryByText(/Asking the runner about/)).toBeNull(), {
       timeout: 5000,
     });
