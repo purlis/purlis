@@ -16,7 +16,7 @@ import {
 } from "../opening.js";
 import { closesTheTabsItOpens } from "../reach.js";
 import { keyboardToThePage } from "../regionKeys.js";
-import { openProjectSettings, settingsAt } from "../settingsTab.js";
+import { leaveSettings, openProjectSettings, settingsAt } from "../settings.js";
 
 /**
  * **The whole window held to WCAG 2.2 AA by axe, state by state** (#2929, spec #2897, N35), in
@@ -117,6 +117,9 @@ describe("the window, held to WCAG 2.2 AA by axe", function () {
 
   after(async () => {
     await noDialogIsLeftUp();
+    // The last states are Settings', which covers the Chats view: left first, or no chat is
+    // there to end (#9998).
+    await leaveSettings();
     await showView("Chats").catch(() => undefined);
     await endEveryChat();
   });

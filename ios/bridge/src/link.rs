@@ -17,43 +17,43 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 /// What every message of the hello opens with: the phone link's, apart from the runner link's.
-const MAGIC: &[u8; 8] = b"\x89PPL\r\n\x1a\n";
+pub(crate) const MAGIC: &[u8; 8] = b"\x89PPL\r\n\x1a\n";
 
 /// The phone link's one version.
-const VERSION: Version = Version { major: 1, minor: 0 };
+pub(crate) const VERSION: Version = Version { major: 1, minor: 0 };
 
 /// The longest hello answer read.
-const MOST_HELLO_BYTES: usize = 4096;
+pub(crate) const MOST_HELLO_BYTES: usize = 4096;
 
 /// The most one message of the handshake is: two keys, their tags and an empty payload.
-const MOST_HANDSHAKE_BYTES: usize = 256;
+pub(crate) const MOST_HANDSHAKE_BYTES: usize = 256;
 
 /// The most a Noise message may be.
-const MOST_NOISE_BYTES: usize = 65_535;
+pub(crate) const MOST_NOISE_BYTES: usize = 65_535;
 
 /// The most a frame of what the home says before admission is.
 const MOST_SAID_BYTES: usize = 4096;
 
 /// The kinds of sealed frame a pairing link carries.
-const REFUSED: u8 = 4;
-const SAID: u8 = 16;
+pub(crate) const REFUSED: u8 = 4;
+pub(crate) const SAID: u8 = 16;
 
 const PARAMS: &str = "Noise_XKpsk0_25519_ChaChaPoly_BLAKE2s";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-struct Version {
-    major: u16,
-    minor: u16,
+pub(crate) struct Version {
+    pub(crate) major: u16,
+    pub(crate) minor: u16,
 }
 
 #[derive(Serialize)]
-struct Hello {
-    versions: Vec<Version>,
+pub(crate) struct Hello {
+    pub(crate) versions: Vec<Version>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Answer {
+pub(crate) enum Answer {
     Accept(Version),
     Refuse {
         #[allow(dead_code)]
@@ -325,7 +325,7 @@ fn refusal(plain: &[u8]) -> Result<Heard, Broke> {
     }
 }
 
-fn written(state: &mut snow::HandshakeState) -> Result<Vec<u8>, Broke> {
+pub(crate) fn written(state: &mut snow::HandshakeState) -> Result<Vec<u8>, Broke> {
     let mut message = vec![0u8; MOST_HANDSHAKE_BYTES];
     let length = state
         .write_message(&[], &mut message)
@@ -334,7 +334,7 @@ fn written(state: &mut snow::HandshakeState) -> Result<Vec<u8>, Broke> {
     Ok(message)
 }
 
-fn seal(transport: &mut snow::TransportState, plain: &[u8]) -> Result<Vec<u8>, Broke> {
+pub(crate) fn seal(transport: &mut snow::TransportState, plain: &[u8]) -> Result<Vec<u8>, Broke> {
     let mut sealed = vec![0u8; MOST_NOISE_BYTES];
     let length = transport
         .write_message(plain, &mut sealed)
@@ -344,7 +344,7 @@ fn seal(transport: &mut snow::TransportState, plain: &[u8]) -> Result<Vec<u8>, B
 }
 
 /// `bytes` with their length before them, as a big-endian `u16`.
-fn framed(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn framed(bytes: &[u8]) -> Vec<u8> {
     let length = u16::try_from(bytes.len()).unwrap_or(u16::MAX);
     let mut said = Vec::with_capacity(2 + bytes.len());
     said.extend_from_slice(&length.to_be_bytes());

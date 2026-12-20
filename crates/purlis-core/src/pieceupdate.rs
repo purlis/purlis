@@ -693,19 +693,42 @@ fn brought_up(
             "{base} is the folder's own branch: name the branch it is to be brought up to"
         ));
     }
-    let named = worktree::fresh::named(&here.clone, &base).map_err(|e| e.to_string())?;
+    let named = named_or_fetched(piece, here, &base, reach)?;
     if named.branch == here.branch {
         return Err(format!(
             "{base} follows the folder's own branch: name the branch it is to be brought up to"
         ));
     }
     let remote = match &named.tracking {
-        Some((remote, _)) => Some(remote.clone()),
-        None => remote_of(&here.clone, &named.branch),
+        Some((remote, tracking)) => {
+            let prefix = format!("refs/remotes/{remote}/");
+            let branch = tracking.strip_prefix(&prefix).unwrap_or(&named.branch);
+            Some((remote.clone(), branch.to_owned()))
+        }
+        None => remote_of(&here.clone, &named.branch).map(|remote| {
+            let branch = on_remote(&here.clone, &named.branch, &remote);
+            (remote, branch)
+        }),
     };
-    if let Some(remote) = remote {
-        crate::repocmd::sync::fetch_remote(piece.root, &here.clone, &remote, reach.hosts)
-            .map_err(|why| format!("{why}. Nothing was moved"))?;
+    // The remote and the branches of it fetched: the base's, and the folder's own where it goes
+    // to the same remote, whose lease reads it.
+    let fetched = remote.map(|(remote, base_there)| {
+        let own = (remote_of(&here.clone, &here.branch).as_deref() == Some(remote.as_str()))
+            .then(|| on_remote(&here.clone, &here.branch, &remote));
+        let mut branches = vec![base_there];
+        branches.extend(own);
+        (remote, branches)
+    });
+    if let Some((remote, branches)) = &fetched {
+        let branches: Vec<&str> = branches.iter().map(String::as_str).collect();
+        crate::repocmd::sync::fetch_branches(
+            piece.root,
+            &here.clone,
+            remote,
+            &branches,
+            reach.hosts,
+        )
+        .map_err(|why| format!("{why}. Nothing was moved"))?;
     }
     let fresh = worktree::fresh::bring_up_named(&here.clone, &named).map_err(|e| e.to_string())?;
     for note in fresh.notes {
@@ -716,6 +739,20 @@ fn brought_up(
         .instead
         .clone()
         .unwrap_or_else(|| name::as_ref(&named.branch));
+    // A clone cut to its tips holds where the folder and its base part (#10067).
+    if let Some((remote, branches)) = &fetched {
+        let branches: Vec<&str> = branches.iter().map(String::as_str).collect();
+        crate::repocmd::sync::joined(
+            piece.root,
+            &here.clone,
+            &here.folder,
+            remote,
+            &branches,
+            ("HEAD", &onto),
+            reach.hosts,
+        )
+        .map_err(|why| format!("{why}. Nothing was moved"))?;
+    }
     // **A chat's update never takes its branch's own remote copy** (#8356), by any base: a name
     // a chat cut before someone else pushed it would otherwise land the folder on their very
     // commits, and the folder would pass for that pull request's holder.
@@ -878,7 +915,8 @@ fn start_clone(
     let branch = &here.branch;
     let none = format!("{label} has no remote to update {branch} from");
     let remote = remote_or_why(&here.clone, at.repo, branch, none)?;
-    crate::repocmd::sync::fetch_remote(at.root, &here.clone, &remote, reach.hosts)
+    let there = on_remote(&here.clone, branch, &remote);
+    crate::repocmd::sync::fetch_branches(at.root, &here.clone, &remote, &[&there], reach.hosts)
         .map_err(|why| format!("{why}. Nothing was moved"))?;
     let up = upstream_of(&here.clone, branch, &remote);
     if commit_of(&here.folder, &up).is_none() {
@@ -886,6 +924,17 @@ fn start_clone(
             "{remote} has no branch {branch} that {label} follows, so nothing was moved"
         ));
     }
+    // A clone cut to its tips holds where its branch and the remote's part (#10067).
+    crate::repocmd::sync::joined(
+        at.root,
+        &here.clone,
+        &here.folder,
+        &remote,
+        &[&there],
+        ("HEAD", &up),
+        reach.hosts,
+    )
+    .map_err(|why| format!("{why}. Nothing was moved"))?;
     let shown = up.strip_prefix("refs/remotes/").unwrap_or(&up).to_owned();
     match rebased(
         at.root,
@@ -925,6 +974,39 @@ fn upstream_of(clone: &Path, branch: &str, remote: &str) -> String {
         }
         _ => format!("refs/remotes/{remote}/{branch}"),
     }
+}
+
+/// **What `base` names in the folder's clone** ([`worktree::fresh::named`]), and where a clone cut
+/// to its tips has no branch of that name (#10022, #10067), the remote's branch `base`, fetched
+/// into its remote-tracking branch and named as it (`origin/main`, #8365).
+fn named_or_fetched(
+    piece: &Piece,
+    here: &Here,
+    base: &str,
+    reach: &Reach,
+) -> Result<worktree::fresh::Named, String> {
+    let refused = match worktree::fresh::named(&here.clone, base) {
+        Ok(named) => return Ok(named),
+        Err(refused) => refused.to_string(),
+    };
+    if !crate::repocmd::sync::shallow(&here.clone) {
+        return Err(refused);
+    }
+    let Some(remote) = remote_of(&here.clone, base) else {
+        return Err(refused);
+    };
+    crate::repocmd::sync::fetch_branches(piece.root, &here.clone, &remote, &[base], reach.hosts)
+        .map_err(|why| format!("{why}. Nothing was moved"))?;
+    worktree::fresh::named(&here.clone, &format!("{remote}/{base}")).map_err(|_| refused)
+}
+
+/// The name on `remote` of the branch that `branch` of `clone` follows (#10067): its upstream's,
+/// where that is a remote-tracking branch of `remote`, else its own.
+fn on_remote(clone: &Path, branch: &str, remote: &str) -> String {
+    let up = upstream_of(clone, branch, remote);
+    up.strip_prefix(&format!("refs/remotes/{remote}/"))
+        .unwrap_or(branch)
+        .to_owned()
 }
 
 /// Refused where git has an operation stopped in the folder, or where it holds uncommitted
@@ -2260,27 +2342,63 @@ fn fetched_piece(
 ) -> Result<u8, String> {
     let label = &here.label;
     let recorded = worktree::recorded_base(&here.clone, &here.branch);
-    let mut remotes: Vec<String> = Vec::new();
-    if let Some(named) = recorded
-        .as_deref()
-        .and_then(|base| worktree::fresh::named(&here.clone, base).ok())
+    // Each remote, with the branches of it this folder reads: its base's and its own.
+    let mut remotes: Vec<(String, Vec<String>)> = Vec::new();
+    let mut wants = |remote: String, branch: String| match remotes
+        .iter_mut()
+        .find(|(named, _)| *named == remote)
     {
-        remotes.extend(match &named.tracking {
-            Some((remote, _)) => Some(remote.clone()),
-            None => remote_of(&here.clone, &named.branch),
-        });
+        Some((_, branches)) => branches.push(branch),
+        None => remotes.push((remote, vec![branch])),
+    };
+    let named = recorded.as_deref().and_then(|base| {
+        let named = worktree::fresh::named(&here.clone, base).ok();
+        // A clone cut to its tips holds no branch but the folder's (#10022): its base is the
+        // remote's, fetched as its remote-tracking branch.
+        if named.is_none()
+            && crate::repocmd::sync::shallow(&here.clone)
+            && let Some(remote) = remote_of(&here.clone, base)
+        {
+            wants(remote, base.to_owned());
+        }
+        named
+    });
+    if let Some(named) = named {
+        match &named.tracking {
+            Some((remote, tracking)) => {
+                let prefix = format!("refs/remotes/{remote}/");
+                let branch = tracking.strip_prefix(&prefix).unwrap_or(&named.branch);
+                wants(remote.clone(), branch.to_owned());
+            }
+            None => {
+                if let Some(remote) = remote_of(&here.clone, &named.branch) {
+                    let branch = on_remote(&here.clone, &named.branch, &remote);
+                    wants(remote, branch);
+                }
+            }
+        }
     }
-    if !here.branch.is_empty() {
-        remotes.extend(remote_of(&here.clone, &here.branch));
+    if !here.branch.is_empty()
+        && let Some(remote) = remote_of(&here.clone, &here.branch)
+    {
+        let branch = on_remote(&here.clone, &here.branch, &remote);
+        wants(remote, branch);
     }
-    remotes.dedup();
     if remotes.is_empty() {
         return Err(format!("{label} has no remote to fetch"));
     }
-    for remote in &remotes {
-        crate::repocmd::sync::fetch_remote(piece.root, &here.clone, remote, reach.hosts)
-            .map_err(|why| format!("{why}. Nothing was moved"))?;
+    for (remote, branches) in &remotes {
+        let branches: Vec<&str> = branches.iter().map(String::as_str).collect();
+        crate::repocmd::sync::fetch_branches(
+            piece.root,
+            &here.clone,
+            remote,
+            &branches,
+            reach.hosts,
+        )
+        .map_err(|why| format!("{why}. Nothing was moved"))?;
     }
+    let remotes: Vec<String> = remotes.into_iter().map(|(remote, _)| remote).collect();
     say(Say::Done(
         format!(
             "{label}: fetched {}. Nothing else moved",
@@ -2307,7 +2425,10 @@ fn fetched_clone(
     };
     let none = format!("{label} has no remote to fetch");
     let remote = remote_or_why(&here.clone, at.repo, branch, none)?;
-    crate::repocmd::sync::fetch_remote(at.root, &here.clone, &remote, reach.hosts)
+    // A detached clone follows no branch: where it is shallow, no branch of it is fetched.
+    let there = (!here.branch.is_empty()).then(|| on_remote(&here.clone, branch, &remote));
+    let branches: Vec<&str> = there.iter().map(String::as_str).collect();
+    crate::repocmd::sync::fetch_branches(at.root, &here.clone, &remote, &branches, reach.hosts)
         .map_err(|why| format!("{why}. Nothing was moved"))?;
     say(Say::Done(
         format!("{label}: fetched {remote}. Nothing else moved").into(),
@@ -2383,8 +2504,15 @@ fn pushed(
         ));
     }
     // Fetched first, so the lease and the scan read what the remote has now.
-    crate::repocmd::sync::fetch_remote(piece.root, &here.clone, &remote, reach.hosts)
-        .map_err(|why| format!("{why}. Nothing was pushed"))?;
+    let there = on_remote(&here.clone, branch, &remote);
+    crate::repocmd::sync::fetch_branches(
+        piece.root,
+        &here.clone,
+        &remote,
+        &[&there, &default],
+        reach.hosts,
+    )
+    .map_err(|why| format!("{why}. Nothing was pushed"))?;
     let (_, helper) =
         crate::repocmd::sync::reach(piece.root, &here.clone, &remote, reach.hosts, true)?;
     let local_ref = name::as_ref(branch);

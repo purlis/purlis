@@ -120,14 +120,19 @@ pub async fn sandbox_levels_waiting(
 
 /// Confirms `level`, the level the row showed for `persona` (the project's for `None`), as
 /// yours: refused where the file no longer says it.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn confirm_sandbox_level(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     persona: Option<String>,
     level: String,
 ) -> Result<String, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     let shown = personal::Choice::of_word(&level)
         .ok_or_else(|| format!("'{}' is not a level", level.escape_debug()))?;

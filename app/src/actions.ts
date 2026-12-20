@@ -760,12 +760,12 @@ export type Does =
    *  the move are the core's (`workspace_rename`, `wscmd::rename`), as they are for
    *  `charter workspace rename` (charter#367). */
   | { verb: "renameWorkspace"; workspace: string }
-  /** Opens the Settings tab (SE-16) at the focused level (SE-23): the focused workspace's, else
-   *  the project in front's, else You. It writes nothing by itself: a value is changed on the
-   *  tab. */
-  | { verb: "openSettingsTab" }
-  /** Opens the Settings tab at the You level (SE-23): this machine's settings, whatever is
-   *  focused, so they stay one palette row away while a project is in front (V89c). */
+  /** Shows Settings over the window (SE-16) at the focused level (SE-23): the focused
+   *  workspace's, else the project in front's, else You. It writes nothing by itself: a value
+   *  is changed in Settings. */
+  | { verb: "showSettingsAtFocus" }
+  /** Shows Settings at the You level (SE-23): this machine's settings, whatever is focused, so
+   *  they stay one palette row away while a project is in front (V89c). */
   | { verb: "openYourSettings" }
   | { verb: "addDockerPool" }
   | { verb: "addClusterPool" }
@@ -1489,9 +1489,9 @@ export type Doing = {
   switchLive: (workspace: string) => void;
   /** Opens the rename dialog for one workspace. Nothing is renamed until it is answered. */
   renameWorkspace: (workspace: string) => void;
-  /** Opens the Settings tab at the focused level, or brings forward the one already open. */
-  openSettingsTab: () => void;
-  /** Opens the Settings tab at the You level, or brings forward the one already open. */
+  /** Shows Settings over the window at the focused level. */
+  showSettingsAtFocus: () => void;
+  /** Shows Settings over the window at the You level. */
   openYourSettings: () => void;
   /** Asks the focused workspace's reads again — the plane's, git's and the forge cache's —
    *  after one was refused (#1244): the explorer's Read again. */
@@ -2866,7 +2866,7 @@ export function catalogue(now: Now): Offer[] {
   // You, which is the machine's and not a project's, so the row is there with no project open
   // too, as `extensions.show` is. The app menu's Settings… (`⌘,`) runs the same verb.
   offers.push({
-    ...can("settings.show", "Settings…", { verb: "openSettingsTab" }),
+    ...can("settings.show", "Settings…", { verb: "showSettingsAtFocus" }),
     note: "At the workspace you are in, else the project, else this machine's.",
     plus: PLUS_VIEWS,
   });
@@ -4340,8 +4340,8 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
     case "renameWorkspace":
       doing.renameWorkspace(does.workspace);
       return DID;
-    case "openSettingsTab":
-      doing.openSettingsTab();
+    case "showSettingsAtFocus":
+      doing.showSettingsAtFocus();
       return DID;
     case "openYourSettings":
       doing.openYourSettings();

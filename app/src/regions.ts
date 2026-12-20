@@ -13,7 +13,15 @@ import {
   type ViewPlace,
 } from "./sideViews";
 import { commands } from "./bindings";
-import { forgetTextSizes, onTextSizes, textSizes, type TextSizes } from "./textSize";
+import { listen, thisWindow, untilStopped } from "./here";
+import {
+  forgetTextSizes,
+  keepTextSizes,
+  loadText,
+  onTextSizes,
+  textSizes,
+  type TextSizes,
+} from "./textSize";
 import { CHATS_LIST, type ChatsListPrefs } from "./chatsListPrefs";
 import { YOUR_EDITOR } from "./yourEditor";
 import { RAIL_MODE } from "./railMode";
@@ -40,7 +48,13 @@ import { forgetEntering } from "./settings/entering";
 import { forgetDismissals } from "./dismissals";
 import type { YourEditor } from "./bindings";
 import type { GroupId } from "./skillsListing";
-import { atCreation, onLayoutMovedAside, sayAboutThisMachine, type Reading } from "./windowprefs";
+import {
+  aboutThisMachine,
+  atCreation,
+  onLayoutMovedAside,
+  sayAboutThisMachine,
+  type Reading,
+} from "./windowprefs";
 
 /**
  * **The window's layout is data** (ADR 0038, charter-app#141 for the four regions
@@ -629,6 +643,27 @@ type Document = {
   settings?: { folded: string[] };
 };
 
+/** A key of {@link Document} a window changes: every field but the version, which each write
+ *  names. */
+type Key = Exclude<keyof Document, "version">;
+
+/**
+ * **What a window writes** (#9988): the version it writes in, and only the keys it changed, each
+ * with what it holds now, or `null` where it is back at its default and the file leaves it out.
+ * The core writes them into the file under its lock and keeps every other key as the file has
+ * it, so a window never puts back its stale copy of what another window changed.
+ */
+export type Patch = { version: typeof VERSION } & { [K in Key]?: Document[K] | null };
+
+/** **A layout changed** (#9988): told to every window by the core's `write_layout` command, under
+ *  the file's lock once a write landed, so each other window takes the keys into its own copy and
+ *  the stores that read them, in the order the file took them. A write a session link's client
+ *  made is told too, from a label no window has. */
+export const LAYOUT_CHANGED = "layout-changed";
+
+/** What {@link LAYOUT_CHANGED} carries: the window that wrote, and what it wrote. */
+export type LayoutChanged = { from: string; patch: Patch };
+
 /** One project's entry: its own arrangement, once it has one, and what its views keep
  *  (`projectViews.ts`, B-11). */
 type ProjectEntry = { regions?: Arrangement } & Partial<Record<Facet, unknown>>;
@@ -680,7 +715,7 @@ export function useArrangement(project?: string): {
     (how: (was: Arrangement) => Arrangement) => {
       setArrangement((was) => {
         const next = how(was);
-        remember(next, project);
+        remember(["regions", "projects"], next, project);
         return next;
       });
     },
@@ -1012,33 +1047,87 @@ function projectsSent(): Record<string, ProjectEntry> | undefined {
 const bytesOf = (value: unknown): number =>
   new TextEncoder().encode(JSON.stringify(value, null, 2)).length;
 
+/** The keys `keys` of the document as it stands, for {@link remember}: a key the document leaves
+ *  out is `null`, which takes it out of the file. The projects are never all taken out: a window
+ *  that sends none has changed none. */
+function patchOf(keys: readonly Key[], regions: Arrangement): Patch {
+  const whole: Partial<Record<Key, unknown>> = asDocument(regions);
+  const patch: Record<string, unknown> = { version: VERSION };
+  for (const key of keys) {
+    const held = whole[key];
+    if (held !== undefined) patch[key] = held;
+    else if (key !== "projects") patch[key] = null;
+  }
+  return patch as Patch;
+}
+
+/** Whether the window is taking in another window's change (#9988), when nothing it hears is
+ *  written again. */
+let hearing = false;
+
 /**
- * A text size changed: the file is rewritten with it, and with the arrangement as it stands —
+ * **Takes in what other windows write** (#9988), from now until the answered stop: each
+ * {@link LAYOUT_CHANGED} told by another window puts its text sizes and preferences in force here,
+ * in this window's copy and in the stores that read them, and writes nothing. The arrangement
+ * and the projects' entries are each window's own, and are not taken in. Called once by
+ * `main.tsx`.
+ */
+export function listenForLayoutChanges(): () => void {
+  return untilStopped(
+    listen<LayoutChanged>(LAYOUT_CHANGED, ({ payload }) => {
+      if (payload.from !== thisWindow()) heardElsewhere(payload.patch);
+    }),
+  );
+}
+
+function heardElsewhere(patch: Patch): void {
+  // Read as a document is: a key at its default is one the document leaves out.
+  const document = Object.fromEntries(Object.entries(patch).filter(([, held]) => held !== null));
+  hearing = true;
+  try {
+    if (Object.prototype.hasOwnProperty.call(patch, "text"))
+      keepTextSizes(loadText(document).sizes);
+    for (const pref of LAYOUT_PREFS)
+      if (Object.prototype.hasOwnProperty.call(patch, pref.key)) pref.heard(document);
+  } finally {
+    hearing = false;
+  }
+}
+
+/**
+ * A text size changed: the sizes are written, and nothing else (#9988) —
  * **once the sizes settle**, not per step. A slider dragged from 10 to 24 is fourteen changes
  * in a second, each drawn at once; the file only needs the last.
  */
 export const TEXT_WRITE_SETTLES_MS = 300;
 let textWrite: ReturnType<typeof setTimeout> | undefined;
 onTextSizes(() => {
+  if (hearing) return;
   clearTimeout(textWrite);
-  textWrite = setTimeout(() => remember(remembered()), TEXT_WRITE_SETTLES_MS);
+  textWrite = setTimeout(() => remember(["text"]), TEXT_WRITE_SETTLES_MS);
 });
 
 /** One of the preferences the file keeps beside the arrangement changed: your editor (RC-20),
  *  how the Chats list is drawn (#1499), Explorer's folded sections (#1677). One change, written
- *  at once. */
-for (const pref of LAYOUT_PREFS) pref.on(() => remember(remembered()));
+ *  at once, as its one key. One heard from another window is that window's write, not this
+ *  one's. */
+for (const pref of LAYOUT_PREFS)
+  pref.on(() => {
+    if (!hearing) remember([pref.key]);
+  });
 
 /** Use the default layout leaves screen-reader mode on (D-629-6, #629), and for the next launch
  *  too: the file it was kept in was just moved aside, so a new one carrying it is written at
  *  once. Otherwise a person who tidied their panes would relaunch to a terminal that no longer
  *  reads to them, unless some other change happened to write the file first. */
 onLayoutMovedAside(() => {
-  if (SCREEN_READER.value()) remember(remembered());
+  if (SCREEN_READER.value()) remember([SCREEN_READER.key]);
 });
 
-/** What a view keeps for a project changed (B-11, #1686): one change, written at once. */
-onProjectViews(() => remember(remembered()));
+/** What a view keeps for a project changed (B-11, #1686): one change, written at once, with the
+ *  keys of the file it changed alongside (a fold in a project folds the machine's sections too,
+ *  `explorerSections.ts`). */
+onProjectViews((_, alongside) => remember(["projects", ...(alongside as readonly Key[])]));
 
 /** Every write, in the order the window made it. Tauri runs commands on a thread pool, and two
  *  writes that raced there could land the older one last. */
@@ -1277,14 +1366,20 @@ function onDisk(arrangement: Arrangement): Arrangement {
 }
 
 /**
- * Keeps the arrangement: for the rest of this launch at once, and in the file behind it.
+ * Keeps the arrangement: for the rest of this launch at once, and in the file behind it, where
+ * only `keys` are written, the keys the change changed (#9988). Once the write lands the core
+ * tells every window ({@link LAYOUT_CHANGED}).
  *
  * A write that fails is said in the Inbox and costs nothing else: the window keeps
- * drawing what the operator did, and only the next launch would not know. A write that lands
- * takes back whatever the Inbox was saying about the file, because the file is now one this
- * window wrote.
+ * drawing what the operator did, and only the next launch would not know. While the Inbox says
+ * anything about the file, each write carries the arrangement too, and one that lands takes the
+ * word back, because the file's arrangement is now one this window wrote.
  */
-function remember(arrangement: Arrangement, project?: string): void {
+function remember(
+  keys: readonly Key[],
+  arrangement: Arrangement = remembered(),
+  project?: string,
+): void {
   changed = arrangement;
   if (project !== undefined) {
     // Last changed last, so the bound lets go of the project arranged longest ago.
@@ -1293,7 +1388,15 @@ function remember(arrangement: Arrangement, project?: string): void {
     touch(project);
     if (changedIn.size > MOST_PROJECTS) changedIn.delete(changedIn.keys().next().value as string);
   }
-  const text = JSON.stringify(asDocument(arrangement));
+  // While the Inbox says anything about the file, the write carries the arrangement drawn: the
+  // word said the next change replaces the file, and only a write with `regions` is one the word
+  // can be taken back for.
+  const said = aboutThisMachine().some((one) => one.subject === "layout");
+  const patch = patchOf(
+    said && !keys.includes("regions") ? [...keys, "regions"] : keys,
+    arrangement,
+  );
+  const text = JSON.stringify(patch);
   writing = writing.then(async () => {
     const kept = await commands
       .writeLayout(text)
@@ -1304,7 +1407,7 @@ function remember(arrangement: Arrangement, project?: string): void {
         detail: `purlis could not keep the layout: ${kept.error}`,
         remedy: "the window keeps it until you quit; the next launch starts from the last one kept",
       });
-    } else {
+    } else if (patch.regions !== undefined) {
       sayAboutThisMachine("layout", undefined);
     }
   });

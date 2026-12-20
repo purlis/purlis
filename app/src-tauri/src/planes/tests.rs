@@ -44,6 +44,7 @@ fn a_change_the_watch_tells_is_in_the_sidebars_model_before_the_window_hears_it(
         Arc::default(),
         root.clone(),
         Arc::default(),
+        a_noticed(&root),
         {
             let model = Arc::clone(&model);
             let heard = Arc::clone(&heard);
@@ -84,6 +85,7 @@ fn only_a_change_to_the_instructions_makes_the_chats_read_their_skills_again() {
         Arc::default(),
         root.clone(),
         Arc::clone(&skills_now),
+        a_noticed(&root),
         {
             let skills_now = Arc::clone(&skills_now);
             let heard = Arc::clone(&forgotten_when_told);
@@ -121,6 +123,7 @@ fn a_workspaces_skill_settings_changing_makes_the_chats_read_their_skills_again(
         Arc::default(),
         root.clone(),
         Arc::clone(&skills_now),
+        a_noticed(&root),
         Arc::new(|_, _| {}),
     );
     let plane: PlaneId =
@@ -12692,4 +12695,9 @@ fn a_phones_message_names_the_chat_by_the_id_its_session_host_lists_it_by() {
     drop(held);
     drop(planes);
     drop(runtime);
+}
+
+/// A project's Stuck? and Notices, told to nobody: for [`applying`].
+fn a_noticed(root: &std::path::Path) -> Arc<crate::stuck::Noticed> {
+    Arc::new(crate::stuck::Noticed::new(PlaneId::for_tests(root)))
 }

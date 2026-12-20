@@ -3,7 +3,7 @@
 
 import { $, browser, expect } from "@wdio/globals";
 import { closesTheTabsItOpens } from "../reach.js";
-import { SETTINGS_GROUPS, openProjectSettings } from "../settingsTab.js";
+import { SETTINGS_GROUPS, openProjectSettings } from "../settings.js";
 import { theWindowHoldsTheRail, WINDOW_1280, windowAt } from "../rail.js";
 
 /**
@@ -28,8 +28,8 @@ import { theWindowHoldsTheRail, WINDOW_1280, windowAt } from "../rail.js";
  *
  * What jsdom cannot say: where WebKit lays these out. Ranges, never exact pixels.
  * `SettingsPage.test.tsx` holds the behaviour. **Nothing is written** but the fold of a group,
- * which the layout file keeps and the spec puts back as it was; it closes the Settings tab it
- * opened.
+ * which the layout file keeps and the spec puts back as it was; it leaves Settings, which it
+ * opened, with Done.
  */
 
 const SET = "[memory] share";

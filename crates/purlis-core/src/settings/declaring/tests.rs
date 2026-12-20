@@ -242,3 +242,187 @@ fn nothing_the_report_held_that_failed_reaches_what_is_shown() {
     let said = format!("{shown:?}");
     assert!(!said.contains(marker), "{said}");
 }
+
+/// **The line the Notice shows, once in the project's file under its table, declares the
+/// program** (#10010), read as a runner reads a persona's tools before it refuses a run: so the
+/// window can drop the Notice by the same reading. Under another persona it declares nothing.
+#[test]
+fn the_line_shown_declares_the_program_once_it_is_in_the_project_file_under_its_table() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("charter.toml");
+    std::fs::write(&manifest, "[sandbox]\nmode = \"on\"\n").unwrap();
+    let shown = any_vault(
+        "devops",
+        &asked("psql", "db", vec![value("PGPASSWORD", "pass", "env")]),
+    );
+    assert!(!declared(project.path(), "devops", "psql"), "not yet");
+
+    std::fs::write(
+        &manifest,
+        format!(
+            "[sandbox]\nmode = \"on\"\n\n{}\n{}\n",
+            shown.table,
+            shown.line.expect("a line")
+        ),
+    )
+    .unwrap();
+
+    assert!(declared(project.path(), "devops", "psql"));
+    assert!(
+        declared(project.path(), "devops", "/usr/local/bin/psql"),
+        "by its file name"
+    );
+    assert!(
+        !declared(project.path(), "ops", "psql"),
+        "another persona's"
+    );
+    assert!(
+        !declared(project.path(), "devops", "pg_dump"),
+        "another program"
+    );
+}
+
+/// **What only looks like the line declares nothing** (#10010): commented out, under a table of
+/// a persona whose name starts the same, for a program whose name starts the same, or in a file
+/// that never turned the sandbox on. The Notice stays for each.
+#[test]
+fn a_line_that_only_looks_like_the_declaration_declares_nothing() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("charter.toml");
+    let line = r#"psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }"#;
+    let look_alikes = [
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n# {line}\n"),
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops-old.tools]\n{line}\n"),
+        format!(
+            "[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{}\n",
+            line.replacen("psql", "psql2", 1)
+        ),
+        // No `mode`: the sandbox was never turned on, so no policy is in force (a mode other than
+        // "on" is read as on).
+        format!("[sandbox.personas.devops.tools]\n{line}\n"),
+    ];
+    for text in look_alikes {
+        std::fs::write(&manifest, &text).unwrap();
+        assert!(!declared(project.path(), "devops", "psql"), "{text}");
+    }
+    // And the line itself does, so the look-alikes above fail for what they change.
+    std::fs::write(
+        &manifest,
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{line}\n"),
+    )
+    .unwrap();
+    assert!(declared(project.path(), "devops", "psql"));
+}
+
+/// **The line in place waits for this machine's Allow, and only that Allow arms it** (#10050):
+/// read as Settings' Allow of the persona's hosts and tools is kept, for the list as it is now.
+/// A list changed since waits for the Allow again, and another persona's tools never stand in.
+#[test]
+fn a_declared_line_waits_for_the_allow_and_is_armed_once_the_list_as_it_is_is_allowed() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("charter.toml");
+    let line = r#"psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }"#;
+    std::fs::write(&manifest, "[sandbox]\nmode = \"on\"\n").unwrap();
+    assert_eq!(
+        standing(project.path(), "devops", "psql"),
+        Standing::Undeclared
+    );
+
+    let declared = format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{line}\n");
+    std::fs::write(&manifest, &declared).unwrap();
+    assert_eq!(
+        standing(project.path(), "devops", "psql"),
+        Standing::WaitsForTheAllow
+    );
+
+    let allow = |root: &Path| {
+        let shown = crate::sandbox::persona::shown(root)
+            .into_iter()
+            .find(|one| one.persona == "devops")
+            .expect("devops's list is shown for its Allow");
+        crate::sandbox::local::allow_persona_hosts(root, "devops", &shown.digest).unwrap();
+    };
+    allow(project.path());
+    assert_eq!(standing(project.path(), "devops", "psql"), Standing::Armed);
+    assert_eq!(
+        standing(project.path(), "ops", "psql"),
+        Standing::Undeclared,
+        "another persona's"
+    );
+
+    // Another tool joins the list: the Allow kept is of the old one, so it grants nothing.
+    std::fs::write(
+        &manifest,
+        format!(
+            "{declared}pg_dump = {{ vault = \"db\", as = \"PGPASSWORD env\", key = \"pass\" }}\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        standing(project.path(), "devops", "psql"),
+        Standing::WaitsForTheAllow
+    );
+}
+
+/// **A policy that forbids a persona's tools holds the line, Allow or not** (#10050): no Allow
+/// would arm it, so it never reads as waiting for one.
+#[test]
+fn a_declared_line_a_policy_forbids_is_held_and_never_waits_for_the_allow() {
+    let project = tempfile::tempdir().unwrap();
+    let line = r#"psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }"#;
+    std::fs::write(
+        project.path().join("charter.toml"),
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{line}\n"),
+    )
+    .unwrap();
+    crate::sandbox::policy::set_for_this_test(crate::sandbox::policy::Locks::parse(
+        r#"{"sandbox": {"persona-tools": false}}"#,
+        Path::new("/etc/purlis/policy.json"),
+    ));
+    let held = standing(project.path(), "devops", "psql");
+    crate::sandbox::policy::set_for_this_test(crate::sandbox::policy::Locks::none());
+    assert_eq!(held, Standing::Held);
+    assert_eq!(
+        standing(project.path(), "devops", "psql"),
+        Standing::WaitsForTheAllow,
+        "the policy lifted, only the Allow is left"
+    );
+}
+
+/// **Reading where the line stands takes no Allow away** (#10050): an Allow of a list that has
+/// changed since is not marked changed by the read, so the list coming back finds it in force.
+#[test]
+fn reading_where_a_line_stands_marks_no_allow_changed() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("charter.toml");
+    let line = r#"psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }"#;
+    let declared = format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{line}\n");
+    std::fs::write(&manifest, &declared).unwrap();
+    let shown = crate::sandbox::persona::shown(project.path())
+        .into_iter()
+        .find(|one| one.persona == "devops")
+        .expect("devops's list is shown for its Allow");
+    crate::sandbox::local::allow_persona_hosts(project.path(), "devops", &shown.digest).unwrap();
+
+    // A branch whose list differs, read while it is checked out.
+    std::fs::write(
+        &manifest,
+        format!(
+            "{declared}pg_dump = {{ vault = \"db\", as = \"PGPASSWORD env\", key = \"pass\" }}\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        standing(project.path(), "devops", "psql"),
+        Standing::WaitsForTheAllow
+    );
+
+    std::fs::write(&manifest, &declared).unwrap();
+    assert_eq!(standing(project.path(), "devops", "psql"), Standing::Armed);
+    assert!(
+        crate::sandbox::local::allowed_persona_hosts(project.path())
+            .iter()
+            .all(|one| !one.changed),
+        "the Allow was not marked changed"
+    );
+}

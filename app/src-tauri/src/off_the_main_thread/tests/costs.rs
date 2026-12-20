@@ -642,6 +642,9 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // A press on a chat in another window of the project (#4768): the core's layout
             // read in memory, that window brought forward and told, as `show_window_holding`.
             "press_elsewhere",
+            // Settings asked in the holder (#10012): the holding window read in memory, brought
+            // forward and told, as `show_window_holding`.
+            "ask_settings_in_holder",
             "restart_on_the_session_bus",
             "restart_to_update",
             "restart_to_update_choosing",

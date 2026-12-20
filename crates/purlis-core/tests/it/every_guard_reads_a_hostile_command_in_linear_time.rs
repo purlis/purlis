@@ -909,6 +909,19 @@ fn shapes(deep: usize) -> Vec<Shape> {
                 fill(&format!("{unit}\n"), b)
             }),
         ),
+        (
+            // A reading that knows no comment takes the comment's quote for one that never
+            // closes, and folds every line after it into one command line: whether the quote is
+            // still open is read as each line comes, not again of all the lines before it
+            // (#9963, about 6.7 s at 280 KB in release).
+            "a quote in a comment before a heredoc of many lines",
+            Box::new(|b| {
+                format!(
+                    "# it's\ncat <<EOF\n{}EOF\ngh pr merge 5\n",
+                    fill("  some text on a line\n", b)
+                )
+            }),
+        ),
     ]
 }
 

@@ -7,9 +7,11 @@
 //! **The link's first bytes are the client protocol's magic**, and a link that opens with any
 //! other ends. There is no way from here to the session protocol.
 //!
-//! **The link ends at once as its phone is removed**: that is waited for beside everything else,
-//! so a link whose phone reads nothing, or whose host is writing to it, ends all the same. An
-//! action it had begun is judged again as it is carried out, and finds no record.
+//! **The link ends as its phone is removed**, once the outcome of each action the phone had begun
+//! is written, so a phone that removed itself hears that it did. That is waited for beside
+//! everything else, and for [`LAST_WORDS`] at most, so a link whose phone reads nothing, or whose
+//! host is writing to it, ends all the same. An action it had begun is judged again as it is
+//! carried out, and finds no record.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -48,8 +50,8 @@ pub(crate) struct Pace {
     /// lately.
     pub(crate) attends_every: Duration,
     /// How long after its phone was last heard, by any frame of its link, a phone that follows
-    /// has the person: its link pings while its app runs, and sends nothing while it is
-    /// suspended or its network is gone.
+    /// has the person: the home's link pings it every 10 seconds, and it answers each ping
+    /// while its app runs, and nothing while it is suspended or its network is gone.
     pub(crate) heard_within: Duration,
     /// How long one write to the phone may take before its link ends: a phone that takes in
     /// nothing holds no link for ever.
@@ -57,8 +59,8 @@ pub(crate) struct Pace {
 }
 
 impl Default for Pace {
-    /// Said again every 10 seconds, heard within 25, so through one lost ping of the link's
-    /// every 10 (`hostlink::Liveness`), and a write within 20.
+    /// Said again every 10 seconds, heard within 25, so through one lost answer to the link's
+    /// ping every 10 (`hostlink::Liveness`), and a write within 20.
     fn default() -> Pace {
         Pace {
             attends_every: Duration::from_secs(10),
@@ -75,6 +77,9 @@ const MOST_AT_WORK: usize = 8;
 /// and its chats.
 const MOST_HOME_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
+/// The longest a link whose phone was removed is kept open to write what the phone had begun.
+const LAST_WORDS: Duration = Duration::from_secs(1);
+
 /// **Serves `linked` over `io`** until either side ends it or its phone is removed.
 pub(crate) async fn serve<S>(
     hosting: Hosting,
@@ -86,16 +91,19 @@ pub(crate) async fn serve<S>(
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
-    let device = linked.device.clone();
+    let (device, link) = (linked.device.clone(), linked.number);
     hosting.phone_linked(&device);
     seen(&hosting, &device, true).await;
     let served = tokio::select! {
         biased;
-        () = linked.ended() => Ok(()),
-        served = follow_and_act(&hosting, &device, io, &heard, pace) => served,
+        () = async {
+            linked.ended().await;
+            tokio::time::sleep(LAST_WORDS).await;
+        } => Ok(()),
+        served = follow_and_act(&hosting, &linked, io, &heard, pace) => served,
     };
     drop(linked);
-    hosting.phone_unlinked(&device);
+    hosting.phone_unlinked(&device, link);
     seen(&hosting, &device, false).await;
     served
 }
@@ -123,7 +131,7 @@ struct Following {
 
 async fn follow_and_act<S>(
     hosting: &Hosting,
-    device: &str,
+    linked: &Linked,
     io: S,
     heard: &Heard,
     pace: Pace,
@@ -131,6 +139,7 @@ async fn follow_and_act<S>(
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
+    let (device, link) = (linked.device.as_str(), linked.number);
     let Some(phones) = hosting.phones().cloned() else {
         return Ok(());
     };
@@ -153,11 +162,23 @@ where
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut attend = tokio::time::interval(pace.attends_every);
     attend.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // When the phone last sent a frame of the client protocol; its link hears its pings too.
+    // When the phone last sent a frame of the client protocol; its link hears its answers to
+    // the home's pings too.
     let mut said_at = tokio::time::Instant::now();
     let within = pace.write_within;
     loop {
         tokio::select! {
+            // Ended first: a removed phone is sent only the outcomes of what it had begun.
+            biased;
+            () = linked.ended() => {
+                // What the phone had begun is answered before the link ends: its own removal too.
+                while let Some(done) = at_work.join_next().await {
+                    if let Ok(said) = done {
+                        write(&mut io, &said, within).await?;
+                    }
+                }
+                return Ok(());
+            }
             frame = io.next(), if at_work.len() < MOST_AT_WORK => {
                 let Some(frame) = frame else { return Ok(()) };
                 let frame = frame?;
@@ -169,7 +190,7 @@ where
                     Ok(FromClient::Follow(follow)) => {
                         following = None;
                         // The phone follows only while its app is in front (#9757).
-                        hosting.phone_attends(device);
+                        hosting.phone_attends(device, link);
                         let sent = first(hosting, &phones, follow.since.as_ref());
                         following.replace(send(&mut io, &mut shown, sent, minor, within).await?);
                     }
@@ -223,9 +244,9 @@ where
             // and says nothing (#9757).
             _ = attend.tick(), if following.is_some() => {
                 if heard.last().max(said_at).elapsed() < pace.heard_within {
-                    hosting.phone_attends(device);
+                    hosting.phone_attends(device, link);
                 } else {
-                    hosting.phone_unheard(device);
+                    hosting.phone_unheard(device, link);
                 }
             }
         }

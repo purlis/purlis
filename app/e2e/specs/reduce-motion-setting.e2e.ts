@@ -4,7 +4,7 @@
 import { $, browser, expect } from "@wdio/globals";
 import { noDialogIsLeftUp } from "../opening.js";
 import { closesTheTabsItOpens } from "../reach.js";
-import { openProjectSettings, settingsAt } from "../settingsTab.js";
+import { openProjectSettings, settingsAt } from "../settings.js";
 
 /**
  * **purlis's own Reduce motion, applied to the whole window** (#2929, #2925, R152; WCAG 2.2
@@ -72,7 +72,7 @@ describe("purlis's own Reduce motion, across the window", function () {
     if (await $(SWITCH).isExisting()) await turn(wasOn);
   });
 
-  // Between the two: its `before` reads the strip before Settings opens, and its `after` closes
+  // Between the two: its `before` reads the strip before Settings opens, and its `after` leaves
   // Settings once the switch above is put back (mocha runs hooks of a kind in their order).
   closesTheTabsItOpens();
 

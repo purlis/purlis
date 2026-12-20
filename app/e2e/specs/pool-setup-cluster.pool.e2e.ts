@@ -25,6 +25,7 @@ import {
 } from "../reach.js";
 import { LOGS } from "../processes.js";
 import { ask } from "../switching.js";
+import { leaveSettings } from "../settings.js";
 
 /**
  * **Pool setup's cluster path, walked in the real window** (#4494): from Add a cluster pool… to
@@ -34,7 +35,8 @@ import { ask } from "../switching.js";
  * of this build's runner image made and its runner claimed, Sign-ins once the pool is marked as
  * the person's own in Settings › Pools, and a real chat started on the runner's pod, seen to start
  * by its harness's start hook there. Nothing is typed into a terminal, and no tab is opened but
- * Pool setup, Settings and Try it's own chat: a step that needed a shell would fail here.
+ * Pool setup and Try it's own chat (Settings is no tab): a step that needed a shell would fail
+ * here.
  *
  * Forge sign-in is skipped, as on Docker (`pool-setup-docker.pool.e2e.ts`): its main button
  * signs in to GitHub, which no run reaches.
@@ -210,6 +212,7 @@ describe("Pool setup on a kind cluster", () => {
     // A walk that stopped part way leaves its setup unfinished, which the next Add a pool goes
     // on with, with Start over: pressed, so the other specs of the run begin at Where.
     if (wereOpen === null) return;
+    await leaveSettings().catch(() => undefined);
     await closeTheViewTabsOpenedSince(wereOpen);
     if (walked) return;
     await runFromThePalette("Add a pool", "pool.add")
@@ -261,6 +264,8 @@ describe("Pool setup on a kind cluster", () => {
     await on("Sign-ins", MAKING);
     await press("Open Settings › Pools");
     await markAsMyOwn();
+    // Settings covers the strip (#10011): left with Done, then Pool setup's tab is pressed.
+    await leaveSettings();
     await bringForward("Pool setup");
     // Then the project's profile, kept on the runner, which says it is signed in.
     // The guide goes on from Sign-ins by itself once the profile is kept there and signed in.
@@ -286,13 +291,9 @@ describe("Pool setup on a kind cluster", () => {
 
     walked = true;
 
-    // No step opened a shell, or any tab but its own, Settings and Try it's chat.
+    // No step opened a shell, or any tab but its own and Try it's chat.
     const added = await tabsAdded();
     expect(added).toContain("Pool setup");
-    expect(
-      added.filter(
-        (tab) => tab !== "Pool setup" && tab !== "Settings" && !tab.startsWith("Try it on"),
-      ),
-    ).toEqual([]);
+    expect(added.filter((tab) => tab !== "Pool setup" && !tab.startsWith("Try it on"))).toEqual([]);
   });
 });

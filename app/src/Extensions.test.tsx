@@ -835,6 +835,34 @@ describe("the theme in force, as the core's theme engine resolves it (spec #2313
     ]);
   });
 
+  it("asks again to map a place's picks after the core refused, and not once it answered (#10003)", async () => {
+    // A refusal (another window asked, say) maps nothing, so the next draw of that place asks
+    // again; an answer settles it for the launch.
+    system(false);
+    let refuse = true;
+    const adopts: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "theme_levels_adopt") {
+        adopts.push(args);
+        return refuse
+          ? Promise.reject("refused: Settings is written only from the project window")
+          : [];
+      }
+      if (cmd === "theme_in_force") return KEEPS;
+      if (cmd === "first_frame_parts") return STAND_IN_PARTS;
+      throw new Error(`the window asked for ${cmd}, which this test did not expect`);
+    });
+    const at = { plane: "p-1" as PlaneId, workspace: "alpha" };
+    await drawThemeFor(new Set(), "brand", at);
+    await vi.waitFor(() => expect(adopts).toHaveLength(1));
+    refuse = false;
+    await drawThemeFor(new Set(), "brand", at);
+    await vi.waitFor(() => expect(adopts).toHaveLength(2));
+    await drawThemeFor(new Set(), "brand", at);
+    await drawThemeFor(new Set(), "brand", at);
+    expect(adopts).toHaveLength(2);
+  });
+
   it("crossfades a switch to another workspace's theme, and draws the first at once (#2323)", async () => {
     // `purlis-light` is not handed: the core answers it (#3034).
     core({ inForce: () => ({ ...KEEPS, theme: PURLIS_LIGHT }) });

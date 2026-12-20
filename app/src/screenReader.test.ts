@@ -95,7 +95,8 @@ describe("screen-reader mode, kept in the layout file (#629)", () => {
     setScreenReaderMode(false);
 
     await vi.waitFor(() => expect(written()).toHaveLength(2));
-    expect(written()[1]).not.toHaveProperty("screenReader");
+    // Taken out of the file (#9988): sent as null, the one key changed.
+    expect(written()[1].screenReader).toBeNull();
   });
 
   it("stays on after Use the default layout, and the new file keeps it for the next launch", async () => {

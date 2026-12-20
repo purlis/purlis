@@ -104,6 +104,10 @@ pub trait Channel: Send + Sync + 'static {
     /// No window holds the project now: its last link ended (#2006). A line handed on that
     /// waits for that window's reply is let go of, and heard by the board this channel keeps.
     fn no_window(&self) {}
+    /// **A link holds the project now** (#10009), told each time one does, outside the host's
+    /// hold: what the channel kept for a window while none held it is handed on to it now. A
+    /// channel that keeps nothing for a window ignores it.
+    fn window_holds(&self) {}
     /// **Which processes are windows this host links now**: `is_one` answers for a pid each time
     /// it is asked, and never once the host has gone. Told once, as the channel is opened. A
     /// channel that hands a window nothing over a socket of the window's own ignores it.

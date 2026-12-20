@@ -4,7 +4,7 @@
 import { $, browser, expect } from "@wdio/globals";
 import { READY } from "../harness.js";
 import { closesTheTabsItOpens } from "../reach.js";
-import { openProjectSettings } from "../settingsTab.js";
+import { leaveSettings, openProjectSettings } from "../settings.js";
 import { endChatsStartedHere, startAChat, type Started, HEAD_TASKS } from "../started.js";
 
 /**
@@ -12,7 +12,7 @@ import { endChatsStartedHere, startAChat, type Started, HEAD_TASKS } from "../st
  * WebView** (#1545 line 2; #626's train 27 follow-up 2).
  *
  * What jsdom cannot say: how the note under the limits table wraps in the page at a wide and a
- * narrow window, how the table stacks into a form at the narrowest Settings (#1859), how a task's
+ * narrow window, how the table is laid out whole at the narrowest Settings (#1859), how a task's
  * row reads "stopped at its time limit" in its tab's menu, and whether the engine's own keys
  * reach a native range, and the select's arrow its list, with nothing of the window's in the
  * way. `DispatchLimits.test.tsx`, `collections.test.ts`, `shownState.test.ts`,
@@ -91,46 +91,6 @@ async function theNote() {
   }, NOTE);
 }
 
-/** The two sidebars: each one's activity bar, and the slot it opens. */
-const SIDES = [
-  ["Navigation", "region-left"],
-  ["Attention", "region-right"],
-] as const;
-
-/**
- * Opens each sidebar that is put away, by a press of a view's icon on its activity bar, so the
- * narrowest case does not depend on what a spec run before it left (as `tab-strip-centre.e2e.ts`
- * does). Returns each icon it pressed, for {@link putAwayAgain}.
- */
-async function bothSidesOpen(): Promise<string[]> {
-  const pressed: string[] = [];
-  for (const [bar, slot] of SIDES) {
-    const side = await $(`[data-panel][id="${slot}"]`);
-    if (((await side.getSize("width")) as number) > 0) continue;
-    const icons = `[role="tablist"][aria-label="${bar}"] [role="tab"]`;
-    const open = await $(`${icons}[aria-selected="true"]`);
-    const icon = (await open.isExisting()) ? open : await $(icons);
-    const name = (await icon.getAttribute("aria-label")) ?? "";
-    await icon.click();
-    await browser.waitUntil(async () => ((await side.getSize("width")) as number) > 0, {
-      timeout: 20_000,
-      timeoutMsg: `the ${bar} side did not open when its view was pressed`,
-    });
-    pressed.push(`${bar}\u0000${name}`);
-  }
-  return pressed;
-}
-
-/** Puts away again each sidebar {@link bothSidesOpen} opened: a press of its open view. */
-async function putAwayAgain(pressed: string[]): Promise<void> {
-  for (const one of pressed) {
-    const [bar, name] = one.split("\u0000");
-    await (
-      await $(`[role="tablist"][aria-label="${bar}"] [role="tab"][aria-label="${name}"]`)
-    ).click();
-  }
-}
-
 /** The limits table where it stacks (#1859): its room, and each row's heading, boxes and words,
  *  measured; `null` where it is not drawn. */
 async function theLimitsStacked() {
@@ -144,7 +104,7 @@ async function theLimitsStacked() {
     const head = table?.querySelector("thead");
     if (!table || !room || !head) return null;
     return {
-      room: { ...box(room), width: room.clientWidth },
+      room: { ...box(room), width: room.clientWidth, needs: room.scrollWidth },
       scrolls: room.scrollWidth > room.clientWidth + 1,
       headings: getComputedStyle(head).display,
       rows: [...table.querySelectorAll("tbody tr")].map((tr) => {
@@ -163,11 +123,23 @@ async function theLimitsStacked() {
           cut: [...tr.querySelectorAll<HTMLElement>("th, td")].some(
             (cell) => cell.scrollWidth > cell.clientWidth + 1,
           ),
+          // Which cell is cut, and by how much, for the failure to say (#9998).
+          cutCells: [...tr.querySelectorAll<HTMLElement>("th, td")]
+            .filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
+            .map((cell) => ({
+              text: (cell.textContent ?? "").trim().slice(0, 40),
+              scrollWidth: cell.scrollWidth,
+              clientWidth: cell.clientWidth,
+            })),
         };
       }),
     };
   });
 }
+
+/** The widest Settings view under the cover where a settings table is its form (App.css's cover
+ *  cap, #9998). */
+const COVER_CAP = 1100;
 
 describe("the limits' lines and the set's native controls, in the real WebView", () => {
   let was = { width: 1280, height: 800 };
@@ -194,7 +166,7 @@ describe("the limits' lines and the set's native controls, in the real WebView",
     );
     await tried(() => browser.keys("Escape"));
     await tried(() => browser.setWindowSize(was.width, was.height));
-    // The chat this file started, ended by its number: the Settings tab it opened ends nothing.
+    // The chat this file started, ended by its number: Settings, which it opened, ends nothing.
     await tried(() => endChatsStartedHere([mine]));
   });
 
@@ -272,21 +244,31 @@ describe("the limits' lines and the set's native controls, in the real WebView",
     );
   }
 
-  it("stacks the limits into a form at the narrowest Settings: each row's level above its boxes, none cut (#1859)", async () => {
-    // The narrowest Settings by default: the narrowest window (1024 px, ADR 0054) with both
-    // sidebars open, whatever the specs before this one left, and put back after.
-    const opened = await bothSidesOpen();
+  it("lays the limits out whole at the narrowest Settings: a form with each row's level above its boxes, or a table, none cut (#1859)", async () => {
+    // The narrowest Settings: the narrowest window (1024 px, ADR 0054), put back after. Settings
+    // covers the sidebars since #10011, so what they hold no longer narrows it, and the table
+    // may keep its columns there. Either way nothing is cut and nothing scrolls sideways.
     try {
       await windowIs(1024, 768);
       await goTo("Project", "Dispatch");
       await $('table[aria-label="Dispatch limits"]').waitForDisplayed({ timeout: 20_000 });
       const seen = await theLimitsStacked();
       if (seen === null) throw new Error("the limits table is not drawn");
-      // The room is under the width the table stacks at (32rem, at the default text size).
-      expect(seen.room.width).toBeLessThanOrEqual(512);
-      expect(seen.headings).toBe("none");
       expect(seen.scrolls).toBe(false);
       expect(seen.rows.length).toBeGreaterThanOrEqual(1);
+      // None cut, and a cut one says which cell, by how much, in how wide a frame.
+      const cut = seen.rows.filter((row) => row.cut);
+      if (cut.length > 0)
+        throw new Error(
+          `a row is cut in a frame ${seen.room.width}px wide, the headings ${seen.headings}: ${JSON.stringify(cut.map((row) => row.cutCells))}`,
+        );
+      // A table where its room is at least the width the table stacks at (32rem, at the default
+      // text size); a form under it, held as #1859 lays it out.
+      if (seen.headings !== "none") {
+        expect(seen.room.width).toBeGreaterThan(511);
+        return;
+      }
+      expect(seen.room.width).toBeLessThanOrEqual(512);
       for (const row of seen.rows) {
         if (row.label === null) throw new Error("a row has no heading");
         expect(row.fields.length).toBeGreaterThanOrEqual(1);
@@ -296,12 +278,127 @@ describe("the limits' lines and the set's native controls, in the real WebView",
           expect(field.left).toBeGreaterThanOrEqual(seen.room.left - 1);
           expect(field.right).toBeLessThanOrEqual(seen.room.right + 1);
         }
-        // Each box under its limit's whole words, and nothing cut.
+        // Each box under its limit's whole words.
         for (const [said, carried] of row.words) expect(said).toBe(carried);
-        expect(row.cut).toBe(false);
       }
     } finally {
-      await putAwayAgain(opened);
+      await windowIs(1280, 800);
+    }
+  });
+
+  it("keeps the limits a table above the cover's cap: none cut, scrolling only inside its own frame, the page never sideways (#9998)", async () => {
+    // Under the cover a settings table is its form where Settings' view is COVER_CAP px or less
+    // (App.css). Above that it keeps its columns. The limits table needs about 988 px, more than
+    // the 860 px a settings page is at most, so it scrolls inside its own frame there, at the
+    // default window too: the table's own design ("Between that and its full width it scrolls
+    // inside its frame", `dispatch.tsx`). What has to hold is that no cell is cut, the scroll is
+    // the frame's alone, and neither the cover nor the page scrolls sideways. Held just above the
+    // cap, between, and at the default window; the window is sized so the view itself is each
+    // width, whatever the window's own edges take.
+    const viewWidth = () =>
+      browser.execute(
+        () => document.querySelector("[data-settings-cover] .view-body")?.clientWidth ?? -1,
+      );
+    const theCover = () =>
+      browser.execute(() => {
+        const sideways = (el: Element | null) =>
+          el === null ? null : el.scrollWidth > el.clientWidth + 1;
+        const frame = document
+          .querySelector('table[aria-label="Dispatch limits"]')
+          ?.closest('[data-part="frame"][data-stacks]');
+        const page = frame?.closest(".ui-settings-page") ?? null;
+        const box = (el: Element | null | undefined) => {
+          if (!el) return null;
+          const { left, right } = el.getBoundingClientRect();
+          return { left, right };
+        };
+        // The page is a block, not a scroller: it scrolls only if its overflow says it may. What
+        // matters of it is that nothing outside the table's frame reaches past its column.
+        const scrolls = (el: Element | null) => {
+          if (el === null) return null;
+          const { overflowX } = getComputedStyle(el);
+          return overflowX !== "visible" && overflowX !== "clip" && sideways(el);
+        };
+        const edge = page?.getBoundingClientRect().right ?? 0;
+        const past =
+          page === null
+            ? []
+            : Array.from(page.querySelectorAll("*"))
+                .filter((el) => frame === null || frame === undefined || !frame.contains(el))
+                // A box may reach past the column by its own negative margin and no further: the
+                // rows do, by `--space-2`, to give a focus ring at the column's edge room (App.css).
+                .map((el) => ({
+                  el,
+                  at: el.getBoundingClientRect(),
+                  bleed: Math.max(0, -parseFloat(getComputedStyle(el).marginRight) || 0),
+                }))
+                .filter(
+                  ({ at, bleed }) => at.width > 1 && at.height > 1 && at.right > edge + bleed + 1,
+                )
+                .slice(0, 6)
+                .map(({ el, at }) => ({
+                  tag: el.tagName.toLowerCase(),
+                  class: el.getAttribute("class") ?? "",
+                  part: el.getAttribute("data-part") ?? "",
+                  text: (el.textContent ?? "").trim().slice(0, 40),
+                  right: Math.round(at.right),
+                  edge: Math.round(edge),
+                }));
+        return {
+          cover: sideways(document.querySelector("[data-settings-cover] .view-body")),
+          body: sideways(document.querySelector("[data-settings-cover] .ui-settings-body")),
+          page: scrolls(page),
+          rows: scrolls(frame?.closest(".ui-setting-rows") ?? null),
+          document: sideways(document.documentElement),
+          frame: box(frame),
+          column: box(page),
+          past,
+        };
+      });
+    try {
+      await windowIs(1280, 800);
+      await goTo("Project", "Dispatch");
+      await $('table[aria-label="Dispatch limits"]').waitForDisplayed({ timeout: 20_000 });
+      const atDefault = await viewWidth();
+      if (atDefault < 0) throw new Error("Settings' view under the cover is not drawn");
+      for (const wanted of [COVER_CAP + 1, 1180, 1280]) {
+        await windowIs(1280 - (atDefault - wanted), 800);
+        const view = await viewWidth();
+        if (view < wanted || view > wanted + 1)
+          throw new Error(`Settings' view is ${view} px, not the ${wanted} px asked for`);
+        const seen = await theLimitsStacked();
+        if (seen === null) throw new Error(`the limits table is not drawn in a ${view} px view`);
+        if (seen.headings === "none")
+          throw new Error(`the table stacked in a ${view} px view, above the cover's cap`);
+        expect(seen.rows.length).toBeGreaterThanOrEqual(1);
+        const cut = seen.rows.filter((row) => row.cut);
+        if (cut.length > 0)
+          throw new Error(
+            `in a ${view} px view a cell is cut, in a frame ${seen.room.width} px wide: ${JSON.stringify(cut.map((row) => row.cutCells))}`,
+          );
+        const around = await theCover();
+        if (around.frame === null || around.column === null)
+          throw new Error(`the table's frame or its page is not drawn in a ${view} px view`);
+        // The frame keeps inside the page's column, give or take a pixel of rounding.
+        expect(around.frame.left).toBeGreaterThanOrEqual(around.column.left - 1);
+        expect(around.frame.right).toBeLessThanOrEqual(around.column.right + 1);
+        const scrolled = {
+          cover: around.cover,
+          body: around.body,
+          page: around.page,
+          rows: around.rows,
+          document: around.document,
+        };
+        if (Object.values(scrolled).some((one) => one !== false))
+          throw new Error(
+            `in a ${view} px view something past the table's frame scrolls sideways (or is not drawn): ${JSON.stringify(scrolled)}`,
+          );
+        if (around.past.length > 0)
+          throw new Error(
+            `in a ${view} px view something outside the table's frame reaches past the page's column: ${JSON.stringify(around.past)}`,
+          );
+      }
+    } finally {
       await windowIs(1280, 800);
     }
   });
@@ -369,6 +466,8 @@ describe("the limits' lines and the set's native controls, in the real WebView",
   });
 
   it("says a task purlis stopped at its time limit in its tab's menu, whole", async () => {
+    // The chat's pane is under Settings, which the cases above opened: left first, with Done.
+    await leaveSettings();
     mine = await startAChat();
     const asker = mine.session;
     await browser.waitUntil(

@@ -2798,6 +2798,9 @@ fn command_lines(lines: &[&str]) -> Vec<CommandLine> {
         // before it looks for heredoc bodies, so the bodies follow the folded whole.
         let first = i;
         let mut folded = String::new();
+        // Whether a quote is open at the end of `folded`, read as it grows: walking all of it
+        // again for each line folded in read a long quote in the square of its length (#9963).
+        let mut quotes = shellseg::GrowingQuoteMap::default();
         while i < n {
             let line = lines[i];
             i += 1;
@@ -2807,18 +2810,22 @@ fn command_lines(lines: &[&str]) -> Vec<CommandLine> {
             // the terminator was stripped as body.
             if ends_in_line_continuation(line) && comment_index(&Line::of(line)) < 0 {
                 // Python's `line[:-1]`: the splicing backslash itself comes out.
-                folded.push_str(line.strip_suffix('\\').unwrap_or(line));
+                let spliced = line.strip_suffix('\\').unwrap_or(line);
+                folded.push_str(spliced);
+                quotes.push_str(spliced);
                 continue;
             }
             folded.push_str(line);
+            quotes.push_str(line);
             // A quote bash has not closed swallows the newline: the next physical line is part
             // of the same quoted word, not a new command, and a `<<` inside it opens no
             // heredoc. `heredoc_openers` filters a `<<` quoted WITHIN a line; carrying the
             // open quote across the newline is what lets it filter a `<<` quoted by a string
             // that began on an earlier line. The newline is literal text inside the quote, so
             // it is kept in `folded`.
-            if Line::of(&folded).quote_open_at_end() && i < n {
+            if i < n && quotes.open_at_end() {
                 folded.push('\n');
+                quotes.push_str("\n");
                 continue;
             }
             break;

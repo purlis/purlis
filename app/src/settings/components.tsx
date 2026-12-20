@@ -63,7 +63,9 @@ const OnPage = createContext(false);
 const LABELABLE = new Set(["INPUT", "SELECT", "TEXTAREA", "BUTTON", "METER", "OUTPUT", "PROGRESS"]);
 
 /** One level of the switcher: You, Project, Workspace or Persona (`CONTEXT.md`, **Level**). */
-export type LevelOffer = { id: string; label: string };
+/** A level the switcher offers; `unavailable` says why it is offered but out of reach (no
+ *  project open: "Open a project to change its settings", spec #9987 story 79). */
+export type LevelOffer = { id: string; label: string; unavailable?: string };
 
 /** A group the nav offers. `sub` draws it as a page of the group before it (ST-4); `count` is
  *  how many of its things wait for the person (Your hosts' waiting hosts, R46). */
@@ -196,6 +198,9 @@ export function SettingsLayout({
   holder?: Ref<HTMLDivElement>;
 }) {
   const switcher = useRef<HTMLDivElement>(null);
+  /** Whether the last press on the side column was the pointer's: a click focuses the radio it
+   *  picks, but only a level picked from the keyboard takes the focus back once drawn. */
+  const byPointer = useRef(false);
   // A group is open while one of its pages is current (R44): drawn so, not kept, so a link that
   // lands in a folded group leaves the person's fold as they made it.
   const head = headOf(groups, group);
@@ -233,7 +238,15 @@ export function SettingsLayout({
           filter and the pages, on the window's own ground beside the page. No title of its own:
           the tab names the view (#3147, the operator's ruling of 2026-10-24, after the
           prototype drew "Settings" here). */}
-      <div className="ui-settings-side">
+      <div
+        className="ui-settings-side"
+        onPointerDownCapture={() => {
+          byPointer.current = true;
+        }}
+        onKeyDownCapture={() => {
+          byPointer.current = false;
+        }}
+      >
         <SegmentedControl
           ref={switcher}
           // Small, so its three levels fit the 236 px column in every theme (Classic's words are
@@ -245,7 +258,7 @@ export function SettingsLayout({
             // Picked from the keyboard (the focus is on the switcher), the level drawn next takes
             // the focus back. Forgotten once this pick is done, so a level the caller did not
             // show never takes the focus later.
-            if (switcher.current?.contains(document.activeElement)) {
+            if (!byPointer.current && switcher.current?.contains(document.activeElement)) {
               arrowedTo = to;
               setTimeout(() => {
                 if (arrowedTo === to) arrowedTo = undefined;
@@ -255,7 +268,13 @@ export function SettingsLayout({
           }}
         >
           {levels.map((one) => (
-            <Segment key={one.id} value={one.id}>
+            <Segment
+              key={one.id}
+              value={one.id}
+              isDisabled={one.unavailable !== undefined}
+              tooltip={one.unavailable}
+              description={one.unavailable}
+            >
               {one.label}
             </Segment>
           ))}
