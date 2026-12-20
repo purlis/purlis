@@ -661,7 +661,7 @@ export type Patch = { version: typeof VERSION } & { [K in Key]?: Document[K] | n
  *  made is told too, from a label no window has. */
 export const LAYOUT_CHANGED = "layout-changed";
 
-/** What {@link LAYOUT_CHANGED} carries: the window that wrote, and what the file took of it. */
+/** What {@link LAYOUT_CHANGED} carries: the window that wrote, and what it wrote. */
 export type LayoutChanged = { from: string; patch: Patch };
 
 /** One project's entry: its own arrangement, once it has one, and what its views keep
