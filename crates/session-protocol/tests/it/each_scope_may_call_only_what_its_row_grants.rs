@@ -560,6 +560,11 @@ fn every_command() -> Vec<Command> {
             question: 1,
             read: purlis_session_protocol::phones::PhoneRead::Gone {},
         },
+        // A phone's mark the window keeps (1.120, #9757).
+        Command::PhoneMarked {
+            question: 1,
+            outcome: purlis_session_protocol::asks::AskOutcome::Done {},
+        },
         Command::FollowAsks { since: None },
         // The phones paired with a host (1.116, #9758): the window's and a terminal's.
         Command::Phones,
@@ -714,6 +719,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "message_delivered",
             "phone_summary",
             "phone_read",
+            "phone_marked",
             "follow_asks",
             "phones",
             "remove_phone",

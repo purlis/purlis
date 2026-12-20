@@ -59,6 +59,54 @@ pub struct PhoneSummary {
     /// Since when the person has been away from every window, in seconds since 1970.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub away_since: Option<u64>,
+    /// Each ask snoozed now, as the project's snooze record has it (1.120, #9757).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snoozed: Vec<AskSnoozed>,
+    /// Each ask the person has seen, as the project's seen record has it (1.120, #9757).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen: Vec<AskSeen>,
+}
+
+/// **One ask snoozed** (1.120, #9757): put away with its chat, until `until` where it comes back
+/// by itself, and otherwise until its chat asks something new.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskSnoozed {
+    pub chat: u32,
+    pub ask: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+}
+
+/// **One ask the person has seen** (1.120, #9757), on any client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskSeen {
+    pub chat: u32,
+    pub ask: String,
+}
+
+/// **A paired phone's mark of an ask, for the window to keep** (1.120, #9757):
+/// [`crate::session::Pushed::MarkForAPhone`], answered with
+/// [`crate::session::Command::PhoneMarked`]. The project's seen and snooze records are the
+/// window's to write, so a mark made on a phone is the same record a mark made in the window is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkForAPhone {
+    pub question: u64,
+    /// The project the ask is in, by its id.
+    pub project: String,
+    /// The number of the chat that asks, in its project.
+    pub chat: u32,
+    pub ask: String,
+    /// Who marked it: `phone:<its device id>`.
+    pub by: String,
+    pub mark: PhoneMark,
+}
+
+/// How a phone marks an ask: seen, or snoozed until a time of the host's. Nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneMark {
+    Seen {},
+    Snoozed { until: u64 },
 }
 
 /// One chat's name.
