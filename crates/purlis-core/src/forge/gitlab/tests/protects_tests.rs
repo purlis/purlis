@@ -17,9 +17,12 @@ use crate::forge::{Forge, ForgeBackend, ForgeError, Kind};
 /// What the host answers a read: its status, its body and its `x-next-page`, if any.
 type Answer = (u16, Value, Option<&'static str>);
 
+/// How the host answers: by a read's path, `None` where it has no answer.
+type Answers = Box<dyn Fn(&str) -> Option<Answer> + Send + Sync>;
+
 /// A GitLab that answers each read from a function of its path; a read it has no answer for is
 /// a `404`.
-struct Host(Box<dyn Fn(&str) -> Option<Answer> + Send + Sync>);
+struct Host(Answers);
 
 impl Transport for Host {
     fn send(&self, _: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
