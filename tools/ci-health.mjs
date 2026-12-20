@@ -1057,25 +1057,47 @@ async function keepQuarantine({ repo, token, flakes, issues, reportIssue, today 
     const { default_branch: base } = await call(`/repos/${repo}`, { token });
     const asking = (path, options) => call(path, { ...options, token });
     for (const proposal of proposals) {
+      let settled;
       try {
-        const done = await proposeQuarantine({ call: asking, repo, base, proposal });
-        if (done.outcome === "opened") opened += 1;
-        else if (done.outcome === "closed-by-person")
-          console.log(`::notice title=ci-health quarantine::${proposal.id}: not proposed again, a person closed #${done.number}`);
-        else {
-          unproposed.push({ id: proposal.id, branch: done.branch });
-          console.log(`::notice title=ci-health quarantine::${proposal.id}: not proposed, GitHub Actions may not open pull requests; its change is on ${done.branch}`);
-        }
+        settled = settleProposal(proposal, { done: await proposeQuarantine({ call: asking, repo, base, proposal }) });
       } catch (error) {
-        // Any other refusal is named, fails the run, and the rest go on.
-        console.log(`::warning title=ci-health quarantine::${proposal.id}: ${error.message.slice(0, 200)}`);
-        process.exitCode = 1;
+        settled = settleProposal(proposal, { error });
       }
+      if (settled.opened) opened += 1;
+      if (settled.unproposed) unproposed.push(settled.unproposed);
+      if (settled.line) console.log(settled.line);
+      if (settled.fail) process.exitCode = 1;
     }
   }
   const summary = unproposedSummary(unproposed);
   if (summary && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
-  return { proposed: opened, unproposed: unproposed.length, prioritised: verdict.prioritise.length, red: verdict.red };
+  return { proposed: opened, unproposed, prioritised: verdict.prioritise.length, red: verdict.red };
+}
+
+/**
+ * What one proposal's end means for the run (`result` is `{ done }`, `proposeQuarantine`'s
+ * answer, or `{ error }`, what it threw): `opened`, counted; a person's close or Actions not
+ * permitted, a notice line and no failure, the second also `unproposed`, for the summary and the
+ * report issue; any refusal else, a warning line and `fail`, the run's exit code 1, while the
+ * rest go on.
+ */
+export function settleProposal(proposal, { done, error }) {
+  const title = "::notice title=ci-health quarantine::";
+  if (error)
+    return { fail: true, line: `::warning title=ci-health quarantine::${proposal.id}: ${error.message.slice(0, 200)}` };
+  if (done.outcome === "opened") return { opened: true };
+  if (done.outcome === "closed-by-person")
+    return { line: `${title}${proposal.id}: not proposed again, a person closed #${done.number}` };
+  return {
+    unproposed: { id: proposal.id, branch: done.branch },
+    line: `${title}${proposal.id}: not proposed, GitHub Actions may not open pull requests; its change is on ${done.branch}`,
+  };
+}
+
+/** The report issue's body (#4827): the report, and below it the proposals Actions could not open, where people read them. */
+export function reportIssueBody(body, unproposed) {
+  const summary = unproposedSummary(unproposed);
+  return summary ? `${body}\n${summary}\n` : body;
 }
 
 /** GitHub's answer when the repository does not let Actions open pull requests (#9895). */
@@ -1085,7 +1107,8 @@ const isNotPermitted = (error) =>
 /**
  * One quarantine proposal, made through the API: a branch off `base` with the entry added to
  * `ci/quarantine.toml`, and its pull request. A branch an earlier try left (its ref answers 422)
- * is reused, and gets the entry only if it lacks it, unless a person closed a pull request from
+ * is reused: put back on `base` first when `base` has moved on since, so the proposal does not
+ * conflict with it, and given the entry only if it lacks it, unless a person closed a pull request from
  * it: that decision stands (`closed-by-person`), and nothing is committed or asked. When the
  * repository does not let Actions open pull requests, the change stays on its branch and the
  * outcome says so (`not-permitted`): that setting is the person's, so it is said, not failed on.
@@ -1103,6 +1126,17 @@ export async function proposeQuarantine({ call, repo, base, proposal }) {
     const [closed] = await call(`/repos/${repo}/pulls?state=closed&head=${owner}:${proposal.branch}&per_page=1`);
     if (closed) return { outcome: "closed-by-person", number: closed.number };
     ref = proposal.branch;
+    // A branch cut from an older base can conflict with entries added there since (#9906): it is
+    // put back on the base, and gets its one entry again below. A commit on it beyond that entry
+    // is not ci-health's, so it is not thrown away: the proposal fails, named, for a person.
+    const { ahead_by: ahead, behind_by: behind } = await call(`/repos/${repo}/compare/${base}...${proposal.branch}`);
+    if (behind > 0) {
+      if (ahead > 1) throw new Error(`${proposal.branch} has ${ahead} commits beyond ${base}, not only its entry: not reset`);
+      await call(`/repos/${repo}/git/refs/heads/${proposal.branch}`, {
+        method: "PATCH",
+        body: { sha: object.sha, force: true },
+      });
+    }
   }
   const file = await call(`/repos/${repo}/contents/ci/quarantine.toml?ref=${ref}`);
   const before = Buffer.from(file.content, "base64").toString("utf8");
@@ -1183,7 +1217,14 @@ async function main(argv) {
       reportIssue: number,
       today: isoDay(Date.now()),
     });
-    console.log(`quarantine: ${kept.proposed} proposed, ${kept.unproposed} left on their branches, ${kept.prioritised} labelled for priority${kept.red ? ", RED" : ""}`);
+    // The issue was written before the proposals were tried: what they left for a person goes into it now.
+    if (kept.unproposed.length > 0)
+      await call(`/repos/${repo}/issues/${number}`, {
+        method: "PATCH",
+        body: { body: reportIssueBody(body, kept.unproposed) },
+        token,
+      });
+    console.log(`quarantine: ${kept.proposed} proposed, ${kept.unproposed.length} left on their branches, ${kept.prioritised} labelled for priority${kept.red ? ", RED" : ""}`);
   }
 }
 
