@@ -6,8 +6,13 @@
 //! writes for a bundle: base64 of a minisign signature file whose trusted comment carries the
 //! release's version, so the app checks it as it checks a bundle (ADR 0042).
 //!
+//! The dev-lane image's line is signed the same way, as its own kind ([`signed_image`], #9610):
+//! the trusted comment's `file:` says which of the two images a line is.
+//!
 //! `sign-runner-binary` signs each runner platform's `purlis` the same way ([`signed_runner`],
 //! RR-14, #723), with the asset's own name in the trusted comment beside the version.
+
+use purlis_core::runnerimage::Kind;
 
 /// The `.sig` of `line` by the secret key `key` (base64 of a minisign secret key file, as
 /// `TAURI_SIGNING_PRIVATE_KEY` holds it), opened with `password`, for `version`, made at
@@ -19,15 +24,28 @@ pub fn signed(
     version: &str,
     timestamp: u64,
 ) -> Result<String, String> {
+    signed_image(Kind::Runner, line, key, password, version, timestamp)
+}
+
+/// [`signed`], for the image of `kind` (#9610): its line signed as that kind, the `file:` of
+/// the trusted comment, so the app takes it under that kind's key and no other.
+pub fn signed_image(
+    kind: Kind,
+    line: &str,
+    key: &str,
+    password: Option<&str>,
+    version: &str,
+    timestamp: u64,
+) -> Result<String, String> {
     signed_as(
         line.as_bytes(),
-        "runner-image",
+        kind.signed_as(),
         key,
         password,
         version,
         timestamp,
     )
-    .map_err(|why| why.replace("{what}", "the runner image's line"))
+    .map_err(|why| why.replace("{what}", &format!("the {}'s line", kind.said())))
 }
 
 /// **The `.sig` of a runner binary** (RR-14, #723; ADR 0042 as amended by ADR 0078): `bytes`,
