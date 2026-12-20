@@ -1957,7 +1957,7 @@ const LARGE_READING: usize = 4096;
 /// reading's texts pushed out the other's on every turn, so each was read again from the
 /// start where one `#` in an ordinary commit message asked for both (#10053). Also the layout
 /// memo's ([`crate::heredoc`]).
-pub(crate) const READINGS_KEPT: usize = 4;
+pub(crate) const READINGS_KEPT: usize = 16;
 
 /// A large text [`segment_readings`] kept: the text, the reading it was read on
 /// ([`reading_now`]), whether its walk met a nesting past [`MAX_NESTING`], what it met that is
