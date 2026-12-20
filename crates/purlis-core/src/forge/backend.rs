@@ -1673,6 +1673,47 @@ fn read_json(out: &str, status: Option<u16>) -> Result<Value, serde_json::Error>
     }
 }
 
+/// **The kinds of GraphQL error that refuse a mutation before it acts** (#10062): GitHub's
+/// `type` for a node it could not find, a right the account lacks, a request the forge's state
+/// refuses (a head that moved, a request not ready for its queue), and a spent budget.
+pub(super) const GRAPHQL_REFUSED_OUTRIGHT: [&str; 6] = [
+    "NOT_FOUND",
+    "FORBIDDEN",
+    "UNPROCESSABLE",
+    "INSUFFICIENT_SCOPES",
+    "UNAUTHORIZED",
+    "RATE_LIMITED",
+];
+
+/// **Whether `answer`, a refusal of the GraphQL `call`, is GraphQL errors that may not have
+/// stopped the write** (#10062): the forge answered with no failing HTTP status (200, or a CLI
+/// that said none), and some error it gave is of no kind in [`GRAPHQL_REFUSED_OUTRIGHT`], or
+/// names none. A REST call, or a refusal with a failing status, is read by its status.
+pub(super) fn graphql_errors_may_have_acted(call: &Call, answer: &Reply) -> bool {
+    if call.endpoint != super::transport::Endpoint::Graphql {
+        return false;
+    }
+    let status = answer
+        .status
+        .or_else(|| super::cli::status_said(&answer.err));
+    if status.is_some_and(|status| !(200..300).contains(&status)) {
+        return false;
+    }
+    let errors = read_json(&answer.out, answer.status)
+        .ok()
+        .and_then(|body| body["errors"].as_array().cloned())
+        .filter(|errors| !errors.is_empty());
+    match errors {
+        Some(errors) => !errors.iter().all(|error| {
+            error["type"]
+                .as_str()
+                .is_some_and(|kind| GRAPHQL_REFUSED_OUTRIGHT.contains(&kind))
+        }),
+        // `gh` says GraphQL errors as `GraphQL: <messages>`, of no kind it keeps.
+        None => answer.err.lines().any(|line| line.starts_with("GraphQL: ")),
+    }
+}
+
 /// An answer's first line, without its control characters and cut to 120 characters, in
 /// quotes, for an error that says what came.
 fn first_line(out: &str) -> String {
@@ -1837,6 +1878,36 @@ impl Asker {
             ));
         }
         read_json(&answer.out, answer.status).map_err(|e| malformed(kind, &answer, doing, &e))
+    }
+
+    /// **As [`Asker::ask`], for a merge or enqueue write** (#10062): an answer that does not say
+    /// whether the write was made is [`ForgeError::as_unconfirmed`], never an outright refusal.
+    /// Two such answers, besides those [`ForgeError::may_have_acted`] already reads so:
+    ///
+    /// - **GraphQL errors in an answer the forge gave as a success** (HTTP 200): GitHub reports
+    ///   some failures of a mutation on its own side that way, a timeout among them, even where
+    ///   the write went through. Only errors that are each of a kind that refuses before acting
+    ///   ([`GRAPHQL_REFUSED_OUTRIGHT`]) stay a refusal.
+    /// - **A success whose answer does not parse**: the forge said it acted, but not what it did.
+    pub(super) fn ask_write(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        doing: &str,
+    ) -> Result<Value, ForgeError> {
+        let kind = self.kind();
+        let answer = self.sent(caller, call, doing)?;
+        if !answer.ok() {
+            let refused =
+                ForgeError::answered(&answer, format!("{doing} failed: {}", answer.said(kind)));
+            return Err(if graphql_errors_may_have_acted(call, &answer) {
+                refused.as_unconfirmed()
+            } else {
+                refused
+            });
+        }
+        read_json(&answer.out, answer.status)
+            .map_err(|e| malformed(kind, &answer, doing, &e).as_unconfirmed())
     }
 
     /// **As [`Asker::ask`], for an answer that holds secrets** (#7214: a CI/CD variables list,
@@ -2292,6 +2363,353 @@ mod project_record_tests {
         ];
         for (path, kept) in kept(Kind::GitLab, &unmarked, false) {
             assert!(!kept, "{path}, not marked keepable, was sent keepable");
+        }
+    }
+}
+
+#[cfg(test)]
+mod write_answer_tests {
+    use super::super::Failure;
+    use super::super::transport::{Field, Method};
+    use super::*;
+
+    /// A transport that answers every call alike.
+    struct Answers(Result<Reply, NoAnswer>);
+
+    impl Transport for Answers {
+        fn send(&self, _forge: &Forge, _call: &Call) -> Result<Reply, NoAnswer> {
+            self.0.clone()
+        }
+
+        fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+            Ok(())
+        }
+    }
+
+    /// The failure of a merge or enqueue write (`graphql` the mutation, else REST's merge) that
+    /// got `answer`: its kind, and whether it may have been made.
+    fn classified(graphql: bool, answer: Result<Reply, NoAnswer>) -> (Failure, bool) {
+        let asker = Asker {
+            forge: Forge::default_of(Kind::GitHub),
+            transports: Arc::new(Fixed(Arc::new(Answers(answer)))),
+        };
+        let call = if graphql {
+            Call::mutation(
+                "mutation Enqueue { enqueuePullRequest { mergeQueueEntry { position } } }",
+                vec![Field::text("id", "PR_1")],
+                Duration::from_secs(30),
+            )
+        } else {
+            Call::write(Method::Put, "repos/o/r/pulls/12/merge", Vec::new())
+        };
+        let failed = asker
+            .ask_write(&Caller::window(), &call, "merging #12 of o/r")
+            .expect_err("no write was confirmed");
+        (failed.failure().clone(), failed.may_have_acted())
+    }
+
+    /// The native transport's answer: `status`, `out` and `headers`, as `reply_of` builds it.
+    fn http(graphql: bool, status: u16, out: &str, headers: &[(&str, &str)]) -> Reply {
+        let call = if graphql {
+            Call::mutation("mutation M { m }", Vec::new(), Duration::from_secs(30))
+        } else {
+            Call::write(Method::Put, "repos/o/r/pulls/12/merge", Vec::new())
+        };
+        super::super::http::reply_of(
+            &call,
+            status,
+            out.to_owned(),
+            headers
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+        )
+    }
+
+    /// `gh`'s answer: an exit, its standard output and its standard error, with no status.
+    fn cli(code: i32, out: &str, err: &str) -> Reply {
+        Reply::of(code, out.to_owned(), err.to_owned())
+    }
+
+    /// **#10062, item 5: how each failure of a merge or enqueue write is read.** A write that may
+    /// still have been made (no answer, a failure or timeout on the forge's side, an answer that
+    /// does not say it was done) is never read as the forge's refusal; one the forge refused
+    /// before acting (a spent budget, a refusal of the request's state) is. A status `gh` said
+    /// is read as the same status over HTTP, and GraphQL errors in a success are a refusal only
+    /// where each is of a kind that refuses before acting.
+    #[test]
+    fn every_failure_of_a_merge_or_enqueue_write_is_read_as_made_or_refused_by_its_kind() {
+        let timeout = r#"{"data":null,"errors":[{"message":"Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug."}]}"#;
+        let refused = r#"{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"Head sha didn't match expected head sha"}]}"#;
+        let mixed =
+            r#"{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"a"},{"message":"b"}]}"#;
+        let spent = [("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "99")];
+        let rows: Vec<(&str, bool, Result<Reply, NoAnswer>, Failure, bool)> = vec![
+            // The native transport, by status.
+            (
+                "502",
+                false,
+                Ok(http(false, 502, "", &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "503",
+                false,
+                Ok(http(false, 503, "{}", &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "408",
+                false,
+                Ok(http(false, 408, "", &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "429, its budget spent",
+                false,
+                Ok(http(false, 429, "", &spent)),
+                Failure::RateLimited { reset: Some(99) },
+                false,
+            ),
+            (
+                "429 with retry-after",
+                false,
+                Ok(http(false, 429, "", &[("retry-after", "60")])),
+                Failure::RateLimited { reset: None },
+                false,
+            ),
+            // A 429 that names no limit is read as the forge timing out: it may have acted.
+            (
+                "429, no limit named",
+                false,
+                Ok(http(false, 429, "", &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "403, its budget spent",
+                false,
+                Ok(http(false, 403, "", &spent)),
+                Failure::RateLimited { reset: Some(99) },
+                false,
+            ),
+            (
+                "405",
+                false,
+                Ok(http(
+                    false,
+                    405,
+                    r#"{"message":"Pull Request is not mergeable"}"#,
+                    &[],
+                )),
+                Failure::Unrecognised,
+                false,
+            ),
+            (
+                "409",
+                false,
+                Ok(http(
+                    false,
+                    409,
+                    r#"{"message":"Head branch was modified"}"#,
+                    &[],
+                )),
+                Failure::Conflict,
+                false,
+            ),
+            (
+                "422",
+                false,
+                Ok(http(false, 422, r#"{"message":"Validation Failed"}"#, &[])),
+                Failure::Conflict,
+                false,
+            ),
+            (
+                "401",
+                false,
+                Ok(http(false, 401, "", &[])),
+                Failure::Auth,
+                false,
+            ),
+            (
+                "404",
+                false,
+                Ok(http(false, 404, "", &[])),
+                Failure::NotFound,
+                false,
+            ),
+            // No answer.
+            (
+                "a deadline",
+                false,
+                Err(NoAnswer::Timeout("timed out after 30s".to_owned())),
+                Failure::Transport,
+                true,
+            ),
+            (
+                "no answer",
+                false,
+                Err(NoAnswer::Missing("connection reset".to_owned())),
+                Failure::Transport,
+                true,
+            ),
+            (
+                "the route refused",
+                false,
+                Err(NoAnswer::Refused("no route".to_owned())),
+                Failure::Forbidden,
+                false,
+            ),
+            // A success that does not parse.
+            (
+                "a 200 that is not JSON",
+                false,
+                Ok(http(false, 200, "<html>", &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "gh's success that is not JSON",
+                false,
+                Ok(cli(0, "<html>", "")),
+                Failure::Unrecognised,
+                true,
+            ),
+            // Through gh, by the status it said.
+            (
+                "gh's 502",
+                false,
+                Ok(cli(1, "", "gh: Server Error (HTTP 502)\n")),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "gh's 504",
+                false,
+                Ok(cli(1, "", "gh: Gateway Timeout (HTTP 504)")),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "gh's 405",
+                false,
+                Ok(cli(1, "", "gh: Pull Request is not mergeable (HTTP 405)")),
+                Failure::Unrecognised,
+                false,
+            ),
+            (
+                "gh's 409",
+                false,
+                Ok(cli(1, "", "gh: Head branch was modified (HTTP 409)")),
+                Failure::Unrecognised,
+                false,
+            ),
+            // GraphQL errors in a success.
+            (
+                "GraphQL, a timeout in a 200",
+                true,
+                Ok(http(true, 200, timeout, &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "GraphQL, a refusal in a 200",
+                true,
+                Ok(http(true, 200, refused, &[])),
+                Failure::Unrecognised,
+                false,
+            ),
+            (
+                "GraphQL, a refusal and an error of no kind",
+                true,
+                Ok(http(true, 200, mixed, &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "GraphQL, a 502",
+                true,
+                Ok(http(true, 502, "", &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "GraphQL, a 401",
+                true,
+                Ok(http(true, 401, "", &[])),
+                Failure::Auth,
+                false,
+            ),
+            (
+                "gh's GraphQL timeout",
+                true,
+                Ok(cli(
+                    1,
+                    timeout,
+                    "GraphQL: Something went wrong while executing your query.",
+                )),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "gh's GraphQL error, its answer not kept",
+                true,
+                Ok(cli(
+                    1,
+                    "",
+                    "GraphQL: Something went wrong while executing your query.",
+                )),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "gh's GraphQL refusal",
+                true,
+                Ok(cli(
+                    1,
+                    refused,
+                    "GraphQL: Head sha didn't match expected head sha (enqueuePullRequest)",
+                )),
+                Failure::Unrecognised,
+                false,
+            ),
+            (
+                "gh's GraphQL 502",
+                true,
+                Ok(cli(1, "", "gh: Server Error (HTTP 502)")),
+                Failure::Unrecognised,
+                true,
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (case, graphql, answer, failure, acted) in rows {
+            let got = classified(graphql, answer);
+            if got != (failure.clone(), acted) {
+                wrong.push(format!("{case}: {got:?}, not {:?}", (failure, acted)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// #10062, items 1 to 3: a write's answer that did not say it was done is unconfirmed, and
+    /// a read that failed before any write was sent never may have acted, whatever its kind.
+    #[test]
+    fn an_unconfirmed_write_may_have_acted_and_a_failure_before_any_write_never_did() {
+        assert!(ForgeError::unconfirmed("no entry").may_have_acted());
+        for before in [
+            ForgeError::transport("a deadline"),
+            ForgeError::unconfirmed("no entry"),
+            ForgeError::answered(&http(true, 502, "", &[]), "the probe failed"),
+            ForgeError::of(Failure::Conflict, "moved"),
+        ] {
+            let said = before.said().to_owned();
+            let failure = before.failure().clone();
+            let read = before.before_any_write();
+            assert!(!read.may_have_acted(), "{said}");
+            assert_eq!((read.said(), read.failure()), (said.as_str(), &failure));
         }
     }
 }

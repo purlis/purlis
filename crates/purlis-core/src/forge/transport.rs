@@ -317,9 +317,16 @@ impl Reply {
     }
 
     /// **Whether this refusal may pass by itself** (#9491): the rate limit, a timeout the forge
-    /// said (408, 429), or a failure on the forge's own side (a 5xx).
+    /// said (408, 429), or a failure on the forge's own side (a 5xx). Through `gh` or `glab`,
+    /// which keep no status in the reply, the status is the one the CLI said the forge answered
+    /// a failed call with (#10062): a 502 is the same failure over either transport.
     pub fn passing(&self) -> bool {
-        matches!(self.status, Some(408 | 429 | 500..=599))
+        let status = self.status.or_else(|| {
+            (!self.ok())
+                .then(|| super::cli::status_said(&self.err))
+                .flatten()
+        });
+        matches!(status, Some(408 | 429 | 500..=599))
             || matches!(self.failure(), Failure::RateLimited { .. })
     }
 

@@ -1560,7 +1560,7 @@ impl Requests for GitHub {
         fields.push(Field::text("sha", head_sha));
         let call = Call::write(Method::Put, api, fields);
         let doing = format!("merging pull request #{} of {path} ({method})", pr.number);
-        let answer = self.0.ask(caller, &call, &doing)?;
+        let answer = self.0.ask_write(caller, &call, &doing)?;
         // A 200 that does not say merged leaves the merge unknown (#9949).
         if answer["merged"] != Value::Bool(true) {
             return Err(ForgeError::unconfirmed(format!(
@@ -1581,7 +1581,10 @@ impl Requests for GitHub {
         head_sha: &str,
         _how: &MergeAs,
     ) -> Result<super::pr::Enqueued, ForgeError> {
-        let found = self.queue_probe(caller, path, pr)?;
+        // A failed probe sent no write (#10062): never read as a request that may be queued.
+        let found = self
+            .queue_probe(caller, path, pr)
+            .map_err(ForgeError::before_any_write)?;
         let Some(id) = found["id"].as_str() else {
             return Err(ForgeError::new(format!(
                 "reading #{} of {path}: GitHub named no pull request id",
@@ -1592,7 +1595,7 @@ impl Requests for GitHub {
             "putting #{} of {path} in its merge queue at {head_sha}",
             pr.number
         );
-        let answer = self.0.ask(
+        let answer = self.0.ask_write(
             caller,
             &Call::mutation(
                 graphql::enqueue::QUERY,

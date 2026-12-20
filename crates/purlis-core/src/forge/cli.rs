@@ -104,7 +104,7 @@ fn listed_status(answer: &Result<Reply, NoAnswer>) -> Option<u16> {
 /// 404 Group Not Found (HTTP 404)`. The CLI puts it last on the line that says why, after the
 /// forge's own message, so only a line that ends with it counts, and the last such line; a
 /// number HTTP has no status for is none.
-fn status_said(err: &str) -> Option<u16> {
+pub(super) fn status_said(err: &str) -> Option<u16> {
     err.lines().rev().find_map(|line| {
         let digits = line.trim_end().strip_suffix(')')?.rsplit_once("(HTTP ")?.1;
         if digits.len() != 3 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
