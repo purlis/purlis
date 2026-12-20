@@ -200,6 +200,11 @@ export const ASheet: Story = {
     await expect(
       Math.abs(cancel.getBoundingClientRect().width - send.getBoundingClientRect().width),
     ).toBeLessThan(1);
+    // Sharing the width: each takes nearly half of it.
+    for (const answer of [cancel, send])
+      await expect(answer.getBoundingClientRect().width).toBeGreaterThan(
+        sheet.getBoundingClientRect().width / 3,
+      );
     await pictureNow();
     await userEvent.tab();
     await expect(cancel).toHaveFocus();
