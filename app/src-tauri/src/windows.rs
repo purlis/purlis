@@ -568,13 +568,13 @@ mod tests {
         }
     }
 
+    /// What each window heard of [`SETTINGS_ASKED_HERE`], by its label.
+    type Heard =
+        std::collections::HashMap<&'static str, std::sync::Arc<std::sync::Mutex<Vec<String>>>>;
+
     /// An app with the main window holding `/projects/one`, `window-2` a tab window of it, and
     /// `window-3` holding another project; and how many [`SETTINGS_ASKED_HERE`] each heard.
-    fn holder_and_tab_window() -> (
-        tauri::App<tauri::test::MockRuntime>,
-        PlaneId,
-        std::collections::HashMap<&'static str, std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
-    ) {
+    fn holder_and_tab_window() -> (tauri::App<tauri::test::MockRuntime>, PlaneId, Heard) {
         use tauri::Listener;
         let app = tauri::test::mock_builder()
             .build(tauri_context!(test = true))

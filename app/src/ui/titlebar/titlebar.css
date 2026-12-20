@@ -237,9 +237,20 @@
 }
 
 /* **Dimmed while Settings shows** (spec #9987 T1): the chips name the work under it, which
-   Settings does not edit until its Workspace select draws them (T2). */
-[data-part="slot"][data-scope="titlebar"][data-dimmed] {
-  opacity: 0.45;
+   Settings does not edit until its Workspace select draws them (T2). Quiet, never faded: the
+   muted words, which every theme holds to 4.5 on the bar and on the card's fill, and no chip lit.
+   An `opacity` took them under WCAG 1.4.3's floor (2.15:1 in the axe scenario, #9998), and the
+   chips still retarget Settings, so they are no inactive control the floor exempts. */
+[data-part="slot"][data-scope="titlebar"][data-dimmed]
+  [data-part="workspace"][data-scope="titlebar"] {
+  color: var(--text-muted);
+  background-color: transparent;
+}
+
+[data-part="slot"][data-scope="titlebar"][data-dimmed]
+  [data-part="workspace"][data-scope="titlebar"][data-hovered] {
+  color: var(--text-primary);
+  background-color: var(--surface-overlay);
 }
 
 /* **A pin carried by the pointer** (#3128): its slot is moved by a translation alone, so no chip

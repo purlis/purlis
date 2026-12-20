@@ -1410,13 +1410,15 @@ function App() {
     });
     // What a tab window of a project this window holds asked (`ask_settings_in_holder`). Until
     // T10 (spec #9987), an ask that finds a dialog up here has only brought the window forward.
+    // A window that cannot listen (a unit test whose core refuses everything) hears nothing:
+    // caught where it is made, so the refusal is never an unhandled rejection.
     const listening = listen<SettingsInHolder>(SETTINGS_ASKED_HERE, ({ payload }) => {
       if (!planesNow.current.includes(payload.plane)) return;
       showHere(fromTheTabWindow(payload), payload.plane, false);
-    });
+    }).catch(() => undefined);
     return () => {
       stopHearing();
-      void listening.then((stop) => stop?.()).catch(() => undefined);
+      void listening.then((stop) => stop?.());
     };
   }, [tabWindowNumber]);
   useEffect(() => () => clearTimeout(settingsWaiting.current), []);
