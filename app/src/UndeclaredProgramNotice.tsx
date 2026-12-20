@@ -62,7 +62,8 @@ export function UndeclaredProgramLine({
   /** "this chat" on its own pane; "it" where its path is said first (#1538). */
   const offScreen = useContext(NoticeOf) !== null;
   const Self = offScreen ? "Its" : "This chat's";
-  const told = JSON.stringify(undeclared);
+  // A report turning into the waiting one is the same report: Dismiss keeps it away (#10050).
+  const told = JSON.stringify({ ...undeclared, waits_for_the_allow: false });
   const chat = `${plane}\u0000${session}`;
   const [dismissed, setDismissed] = useState(() => dismissedReports.get(chat));
   const [copied, setCopied] = useState<{ of: string; copied: Copied }>();

@@ -411,9 +411,10 @@ impl Noticed {
 
     /// **Each chat's undeclared Notice as its program stands now** (#10010, #10050), asked of
     /// `standing` with the persona it was shown under and its program: declared and waiting for
-    /// this machine's Allow, it says only the Allow is left; armed, it goes; undeclared, it stays
-    /// as it is. Changed only where it is still the one shown when the answer comes. One that
-    /// names no program stays, since it showed no line to add.
+    /// this machine's Allow, it says only the Allow is left; armed, it goes; undeclared again, or
+    /// held where no Allow would arm it, it is the plain Notice with its line. Changed only where
+    /// it is still the one shown when the answer comes. One that names no program stays, since
+    /// it showed no line to add.
     pub fn stood_since(
         &self,
         standing: &dyn Fn(&str, &str) -> purlis_core::settings::declaring::Standing,
@@ -428,7 +429,11 @@ impl Noticed {
                 continue;
             };
             let now = match standing(&one.persona, program) {
-                Standing::Undeclared => continue,
+                // The line went, or no Allow would arm it: the plain Notice, with its line.
+                Standing::Undeclared | Standing::Held => Some(UndeclaredProgram {
+                    waits_for_the_allow: false,
+                    ..one.clone()
+                }),
                 Standing::WaitsForTheAllow => Some(UndeclaredProgram {
                     waits_for_the_allow: true,
                     ..one.clone()
