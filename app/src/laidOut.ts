@@ -188,7 +188,8 @@ export type PutBack = {
  * one gives its place to the other side; an empty pane comes back empty (#4755). A tab left with
  * nothing is not put
  * back. Each view waits for a press, as a view tab put back always has. The tab in front is
- * left as `tabs` had it: {@link PutBack.inFront} says which to bring forward.
+ * left as `tabs` had it: {@link PutBack.inFront} says which to bring forward, the strip's first tab
+ * left where the front tab the record names was not put back.
  */
 export function tabsOf(laid: LaidOut, tabs: Tabs, reopening: Reopening, window = 0): PutBack {
   let next = tabs;
@@ -198,6 +199,10 @@ export function tabsOf(laid: LaidOut, tabs: Tabs, reopening: Reopening, window =
   );
   const fronts: Record<string, number> = {};
   let inFront: number | undefined;
+  /** Each strip's first tab put back, and whether it is on the strip this window draws. */
+  const firsts: Record<string, { id: number; drawn: boolean }> = {};
+  /** The strips whose recorded front tab was not put back. */
+  const frontGone = new Set<string>();
   for (const one of laid.tabs.filter((each) => each.window === window)) {
     let panes = next.named.panes;
     const workspace = one.workspace ?? OUTSIDE;
@@ -240,7 +245,10 @@ export function tabsOf(laid: LaidOut, tabs: Tabs, reopening: Reopening, window =
       return { kind: "pane", pane: panes, content };
     };
     const layout = drawn(one.tree, "");
-    if (layout === undefined) continue;
+    if (layout === undefined) {
+      if (one.front) frontGone.add(workspace);
+      continue;
+    }
     const lead = firstPane(layout);
     const content = contentAt(layout, lead);
     const id = next.named.tabs + 1;
@@ -275,10 +283,19 @@ export function tabsOf(laid: LaidOut, tabs: Tabs, reopening: Reopening, window =
       named: { tabs: id, panes, chats: id },
     };
     for (const [view, split] of splits) next = setSplit(next, view, split);
+    firsts[workspace] ??= { id, drawn: window !== 0 || one.workspace === laid.strip };
     if (one.front) fronts[workspace] = id;
     if (one.front && window === 0 && one.workspace === laid.strip) inFront = id;
     // A tab window shows its first front tab, whatever strip it is on.
     if (one.front && window !== 0 && inFront === undefined) inFront = id;
+  }
+  // **A strip whose front tab was not put back** (a Settings tab, #10011) brings its first tab
+  // left to the front in its place, so the strip never comes back with none in front.
+  for (const workspace of frontGone) {
+    const first = firsts[workspace];
+    if (first === undefined || fronts[workspace] !== undefined) continue;
+    fronts[workspace] = first.id;
+    if (first.drawn && inFront === undefined) inFront = first.id;
   }
   return { tabs: next, placed, fronts, inFront };
 }

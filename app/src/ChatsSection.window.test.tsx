@@ -1719,6 +1719,9 @@ describe("a chat's state, as a word and a shape (#1484)", () => {
     fireEvent.click(within(note).getByRole("button", { name: CHANGE }));
 
     expect(await screen.findByText("Where you answer")).toBeVisible();
+    // The question band is hidden while Settings shows (spec #9987 story 44): the work under
+    // Settings is out of the document, its bands with it.
+    expect(screen.queryByTestId("task-quiz")).toBeNull();
   });
 
   it("puts the note about where questions come away for good with its × (#5213)", async () => {

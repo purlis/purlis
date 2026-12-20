@@ -3,7 +3,7 @@
 
 import { $, browser, expect } from "@wdio/globals";
 import { closesTheTabsItOpens } from "../reach.js";
-import { SETTINGS_GROUPS, openProjectSettings, openRawFile } from "../settingsTab.js";
+import { SETTINGS_GROUPS, openProjectSettings, openRawFile } from "../settings.js";
 
 /**
  * **Settings' editors, in the real WebView** (DS-10, #1842; spec #1832's seam 3):
@@ -16,7 +16,7 @@ import { SETTINGS_GROUPS, openProjectSettings, openRawFile } from "../settingsTa
  *
  * What jsdom cannot say: how wide and tall WebKit lays these out. Ranges, never exact pixels.
  * `TextEditor.test.tsx` and `ListField.test.tsx` hold the behaviour. **Nothing is written**: the
- * spec only opens and measures, and closes the Settings tab it opened.
+ * spec only opens and measures, and leaves Settings, which it opened, with Done.
  */
 
 const LIST = "Environment passed to chats";

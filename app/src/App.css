@@ -7714,6 +7714,20 @@ nav.piece-files-head {
   }
 }
 
+/* **And at the narrowest window under the Settings cover** (#1859, #9998): the cover gives
+   Settings the whole window, so at 1024px (ADR 0054) its view is wider than the 728px above, yet
+   a table there still gets less than its full width and would scroll sideways in its frame. Up
+   to a view between that and the default 1280px window, where the tables keep their columns
+   (`settings-tables.e2e.ts`), a table on the page is its form too. Only under the cover, whose
+   width it answers to: a page drawn elsewhere, as a story draws it, keeps the 728px rule. */
+@container settings-view (max-width: 1100px) {
+  [data-settings-cover]
+    .ui-settings-page
+    .ui-setting-control:has([data-scope="table"][data-part="frame"]) {
+    max-inline-size: 31rem;
+  }
+}
+
 /* A collection (ST-3): each entry a heading with its Remove over its rows, then Add, whose form
    is setting rows with SettingActions' Add and Cancel under them. */
 .ui-collection-entry {
