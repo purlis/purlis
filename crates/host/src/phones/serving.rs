@@ -50,8 +50,8 @@ pub(crate) struct Pace {
     /// lately.
     pub(crate) attends_every: Duration,
     /// How long after its phone was last heard, by any frame of its link, a phone that follows
-    /// has the person: its link pings while its app runs, and sends nothing while it is
-    /// suspended or its network is gone.
+    /// has the person: the home's link pings it every 10 seconds, and it answers each ping
+    /// while its app runs, and nothing while it is suspended or its network is gone.
     pub(crate) heard_within: Duration,
     /// How long one write to the phone may take before its link ends: a phone that takes in
     /// nothing holds no link for ever.
@@ -59,8 +59,8 @@ pub(crate) struct Pace {
 }
 
 impl Default for Pace {
-    /// Said again every 10 seconds, heard within 25, so through one lost ping of the link's
-    /// every 10 (`hostlink::Liveness`), and a write within 20.
+    /// Said again every 10 seconds, heard within 25, so through one lost answer to the link's
+    /// ping every 10 (`hostlink::Liveness`), and a write within 20.
     fn default() -> Pace {
         Pace {
             attends_every: Duration::from_secs(10),
@@ -91,7 +91,7 @@ pub(crate) async fn serve<S>(
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
-    let device = linked.device.clone();
+    let (device, link) = (linked.device.clone(), linked.number);
     hosting.phone_linked(&device);
     seen(&hosting, &device, true).await;
     let served = tokio::select! {
@@ -103,7 +103,7 @@ where
         served = follow_and_act(&hosting, &linked, io, &heard, pace) => served,
     };
     drop(linked);
-    hosting.phone_unlinked(&device);
+    hosting.phone_unlinked(&device, link);
     seen(&hosting, &device, false).await;
     served
 }
@@ -139,7 +139,7 @@ async fn follow_and_act<S>(
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
-    let device = linked.device.as_str();
+    let (device, link) = (linked.device.as_str(), linked.number);
     let Some(phones) = hosting.phones().cloned() else {
         return Ok(());
     };
@@ -162,7 +162,8 @@ where
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut attend = tokio::time::interval(pace.attends_every);
     attend.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // When the phone last sent a frame of the client protocol; its link hears its pings too.
+    // When the phone last sent a frame of the client protocol; its link hears its answers to
+    // the home's pings too.
     let mut said_at = tokio::time::Instant::now();
     let within = pace.write_within;
     loop {
@@ -189,7 +190,7 @@ where
                     Ok(FromClient::Follow(follow)) => {
                         following = None;
                         // The phone follows only while its app is in front (#9757).
-                        hosting.phone_attends(device);
+                        hosting.phone_attends(device, link);
                         let sent = first(hosting, &phones, follow.since.as_ref());
                         following.replace(send(&mut io, &mut shown, sent, minor, within).await?);
                     }
@@ -243,9 +244,9 @@ where
             // and says nothing (#9757).
             _ = attend.tick(), if following.is_some() => {
                 if heard.last().max(said_at).elapsed() < pace.heard_within {
-                    hosting.phone_attends(device);
+                    hosting.phone_attends(device, link);
                 } else {
-                    hosting.phone_unheard(device);
+                    hosting.phone_unheard(device, link);
                 }
             }
         }

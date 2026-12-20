@@ -114,18 +114,10 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
             .root()
             .file_name()
             .and_then(|name| forphone::masked_for_a_phone(&name.to_string_lossy())),
-        // A chat's name only where a phone may read the chat (#9913).
-        chats: open
-            .iter()
-            .filter(|one| may_show(chats.how_it_runs_for_a_phone(one.session).as_ref()))
-            .filter_map(|one| {
-                let name = chats.shown_name(one.session)?;
-                Some(ChatNamed {
-                    chat: one.session,
-                    name: forphone::masked_for_a_phone(&name)?,
-                })
-            })
-            .collect(),
+        chats: named(
+            open.iter()
+                .map(|one| (one.session, chats.shown_name(one.session))),
+        ),
         finished,
         quiet: quiet.then(QuietUntil::default),
         away_since,
@@ -277,6 +269,11 @@ fn mark_in(
                 .to_owned(),
         };
     };
+    // What the window had snoozed of the chat before: a snooze refused below puts it back.
+    let before = match mark.mark {
+        PhoneMark::Seen {} => None,
+        PhoneMark::Snoozed { .. } => store.snoozed(root).remove(&mark.chat),
+    };
     let kept = match mark.mark {
         PhoneMark::Seen {} => store
             .see(
@@ -321,6 +318,15 @@ fn mark_in(
             kept
         });
         if !away.contains_key(&mark.chat) {
+            // The phone's snooze took the window's place, and was let go of at once with it:
+            // a snooze refused leaves the window's as it was.
+            if let Some(before) = before.filter(|one| one.until.is_none_or(|until| now < until)) {
+                let _ = store.snooze(
+                    root,
+                    [(mark.chat, before.asks)].into_iter().collect(),
+                    before.until,
+                );
+            }
             return AskOutcome::Refused {
                 why: "this chat came back at once on your computer, so it was not snoozed"
                     .to_owned(),
@@ -328,6 +334,21 @@ fn mark_in(
         }
     }
     AskOutcome::Done {}
+}
+
+/// **The names a phone is shown of the chats `open`**, each given as its number and the name the
+/// window shows it under: of every open chat, masked as a read is, whether or not a phone may read
+/// the chat. A chat's name is the person's label or purlis's own default, never the chat's words.
+/// One that cannot be masked is left out.
+fn named(open: impl IntoIterator<Item = (u32, Option<String>)>) -> Vec<ChatNamed> {
+    open.into_iter()
+        .filter_map(|(chat, name)| {
+            Some(ChatNamed {
+                chat,
+                name: forphone::masked_for_a_phone(&name?)?,
+            })
+        })
+        .collect()
 }
 
 /// Whether a phone may be shown what the chat that runs as `how` said or changed, in its own run.
@@ -723,6 +744,31 @@ mod tests {
     }
 
     #[test]
+    fn a_phones_snooze_that_would_not_hold_leaves_the_windows_snooze_of_the_chat_as_it_was() {
+        let (_dir, root, store) = records();
+        store
+            .snooze(
+                &root,
+                [(3, vec!["A".to_owned()])].into_iter().collect(),
+                None,
+            )
+            .expect("the window's snooze");
+
+        let outcome = mark_in(
+            Some(&store),
+            &root,
+            &a_mark(PhoneMark::Snoozed { until: 90 }),
+            &["A".to_owned()],
+            &["A".to_owned()],
+            100,
+        );
+
+        assert!(matches!(outcome, AskOutcome::Refused { .. }), "{outcome:?}");
+        assert!(still_snoozed(&store, &root, &["A"], 100));
+        assert_eq!(store.snoozed(&root)[&3].until, None);
+    }
+
+    #[test]
     fn a_phones_seen_mark_is_the_key_the_window_notes_an_ask_seen_by() {
         let (_dir, root, store) = records();
 
@@ -982,6 +1028,48 @@ mod tests {
                 (7, None)
             ],
             "every finished chat is listed, and only the first says what it said"
+        );
+    }
+
+    #[test]
+    fn a_phone_is_given_every_open_chats_name_masked_whether_or_not_it_may_read_the_chat() {
+        // A made-up token of a documented shape, built in halves so no scanner takes it for one.
+        let token = ["ghp_", &"Ab1".repeat(12)].concat();
+        let shown = named(vec![
+            (1, Some("steward 3".to_owned())),
+            (2, Some("Fix the login page".to_owned())),
+            (3, Some("claude 4".to_owned())),
+            (4, Some("dev 5".to_owned())),
+            (5, Some("zsh 6".to_owned())),
+            (6, None),
+            (7, Some(format!("key {token}"))),
+            (8, Some("red\u{1b}[0m".to_owned())),
+        ]);
+        let names: Vec<(u32, &str)> = shown
+            .iter()
+            .map(|one| (one.chat, one.name.as_str()))
+            .collect();
+        let chats: Vec<u32> = names.iter().map(|(chat, _)| *chat).collect();
+        assert_eq!(
+            chats,
+            [1, 2, 3, 4, 5, 7],
+            "a chat's name is not its words: every open chat is named, and left out only where \
+             it has none or cannot be masked"
+        );
+        assert_eq!(
+            names[..5],
+            [
+                (1, "steward 3"),
+                (2, "Fix the login page"),
+                (3, "claude 4"),
+                (4, "dev 5"),
+                (5, "zsh 6"),
+            ]
+        );
+        assert!(
+            names[5].1.starts_with("key ") && !names[5].1.contains(&token),
+            "a name is masked as a read is: {}",
+            names[5].1
         );
     }
 

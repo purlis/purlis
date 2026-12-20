@@ -299,7 +299,7 @@ impl Home {
     }
 
     /// A phone linked under `pace`, whose link hears nothing more of it than what it sends
-    /// unless it pings ([`OnThePhone::pings`]).
+    /// unless it answers pings ([`OnThePhone::pings`]).
     async fn linked_at(&self, pace: Pace) -> OnThePhone {
         self.linked_speaking(pace, VERSION.1).await
     }
@@ -350,12 +350,12 @@ struct OnThePhone {
     io: Framed<Negotiated<DuplexStream>, LengthDelimitedCodec>,
     served: JoinHandle<Result<(), version::Refused>>,
     acts: u64,
-    /// What says its link heard it, until it pings.
+    /// What says its link heard it, until it answers pings.
     hear: Option<tokio::sync::watch::Sender<tokio::time::Instant>>,
 }
 
 impl OnThePhone {
-    /// Its link pings from now on, as the phone's does while its app runs.
+    /// It answers its link's pings from now on, as the phone does while its app runs.
     fn pings(&mut self) {
         let Some(hear) = self.hear.take() else {
             return;
@@ -1934,7 +1934,7 @@ async fn a_phones_word_left_unrenewed_lapses_on_a_timer_of_the_hosts_and_the_win
     let folder = tempfile::tempdir().unwrap();
     let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default());
     host.phone_linked(PHONE);
-    host.phone_attends(PHONE);
+    host.phone_attends(PHONE, 1);
     assert!(host.windows_told_at_a_phone());
 
     // Nothing renews it: its link's task is held up, or went without a word.
@@ -2135,4 +2135,75 @@ async fn a_project_a_window_names_reaches_a_following_phone_of_1_4_and_never_one
         }
         other => panic!("not a change: {other:?}"),
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_old_link_of_a_phone_that_ends_leaves_the_person_at_the_phone_by_its_newer_link() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default());
+    host.phone_linked(PHONE);
+    host.phone_attends(PHONE, 1);
+    host.phone_attends(PHONE, 2);
+
+    host.phone_unlinked(PHONE, 1);
+
+    assert!(host.at_a_phone());
+    assert!(host.windows_told_at_a_phone());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_old_link_of_a_phone_heard_no_more_leaves_the_person_at_the_phone_by_its_newer_link() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default());
+    host.phone_linked(PHONE);
+    host.phone_attends(PHONE, 1);
+    host.phone_attends(PHONE, 2);
+
+    host.phone_unheard(PHONE, 1);
+
+    assert!(host.at_a_phone());
+    assert!(host.windows_told_at_a_phone());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_person_leaves_a_phone_once_the_last_of_its_links_stops_having_them() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default());
+    host.phone_linked(PHONE);
+    host.phone_attends(PHONE, 1);
+    host.phone_attends(PHONE, 2);
+
+    host.phone_unlinked(PHONE, 1);
+    host.phone_unheard(PHONE, 2);
+
+    assert!(!host.at_a_phone());
+    assert!(!host.windows_told_at_a_phone());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_window_too_full_to_hear_the_person_left_the_phone_is_told_again_on_a_timer() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default());
+    let (told, mut queued) = tokio::sync::mpsc::channel(1);
+    host.a_window_told_at_a_phone_on(told.clone());
+    host.phone_linked(PHONE);
+    host.phone_attends(PHONE, 1);
+    assert!(matches!(
+        queued.try_recv(),
+        Ok(Pushed::AtAPhone { at: true })
+    ));
+    told.try_send(Pushed::PhonesChanged {}).unwrap();
+
+    // Its queue is full as the phone goes, and nothing else moves after.
+    host.phone_unlinked(PHONE, 1);
+    assert!(host.windows_told_at_a_phone());
+    let _ = queued.try_recv();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    let mut told_left = false;
+    while let Ok(pushed) = queued.try_recv() {
+        told_left |= matches!(pushed, Pushed::AtAPhone { at: false });
+    }
+    assert!(told_left, "the window was not told again");
+    assert!(!host.windows_told_at_a_phone());
 }

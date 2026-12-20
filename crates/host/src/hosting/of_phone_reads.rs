@@ -11,7 +11,7 @@
 //! such window refuses the read, and a phone has at most [`MOST_READS_AT_ONCE`] at work. Nothing
 //! read is kept, written or logged here.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use purlis_client_protocol::{
@@ -47,6 +47,10 @@ pub(super) const MARKED_WITHIN: Duration = Duration::from_secs(10);
 const SNOOZED_UNTIL_GONE_BY: &str = "the time to snooze this ask until has passed already, so it \
                                      was not snoozed. Choose a later time";
 
+/// How long after a window's queue was too full to hear whether the person is at a phone it is
+/// told again: nothing else may move to tell it, such as after the last phone went.
+const TOLD_AGAIN_AFTER: Duration = Duration::from_secs(1);
+
 /// What a phone is told where no window that gave the ask could be asked to keep its mark.
 const NO_WINDOW_TO_MARK: &str = "no purlis window that shows this ask could be reached, so it \
                                  was not marked. Open the project on your computer";
@@ -74,6 +78,12 @@ pub(super) struct Reads {
     pub(super) told_at_a_phone: bool,
     /// The host's own timer for when each phone's word lapses, by its device id.
     lapses: HashMap<String, tokio::task::AbortHandle>,
+    /// Each of a phone's links that has the person now, by its device id: a phone holds up to
+    /// four links, and the person leaves it only as the last of them stops having them, so an
+    /// old link that ends or goes quiet does not take the person from a newer one.
+    attending: HashMap<String, BTreeSet<u64>>,
+    /// The host's timer for telling the windows again, where a window's queue was too full.
+    told_again: Option<tokio::task::AbortHandle>,
 }
 
 /// One read of the phone `device` at work, until it is dropped.
@@ -104,14 +114,15 @@ impl Reads {
     }
 
     /// Tells each of `windows` whether the person is at a phone, `at`, where that moved since
-    /// they were last told, and keeps that they were only where each still there was.
+    /// they were last told, and keeps that they were only where each still there was. Whether
+    /// every window has the word now: where one does not, it is to be told again.
     fn tell_windows<'a>(
         &mut self,
         at: bool,
         windows: impl IntoIterator<Item = &'a tokio::sync::mpsc::Sender<Pushed>>,
-    ) {
+    ) -> bool {
         if at == self.told_at_a_phone {
-            return;
+            return true;
         }
         let mut every = true;
         for told in windows {
@@ -126,6 +137,21 @@ impl Reads {
         if every {
             self.told_at_a_phone = at;
         }
+        every
+    }
+
+    /// Link `link` of the phone `device` no longer has the person: whether none of its links
+    /// does now.
+    fn link_leaves(&mut self, device: &str, link: u64) -> bool {
+        let Some(links) = self.attending.get_mut(device) else {
+            return true;
+        };
+        links.remove(&link);
+        if !links.is_empty() {
+            return false;
+        }
+        self.attending.remove(device);
+        true
     }
 
     /// Ends the host's timer for when `device`'s word lapses.
@@ -342,13 +368,52 @@ impl Hosting {
             .iter()
             .filter(|one| one.at_a_phone)
             .map(|one| &one.told);
-        state.phone_reads.tell_windows(at, windows);
+        let every = state.phone_reads.tell_windows(at, windows);
+        let reads = &mut state.phone_reads;
+        // A window whose queue was full is told again on a timer: nothing else may move to tell
+        // it, such as once the last phone went, and it would count the person at a phone still.
+        let waiting = reads
+            .told_again
+            .as_ref()
+            .is_some_and(|again| !again.is_finished());
+        if !every
+            && !waiting
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let hosting = self.clone();
+            let again = runtime.spawn(async move {
+                tokio::time::sleep(TOLD_AGAIN_AFTER).await;
+                // This timer is done: one still too full is told again on another.
+                hosting.state().phone_reads.told_again = None;
+                hosting.tell_at_a_phone();
+            });
+            reads.told_again = Some(again.abort_handle());
+        }
     }
 
     /// Whether the windows were last told the person is at a phone.
     #[cfg(test)]
     pub(crate) fn windows_told_at_a_phone(&self) -> bool {
         self.state().phone_reads.told_at_a_phone
+    }
+
+    /// A window told on `told` whether the person is at a phone, and nothing else, as a test
+    /// has one.
+    #[cfg(test)]
+    pub(crate) fn a_window_told_at_a_phone_on(&self, told: tokio::sync::mpsc::Sender<Pushed>) {
+        self.state().subscribers.push(super::Subscriber {
+            link: u64::MAX,
+            told,
+            confines: false,
+            saves: false,
+            runs_grades: false,
+            downloads: false,
+            phones: false,
+            delivers: false,
+            reads: false,
+            at_a_phone: true,
+            marks: false,
+        });
     }
 
     /// **The phone `device` has a link**, its key pinned: from now on its word of the person
@@ -358,11 +423,12 @@ impl Hosting {
         let _ = self.state().phone_reads.clients.register(device);
     }
 
-    /// **The person is at the phone `device`** now: its link follows, which the phone's app does
-    /// only while it is in front, and it was heard lately (#9757). Said again while both hold,
-    /// as its word lapses. **Its lapse is looked at on the host's own timer**, so the windows
-    /// hear of it even where nothing else here moves, such as a link whose task is held up.
-    pub(crate) fn phone_attends(&self, device: &str) {
+    /// **The person is at the phone `device`** now, by its link `link`: that link follows,
+    /// which the phone's app does only while it is in front, and it was heard lately (#9757).
+    /// Said again while both hold, as its word lapses. **Its lapse is looked at on the host's
+    /// own timer**, so the windows hear of it even where nothing else here moves, such as a link
+    /// whose task is held up.
+    pub(crate) fn phone_attends(&self, device: &str, link: u64) {
         let now = self.phones_clock();
         {
             let mut state = self.state();
@@ -370,6 +436,11 @@ impl Hosting {
             reads
                 .clients
                 .attends(&Client::Device(device.to_owned()), now);
+            reads
+                .attending
+                .entry(device.to_owned())
+                .or_default()
+                .insert(link);
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 let hosting = self.clone();
                 let lapse = runtime.spawn(async move {
@@ -384,13 +455,17 @@ impl Hosting {
         self.tell_at_a_phone();
     }
 
-    /// **The phone `device` was heard no more lately**, though its link is up: its app is
-    /// suspended, or its network went, so the person is no longer at it (#9757).
-    pub(crate) fn phone_unheard(&self, device: &str) {
+    /// **The phone `device` was heard no more lately on its link `link`**, though the link is
+    /// up: its app is suspended, or its network went. The person is no longer at it once no
+    /// other link of it has them (#9757).
+    pub(crate) fn phone_unheard(&self, device: &str, link: u64) {
         let now = self.phones_clock();
         {
             let mut state = self.state();
             let reads = &mut state.phone_reads;
+            if !reads.link_leaves(device, link) {
+                return;
+            }
             reads
                 .clients
                 .leaves(&Client::Device(device.to_owned()), now);
@@ -399,12 +474,16 @@ impl Hosting {
         self.tell_at_a_phone();
     }
 
-    /// **The phone `device`'s link ended**: the person is no longer at it (#9757).
-    pub(crate) fn phone_unlinked(&self, device: &str) {
+    /// **The phone `device`'s link `link` ended**: the person is no longer at it once no other
+    /// link of it has them (#9757).
+    pub(crate) fn phone_unlinked(&self, device: &str, link: u64) {
         let now = self.phones_clock();
         {
             let mut state = self.state();
             let reads = &mut state.phone_reads;
+            if !reads.link_leaves(device, link) {
+                return;
+            }
             reads
                 .clients
                 .connection_ended(&Client::Device(device.to_owned()), now);
@@ -419,6 +498,7 @@ impl Hosting {
             let mut state = self.state();
             let reads = &mut state.phone_reads;
             reads.clients.removed(&Client::Device(device.to_owned()));
+            reads.attending.remove(device);
             reads.no_lapse_of(device);
         }
         self.tell_at_a_phone();
