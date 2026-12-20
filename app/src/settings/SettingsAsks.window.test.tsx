@@ -160,6 +160,32 @@ describe("the palette under Settings", () => {
     await waitFor(() => expect(groupShown("Text")).not.toBeNull());
   }, 60_000);
 
+  it("lists the focused workspace's settings group rows at the Project level too", async () => {
+    await atProject();
+
+    const rows = await rowsFor("Workspace settings: Repos");
+    expect(rows.some((row) => row.includes("Workspace settings: Repos"))).toBe(true);
+  }, 60_000);
+
+  it("a project's row changes what Settings shows, as the rail does, and Settings stays", async () => {
+    const { asked } = await atProject();
+    const before = covering();
+
+    await palette("Switch to project project-1");
+    await settled(asked);
+
+    expect(cover()).toBe(before);
+    await waitFor(() =>
+      expect(
+        within(stripNamed("Projects"))
+          .getAllByRole("tab")
+          .find((tab) => tab.getAttribute("aria-selected") === "true")
+          ?.getAttribute("aria-label"),
+      ).toBe("project-1"),
+    );
+    expect(levelShown()).toBe("project");
+  }, 60_000);
+
   it("a work row closes Settings, then runs", async () => {
     const { asked } = await atProject();
 

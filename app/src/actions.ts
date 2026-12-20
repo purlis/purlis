@@ -121,7 +121,7 @@ import { inAFile, type Level } from "./settings/groups";
 const WORKSPACE_SKILLS = "workspace.skills";
 const PROJECT_SKILLS = "project.skills";
 import { profilePage } from "./settings/profileAddress";
-import { type SettingsLink } from "./settings/links";
+import { SETTINGS_GROUP_ROW, type SettingsLink } from "./settings/links";
 import { showSettingsLink } from "./settings/show";
 import {
   changesTitle,
@@ -4407,17 +4407,22 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
 }
 
 /**
- * **Whether a row changes what Settings shows** (spec #9987 § What stays live): Settings…, Your
- * settings…, a project's or a workspace's settings, a group's or a setting's row. Under Settings
- * these retarget it; every other row closes Settings first, then runs.
+ * **Whether a row runs with Settings still shown** (spec #9987 § What stays live): the rows that
+ * change what Settings shows (Settings…, Your settings…, a project's or a workspace's settings,
+ * a group's or a setting's row, and a project's row or the switcher, as the rail does), and
+ * project close and move, which stay live. Every other row closes Settings first, then runs.
  */
-export function opensSettings(does: Does): boolean {
+export function runsUnderSettings(does: Does): boolean {
   switch (does.verb) {
     case "showSettingsAtFocus":
     case "openYourSettings":
     case "openSettings":
     case "openWorkspaceSettings":
     case "openSettingsGroup":
+    case "selectProject":
+    case "switchProject":
+    case "closeProject":
+    case "moveProject":
       return true;
     default:
       return false;
@@ -4449,7 +4454,7 @@ function settingsGroupRows(
   // 2026-10-30).
   const rows: Offer[] = SETTINGS_GROUPS.you.map((one) => ({
     ...can(
-      `settings.group:${one.id}`,
+      `${SETTINGS_GROUP_ROW}${one.id}`,
       `Your settings: ${one.label}`,
       opens(one.id, plane === undefined ? {} : { plane }),
     ),
@@ -4463,7 +4468,7 @@ function settingsGroupRows(
   ))
     rows.push({
       ...can(
-        `settings.group:${one.id}`,
+        `${SETTINGS_GROUP_ROW}${one.id}`,
         `Project settings: ${one.label}`,
         opens(one.id, { plane }),
       ),
@@ -4476,7 +4481,7 @@ function settingsGroupRows(
   ))
     rows.push({
       ...can(
-        `settings.group:${one.id}:${workspace}`,
+        `${SETTINGS_GROUP_ROW}${one.id}:${workspace}`,
         `Workspace settings: ${one.label}`,
         opens(one.id, { plane, workspace }),
       ),
@@ -4545,7 +4550,7 @@ function profilePageRows(
   return (profiles ?? []).map((name) => {
     const group = profilePage(name);
     return {
-      ...can(`settings.group:${group}`, `Project settings: Profile ${name}`, {
+      ...can(`${SETTINGS_GROUP_ROW}${group}`, `Project settings: Profile ${name}`, {
         verb: "openSettingsGroup",
         group,
         plane,

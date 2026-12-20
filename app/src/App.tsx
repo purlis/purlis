@@ -82,7 +82,7 @@ import { OPEN_LICENCES } from "./LicencesView";
 import {
   catalogue,
   catalogued,
-  opensSettings,
+  runsUnderSettings,
   OUTSIDE,
   perform,
   projectRows,
@@ -2781,20 +2781,22 @@ function App() {
   /** Every action a window with no project in front can do. The project's own catalogue is
    *  `PlaneView`'s; this is the one for the opener, and its refusals are #111's. */
   const screenReader = useScreenReaderMode();
-  const openerOffers = useMemo(
-    () =>
-      catalogue({
-        tabs: noTabs(),
-        workspaces: [],
-        projects: drawn,
-        needsYou: [],
-        pinned: { workspaces: [], projects: pinnedProjects },
-        nameOf: String,
-        split,
-        screenReader,
-      }),
+  /** What the window knows with no project's view to ask: the opener's catalogue, and the
+   *  palette's under Settings. */
+  const windowNow = useMemo(
+    () => ({
+      tabs: noTabs(),
+      workspaces: [],
+      projects: drawn,
+      needsYou: [],
+      pinned: { workspaces: [], projects: pinnedProjects },
+      nameOf: String,
+      split,
+      screenReader,
+    }),
     [drawn, pinnedProjects, split, screenReader],
   );
+  const openerOffers = useMemo(() => catalogue(windowNow), [windowNow]);
 
   const run = useCallback(
     async (offer: Offer): Promise<Ran> => {
@@ -2815,8 +2817,8 @@ function App() {
   /**
    * **The palette under Settings** (#10001, spec #9987 § What stays live): the covered project
    * builds no catalogue, so the window lists its own rows and the settings rows of what Settings
-   * shows (the target's groups, the workspace shown, each setting once typed, each profile's
-   * page), with the covered project's queue rows, which it still reports.
+   * shows (the target's groups, its workspace's, each setting once typed, each profile's page),
+   * with the covered project's queue rows, which it still reports.
    */
   const studioOn = useSkillStudioSaid() === true;
   const profilesInFront = inFront === undefined ? undefined : profileNames.of[inFront];
@@ -2826,44 +2828,27 @@ function App() {
         ? undefined
         : [
             ...catalogue({
-              tabs: noTabs(),
-              workspaces: [],
-              focused: settingsLevel === "workspace" ? settingsWorkspace : undefined,
-              projects: drawn,
+              ...windowNow,
+              focused: settingsWorkspace,
               plane: inFront,
               profiles: profilesInFront,
               skillStudio: studioOn,
-              needsYou: [],
-              pinned: { workspaces: [], projects: pinnedProjects },
-              nameOf: String,
-              split,
-              screenReader,
             }),
             ...(paletteOffers ?? []),
           ],
-    [
-      covered,
-      settingsLevel,
-      settingsWorkspace,
-      drawn,
-      inFront,
-      profilesInFront,
-      studioOn,
-      pinnedProjects,
-      split,
-      screenReader,
-      paletteOffers,
-    ],
+    [covered, windowNow, settingsWorkspace, inFront, profilesInFront, studioOn, paletteOffers],
   );
   /**
-   * **A row run from the palette under Settings**: a settings row changes what Settings shows,
-   * which stays; any other closes Settings first, then runs as the covered project offers it once
-   * it is back in front (`settings/leaving.ts`).
+   * **A row run from the palette under Settings**: a settings row or a project's row changes
+   * what Settings shows, which stays, and project close and move act in place
+   * (`runsUnderSettings`); any other closes Settings first, then runs as the covered project
+   * offers it once it is back in front (`settings/leaving.ts`). That row's own answer is the
+   * project's to say; one it no longer offers is let go, as every leaving ask is.
    */
   const runUnderSettings = useCallback(
     (offer: Offer): Ran | Promise<Ran> => {
       const plane = inFrontNow.current;
-      if (plane === undefined || opensSettings(offer.does)) return run(offer);
+      if (plane === undefined || runsUnderSettings(offer.does)) return run(offer);
       leaveSettingsFor({
         plane,
         row: offer.id,
@@ -3932,7 +3917,8 @@ function App() {
           mounted behind a project tab would open two on one keypress.
           What it lists is the project in front's own catalogue, which travels up with the
           rest of that project's report, and the window's own when there is none — whose
-          refusals are #111's. */}
+          refusals are #111's. Under Settings it is the window's rows with Settings' own, and
+          a row that is not Settings' closes Settings first (`runUnderSettings`). */}
           <Palette
             offers={coverOffers ?? paletteOffers ?? openerOffers}
             projects={{ rows: switcherRows, asked: switcherAsk }}
