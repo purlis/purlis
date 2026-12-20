@@ -3742,7 +3742,9 @@ function App() {
                       workspace: level === "workspace" ? settingsWorkspace : was.workspace,
                       link: undefined,
                     }));
-                    // Another level is a way into it: the keyboard goes to the heading (#10000).
+                    // Another level asked from elsewhere is a way in: the keyboard goes to the
+                    // heading (#10000). Picked on the switcher, by click or key, the switcher
+                    // takes it back as it is drawn, and the ask is satisfied there (R3).
                     enterSettings(
                       settingsPlace(
                         level,

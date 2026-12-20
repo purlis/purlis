@@ -18,11 +18,12 @@ import { chipName, findTheWorkspaces, workspaceChips } from "../test-strips";
 /**
  * **The keyboard goes into Settings on every way in** (#1206; the spec on #558, user story 32):
  * the palette, `⌘,` and the app menu, a project's menu, a doctor row's and a notice's link, a
- * link that brings an open tab forward, and the level switcher each leave `document.activeElement`
+ * link that brings an open tab forward each leave `document.activeElement`
  * on Settings' own heading as it covers the window (#10000, spec #9987 story 81), the nav's
  * current group being the one asked for — never on the page, and never back on the button a
  * closed dialog or drawer was opened from. Settings drawn on its own (the `Holder`s below) still
- * lands on its nav's current group.
+ * lands on its nav's current group. A level picked on the switcher, by click or key, is no way
+ * in: the keyboard stays on the switcher (R3).
  */
 
 vi.mock("../SessionPane", () => ({
@@ -377,18 +378,6 @@ describe("every way into Settings that names no setting leaves the keyboard on i
     expect(document.activeElement).not.toBe(opener);
   });
 
-  it("the level switcher, moving Settings to another level", async () => {
-    core(PLANE);
-    render(<App />);
-    await screen.findByRole("tab", { name: /plane/ });
-    await palette("Settings…");
-    await onTheHeading();
-
-    await userEvent.click(level("You"));
-
-    await waitFor(() => expect(level("You")).toBeChecked());
-    await onTheHeading();
-  });
   it("a tab's menu, and not back on the tab", async () => {
     core(PLANE);
     render(<App />);
@@ -439,6 +428,24 @@ function Holder({ place, group, front }: { place: string; group: string; front?:
     </div>
   );
 }
+
+describe("the level switcher is not a way in (R3)", () => {
+  it("a click on a level keeps the keyboard on the switcher", async () => {
+    core(PLANE);
+    render(<App />);
+    await screen.findByRole("tab", { name: /plane/ });
+    await palette("Settings…");
+    await onTheHeading();
+
+    await userEvent.click(level("You"));
+
+    await waitFor(() => expect(level("You")).toBeChecked());
+    // A click on the switcher is not a way in: the keyboard stays on it, as with the arrows (R3).
+    await waitFor(() => expect(level("You")).toHaveFocus());
+    await settled();
+    expect(level("You")).toHaveFocus();
+  });
+});
 
 describe("a way in the person has moved on from (#1600)", () => {
   afterEach(() => forgetEntering());

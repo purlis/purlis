@@ -15,10 +15,11 @@ import { reveal } from "../ui/reveal";
 /**
  * **The keyboard goes into Settings on every way in** (#1206; the spec on #558, user story 32).
  * The palette's Settings…, `⌘,` and the app menu's, the quiet gears, a link from a doctor row
- * or a notice, and the level switcher moving the tab to another level all open the Settings tab
- * — or bring forward the one already open — and each leaves the keyboard **on Settings' own
- * heading** as it covers the window (#10000, spec #9987 story 81), or on the group nav's current
- * group where Settings is drawn on its own. A link that names one setting puts it on that
+ * or a notice all open the Settings tab — or bring forward the one already open — and each
+ * leaves the keyboard **on Settings' own heading** as it covers the window (#10000, spec #9987
+ * story 81), or on the group nav's current group where Settings is drawn on its own. A level
+ * picked on the level switcher, by click or key, is no way in: the keyboard stays on the
+ * switcher (R3). A link that names one setting puts it on that
  * setting's control instead (NO-7), unless the setting widens what chats may reach
  * (`catalogue.widensReach`): then on its group's heading, so the next key press never lands on
  * such a control.
