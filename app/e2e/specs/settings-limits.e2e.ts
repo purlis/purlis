@@ -282,6 +282,40 @@ describe("the limits' lines and the set's native controls, in the real WebView",
     }
   });
 
+  it("keeps the limits a table, none cut and nothing scrolling sideways, just above the cover's cap (#9998)", async () => {
+    // Under the cover a settings table is its form where Settings' view is 1100 px or less
+    // (App.css). Just past that it keeps its columns in what the view leaves it (about 793 px),
+    // and that has to hold them: none cut, and nothing scrolls sideways. The window is sized so
+    // the view itself is 1101 px, whatever the window's own edges take.
+    const viewWidth = () =>
+      browser.execute(
+        () => document.querySelector("[data-settings-cover] .view-body")?.clientWidth ?? -1,
+      );
+    try {
+      await windowIs(1280, 800);
+      await goTo("Project", "Dispatch");
+      await $('table[aria-label="Dispatch limits"]').waitForDisplayed({ timeout: 20_000 });
+      const atDefault = await viewWidth();
+      if (atDefault < 0) throw new Error("Settings' view under the cover is not drawn");
+      await windowIs(1280 - (atDefault - 1101), 800);
+      const view = await viewWidth();
+      if (view <= 1100 || view > 1102)
+        throw new Error(`Settings' view is ${view} px, not just above the 1100 px cap`);
+      const seen = await theLimitsStacked();
+      if (seen === null) throw new Error("the limits table is not drawn");
+      if (seen.headings === "none")
+        throw new Error(`the table stacked in a ${view} px view, above the cover's cap`);
+      const cut = seen.rows.filter((row) => row.cut);
+      if (seen.scrolls || cut.length > 0)
+        throw new Error(
+          `in a ${view} px view the table's frame is ${seen.room.width} px: it scrolls ${seen.scrolls}, cut ${JSON.stringify(cut.map((row) => row.cutCells))}`,
+        );
+      expect(seen.rows.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      await windowIs(1280, 800);
+    }
+  });
+
   it("lets an arrow reach the select of Add an override, which opens its list on it (#626, #1860)", async () => {
     await goTo("Project", "Dispatch");
     await $(NOTE).waitForDisplayed({ timeout: 20_000 });
