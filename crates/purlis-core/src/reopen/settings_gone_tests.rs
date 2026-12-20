@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::reopen::layout::{Direction, Layout, Node, Pane, PaneView, Side, Tab};
-use crate::reopen::{Record, View};
+use crate::reopen::{Record, View, read, write};
 
 fn own(view: &str, key: &str) -> PaneView {
     PaneView {
@@ -51,11 +51,12 @@ fn a_launch_puts_back_no_settings_tab_no_settings_only_tab_window_and_keeps_savi
 
     let back = record.without_settings().layout.unwrap();
 
+    // The tab beside the Settings tab comes forward, as when the person closes it.
     assert_eq!(
         back.tabs,
         vec![
-            tab(0, true, false, Node::chat(3)),
-            tab(0, false, false, pane(saving())),
+            tab(0, false, false, Node::chat(3)),
+            tab(0, true, false, pane(saving())),
             tab(2, true, false, Node::chat(5)),
         ]
     );
@@ -105,12 +106,15 @@ fn a_settings_pane_in_a_split_closes_into_its_neighbour_and_leaves_no_window_or_
         Node::split(Direction::Row, 400, Node::chat(3), pane(saving())),
     );
     collapsed.focused = vec![Side::B];
-    assert_eq!(back.tabs, vec![collapsed, tab(1, true, false, Node::chat(7))]);
-    assert_eq!(back.tab_windows(), vec![1], "the tab window keeps its chat");
-    assert!(
-        back.tabs.iter().all(|tab| tab.workspace.as_deref() != Some("docs")),
-        "the docs strip held only Settings, so it has no tab and is drawn as a strip with none"
+    // The docs strip held only Settings, so it keeps one empty pane, as a strip whose last tab
+    // the person closes does.
+    let mut docs_empty = tab(0, true, false, Node::Pane(Pane::Empty));
+    docs_empty.workspace = Some("docs".to_owned());
+    assert_eq!(
+        back.tabs,
+        vec![collapsed, docs_empty, tab(1, true, false, Node::chat(7))]
     );
+    assert_eq!(back.tab_windows(), vec![1], "the tab window keeps its chat");
 }
 
 fn view_tab(from: Option<&str>, view: &str, key: &str) -> View {
@@ -155,4 +159,29 @@ fn every_name_settings_had_is_dropped_and_an_extensions_view_called_settings_is_
         back.layout.unwrap().tabs,
         vec![tab(0, true, false, Node::chat(2))]
     );
+}
+
+#[test]
+fn the_records_own_reading_still_holds_its_settings_tabs_for_a_workspace_rename() {
+    // Only a launch leaves them out: a rename reads and writes the record whole (#9996).
+    let settings = view_tab(None, "workspace-settings", "ops");
+    let layout = Layout {
+        strip: Some("ops".to_owned()),
+        tabs: vec![tab(0, true, true, pane(own("workspace-settings", "ops")))],
+    };
+    let plane = tempfile::tempdir().unwrap();
+    write(
+        plane.path(),
+        &Record {
+            views: vec![settings.clone()],
+            layout: Some(layout.clone()),
+            ..Record::default()
+        },
+    )
+    .unwrap();
+
+    let back = read(plane.path());
+
+    assert_eq!(back.views, vec![settings]);
+    assert_eq!(back.layout, Some(layout));
 }

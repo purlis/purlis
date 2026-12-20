@@ -10,7 +10,7 @@
 //! (`wscmd::rename`), and it still follows the Settings tabs it holds until the rename arms go.
 
 use super::Record;
-use super::layout::{Layout, Node, Pane, Tab};
+use super::layout::{Layout, Node, Pane};
 
 /// charter's own views that were Settings, under every name a record has held: Settings at You
 /// or Project (and `settings` keyed empty, the old Project settings page), Settings at a
@@ -36,44 +36,23 @@ impl Record {
 impl Layout {
     /// This layout with every pane of a Settings view taken out. A split that loses one child is
     /// its other child, and takes the focus where the Settings pane had it. A tab left with
-    /// nothing goes, and a tab window goes with its last tab. A strip whose front tab went has
-    /// its first remaining tab in front; a strip with none left has no tab, and the window draws
-    /// it as it draws any strip without one.
+    /// nothing goes as a tab the person closes does ([`Layout::left`]): the tab beside it comes
+    /// forward, a project-window strip with no tab left keeps one empty pane, and a tab window
+    /// goes with its last tab.
     #[must_use]
     fn without_settings(mut self) -> Self {
-        let settings = |pane: &Pane| {
-            matches!(pane, Pane::View(view) if is_settings(view.from.as_deref(), &view.view))
-        };
-        // The strips whose front tab went: its window, and its workspace in the project window
-        // (a tab window has one strip whatever workspaces its tabs are on).
-        let mut lost_front: Vec<(u32, Option<String>)> = Vec::new();
-        self.tabs = std::mem::take(&mut self.tabs)
-            .into_iter()
-            .filter_map(|mut tab| {
-                let tree = std::mem::replace(&mut tab.tree, Node::Pane(Pane::Empty));
-                match tree.without(&settings, Some(&tab.focused)) {
-                    Some((tree, focused)) => {
-                        tab.focused = tree.to_a_pane(&focused.unwrap_or_default());
-                        tab.tree = tree;
-                        Some(tab)
-                    }
-                    None => {
-                        if tab.front {
-                            lost_front.push((tab.window, tab.workspace));
-                        }
-                        None
-                    }
-                }
-            })
-            .collect();
-        for (window, workspace) in lost_front {
-            let on_strip = |tab: &Tab| {
-                tab.window == window && (window != 0 || tab.workspace == workspace)
-            };
-            if !self.tabs.iter().any(|tab| on_strip(tab) && tab.front)
-                && let Some(first) = self.tabs.iter_mut().find(|tab| on_strip(tab))
-            {
-                first.front = true;
+        let settings = |pane: &Pane| matches!(pane, Pane::View(view) if is_settings(view.from.as_deref(), &view.view));
+        let mut at = 0;
+        while at < self.tabs.len() {
+            let tab = &mut self.tabs[at];
+            let tree = std::mem::replace(&mut tab.tree, Node::Pane(Pane::Empty));
+            if let Some((tree, focused)) = tree.without(&settings, Some(&tab.focused)) {
+                tab.focused = tree.to_a_pane(&focused.unwrap_or_default());
+                tab.tree = tree;
+                at += 1;
+            } else {
+                let gone = self.tabs.remove(at);
+                self.left(&gone, at);
             }
         }
         self
