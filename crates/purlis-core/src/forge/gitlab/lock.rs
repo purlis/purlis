@@ -45,7 +45,9 @@
 //!   and names the ones it matches (`~DEFAULT_BRANCH`, or the full ref), with each `*` held
 //!   within one `/`-separated part ([`gitlab_matches`]): `release/*` names `release/next`, and
 //!   not `release/v1/next`, which only a `*` running past a `/` would name. Such a branch reads
-//!   as not covered, never as covered on a guess. A branch name holds no `*`, `?`, `[` or `\`
+//!   as not covered, never as covered on a guess. Where another rule covers it, the wider rule's
+//!   push and merge lists still count there ([`branch_rulesets`]): GitLab grants the most
+//!   permissive rule that names a branch. A branch name holds no `*`, `?`, `[` or `\`
 //!   (`git check-ref-format`), so G5's glob reads it as itself.
 //! - **A tag rule** `*`, exactly, names every tag (`~ALL`): GitLab's documented rule for every
 //!   tag. Any other names only some, so it includes nothing the lock reads, and its pattern stays
@@ -106,7 +108,7 @@
 //! an empty one (GitLab answers "no one" as an entry of its own, so an empty list is one not
 //! shown), and a list whose pages do not say where it ends ([`next_page`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -224,23 +226,20 @@ fn protection(
     let group =
         group_of(&answer["namespace"]).map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
 
-    let mut rulesets = Vec::new();
-    let mut rules = Vec::new();
     let mut protected_patterns = Vec::new();
     let what = format!("the protected branches of {path}");
-    for rule in listed(
+    let mut rules = listed(
         asker,
         caller,
         &format!("{project}/protected_branches"),
         &what,
         "rules",
         Quoted::Yes,
-    )? {
-        let ruleset = branch_rule(&rule, &default_branch, publishing, &person)
-            .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
-        rulesets.extend(ruleset);
-        protected_patterns.extend(wider_than_the_lock(&rule, &default_branch, publishing));
-        rules.push(rule);
+    )?;
+    let mut rulesets = branch_rulesets(&rules, &default_branch, publishing, &person)
+        .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
+    for rule in &rules {
+        protected_patterns.extend(wider_than_the_lock(rule, &default_branch, publishing));
     }
     let what = format!("the protected tags of {path}");
     for rule in listed(
@@ -606,26 +605,74 @@ fn next_page(said: Option<&str>, page: usize, held: usize) -> Result<bool, Strin
     }
 }
 
-/// A protected branch rule as a [`Ruleset`] over the branches the lock covers that it names, or
-/// `None` where it names none of them.
+/// **The project's protected branch `rules` as [`Ruleset`]s** over the branches the lock covers,
+/// each rule's reading kept apart for what it decides (#9436, #10044's review):
+///
+/// - **Whether a branch is covered** under-counts: only [`gitlab_matches`], which holds each `*`
+///   within one `/`-separated part, names a branch a rule covers.
+/// - **Who may push or merge** over-counts: GitLab grants the most permissive of the rules that
+///   name a branch, so a rule that only a `*` running past a `/` names
+///   ([`held::wildcard_matches`](super::super::held::wildcard_matches), GitLab's documented
+///   reading) still lists its actors on that branch, where another rule covers it. Dropping them
+///   would read a branch an exact rule holds for Maintainers as locked, while a wider rule for
+///   Developers may let them push.
+///
+/// So a branch only the wide reading names joins that rule's include only where another rule
+/// covers it by the narrow reading: there it is covered whichever way GitLab's `*` reads, and
+/// the wide rule's bypass list is read with the rest. Where no rule covers it, it reads as not
+/// covered, which no bypass list can make worse.
+fn branch_rulesets(
+    rules: &[Value],
+    default_branch: &str,
+    publishing: &[String],
+    person: &Person,
+) -> Result<Vec<Ruleset>, String> {
+    let mut read = Vec::new();
+    for rule in rules {
+        read.extend(branch_rule(rule, default_branch, publishing, person)?);
+    }
+    let covered: BTreeSet<String> = read
+        .iter()
+        .flat_map(|(ruleset, _)| ruleset.include.iter().cloned())
+        .collect();
+    Ok(read
+        .into_iter()
+        .filter_map(|(mut ruleset, wide_only)| {
+            ruleset
+                .include
+                .extend(wide_only.into_iter().filter(|r| covered.contains(r)));
+            (!ruleset.include.is_empty()).then_some(ruleset)
+        })
+        .collect())
+}
+
+/// A protected branch rule as a [`Ruleset`] over the branches the lock covers that it names by
+/// [`gitlab_matches`], with the refs only GitLab's wider documented reading of its `*` names
+/// ([`branch_rulesets`] says what each is for), or `None` where it names none either way.
 fn branch_rule(
     rule: &Value,
     default_branch: &str,
     publishing: &[String],
     person: &Person,
-) -> Result<Option<Ruleset>, String> {
+) -> Result<Option<(Ruleset, Vec<String>)>, String> {
     let pattern = text(rule, "name")?;
     let name = format!("protected branch {pattern}");
     let id = rule["id"]
         .as_u64()
         .ok_or_else(|| format!("{name} has no id"))?;
     let mut include = Vec::new();
-    if gitlab_matches(pattern, default_branch) {
-        include.push("~DEFAULT_BRANCH".to_owned());
-    }
-    for branch in publishing {
-        if branch != default_branch && gitlab_matches(pattern, branch) {
-            include.push(format!("refs/heads/{branch}"));
+    let mut wide_only = Vec::new();
+    let refs = std::iter::once((default_branch, "~DEFAULT_BRANCH".to_owned())).chain(
+        publishing
+            .iter()
+            .filter(|branch| *branch != default_branch)
+            .map(|branch| (branch.as_str(), format!("refs/heads/{branch}"))),
+    );
+    for (branch, r) in refs {
+        if gitlab_matches(pattern, branch) {
+            include.push(r);
+        } else if super::super::held::wildcard_matches(pattern, branch) {
+            wide_only.push(r);
         }
     }
     let mut bypass = Bypassers::default();
@@ -642,15 +689,12 @@ fn branch_rule(
         &name,
     )?;
     bypass.unprotect(rule, person, &name)?;
-    if include.is_empty() {
+    if include.is_empty() && wide_only.is_empty() {
         return Ok(None);
     }
-    Ok(Some(ruleset(
-        RulesetId::Id(id),
-        name,
-        Target::Branch,
-        include,
-        bypass,
+    Ok(Some((
+        ruleset(RulesetId::Id(id), name, Target::Branch, include, bypass),
+        wide_only,
     )))
 }
 
@@ -929,6 +973,57 @@ mod tests {
                 "{pattern}"
             );
         }
+    }
+
+    /// **A wider rule's actors still count on a branch another rule covers** (#10044's review,
+    /// H1): coverage reads each `*` within one part, but GitLab grants the most permissive rule
+    /// that names a branch, so `team/*`, which GitLab's documented `*` stretches over
+    /// `team/a/release`, lists its Developers there beside the exact rule's Maintainers. With no
+    /// other rule covering the branch, `team/*` covers nothing, never on a guess.
+    #[test]
+    fn a_wider_gitlab_rules_actors_count_on_a_nested_branch_another_rule_covers() {
+        let developers =
+            json!([{"access_level": 30, "user_id": null, "group_id": null, "deploy_key_id": null}]);
+        let exact = json!({
+            "id": 1,
+            "name": "team/a/release",
+            "push_access_levels": maintainers_may_create(),
+            "merge_access_levels": maintainers_may_create(),
+        });
+        let wide = json!({
+            "id": 2,
+            "name": "team/*",
+            "push_access_levels": developers,
+            "merge_access_levels": maintainers_may_create(),
+        });
+        let publishing = ["team/a/release".to_owned()];
+        let developer_pushes = Bypass {
+            actor: Actor::RepositoryRole("developer".to_owned()),
+            mode: BypassMode::Always,
+        };
+
+        let both = branch_rulesets(
+            &[exact.clone(), wide.clone()],
+            "main",
+            &publishing,
+            &person(),
+        )
+        .unwrap();
+        let wide_read = both
+            .iter()
+            .find(|ruleset| ruleset.id == RulesetId::Id(2))
+            .unwrap_or_else(|| panic!("team/* is read on team/a/release: {both:?}"));
+        assert_eq!(wide_read.include, ["refs/heads/team/a/release"]);
+        assert!(
+            wide_read
+                .bypass
+                .as_ref()
+                .is_some_and(|bypass| bypass.contains(&developer_pushes)),
+            "{wide_read:?}"
+        );
+
+        let alone = branch_rulesets(&[wide], "main", &publishing, &person()).unwrap();
+        assert_eq!(alone, Vec::new(), "team/* alone covers nothing");
     }
 
     #[test]

@@ -70,6 +70,7 @@ pub(crate) const GITLAB_SCENES: &[&str] = &[
     "deploy_key",
     "default_branch",
     "wildcard",
+    "wildcard_overlap",
     "publishing",
     "tags",
     "tags_nested",
@@ -1139,6 +1140,55 @@ mod gitlab {
         }
     }
 
+    /// **A wider rule's Developers count on a nested branch an exact rule covers** (#10044's
+    /// review, H1): `team/a/release` is held for Maintainers by its own rule, and `team/*`, which
+    /// GitLab documents as naming it too, lets Developers push. GitLab grants the most permissive
+    /// rule that names a branch, so with every Maintainer gap accepted the lock still reads not
+    /// locked, with the Developers named: never locked on the narrow reading alone.
+    #[test]
+    fn a_wider_gitlab_rules_developers_keep_a_nested_branch_its_exact_rule_covers_not_locked() {
+        purlis_core::unsteered!();
+        let exact = (
+            ruleset(
+                RulesetId::Id(2),
+                Level::Repository,
+                Target::Branch,
+                "protected branch team/a/release",
+            ),
+            covers(&["refs/heads/team/a/release"]),
+        );
+        let team = (
+            ruleset(
+                RulesetId::Id(3),
+                Level::Repository,
+                Target::Branch,
+                "protected branch team/*",
+            ),
+            covers(&["refs/heads/team/a/release"]),
+        );
+        let accepted = vec![
+            Gap::PersonCanBypass,
+            maintainers(main_rule()),
+            maintainers(exact),
+            maintainers(team.clone()),
+            maintainers(tags_rule()),
+        ];
+        for how in HOWS {
+            let state = lock::read(
+                &facts("wildcard_overlap", how, &["team/a/release"]),
+                &accepted,
+            )
+            .state;
+            let LockState::NotLocked { open, .. } = &state else {
+                panic!("{state:?} is not not locked");
+            };
+            assert_eq!(
+                open,
+                &[past(team.clone(), role("developer"), BypassMode::Always)]
+            );
+        }
+    }
+
     #[test]
     fn a_publishing_branch_no_gitlab_rule_names_reads_outside() {
         purlis_core::unsteered!();
@@ -2026,6 +2076,8 @@ mod agreeing {
         ("gitlab", "default_branch", Seen::None),
         // #9436: `release/*` is not read as covering `release/v1/next`.
         ("gitlab", "wildcard", Seen::None),
+        // #10044 H1: `team/a/release` is covered by its exact rule.
+        ("gitlab", "wildcard_overlap", Seen::Protects),
         ("gitlab", "publishing", Seen::None),
         ("gitlab", "tags", Seen::Protects),
         ("gitlab", "tags_nested", Seen::Protects),
@@ -2085,6 +2137,7 @@ mod agreeing {
         let branches: &[&str] = match (kind, scene) {
             ("github", "publishing") => &["gh-pages"],
             ("gitlab", "wildcard") => &["release/v1/next"],
+            ("gitlab", "wildcard_overlap") => &["team/a/release"],
             ("gitlab", "publishing") => &["pages"],
             _ => &[],
         };
