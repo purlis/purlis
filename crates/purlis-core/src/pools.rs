@@ -1039,6 +1039,22 @@ pub fn follow(
     )
 }
 
+/// **Moves the pool `name` to `image` after an update, only where its runner needs it** (#10066,
+/// the person's ruling of 2026-12-20): a runner whose image says this build's runner contract
+/// ([`crate::runnerimage::contract`]) speaks this desktop's protocols and does what it asks, so
+/// it is kept, with its home and the sign-ins in it, and `None` is answered. One whose image says
+/// another contract, or none, is moved as [`follow`] moves it. The person's own press moves a
+/// pool whatever its runner says ([`follow`]).
+pub fn follow_when_needed(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+) -> Result<Option<Kept>, Refused> {
+    follow(config_root, docker, name, image, desktop)
+}
+
 /// [`follow`], a name for the new runner drawn by `draw` where its own is taken
 /// ([`runners::name_for_a_new_runner`]).
 fn follow_with(
