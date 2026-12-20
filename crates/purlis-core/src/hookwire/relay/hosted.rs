@@ -309,7 +309,15 @@ impl Relaying {
     ) {
         let tool = match brokered::armed_as(&asker, &ask.secret_exec) {
             Ok(tool) => tool,
-            Err(why) => return brokered::refused(writer, why),
+            Err(why) => {
+                // A program its persona declares no tool for: its desktop is told what was
+                // asked, names only, so the window can show the line that declares it (#9736).
+                // It is offered no Run grant (#5234), and the run is refused as before.
+                if let Some(undeclared) = brokered::undeclared(&asker, &ask.secret_exec) {
+                    self.tell(&Heard::Undeclared(undeclared));
+                }
+                return brokered::refused(writer, why);
+            }
         };
         let Some(run) = brokered::a_run_number() else {
             return brokered::refused(

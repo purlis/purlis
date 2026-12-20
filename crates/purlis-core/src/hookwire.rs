@@ -3198,6 +3198,40 @@ pub struct CommitMade {
     pub chat: u32,
 }
 
+/// **A runner's host refused a chat's `secret exec` of a program its persona does not declare**
+/// (#9736): what the window needs to show the line that would declare it, and no more. It never
+/// carries a value: a run refused here was sent none, and the command's own words beyond the
+/// program's name (its arguments) are left out.
+///
+/// **The runner's word, and only that.** The window takes the persona from its own record of the
+/// chat, checks every field by the rules a declaration is read with, and builds the line itself
+/// ([`crate::settings::declaring`]); nothing here is shown as it came. It buys at most one Notice,
+/// on the chat's own pane, and the chat must be one that runs on the host that sent it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UndeclaredProgram {
+    /// The app's number for the chat whose run was refused.
+    pub chat: u32,
+    /// The persona whose tools its host read, as that host has it.
+    pub persona: String,
+    /// The program's file name, as the command named it.
+    pub program: String,
+    /// The vault the command asked for.
+    pub vault: String,
+    /// Each value the command asked to be handed, by its variable and key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<HandOver>,
+}
+
+/// **One value a refused command asked for** ([`UndeclaredProgram`]): the variable, the vault's key
+/// and how it is handed (`env` or `file`). Names only.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HandOver {
+    pub var: String,
+    pub key: String,
+    /// `env` or `file`, as a declaration's `as` spells it.
+    pub handed: String,
+}
+
 /// A tool hook ran: what the host's event log records of it (FD-9, #649).
 ///
 /// **Neither a report nor an ask, and it moves no chat.** Every tool hook `charter hook`

@@ -14,6 +14,7 @@ const told = (more: Partial<ChatNoticed>): ChatNoticed => ({
   sign_in: [],
   unlocked: [],
   lock_unread: [],
+  undeclared: null,
   ...more,
 });
 
