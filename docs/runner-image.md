@@ -56,7 +56,8 @@ own, as long as it keeps the contract below.
   A test fails at each change to `runner-image/Dockerfile` or the plugin until
   `runner-image/contract.sha256` is written again, with the line the test prints, so each such
   change is a decision about the contract. The weekly re-pin of the base changes only
-  `base.json`, which the test does not read: raise the contract by hand for it.
+  `base.json`, which the test does not read: whoever lands the weekly pin raises the contract
+  by hand, in that same pull request, when the pin changes the runner's base.
 - **When it moves:** after an update past its runner contract, or when the person presses
   Update runner, a Docker pool of this image gets a runner of the new version beside its old
   one: new chats start on it, and
