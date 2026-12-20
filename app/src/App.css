@@ -7714,6 +7714,17 @@ nav.piece-files-head {
   }
 }
 
+/* **And at the narrowest window under the Settings cover** (#1859, #9998): the cover gives
+   Settings the whole window, so at 1024px (ADR 0054) its view is wider than the 728px above, yet
+   a table there still gets less than its full width and would scroll sideways in its frame. Up
+   to a view between that and the default 1280px window, where the tables keep their columns
+   (`settings-tables.e2e.ts`), a table on the page is its form too. */
+@container settings-view (max-width: 1100px) {
+  .ui-settings-page .ui-setting-control:has([data-scope="table"][data-part="frame"]) {
+    max-inline-size: 31rem;
+  }
+}
+
 /* A collection (ST-3): each entry a heading with its Remove over its rows, then Add, whose form
    is setting rows with SettingActions' Add and Cancel under them. */
 .ui-collection-entry {
@@ -7834,14 +7845,6 @@ nav.piece-files-head {
 /* A list field (DS-10, #1842) is drawn under its name, at the row's width: its control takes a
    line of its own rather than the room beside the label. */
 .ui-setting-control:has(> .ui-setting-list) {
-  flex-basis: 100%;
-}
-
-/* **So is a table** (#1859, #9998): beside its label it was given what the label left, which at a
-   1024px window under the Settings cover put its frame just over the 32rem it stacks at, too
-   narrow for its columns, and cut a row of the dispatch limits. At the row's width it keeps its
-   columns where it does not stack. */
-.ui-setting-control:has([data-scope="table"][data-part="frame"]) {
   flex-basis: 100%;
 }
 

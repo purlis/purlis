@@ -510,7 +510,8 @@ export const commands = {
 	 *  **The window's alone** (`purlis_session_protocol::ui::WINDOW_ONLY`): Settings opens only on
 	 *  the person's press (story 17), so no link and no chat reaches it. And **refused from a window
 	 *  that does not show the project**: only the project's own windows (the holder and its tab
-	 *  windows) may ask Settings for it. Refused too where no window holds the project.
+	 *  windows) may ask Settings for it. Refused too where no window holds the project, and where
+	 *  the way in names an origin in another project.
 	 */
 	askSettingsInHolder: (at: SettingsInHolder) => typedError<string, string>(__TAURI_INVOKE("ask_settings_in_holder", { at })),
 	/**
