@@ -1,0 +1,5 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# The marker (tools/guard-oracle/readers.toml): this pull request touches reader paths, so its
+# run draws the guard oracle's whole public list. The next commit removes this file.
