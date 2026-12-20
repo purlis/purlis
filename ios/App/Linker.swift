@@ -48,7 +48,10 @@ final class Linker {
     private var pinned: PinnedHome?
     /// Whether `pinned` is a pairing kept aside, tried on an ordinary link (step 10).
     private var trying = false
-    private var client: Client?
+    private var client: Client? {
+        // A read the old client held is never answered by the new one.
+        didSet { if client !== oldValue { answerEveryRead() } }
+    }
     private var connection: NWConnection?
     /// Counts connections, so what an old one says late is not taken as the new one's.
     private var generation = 0
@@ -61,6 +64,8 @@ final class Linker {
     private(set) var said = Said()
     private var followers: [(after: Int, continuation: CheckedContinuation<Said, Never>)] = []
     private var outcomes: [String: CheckedContinuation<[String: Any], Never>] = [:]
+    /// Reads asked for, by their id, until Rust answers each.
+    private var reads: [UInt64: CheckedContinuation<[String: Any]?, Never>] = [:]
     /// Signatures made after an unlock, by the action they are for, until the page sends it.
     private var signed: [String: Data] = [:]
 
@@ -159,6 +164,28 @@ final class Linker {
                 took(client.act(action: action, signature: signature))
             }
         }
+    }
+
+    /// **Reads `what` (`report` or `changes`) of the chat `chat`**: Rust names the run the
+    /// computer showed. The answer is the page's `Read`, or none where the computer did not
+    /// answer, which the page offers to try again. Rust answers every read, on the link or once
+    /// it goes; one asked with no client is answered here.
+    func read(chat: String, what: String) async -> [String: Any]? {
+        guard let client else { return nil }
+        return await withCheckedContinuation { continuation in
+            MainActor.assumeIsolated {
+                let asked = client.read(chat: chat, what: what)
+                reads[asked.read] = continuation
+                took(asked.step)
+            }
+        }
+    }
+
+    /// Answers every read still waiting with none.
+    private func answerEveryRead() {
+        let waiting = reads
+        reads = [:]
+        for one in waiting.values { one.resume(returning: nil) }
     }
 
     /// **Removes this phone from the computer, then forgets the pairing here** (ADR 0136 §8). The
@@ -411,6 +438,11 @@ final class Linker {
                 let outcome =
                     (try? JSONSerialization.jsonObject(with: Data(acted.utf8))) as? [String: Any]
                 outcomes.removeValue(forKey: action)?.resume(returning: outcome ?? [:])
+            case .read(let read, let answer):
+                let shown = answer.flatMap {
+                    (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+                }
+                reads.removeValue(forKey: read)?.resume(returning: shown)
             case .ended(let why):
                 ended(why)
             case .kept(let kept, let answers):

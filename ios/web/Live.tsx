@@ -9,13 +9,14 @@
  *   says so and offers only what allows nothing, which is kept and sent later (#9765).
  * - **A link that will not come back by itself says why** and what to do: the computer removed
  *   this phone, it no longer takes this phone's keys, or the two do not understand each other.
- * - **A chat's report, changes and screen are not sent yet** (#9913): each says to open it on the
+ * - **A chat's report and changes are read from the computer** (#10076), which says where one
+ *   is opened there instead. **Its screen is not sent yet** (#9913): it says to open it on the
  *   computer.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../../app/src/ui/button/Button";
 import { EmptyState } from "../../app/src/ui/empty-state/EmptyState";
-import type { Home, KeptAnswer, Snapshot } from "../../app/src/phone/home";
+import type { Changes, Home, KeptAnswer, Report, Snapshot } from "../../app/src/phone/home";
 import { Phone } from "../../app/src/phone/Phone";
 import type { Link, LinkEnded, LinkSaid } from "./bridge";
 
@@ -39,7 +40,7 @@ const ENDED: Record<LinkEnded, { headline: string; body: string }> = {
   },
 };
 
-/** What a read the computer does not send yet answers. */
+/** What a read the computer does not send answers. */
 const NOT_SENT_YET = () => Promise.resolve({ masked: false as const });
 
 /** **Follows `link`** for as long as the screen is drawn: what it says now. */
@@ -85,8 +86,8 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
   const home = useMemo<Home>(
     () => ({
       act: (doing, proof) => link.act(doing, proof),
-      report: NOT_SENT_YET,
-      changes: NOT_SENT_YET,
+      report: (chat) => link.read<Report>(chat, "report"),
+      changes: (chat) => link.read<Changes>(chat, "changes"),
       screen: NOT_SENT_YET,
     }),
     [link],
