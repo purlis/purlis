@@ -89,12 +89,14 @@ const covering = () => {
   if (found === null) throw new Error("Settings is not shown");
   return found;
 };
-/** The level Settings shows, by the switcher's checked radio. */
+/** The level Settings shows, by the switcher's checked radio: the first word of its label,
+ *  which names what the level edits after it (#9999). */
 const level = () =>
   within(covering())
     .getAllByRole("radio")
     .find((one) => (one as HTMLInputElement).checked)
-    ?.closest("label")?.textContent;
+    ?.closest("label")
+    ?.textContent?.split(" ")[0];
 
 /** The work's tabs, by their words. */
 const tabsNow = () =>
@@ -1124,13 +1126,15 @@ describe("a title-bar or rail row that is not a retarget", () => {
 });
 
 describe("the title bar's chips", () => {
-  it("are dimmed while Settings shows, and back after", async () => {
+  it("are dimmed while Settings shows at the Project level, and back after", async () => {
+    // At the Workspace level they set the Workspace select, and are not dimmed
+    // (`SettingsTargeting.window.test.tsx`).
     const { asked } = await aWindow(SHAPE, SETTINGS);
     const dimmed = () =>
       screen.getByTestId("title-bar").querySelectorAll('[data-part="slot"][data-dimmed]').length;
     expect(dimmed()).toBe(0);
 
-    await palette("Settings…");
+    await palette("Project settings…");
     await settled(asked);
     await waitFor(() => expect(cover()).not.toBeNull());
     expect(dimmed()).toBeGreaterThan(0);

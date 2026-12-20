@@ -137,7 +137,12 @@ export async function settingsAt(level: string, group: string): Promise<void> {
       ...document.querySelectorAll<HTMLElement>(
         '[role="radiogroup"][aria-label="Level"] [role="radio"], [role="radiogroup"][aria-label="Level"] input[type="radio"]:not([role])',
       ),
-    ].find((one) => (one.closest("label")?.textContent ?? one.textContent)?.trim() === called);
+      // By the level, the first word of its label, which names what the level edits after it
+      // (#9999).
+    ].find(
+      (one) =>
+        (one.closest("label")?.textContent ?? one.textContent)?.trim().split(" ")[0] === called,
+    );
     if (
       radio?.getAttribute("aria-checked") !== "true" &&
       !(radio as HTMLInputElement | undefined)?.checked

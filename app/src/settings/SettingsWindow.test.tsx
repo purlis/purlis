@@ -147,9 +147,9 @@ describe("Settings, from the window", () => {
     // Settings… opens at the focused level (SE-23): with no workspace focused, the project's.
     await palette("Settings…");
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole("radio", { name: /^Project\b/ })).toBeChecked());
 
-    await userEvent.click(screen.getByRole("radio", { name: "You" }));
+    await userEvent.click(screen.getByRole("radio", { name: /^You\b/ }));
 
     expect(
       await within(screen.getByRole("navigation", { name: "Groups" })).findByRole("button", {
@@ -160,7 +160,7 @@ describe("Settings, from the window", () => {
     await done();
     await palette("Settings…");
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole("radio", { name: /^Project\b/ })).toBeChecked());
   });
 
   it("shows from the app menu's Settings… (⌘,), which the core says with an event", async () => {
@@ -192,7 +192,7 @@ describe("Settings, from the window", () => {
     await waitFor(() => expect(groups()).toBeInTheDocument());
     expect(welcome()).not.toBeInTheDocument();
     // The same Settings, at You: Project and Workspace are there, out of reach, saying why.
-    expect(screen.getByRole("radio", { name: "You" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^You\b/ })).toBeChecked();
     for (const level of ["Project", "Workspace"]) {
       const radio = screen.getByRole("radio", { name: level });
       expect(radio).toBeDisabled();
@@ -244,8 +244,8 @@ describe("Settings, from the window", () => {
 
     await screen.findByRole("tab", { name: /plane/ });
     expect(cover()).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "You" })).toBeChecked();
-    expect(screen.getByRole("radio", { name: "Project" })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: /^You\b/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Project\b/ })).toBeEnabled();
     await done();
     expect(cover()).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /plane/ })).toHaveAttribute("aria-selected", "true");
@@ -340,7 +340,7 @@ describe("Settings, from the window", () => {
     };
 
     await fromTheMenu();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole("radio", { name: /^Project\b/ })).toBeChecked());
     expect(screen.queryByTestId("settings-shared")).not.toBeInTheDocument();
 
     await fromTheMenu();
@@ -357,7 +357,7 @@ describe("Settings, from the window", () => {
     await palette("Project settings…");
     await userEvent.keyboard("{Enter}");
 
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole("radio", { name: /^Project\b/ })).toBeChecked());
     expect(cover()).toBeInTheDocument();
   });
 });

@@ -127,13 +127,15 @@ function projectTab(name: string): HTMLElement {
   return tab;
 }
 
-/** The level the Settings tab on screen is at, by its switcher. */
+/** The level the Settings tab on screen is at, by its switcher: the first word of its label,
+ *  which names what the level edits after it (#9999). */
 const level = () =>
   within(screen.getByRole("radiogroup", { name: /level/i }))
     .getAllByRole("radio")
     .find((radio) => (radio as HTMLInputElement).checked)
     ?.closest("label")
-    ?.textContent?.trim();
+    ?.textContent?.trim()
+    .split(" ")[0];
 
 /** Right-clicks `on` and presses the menu's row called `row`. */
 async function fromItsMenu(on: HTMLElement, row: string) {

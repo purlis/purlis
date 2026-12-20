@@ -97,7 +97,8 @@ async function ask<T>(command: string, args: Record<string, unknown> = {}): Prom
   return answer.ok as T;
 }
 
-/** The level Settings is at, by its switcher. */
+/** The level Settings is at, by its switcher: the first word of its label, which names what
+ *  the level edits after it (#9999). */
 async function levelBecomes(want: string): Promise<void> {
   let saw = "";
   await browser.waitUntil(
@@ -107,7 +108,8 @@ async function levelBecomes(want: string): Promise<void> {
           document
             .querySelector(`${selector} input[type="radio"]:checked`)
             ?.closest("label")
-            ?.textContent?.trim() ?? "",
+            ?.textContent?.trim()
+            .split(" ")[0] ?? "",
         LEVEL,
       );
       return saw === want;

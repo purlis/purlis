@@ -150,7 +150,8 @@ const alphaChip = () =>
     if (chip === undefined) throw new Error("no alpha chip yet");
     return chip;
   });
-const level = (name: string) => screen.getByRole("radio", { name });
+/** A level's radio, by the level: its label names what the level edits after it (#9999). */
+const level = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}\\b`) });
 
 /** The keyboard is on the group nav's current group, named `group` when given. */
 async function onTheCurrentGroup(group?: string) {

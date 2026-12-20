@@ -120,7 +120,8 @@ const done = () => userEvent.click(screen.getByRole("button", { name: "Done" }))
 const linkAgain = () => act(() => showSettingsLink({ group: "project.saving" }));
 const nav = () => screen.getByRole("navigation", { name: "Groups" });
 const group = (name: string) => within(nav()).getByRole("button", { name });
-const level = (name: string) => screen.getByRole("radio", { name });
+/** A level's radio, by the level: its label names what the level edits after it (#9999). */
+const level = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}\\b`) });
 const filterBox = () => screen.getByRole("searchbox", { name: "Search settings" });
 
 /** Opens the doctor from the status line and presses the row's way into Settings. */

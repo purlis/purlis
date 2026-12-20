@@ -104,13 +104,15 @@ function core(plane: string | null) {
 const projects = () => stripNamed("Projects");
 const chatTabs = () => within(stripNamed("Tabs")).queryAllByRole("tab");
 
-/** The level Settings is at, by its switcher. */
+/** The level Settings is at, by its switcher: the first word of its label, which names what
+ *  the level edits after it (#9999). */
 const level = () =>
   within(screen.getByRole("radiogroup", { name: /level/i }))
     .getAllByRole("radio")
     .find((radio) => (radio as HTMLInputElement).checked)
     ?.closest("label")
-    ?.textContent?.trim();
+    ?.textContent?.trim()
+    .split(" ")[0];
 
 async function settled() {
   // The listeners register asynchronously; give them a turn.
