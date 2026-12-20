@@ -1608,6 +1608,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["move_projects", "show_window_holding"],
     ),
     (
+        "windows.rs",
+        "asks the holder window to show Settings over it: writes no setting, and refuses another project's window",
+        &["ask_settings_in_holder"],
+    ),
+    (
         "workitem.rs",
         "work items",
         &["work_item", "save_work_item"],
