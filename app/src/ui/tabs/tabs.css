@@ -567,9 +567,9 @@
   block-size: 26px;
 }
 
-/* **The words**: the smallest step, one line, never wrapped. */
+/* **The words**: the words' floor, one line, never wrapped. */
 [data-scope="tab-bar"][data-part="label"] {
-  font-size: var(--font-size-2xs);
+  font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   line-height: 1;
   white-space: nowrap;
@@ -589,7 +589,7 @@
   border-radius: var(--radius-full);
   background-color: var(--needs-you-count);
   color: var(--needs-you-count-text);
-  font-size: var(--font-size-2xs);
+  font-size: var(--font-size-xs);
   font-weight: var(--font-weight-strong);
   font-variant-numeric: tabular-nums;
   line-height: 1;

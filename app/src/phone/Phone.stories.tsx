@@ -200,16 +200,6 @@ export const AHighRiskAsk: Story = {
     await userEvent.tab();
     await untilFocused(() => canvas.getByRole("button", { name: "Allow once" }), "Allow once");
     expectFocusInSight();
-    // Chats has opened nothing; the Inbox kept its ask; the Inbox pressed again closes it.
-    await toChats(userEvent);
-    await expect(canvas.getByText("Nothing is open")).toBeVisible();
-    const inbox = canvas.getByRole("link", { name: "Inbox" });
-    await userEvent.click(inbox);
-    await waitFor(() =>
-      expect(canvas.getByRole("heading", { level: 2, name: "Order page" })).toBeVisible(),
-    );
-    await userEvent.click(inbox);
-    await waitFor(() => expect(canvas.getByText("Nothing is open")).toBeVisible());
   },
 };
 
@@ -547,5 +537,15 @@ export const OnAWideScreen: Story = {
     await userEvent.tab();
     await untilFocused(() => canvas.getByRole("button", { name: "Allow once" }), "Allow once");
     expectFocusInSight();
+    // Chats has opened nothing; the Inbox kept its ask; the Inbox pressed again closes it.
+    await toChats(userEvent);
+    await expect(canvas.getByText("Nothing is open")).toBeVisible();
+    const inbox = canvas.getByRole("link", { name: "Inbox" });
+    await userEvent.click(inbox);
+    await waitFor(() =>
+      expect(canvas.getByRole("heading", { level: 2, name: "Order page" })).toBeVisible(),
+    );
+    await userEvent.click(inbox);
+    await waitFor(() => expect(canvas.getByText("Nothing is open")).toBeVisible());
   },
 };

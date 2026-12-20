@@ -58,7 +58,7 @@ pub(super) const TAB_BAR: Family = Family {
     sized_apart: &[],
     // 49 px whatever the text size, as iOS's bar is (`tabs.css`).
     height: Some(Length::Number(49.0)),
-    font_size: "font-size.2xs",
+    font_size: "font-size.xs",
     line_height: 1.0,
     border_width: 0.0,
     defaults: tab_bar_look,

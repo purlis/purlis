@@ -1709,8 +1709,9 @@ bar is a `nav` of React Aria `Link`s, the place you are in marked `aria-current=
 `data-selected`. Pressing the place you are in is told to `onSelect` too, so its owner goes back to
 that place's first screen, as iOS's bar does. A count on a tab's icon is its description, never
 part of its name (past 99 it says 99+, and none is drawn at 0). The bar is 49 px over the safe area
-and each tab a finger's target, 44 px each way; its words are the smallest type step, since the
-type guard keeps every size on the scale, so they grow with the text where iOS's stop at 11 points.
+and each tab a finger's target, 44 px each way; its words are the words' floor (`--font-size-xs`),
+since the type guard keeps every size on the scale, so they grow with the text where iOS's stop at
+11 points.
 A press is drawn and a hover is not. Its parts are the `tab-bar` family's: `tab`, `icon`, `label`,
 `count` and `bar`.
 

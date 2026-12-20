@@ -85,7 +85,6 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr) minmax(0, 1fr);
   flex: none;
   align-items: center;
-  min-block-size: 44px;
   padding-block-start: env(safe-area-inset-top, 0px);
   padding-inline: var(--space-2) var(--space-4);
   border-block-end: 1px solid transparent;

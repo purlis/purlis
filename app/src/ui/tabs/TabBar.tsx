@@ -14,9 +14,10 @@
  * - **A count on a tab's icon** describes the tab and is no part of its name (as a page tab's
  *   count is): heard as its sentence after the name. Past 99 it says 99+, and no count is drawn
  *   at 0.
- * - **It does not grow with the text**: 49 px over the safe area under it, a 26 px icon over
- *   11 px words and a count 20 px high, as iOS's own bar does, so the content takes the room a
- *   larger text needs. Each tab is a target at least 44 px each way.
+ * - **Its frame does not grow with the text**: at least 49 px over the safe area under it, a
+ *   26 px icon and a count at least 20 px high, as iOS's own bar does. Its words are the words'
+ *   floor (`--font-size-xs`), since the type guard keeps every size on the scale, so they grow
+ *   with the text where iOS's stop at 11 points. Each tab is a target at least 44 px each way.
  * - **The chosen tab** is told by its icon and its words in the accent, which changes a colour
  *   only, so no tab moves; a press is shown, a hover is not (a phone has none).
  * - **Drawn by its parts**: `data-scope="tab-bar"` with `data-part` `bar`, `tab` (React Aria's
