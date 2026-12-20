@@ -1939,24 +1939,6 @@ async fn a_phones_word_left_unrenewed_lapses_on_a_timer_of_the_hosts_and_the_win
     assert!(!host.windows_told_at_a_phone());
 }
 
-#[tokio::test]
-async fn a_phone_that_links_again_keeps_the_person_as_its_old_link_ends() {
-    let home = Home::with(Vec::new()).await;
-    let mut old = home.linked().await;
-    old.reads().await;
-    let mut new = home.linked().await;
-    new.reads().await;
-    home.comes_to_be_at_a_phone(true).await;
-
-    let OnThePhone { io, served, .. } = old;
-    drop(io);
-    let ended = tokio::time::timeout(PATIENCE, served).await;
-    assert!(ended.is_ok(), "the old link was not let go");
-
-    assert!(home.host.at_a_phone());
-    drop(new);
-}
-
 #[tokio::test(start_paused = true)]
 async fn an_old_link_of_a_phone_that_ends_leaves_the_person_at_the_phone_by_its_newer_link() {
     let folder = tempfile::tempdir().unwrap();

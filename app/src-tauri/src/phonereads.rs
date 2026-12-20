@@ -212,6 +212,11 @@ fn mark_in(
                 .to_owned(),
         };
     };
+    // What the window had snoozed of the chat before: a snooze refused below puts it back.
+    let before = match mark.mark {
+        PhoneMark::Seen {} => None,
+        PhoneMark::Snoozed { .. } => store.snoozed(root).remove(&mark.chat),
+    };
     let kept = match mark.mark {
         PhoneMark::Seen {} => store
             .see(
@@ -256,6 +261,15 @@ fn mark_in(
             kept
         });
         if !away.contains_key(&mark.chat) {
+            // The phone's snooze took the window's place, and was let go of at once with it:
+            // a snooze refused leaves the window's as it was.
+            if let Some(before) = before.filter(|one| one.until.is_none_or(|until| now < until)) {
+                let _ = store.snooze(
+                    root,
+                    [(mark.chat, before.asks)].into_iter().collect(),
+                    before.until,
+                );
+            }
             return AskOutcome::Refused {
                 why: "this chat came back at once on your computer, so it was not snoozed"
                     .to_owned(),

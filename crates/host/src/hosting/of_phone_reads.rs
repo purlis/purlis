@@ -373,6 +373,7 @@ impl Hosting {
                 tokio::time::sleep(TOLD_AGAIN_AFTER).await;
                 // This timer is done: one still too full is told again on another.
                 hosting.state().phone_reads.told_again = None;
+                hosting.tell_at_a_phone();
             });
             reads.told_again = Some(again.abort_handle());
         }
@@ -450,7 +451,9 @@ impl Hosting {
         {
             let mut state = self.state();
             let reads = &mut state.phone_reads;
-            reads.link_leaves(device, link);
+            if !reads.link_leaves(device, link) {
+                return;
+            }
             reads
                 .clients
                 .leaves(&Client::Device(device.to_owned()), now);
@@ -466,7 +469,9 @@ impl Hosting {
         {
             let mut state = self.state();
             let reads = &mut state.phone_reads;
-            reads.link_leaves(device, link);
+            if !reads.link_leaves(device, link) {
+                return;
+            }
             reads
                 .clients
                 .connection_ended(&Client::Device(device.to_owned()), now);
