@@ -2049,7 +2049,7 @@ and its tab says so (#3787).
   file per repo, named as `item-cache/<hash>.json` names its files: `<hash>` is the SHA-256, in
   lower-case hex, of the repo's place (`github:github.com/acme/api`), so no name from a forge
   reaches a path. One JSON object: `v`
-  (3), `place`, `read_at` (when the forge was read, RFC 3339), `facts` (what the person's
+  (4), `place`, `read_at` (when the forge was read, RFC 3339), `facts` (what the person's
   sign-in read of the repo's rulesets and protection: `repo`, `who_acts` (the sign-in's `login`,
   shown only, and the forge's `id` of its user, by which a bypass list names the person, #9449),
   and `read`, either
@@ -2060,14 +2060,17 @@ and its tab says so (#3787).
   `runners`, each a runner by `id` and `name` with `takes` (`ProtectedRefs`, `AnyRef` or
   `Unread`), `group`, the group the project is in by `id` and `name` (`null` for a user's
   project), and `protected_patterns`, each protected branch rule that a branch other than the
-  ones the lock covers can match, by `id` and `pattern`) and `roles_only` (`true` where every
-  protection rule names roles only, absent otherwise), or
+  ones the lock covers can match, by `id` and `pattern`), `roles_only` (`true` where every
+  protection rule names roles only, absent otherwise) and `unread_group_rules` (#9436: the group
+  a GitLab project is in, by `id` and `name`, whose protected branch rules the lock does not
+  read; absent for a user's project and for GitHub), or
   `{"Err": "<why it could not be read>"}`, and `passing`, `true` where that failure may pass by
   itself (the forge did not answer, or failed on its own side) and absent otherwise, #9491), as
   `purlis_core::forge::lock`'s types as serde writes them, so a renamed variant, or a file of an older shape (before #9434 a ruleset had no
   `id` and the facts no `repo_id`; `v` 1, before #9449, named a user by a bare text, classic
   protection's actors with no list, and GitHub's deploy key bypass with no keys; `v` 2, before
-  #7214's CI route, had no `ci` for a GitLab repo, which would read as a route not read), reads
+  #7214's CI route, had no `ci` for a GitLab repo, which would read as a route not read; `v` 3,
+  before #9436, had no `unread_group_rules`, which would read as a group's rules read), reads
   as no entry. A GitHub deploy key bypass is read with the repo's write keys only on a ruleset whose
   bypass list the lock reads (one that covers a ref the lock covers); elsewhere it carries `[]`
   and no gap shows it. It keeps no lock state: the
@@ -2115,7 +2118,8 @@ and its tab says so (#3787).
   (`{"CiVariableUnprotected": {"variable": {"key": "NPM_TOKEN", "environment_scope": "*"}}}`), so
   the same key in another scope reads open again; a runner (`CiRunnerUnprotected`,
   `CiRunnerUnread`) and the group whose variables are not read (`CiGroupVariablesUnread`) by the
-  forge's id, as a user is; a protected branch rule wider than the lock
+  forge's id, as a user is, as is the group whose protected branch rules are not read
+  (`GroupBranchRulesUnread`, #9436); a protected branch rule wider than the lock
   (`CiProtectedBranchPattern`) by its `id` and `pattern` both; and the job token's push
   (`CiJobTokenPushes`) by itself.
 - **Access:** no chat reads or writes it: the sandbox holds `lock-accepted` in every spelling of

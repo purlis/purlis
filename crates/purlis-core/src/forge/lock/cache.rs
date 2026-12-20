@@ -27,8 +27,9 @@ pub const DIR: &str = "lock-cache";
 /// The version of the file this cache writes and reads. 2 since #9449: users are named by id,
 /// classic protection names its lists, and a deploy key bypass carries the write keys. 3 since
 /// #7214's CI route: a GitLab repo's facts carry `ci`, and one kept before with none would read
-/// as a route not read.
-const V: u32 = 3;
+/// as a route not read. 4 since #9436: a GitLab repo in a group carries `unread_group_rules`,
+/// and one kept before with none would read as a project whose group's rules were read.
+const V: u32 = 4;
 
 /// **Where the lock cache is kept on `machine`**: `lock-cache` in purlis's data home, beside
 /// the item cache ([`crate::work::cache::root`]).
