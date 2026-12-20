@@ -2307,12 +2307,7 @@ export const commands = {
 	 */
 	themePerson: (appearance: string | null) => __TAURI_INVOKE<PersonInForce>("theme_person", { appearance }),
 	themeSpecimen: __WINDOW_ONLY_RESULT,
-	/**
-	 *  **Maps today's in-plane theme picks into the person's choices, once** (#2323,
-	 *  [`purlis_core::theme::levels::adopt`]): a sentence for each pick copied, which the window says
-	 *  in a Notice; none when there was nothing to copy.
-	 */
-	themeLevelsAdopt: (plane: PlaneId, workspace: string | null) => typedError<string[], string>(__TAURI_INVOKE("theme_levels_adopt", { plane, workspace })),
+	themeLevelsAdopt: __WINDOW_ONLY_RESULT,
 	themeMoveIntoAFolder: __WINDOW_ONLY_RESULT,
 	themeChoose: __WINDOW_ONLY_RESULT,
 	/**

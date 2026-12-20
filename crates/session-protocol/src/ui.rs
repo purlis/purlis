@@ -1316,6 +1316,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // file, so only their press in the window makes either.
     "theme_choose",
     "theme_move_into_a_folder",
+    // Keeping a project's old in-plane theme picks as the person's choices (#2323): it writes
+    // the project-level theme choice, so, as every Project and Workspace settings write is
+    // (#10003), it comes only from a window showing the project.
+    "theme_levels_adopt",
     // Settings › Theme's gallery (#2331): the person's machine default, a theme folder of their
     // own made by Duplicate as my theme, and Open folder, which starts their file manager on a
     // theme's folder. Each is the person's press in the window.
@@ -1941,7 +1945,6 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "theme_in_force_at",
     // The person's density and font override, read by the engine (#2326): no file, no state.
     "theme_person",
-    "theme_levels_adopt",
     "this_machine",
     "title_bar_room",
     "todo_add",
