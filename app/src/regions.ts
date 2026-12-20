@@ -12,7 +12,6 @@ import {
   type ViewId,
   type ViewPlace,
 } from "./sideViews";
-import { emit } from "@tauri-apps/api/event";
 import { commands } from "./bindings";
 import { listen, thisWindow, untilStopped } from "./here";
 import {
@@ -49,7 +48,13 @@ import { forgetEntering } from "./settings/entering";
 import { forgetDismissals } from "./dismissals";
 import type { YourEditor } from "./bindings";
 import type { GroupId } from "./skillsListing";
-import { atCreation, onLayoutMovedAside, sayAboutThisMachine, type Reading } from "./windowprefs";
+import {
+  aboutThisMachine,
+  atCreation,
+  onLayoutMovedAside,
+  sayAboutThisMachine,
+  type Reading,
+} from "./windowprefs";
 
 /**
  * **The window's layout is data** (ADR 0038, charter-app#141 for the four regions
@@ -650,11 +655,13 @@ type Key = Exclude<keyof Document, "version">;
  */
 export type Patch = { version: typeof VERSION } & { [K in Key]?: Document[K] | null };
 
-/** **A layout changed** (#9988): told to every window once a write landed, so each other window
- *  takes the keys into its own copy and the stores that read them. */
+/** **A layout changed** (#9988): told to every window by the core's `write_layout` command, under
+ *  the file's lock once a write landed, so each other window takes the keys into its own copy and
+ *  the stores that read them, in the order the file took them. A write a session link's client
+ *  made is told too, from a label no window has. */
 export const LAYOUT_CHANGED = "layout-changed";
 
-/** What {@link LAYOUT_CHANGED} carries: the window that wrote, and what it wrote. */
+/** What {@link LAYOUT_CHANGED} carries: the window that wrote, and what the file took of it. */
 export type LayoutChanged = { from: string; patch: Patch };
 
 /** One project's entry: its own arrangement, once it has one, and what its views keep
@@ -1117,8 +1124,10 @@ onLayoutMovedAside(() => {
   if (SCREEN_READER.value()) remember([SCREEN_READER.key]);
 });
 
-/** What a view keeps for a project changed (B-11, #1686): one change, written at once. */
-onProjectViews(() => remember(["projects"]));
+/** What a view keeps for a project changed (B-11, #1686): one change, written at once, with the
+ *  keys of the file it changed alongside (a fold in a project folds the machine's sections too,
+ *  `explorerSections.ts`). */
+onProjectViews((_, alongside) => remember(["projects", ...(alongside as readonly Key[])]));
 
 /** Every write, in the order the window made it. Tauri runs commands on a thread pool, and two
  *  writes that raced there could land the older one last. */
@@ -1358,13 +1367,13 @@ function onDisk(arrangement: Arrangement): Arrangement {
 
 /**
  * Keeps the arrangement: for the rest of this launch at once, and in the file behind it, where
- * only `keys` are written, the keys the change changed (#9988). Once the write lands every
- * window is told them ({@link LAYOUT_CHANGED}).
+ * only `keys` are written, the keys the change changed (#9988). Once the write lands the core
+ * tells every window ({@link LAYOUT_CHANGED}).
  *
  * A write that fails is said in the Inbox and costs nothing else: the window keeps
- * drawing what the operator did, and only the next launch would not know. A write that lands
- * takes back whatever the Inbox was saying about the file, because the file is now one this
- * window wrote.
+ * drawing what the operator did, and only the next launch would not know. While the Inbox says
+ * anything about the file, each write carries the arrangement too, and one that lands takes the
+ * word back, because the file's arrangement is now one this window wrote.
  */
 function remember(
   keys: readonly Key[],
@@ -1379,7 +1388,14 @@ function remember(
     touch(project);
     if (changedIn.size > MOST_PROJECTS) changedIn.delete(changedIn.keys().next().value as string);
   }
-  const patch = patchOf(keys, arrangement);
+  // While the Inbox says anything about the file, the write carries the arrangement drawn: the
+  // word said the next change replaces the file, and only a write with `regions` is one the word
+  // can be taken back for.
+  const said = aboutThisMachine().some((one) => one.subject === "layout");
+  const patch = patchOf(
+    said && !keys.includes("regions") ? [...keys, "regions"] : keys,
+    arrangement,
+  );
   const text = JSON.stringify(patch);
   writing = writing.then(async () => {
     const kept = await commands
@@ -1391,11 +1407,8 @@ function remember(
         detail: `purlis could not keep the layout: ${kept.error}`,
         remedy: "the window keeps it until you quit; the next launch starts from the last one kept",
       });
-    } else {
+    } else if (patch.regions !== undefined) {
       sayAboutThisMachine("layout", undefined);
-      void emit(LAYOUT_CHANGED, { from: thisWindow(), patch } satisfies LayoutChanged).catch(
-        () => undefined,
-      );
     }
   });
 }

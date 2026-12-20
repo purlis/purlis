@@ -123,8 +123,9 @@ export function closedSections(project?: string): ReadonlySet<SectionId> {
 
 /**
  * Folds a section, or opens it, in `project` (B-11): its own sections, and the machine's, which a
- * project with none of its own starts from. The project's entry is what writes the file then
- * (`projectViews.ts`), so the listeners here are told only of a fold with no project.
+ * project with none of its own starts from. Both are written (#9988): a window writes only the
+ * keys it changed, so a fold in a project writes the project's entry (`projectViews.ts`) with the
+ * machine's `explorer` named alongside it, in one write.
  */
 export function setSectionOpen(section: SectionId, open: boolean, project?: string): void {
   const was = closedSections(project);
@@ -136,10 +137,18 @@ export function setSectionOpen(section: SectionId, open: boolean, project?: stri
   else {
     EXPLORER_SECTIONS.keep(now);
     // An empty list is kept: every section open here is this project's, whatever the machine's.
-    keepExplorer(project, { closed: SECTIONS.filter((one) => now.has(one)) });
+    keepExplorer(project, { closed: SECTIONS.filter((one) => now.has(one)) }, [
+      EXPLORER_SECTIONS.key,
+    ]);
   }
   for (const draw of drawers) draw();
 }
+
+// The machine's sections heard from another window (#9988) are drawn here too: a project with
+// none of its own follows them.
+EXPLORER_SECTIONS.on(() => {
+  for (const draw of drawers) draw();
+});
 
 /** Calls `listener` whenever a section folds or opens. Answers the way to stop. */
 export function onExplorerSections(listener: (closed: ReadonlySet<SectionId>) => void): () => void {
