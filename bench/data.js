@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797793966158,
+  "lastUpdate": 1797801110894,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81774,6 +81774,48 @@ window.BENCHMARK_DATA = {
             "value": 101.777924,
             "unit": "ms",
             "extra": "median of 5 runs: 100.958, 101.559, 101.778, 102.214, 102.677 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4c8b2a0de72af2f51ec2d0ec383d8702c0fe9c7c",
+          "message": "The iPhone app reads a chat's report and changes from its computer (#10076) (#10077)\n\nThe bridge's client sends a read of a chat's report or changes in the run\nthe computer last showed, looked up in its own view, never one the page\nnames, and hands the answer on in the page's own Read shape. A computer\nthat agreed to a protocol before 1.2 is sent no read: the page says to\nopen it there. A read the computer did not answer on its link, or within\n30 seconds, is answered with none, so the page offers Try again and never\nwaits for ever; Swift answers any read of a client it lets go the same way.\n\nThe chat's screen still says to open it on the computer: the host sends\nno screen yet (#9913 left it for the chat view).\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9YB77H9JCSXJC3YQTKAVFJ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T18:32:16Z",
+          "tree_id": "f718a51f515d343660cc87feaf3109fa6be5414a",
+          "url": "https://github.com/purlis/purlis/commit/4c8b2a0de72af2f51ec2d0ec383d8702c0fe9c7c"
+        },
+        "date": 1797801094025,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.563405,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.560, 0.563, 0.565, 0.573 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.337571,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.296, 16.307, 16.338, 16.366, 16.389 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.899879,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.626, 101.812, 101.900, 102.317, 103.603 ms"
           }
         ]
       }
