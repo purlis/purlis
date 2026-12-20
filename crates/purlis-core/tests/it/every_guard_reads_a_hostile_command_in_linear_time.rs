@@ -1792,8 +1792,8 @@ fn a_real_square_is_over_the_whole_verdicts_bound_however_often_it_is_timed() {
 }
 
 /// A paragraph of an ordinary pull request body or commit message, as `purlis-cli`'s
-/// `an_ordinary_large_commit_message_or_pr_body_still_passes` sends it: markdown, an issue
-/// number, quotes, and substitutions named in backquotes.
+/// `an_ordinary_large_body` makes it: markdown, an issue number, quotes, and substitutions named
+/// in backquotes.
 const ORDINARY_PARAGRAPH: &str = "## Why\n\nThe guard didn't read `\"$(cat <<'EOF'` the way bash \
                                   does (see #917), so `echo \"$(date)\"` was refused. It's \
                                   fixed: `$((1+2))`, `<(sort a)` and `${x:-y}` are read as \
@@ -1847,7 +1847,8 @@ fn by_family(root: &Path, hashed: &str, plain: &str) -> String {
 /// s of the Bash hook's 5 s in an optimised build, against 0.47 s for the same body without
 /// it, so on a loaded machine the hook refused an ordinary commit as out of time. A ratio of two
 /// bodies of one size on the CPU, so it holds the guards' own work and not the runner's speed or
-/// load; the hook's budget behind it is `purlis-cli`'s.
+/// load; the hook's budget behind it is `purlis-cli`'s. At [`SMALL`] and at the 64 KB the hook's
+/// tests send.
 #[test]
 fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
     purlis_core::unsteered!();
@@ -1855,10 +1856,16 @@ fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
     let within = |plain: Duration, hashed: Duration| {
         hashed < plain * A_HASH_ALLOWANCE + TOO_QUICK_TO_COMPARE
     };
-    let hashed = ordinary_lines(ORDINARY_PARAGRAPH, SMALL);
-    let plain = ordinary_lines(&ORDINARY_PARAGRAPH.replace('#', ""), SMALL);
+    let lines: Vec<((&str, String), (&str, String))> = [SMALL, SMALL * GROWTH]
+        .into_iter()
+        .flat_map(|bytes| {
+            let hashed = ordinary_lines(ORDINARY_PARAGRAPH, bytes);
+            let plain = ordinary_lines(&ORDINARY_PARAGRAPH.replace('#', ""), bytes);
+            hashed.into_iter().zip(plain)
+        })
+        .collect();
     let mut wrong = Vec::new();
-    for ((what, hashed), (_, plain)) in hashed.iter().zip(&plain) {
+    for ((what, hashed), (_, plain)) in &lines {
         assert_eq!(guardcaps::refusal(hashed), None, "{what}");
         for mode in MODES {
             // The least of up to [`TRIES`] runs of each, timed again only on a miss: another
