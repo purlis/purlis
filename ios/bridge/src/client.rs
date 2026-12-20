@@ -20,6 +20,10 @@
 //!   is dropped, linked or not: an Allow as ADR 0135 §4 asks, and every other kind the same, so
 //!   the page never waits longer on one.
 //! - **A link that hears nothing for 30 seconds is taken as gone**: the home pings every 10.
+//! - **A chat's report and changes are read one at a time** (#10076), of the chat and in the run
+//!   the home last showed, and answered in the page's own shape (`Read` in `app/src/phone`). A
+//!   read is never sent again: one the home did not answer on its link, or within
+//!   [`READ_WAITS`], is answered with none, and the page offers Try again.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,7 +31,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use purlis_client_protocol::{
     self as protocol, Act, Acted, Cursor, Doing, Follow, FromClient, FromHome, Moved, Outcome,
-    Snapshot, signed,
+    ReadOf, ReadShown, Reading, Reads, Snapshot, signed,
 };
 use zeroize::Zeroizing;
 
@@ -50,6 +54,10 @@ const RESENT_AFTER: Duration = Duration::from_secs(2);
 /// How long an action waits for its outcome before the phone drops it: an Allow's limit (ADR 0135
 /// §4), which the phone keeps for every kind.
 const DROPPED_AFTER: Duration = Duration::from_secs(5 * 60);
+
+/// How long a read waits for its answer: past the 20 seconds the home gives its window to make
+/// it.
+const READ_WAITS: Duration = Duration::from_secs(30);
 
 /// The most characters of the home's words the unlock is asked for with.
 const MOST_REASON_CHARS: usize = 150;
@@ -80,6 +88,9 @@ pub enum ClientEvent {
     Shown { snapshot: String },
     /// What the action `action` came to, as the protocol's outcome in JSON.
     Acted { action: String, acted: String },
+    /// What the read `read` came to, as the page's `Read` in JSON, or none where the computer
+    /// did not answer it, or said the chat or its run is gone, or refused it.
+    Read { read: u64, answer: Option<String> },
     /// The link ended, and why. Nothing more is read of it.
     Ended { why: LinkEnded },
 }
@@ -101,6 +112,13 @@ pub enum LinkEnded {
     WentAway,
     /// Nothing came for longer than the home's own deadline.
     Silent,
+}
+
+/// **A read asked for**: its id, which its answer comes under, and what to send.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Asked {
+    pub read: u64,
+    pub step: ClientStep,
 }
 
 /// **An action made, waiting for its signature where it needs one.**
@@ -173,6 +191,10 @@ enum Inside {
 
 /// One connection, from its upgrade to its end.
 struct Connection {
+    /// Counts the connections, so a read sent on one is not taken as answered on another.
+    serial: u64,
+    /// The minor version of the client protocol the home agreed to.
+    minor: u16,
     stage: Stage,
     link: PhoneLink,
     inside: Inside,
@@ -193,11 +215,26 @@ struct Pending {
     sent: bool,
 }
 
+/// A read sent, until its answer comes.
+struct Waiting {
+    read: u64,
+    /// The connection it went on, and its id there.
+    link: u64,
+    id: u64,
+    what: Reads,
+    asked_at: Instant,
+}
+
 struct State {
     connection: Option<Connection>,
+    /// How many connections were made.
+    links: u64,
     view: Option<Snapshot>,
     prepared: HashMap<String, (Act, bool)>,
     pending: Vec<Pending>,
+    /// How many reads were asked for.
+    asked: u64,
+    reading: Vec<Waiting>,
 }
 
 /// **This phone's client of one home.**
@@ -237,9 +274,12 @@ impl Client {
             device,
             state: Mutex::new(State {
                 connection: None,
+                links: 0,
                 view: None,
                 prepared: HashMap::new(),
                 pending: Vec::new(),
+                asked: 0,
+                reading: Vec::new(),
             }),
         }))
     }
@@ -254,7 +294,10 @@ impl Client {
         let (upgrade, request) =
             Upgrade::asked(&self.at, websocket::PHONE).map_err(|_| BridgeError::NoRandomness)?;
         let mut state = self.state();
+        state.links += 1;
         state.connection = Some(Connection {
+            serial: state.links,
+            minor: 0,
             stage: Stage::Upgrading(upgrade),
             link: PhoneLink::new(&self.home, self.home_key, Zeroizing::new(private)),
             inside: Inside::Hello,
@@ -359,6 +402,12 @@ impl Client {
     pub fn forget(&self, action: String) {
         self.state().prepared.remove(&action);
     }
+
+    /// **Reads `what` (`report` or `changes`) of the chat `chat`**, in the run the home last
+    /// showed it in. Its answer comes as `Read` under the id given, in this step or a later one.
+    pub fn read(&self, chat: String, what: String) -> Asked {
+        self.read_at(&chat, &what, Instant::now())
+    }
 }
 
 impl Client {
@@ -413,6 +462,17 @@ impl Client {
         Ok(step)
     }
 
+    pub(crate) fn read_at(&self, chat: &str, what: &str, now: Instant) -> Asked {
+        let mut state = self.state();
+        state.asked += 1;
+        let read = state.asked;
+        let mut step = ClientStep::default();
+        if let Err(answer) = state.ask_read(read, chat, what, now, &mut step) {
+            step.events.push(ClientEvent::Read { read, answer });
+        }
+        Asked { read, step }
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -435,6 +495,22 @@ impl Client {
             .is_some_and(|connection| now.duration_since(connection.heard_at) >= SILENT_FOR);
         if silent {
             state.end(&mut step, LinkEnded::Silent);
+        }
+        let link = state
+            .connection
+            .as_ref()
+            .map(|connection| connection.serial);
+        let mut unanswered = Vec::new();
+        state.reading.retain(|waiting| {
+            let waits =
+                Some(waiting.link) == link && now.duration_since(waiting.asked_at) < READ_WAITS;
+            if !waits {
+                unanswered.push(waiting.read);
+            }
+            waits
+        });
+        for read in unanswered {
+            step.events.push(ClientEvent::Read { read, answer: None });
         }
         let mut dropped = Vec::new();
         state.pending.retain(|pending| {
@@ -470,6 +546,56 @@ impl State {
         self.view
             .as_ref()
             .and_then(|view| serde_json::to_string(view).ok())
+    }
+
+    /// **Sends the read `read`** of `what` of `chat`, or the answer it has at once: none where
+    /// nothing names the chat or the link is not open, and that it is read on the computer where
+    /// the home sends no reads or the chat has no run to read in.
+    fn ask_read(
+        &mut self,
+        read: u64,
+        chat: &str,
+        what: &str,
+        now: Instant,
+        step: &mut ClientStep,
+    ) -> Result<(), Option<String>> {
+        let what = serde_json::Value::String(what.to_owned());
+        let what: Reads = serde_json::from_value(what).map_err(|_| None::<String>)?;
+        let shown = self
+            .view
+            .as_ref()
+            .and_then(|view| view.chats.iter().find(|one| one.chat == chat))
+            .ok_or(None::<String>)?;
+        let run = shown.run.clone().ok_or_else(open_on_your_computer)?;
+        let connection = self
+            .connection
+            .as_mut()
+            .filter(|connection| connection.viewed_at.is_some())
+            .ok_or(None::<String>)?;
+        if (protocol::VERSION.0, connection.minor) < protocol::READS {
+            return Err(open_on_your_computer());
+        }
+        connection.next += 1;
+        let (link, id) = (connection.serial, connection.next);
+        let read_of = ReadOf {
+            chat: chat.to_owned(),
+            run,
+            what,
+        };
+        let frame =
+            framed_u32(&FromClient::Read { id, read: read_of }).map_err(|_| None::<String>)?;
+        if self.say_inside(&frame, step).is_err() {
+            self.end(step, LinkEnded::NotUnderstood);
+            return Err(None);
+        }
+        self.reading.push(Waiting {
+            read,
+            link,
+            id,
+            what,
+            asked_at: now,
+        });
+        Ok(())
     }
 
     /// Ends the link open now, saying why.
@@ -581,9 +707,7 @@ impl State {
                     let Some(answer) = hello_answer(&mut connection.read)? else {
                         return Ok(());
                     };
-                    if !answer {
-                        return Err(LinkEnded::Outdated);
-                    }
+                    connection.minor = answer.ok_or(LinkEnded::Outdated)?;
                     connection.inside = Inside::Frames;
                     let since = self.view.as_ref().filter(|view| view.home == home).map(|view| {
                         Cursor {
@@ -669,8 +793,21 @@ impl State {
                     step.events.push(ClientEvent::Acted { action, acted });
                 }
             }
-            // This app reads nothing on its own, so no read is answered to it.
-            FromHome::ReadAnswer { .. } => {}
+            FromHome::ReadAnswer { id, read } => {
+                let link = self.connection.as_ref().map(|connection| connection.serial);
+                let Some(at) = self
+                    .reading
+                    .iter()
+                    .position(|waiting| Some(waiting.link) == link && waiting.id == id)
+                else {
+                    return;
+                };
+                let waiting = self.reading.remove(at);
+                step.events.push(ClientEvent::Read {
+                    read: waiting.read,
+                    answer: for_the_page(waiting.what, *read),
+                });
+            }
         }
     }
 
@@ -801,6 +938,33 @@ fn one_line(said: &str) -> String {
     cut
 }
 
+/// The page's `Read` of something it may not be shown here: open it on the computer.
+fn open_on_your_computer() -> Option<String> {
+    Some(r#"{"masked":false}"#.to_owned())
+}
+
+/// **What the home's answer to a read of `what` is to the page**: its `Read`, in JSON, or none
+/// where there is nothing to show and nothing to open on the computer, or the home answered with
+/// something else than was read.
+pub(crate) fn for_the_page(what: Reads, reading: Reading) -> Option<String> {
+    let page = match reading {
+        Reading::Shown(ReadShown::Report { text }) if what == Reads::Report => {
+            let mut shown = serde_json::Map::new();
+            if let Some(text) = text {
+                shown.insert("text".to_owned(), text.into());
+            }
+            serde_json::json!({ "masked": true, "shown": shown })
+        }
+        Reading::Shown(ReadShown::Changes { base, files }) if what == Reads::Changes => {
+            serde_json::json!({ "masked": true, "shown": { "base": base, "files": files } })
+        }
+        Reading::OpenOnYourComputer {} => return open_on_your_computer(),
+        Reading::TooLarge {} => serde_json::json!({ "masked": false, "tooLarge": true }),
+        Reading::Shown(_) | Reading::Gone {} | Reading::Refused { .. } => return None,
+    };
+    Some(page.to_string())
+}
+
 fn acted(action: &str, outcome: Outcome) -> ClientEvent {
     ClientEvent::Acted {
         action: action.to_owned(),
@@ -819,9 +983,9 @@ fn client_hello() -> Vec<u8> {
     said
 }
 
-/// The home's answer to the hello, once it has all come: whether it agreed to a version this app
-/// speaks.
-fn hello_answer(read: &mut Vec<u8>) -> Result<Option<bool>, LinkEnded> {
+/// The home's answer to the hello, once it has all come: the minor version it agreed to, where
+/// this app speaks it.
+fn hello_answer(read: &mut Vec<u8>) -> Result<Option<Option<u16>>, LinkEnded> {
     let Some(head) = read.get(..MAGIC.len() + 2) else {
         return Ok(None);
     };
@@ -839,13 +1003,14 @@ fn hello_answer(read: &mut Vec<u8>) -> Result<Option<bool>, LinkEnded> {
         serde_json::from_slice(body).map_err(|_| LinkEnded::NotUnderstood)?;
     read.drain(..MAGIC.len() + 2 + length);
     let (major, minor) = protocol::VERSION;
-    let agreed = answer.get("accept").is_some_and(|version| {
-        version.get("major").and_then(serde_json::Value::as_u64) == Some(u64::from(major))
-            && version
-                .get("minor")
-                .and_then(serde_json::Value::as_u64)
-                .is_some_and(|theirs| theirs <= u64::from(minor))
-    });
+    let agreed = answer
+        .get("accept")
+        .filter(|version| {
+            version.get("major").and_then(serde_json::Value::as_u64) == Some(u64::from(major))
+        })
+        .and_then(|version| version.get("minor").and_then(serde_json::Value::as_u64))
+        .and_then(|theirs| u16::try_from(theirs).ok())
+        .filter(|theirs| *theirs <= minor);
     Ok(Some(agreed))
 }
 

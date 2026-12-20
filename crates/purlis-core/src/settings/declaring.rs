@@ -204,6 +204,69 @@ pub fn declared(root: &Path, persona: &str, program: &str) -> bool {
     )
 }
 
+/// **Where the line for `program` under `persona`'s tools stands on this machine** (#10050):
+/// what keeps a runner chat's Notice up, and in which words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// The project's file in force declares no tool for it ([`declared`]).
+    Undeclared,
+    /// The file declares it, and something other than this machine's Allow keeps it from being
+    /// armed: a policy that forbids a persona's tools, or a program this machine runs no tool as
+    /// ([`tools::refused_here`]). No Allow arms it, so the Notice never says one is left.
+    Held,
+    /// The file declares it, nothing but the Allow stands in its way, and this machine's Allow of
+    /// the persona's hosts and tools does not hold the list as it is now: the line is in place
+    /// and only the Allow is left.
+    WaitsForTheAllow,
+    /// Declared, and allowed here as the list stands: armed for the persona's next start.
+    Armed,
+}
+
+/// **[`Standing`] of `program` under `persona`'s tools in the project at `root`** (#10050): read
+/// as [`declared`] reads the file, then against the conditions a start arms a tool on, and last
+/// against the Allow kept on this machine for exactly the persona's list as it is now, the one
+/// Settings' Allow gives and a runner's start carries
+/// ([`crate::sandbox::persona::digest_allowed_here`]). A list changed since it was allowed waits
+/// for the Allow again.
+///
+/// **It only looks** ([`crate::sandbox::persona::tools_allowed_here_unjudged`]): an Allow that no
+/// longer matches the list is not marked changed by this read, so a Notice re-read on a branch
+/// switch never takes an Allow away.
+///
+/// The file is read as the policy in force, as a runner refuses a run: a project whose sandbox
+/// was never turned on declares nothing here, though a runner's start would carry its Allow.
+pub fn standing(root: &Path, persona: &str, program: &str) -> Standing {
+    let listed = crate::secrets::brokered::declared_now(root, persona);
+    let Some(tool) = listed
+        .iter()
+        .find(|tool| tools::is_declared(&[], std::slice::from_ref(*tool), program))
+    else {
+        return Standing::Undeclared;
+    };
+    let locks = crate::sandbox::policy::Locks::of(root);
+    if locks.refuses_tool(persona, &tool.name).is_some()
+        || tools::refused_here(root, tool).is_some()
+    {
+        return Standing::Held;
+    }
+    let armed = crate::sandbox::Plane::read(root)
+        .in_force(&locks)
+        .map(|policy| {
+            crate::sandbox::persona::tools_allowed_here_unjudged(
+                root,
+                &policy.personas,
+                persona,
+                &locks,
+            )
+        })
+        .unwrap_or_default();
+    if tools::is_declared(&[], &armed, program) {
+        Standing::Armed
+    } else {
+        Standing::WaitsForTheAllow
+    }
+}
+
 /// **Whether `text` reads, through the parser a declaration goes through, as exactly the one tool
 /// `name` from `vault` handing `kept`**: nothing refused, nothing more.
 fn reads_back(
