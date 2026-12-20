@@ -4589,6 +4589,17 @@ impl crate::hostedasks::AsksHere for AsksOf {
             None => purlis_session_protocol::phones::PhoneRead::Gone {},
         }
     }
+
+    fn mark_for_a_phone(
+        &self,
+        mark: &purlis_session_protocol::phones::MarkForAPhone,
+        asks_of_its_chat: &[String],
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        match self.0.upgrade() {
+            Some(held) => crate::phonereads::mark(&held, mark, asks_of_its_chat),
+            None => purlis_session_protocol::asks::AskOutcome::Gone {},
+        }
+    }
 }
 
 impl Planes {
@@ -5640,6 +5651,17 @@ impl Planes {
                 }
             })
         });
+        // A run of an undeclared program a chat's runner refused: its pane shows the line that
+        // declares it (#9736). Weak for the handoff's reason. Building the line reads nothing
+        // on disk but the project file's name, so it is done on the link's thread.
+        held.hooks.when_undeclared({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |asked| {
+                if let Some(held) = held.upgrade() {
+                    crate::stuck::undeclared_heard(&held, &asked);
+                }
+            })
+        });
         // What a chat's turn ended saying (#1981, #4550): kept in memory, for every chat. Weak
         // for the handoff's reason.
         held.hooks.when_output({
@@ -6451,7 +6473,8 @@ impl Planes {
             .filter_map(|root| {
                 // A record charter refuses to read puts nothing back, so it is not asked about;
                 // the refusal is said where it always was, when the project is opened.
-                let record = reopen::read_or_refusal(&root).ok()?;
+                // A launch puts back no Settings tab (#9996), so one alone is nothing to ask about.
+                let record = reopen::read_or_refusal(&root).ok()?.without_settings();
                 flagged |= record.relaunch_after_update;
                 record.holds_anything().then_some(Waiting {
                     chats: record.chats.len(),

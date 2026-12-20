@@ -241,6 +241,8 @@ test("the shipping workflows' builds, as read, one by one", () => {
       // `cargo run --release -p release-manifest --bin sign-runner-image`: signs the runner
       // image's line with the updater's key (#2749).
       { manifest: "Cargo.toml", packages: ["release-manifest"] },
+      // `sign-runner-image --dev-lane`: signs the dev-lane image's line as that (#9610).
+      { manifest: "Cargo.toml", packages: ["release-manifest"] },
       // `runner-binary-aarch64`: the purlis a Linux aarch64 machine reached over SSH runs; the
       // other two runner platforms' are `build`'s own (#723).
       { manifest: "Cargo.toml", packages: ["purlis-cli"] },

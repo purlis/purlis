@@ -236,27 +236,32 @@ fn a_client_that_is_no_longer_quiet_and_says_nothing_is_let_go() {
     assert!(clients.kept.is_empty());
 }
 
-/// Seen and snoozed are the home's records, keyed by what was seen or snoozed and never by the
-/// client: two clients reach the same records through the home's data home, so a mark one made
-/// reads the same on the other.
 #[test]
-fn an_ask_seen_or_snoozed_on_one_client_reads_the_same_on_another() {
-    use crate::inboxupdates::Store;
+fn the_window_alone_puts_the_person_at_no_device() {
+    let mut clients = home();
+    clients.attends(&Client::Window, 10);
+    assert!(!clients.at_a_device(20));
+}
 
-    let dir = tempfile::tempdir().expect("a directory");
-    let root = dir.path().join("project");
-    std::fs::create_dir_all(&root).expect("a project");
-    let on_the_window = Store::in_data(&dir.path().join("data"));
-    let on_the_phone = Store::in_data(&dir.path().join("data"));
+#[test]
+fn a_device_has_the_person_until_its_word_lapses() {
+    let mut clients = home();
+    clients.attends(&phone(), 10);
+    assert!(clients.at_a_device(10 + DEVICE_ATTENDS_FOR_SECS - 1));
+    assert!(!clients.at_a_device(10 + DEVICE_ATTENDS_FOR_SECS));
+}
 
-    on_the_phone
-        .see(&root, &["ask:a1".to_owned()], 100)
-        .expect("seen");
-    let held = [(7_u32, vec!["ask:a2".to_owned()])].into_iter().collect();
-    on_the_phone
-        .snooze(&root, held, Some(500))
-        .expect("snoozed");
+#[test]
+fn a_device_whose_connection_ended_has_the_person_no_more() {
+    let mut clients = home();
+    clients.attends(&phone(), 10);
+    clients.connection_ended(&phone(), 20);
+    assert!(!clients.at_a_device(21));
+}
 
-    assert!(on_the_window.seen(&root).contains_key("ask:a1"));
-    assert!(on_the_window.snoozed(&root).contains_key(&7));
+#[test]
+fn a_device_not_registered_never_has_the_person() {
+    let mut clients = Clients::new();
+    clients.attends(&phone(), 10);
+    assert!(!clients.at_a_device(11));
 }

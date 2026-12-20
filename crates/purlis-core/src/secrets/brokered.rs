@@ -3520,6 +3520,45 @@ pub fn armed_as(asker: &Asker, wanted: &Wanted) -> Result<String, String> {
     Ok(ready.tool.name.clone())
 }
 
+/// **What a runner's host tells its desktop of a `secret exec` of a program chat `asker`'s persona
+/// declares no tool for** (#9736): the persona, the program's file name, the vault and each value
+/// asked for, by its variable and key. `None` where the chat was not started in its sandbox here,
+/// has no persona, names no program, or the program is one of its tools or its armed ones
+/// ([`crate::sandbox::tools::is_declared`]): those are refused for some other reason, which the
+/// window has no line for. Never a value, and never the command's arguments.
+pub fn undeclared(asker: &Asker, wanted: &Wanted) -> Option<crate::hookwire::UndeclaredProgram> {
+    let confines = asker.confines.as_ref()?;
+    let persona = asker.persona.as_deref().filter(|one| !one.is_empty())?;
+    let program = wanted.command.iter().find(|word| *word != "--")?;
+    let named = Path::new(program).file_name()?.to_str()?.to_owned();
+    let listed = declared_now(&asker.root, persona);
+    if crate::sandbox::tools::is_declared(&confines.tools, &listed, program) {
+        return None;
+    }
+    let handed = |specs: &[String], how: &str| -> Vec<crate::hookwire::HandOver> {
+        specs
+            .iter()
+            .map(|spec| {
+                let (var, key) = spec.split_once('=').unwrap_or((spec, ""));
+                crate::hookwire::HandOver {
+                    var: var.to_owned(),
+                    key: key.to_owned(),
+                    handed: how.to_owned(),
+                }
+            })
+            .collect()
+    };
+    let mut values = handed(&wanted.env, "env");
+    values.extend(handed(&wanted.file, "file"));
+    Some(crate::hookwire::UndeclaredProgram {
+        chat: asker.chat,
+        persona: persona.to_owned(),
+        program: named,
+        vault: wanted.vault.clone(),
+        values,
+    })
+}
+
 /// **The values a runner's desktop sent for one `secret exec`** (#2047): each key of the
 /// tool's vault the run hands over, with its value, read by the desktop's window after its gate
 /// and sent down the link for that one run, **bound to that run**: the chat, the tool its host

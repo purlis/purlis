@@ -2195,6 +2195,77 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  # **The dev-lane image of this release** (#9610): `runner-image-dev-lane.yml`, called on the
+  # runner image this release built and checked, for the same commit and version. Built,
+  # checked, pushed, signed keyless, attested and checked from outside there, as the runner image
+  # is; its line comes back as `image`. Nothing the desktop or the runner image waits on waits on
+  # it: where it fails, the manifest names no dev-lane image and says so.
+  runner-image-dev-lane:
+    name: dev-lane image
+    needs: [gate, plan, keys, runner-image]
+    if: needs.keys.outputs.publish == 'true' && needs.gate.outputs.green == 'true'
+    permissions:
+      attestations: write
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/runner-image-dev-lane.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.version }}
+      runner: ${{ needs.runner-image.outputs.image }}
+
+  # **The dev-lane image's line, signed with the updater's key as the dev-lane image** (#9610):
+  # `--dev-lane` puts its kind in the signature's trusted comment, so the app takes it as
+  # `devLaneImage` and never as the runner image, though both are lines of one package. In the
+  # `release` environment, as `runner-image-signature`.
+  runner-image-dev-lane-signature:
+    name: dev-lane image signature
+    needs: [gate, plan, keys, runner-image-dev-lane]
+    if: needs.keys.outputs.publish == 'true' && needs.gate.outputs.green == 'true'
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      DEV_LANE_IMAGE: ${{ needs.runner-image-dev-lane.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+          # No story-test screenshot baselines (`**/__screenshots__/`, ~950 MB of the tree's ~1 GB):
+          # nothing here builds, runs or reads a story. A partial clone fetches only the blobs it
+          # checks out, so they are never downloaded. `fetch-depth` stays 1.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !**/__screenshots__/
+      - uses: ./.github/actions/rust-toolchain
+      - name: The dev-lane image's line, signed for this version
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          case "$DEV_LANE_IMAGE" in
+            ghcr.io/*/purlis-runner@sha256:*) ;;
+            *) echo "::error::runner-image-dev-lane.yml handed back '$DEV_LANE_IMAGE'"; exit 1 ;;
+          esac
+          mkdir -p runner
+          printf '%s\n' "$DEV_LANE_IMAGE" > runner/dev-lane-image.txt
+          cargo run --locked --release -p release-manifest --bin sign-runner-image -- \
+            runner/dev-lane-image.txt "$VERSION" --dev-lane
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: purlis-runner-dev-lane-image-${{ needs.plan.outputs.version }}
+          path: runner/
+          if-no-files-found: error
+          retention-days: 90
+
   # **The Linux aarch64 runner binary**, the one runner platform `build` does not build (RR-14,
   # #723): `purlis` alone, on a runner of that platform, with the build's profile and version
   # stamp and `cargo auditable`, as `build` makes the other two. In the `release` environment
@@ -2595,10 +2666,10 @@ jobs:
   # would reject.
   manifest:
     name: update manifest
-    needs: [gate, plan, keys, build, sign-macos, runner-image-signature]
+    needs: [gate, plan, keys, build, sign-macos, runner-image-signature, runner-image-dev-lane-signature]
     # **A runner image that failed never holds the desktop back** (#2880): this runs whatever
     # became of the image, naming it only where it was signed, and asks for each job the desktop
-    # needs by name.
+    # needs by name. The dev-lane image the same (#9610).
     if: ${{ !cancelled() && needs.gate.outputs.green == 'true' && needs.keys.outputs.publish == 'true' && needs.plan.result == 'success' && needs.keys.result == 'success' && needs.build.result == 'success' && needs.sign-macos.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -2643,10 +2714,18 @@ jobs:
         with:
           name: purlis-runner-image-${{ needs.plan.outputs.version }}
           path: runner
+      # The dev-lane image built on it, its line and its signature (#9610): only where it was
+      # built and signed.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.runner-image-dev-lane-signature.result == 'success'
+        with:
+          name: purlis-runner-dev-lane-image-${{ needs.plan.outputs.version }}
+          path: runner
 
       - name: The manifest, and every check it has to pass first
         env:
           RUNNER_IMAGE_SIGNED: ${{ needs.runner-image-signature.result }}
+          DEV_LANE_IMAGE_SIGNED: ${{ needs.runner-image-dev-lane-signature.result }}
         run: |
           set -euo pipefail
           ls -l dist
@@ -2657,6 +2736,12 @@ jobs:
             runner=(--runner-image runner/runner-image.txt)
           else
             echo "::warning::the runner image was not built and signed ($RUNNER_IMAGE_SIGNED), so this release names none and pools stay on their runners"
+          fi
+          # The dev-lane image the same (#9610): a release without it still ships.
+          if [ "$DEV_LANE_IMAGE_SIGNED" = success ]; then
+            runner+=(--dev-lane-image runner/dev-lane-image.txt)
+          else
+            echo "::warning::the dev-lane image was not built and signed ($DEV_LANE_IMAGE_SIGNED), so this release names none and dev-lane pools stay on their image"
           fi
           if [ "$CHANNEL" = stable ]; then
             base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
@@ -2678,6 +2763,18 @@ jobs:
             "${runner[@]}" \
             --out manifest
           cat manifest/*.json
+          # What the manifest names of the two images, on the run's summary, said by the
+          # manifest itself: `release-manifest` leaves out a dev-lane image the app would not take.
+          set -- manifest/*.json
+          manifest=$1
+          {
+            echo "### The images this release names"
+            echo
+            for key in runnerImage devLaneImage; do
+              line=$(jq -r --arg key "$key" '.[$key].image // empty' "$manifest")
+              echo "- \`$key\`: ${line:+\`$line\`}${line:-none, so pools of that image stay on the one they have}"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -11,11 +11,54 @@
 //! and checks every bundle with (ADR 0042), with the release's version in its trusted comment,
 //! as a bundle's is. [`of_this_version`] takes the image only where all of that holds, so a
 //! manifest served by anyone else names no image a pool would run.
+//!
+//! **A release names two images** (#9610): the runner image, and the dev-lane image built on it
+//! with a build toolchain, each under a key of its own ([`Kind::key`]). Both are in purlis's one
+//! package, so a line alone does not say which it is: the trusted comment of its signature does,
+//! as its `file:` field ([`Kind::signed_as`]), and [`of_this_version_as`] takes an image only
+//! under the key its signature names. Neither can stand in for the other.
 
 use crate::dockerpool::Image;
 
-/// The manifest's key for it.
-pub const KEY: &str = "runnerImage";
+/// Which of a release's two images (#9610).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The runner image: `purlis serve` and what a chat runs with.
+    Runner,
+    /// The dev-lane image: the runner image with the toolchain a chat that builds code needs
+    /// (`runner-image/dev.Dockerfile`).
+    DevLane,
+}
+
+impl Kind {
+    /// The update manifest's key for it.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Runner => "runnerImage",
+            Self::DevLane => "devLaneImage",
+        }
+    }
+
+    /// The `file:` its signature's trusted comment names, which the updater key's signature
+    /// covers: what says which image a line is.
+    pub const fn signed_as(self) -> &'static str {
+        match self {
+            Self::Runner => "runner-image",
+            Self::DevLane => "dev-lane-image",
+        }
+    }
+
+    /// What a sentence calls it: `runner image`, `dev-lane image`.
+    pub const fn said(self) -> &'static str {
+        match self {
+            Self::Runner => "runner image",
+            Self::DevLane => "dev-lane image",
+        }
+    }
+}
+
+/// The manifest's key for the runner image.
+pub const KEY: &str = Kind::Runner.key();
 
 /// **The runner image the update manifest `manifest` names for `version`**, checked with the
 /// updater's public key `pubkey` (the base64 `tauri.conf.json` carries): `None` where the
@@ -29,25 +72,38 @@ pub fn of_this_version(
     pubkey: &str,
     version: &str,
 ) -> Result<Option<Image>, String> {
+    of_this_version_as(Kind::Runner, manifest, pubkey, version)
+}
+
+/// [`of_this_version`], for the image of `kind` (#9610): the one under its key, signed as that
+/// kind. `None` where the manifest names none, as a release whose dev-lane image failed, or
+/// one from before it, does.
+pub fn of_this_version_as(
+    kind: Kind,
+    manifest: &serde_json::Value,
+    pubkey: &str,
+    version: &str,
+) -> Result<Option<Image>, String> {
     if manifest.get("version").and_then(serde_json::Value::as_str) != Some(version) {
         return Ok(None);
     }
-    let Some(named) = manifest.get(KEY) else {
+    let key = kind.key();
+    let Some(named) = manifest.get(key) else {
         return Ok(None);
     };
-    let text = |key: &str| {
+    let text = |field: &str| {
         named
-            .get(key)
+            .get(field)
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| format!("the update manifest's {KEY} has no {key}"))
+            .ok_or_else(|| format!("the update manifest's {key} has no {field}"))
     };
     let (line, signature) = (text("image")?, text("signature")?);
-    verified(pubkey, signature, line.as_bytes(), version)?;
+    verified(kind, pubkey, signature, line.as_bytes(), version)?;
     let image = Image::pinned(line).map_err(|why| why.0)?;
     if !image.is_purlis_own() {
         return Err(format!(
-            "the update manifest names {line} as this version's runner image, which is not \
-             purlis's own"
+            "the update manifest names {line} as this version's {}, which is not purlis's own",
+            kind.said()
         ));
     }
     Ok(Some(image))
@@ -108,9 +164,17 @@ pub fn behind(theirs: &str, ours: &str) -> bool {
 }
 
 /// Whether `signature`, base64 of a minisign signature file, is the updater key `pubkey`'s
-/// over `signed`, for `version` by its trusted comment's `version:` field.
-fn verified(pubkey: &str, signature: &str, signed: &[u8], version: &str) -> Result<(), String> {
+/// over `signed`, for `version` by its trusted comment's `version:` field, and as the image of
+/// `kind` by its `file:` field.
+fn verified(
+    kind: Kind,
+    pubkey: &str,
+    signature: &str,
+    signed: &[u8],
+    version: &str,
+) -> Result<(), String> {
     use base64::Engine as _;
+    let said = kind.said();
     let text = |b64: &str, what: &str| {
         base64::engine::general_purpose::STANDARD
             .decode(b64.trim())
@@ -121,19 +185,31 @@ fn verified(pubkey: &str, signature: &str, signed: &[u8], version: &str) -> Resu
     let key = minisign_verify::PublicKey::decode(&text(pubkey, "updater's public key")?)
         .map_err(|why| format!("the updater's public key could not be read: {why}"))?;
     let signature =
-        minisign_verify::Signature::decode(&text(signature, "runner image's signature")?)
-            .map_err(|why| format!("the runner image's signature could not be read: {why}"))?;
+        minisign_verify::Signature::decode(&text(signature, &format!("{said}'s signature"))?)
+            .map_err(|why| format!("the {said}'s signature could not be read: {why}"))?;
     key.verify(signed, &signature, false).map_err(|why| {
-        format!("the runner image's signature is not the updater key's over its line: {why}")
+        format!("the {said}'s signature is not the updater key's over its line: {why}")
     })?;
-    let signed_for = signature
-        .trusted_comment()
-        .split('\t')
-        .find_map(|field| field.strip_prefix("version:"));
-    if signed_for != Some(version) {
+    let field = |name: &str| {
+        signature
+            .trusted_comment()
+            .split('\t')
+            .find_map(|field| field.strip_prefix(name))
+            .map(str::to_owned)
+    };
+    let signed_for = field("version:");
+    if signed_for.as_deref() != Some(version) {
         return Err(format!(
-            "the runner image is signed for {}, not for {version}",
-            signed_for.unwrap_or("no version")
+            "the {said} is signed for {}, not for {version}",
+            signed_for.as_deref().unwrap_or("no version")
+        ));
+    }
+    let signed_as = field("file:");
+    if signed_as.as_deref() != Some(kind.signed_as()) {
+        return Err(format!(
+            "the update manifest names as its {said} an image signed as {}, not as {}",
+            signed_as.as_deref().unwrap_or("nothing"),
+            kind.signed_as()
         ));
     }
     Ok(())
