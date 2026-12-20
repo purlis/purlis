@@ -9160,8 +9160,9 @@ export type ChatNoticed = {
 	/**
 	 *  **The newest run its runner refused of a program its persona declares no tool for**
 	 *  (#9736), with the line that would declare it: a standing fault its pane says in a Notice
-	 *  until it is dismissed, the chat closes or the project's file comes to declare the program
-	 *  for its persona (#10010). One per chat, so a runner can't fill the window.
+	 *  until it is dismissed, the chat closes or the program is armed on this machine: declared
+	 *  in the project's file for its persona (#10010) and allowed here (#10050). One per chat, so
+	 *  a runner can't fill the window.
 	 */
 	undeclared: UndeclaredProgram | null,
 };
@@ -23683,6 +23684,13 @@ export type UndeclaredProgram = {
 	file: string,
 	/**  What was left out of the runner's report, and why, each in a fixed sentence. */
 	dropped: string[],
+	/**
+	 *  **The line is in place and only this machine's Allow is left** (#10050): the project's
+	 *  file declares the program for the persona, and the Allow of its hosts and tools here does
+	 *  not hold the list as it is now. Read by the app from its own copy of the file and its own
+	 *  Allow, never from the runner.
+	 */
+	waits_for_the_allow: boolean,
 };
 
 /**  What an undo came to. */

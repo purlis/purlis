@@ -204,6 +204,48 @@ pub fn declared(root: &Path, persona: &str, program: &str) -> bool {
     )
 }
 
+/// **Where the line for `program` under `persona`'s tools stands on this machine** (#10050):
+/// what keeps a runner chat's Notice up, and in which words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// The project's file in force declares no tool for it ([`declared`]).
+    Undeclared,
+    /// The file declares it, and this machine's Allow of the persona's hosts and tools does not
+    /// hold the list as it is now ([`crate::sandbox::persona::tools_in_force_here`]): the line is
+    /// in place and only the Allow is left.
+    WaitsForTheAllow,
+    /// Declared, and allowed here as the list stands: armed for the persona's next start.
+    Armed,
+}
+
+/// **[`Standing`] of `program` under `persona`'s tools in the project at `root`** (#10050): read
+/// as [`declared`] reads the file, then against the Allow kept on this machine for exactly the
+/// persona's list as it is now, the one Settings' Allow gives and a runner's start carries
+/// ([`crate::sandbox::persona::digest_allowed_here`]). A list changed since it was allowed waits
+/// for the Allow again.
+pub fn standing(root: &Path, persona: &str, program: &str) -> Standing {
+    if !declared(root, persona, program) {
+        return Standing::Undeclared;
+    }
+    let locks = crate::sandbox::policy::Locks::of(root);
+    let armed = crate::sandbox::Plane::read(root)
+        .in_force(&locks)
+        .map(|policy| {
+            crate::sandbox::persona::tools_in_force_here(
+                root,
+                &policy.personas,
+                Some(persona),
+                &locks,
+            )
+        })
+        .unwrap_or_default();
+    if tools::is_declared(&[], &armed, program) {
+        Standing::Armed
+    } else {
+        Standing::WaitsForTheAllow
+    }
+}
+
 /// **Whether `text` reads, through the parser a declaration goes through, as exactly the one tool
 /// `name` from `vault` handing `kept`**: nothing refused, nothing more.
 fn reads_back(

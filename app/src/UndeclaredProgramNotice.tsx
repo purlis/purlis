@@ -33,6 +33,11 @@ type Copied = { done: true } | { done: false; why: string };
  * **Copy the line** and **Open Sandbox settings**, where the persona's tools are allowed once the
  * line is in the project's file. Dismiss puts it away until another program is refused.
  *
+ * **Once the line is in place, only the Allow is left** (#10050): while the project's file
+ * declares the program and this machine's Allow of the persona's hosts and tools does not hold
+ * the list as it is, the Notice says so, in fixed words, with Open Sandbox settings and no Copy
+ * the line, and it goes once the Allow is given. It grants nothing either way.
+ *
  * **The line is the core's, never the runner's text.** The core built it from the runner's report,
  * each field checked by the rules a declaration is read with and the line read back as that one
  * tool, under the persona of its own record of the chat; what it left out it says in its own
@@ -62,7 +67,7 @@ export function UndeclaredProgramLine({
   const [dismissed, setDismissed] = useState(() => dismissedReports.get(chat));
   const [copied, setCopied] = useState<{ of: string; copied: Copied }>();
   if (dismissed === told) return null;
-  const { line, program, persona, table, file, dropped } = undeclared;
+  const { line, program, persona, table, file, dropped, waits_for_the_allow } = undeclared;
   const copiedNow = copied?.of === told ? copied.copied : undefined;
   const copy = (text: string) => {
     const put = navigator.clipboard?.writeText(text);
@@ -80,6 +85,28 @@ export function UndeclaredProgramLine({
     onPress: () => showSettingsLink(SANDBOX_SETTINGS, plane, { plane, chat: session }),
   };
   const ran = program === null ? "a program" : program;
+  const dismiss = () => {
+    dismissedReports.set(chat, told);
+    setDismissed(told);
+  };
+  if (waits_for_the_allow) {
+    return (
+      <Notice
+        cause={`undeclared-program:${session}:${program ?? "unnamed"}`}
+        at="pane"
+        tone="attention"
+        label="Waiting for the Allow"
+        persona={persona}
+        link={settings}
+        onDismiss={dismiss}
+      >
+        {Self} runner did not run {ran}. Its line is in place under{" "}
+        <code className="ui-text-code">{table}</code> in{" "}
+        <code className="ui-text-code">{file}</code>, and only the Allow is left: allow {persona}
+        &apos;s hosts and tools in Sandbox settings. A chat takes the Allow from its next start.
+      </Notice>
+    );
+  }
   // Where the core left something out, its own sentences say why there is no line.
   return (
     <Notice
@@ -91,10 +118,7 @@ export function UndeclaredProgramLine({
       persona={persona}
       fixes={line === null ? undefined : [{ label: "Copy the line", onPress: () => copy(line) }]}
       link={settings}
-      onDismiss={() => {
-        dismissedReports.set(chat, told);
-        setDismissed(told);
-      }}
+      onDismiss={dismiss}
     >
       {Self} runner did not run {ran}: {persona} declares no tool for it, and a chat on a runner is
       offered no Run grant.{" "}

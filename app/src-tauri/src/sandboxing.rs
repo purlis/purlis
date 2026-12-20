@@ -1284,6 +1284,8 @@ pub async fn allow_persona_hosts(
             &held.audit_then_record(network.as_ref()),
             now_secs(),
         )?;
+        // A runner chat's Notice that waited for this Allow goes (#10050).
+        held.noticed().project_moved(None);
         Ok(state_of(&root))
     })
     .await
