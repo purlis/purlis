@@ -3919,13 +3919,18 @@ fn listed_folders(root: &std::path::Path) -> Vec<String> {
 /// Lists `folder` as one chats here may be granted (D-1342-10), this machine only: every refusal
 /// a write grant makes, but the allowlist it adds to. Answers the list as it is now, and what
 /// the folder holds that later code is loaded from, for the warning Settings shows.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn list_grantable_folder(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     folder: String,
 ) -> Result<GrantableListed, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer("list_grantable_folder", ANSWERING_SANDBOX, move || {
         list_folder(&root, &sandbox::Machine::this(), &folder)
@@ -3963,13 +3968,18 @@ pub struct GrantableListed {
 }
 
 /// Takes `folder` off the folders chats here may be granted. Answers the list as it is now.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn unlist_grantable_folder(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     folder: String,
 ) -> Result<Vec<String>, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer("unlist_grantable_folder", ANSWERING_SANDBOX, move || {
         sandbox::local::unlist_grantable(&root, std::path::Path::new(&folder))
