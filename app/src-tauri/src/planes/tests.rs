@@ -12701,3 +12701,7 @@ fn a_phones_message_names_the_chat_by_the_id_its_session_host_lists_it_by() {
 fn a_noticed(root: &std::path::Path) -> Arc<crate::stuck::Noticed> {
     Arc::new(crate::stuck::Noticed::new(PlaneId::for_tests(root)))
 }
+
+/// The person's answer to a chat's browser Ask reaches the chat that asked (#10092).
+#[cfg(unix)]
+mod browser_answers;
