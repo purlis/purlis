@@ -284,7 +284,7 @@ fn the_line_shown_declares_the_program_once_it_is_in_the_project_file_under_its_
 
 /// **What only looks like the line declares nothing** (#10010): commented out, under a table of
 /// a persona whose name starts the same, for a program whose name starts the same, or in a file
-/// whose sandbox is off. The Notice stays for each.
+/// that never turned the sandbox on. The Notice stays for each.
 #[test]
 fn a_line_that_only_looks_like_the_declaration_declares_nothing() {
     let project = tempfile::tempdir().unwrap();
@@ -297,7 +297,9 @@ fn a_line_that_only_looks_like_the_declaration_declares_nothing() {
             "[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{}\n",
             line.replacen("psql", "psql2", 1)
         ),
-        format!("[sandbox]\nmode = \"off\"\n\n[sandbox.personas.devops.tools]\n{line}\n"),
+        // No `mode`: the sandbox was never turned on, so no policy is in force (a mode other than
+        // "on" is read as on).
+        format!("[sandbox.personas.devops.tools]\n{line}\n"),
     ];
     for text in look_alikes {
         std::fs::write(&manifest, &text).unwrap();
