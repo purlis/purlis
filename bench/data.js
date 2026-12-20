@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797734514458,
+  "lastUpdate": 1797739520887,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81396,6 +81396,48 @@ window.BENCHMARK_DATA = {
             "value": 102.31616299999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.658, 102.253, 102.316, 102.560, 103.258 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "01cd322d94134050cd87cc26eb037c7c7bd38b0a",
+          "message": "Restore drops old Settings tabs and Settings-only tab windows (core) (#10039)\n\n* A launch puts back no Settings tab, and no tab window that held only Settings (#9996)\n\nSettings covers the window and is never a tab (spec #9987), so the record's\nSettings tabs (settings, workspace-settings and the legacy preferences, pinned\nor not) are left out where the launch hands tabs to the window\n(Chats::begin_put_back), never in the record's reading, which a workspace\nrename shares. A split losing its Settings pane collapses into the other side\nwith the focus, a tab window goes with its last tab, and a strip whose front\ntab went has its first remaining tab in front. Saving is kept.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA79V2FSP6Y94B3Y9JZADCME\nPurlis-Persona: steward\n\n* Settings closes at launch as a tab the person closes does, and alone asks no reopen (#9996)\n\nA Settings tab left out at launch now goes through the in-session rule\n(Layout::left): the tab beside it comes forward, a project-window strip\nwith no tab left keeps one empty pane, and a tab window goes with its last\ntab. The relaunch question reads the record without its Settings tabs, so\na project holding only them asks nothing. A test pins that the record's\nown reading, which a workspace rename shares, still holds them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA79V2FSP6Y94B3Y9JZADCME\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T03:18:18Z",
+          "tree_id": "6d9a0bb5185782000658e25e6f653f6cfeabc41f",
+          "url": "https://github.com/purlis/purlis/commit/01cd322d94134050cd87cc26eb037c7c7bd38b0a"
+        },
+        "date": 1797739500755,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5337585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.532, 0.532, 0.534, 0.540, 0.545 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.463538500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.249, 16.402, 16.464, 16.495, 16.519 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.481713,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.988, 101.258, 101.482, 101.688, 102.558 ms"
           }
         ]
       }
