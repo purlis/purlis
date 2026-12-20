@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797778075457,
+  "lastUpdate": 1797782906907,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81648,6 +81648,48 @@ window.BENCHMARK_DATA = {
             "value": 101.72467,
             "unit": "ms",
             "extra": "median of 5 runs: 100.486, 101.412, 101.725, 102.009, 102.266 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "70b889d064ecb44fe21401339a5e916d73bb7973",
+          "message": "The heredoc layout reads an open quote as each line is folded in: guards read a long quoted text in linear time (#9963) (#10069)\n\n* Tests: a quote in a comment before a long heredoc is read in time proportional to its length (#9963)\n\nA new hostile shape for every guard family's linear-time test and the\nwhole verdict's: a comment holding a quote, then a heredoc of many lines.\nRed on base in a debug build: the release floor took 67 ms at 4 KB, 952 ms\nat 16 KB and 12.3 s at 64 KB, and the leak guard 95 ms, 894 ms and 13.4 s.\n\nThe floor's unit tests add a let-through list on release_floor_reason\nitself: each unplaced text with a long heredoc body is answered as the\nsame text with a one-line body, for held and ordinary commands, attended\nand unattended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA94K1144SJ0039B4F0CT38A\nPurlis-Persona: steward\n\n* The heredoc layout reads an open quote as each line is folded in, not again from the start (#9963)\n\nWhile a quote stays open at the end of a command line, the layout folds\nthe next physical line into it and asks again whether a quote is open. It\nbuilt the quote map of the whole folded text for each line, so a quote\nthat never closes made the reading grow with the square of the text. A\ncomment's quote, which the layout's reading takes for a real one, did it\nbefore a long heredoc, and every guard that lays out heredocs paid for it:\nthe release floor and the leak guard most.\n\nshellseg's quote walk now runs from a saved state (scan is unchanged in\nwhat it answers), and GrowingQuoteMap keeps that state as the text grows,\nstopping two characters short of the end so that no look-ahead reaches\npast it. Each character is read about once. A unit test compares it with\nquote_map on every prefix of 20,000 generated texts.\n\nRelease build, the floor on the shape: 39 ms, 421 ms and 6.4 s at 16, 64\nand 256 KB before; 10 ms, 33 ms and 137 ms after. A replay of 111,545 real\ncommands through every arm in 12 cells gives the same 67,837 refusals on\nbase and branch, with the same arms.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA94K1144SJ0039B4F0CT38A\nPurlis-Persona: steward\n\n* shellseg's quote walk passes its borrowed text and stack as they are (#9963)\n\nclippy's needless_borrow: inside walk the characters and the stack are\nreferences already.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA94K1144SJ0039B4F0CT38A\nPurlis-Persona: steward\n\n* Guard oracle marker: run the whole public list on this pull request (#9963)\n\nThis pull request touches reader paths (shellseg, heredoc, floorguard).\nThe next commit removes only this file.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA94K1144SJ0039B4F0CT38A\nPurlis-Persona: steward\n\n* Guard oracle marker removed: the whole list ran on 42b921b7 (#9963)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA94K1144SJ0039B4F0CT38A\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T15:07:23Z",
+          "tree_id": "c5f8897688f5572f3f846411d18aa9ad1226e39d",
+          "url": "https://github.com/purlis/purlis/commit/70b889d064ecb44fe21401339a5e916d73bb7973"
+        },
+        "date": 1797782887924,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.700014,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.681, 0.681, 0.700, 0.700, 0.710 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7346335,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.503, 16.667, 16.735, 16.737, 16.749 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.156195,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.432, 101.700, 102.156, 102.271, 102.494 ms"
           }
         ]
       }
