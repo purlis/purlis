@@ -252,6 +252,72 @@ describe("a busy main action given by its parent, through a refusal (#9850)", ()
 });
 
 /**
+ * **Of two answers, only the one pressed says it is busy** (#9906, after #9835): both are
+ * unavailable while it works, but `aria-busy`, and the words it is at work, go on the pressed
+ * one alone. Pressed again after a refusal, the other one says it instead.
+ */
+async function onlyThePressedIsBusy(first: string, other: string) {
+  const one = await screen.findByRole("button", { name: first });
+  const two = screen.getByRole("button", { name: other });
+  await userEvent.click(one);
+  await waitFor(() => expect(one).toHaveAttribute("aria-busy", "true"));
+  expect(one).toHaveAttribute("aria-disabled", "true");
+  expect(two).toHaveAttribute("aria-disabled", "true");
+  expect(two).not.toHaveAttribute("aria-busy", "true");
+
+  act(() => refuse());
+  expect(await screen.findByRole("alert")).toHaveTextContent(REFUSED);
+  await userEvent.click(two);
+  await waitFor(() => expect(two).toHaveAttribute("aria-busy", "true"));
+  expect(one).toHaveAttribute("aria-disabled", "true");
+  expect(one).not.toHaveAttribute("aria-busy", "true");
+}
+
+describe("a question with two answers says only the pressed one is busy (#9906)", () => {
+  for (const [first, other] of [
+    ["Stop and get its report", "Close now"],
+    ["Close now", "Stop and get its report"],
+  ])
+    it(`TaskEndAsk: ${first} pressed`, async () => {
+      render(
+        <Parent
+          draw={({ busy, trouble, press }) => (
+            <TaskEndAsk
+              asked={asked(busy, trouble)}
+              onBelow={none}
+              onAnswer={press}
+              onCancel={none}
+            />
+          )}
+        />,
+      );
+      await onlyThePressedIsBusy(first, other);
+    });
+
+  for (const [first, other] of [
+    ["Save and leave", "Discard and leave"],
+    ["Discard and leave", "Save and leave"],
+  ])
+    it(`the unsaved work question: ${first} pressed`, async () => {
+      render(
+        <Parent
+          draw={({ busy, trouble, press }) => (
+            <LeaveQuestion
+              names={["notes.md"]}
+              busy={busy}
+              refused={trouble}
+              onKeep={none}
+              onDiscard={press}
+              onSave={press}
+            />
+          )}
+        />,
+      );
+      await onlyThePressedIsBusy(first, other);
+    });
+});
+
+/**
  * **The git identity form's Set identity keeps the keyboard through its own send** (#9850's
  * review). Its fixer counts the form's own send as a fix at work, as the Doctor's and an alert's
  * do; the form must not be disabled by that, only by another fix. {@link Identity} draws the form

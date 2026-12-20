@@ -42,6 +42,8 @@ export function LeaveQuestion({
   onSave: () => void;
 }) {
   const one = names.length === 1;
+  // The answer last pressed: only it says it is at work (#9906); both stay unavailable.
+  const [pressed, setPressed] = useState<"discard" | "save">();
   return (
     <AlertDialog
       // A save under way is waited for: an answer given meanwhile would race it.
@@ -65,9 +67,11 @@ export function LeaveQuestion({
         // Unavailable while either answer works, never disabled: the keyboard stays on the one
         // pressed, for a refusal.
         "aria-disabled": busy || undefined,
-        "aria-busy": busy,
+        "aria-busy": busy && pressed === "discard",
         onPress: () => {
-          if (!busy) onDiscard();
+          if (busy) return;
+          setPressed("discard");
+          onDiscard();
         },
       }}
       main={{
@@ -75,9 +79,11 @@ export function LeaveQuestion({
         working: "Leaving…",
         isDisabled: blocked || checking,
         "aria-disabled": busy || undefined,
-        "aria-busy": busy,
+        "aria-busy": busy && pressed === "save",
         onPress: () => {
-          if (!busy) onSave();
+          if (busy) return;
+          setPressed("save");
+          onSave();
         },
       }}
     >
