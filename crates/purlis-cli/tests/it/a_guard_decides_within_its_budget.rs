@@ -23,8 +23,11 @@ use std::time::{Duration, Instant};
 const BUDGET: Duration = Duration::from_secs(2);
 const SLACK: Duration = Duration::from_millis(2500);
 
-/// The budget, in milliseconds, for a test of an ordinary large body ([`Here::answer_patiently`]).
-const PATIENCE: &str = "60000";
+/// The budget, in milliseconds, for a test of an ordinary large body ([`Here::answer_patiently`]):
+/// ten minutes, more than CI gives a whole test (`.config/nextest.toml`'s five), so no verdict
+/// there is the budget's. At one minute, on loaded merge-group runners the hook ran out of it on
+/// an ordinary commit message and the verdict became a refusal (#10053).
+const PATIENCE: &str = "600000";
 
 /// What the sentence for a hook out of time says.
 const OUT_OF_TIME: &str = "could not check it in time";
@@ -80,10 +83,11 @@ impl Here {
 
     /// [`Self::answer`] with the budget lifted to [`PATIENCE`]: for the tests of what the guard
     /// decides about an ordinary large body, which say nothing about how fast it decides. The
-    /// test binary is a debug build, where reading 64 KiB takes about 0.8 s on an idle machine
-    /// and several times that on a runner running these tests side by side, so the production
-    /// budget would make the verdict depend on the machine's load. The budget itself is held by
-    /// the tests that force it (a debug build only reads this knob).
+    /// test binary is a debug build on a runner running these tests side by side, so any budget
+    /// that wall clock could reach would make the verdict depend on the machine's load. How fast
+    /// the guard itself decides on such a body is held on the CPU, where load does not move it,
+    /// by purlis-core's `an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading`.
+    /// The budget itself is held by the tests that force it (a debug build only reads this knob).
     fn answer_patiently(
         &self,
         word: &str,
