@@ -681,6 +681,31 @@ not be built or signed still ships the desktop, with no `runnerImage` in its man
 pool then stays on the runner it has, and the Pools group says a pool of purlis's own image does
 not move to that version.
 
+### The dev-lane image beside it
+
+Each release also builds the **dev-lane image** on its runner image (`runner-image-dev-lane.yml`,
+#9610): the same image with a build toolchain, in the same package. The manifest names it under
+a key of its own, beside `runnerImage`:
+
+```json
+"devLaneImage": {
+  "image": "ghcr.io/purlis/purlis-runner@sha256:<digest>",
+  "signature": "<base64 minisign signature>"
+}
+```
+
+Its line is signed the same way, by `runner-image-dev-lane-signature`, and the trusted comment
+names which image it is: `file:dev-lane-image`, where the runner image's says
+`file:runner-image`. Both lines are of one package, so only that says which a line is: the app
+takes a line only under the key its signature names (`purlis_core::runnerimage::Kind`), so
+neither image can stand in for the other.
+
+**A dev-lane image that fails never holds the release back.** Nothing the desktop or the runner
+image waits on waits on it. A release whose dev-lane image could not be built, checked or signed
+ships with no `devLaneImage`, and so does one whose line the app would not take:
+`release-manifest` leaves it out with a warning rather than refusing the release. The run's
+summary says which images the manifest names.
+
 ## Counting weekly users, without an identifier
 
 purlis estimates how many machines use it each week from a download count, and from nothing

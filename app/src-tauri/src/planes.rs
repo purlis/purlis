@@ -5651,6 +5651,17 @@ impl Planes {
                 }
             })
         });
+        // A run of an undeclared program a chat's runner refused: its pane shows the line that
+        // declares it (#9736). Weak for the handoff's reason. Building the line reads nothing
+        // on disk but the project file's name, so it is done on the link's thread.
+        held.hooks.when_undeclared({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |asked| {
+                if let Some(held) = held.upgrade() {
+                    crate::stuck::undeclared_heard(&held, &asked);
+                }
+            })
+        });
         // What a chat's turn ended saying (#1981, #4550): kept in memory, for every chat. Weak
         // for the handoff's reason.
         held.hooks.when_output({

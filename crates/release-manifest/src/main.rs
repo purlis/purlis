@@ -15,12 +15,15 @@
 //!                  --entry darwin-aarch64=charter.app.tar.gz \
 //!                  --entry linux-x86_64-appimage=charter_0.2.0_amd64.AppImage \
 //!                  --tauri-config app/src-tauri/tauri.conf.json --out dist \
-//!                  [--runner-image dist/runner-image.txt]
+//!                  [--runner-image dist/runner-image.txt] \
+//!                  [--dev-lane-image dist/dev-lane-image.txt]
 //! ```
 //!
 //! `--runner-image` names the file holding the line of the runner image the release built, and
 //! its `.sig` beside it, which `sign-runner-image` made (#2749): the manifest names it as
-//! `runnerImage`.
+//! `runnerImage`. `--dev-lane-image` names the dev-lane image's the same way (#9610), signed by
+//! `sign-runner-image --dev-lane`, and the manifest names it as `devLaneImage`. One the app
+//! would not take is left out with a warning, and the release goes on.
 //!
 //! Each `--entry` names a file in `--dir`; its signature is read from `<file>.sig` beside it,
 //! which is where the bundler puts one — and **a missing `.sig` is an error rather than an
@@ -30,7 +33,7 @@
 use std::path::{Path, PathBuf};
 
 use purlis_core::updates::Channel;
-use release_manifest::{Entry, RunnerImage, assemble_with, published};
+use release_manifest::{Entry, Images, RunnerImage, assemble_images, published};
 
 fn main() -> std::process::ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -58,6 +61,7 @@ fn run(args: Vec<String>) -> Result<Vec<PathBuf>, String> {
     let mut config = PathBuf::new();
     let mut entries: Vec<(String, String)> = Vec::new();
     let mut runner_image: Option<PathBuf> = None;
+    let mut dev_lane_image: Option<PathBuf> = None;
 
     let mut rest = args.into_iter();
     while let Some(flag) = rest.next() {
@@ -82,6 +86,8 @@ fn run(args: Vec<String>) -> Result<Vec<PathBuf>, String> {
             "--tauri-config" => config = PathBuf::from(value()?),
             // The runner image this release built (#2749): its line, its `.sig` beside it.
             "--runner-image" => runner_image = Some(PathBuf::from(value()?)),
+            // The dev-lane image built on it (#9610): its line, its `.sig` beside it.
+            "--dev-lane-image" => dev_lane_image = Some(PathBuf::from(value()?)),
             "--entry" => {
                 let pair = value()?;
                 let (target, file) = pair
@@ -111,32 +117,24 @@ fn run(args: Vec<String>) -> Result<Vec<PathBuf>, String> {
         .collect::<Result<Vec<_>, String>>()?;
 
     let pubkey = pubkey_in(&config)?;
-    let runner_image = runner_image
-        .map(|path| -> Result<RunnerImage, String> {
-            let line = std::fs::read_to_string(&path)
-                .map_err(|why| format!("{} could not be read: {why}", path.display()))?;
-            let (dir, file) = (
-                path.parent().unwrap_or(Path::new(".")),
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or_default(),
-            );
-            Ok(RunnerImage {
-                line: line.trim().to_owned(),
-                signature: signature_beside(dir, file)?,
-            })
-        })
-        .transpose()?;
-    let (_, text) = assemble_with(
-        channel,
-        &pubkey,
-        &version,
-        &pub_date,
-        &notes,
-        &rows,
-        runner_image.as_ref(),
-    )
-    .map_err(|refused| refused.to_string())?;
+    let runner_image = runner_image.as_deref().map(image_in).transpose()?;
+    // A dev-lane image whose line or `.sig` cannot be read is left out, never a failed manifest:
+    // it never holds the release back (#9610).
+    let (dev_lane_image, unread) = dev_lane_in(dev_lane_image.as_deref());
+    if let Some(why) = unread {
+        eprintln!("::warning title=No dev-lane image::this release names no dev-lane image: {why}");
+    }
+    let images = Images {
+        runner: runner_image.as_ref(),
+        dev_lane: dev_lane_image.as_ref(),
+    };
+    let assembled = assemble_images(channel, &pubkey, &version, &pub_date, &notes, &rows, images)
+        .map_err(|refused| refused.to_string())?;
+    if let Some(why) = &assembled.dev_lane_left_out {
+        // A workflow command, so the run's page says it; the release goes on without it.
+        eprintln!("::warning title=No dev-lane image::this release names no dev-lane image: {why}");
+    }
+    let text = assembled.text;
     // The manifest, its weekly twin (OB-17) and a dev build's own (#8650), from one string.
     published(channel, &version, &text)
         .into_iter()
@@ -147,6 +145,32 @@ fn run(args: Vec<String>) -> Result<Vec<PathBuf>, String> {
             Ok(path)
         })
         .collect()
+}
+
+/// The image whose line is in the file at `path`, with its `.sig` beside it.
+fn image_in(path: &Path) -> Result<RunnerImage, String> {
+    let line = std::fs::read_to_string(path)
+        .map_err(|why| format!("{} could not be read: {why}", path.display()))?;
+    let (dir, file) = (
+        path.parent().unwrap_or(Path::new(".")),
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default(),
+    );
+    Ok(RunnerImage {
+        line: line.trim().to_owned(),
+        signature: signature_beside(dir, file)?,
+    })
+}
+
+/// The dev-lane image whose line is in the file at `path`, if one is named, or why it is left
+/// out: a line or `.sig` that cannot be read leaves it out rather than failing the manifest.
+fn dev_lane_in(path: Option<&Path>) -> (Option<RunnerImage>, Option<String>) {
+    match path.map(image_in) {
+        None => (None, None),
+        Some(Ok(image)) => (Some(image), None),
+        Some(Err(why)) => (None, Some(why)),
+    }
 }
 
 /// `plugins.updater.pubkey` out of `tauri.conf.json` — the key the shipped app verifies with.
@@ -183,4 +207,41 @@ fn signature_beside(dir: &Path, file: &str) -> Result<String, String> {
             path.display()
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own for one test, under the system's temporary folder.
+    fn folder(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("release-manifest-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// **A dev-lane image that cannot be read never fails the manifest** (#9610): a missing
+    /// line, or a line with no `.sig` beside it, leaves the image out, with the reason.
+    #[test]
+    fn a_dev_lane_line_or_signature_that_cannot_be_read_leaves_the_image_out() {
+        let dir = folder("dev-lane-unread");
+        let line = dir.join("dev-lane-image.txt");
+        let (image, why) = dev_lane_in(Some(&line));
+        assert!(image.is_none());
+        assert!(why.is_some_and(|why| why.contains("dev-lane-image.txt")));
+
+        std::fs::write(&line, "ghcr.io/purlis/purlis-runner@sha256:0\n").unwrap();
+        let (image, why) = dev_lane_in(Some(&line));
+        assert!(image.is_none());
+        assert!(why.is_some(), "a line with no .sig beside it");
+
+        std::fs::write(dir.join("dev-lane-image.txt.sig"), "c2ln").unwrap();
+        let (image, why) = dev_lane_in(Some(&line));
+        assert_eq!(why, None);
+        assert_eq!(image.unwrap().signature, "c2ln");
+        assert_eq!(dev_lane_in(None), (None, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

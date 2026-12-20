@@ -183,3 +183,147 @@ fn a_closed_chat_gets_no_entry_back_from_a_fix_or_an_unchanged_look() {
     noticed.fine(CHAT);
     assert!(noticed.all().is_empty());
 }
+
+/// What chat [`CHAT`]'s runner reported of a run of `psql`, as persona `persona`.
+fn undeclared_asked(persona: &str) -> purlis_core::hookwire::UndeclaredProgram {
+    purlis_core::hookwire::UndeclaredProgram {
+        chat: CHAT,
+        persona: persona.into(),
+        program: "psql".into(),
+        vault: "db".into(),
+        values: vec![purlis_core::hookwire::HandOver {
+            var: "PGPASSWORD".into(),
+            key: "pass".into(),
+            handed: "env".into(),
+        }],
+    }
+}
+
+fn running_as(grants: &str, started_as: &str) -> Option<crate::chats::ChatPersona> {
+    Some(crate::chats::ChatPersona {
+        started_as: Some(started_as.into()),
+        grants: Some(grants.into()),
+    })
+}
+
+/// The line goes under the persona of the app's own record of the chat (#9736).
+#[test]
+fn an_undeclared_run_shows_the_line_under_the_persona_the_app_has_the_chat_run_as() {
+    let shown = undeclared_shown(
+        running_as("devops", "devops"),
+        &undeclared_asked("devops"),
+        "purlis.toml",
+        &|_, _| true,
+    )
+    .expect("shown");
+    assert_eq!(shown.persona, "devops");
+    assert_eq!(shown.table, "[sandbox.personas.devops.tools]");
+    assert_eq!(shown.file, "purlis.toml");
+    assert_eq!(
+        shown.line.as_deref(),
+        Some(r#"psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }"#)
+    );
+}
+
+/// A runner that names a persona the chat does not run as draws nothing, nor one for a chat the
+/// app has not open.
+#[test]
+fn an_undeclared_run_naming_another_persona_or_no_open_chat_shows_nothing() {
+    let asked = undeclared_asked("admin");
+    assert_eq!(
+        undeclared_shown(
+            running_as("devops", "devops"),
+            &asked,
+            "purlis.toml",
+            &|_, _| true
+        ),
+        None
+    );
+    assert_eq!(
+        undeclared_shown(None, &asked, "purlis.toml", &|_, _| true),
+        None
+    );
+}
+
+/// The same report again tells the window nothing, and only the newest is kept: a runner can't
+/// stack Notices on a chat.
+#[test]
+fn an_undeclared_run_told_again_tells_nothing_and_a_new_one_replaces_it() {
+    let (noticed, told) = noticed();
+    let shown = |program: &str| {
+        let mut asked = undeclared_asked("devops");
+        asked.program = program.into();
+        undeclared_shown(
+            running_as("devops", "devops"),
+            &asked,
+            "purlis.toml",
+            &|_, _| true,
+        )
+        .expect("shown")
+    };
+    noticed.undeclared(CHAT, shown("psql"));
+    noticed.undeclared(CHAT, shown("psql"));
+    assert_eq!(told.lock().expect("held").len(), 1);
+
+    noticed.undeclared(CHAT, shown("mysql"));
+    let all = noticed.all();
+    assert_eq!(all.len(), 1);
+    assert_eq!(
+        all[0]
+            .undeclared
+            .as_ref()
+            .and_then(|one| one.program.as_deref()),
+        Some("mysql")
+    );
+    noticed.forget(CHAT);
+    assert!(noticed.all().is_empty());
+}
+
+/// A chat started as one persona and narrowed to another's grants is refused by the second's
+/// tools: a report naming the persona it was started as draws nothing, so no line goes under a
+/// persona whose every chat it would reach (#9736).
+#[test]
+fn an_undeclared_run_goes_under_the_grants_persona_alone_never_the_one_it_started_as() {
+    let narrowed = running_as("devops", "admin");
+    assert_eq!(
+        undeclared_shown(
+            narrowed.clone(),
+            &undeclared_asked("admin"),
+            "purlis.toml",
+            &|_, _| true
+        ),
+        None
+    );
+    let shown = undeclared_shown(
+        narrowed,
+        &undeclared_asked("devops"),
+        "purlis.toml",
+        &|_, _| true,
+    )
+    .expect("shown");
+    assert_eq!(shown.table, "[sandbox.personas.devops.tools]");
+}
+
+/// The vault is judged for the grants persona, and one it may not use gets no line.
+#[test]
+fn an_undeclared_run_with_a_vault_the_persona_may_not_use_shows_no_line() {
+    let shown = undeclared_shown(
+        running_as("devops", "devops"),
+        &undeclared_asked("devops"),
+        "purlis.toml",
+        &|persona, vault| persona == "devops" && vault == "other",
+    )
+    .expect("shown");
+    assert_eq!(shown.line, None);
+}
+
+/// A second report for one chat soon after the first is not taken; another chat's is.
+#[test]
+fn an_undeclared_run_reported_again_at_once_is_not_taken() {
+    let (noticed, _told) = noticed();
+    assert!(noticed.undeclared_due(CHAT));
+    assert!(!noticed.undeclared_due(CHAT));
+    assert!(noticed.undeclared_due(CHAT + 1));
+    noticed.forget(CHAT);
+    assert!(noticed.undeclared_due(CHAT));
+}
