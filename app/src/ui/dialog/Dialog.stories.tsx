@@ -153,6 +153,70 @@ export const EscapeCloses: Story = {
   },
 };
 
+/** A reply to an ask, as the phone asks for one: a sheet from the bottom of the screen. */
+function AReply() {
+  return (
+    <Opened label="Reply instead">
+      {(close) => (
+        <Dialog
+          size="sheet"
+          onClose={() => close("Cancelled")}
+          title="Reply to Order page"
+          main={{ children: "Send reply", onPress: () => close("Sent") }}
+        >
+          <Box label="Reply" />
+        </Dialog>
+      )}
+    </Opened>
+  );
+}
+
+/**
+ * **A sheet** (#10100), the phone's: it stands on the bottom edge across the whole width, its
+ * answers a finger's (at least 44 px) sharing the width, Cancel first. It starts on its field;
+ * Tab goes round its answers and back; Esc closes it.
+ */
+export const ASheet: Story = {
+  render: () => <AReply />,
+  play: async ({ userEvent }) => {
+    // A dialog is drawn over the page, outside the story's page.
+    const page = within(document.body);
+    const sheet = await page.findByRole("dialog", { name: "Reply to Order page" });
+    await expect(sheet).toHaveAttribute("data-size", "sheet");
+    await answersInPlace(sheet, ["Cancel", "Send reply"]);
+    const reply = page.getByRole("textbox", { name: "Reply" });
+    await untilFocused(() => reply, "A sheet: the keyboard starts in Reply");
+    expectFocusInSight();
+    // On the bottom edge, across the whole width, once it has risen.
+    await waitFor(() => {
+      const box = sheet.getBoundingClientRect();
+      expect(Math.abs(box.bottom - window.innerHeight)).toBeLessThan(1);
+      expect(Math.abs(box.width - document.documentElement.clientWidth)).toBeLessThan(1);
+    });
+    const cancel = page.getByRole("button", { name: "Cancel" });
+    const send = page.getByRole("button", { name: "Send reply" });
+    for (const answer of [cancel, send])
+      await expect(answer.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await expect(
+      Math.abs(cancel.getBoundingClientRect().width - send.getBoundingClientRect().width),
+    ).toBeLessThan(1);
+    await pictureNow();
+    await userEvent.tab();
+    await expect(cancel).toHaveFocus();
+    expectFocusInSight();
+    await userEvent.tab();
+    await expect(send).toHaveFocus();
+    expectFocusInSight();
+    await userEvent.tab();
+    await expect(reply).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(page.getByRole("status", { hidden: true })).toHaveTextContent("Cancelled"),
+    );
+    await expect(page.queryByRole("dialog")).toBeNull();
+  },
+};
+
 function WithAMenu() {
   return (
     <Opened label="Workspace">

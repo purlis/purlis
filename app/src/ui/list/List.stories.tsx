@@ -318,6 +318,81 @@ export const ForAFinger: Story = {
   },
 };
 
+/** Chats with the tasks they started, as the phone's Chats list them: each task one step in. */
+function TasksUnderTheirChats() {
+  const [said, setSaid] = useState("Nothing opened");
+  return (
+    <div style={{ inlineSize: "22rem" }}>
+      <List aria-label="Chats" size="touch" onAction={(key) => setSaid(`Opened ${String(key)}`)}>
+        <ListRow id="checkout" textValue="Checkout page, Chat, Working">
+          <RowLead>
+            <CircleDashed aria-hidden="true" />
+          </RowLead>
+          <RowLabel>Checkout page</RowLabel>
+          <RowTrail>2m</RowTrail>
+        </ListRow>
+        <ListRow id="tests" level={2} textValue="Payment tests, Task, Waiting on you">
+          <RowLead>
+            <Star aria-hidden="true" />
+          </RowLead>
+          <RowLabel>Payment tests</RowLabel>
+          <RowTrail>4m</RowTrail>
+        </ListRow>
+        <ListRow id="copy" level={2} textValue="Button copy, Task, Idle">
+          <RowLead>
+            <CircleDashed aria-hidden="true" />
+          </RowLead>
+          <RowLabel>Button copy</RowLabel>
+          <RowTrail>1h</RowTrail>
+        </ListRow>
+        <ListRow id="hours" textValue="Opening hours, Chat, Idle">
+          <RowLead>
+            <CircleDashed aria-hidden="true" />
+          </RowLead>
+          <RowLabel>Opening hours</RowLabel>
+          <RowTrail>3h</RowTrail>
+        </ListRow>
+      </List>
+      <p role="status">{said}</p>
+    </div>
+  );
+}
+
+/**
+ * **A row one step in** (#10100): a task stands under the chat that started it, its mark under
+ * the chat's words, on the guide from the chat's mark that turns into each task's mark and ends
+ * at the last one's. The arrows walk chats and tasks as one list, and a task is heard as one.
+ */
+export const OneStepIn: Story = {
+  render: () => <TasksUnderTheirChats />,
+  play: async ({ canvas, userEvent }) => {
+    const list = canvas.getByRole("grid", { name: "Chats" });
+    const chat = within(list).getByRole("row", { name: "Checkout page, Chat, Working" });
+    const task = within(list).getByRole("row", { name: "Payment tests, Task, Waiting on you" });
+    const last = within(list).getByRole("row", { name: "Button copy, Task, Idle" });
+    const part = (row: HTMLElement, name: string) =>
+      row.querySelector(`[data-part="${name}"]`) as HTMLElement;
+    // The task's mark stands where its chat's words start.
+    const words = part(chat, "label").getBoundingClientRect().left;
+    for (const one of [task, last])
+      await expect(Math.abs(part(one, "lead").getBoundingClientRect().left - words)).toBeLessThan(
+        1,
+      );
+    // The guide runs down from the chat, through the first task, and ends at the last one's mark.
+    await expect(getComputedStyle(chat, "::after").borderInlineStartWidth).toBe("1px");
+    await expect(getComputedStyle(task, "::before").display).not.toBe("none");
+    await expect(getComputedStyle(last, "::before").display).toBe("none");
+    await expect(getComputedStyle(last, "::after").borderBlockEndWidth).toBe("1px");
+    await userEvent.tab();
+    await untilFocused(() => chat, "One step in: Tab lands on the first chat");
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(() => task, "One step in: Down moves to the task under it");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.getByRole("status")).toHaveTextContent("Opened tests"));
+  },
+};
+
 /** Skills as the Skill studio's Library lists them: a name and its tags, then a line under. */
 function LinesUnder() {
   return (

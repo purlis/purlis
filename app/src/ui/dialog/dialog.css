@@ -99,6 +99,56 @@
   inline-size: min(800px, 100%);
 }
 
+/* **A sheet** (#10100), the phone's: the screen's whole width, standing on its bottom edge, its
+   top corners rounded and its bottom ones the screen's. It keeps the room the scrim leaves above
+   it and the home indicator's room under its answers (the safe area, none on a screen without
+   one). Rising as it opens is below, with the scrim's fade. */
+[data-scope="dialog"][data-part="scrim"][data-sheet] {
+  justify-content: flex-end;
+  padding-block-end: 0;
+  padding-inline: 0;
+}
+
+[data-scope="dialog"][data-part="root"][data-size="sheet"] {
+  inline-size: 100%;
+  border-block-end-width: 0;
+  border-inline-width: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  padding-block-end: env(safe-area-inset-bottom, 0px);
+}
+
+/* Its answers share its width, in their places: a finger reaches each. */
+[data-scope="dialog"][data-part="root"][data-size="sheet"] [data-part="actions"] {
+  flex: 1 1 auto;
+}
+
+[data-scope="dialog"][data-part="root"][data-size="sheet"]
+  [data-part="actions"]
+  > [data-scope="button-row"]
+  > [data-scope="button"] {
+  flex: 1 1 0;
+}
+
+/* **Rising as it opens** (#10100): from below the screen's edge, over the open duration, only as
+   it opens, as the scrim's fade is; none with reduced motion, whose durations are none. */
+@keyframes dialog-sheet-rises {
+  from {
+    translate: 0 100%;
+  }
+}
+
+[data-scope="dialog"][data-part="scrim"][data-sheet][data-entering]
+  [data-scope="dialog"][data-part="root"] {
+  animation: dialog-sheet-rises var(--motion-duration-open) var(--motion-easing-enter);
+}
+
+:root[data-arrivals="at-once"]
+  [data-scope="dialog"][data-part="scrim"][data-sheet][data-entering]
+  [data-scope="dialog"][data-part="root"] {
+  animation: none;
+}
+
 /* A height of its own, whatever its content: the lesser of it and the room the scrim leaves. */
 [data-scope="dialog"][data-part="root"][data-fixed-height] {
   block-size: min(var(--dialog-height), 100%);

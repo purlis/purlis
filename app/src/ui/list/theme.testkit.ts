@@ -20,6 +20,29 @@ export default {
     // run's quiet line; never a button. A run's closing line, which holds one, takes no pill.
     ':is(\n  [data-scope="list"][data-part="header"][data-fold],\n  [data-scope="list"][data-part="run"]:not([data-end])\n)[data-hovered]',
   ],
+  // A swipe's ground (#10100, `RowSwipe.tsx`) holds an action's words and mark, never a button;
+  // every other part's background is a ground what a row holds may stand on.
+  groundParts: {
+    list: [
+      "root",
+      "body",
+      "header",
+      "run",
+      "scroller",
+      "section",
+      "keys",
+      "label",
+      "description",
+      "cut-room",
+      "lead",
+      "trail",
+      "below",
+      "count",
+      "summary",
+      "actions",
+      "shortcut",
+    ],
+  },
   forced: {
     selected: ['[data-scope="list"][data-part="root"][data-selected]'],
     // A chosen row keeps its edge (#2911).

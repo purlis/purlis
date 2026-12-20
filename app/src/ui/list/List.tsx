@@ -96,6 +96,7 @@ import {
   type RowSize,
 } from "./Row";
 import { useListRowTip, type RowTipped } from "./RowTip";
+import { ListSwiped, actionsMenu, useRowSwipe, type RowAction } from "./RowSwipe";
 import {
   isComposing,
   isEscapeInABox,
@@ -739,6 +740,7 @@ export function List<T extends object>({
   );
   const chooses = rest.selectionMode !== undefined && rest.selectionMode !== "none";
   const [folds] = useState(() => new Map<string, ((open: boolean) => void) | undefined>());
+  const [swiped] = useState(() => new Set<string>());
   const foldKeys = useFoldKeys(folds, rest.disallowTypeAhead !== true);
   const { direction } = useLocale();
   const held = useRef<ListStateOf | null>(null);
@@ -820,40 +822,44 @@ export function List<T extends object>({
     >
       <ListStateHeld.Provider value={held}>
         <ListFolds.Provider value={folds}>
-          <ListChooses.Provider value={chooses}>
-            <RowScope.Provider value="list">
-              <ListSize.Provider value={size}>
-                <ListDrawnInPart.Provider value={drawnInPart}>
-                  <ListRetells.Provider value={told.telling ? told.retell : undefined}>
-                    <InPart drawnInPart={drawnInPart} laid={laid}>
-                      <AriaGridList
-                        {...rest}
-                        data-tells={told.telling ? "" : undefined}
-                        // A list that chooses never chooses a fold's row, and still reaches and runs it.
-                        disabledBehavior={
-                          rest.disabledBehavior ?? (chooses ? "selection" : undefined)
-                        }
-                        // A row that folds runs only its fold (`Fold.tsx`).
-                        onAction={
-                          onAction === undefined
-                            ? undefined
-                            : (key) => {
-                                if (!folds.has(String(key))) onAction(key);
-                              }
-                        }
-                        ref={drawnInPart ? measured : own}
-                        className={className}
-                        data-scope="list"
-                        data-part="body"
-                        data-size={size}
-                        renderEmptyState={empty === undefined ? undefined : () => empty}
-                      />
-                    </InPart>
-                  </ListRetells.Provider>
-                </ListDrawnInPart.Provider>
-              </ListSize.Provider>
-            </RowScope.Provider>
-          </ListChooses.Provider>
+          <ListSwiped.Provider value={swiped}>
+            <ListChooses.Provider value={chooses}>
+              <RowScope.Provider value="list">
+                <ListSize.Provider value={size}>
+                  <ListDrawnInPart.Provider value={drawnInPart}>
+                    <ListRetells.Provider value={told.telling ? told.retell : undefined}>
+                      <InPart drawnInPart={drawnInPart} laid={laid}>
+                        <AriaGridList
+                          {...rest}
+                          data-tells={told.telling ? "" : undefined}
+                          // A list that chooses never chooses a fold's row, and still reaches and runs it.
+                          disabledBehavior={
+                            rest.disabledBehavior ?? (chooses ? "selection" : undefined)
+                          }
+                          // A row that folds runs only its fold (`Fold.tsx`), and a finger that
+                          // swiped a row or held it for its menu ran no press (`RowSwipe.tsx`).
+                          onAction={
+                            onAction === undefined
+                              ? undefined
+                              : (key) => {
+                                  if (swiped.delete(String(key))) return;
+                                  if (!folds.has(String(key))) onAction(key);
+                                }
+                          }
+                          ref={drawnInPart ? measured : own}
+                          className={className}
+                          data-scope="list"
+                          data-part="body"
+                          data-size={size}
+                          renderEmptyState={empty === undefined ? undefined : () => empty}
+                        />
+                      </InPart>
+                    </ListRetells.Provider>
+                  </ListDrawnInPart.Provider>
+                </ListSize.Provider>
+              </RowScope.Provider>
+            </ListChooses.Provider>
+          </ListSwiped.Provider>
         </ListFolds.Provider>
       </ListStateHeld.Provider>
     </div>
@@ -929,14 +935,34 @@ function InPart({
 export const LIST_ROW_VARIANTS = ["row", "card"] as const;
 export type ListRowVariant = (typeof LIST_ROW_VARIANTS)[number];
 
+/** **How far in a row stands** (#10100): at the list's start, or one step in, under the row it
+ *  belongs to. */
+export const LIST_ROW_LEVELS = [1, 2] as const;
+export type ListRowLevel = (typeof LIST_ROW_LEVELS)[number];
+
 export interface ListRowProps<T extends object> extends Omit<
   AriaGridListItemProps<T>,
   "className" | "style"
 > {
   /** A row of one line (the default), or a card (`ListCardRow`, #3669). */
   variant?: ListRowVariant;
+  /**
+   * **One step in** (#10100): `2` for a row that belongs to the row above it, a task under the
+   * chat that started it. Its mark stands under the words of the row it belongs to, on a guide
+   * that runs down from that row's mark and turns into its own (`list.css`); the rows of one
+   * block follow each other. Its `textValue` says what it is ("Task"), since a grid's row has
+   * no level a reader hears.
+   */
+  level?: ListRowLevel;
   /** Its context menu: a right-click, Shift+F10 or the menu key opens it. */
   menu?: RowMenu;
+  /**
+   * **Its menu's actions, which a swipe runs too** (#10100, `RowSwipe.tsx`): its menu is made from
+   * them, in their order, and an action that names a `swipe` side also runs when a finger carries
+   * the row that way past its point. A long press opens the menu. Given with `menu`, `menu` wins
+   * and a swipe runs nothing, so every action a swipe runs is always in the menu.
+   */
+  menuActions?: readonly RowAction[];
   /** What it says that its words do not, beside it: under the pointer, and while the keyboard
    *  is on it (the shared tooltip, `RowTip.tsx`). */
   tip?: Tip;
@@ -963,32 +989,42 @@ export interface ListRowProps<T extends object> extends Omit<
 export function ListRow<T extends object>({
   className,
   variant = "row",
+  level,
   menu,
+  menuActions,
   tip,
   tipToPointer = false,
   current,
   children,
+  style,
   ...rest
 }: ListRowProps<T>) {
   const size = useContext(ListSize);
-  const own = useRowMenu(menu);
+  const swipes = menu === undefined ? menuActions : undefined;
+  const own = useRowMenu(
+    menu ?? (swipes === undefined ? undefined : actionsMenu(swipes, rest.textValue)),
+  );
+  const swipe = useRowSwipe(swipes, rest.id === undefined ? undefined : String(rest.id));
   const { tipped, hold } = useListRowTip(tip, tipToPointer);
   const { heard, describedBy } = useRowHeard();
   const held = useContext(ListStateHeld);
   const render = useMemo(() => rowElement({ heard: describedBy, current }), [describedBy, current]);
   return (
     <AriaGridListItem
-      {...mergeProps(rest, own.handlers, tipped.hover)}
+      {...mergeProps(rest, own.handlers, tipped.hover, swipe.handlers)}
+      style={swipe.style === undefined ? style : { ...style, ...swipe.style }}
       render={render}
       className={className}
       data-scope="list"
       data-part="root"
       data-variant={variant}
       data-size={size}
+      data-level={level}
     >
       {(state) => (
         <RowHeard.Provider value={heard}>
           {hold(rowHolds(children, own, tipped)(state))}
+          {swipe.drawn}
           <HoldsListState heldRef={held} state={state.state} />
         </RowHeard.Provider>
       )}
