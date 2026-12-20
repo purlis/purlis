@@ -44,6 +44,7 @@ fn facts() -> Facts {
             sign_in_can_bypass: Some(false),
             ci: None,
             roles_only: false,
+            unread_group_rules: None,
         }),
     }
 }
@@ -183,4 +184,35 @@ fn a_gitlab_read_with_no_ci_route_reads_as_no_entry() {
 
     cache.write(&api(), &last_read()).unwrap();
     assert_eq!(cache.read(&api()).unwrap(), Some(last_read()));
+}
+
+/// **A GitLab read kept at `v` 3** (#9436): it was written before a project in a group carried
+/// `unread_group_rules`, so its `None` would read as a project whose group's rules were read,
+/// leaving out the gap that holds the lock not locked. It reads as no entry, while the same read
+/// at this version reads back as written.
+#[test]
+fn a_gitlab_read_cached_before_its_groups_rules_were_named_reads_as_no_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = LockCache::at(tmp.path());
+    let app = Place::gitlab("gitlab.com", "acme/api").unwrap();
+    let mut read = last_read();
+    if let Ok(protection) = &mut read.facts.read {
+        protection.ci = Some(crate::forge::lock::CiRoute {
+            on: false,
+            job_token_pushes: false,
+            unprotected_variables: Vec::new(),
+            runners: Vec::new(),
+            group: None,
+            protected_patterns: Vec::new(),
+        });
+    }
+    cache.write(&app, &read).unwrap();
+    assert_eq!(cache.read(&app).unwrap(), Some(read));
+
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(cache.file_of(&app)).unwrap()).unwrap();
+    assert_eq!(kept["v"], 4, "{kept}");
+    kept["v"] = 3.into();
+    std::fs::write(cache.file_of(&app), kept.to_string()).unwrap();
+    assert_eq!(cache.read(&app).unwrap(), None);
 }

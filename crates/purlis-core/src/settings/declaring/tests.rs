@@ -242,3 +242,74 @@ fn nothing_the_report_held_that_failed_reaches_what_is_shown() {
     let said = format!("{shown:?}");
     assert!(!said.contains(marker), "{said}");
 }
+
+/// **The line the Notice shows, once in the project's file under its table, declares the
+/// program** (#10010), read as a runner reads a persona's tools before it refuses a run: so the
+/// window can drop the Notice by the same reading. Under another persona it declares nothing.
+#[test]
+fn the_line_shown_declares_the_program_once_it_is_in_the_project_file_under_its_table() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("charter.toml");
+    std::fs::write(&manifest, "[sandbox]\nmode = \"on\"\n").unwrap();
+    let shown = any_vault(
+        "devops",
+        &asked("psql", "db", vec![value("PGPASSWORD", "pass", "env")]),
+    );
+    assert!(!declared(project.path(), "devops", "psql"), "not yet");
+
+    std::fs::write(
+        &manifest,
+        format!(
+            "[sandbox]\nmode = \"on\"\n\n{}\n{}\n",
+            shown.table,
+            shown.line.expect("a line")
+        ),
+    )
+    .unwrap();
+
+    assert!(declared(project.path(), "devops", "psql"));
+    assert!(
+        declared(project.path(), "devops", "/usr/local/bin/psql"),
+        "by its file name"
+    );
+    assert!(
+        !declared(project.path(), "ops", "psql"),
+        "another persona's"
+    );
+    assert!(
+        !declared(project.path(), "devops", "pg_dump"),
+        "another program"
+    );
+}
+
+/// **What only looks like the line declares nothing** (#10010): commented out, under a table of
+/// a persona whose name starts the same, for a program whose name starts the same, or in a file
+/// that never turned the sandbox on. The Notice stays for each.
+#[test]
+fn a_line_that_only_looks_like_the_declaration_declares_nothing() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("charter.toml");
+    let line = r#"psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }"#;
+    let look_alikes = [
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n# {line}\n"),
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops-old.tools]\n{line}\n"),
+        format!(
+            "[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{}\n",
+            line.replacen("psql", "psql2", 1)
+        ),
+        // No `mode`: the sandbox was never turned on, so no policy is in force (a mode other than
+        // "on" is read as on).
+        format!("[sandbox.personas.devops.tools]\n{line}\n"),
+    ];
+    for text in look_alikes {
+        std::fs::write(&manifest, &text).unwrap();
+        assert!(!declared(project.path(), "devops", "psql"), "{text}");
+    }
+    // And the line itself does, so the look-alikes above fail for what they change.
+    std::fs::write(
+        &manifest,
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{line}\n"),
+    )
+    .unwrap();
+    assert!(declared(project.path(), "devops", "psql"));
+}

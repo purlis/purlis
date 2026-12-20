@@ -327,3 +327,48 @@ fn an_undeclared_run_reported_again_at_once_is_not_taken() {
     noticed.forget(CHAT);
     assert!(noticed.undeclared_due(CHAT));
 }
+
+/// **The Notice goes once its program is declared for the persona it was shown under** (#10010),
+/// and only then: a program still undeclared, or declared under another persona, keeps it.
+#[test]
+fn an_undeclared_notice_goes_once_its_program_is_declared_for_its_persona() {
+    let (noticed, told) = noticed();
+    let shown = undeclared_shown(
+        running_as("devops", "devops"),
+        &undeclared_asked("devops"),
+        "purlis.toml",
+        &|_, _| true,
+    )
+    .expect("shown");
+    noticed.undeclared(CHAT, shown);
+
+    noticed.declared_since(&|persona, program| persona == "ops" && program == "psql");
+    noticed.declared_since(&|_, program| program == "mysql");
+    assert!(noticed.all()[0].undeclared.is_some(), "still undeclared");
+
+    noticed.declared_since(&|persona, program| persona == "devops" && program == "psql");
+    assert!(noticed.all().is_empty(), "nothing else was said of it");
+    let told = told.lock().expect("held");
+    assert_eq!(told.len(), 2);
+    assert_eq!(told[1].undeclared, None);
+}
+
+/// Where no chat shows an undeclared Notice, nothing is read for a change of the project's file.
+#[test]
+fn with_no_undeclared_notice_nothing_is_read_for_a_declaration() {
+    let (noticed, _told) = noticed();
+    noticed.declared_since(&|_, _| panic!("nothing to read"));
+}
+
+/// **One reading of the project's file at a time** (#10010): a change while one runs starts none,
+/// and is read once more as it ends, however many came; then the next change starts one again.
+#[test]
+fn a_change_while_a_reading_runs_is_read_once_after_it_and_starts_no_thread() {
+    let (noticed, _told) = noticed();
+    assert!(noticed.reading_starts());
+    assert!(!noticed.reading_starts());
+    assert!(!noticed.reading_starts());
+    assert!(noticed.reading_again(), "once for the changes that came");
+    assert!(!noticed.reading_again());
+    assert!(noticed.reading_starts());
+}

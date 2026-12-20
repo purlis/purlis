@@ -50,7 +50,7 @@ describe("the status items the person hid", () => {
     expect(JSON.parse(written[0]).status).toEqual({ hidden: ["purlis.todos"] });
     hideStatusItem("purlis.todos", false);
     await expect.poll(() => written.length).toBe(2);
-    expect(JSON.parse(written[1]).status).toBeUndefined();
+    expect(JSON.parse(written[1]).status).toBeNull();
   });
 
   it("read from the file keep each id once, and say what they could not read", () => {
