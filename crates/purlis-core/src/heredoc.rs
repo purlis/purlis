@@ -2693,7 +2693,9 @@ std::thread_local! {
     static RECENT: std::cell::RefCell<Recent> = const { std::cell::RefCell::new(Recent::new()) };
 }
 
-const KEPT: usize = 4;
+/// How many texts one thread keeps the layout of: [`shellseg::READINGS_KEPT`], for the same
+/// reason.
+const KEPT: usize = shellseg::READINGS_KEPT;
 
 /// Every line of `cmd` as `(text, is a heredoc body, drop it, an executor runs it)` —
 /// `_heredoc_layout`.
@@ -5060,10 +5062,10 @@ mod tests {
         }
 
         #[test]
-        fn the_first_text_is_answered_as_read_after_four_others_have_pushed_it_out() {
+        fn the_first_text_is_answered_as_read_after_as_many_others_as_are_kept_push_it_out() {
             forget_everything();
             let first = nested(crate::guardcaps::MAX_NESTING + 2);
-            let others: Vec<String> = (1..=4)
+            let others: Vec<String> = (1..=KEPT)
                 .map(|n| padded(&format!("echo {n}\ncat <<EOF\nbody {n}\nEOF")))
                 .collect();
             assert_eq!(through_the_memo(&first), fresh(&first));
