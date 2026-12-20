@@ -9,12 +9,7 @@ import { anEmptyRecord, copyFixturePlane } from "../harness.js";
 import { closeProject, openThroughTheTrustQuestion } from "../opening.js";
 import { ask } from "../switching.js";
 import { ALL_WORKSPACES } from "../titleBarWorkspaces.js";
-import {
-  leaveSettings,
-  pressCommandComma,
-  untilSettingsShows,
-  untilLevel,
-} from "../settings.js";
+import { leaveSettings, pressCommandComma, untilSettingsShows, untilLevel } from "../settings.js";
 
 /**
  * **Locate… re-points a remembered project that moved** (#1291's third line; NO-5 #1237 and
