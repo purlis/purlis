@@ -2398,3 +2398,125 @@ fn a_separator_the_shell_may_fill_in_is_read_in_time_proportional_to_the_line() 
         );
     }
 }
+
+/// [DEBUG-h10053] A diagnostic run only: the cold reads and CPU of each ordinary line, plain and
+/// with a `#`, as a whole verdict and family by family. Fails on purpose to print them.
+#[test]
+fn debug_h10053_cold_reads_of_an_ordinary_large_body() {
+    purlis_core::unsteered!();
+    let ground = Ground::new();
+    type Cold = Vec<(&'static str, usize, (bool, bool, bool, bool, bool))>;
+    let sum = |cold: &Cold| -> String {
+        let mut by: std::collections::BTreeMap<String, (usize, usize)> =
+            std::collections::BTreeMap::new();
+        for (kind, len, r) in cold {
+            let key = format!(
+                "{kind} b{}c{}a{}h{}m{}{}",
+                u8::from(r.0),
+                u8::from(r.1),
+                u8::from(r.2),
+                u8::from(r.3),
+                u8::from(r.4),
+                if *len >= 4096 { " large" } else { "" }
+            );
+            let e = by.entry(key).or_default();
+            e.0 += 1;
+            e.1 += len;
+        }
+        let total: usize = cold.iter().map(|c| c.1).sum();
+        format!(
+            "total {} reads {} KB; {}",
+            cold.len(),
+            total / 1024,
+            by.iter()
+                .map(|(k, (n, b))| format!("{k}: {n}x {}KB", b / 1024))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let verdict = |cmd: &str, mode: &str| -> (Duration, Cold) {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let plane = Plane {
+                        root: &ground.root,
+                        forges: &ground.forges,
+                        session_dir: &ground.root,
+                        launched: Launched {
+                            sandboxed: true,
+                            chat_dir: Some(&ground.chat_dir),
+                            attendance: None,
+                        },
+                    };
+                    let call = Call {
+                        command: cmd,
+                        cwd: &ground.root,
+                        state_dir: &ground.state,
+                        caller: Caller {
+                            agent_id: None,
+                            harness: Some("claude-code"),
+                            permission_mode: Some(mode),
+                        },
+                    };
+                    let _ = purlis_core::shellseg::debug_h10053_take();
+                    let began = on_the_cpu();
+                    let _ = toolgate::verdict(&call, Some(&plane));
+                    let cpu = on_the_cpu().saturating_sub(began);
+                    (cpu, purlis_core::shellseg::debug_h10053_take())
+                })
+                .join()
+                .expect("the verdict's thread")
+        })
+    };
+    let family = |which: usize, cmd: &str| -> (Duration, Cold) {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let families = families(Path::new(&ground.root));
+                    let _ = purlis_core::shellseg::debug_h10053_take();
+                    let began = on_the_cpu();
+                    (families[which].1)(cmd);
+                    let cpu = on_the_cpu().saturating_sub(began);
+                    (cpu, purlis_core::shellseg::debug_h10053_take())
+                })
+                .join()
+                .expect("the family's thread")
+        })
+    };
+    let mut out = Vec::new();
+    for bytes in [SMALL, SMALL * GROWTH] {
+        let hashed = ordinary_lines(ORDINARY_PARAGRAPH, bytes);
+        let plain = ordinary_lines(&ORDINARY_PARAGRAPH.replace('#', ""), bytes);
+        for ((what, hashed), (_, plain)) in hashed.iter().zip(plain.iter()) {
+            for mode in MODES {
+                let runs: Vec<((Duration, Cold), (Duration, Cold))> = (0..3)
+                    .map(|_| (verdict(plain, mode), verdict(hashed, mode)))
+                    .collect();
+                out.push(format!(
+                    "== {what}, {mode}, {} KB: cpu plain {:?} hashed {:?}\n  plain: {}\n  hashed: {}",
+                    hashed.len() / 1024,
+                    runs.iter().map(|r| r.0.0).collect::<Vec<_>>(),
+                    runs.iter().map(|r| r.1.0).collect::<Vec<_>>(),
+                    sum(&runs[0].0.1),
+                    sum(&runs[0].1.1),
+                ));
+                let same = runs
+                    .iter()
+                    .all(|r| r.0.1.len() == runs[0].0.1.len() && r.1.1.len() == runs[0].1.1.len());
+                out.push(format!("  cold reads the same in each run: {same}"));
+            }
+            for (which, (name, _)) in families(Path::new(&ground.root)).iter().enumerate() {
+                let p = family(which, plain);
+                let h = family(which, hashed);
+                out.push(format!(
+                    "  family {name}: cpu {:?} / {:?}\n    plain: {}\n    hashed: {}",
+                    p.0,
+                    h.0,
+                    sum(&p.1),
+                    sum(&h.1)
+                ));
+            }
+        }
+    }
+    panic!("[DEBUG-h10053]\n{}", out.join("\n"));
+}

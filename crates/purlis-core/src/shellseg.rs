@@ -1971,7 +1971,30 @@ std::thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+// [DEBUG-h10053] cold reads on this thread, for a diagnostic run only.
+#[cfg(feature = "test-support")]
+std::thread_local! {
+    static DEBUG_H10053: std::cell::RefCell<Vec<(&'static str, usize, ReadingNow)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// [DEBUG-h10053] Notes a cold read of `len` bytes by `kind` on the reading now.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn debug_h10053_note(kind: &'static str, len: usize) {
+    DEBUG_H10053.with(|c| c.borrow_mut().push((kind, len, reading_now())));
+}
+
+/// [DEBUG-h10053] Takes this thread's cold reads.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn debug_h10053_take() -> Vec<(&'static str, usize, (bool, bool, bool, bool, bool))> {
+    DEBUG_H10053.with(|c| c.take())
+}
+
 fn read_segments(cmd: &str) -> Vec<Reading> {
+    #[cfg(feature = "test-support")]
+    debug_h10053_note("segments", cmd.len());
     let cmd = unbacktick(cmd);
     let (walked, measured) = match lex(&cmd) {
         Ok(toks) => (walk_segments(toks).0, true),
