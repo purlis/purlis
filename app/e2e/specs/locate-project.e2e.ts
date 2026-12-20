@@ -13,7 +13,6 @@ import {
   leaveSettings,
   pressCommandComma,
   untilSettingsShows,
-  pickLevel,
   untilLevel,
 } from "../settings.js";
 
@@ -116,8 +115,7 @@ describe("Locate… for a remembered project that moved", function () {
     // Settings, at the You level, on This machine.
     await pressCommandComma();
     await untilSettingsShows();
-    await pickLevel("you");
-    await untilLevel("you");
+    await untilLevel("you", { pick: true });
     await $('nav[aria-label="Groups"]').$("button=This machine").click();
 
     const locate = await $(`button[aria-label="Locate ${NAME}"]`);

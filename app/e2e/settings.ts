@@ -32,32 +32,37 @@ export const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 /** A level's id, as the switcher's radio holds it. */
 export type LevelId = "you" | "project" | "workspace" | "persona";
 
+/** The switcher's radios, by their role: said outright, or a native radio's implicit one. */
+const LEVEL_RADIOS = `${LEVEL} [role="radio"], ${LEVEL} input[type="radio"]:not([role])`;
+
 /** The level Settings shows, by its id: `""` while no level is checked. */
-export async function levelShown(): Promise<string> {
-  return browser.execute((switcher: string) => {
-    const radios = document.querySelectorAll<HTMLInputElement>(
-      `${switcher} [role="radio"], ${switcher} input[type="radio"]:not([role])`,
+export async function levelShown(): Promise<LevelId | ""> {
+  return browser.execute((radios: string) => {
+    const shown = [...document.querySelectorAll<HTMLElement>(radios)].find(
+      (one) =>
+        (one instanceof HTMLInputElement && one.checked) ||
+        one.getAttribute("aria-checked") === "true",
     );
-    const shown = [...radios].find(
-      (one) => one.checked || one.getAttribute("aria-checked") === "true",
-    );
-    return shown?.value ?? shown?.getAttribute("value") ?? "";
-  }, LEVEL);
+    if (shown === undefined) return "";
+    return (shown instanceof HTMLInputElement ? shown.value : shown.getAttribute("value")) ?? "";
+  }, LEVEL_RADIOS) as Promise<LevelId | "">;
 }
 
 /** Presses the level `id` on the switcher, unless it is shown already. */
 export async function pickLevel(id: LevelId): Promise<void> {
   await browser.execute(
-    (switcher: string, called: string) => {
-      const radio = [
-        ...document.querySelectorAll<HTMLInputElement>(
-          `${switcher} [role="radio"], ${switcher} input[type="radio"]:not([role])`,
-        ),
-      ].find((one) => (one.value ?? one.getAttribute("value")) === called);
-      if (radio !== undefined && !radio.checked && radio.getAttribute("aria-checked") !== "true")
-        radio.click();
+    (radios: string, called: string) => {
+      const radio = [...document.querySelectorAll<HTMLElement>(radios)].find(
+        (one) =>
+          (one instanceof HTMLInputElement ? one.value : one.getAttribute("value")) === called,
+      );
+      if (radio === undefined) return;
+      const shown =
+        (radio instanceof HTMLInputElement && radio.checked) ||
+        radio.getAttribute("aria-checked") === "true";
+      if (!shown) radio.click();
     },
-    LEVEL,
+    LEVEL_RADIOS,
     id,
   );
 }

@@ -13,6 +13,7 @@ import { yourEditor } from "../yourEditor";
 import { chatsListPrefs } from "../chatsListPrefs";
 import { forgetGroups, linkToGroup } from "./links";
 import { chooseInRow, offeredInRow } from "./rowMenu.testkit";
+import { levelRadio } from "./levels.testkit";
 
 /**
  * **The Settings tab at the You level** (SE-16, #1166; the spec on #558, rulings V89a–i): a
@@ -49,9 +50,9 @@ describe("the Settings tab, at the You level", () => {
     // With no project, Project and Workspace are offered out of reach (spec #9987 story 79).
     const levels = screen.getByRole("radiogroup", { name: "Level" });
     expect(within(levels).getAllByRole("radio")).toHaveLength(3);
-    expect(within(levels).getByRole("radio", { name: "Project" })).toBeDisabled();
-    expect(within(levels).getByRole("radio", { name: "Workspace" })).toBeDisabled();
-    expect(within(levels).getByRole("radio", { name: "You" })).toBeChecked();
+    expect(levelRadio("project")).toBeDisabled();
+    expect(levelRadio("workspace")).toBeDisabled();
+    expect(levelRadio("you")).toBeChecked();
     expect(
       within(nav())
         .getAllByRole("button")
