@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797748607245,
+  "lastUpdate": 1797765778686,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81480,6 +81480,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8155705,
             "unit": "ms",
             "extra": "median of 5 runs: 100.861, 101.619, 101.816, 102.255, 102.912 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "aecab5fb480b0ffb994fb14ce665aae6bda89737",
+          "message": "ci-health's quarantine proposals kept current, and of two answers only the pressed one is busy (#9906) (#10049)\n\n* ci-health: a reused quarantine branch is brought up to main, the exit-code glue is tested, and an unopened proposal is listed in the report issue (part of #9906)\n\nA proposal's branch an earlier try left is put back on the default branch when the\ndefault branch has moved past it, so its ci/quarantine.toml cannot conflict with\nentries added there since; a branch holding a commit beyond its entry is not reset,\nand the proposal fails, named. Which proposal outcome gives a notice and which sets\nexit code 1 moves out of keepQuarantine into settleProposal, with a test per outcome.\nA proposal Actions may not open is now written into the report issue (#4827) too,\nnot only the run's summary.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA99MN8FJV2VR7Z1DEX118EQ\nPurlis-Persona: steward\n\n* Of two answers, only the pressed one says it is busy (part of #9906)\n\nUnsavedWorkQuestion's LeaveQuestion and TaskEnd's TaskEndAsk put aria-busy, and with it\nthe words an answer at work says, on both answers while either worked. Each now keeps the\nanswer last pressed and says busy on it alone; both stay unavailable (aria-disabled) while\nit works, and a press after a refusal moves busy to the answer pressed then.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA99MN8FJV2VR7Z1DEX118EQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T10:39:56Z",
+          "tree_id": "529e696fbb806fa8079dc2da836ebdb6565e8b6f",
+          "url": "https://github.com/purlis/purlis/commit/aecab5fb480b0ffb994fb14ce665aae6bda89737"
+        },
+        "date": 1797765761405,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5696559999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.563, 0.570, 0.570, 0.574, 0.582 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.335608999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.187, 16.279, 16.336, 16.353, 16.426 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.82101399999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.565, 100.644, 102.821, 102.868, 103.029 ms"
           }
         ]
       }
