@@ -698,6 +698,9 @@ impl KeptBoard {
         self.handed().done(id);
     }
 
+    /// The window did not reply in time to the line handed on as `id` (#2244).
+    fn unreplied(&self, _id: u64) {}
+
     /// The window made `moved` of chat `number` on its own board: whether this host read it.
     /// One it cannot read moves nothing, and is said in the log.
     pub fn moved(&self, number: u32, moved: serde_json::Value) -> bool {
@@ -761,7 +764,7 @@ impl KeptBoard {
     /// window took is, **unless the window moved on it before it went**: its move is on this
     /// board already, and a second would raise a refused commit twice, or take a background
     /// turn for the person's reply ([`handed`]).
-    fn unheard(&self, heard: &crate::hookwire::relay::Heard) {
+    fn unheard(&self, _id: u64, heard: &crate::hookwire::relay::Heard) {
         if self.handed().moved_on_before_it_went(heard) {
             return;
         }
@@ -911,7 +914,11 @@ impl purlis_host::Hear for HookChannels {
                 },
                 unheard: {
                     let board = board.clone();
-                    Box::new(move |heard| board.unheard(heard))
+                    Box::new(move |id, heard| board.unheard(id, heard))
+                },
+                unreplied: {
+                    let board = board.clone();
+                    Box::new(move |id| board.unreplied(id))
                 },
             },
         );

@@ -476,8 +476,12 @@ pub struct Keeping {
     /// A report, a tool call or a refused commit was handed on, and the window it went to went
     /// before it replied ([`Relaying::let_go`]): the host's own board hears it, as it hears a
     /// line no window took (#2006). A window that is only slow is not this: it still moves its
-    /// own board, and tells the host so.
-    pub unheard: Box<dyn Fn(&Heard) + Send + Sync + 'static>,
+    /// own board, and tells the host so. `id` is the number the line was handed on as.
+    pub unheard: Box<dyn Fn(u64, &Heard) + Send + Sync + 'static>,
+    /// Line `id` was handed on and the window did not reply to it in time (#2244): nothing
+    /// waits for that reply any more, and the line is not heard again here. A window that is
+    /// only slow still moves its own board for it, and tells the host so.
+    pub unreplied: Box<dyn Fn(u64) + Send + Sync + 'static>,
 }
 
 /// What a line handed on waits for.
@@ -696,9 +700,12 @@ impl Relaying {
         self.carry_what_waited();
         let reply = replied.recv_timeout(A_RELAYED_LINE_IS_TAKEN_WITHIN);
         self.done(id);
-        if let (Err(mpsc::RecvTimeoutError::Disconnected), Some(keeping)) = (&reply, &self.keeping)
-        {
-            (keeping.unheard)(heard);
+        match (&reply, &self.keeping) {
+            (Err(mpsc::RecvTimeoutError::Disconnected), Some(keeping)) => {
+                (keeping.unheard)(id, heard);
+            }
+            (Err(mpsc::RecvTimeoutError::Timeout), Some(keeping)) => (keeping.unreplied)(id),
+            _ => {}
         }
         // A record naming no project is of the one this channel is of, which the keeping
         // records it under (#3400).
