@@ -7837,6 +7837,14 @@ nav.piece-files-head {
   flex-basis: 100%;
 }
 
+/* **So is a table** (#1859, #9998): beside its label it was given what the label left, which at a
+   1024px window under the Settings cover put its frame just over the 32rem it stacks at, too
+   narrow for its columns, and cut a row of the dispatch limits. At the row's width it keeps its
+   columns where it does not stack. */
+.ui-setting-control:has([data-scope="table"][data-part="frame"]) {
+  flex-basis: 100%;
+}
+
 /* **A page's own groups** (R60, R61): a heading at 13/600 in Purlis, then its one line in the
    quiet words at 12, then its rows; 20 apart. A rarely used group is the disclosure family's,
    folded, its count after its title and its chevron after both (#2799 rule 1). */

@@ -1837,6 +1837,12 @@ function App() {
   // The ask that left Settings runs once its project is in front again, settled, and offers its
   // row; another project in front first drops it, and so does Settings shown again
   // (`leaving` above).
+  //
+  // **An ask with no row runs in the commit that closes Settings** (accepted in #10012's review,
+  // a deviation from spec #9987's "when the target's report has settled"): a sign-in or sign-out
+  // shell, the theme chat, the Inbox and Saving name no catalogue row, and their project's report
+  // was settled before Settings showed, since the project stayed in front under it, so nothing is
+  // waited for. Only a project brought forward by the ask waits for its report to settle again.
   const leavingReport = leaving === undefined ? undefined : reports[leaving.plane];
   useEffect(() => {
     if (leaving === undefined) return;

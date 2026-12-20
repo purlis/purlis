@@ -123,6 +123,14 @@ async function theLimitsStacked() {
           cut: [...tr.querySelectorAll<HTMLElement>("th, td")].some(
             (cell) => cell.scrollWidth > cell.clientWidth + 1,
           ),
+          // Which cell is cut, and by how much, for the failure to say (#9998).
+          cutCells: [...tr.querySelectorAll<HTMLElement>("th, td")]
+            .filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
+            .map((cell) => ({
+              text: (cell.textContent ?? "").trim().slice(0, 40),
+              scrollWidth: cell.scrollWidth,
+              clientWidth: cell.clientWidth,
+            })),
         };
       }),
     };
@@ -244,7 +252,12 @@ describe("the limits' lines and the set's native controls, in the real WebView",
       if (seen === null) throw new Error("the limits table is not drawn");
       expect(seen.scrolls).toBe(false);
       expect(seen.rows.length).toBeGreaterThanOrEqual(1);
-      for (const row of seen.rows) expect(row.cut).toBe(false);
+      // None cut, and a cut one says which cell, by how much, in how wide a frame.
+      const cut = seen.rows.filter((row) => row.cut);
+      if (cut.length > 0)
+        throw new Error(
+          `a row is cut in a frame ${seen.room.width}px wide, the headings ${seen.headings}: ${JSON.stringify(cut.map((row) => row.cutCells))}`,
+        );
       // A table where its room is at least the width the table stacks at (32rem, at the default
       // text size); a form under it, held as #1859 lays it out.
       if (seen.headings !== "none") {

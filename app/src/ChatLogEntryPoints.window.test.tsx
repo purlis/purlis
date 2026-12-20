@@ -421,9 +421,12 @@ describe("the Chat log opens from each of its five entry points", () => {
       ),
     );
     const log = await screen.findByRole("list", { name: "Blocked log" }, { timeout: 3000 });
+    expect(screen.getByRole("region", { name: "Settings" })).toContainElement(log);
     const [row] = within(log).getAllByRole("listitem");
     await userEvent.click(within(row).getByRole("button", { name: "Open the chat log of talk" }));
 
+    // Settings closed, and the log is a tab of the project it was shown over.
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Settings" })).toBeNull());
     await landedOnTalksLog(asked, true);
   });
 

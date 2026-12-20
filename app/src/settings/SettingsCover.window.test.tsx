@@ -12,7 +12,8 @@ import { askWayOut } from "../saving";
 import { onAMac } from "../tabKeys";
 import { stripNamed } from "../test-strips";
 import { forgetEntering } from "./entering";
-import { forgetGroups } from "./links";
+import { forgetGroups, PICK_VAULT } from "./links";
+import { LEAVING_PATIENCE, leaveSettingsFor } from "./leaving";
 import { showSettings, showSettingsLink } from "./show";
 
 /**
@@ -762,6 +763,83 @@ describe("an ask that leaves Settings", () => {
     await new Promise((done) => setTimeout(done, 200));
     expect(screen.queryByRole("dialog", { name: "Open vault" })).toBeNull();
   }, 60_000);
+
+  it("is dropped when Settings shows again before it runs", async () => {
+    const { asked } = await aWindow(SHAPE, WITH_A_VAULT);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+
+    // ⌘, while the ask waits: Settings shows again, and the ask is let go.
+    const link = within(covering()).getByRole("button", { name: "Open vault…" });
+    act(() => {
+      fireEvent.click(link);
+      showSettings({ level: "project", plane: rootOf(0) });
+    });
+    await settled(asked);
+    expect(cover()).not.toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Open vault" })).toBeNull();
+
+    // Not kept for later: leaving Settings again opens nothing.
+    await done(asked);
+    await new Promise((later) => setTimeout(later, 200));
+    expect(screen.queryByRole("dialog", { name: "Open vault" })).toBeNull();
+  }, 60_000);
+
+  describe("a row its project offers late", () => {
+    /** The projects' vaults, answered only once the test says: until then, no Open vault…. */
+    const late = () => {
+      let release: () => void = () => undefined;
+      const answered = new Promise<unknown>((answer) => {
+        release = () =>
+          answer([
+            { name: "team", provider: "local", count: 1, health: "ok", reads_on_open: false },
+          ]);
+      });
+      return { release, answers: { ...SETTINGS, vault_list: () => answered } satisfies Answers };
+    };
+
+    afterEach(() => void vi.useRealTimers());
+
+    it("is waited for, and runs once its project offers it", async () => {
+      const { release, answers } = late();
+      const { asked } = await aWindow(SHAPE, answers);
+      await palette("Project settings…");
+      await settled(asked);
+      await waitFor(() => expect(cover()).not.toBeNull());
+      const go = vi.fn();
+
+      act(() => leaveSettingsFor({ plane: rootOf(0), row: PICK_VAULT, go }));
+      await settled(asked);
+      expect(cover()).toBeNull();
+      expect(go).not.toHaveBeenCalled();
+
+      await act(async () => release());
+      await settled(asked);
+      await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    }, 60_000);
+
+    it("is dropped once it has waited longer than its patience", async () => {
+      const { release, answers } = late();
+      const { asked } = await aWindow(SHAPE, answers);
+      await palette("Project settings…");
+      await settled(asked);
+      await waitFor(() => expect(cover()).not.toBeNull());
+      const go = vi.fn();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+
+      act(() => leaveSettingsFor({ plane: rootOf(0), row: PICK_VAULT, go }));
+      await settled(asked);
+      expect(cover()).toBeNull();
+      act(() => void vi.advanceTimersByTime(LEAVING_PATIENCE));
+
+      // Offered only now: too late, the ask was let go.
+      await act(async () => release());
+      await settled(asked);
+      await new Promise((later) => setTimeout(later, 200));
+      expect(go).not.toHaveBeenCalled();
+    }, 60_000);
+  });
 });
 
 describe("a read-only project", () => {
@@ -1028,16 +1106,20 @@ describe("a title-bar or rail row that is not a retarget", () => {
     expect(await screen.findByRole("dialog", { name: /New workspace/ })).toBeInTheDocument();
   }, 60_000);
 
-  it("the rail's + closes Settings and shows the opener", async () => {
+  it("the rail's + closes Settings and shows the Welcome", async () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Settings…");
     await settled(asked);
     await waitFor(() => expect(cover()).not.toBeNull());
+    // The Welcome, as a window with projects open draws it: "Add another project".
+    const welcome = () => screen.queryByRole("heading", { level: 1, name: "Add another project" });
+    expect(welcome()).toBeNull();
 
     await userEvent.click(within(stripNamed("Projects")).getByRole("button", { name: /open/i }));
     await settled(asked);
 
     expect(cover()).toBeNull();
+    await waitFor(() => expect(welcome()).toBeInTheDocument());
   }, 60_000);
 });
 
@@ -1077,6 +1159,8 @@ describe("a clicked notification", () => {
 
     await waitFor(() => expect(cover()).toBeNull());
     expect(projectInFront()).toBe(nameOf(1));
+    // And it lands where the notification points: Updates, for a task's update.
+    expect(await screen.findByRole("tabpanel", { name: "Updates" })).toBeInTheDocument();
   }, 60_000);
 });
 

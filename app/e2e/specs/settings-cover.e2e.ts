@@ -3,6 +3,7 @@
 
 import { browser, expect } from "@wdio/globals";
 import { READY } from "../harness.js";
+import { noDialogIsLeftUp } from "../opening.js";
 import { runFromThePalette } from "../reach.js";
 import {
   leaveSettings,
@@ -33,7 +34,7 @@ import { endChatsStartedHere, startAChat, type Started } from "../started.js";
  */
 
 const MAIN = "main";
-/** The palette's Move to new window on the focused pane (`actions.ts`' `PANE_TO_NEW_WINDOW`). */
+/** The palette's Move this pane to new window (`actions.ts`' `PANE_TO_NEW_WINDOW`). */
 const PANE_TO_NEW_WINDOW = "pane.newWindow";
 /** What the driver says when the window it sent a command to is gone before it answered. */
 const WINDOW_GONE = /No window could be found|Channel closed/;
@@ -117,6 +118,8 @@ describe("Settings covers the window, and the work under it keeps running", func
       console.warn("settings-cover: a tab window was not closed", trouble);
     }
     await browser.switchToWindow(MAIN);
+    // A palette a failed step left up holds Esc and covers the window: put away first.
+    await noDialogIsLeftUp();
     await leaveSettings().catch((trouble: unknown) => {
       console.warn("settings-cover: Settings was not left", trouble);
     });
@@ -151,14 +154,14 @@ describe("Settings covers the window, and the work under it keeps running", func
     const had = await browser.getWindowHandles();
 
     // The chat's pane, focused as it was started, into a tab window of its own.
-    await runFromThePalette("Move to new window", PANE_TO_NEW_WINDOW);
+    await runFromThePalette("Move this pane to new window", PANE_TO_NEW_WINDOW);
     let label = "";
     await browser.waitUntil(
       async () => {
         label = (await browser.getWindowHandles()).find((one) => !had.includes(one)) ?? "";
         return label !== "";
       },
-      { timeout: 30_000, timeoutMsg: "Move to new window made no tab window" },
+      { timeout: 30_000, timeoutMsg: "Move this pane to new window made no tab window" },
     );
     await browser.switchToWindow(label);
     await untilTheTerminalSays(mine.session, READY, "the tab window never drew the chat");
