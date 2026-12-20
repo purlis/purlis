@@ -57,6 +57,7 @@ pub use moving::{
 };
 #[cfg(unix)]
 pub use seed::{Seeded, git_too_old, seed, seed_home};
+pub(crate) use shallow::uncut_what_is_held;
 pub use shallow::{Cut, MOST_SHALLOW, bundle_branch_cut, receive_cut};
 
 /// Where a branch's snapshot of uncommitted work is kept, in a repository either end holds.
