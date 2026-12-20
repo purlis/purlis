@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797804328134,
+  "lastUpdate": 1797804519747,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81900,6 +81900,48 @@ window.BENCHMARK_DATA = {
             "value": 102.6297365,
             "unit": "ms",
             "extra": "median of 5 runs: 101.170, 101.315, 102.630, 102.945, 103.095 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0edf02312a01b8a7833f011fed6839b80a699916",
+          "message": "Phones: an older link no longer takes the person from a newer one, an undelivered word is told again, and a refused snooze keeps the window's (#9757) (#10073)\n\n* Tests: a phone's older link ending or going quiet, a window too full to hear the phone went, and a refused phone snooze (stubs, behaviour unchanged)\n\nA phone holds up to four links, and presence is kept by device, so an older\nlink that ends or stops being heard takes the person from the phone though a\nnewer link still has them. The link's number is now passed to phone_attends,\nphone_unheard and phone_unlinked, and ignored for now.\n\nA window whose queue was full as the last phone went is never told again.\nA phone snooze the computer could not keep takes the window's own snooze of\nthat chat with it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA9VNQ62GMT6NQSP3JM1M37V\nPurlis-Persona: steward\n\n* Phones: an older link no longer takes the person from a newer one, an undelivered word is told again, and a refused snooze keeps the window's (#9757)\n\nA phone's links that have the person are kept by number, and the phone's\nword ends only as the last of them ends or goes quiet. A window whose queue\nwas too full to hear whether the person is at a phone is told again on a\ntimer of the host's, one at a time. A phone snooze the computer could not\nkeep writes the chat's earlier record back, unless its time has passed.\n\nThe end-to-end test of two real links passed against the stubs, so it is\ndropped: it never showed the bug. The three direct tests did.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA9VNQ62GMT6NQSP3JM1M37V\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T20:22:23Z",
+          "tree_id": "61a3a82b62720c39bdbb46ae8b2e993dab711391",
+          "url": "https://github.com/purlis/purlis/commit/0edf02312a01b8a7833f011fed6839b80a699916"
+        },
+        "date": 1797804502410,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.709639,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.696, 0.699, 0.710, 0.718, 0.736 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.695104999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.360, 16.408, 16.695, 16.697, 16.724 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.405544,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.159, 101.321, 101.406, 101.916, 103.099 ms"
           }
         ]
       }
