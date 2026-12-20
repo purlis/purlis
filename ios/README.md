@@ -128,8 +128,8 @@ on the same Wi-Fi network as the phone.
    send it a message (after the unlock) or stop it.
 8. **Turn Wi-Fi off on the phone, or quit purlis on the computer:** the Inbox says the computer
    can't be reached and offers no answer, and comes back by itself once it can.
-9. **This phone's pairing > Remove pairing** removes the phone on the computer too, after the
-   unlock.
+9. **The computer button at the top of a tab, then This phone's pairing > Remove pairing**
+   removes the phone on the computer too, after the unlock.
 
 Run `sh ios/build.sh aarch64-apple-ios` again after each change to the page or the Rust. To go back
 to the simulator, run `sh ios/build.sh` (or `sh ios/test.sh`).

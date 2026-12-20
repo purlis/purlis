@@ -823,11 +823,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "a file's change being opened, in the place it is drawn in (#9763)",
   },
-  "phone/Inbox.tsx": {
+  "phone/Standing.tsx": {
     count: 1,
     why:
-      "what the home says of itself and of the person, at the top of the phone's Inbox (#9763): " +
-      "the computer is not reached, Quiet is on, they are away. The phone can change none of them",
+      "what the home says of itself and of the person, under the title of each of the phone's " +
+      "tabs (#9763, #10099): the computer is not reached, Quiet is on, they are away. The phone " +
+      "can change none of them",
   },
   "phone/Phone.tsx": {
     count: 1,

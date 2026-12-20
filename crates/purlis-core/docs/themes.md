@@ -366,6 +366,7 @@ says what each family, part and variant is):
 | `status-item` (since version 4) | `root` (`fill`, `text`, `border-colour`, `shadow`, `border-width`, `corner-radius`, `padding`, `gap`, `font-size`, `font-weight`, `height`), `icon` (`text`), `label` (`text`, `font-size`, `font-weight`), `count` (`text`), `dot` (`fill`, `text`) (since version 13), `dot-warning` (`fill`, `text`) (since version 13) | `bar`, `pill`, `waiting`, `accent` | `hover`, `pressed`, `focused`, `disabled` |
 | `steps` (since version 13) | `root` (`text`), `count` (`text`, `font-size`, `font-weight`), `press` (`corner-radius`, `padding`), `mark` (`text`, `border-colour`), `name` (`text`, `font-size`, `font-weight`), `line` (`text`, `font-size`, `font-weight`), `took` (`text`, `font-size`, `font-weight`) (since the next release) | `done`, `current`, `attention`, `skipped`, `waiting`, `later` | none |
 | `switch` (since version 13) | `root` (`text`, `gap`), `track` (`fill`, `corner-radius`), `thumb` (`fill`, `corner-radius`), `label` (`text`, `font-size`, `font-weight`) | none | `hover`, `selected`, `focused`, `disabled` |
+| `tab-bar` (since the next release) | `tab` (`fill`, `text`), `icon` (`text`), `label` (`font-weight`), `count` (`fill`, `text`, `corner-radius`), `bar` (`fill`, `border-colour`) | none | `pressed`, `selected`, `focused` |
 | `table` (since version 13) | `root` (`fill`, `text`), `frame` (`fill`, `border-colour`, `border-width`, `corner-radius`, `shadow`), `head` (`text`, `font-size`, `font-weight`), `cell` (`padding`), `rule` (`fill`), `bar` (`gap`) | none | `hover`, `focused`, `selected`, `disabled` |
 | `tabs` (since version 8) | `tab` (`fill`, `text`, `corner-radius`, `padding`, `gap`, `font-size`, `font-weight`, `height`, `max-width`, `flare`, `inset`), `label` (`text`, `font-size`, `font-weight`), `closer` (`fill`, `text`, `corner-radius`), `count` (`fill`, `text`, `corner-radius`), `picture` (`text`) (since version 14), `indicator` (`fill`, `height`, `corner-radius`, `position`), `strip` (`fill`, `border-colour`, `border-width`), `layout` (`attach`, `sizing`, `dividers`, `gap`) | `chat`, `view`, `file`, `background` | `hover`, `selected` |
 | `text-input` (since version 3) | `root` (`fill`, `text`, `border-colour`, `shadow`, `border-width`, `corner-radius`, `padding`, `gap`, `font-size`, `height`), `icon` (`text`) | none | `hover`, `focused`, `disabled`, `invalid` |
@@ -617,6 +618,13 @@ Its root is a `tab` (React Aria's state attributes), with its `label`, its `coun
 in room kept for three figures) and its `indicator` under the chosen tab; the `list` row and the
 chosen tab's `panel` are drawn around it. No state changes a size. Both built-ins draw the family
 default.
+
+**The tab bar** (`tab-bar`, since the next release, #10099) is a phone app's places along the
+bottom of its screen, a member of the tabs family. Its root is a `tab` (React Aria's state
+attributes, and `selected` on the place you are in), with its `icon`, its `label` under it and the
+`count` on the icon, on the needs-you count's own pill; the `bar` is drawn around it, over the
+screen's safe area. A press is drawn and a hover is not, and no state changes a size. Both
+built-ins draw the family default.
 
 **The disclosure** (`disclosure`, manifest version 13, #3675) is a button that
 shows and hides the region under it. Its `root` holds the `trigger` row (the room around the
