@@ -345,7 +345,7 @@ impl Hosting {
                 .into_iter()
                 .map(|(ask, left_out)| as_shown(ask, left_out, &ids))
                 .collect();
-            let projects = state.phone_reads.projects().into_iter().filter(|_| false).collect();
+            let projects = state.phone_reads.projects();
             view.refreshed(chats, asks, finished, marks, projects, |project, ask| {
                 state.asks.answered_by(project, ask)
             });
@@ -967,11 +967,9 @@ fn as_told(
     about: &ChatAbout,
     ids: &HashMap<(String, u32), String>,
 ) -> client::ChatShown {
-    let _ = (about, ids);
-    if shown.chat.is_empty() {
-        return shown;
-    }
-    let parent = None;
+    let parent = about
+        .parent
+        .and_then(|number| ids.get(&(shown.project.clone(), number)).cloned());
     client::ChatShown {
         workspace: about.workspace.clone(),
         workspace_name: about.workspace_name.clone(),
@@ -1001,7 +999,7 @@ fn as_shown(
 ) -> client::AskShown {
     let shown = ask.shown;
     client::AskShown {
-        ask_chat: ids.get(&(ask.project.clone(), shown.chat)).cloned().filter(|_| false),
+        ask_chat: ids.get(&(ask.project.clone(), shown.chat)).cloned(),
         project: ask.project,
         ask: shown.ask,
         chat: shown.chat,

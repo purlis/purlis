@@ -343,7 +343,7 @@ impl Route {
             .get_or_init(|| {
                 let name = self.here.computer_name()?;
                 let kept = name_kept(&name, |line| self.here.unhidden(line));
-                kept.is_empty().then_some(kept)
+                (!kept.is_empty()).then_some(kept)
             })
             .as_deref()
     }

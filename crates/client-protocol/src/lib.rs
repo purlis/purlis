@@ -202,7 +202,7 @@ impl FromHome {
     /// a client of it, so a home sends nothing a client has no rule to show.
     pub fn known_at(self, minor: u16) -> Option<Self> {
         Some(match self {
-            Self::Snapshot(snapshot) => Self::Snapshot(snapshot),
+            Self::Snapshot(snapshot) => Self::Snapshot(Box::new(snapshot.known_at(minor))),
             Self::Change(change) => {
                 if !change.moved.known_at(minor) {
                     return None;
@@ -217,14 +217,14 @@ impl FromHome {
                     epoch,
                     revision,
                     now,
-                    moved,
+                    moved: moved.as_known_at(minor),
                 }))
             }
             Self::Acted { id, acted } => {
                 let Acted { class, outcome } = *acted;
                 let outcome = match outcome {
                     Outcome::Changed { ask } => Outcome::Changed {
-                        ask,
+                        ask: ask.map(|ask| Box::new(ask.known_at(minor))),
                     },
                     outcome => outcome,
                 };
@@ -574,6 +574,7 @@ impl Moved {
     pub fn known_at(&self, minor: u16) -> bool {
         match self {
             Self::Finished(_) | Self::FinishedGone { .. } | Self::Marks(_) => minor >= READS.1,
+            Self::Projects(_) => minor >= CHATS.1,
             _ => true,
         }
     }
