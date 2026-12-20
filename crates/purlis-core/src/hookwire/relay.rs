@@ -47,8 +47,9 @@
 //! **So does a run of an undeclared program refused while nobody is there** (#10009): the run is
 //! refused at once as ever, and what the window shows of it ([`UndeclaredProgram`], names alone)
 //! is kept in memory, the newest of each chat's in place of the one before, for at most
-//! [`MOST_WAITING`] chats, and handed on once, with the logins, to the window that hears this host
-//! again. One whose chat has gone is let go of. It waits for no time limit: the line it shows
+//! [`MOST_WAITING`] chats and only where each name is within [`UNDECLARED_NAME_KEPT_AT_MOST`],
+//! and handed on once, with the logins, as soon as a window holds the project again
+//! ([`Relaying::a_window_holds`]) or hears this host's next line. One whose chat has gone is let go of. It waits for no time limit: the line it shows
 //! holds while the chat runs.
 
 use std::cell::RefCell;
@@ -470,6 +471,26 @@ pub struct Relaying {
     /// among them (#9561); none, and every `build_slot` line is told nothing pools here.
     #[cfg(unix)]
     build_slots: Mutex<Option<(crate::buildslots::Slots, u64)>>,
+}
+
+/// **The longest name an undeclared run waiting for a window keeps** (#10009), each of its
+/// persona, program, vault and each value's variable, key and way of handing: past it the run is
+/// not kept, so what one entry costs the host is bounded by this and not by a line's frame. The
+/// window shows no line for a name a tool may not take, so nothing it would show is lost.
+pub const UNDECLARED_NAME_KEPT_AT_MOST: usize = 256;
+
+/// Whether `undeclared` is small enough to wait for a window: every name within
+/// [`UNDECLARED_NAME_KEPT_AT_MOST`], and no more values than one tool is handed.
+fn small_enough_to_keep(undeclared: &UndeclaredProgram) -> bool {
+    let fits = |name: &str| name.len() <= UNDECLARED_NAME_KEPT_AT_MOST;
+    fits(&undeclared.persona)
+        && fits(&undeclared.program)
+        && fits(&undeclared.vault)
+        && undeclared.values.len() <= crate::sandbox::tools::MOST_VALUES
+        && undeclared
+            .values
+            .iter()
+            .all(|one| fits(&one.var) && fits(&one.key) && fits(&one.handed))
 }
 
 /// The number the next channel to take build slots is known by among them: chat numbers are
@@ -1077,7 +1098,9 @@ impl Relaying {
     /// newest of the chat's in place of the one before, and a chat past [`MOST_WAITING`] waiting
     /// is not kept, so a runner can't grow what its host remembers.
     pub(super) fn tell_undeclared(&self, undeclared: UndeclaredProgram) {
-        if let Some(unheard) = self.told_undeclared(undeclared) {
+        if let Some(unheard) = self.told_undeclared(undeclared)
+            && small_enough_to_keep(&unheard)
+        {
             self.keep_undeclared(unheard, true);
         }
     }
@@ -1109,6 +1132,14 @@ impl Relaying {
             }
             Entry::Occupied(_) | Entry::Vacant(_) => {}
         }
+    }
+
+    /// **A window holds this host's project now** (#10009): every login and undeclared run that
+    /// waited for one is handed on to it at once, not at some chat's next line, so a chat that
+    /// waits for the person has its Notice shown as the window opens.
+    pub fn a_window_holds(self: &Arc<Self>) {
+        self.hand_on_the_logins_that_waited();
+        self.hand_on_the_undeclared_that_waited();
     }
 
     /// **Hands every undeclared run that waited on to the window that hears this host again**

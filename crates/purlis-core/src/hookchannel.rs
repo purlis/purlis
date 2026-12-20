@@ -996,6 +996,12 @@ impl purlis_host::Channel for HookChannel {
         self.board.window_went();
     }
 
+    /// A window holds the project: the logins and undeclared runs that waited for one are
+    /// handed on to it now (#10009).
+    fn window_holds(&self) {
+        self.relaying.a_window_holds();
+    }
+
     /// Each slot a chat's server dials in on goes only to a window the host links now.
     fn windows_linked(&self, is_one: Arc<dyn Fn(u32) -> bool + Send + Sync + 'static>) {
         self.relaying.handing_slots_only_to(is_one);

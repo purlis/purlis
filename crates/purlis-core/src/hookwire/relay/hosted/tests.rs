@@ -729,8 +729,8 @@ fn undeclared_told(told: &[Heard]) -> Vec<String> {
 }
 
 /// **Refused while no window hears its host** (#10009): the newest undeclared run of the chat
-/// waits on the host, one for the chat, and is told to the window that hears the host again,
-/// once. The run itself is refused at once, as it is with a window there.
+/// waits on the host, one for the chat, and is told once to a window as it holds the project,
+/// with no line of any chat's needed first. The run itself is refused at once, as it is with a window there.
 #[test]
 fn an_undeclared_run_refused_while_no_window_hears_waits_and_the_newest_is_told_once_one_does() {
     let project = a_composed_chat();
@@ -750,8 +750,8 @@ fn an_undeclared_run_refused_while_no_window_hears_waits_and_the_newest_is_told_
     assert!(desktop.told.lock().unwrap().is_empty());
 
     there.store(true, Ordering::SeqCst);
-    desktop.relaying.hand_on_the_undeclared_that_waited();
-    desktop.relaying.hand_on_the_undeclared_that_waited();
+    desktop.relaying.a_window_holds();
+    desktop.relaying.a_window_holds();
 
     assert_eq!(
         undeclared_told(&desktop.told.lock().unwrap()),
@@ -773,7 +773,7 @@ fn an_undeclared_run_that_waited_is_let_go_of_when_its_chat_goes() {
 
     desktop.relaying.chat_went(COMPOSED);
     there.store(true, Ordering::SeqCst);
-    desktop.relaying.hand_on_the_undeclared_that_waited();
+    desktop.relaying.a_window_holds();
 
     assert!(desktop.told.lock().unwrap().is_empty());
 }
@@ -800,6 +800,50 @@ fn undeclared_runs_wait_for_at_most_so_many_chats() {
     assert_eq!(kept.len(), MOST_WAITING);
     assert!(!kept.contains_key(&(most + 1)));
     assert_eq!(kept[&1].program, "pg_dump");
+}
+
+/// **An undeclared run past the names' bound is not kept** (#10009): what one entry costs the
+/// host is bounded by [`UNDECLARED_NAME_KEPT_AT_MOST`] and a tool's values, not by a line's frame.
+#[test]
+fn an_undeclared_run_with_a_name_past_the_bound_or_too_many_values_is_not_kept() {
+    let relaying = Relaying::new(Box::new(|_, _| false));
+    let long = "p".repeat(UNDECLARED_NAME_KEPT_AT_MOST + 1);
+    let mut asked = crate::hookwire::UndeclaredProgram {
+        chat: 1,
+        persona: "devops".into(),
+        program: long.clone(),
+        vault: "db".into(),
+        values: Vec::new(),
+    };
+    relaying.tell_undeclared(asked.clone());
+    asked.chat = 2;
+    asked.program = "psql".into();
+    asked.values = vec![crate::hookwire::HandOver {
+        var: "V".into(),
+        key: long,
+        handed: "env".into(),
+    }];
+    relaying.tell_undeclared(asked.clone());
+    asked.chat = 3;
+    asked.values = (0..=crate::sandbox::tools::MOST_VALUES)
+        .map(|n| crate::hookwire::HandOver {
+            var: format!("V{n}"),
+            key: "k".into(),
+            handed: "env".into(),
+        })
+        .collect();
+    relaying.tell_undeclared(asked.clone());
+    assert!(relaying.undeclared_waiting.lock().unwrap().is_empty());
+
+    asked.chat = 4;
+    asked.values.truncate(crate::sandbox::tools::MOST_VALUES);
+    asked.program = "p".repeat(UNDECLARED_NAME_KEPT_AT_MOST);
+    relaying.tell_undeclared(asked);
+    assert_eq!(
+        relaying.undeclared_waiting.lock().unwrap().len(),
+        1,
+        "at the bound"
+    );
 }
 
 #[test]

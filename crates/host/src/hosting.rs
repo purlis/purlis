@@ -2653,12 +2653,18 @@ impl Hosting {
             return Err(no_such_project(&at.project));
         };
         *held.links.entry(link).or_default() += 1;
+        let channel = held.channel.clone();
         state.unheld_since.remove(&at);
         if peer.scope() == Scope::LocalUi {
             note_a_window(&mut state, link);
         }
         drop(state);
         self.inner.changed.notify_one();
+        // Told outside the hold, once the link holds it: what waited for a window is handed on
+        // to it now, not at some chat's next line (#10009).
+        if let Some(channel) = channel {
+            channel.window_holds();
+        }
         Ok(Answer::Done)
     }
 
