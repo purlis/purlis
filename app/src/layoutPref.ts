@@ -29,6 +29,10 @@ export type LayoutPref<T, K extends string = string> = {
   /** Changes it without telling the listeners: what draws it is drawn again, and nothing is
    *  written. For a value another writer carries, or one the file was just moved aside for. */
   keep(to: T): void;
+  /** Puts in force what `document` holds of it, its default where it holds nothing, and tells
+   *  every listener as {@link set} does: another window wrote it (#9988), so `regions.ts`, which
+   *  hears it while it takes that window's change in, writes nothing. */
+  heard(document: unknown): void;
   /** Calls `listener` whenever it is {@link set} to something else. Answers the way to stop. */
   on(listener: (value: T) => void): () => void;
   /** {@link value}, for a component that redraws when it changes. */
@@ -111,6 +115,12 @@ export function layoutPref<T, K extends string = string>(
       for (const listener of listeners) listener(to);
     },
     keep,
+    heard(document) {
+      const { value: to } = spec.load(document);
+      if (spec.same(value(), to)) return;
+      keep(to);
+      for (const listener of listeners) listener(to);
+    },
     on(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

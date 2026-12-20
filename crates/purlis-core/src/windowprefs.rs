@@ -316,31 +316,58 @@ fn layout_problem(document: &serde_json::Value) -> Option<String> {
     None
 }
 
-/// Writes the window's layout.
+/// Writes into the window's layout **only the keys the window changed** (#9988).
 ///
-/// `text` is the document as the window serialised it. It is parsed and written back out
-/// rather than passed through, so what lands on disk is always a JSON document charter wrote —
-/// and it is held to the envelope [`read_layout`] asks for, so the window can never write a
-/// file the next launch refuses.
+/// `text` is a patch, as the window serialised it: a JSON object of the keys this window
+/// changed, each with what it holds now, or `null` where it is back at its default and the file
+/// leaves it out. Under the file's lock, each is put into the document on disk and every other
+/// key is kept as the file has it, so two windows changing different keys both keep theirs, in
+/// whichever order they write: a window holds what it read at its launch, and a whole document
+/// written back by one would put back its stale copy of what another changed since.
 ///
-/// **A file charter could not read is never overwritten** — a link, a FIFO, a giant, a
-/// permission it lacks. That is [`crate::machine::update`]'s rule, for its reason: content that
-/// did not parse is replaced, because the operator acted on a window that told them so, but a
-/// path charter could not read is a compromised path or a failing disk, and writing over it
-/// fixes nothing.
+/// - **The envelope still holds**: a `version` sent is one [`read_layout`] reads, and `regions`
+///   sent is a list, so the window can never write a file the next launch refuses. No file yet,
+///   or one that is not a layout, is the default arrangement (`"regions": []`) with the patch in
+///   it: the window drew the default and said why, so nothing of a file it could not use is
+///   patched into the new one, as a whole document replaced it before.
+/// - **The dismissals are the file's, never the window's** (NO-2): [`set_dismissed`] writes them,
+///   and a patch's are ignored.
+/// - **A project the window sends replaces the file's entry for it**, and the file keeps every
+///   project it did not send (#1673, [`keep_other_projects`]).
+///
+/// What lands on disk is always a JSON document purlis wrote. **A file purlis could not read is
+/// never overwritten** — a link, a FIFO, a giant, a permission it lacks. That is
+/// [`crate::machine::update`]'s rule, for its reason: content that did not parse is replaced,
+/// because the operator acted on a window that told them so, but a path purlis could not read is
+/// a compromised path or a failing disk, and writing over it fixes nothing.
 pub fn write_layout(config_root: &Path, text: &str) -> io::Result<()> {
-    let mut document: serde_json::Value = serde_json::from_str(text).map_err(|why| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("the window sent a layout that is not JSON: {why}"),
-        )
-    })?;
-    if let Some(why) = layout_problem(&document) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("the window sent a layout that {why}"),
+    let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
+    let patch: serde_json::Value = serde_json::from_str(text)
+        .map_err(|why| refused(format!("the window sent a layout that is not JSON: {why}")))?;
+    let serde_json::Value::Object(mut patch) = patch else {
+        return Err(refused(
+            "the window sent a layout that is not a JSON object".to_owned(),
+        ));
+    };
+    if let Some(version) = patch.get("version")
+        && !version
+            .as_u64()
+            .is_some_and(|one| LAYOUT_READS.contains(&one))
+    {
+        return Err(refused(format!(
+            "the window sent a layout of version {version}, and this purlis reads versions {}",
+            versions_read()
+        )));
+    }
+    if patch
+        .get("regions")
+        .is_some_and(|regions| !regions.is_array())
+    {
+        return Err(refused(
+            "the window sent a layout whose \"regions\" is not a list".to_owned(),
         ));
     }
+    patch.remove(DISMISSED);
     let _held = crate::machine::Lock::named(config_root, LAYOUT_LOCK);
     let on_disk =
         match crate::machine::read_beside(config_root, LAYOUT, MAX_BYTES, "the window's layout") {
@@ -352,29 +379,41 @@ pub fn write_layout(config_root: &Path, text: &str) -> io::Result<()> {
                 ));
             }
         };
-    let mut was = on_disk.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-    // **The dismissals are the file's, never the window's** (NO-2): a window holds what it read
-    // at its launch, and another window may have dismissed since. [`set_dismissed`] writes them.
-    let kept = was
-        .as_mut()
-        .and_then(|was| was.get_mut(DISMISSED).map(serde_json::Value::take));
+    let mut document = on_disk
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .filter(|was| layout_problem(was).is_none())
+        .unwrap_or_else(|| serde_json::json!({ "version": LAYOUT_VERSION, "regions": [] }));
     let object = document
         .as_object_mut()
         .expect("layout_problem refuses a document that is not an object");
-    match kept {
-        Some(dismissed) => object.insert(DISMISSED.to_owned(), dismissed),
-        None => object.remove(DISMISSED),
-    };
-    let sent: Vec<String> = object
-        .get(PROJECTS)
+    let was_projects = object.remove(PROJECTS);
+    let sent_projects = patch.remove(PROJECTS);
+    for (key, value) in patch {
+        if value.is_null() {
+            object.remove(&key);
+        } else {
+            object.insert(key, value);
+        }
+    }
+    let sent: Vec<String> = sent_projects
+        .as_ref()
         .and_then(serde_json::Value::as_object)
         .map(|projects| projects.keys().cloned().collect())
         .unwrap_or_default();
-    keep_other_projects(
-        config_root,
-        object,
-        was.as_mut().and_then(|was| was.get_mut(PROJECTS)),
-    );
+    match sent_projects {
+        // Not sent: the file's, as it has them.
+        None => {
+            if let Some(was) = was_projects {
+                object.insert(PROJECTS.to_owned(), was);
+            }
+        }
+        Some(serde_json::Value::Null) => {}
+        Some(projects) => {
+            object.insert(PROJECTS.to_owned(), projects);
+            let mut was_projects = was_projects;
+            keep_other_projects(config_root, object, was_projects.as_mut());
+        }
+    }
     within_the_file(config_root, &mut document, &sent)?;
     write_document(config_root, &document)
 }
@@ -1347,7 +1386,14 @@ mod tests {
     #[test]
     fn the_window_cannot_write_a_layout_the_next_launch_would_refuse() {
         let home = home();
-        for sent in ["not json", "[]", r#"{"regions":[]}"#, r#"{"version":1}"#] {
+        for sent in [
+            "not json",
+            "[]",
+            r#"{"version":9}"#,
+            r#"{"version":null}"#,
+            r#"{"regions":{}}"#,
+            r#"{"regions":null}"#,
+        ] {
             let refused = write_layout(home.path(), sent).expect_err(sent);
             assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{sent}");
         }
@@ -1364,6 +1410,75 @@ mod tests {
         let document = read_layout(home.path()).document.expect("in force");
         assert_eq!(document["text"]["window"], 16);
         assert_eq!(document["text"]["terminal"], 12);
+    }
+
+    // ---------------------------------------------------------------- per-key patches (#9988)
+
+    #[test]
+    fn two_windows_patching_different_keys_both_keep_theirs_in_either_order() {
+        // Each window holds what it read at its launch: a whole document written back by one
+        // would put back its stale copy of what the other changed since.
+        let text = r#"{"version":2,"text":{"window":16,"terminal":12}}"#;
+        let rail = r#"{"version":2,"rail":"auto"}"#;
+        for (first, second) in [(text, rail), (rail, text)] {
+            let home = home();
+            write_layout(home.path(), A_LAYOUT).unwrap();
+            write_layout(home.path(), first).expect(first);
+            write_layout(home.path(), second).expect(second);
+            let document = read_layout(home.path()).document.expect("in force");
+            assert_eq!(document["text"]["window"], 16, "{first} then {second}");
+            assert_eq!(document["rail"], "auto", "{first} then {second}");
+            assert_eq!(
+                document["regions"][0]["side"], "right",
+                "the arrangement nobody sent is kept"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_the_window_sends_as_null_is_taken_out_and_the_rest_are_kept() {
+        // A preference back at its default is left out of the file: the window says so with
+        // null, the one key it changed.
+        let home = home();
+        write_layout(
+            home.path(),
+            r#"{"version":2,"regions":[],"rail":"auto","notices":"expanded"}"#,
+        )
+        .unwrap();
+        write_layout(home.path(), r#"{"version":2,"rail":null}"#).unwrap();
+        let document = read_layout(home.path()).document.expect("in force");
+        let object = document.as_object().expect("an object");
+        assert!(!object.contains_key("rail"), "{document}");
+        assert_eq!(document["notices"], "expanded");
+    }
+
+    #[test]
+    fn a_patch_with_no_file_yet_is_a_layout_of_the_default_arrangement() {
+        let home = home();
+        write_layout(home.path(), r#"{"version":2,"rail":"auto"}"#).unwrap();
+        let reading = read_layout(home.path());
+        assert_eq!(reading.trouble, None, "{reading:?}");
+        let document = reading.document.expect("in force");
+        assert_eq!(document["version"], LAYOUT_VERSION);
+        assert_eq!(document["regions"], serde_json::json!([]));
+        assert_eq!(document["rail"], "auto");
+    }
+
+    #[test]
+    fn a_patch_over_a_file_not_in_force_starts_from_nothing_of_it() {
+        // The window drew the default and said why; the file it could not use is replaced, as
+        // a whole document replaced it before, never patched into something half its.
+        let home = home();
+        put(
+            home.path(),
+            LAYOUT,
+            r#"{"version":9,"regions":[],"rail":"auto"}"#,
+        );
+        write_layout(home.path(), r#"{"version":2,"notices":"expanded"}"#).unwrap();
+        let document = read_layout(home.path()).document.expect("in force");
+        assert_eq!(document["version"], 2);
+        assert!(document.get("rail").is_none(), "{document}");
+        assert_eq!(document["notices"], "expanded");
     }
 
     // ---------------------------------------------------------------- dismissed (NO-2)

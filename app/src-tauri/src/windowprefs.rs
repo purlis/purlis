@@ -629,10 +629,11 @@ fn creation_script_from(kept: &TheirsKept, config_root: Option<&Path>) -> String
     at_creation_from(kept, config_root, None, Some(Contrast::Standard)).script
 }
 
-/// Keeps the window's layout, replacing what the file held.
+/// Keeps what the window changed in its layout: only those keys, each put into the file under
+/// its lock, every other key kept as the file has it (#9988).
 ///
-/// `text` is the document as JSON text; the core parses it and writes it back out itself, so
-/// what lands on disk is always a document charter wrote.
+/// `text` is the patch as JSON text, a key sent as `null` taken out; the core parses it and
+/// writes the document out itself, so what lands on disk is always a document purlis wrote.
 #[tauri::command]
 #[specta::specta]
 pub async fn write_layout(text: String) -> Result<(), String> {
