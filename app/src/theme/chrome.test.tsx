@@ -141,6 +141,7 @@ import { aTabForEachChat } from "../laidOut.testkit";
 import { findRow, findTree } from "../ui/tree/tree.testkit";
 import { RulesIMade } from "../AskRules";
 import { ConfirmList } from "../ui/dialog/ConfirmList";
+import { ChatActs } from "../phone/ChatActs";
 
 vi.mock("../SessionPane", () => ({
   SessionPane: ({ session }: { session: number }) => (
@@ -811,6 +812,21 @@ const DIALOGS: Opened[] = [
       });
       render(<SecretMarks secrets={[filled("dash-api-key"), filled("dash-2fa")]} />);
       await userEvent.click(screen.getByRole("button", { name: "2 secrets" }));
+    },
+  },
+  {
+    name: "stopping a chat from a phone, its confirm (#9912)",
+    file: "phone/ChatActs.tsx",
+    open: async () => {
+      render(
+        <ChatActs
+          chat={{ chat: "c1", project: "ide", run: "r1", state: "running", turn: "t1" }}
+          reached
+          act={() => new Promise(() => undefined)}
+          unlock={() => new Promise(() => undefined)}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Stop chat…" }));
     },
   },
   {

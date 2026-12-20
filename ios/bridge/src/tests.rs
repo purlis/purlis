@@ -507,3 +507,6 @@ fn a_text_that_is_no_snapshot_is_refused() {
         Err(BridgeError::NotTheProtocols)
     );
 }
+
+#[path = "client_tests.rs"]
+mod client;

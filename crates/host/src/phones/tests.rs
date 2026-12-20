@@ -1320,6 +1320,21 @@ async fn a_phone_may_remove_itself_signed_and_not_another_phone() {
 }
 
 #[tokio::test]
+async fn a_phone_that_removes_itself_hears_it_was_done_before_its_link_ends() {
+    let home = Home::with(Vec::new()).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let itself = phone().unlocked(act(&snapshot, Doing::RemoveThisPhone {}));
+    let id = on.asks_for(serde_json::to_value(itself).unwrap()).await;
+
+    let outcome = on.outcome(id).await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    tokio::time::timeout(PATIENCE, on.ends()).await.unwrap();
+    assert!(home.admitted(&phone()).is_none());
+}
+
+#[tokio::test]
 async fn a_phone_link_that_opens_with_the_session_protocols_magic_is_ended() {
     let home = Home::with(Vec::new()).await;
     let linked = home.admitted(&phone()).unwrap();
