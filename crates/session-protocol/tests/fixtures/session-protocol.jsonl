@@ -384,3 +384,22 @@
 {"call":{"id":266,"command":"message_delivered","question":1,"outcome":{"done":{}}}}
 {"reply":{"re":266,"ok":"done"}}
 {"call":{"id":267,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":15,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"checkout":"refs/heads/fix-login","shallow":["4e90af629364f93a93f7ad38f3c4d02189bc5dcc"]}}
+{"call":{"id":268,"command":"phone_summary","project":"01J9PRJCT00000000000000000","summary":{"name":"purlis","chats":[{"chat":3,"name":"Fix the flaky test"}],"finished":[{"chat":3,"says":"All tests pass.","at":1797500008}],"quiet":{"until":1797503600},"away_since":1797500000}}}
+{"reply":{"re":268,"ok":"done"}}
+{"pushed":{"read_for_a_phone":{"question":2,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"changes"}}}
+{"call":{"id":269,"command":"phone_read","question":2,"read":{"too_large":{}}}}
+{"reply":{"re":269,"ok":"done"}}
+{"call":{"id":270,"command":"phone_read","question":3,"read":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"changed","diff":{"kind":"text","base_lines":9,"head_lines":10,"hunks":[{"old_start":3,"old_lines":4,"new_start":3,"new_lines":5,"lines":[" fn main() {","-    one();","+    two();","+    three();"," }"," "]}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"big.json","mark":"changed","diff":{"kind":"too-large","bytes":3000000}}]}}}}
+{"reply":{"re":270,"ok":"done"}}
+{"call":{"id":271,"command":"phone_read","question":4,"read":{"report":{"text":"All tests pass."}}}}
+{"reply":{"re":271,"ok":"done"}}
+{"call":{"id":272,"command":"phone_read","question":5,"read":{"open_on_your_computer":{}}}}
+{"reply":{"re":272,"ok":"done"}}
+{"call":{"id":273,"command":"phone_read","question":6,"read":{"gone":{}}}}
+{"reply":{"re":273,"ok":"done"}}
+{"pushed":{"at_a_phone":{"at":true}}}
+{"call":{"id":274,"command":"phone_summary","project":"01J9PRJCT00000000000000000","summary":{"snoozed":[{"chat":3,"ask":"01J9ASK0000000000000000001","until":1797503600},{"chat":4,"ask":"01J9ASK0000000000000000002"}],"seen":[{"chat":3,"ask":"01J9ASK0000000000000000001"}]}}}
+{"reply":{"re":274,"ok":"done"}}
+{"pushed":{"mark_for_a_phone":{"question":7,"project":"01J9PRJCT00000000000000000","chat":3,"ask":"01J9ASK0000000000000000001","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","mark":{"snoozed":{"until":1797503600}}}}}
+{"call":{"id":275,"command":"phone_marked","question":7,"outcome":{"done":{}}}}
+{"reply":{"re":275,"ok":"done"}}

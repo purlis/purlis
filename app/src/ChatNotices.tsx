@@ -18,6 +18,7 @@ import { MoveNotice } from "./MoveNotice";
 import { TaskQuietNotice } from "./TaskQuietNotice";
 import { ModeDiffersNotice } from "./ModeDiffersNotice";
 import { SignInNeededNotice } from "./SignInNeededNotice";
+import { UndeclaredProgramNotice } from "./UndeclaredProgramNotice";
 import { LockOpenNotice } from "./LockOpenNotice";
 import { PersonaGrantsNotice } from "./PersonaGrantsNotice";
 import { DispatchGrantNotice } from "./DispatchGrantNotice";
@@ -39,7 +40,7 @@ import type { Shown } from "./bindings";
 import { SecretFillNotice } from "./SecretFillNotice";
 import { type HandedFrom } from "./handedFrom";
 import { stateOf, useChatsHere, useChatsSelect } from "./chatState";
-import { askSettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { ChatOffers } from "./ViewOpen";
 
 /**
@@ -196,10 +197,13 @@ export const branchKey = (at: TheirAgentsMd) => JSON.stringify([at.workspace, at
  */
 export function StartNotice({
   plane,
+  session,
   found,
   onDismiss,
 }: {
   plane: PlaneId;
+  /** The chat whose start this is: a link to Settings from here comes from it (#9997). */
+  session: number;
   found: StartNotes;
   onDismiss: () => void;
 }) {
@@ -276,7 +280,10 @@ export function StartNotice({
       // With no editor chosen, Open file's answer goes where one is chosen (#1244, SE-22).
       link={
         said === NO_EDITOR
-          ? { label: "Choose your editor", onPress: () => askSettingsLink(plane, CHOOSE_EDITOR) }
+          ? {
+              label: "Choose your editor",
+              onPress: () => showSettingsLink(CHOOSE_EDITOR, plane, { plane, chat: session }),
+            }
           : undefined
       }
       onDismiss={onDismiss}
@@ -428,7 +435,12 @@ export function ChatNotices({
       />
       {byHand && <ByHandBanner note={byHand} onAnswer={onByHand} />}
       {startNotes && (
-        <StartNotice plane={plane} found={startNotes} onDismiss={onDismissStartNote} />
+        <StartNotice
+          plane={plane}
+          session={session}
+          found={startNotes}
+          onDismiss={onDismissStartNote}
+        />
       )}
       <PersonaGrantsNotice
         plane={plane}
@@ -481,6 +493,8 @@ export function ChatNotices({
       <ModeDiffersNotice session={session} />
       {/* A forge sign-in its route found missing or ended (ADR 0128, #7290). */}
       <SignInNeededNotice plane={plane} session={session} />
+      {/* A program its runner refused to run, which its persona declares no tool for (#9736). */}
+      <UndeclaredProgramNotice plane={plane} session={session} />
       {/* A repo its route was given whose lock is open (G12b, #7208): once a day per repo. */}
       <LockOpenNotice plane={plane} session={session} />
       {/* An extension's offer of its view about this chat (#4769): one quiet note. */}

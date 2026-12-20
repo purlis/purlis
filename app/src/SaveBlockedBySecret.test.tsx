@@ -6,7 +6,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { SaveBlockedBySecret, SHOWN_FINDINGS, whereAndWhy } from "./SaveBlockedBySecret";
-import { SETTINGS_LINK } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { forgetYourEditor, setYourEditor } from "./yourEditor";
 import type { SecretAt } from "./bindings";
 
@@ -81,9 +81,8 @@ describe("SaveBlockedBySecret", () => {
 
   it("asks for an editor where none is chosen, with the link to where one is", async () => {
     const asked = core();
-    const links: unknown[] = [];
-    const heard = (event: Event) => links.push((event as CustomEvent).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const links: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => links.push(at));
     render(
       <SaveBlockedBySecret plane={PLANE} secrets={[NOTE]} busy={false} onSaveAgain={vi.fn()} />,
     );
@@ -93,8 +92,10 @@ describe("SaveBlockedBySecret", () => {
     expect(asked.filter((one) => one.cmd === "open_blocked_file")).toEqual([]);
     expect(screen.getByRole("status")).toHaveTextContent("Choose your editor in Settings first.");
     await userEvent.click(screen.getByRole("button", { name: "Choose your editor" }));
-    window.removeEventListener(SETTINGS_LINK, heard);
-    expect(links).toHaveLength(1);
+    heard();
+    expect(links).toEqual([
+      { level: "you", plane: PLANE, link: { group: "you.editor", setting: "you.editor.yours" } },
+    ]);
   });
 
   it("says the core's refusal beside the file it refused", async () => {

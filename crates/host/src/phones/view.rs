@@ -11,7 +11,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use purlis_client_protocol::{AskShown, Change, ChatShown, Cursor, Moved, Snapshot};
+use purlis_client_protocol::{
+    AskShown, Change, ChatShown, Cursor, FinishedShown, Marks, Moved, Snapshot,
+};
 
 /// The most changes kept for a phone that comes back.
 const MOST_CHANGES: usize = 512;
@@ -24,6 +26,9 @@ pub(crate) struct View {
     revision: u64,
     chats: BTreeMap<String, ChatShown>,
     asks: BTreeMap<AskKey, AskShown>,
+    /// Each chat that finished a turn, by its id (#9913).
+    finished: BTreeMap<String, FinishedShown>,
+    marks: Marks,
     changes: VecDeque<(u64, Moved)>,
 }
 
@@ -34,6 +39,8 @@ impl Default for View {
             revision: 0,
             chats: BTreeMap::new(),
             asks: BTreeMap::new(),
+            finished: BTreeMap::new(),
+            marks: Marks::default(),
             changes: VecDeque::new(),
         }
     }
@@ -45,14 +52,21 @@ impl View {
         &self.epoch
     }
 
-    /// **Brings the view to what the host holds now**, `answered` saying who answered an ask that
-    /// waits no more, where anyone did.
+    /// **Brings the view to what the host holds now**, with the finished work and the person's
+    /// marks the windows said (#9913), `answered` saying who answered an ask that waits no more,
+    /// where anyone did.
     pub(crate) fn refreshed(
         &mut self,
         chats: Vec<ChatShown>,
         asks: Vec<AskShown>,
+        finished: Vec<FinishedShown>,
+        marks: Marks,
         answered: impl Fn(&str, &str) -> Option<String>,
     ) {
+        let finished: BTreeMap<String, FinishedShown> = finished
+            .into_iter()
+            .map(|one| (one.chat.clone(), one))
+            .collect();
         let chats: BTreeMap<String, ChatShown> = chats
             .into_iter()
             .map(|chat| (chat.chat.clone(), chat))
@@ -82,8 +96,25 @@ impl View {
                 moved.push(Moved::Ask(Box::new(ask.clone())));
             }
         }
+        for chat in self
+            .finished
+            .keys()
+            .filter(|chat| !finished.contains_key(*chat))
+        {
+            moved.push(Moved::FinishedGone { chat: chat.clone() });
+        }
+        for (key, one) in &finished {
+            if self.finished.get(key) != Some(one) {
+                moved.push(Moved::Finished(Box::new(one.clone())));
+            }
+        }
+        if marks != self.marks {
+            moved.push(Moved::Marks(marks.clone()));
+        }
         self.chats = chats;
         self.asks = asks;
+        self.finished = finished;
+        self.marks = marks;
         for one in moved {
             self.revision += 1;
             self.changes.push_back((self.revision, one));
@@ -146,6 +177,12 @@ impl View {
             now,
             chats: self.chats.values().cloned().collect(),
             asks: self.asks.values().cloned().collect(),
+            finished: {
+                let mut finished: Vec<FinishedShown> = self.finished.values().cloned().collect();
+                finished.sort_by_key(|a| std::cmp::Reverse(a.at));
+                finished
+            },
+            marks: self.marks.clone(),
         }
     }
 }

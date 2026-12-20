@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 use purlis_client_protocol::{self as client, Act, Doing, Outcome, signed};
 use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk, OutcomeClass};
 use purlis_session_protocol::auth::Scope;
-use purlis_session_protocol::phones::{MOST_MESSAGE_BYTES, MessageToDeliver, PairingText};
+use purlis_session_protocol::phones::{
+    MOST_MESSAGE_BYTES, MessageToDeliver, PairingText, PhoneSummary,
+};
 use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
 
 use super::{AtWork, HeldAt, Hosting, a_ulid, no_longer_paired, stopping_by};
@@ -189,6 +191,7 @@ impl Hosting {
         let hosting = self.clone();
         tokio::task::spawn_blocking(move || {
             if phones.remove(&device)? {
+                hosting.phone_forgotten(&device);
                 hosting.recorded(&PhoneEvent::Removed {
                     device: &device,
                     by,
@@ -232,6 +235,16 @@ impl Hosting {
         self.asks_now()
     }
 
+    /// Moves the phones' clock on by `secs`: for a test of what lapses.
+    #[cfg(test)]
+    pub(crate) fn phones_clock_moves_on(&self, secs: u64) {
+        self.inner
+            .asks_clock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .moves_on(secs);
+    }
+
     /// The id of the store of outcomes, which a phone's actions name.
     pub(crate) fn outcomes_store(&self) -> String {
         self.inner.answers.id()
@@ -254,19 +267,57 @@ impl Hosting {
             .map(|(id, hosted)| (id.clone(), (hosted.at.clone(), hosted.number)))
             .collect();
         let epoch = view.epoch().to_owned();
+        // What each window said its project's screens show (#9913).
+        let (summaries, marks) = {
+            let state = self.state();
+            let summaries: HashMap<String, PhoneSummary> = listed
+                .iter()
+                .filter_map(|chat| {
+                    let summary = state.phone_reads.summary_of(&chat.project)?;
+                    Some((chat.project.clone(), summary.clone()))
+                })
+                .collect();
+            let marks = state
+                .phone_reads
+                .marks(|project, ask| state.asks.holds(project, ask));
+            (summaries, marks)
+        };
+        let mut finished = Vec::new();
         let chats = listed
             .into_iter()
             .filter(|chat| chat.kind != Some(ProgramKind::Browser))
-            .map(|chat| client::ChatShown {
-                turn: places
-                    .get(&chat.chat)
-                    .and_then(|(at, number)| self.turns_begun(at, *number))
-                    .map(|turns| turn_word(&epoch, turns)),
-                chat: chat.chat,
-                project: chat.project,
-                number: chat.number,
-                run: chat.run,
-                state: chat.state,
+            .map(|chat| {
+                let summary = summaries.get(&chat.project);
+                let named = |number: u32| {
+                    summary?
+                        .chats
+                        .iter()
+                        .find(|one| one.chat == number)
+                        .map(|one| one.name.clone())
+                };
+                if let (Some(summary), Some(number)) = (summary, chat.number)
+                    && chat.state != "ended"
+                    && let Some(done) = summary.finished.iter().find(|one| one.chat == number)
+                {
+                    finished.push(client::FinishedShown {
+                        chat: chat.chat.clone(),
+                        says: done.says.clone(),
+                        at: done.at,
+                    });
+                }
+                client::ChatShown {
+                    turn: places
+                        .get(&chat.chat)
+                        .and_then(|(at, number)| self.turns_begun(at, *number))
+                        .map(|turns| turn_word(&epoch, turns)),
+                    name: chat.number.and_then(named),
+                    project_name: summary.and_then(|summary| summary.name.clone()),
+                    chat: chat.chat,
+                    project: chat.project,
+                    number: chat.number,
+                    run: chat.run,
+                    state: chat.state,
+                }
             })
             .collect();
         {
@@ -277,7 +328,7 @@ impl Hosting {
                 .into_iter()
                 .map(|(ask, left_out)| as_shown(ask, left_out))
                 .collect();
-            view.refreshed(chats, asks, |project, ask| {
+            view.refreshed(chats, asks, finished, marks, |project, ask| {
                 state.asks.answered_by(project, ask)
             });
         }
@@ -635,6 +686,16 @@ impl AtWork {
                             .sent_by_a_phone(device, chat, run, last_turn, words)
                             .await
                     }
+                    Doing::Mark {
+                        project,
+                        item,
+                        digest,
+                        mark,
+                    } => {
+                        hosting
+                            .marked_by_a_phone(device, project, item, digest, mark)
+                            .await
+                    }
                     Doing::RemoveThisPhone {} => {
                         match hosting
                             .removed(device.to_owned(), RemovedBy::ThePhone)
@@ -710,14 +771,14 @@ impl Hosting {
             return refused("a phone does this only with its own unlock");
         }
         match doing {
-            Doing::Stop { .. } | Doing::RemoveThisPhone {} => Ok(()),
+            // Seen or snoozed, and nothing wider: it only takes an ask out of sight (#9757).
+            Doing::Stop { .. } | Doing::RemoveThisPhone {} | Doing::Mark { .. } => Ok(()),
             // A start is not done from a phone at all, stopped or not: nothing says it would be
             // once every chat starts again.
             Doing::Send { .. } => Ok(()),
             Doing::Start { .. }
             | Doing::StartAgain { .. }
             | Doing::Reply { .. }
-            | Doing::Mark { .. }
             | Doing::Answer { .. } => Err(not_from_a_phone_yet()),
         }
     }

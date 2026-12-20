@@ -1900,6 +1900,15 @@ impl Held {
         {
             self.chats.tell_outcome(session, lost.outcome());
         }
+        // And each whose dispatch waited on the person, or was starting, is told it was lost,
+        // and that dispatching it again asks again (#9928).
+        for (session, lost) in self
+            .runner_dispatches()
+            .told_lost(|id| self.chats.session_of_id(id))
+        {
+            let said = lost.said();
+            crate::handoff::tell_lost(self, session, lost.task, &said);
+        }
         self.chats.close_finished_left(screens);
         // What the session host still runs of this project from before this window and no
         // chat put back reattached ends now, so nothing runs with no tab (#2006).
@@ -4470,8 +4479,9 @@ fn no_host_yet() -> Hosting {
     Arc::new(|reporting, _: &Path| Box::new(Sessions::reporting_to(reporting)))
 }
 
-/// A project's permission asks, for the session host that holds them (#9756).
-struct AsksOf(std::sync::Weak<Held>);
+/// A project's permission asks, for the session host that holds them (#9756), and what a paired
+/// phone's screens show of it (#9913).
+struct AsksOf(std::sync::Weak<Held>, crate::phonereads::FirstSeen);
 
 impl crate::hostedasks::AsksHere for AsksOf {
     fn shown(&self) -> Option<Vec<purlis_session_protocol::asks::AskShown>> {
@@ -4559,6 +4569,36 @@ impl crate::hostedasks::AsksHere for AsksOf {
             };
         }
         crate::dispatched::from_a_phone(&held, message.chat, message.words.clone())
+    }
+
+    fn summary(&self) -> Option<purlis_session_protocol::phones::PhoneSummary> {
+        let held = self.0.upgrade()?;
+        Some(crate::phonereads::summary(
+            &held,
+            &self.1,
+            crate::sandboxing::now_secs(),
+        ))
+    }
+
+    fn read_for_a_phone(
+        &self,
+        read: &purlis_session_protocol::phones::ReadForAPhone,
+    ) -> purlis_session_protocol::phones::PhoneRead {
+        match self.0.upgrade() {
+            Some(held) => crate::phonereads::read(&held, read),
+            None => purlis_session_protocol::phones::PhoneRead::Gone {},
+        }
+    }
+
+    fn mark_for_a_phone(
+        &self,
+        mark: &purlis_session_protocol::phones::MarkForAPhone,
+        asks_of_its_chat: &[String],
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        match self.0.upgrade() {
+            Some(held) => crate::phonereads::mark(&held, mark, asks_of_its_chat),
+            None => purlis_session_protocol::asks::AskOutcome::Gone {},
+        }
     }
 }
 
@@ -5198,9 +5238,10 @@ impl Planes {
         let _ = held.me.set(Arc::downgrade(&held));
         // This machine's session host is given its permission asks each time they move, and has
         // this window carry out each answer it takes (#9756).
-        held.chats
-            .sessions()
-            .keeps_asks_of(Arc::new(AsksOf(Arc::downgrade(&held))));
+        held.chats.sessions().keeps_asks_of(Arc::new(AsksOf(
+            Arc::downgrade(&held),
+            crate::phonereads::FirstSeen::default(),
+        )));
         held.hooks.tell_asks_to(Arc::new({
             let (asks, held) = (Arc::clone(&self.asks), Arc::downgrade(&held));
             move |asking| {
@@ -5610,6 +5651,17 @@ impl Planes {
                 }
             })
         });
+        // A run of an undeclared program a chat's runner refused: its pane shows the line that
+        // declares it (#9736). Weak for the handoff's reason. Building the line reads nothing
+        // on disk but the project file's name, so it is done on the link's thread.
+        held.hooks.when_undeclared({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |asked| {
+                if let Some(held) = held.upgrade() {
+                    crate::stuck::undeclared_heard(&held, &asked);
+                }
+            })
+        });
         // What a chat's turn ended saying (#1981, #4550): kept in memory, for every chat. Weak
         // for the handoff's reason.
         held.hooks.when_output({
@@ -6007,6 +6059,16 @@ impl Planes {
         // the handoff's reason.
         held.held_acts()
             .keep_record_in(Arc::new(crate::heldlost::Record::new(
+                held.root().to_path_buf(),
+                {
+                    let weak = Arc::downgrade(&held);
+                    Arc::new(move |session| weak.upgrade()?.chats().id_of(session))
+                },
+            )));
+        // Which dispatches wait on the person, or start, is kept the same way, for a restart to
+        // tell their chats they were lost (#9928).
+        held.runner_dispatches()
+            .keep_record_in(Arc::new(crate::dispatchlost::Record::new(
                 held.root().to_path_buf(),
                 {
                     let weak = Arc::downgrade(&held);
@@ -6411,7 +6473,8 @@ impl Planes {
             .filter_map(|root| {
                 // A record charter refuses to read puts nothing back, so it is not asked about;
                 // the refusal is said where it always was, when the project is opened.
-                let record = reopen::read_or_refusal(&root).ok()?;
+                // A launch puts back no Settings tab (#9996), so one alone is nothing to ask about.
+                let record = reopen::read_or_refusal(&root).ok()?.without_settings();
                 flagged |= record.relaunch_after_update;
                 record.holds_anything().then_some(Waiting {
                     chats: record.chats.len(),

@@ -7,14 +7,19 @@
  * The stories and the demo stand sample data in (`sample.ts`); the link to a home does later.
  *
  * - **The protocol's shapes are written as the wire writes them** (`crates/client-protocol`,
- *   protocol 1.0), so a snapshot is drawn as it arrives. `home.test.ts` reads the crate's own
+ *   protocol 1.2), so a snapshot is drawn as it arrives. `home.test.ts` reads the crate's own
  *   recorded frames.
- * - **What protocol 1.0 does not send yet is apart, in {@link NotYetSent}** (#9913): names,
- *   finished work and the person's marks. The layout draws each only where the home reports it.
+ * - **Names, finished work and the person's marks come in the snapshot** (protocol 1.2, #9913).
+ *   The layout draws each only where the home reports it.
  * - **A read is masked by the home, or not shown** ({@link Read}): no screen here can be handed
  *   text the home could not mask, so none has to judge it.
+ * - **A change comes as its hunks with a few lines around each**, never a file whole
+ *   ({@link DiffSent}), and is drawn with the window's diff ({@link drawn}).
+ * - **The home sends no terminal screen yet** (#9913): it comes with the chat view, and until
+ *   then a link answers {@link Home.screen} `{ masked: false }`, so the phone says to open the
+ *   chat on the computer.
  */
-import type { ChangeMark, FileDiff } from "../bindings";
+import type { ChangeMark, FileDiff, GitHunk } from "../bindings";
 
 /** One answer an ask takes from this phone. */
 export interface Choice {
@@ -53,6 +58,12 @@ export interface Chat {
   number?: number;
   run?: string;
   state: "running" | "ended";
+  /** The last turn it began, as the home names it: a message names it (protocol 1.1). */
+  turn?: string;
+  /** Its name, as the window shows it (protocol 1.2). */
+  name?: string;
+  /** Its project's name (protocol 1.2). */
+  project_name?: string;
 }
 
 /** What the home holds, at one revision. */
@@ -65,29 +76,32 @@ export interface Snapshot {
   now: number;
   chats: Chat[];
   asks: Ask[];
+  /** Finished work not looked at yet, newest first (protocol 1.2). */
+  finished?: Finished[];
+  /** The person's marks: `quiet` may end by itself, at `until` (protocol 1.2). */
+  marks?: Marks;
 }
 
-/** **What the home will report and protocol 1.0 does not** (ADR 0135 §2). */
-export interface NotYetSent {
-  /** A chat's name, by its id. */
-  chatNames?: Readonly<Record<string, string>>;
-  /** A project's name, by its id. */
-  projectNames?: Readonly<Record<string, string>>;
-  /** Finished work not looked at yet. */
-  finished?: readonly Finished[];
-  /** The person's marks. `quiet` may end by itself, at `until`. */
-  marks?: { quiet?: { until?: number }; away?: { since: number } };
-}
-
-/** A chat that finished something. */
+/** A chat that finished a turn and waits for the person. */
 export interface Finished {
   chat: string;
-  says: string;
+  /** The first line of what it said last, masked: none where the home could not mask it. */
+  says?: string;
   at: number;
 }
 
+/** The person's marks, as the computer has them. */
+export interface Marks {
+  quiet?: { until?: number };
+  away?: { since: number };
+  /** Each ask that waits snoozed, on any client (protocol 1.3, #9757): no screen draws it yet. */
+  snoozed?: { project: string; ask: string; until?: number }[];
+  /** Each ask that waits and was seen, on any client (protocol 1.3, #9757): no screen draws it. */
+  seen?: { project: string; ask: string }[];
+}
+
 /** Everything the layout draws. */
-export interface Shown extends NotYetSent {
+export interface Shown {
   snapshot: Snapshot;
   /** Whether the computer is reached now. Where it is not, the snapshot is the last one read. */
   reached: boolean;
@@ -126,8 +140,8 @@ export type Unlocked =
 export type Unlock = (doing: Doing) => Promise<Unlocked>;
 
 /** **What a read gives**: the thing, every value the home handed out masked in it, or that it
- *  could not be masked, with nothing of it. */
-export type Read<T> = { masked: true; shown: T } | { masked: false };
+ *  could not be masked, or was too large to send, with nothing of it. */
+export type Read<T> = { masked: true; shown: T } | { masked: false; tooLarge?: true };
 
 /** A chat's report, in its own words. */
 export interface Report {
@@ -142,7 +156,67 @@ export interface ChangedFile {
   mark: ChangeMark;
   /** Where a renamed file came from. */
   from?: string;
-  diff: FileDiff;
+  diff: DiffSent;
+}
+
+/** **One hunk, as a unified diff writes it**: each line led by `" "`, `"-"` or `"+"`. */
+export interface HunkSent {
+  old_start: number;
+  old_lines: number;
+  new_start: number;
+  new_lines: number;
+  lines: string[];
+}
+
+/** **One file's change, as the home sends it**: for text, how many lines each side has and its
+ *  hunks with a few lines around each. */
+export type DiffSent =
+  | { kind: "text"; base_lines: number; head_lines: number; hunks: HunkSent[] }
+  | { kind: "binary" }
+  | { kind: "too-large"; bytes: number };
+
+/** **A change as the window's diff draws it**: each side its own length, the lines the home sent
+ *  where they stand and blank lines where it sent none, which the diff folds away as unchanged,
+ *  and each run of lines taken away or added as one of `git diff -U0`'s hunks. */
+export function drawn(diff: DiffSent): FileDiff {
+  if (diff.kind !== "text") return diff;
+  const base = Array<string>(diff.base_lines).fill("");
+  const head = Array<string>(diff.head_lines).fill("");
+  const runs: GitHunk[] = [];
+  for (const hunk of diff.hunks) {
+    let old = hunk.old_lines === 0 ? hunk.old_start : hunk.old_start - 1;
+    let now = hunk.new_lines === 0 ? hunk.new_start : hunk.new_start - 1;
+    let run: GitHunk | undefined;
+    for (const line of hunk.lines) {
+      const text = line.slice(1);
+      if (line.startsWith("-") || line.startsWith("+")) {
+        if (run === undefined) {
+          run = { oldStart: old, oldLines: 0, newStart: now, newLines: 0 };
+          runs.push(run);
+        }
+        if (line.startsWith("-")) {
+          base[old++] = text;
+          run.oldLines++;
+        } else {
+          head[now++] = text;
+          run.newLines++;
+        }
+      } else {
+        base[old++] = text;
+        head[now++] = text;
+        run = undefined;
+      }
+    }
+  }
+  // `git diff -U0` counts from 1, and names a side with no lines by the line it comes after.
+  const hunks = runs.map((run) => ({
+    oldStart: run.oldLines === 0 ? run.oldStart : run.oldStart + 1,
+    oldLines: run.oldLines,
+    newStart: run.newLines === 0 ? run.newStart : run.newStart + 1,
+    newLines: run.newLines,
+  }));
+  const side = (lines: string[]) => (lines.length === 0 ? "" : `${lines.join("\n")}\n`);
+  return { kind: "text", base: side(base), head: side(head), hunks };
 }
 
 /** What a chat's branch changed. */
@@ -166,6 +240,7 @@ export interface Home {
   act: (doing: Doing, proof?: Proof) => Promise<Acted>;
   report: (chat: string) => Promise<Read<Report>>;
   changes: (chat: string) => Promise<Read<Changes>>;
+  /** Not sent yet (#9913): `{ masked: false }` from a link to a home. */
   screen: (chat: string) => Promise<Read<Screen>>;
 }
 

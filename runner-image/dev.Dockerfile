@@ -56,8 +56,9 @@ USER 0:0
 # manifest, and is then removed with its proxies. With no rustup, a project's own toolchain file
 # is not read on a runner: every crate there builds with this toolchain.
 #
-# Node, npm and corepack go under /usr/local, from Node's own release, as Node's images place
-# them. Nothing is written under the image's home: the step runs with root's own `HOME`, not the
+# Node and npm go under /usr/local, from Node's own release, as Node's images place them.
+# Corepack, which Node 24 also ships, is removed: it fetches a package manager the repository
+# does not use (ADR 0078 rejected pnpm), so none is reached through it. Nothing is written under the image's home: the step runs with root's own `HOME`, not the
 # image's, whose folder seeds every runner's home volume.
 RUN --mount=type=bind,from=dev-programs,target=/dev-programs \
     --mount=type=bind,source=rust-toolchain.toml,target=/toolchain/rust-toolchain.toml \
@@ -67,6 +68,7 @@ RUN --mount=type=bind,from=dev-programs,target=/dev-programs \
  && rm -rf /var/lib/apt/lists/* \
  && tar --extract --xz --file /dev-programs/node.tar.xz --directory /usr/local \
       --strip-components=1 --no-same-owner \
+ && rm -rf /usr/local/bin/corepack /usr/local/lib/node_modules/corepack \
  && export HOME=/root RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/tmp/rustup-cargo \
  && /dev-programs/rustup-init -y --no-modify-path --profile minimal --default-toolchain none \
  && cd /toolchain \

@@ -2224,6 +2224,32 @@ fn the_question_names_each_project_with_something_to_put_back_and_what() {
 }
 
 #[test]
+fn a_project_holding_only_settings_tabs_is_no_question() {
+    // #9996: a launch puts back no Settings tab, so a record holding only those has nothing to
+    // ask about.
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let other = a_plane(&dir.path().join("other"));
+    reopen::write(
+        &other,
+        &reopen::Record {
+            views: vec![reopen::View {
+                view: "settings".to_owned(),
+                key: "you".to_owned(),
+                pinned: true,
+                ..a_persona_view()
+            }],
+            ..reopen::Record::default()
+        },
+    )
+    .expect("the record is written");
+    let planes = planes();
+    resolving_with(&planes, Ok(root.clone()), |_| Ok(root.clone()));
+
+    assert!(planes.relaunch_ask(&[other]).is_none());
+}
+
+#[test]
 fn nothing_to_put_back_anywhere_is_no_question() {
     let dir = tempfile::tempdir().expect("a directory");
     let root = a_plane(&dir.path().join("plane"));
@@ -12652,7 +12678,10 @@ fn a_phones_message_names_the_chat_by_the_id_its_session_host_lists_it_by() {
         by: "phone:a".to_owned(),
         words: "hello".to_owned(),
     };
-    let asks = super::AsksOf(Arc::downgrade(&held));
+    let asks = super::AsksOf(
+        Arc::downgrade(&held),
+        crate::phonereads::FirstSeen::default(),
+    );
     for program in [own_id, "01JA9764WNDW0WNDW0WNDW000B"] {
         assert_eq!(
             crate::hostedasks::AsksHere::deliver(&asks, &naming(program)),

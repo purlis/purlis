@@ -93,7 +93,10 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
     let mut said = String::new();
     for line in RECORDED.lines() {
         let value: serde_json::Value = serde_json::from_str(line).expect("JSON");
-        let back = if value.get("follow").is_some() || value.get("act").is_some() {
+        let from_client = ["follow", "act", "read"]
+            .iter()
+            .any(|word| value.get(word).is_some());
+        let back = if from_client {
             let frame: FromClient = serde_json::from_value(value.clone()).expect(line);
             if let FromClient::Act { act, .. } = &frame {
                 let read = read_act(act.clone()).expect(line);
@@ -129,6 +132,16 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
         "too_old",
         "refused",
         "not_known",
+        "finished",
+        "finished_gone",
+        "marks",
+        "read",
+        "read_answer",
+        "shown",
+        "report",
+        "changes",
+        "open_on_your_computer",
+        "too_large",
     ] {
         assert!(
             said.contains(&format!("{{\"{word}\":")),
@@ -251,4 +264,34 @@ fn a_key_is_written_one_way_however_it_came() {
         PhoneKey::read(short.as_bytes()).unwrap().written()
     );
     assert!(PhoneKey::read(&[4; 65]).is_none(), "not a point");
+}
+
+#[test]
+fn a_client_before_1_3_is_sent_no_seen_or_snoozed_marks() {
+    let ask = || AskNamed {
+        project: "01J9PRJCT00000000000000000".into(),
+        ask: "01J9ASK0000000000000000001".into(),
+    };
+    let marks = Marks {
+        away: Some(Away { since: 5 }),
+        snoozed: vec![Snoozed {
+            project: ask().project,
+            ask: ask().ask,
+            until: None,
+        }],
+        seen: vec![ask()],
+        ..Marks::default()
+    };
+
+    let at_1_2 = marks.clone().known_at(2);
+    let at_1_3 = marks.clone().known_at(3);
+
+    assert_eq!(
+        at_1_2,
+        Marks {
+            away: Some(Away { since: 5 }),
+            ..Marks::default()
+        }
+    );
+    assert_eq!(at_1_3, marks);
 }

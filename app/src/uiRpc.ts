@@ -5480,6 +5480,12 @@ export type ChatNoticed = {
 	 *  one is found.
 	 */
 	lock_unread: RepoLockUnread[],
+	/**
+	 *  **The newest run its runner refused of a program its persona declares no tool for**
+	 *  (#9736), with the line that would declare it: a standing fault its pane says in a Notice
+	 *  until it is dismissed or the chat closes. One per chat, so a runner can't fill the window.
+	 */
+	undeclared: UndeclaredProgram | null,
 };
 
 /**  A chat on a device, as its row names it. */
@@ -16631,8 +16637,17 @@ export type SentSoFar = {
 	mib: number,
 	/**  The MiB the send carries in all, rounded up. */
 	of_mib: number,
+	/**
+	 *  The KiB it carries in all, rounded down: what says it is large enough to show, as its
+	 *  bytes do, where its rounded-up MiB would show a send under two MiB (#9928).
+	 */
+	of_kib: number,
 	/**  Whether every byte of it has gone. */
 	all: boolean,
+	/**  The KiB it moves a second, over the time it has run, once that is known (#9928). */
+	kib_per_second: number | null,
+	/**  The seconds it needs yet to move the rest, at that rate (#9928). */
+	needs_secs: number | null,
 };
 
 /**  One session record, as the palette and the Sessions panel name it. */
@@ -18863,6 +18878,11 @@ export type StartStep = {
 	name: string,
 	/**  How much of its send has gone, where it is a send. */
 	sent: SentSoFar | null,
+	/**
+	 *  The seconds until its wait gives up, where it has one (#9928): a send's share of its
+	 *  pool's Longest code send.
+	 */
+	gives_up_secs: number | null,
 };
 
 /**  A chat that started: its session, and the name it was given as charter holds it. */
@@ -19964,6 +19984,27 @@ export type UnconfirmedClone = {
 	folder: string,
 	/**  The `<host>/<owner>/<repo>` the trust list holds for it. */
 	place: string,
+};
+
+/**
+ *  **A run of a program its persona declares no tool for, refused on the chat's runner**
+ *  (#9736), as its Notice shows it. Built by the app ([`purlis_core::settings::declaring`]) from
+ *  the runner's report checked field by field, under the persona of the app's own record: nothing
+ *  in it is the runner's text unchecked, and it never holds a value.
+ */
+export type UndeclaredProgram = {
+	/**  The persona whose tools the line goes under, by the app's record of the chat. */
+	persona: string,
+	/**  The program, where it is a name a tool may take. */
+	program: string | null,
+	/**  The line that declares it, where every field it needs passed. */
+	line: string | null,
+	/**  Where the line goes: the table's header, `[sandbox.personas.<persona>.tools]`. */
+	table: string,
+	/**  The project's settings file the table is in, by its name at the project's root. */
+	file: string,
+	/**  What was left out of the runner's report, and why, each in a fixed sentence. */
+	dropped: string[],
 };
 
 /**  What an undo came to. */

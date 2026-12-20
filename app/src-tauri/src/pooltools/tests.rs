@@ -583,6 +583,7 @@ fn a_run_answered_already_or_of_another_chat_is_not_answered_again() {
         vault: "team".into(),
         declared: "d".into(),
         line: "kubectl".into(),
+        caution: None,
         changed: None,
         since: 1,
         waited: false,
