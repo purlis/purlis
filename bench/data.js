@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797804519747,
+  "lastUpdate": 1797805048549,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81942,6 +81942,48 @@ window.BENCHMARK_DATA = {
             "value": 101.405544,
             "unit": "ms",
             "extra": "median of 5 runs: 101.159, 101.321, 101.406, 101.916, 103.099 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "eb360665d74af991022fcb387dad2a60fe4c7956",
+          "message": "An issue number in an ordinary commit message no longer makes the guard re-read it cold, and its verdict tests are never the clock's (#10053) (#10072)\n\n* Test: an issue number in an ordinary large body costs the whole verdict at most a second reading (#10053)\n\nOne `#` in an ordinary 64 KB commit message makes the Bash guard's whole verdict about seven\ntimes as slow as the same body without it (3.4 s against 0.47 s in an optimised build, of the\nhook's 5 s), so on a loaded machine the hook refuses an ordinary commit as out of time. The\ntest holds the ratio of the two on the thread's CPU, so neither the runner's speed nor its\nload decides it, and prints each guard family's time on a miss.\n\nPart of #10053.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9TMW9MZ8YBXSFA33S22FZM\nPurlis-Persona: steward\n\n* A guard's large-body verdict tests are never decided by the budget (#10053)\n\n`an_ordinary_large_commit_message_or_pr_body_still_passes` lifted the debug budget to one\nminute, and on loaded merge-group runners the hook ran out of it on an ordinary commit message,\nso the verdict became a refusal and dropped #10049 and #10040 from the queue. These tests say\nwhat the guard decides, not how fast: the budget is now ten minutes, more than CI gives a whole\ntest, so nextest's slow-timeout ends a hang and no verdict is the clock's. How fast the guard\ndecides is held on the CPU by purlis-core's\n`an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading`. The production\nbudgets are unchanged.\n\nPart of #10053.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9TMW9MZ8YBXSFA33S22FZM\nPurlis-Persona: steward\n\n* The guards keep sixteen readings of a large text, not four, so a `#` no longer re-reads them (#10053)\n\nThe segment readings and the heredoc layout are kept per thread, keyed by the text and the\nreading it was read on (`shellseg::reading_now`). Four was sized in #7245 for one reading's\ntexts. Since #9791 (#9831) a `#` read as word text has every nested reader read its text both\nways, so the two readings take turns, and at four each turn pushed the other reading's texts\nout and they were read again from the start. One `#` in an ordinary pull request body cost the\nwhole verdict 3.2 times its cost without one on the CPU (16 KB, bypassPermissions); through\nthe hook, a 64 KB commit message with one took 3.4 s of the Bash hook's 5 s in an optimised\nbuild against 0.47 s without. Sixteen holds the floor's two reads and the merge reading's on\neach of the four readings the `#` and comment rules ask for. A kept reading is a pure function\nof its key, so no verdict changes.\n\nCloses #10053.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9TMW9MZ8YBXSFA33S22FZM\nPurlis-Persona: steward\n\n* An ordinary large body's verdict tests are three, each well inside CI's time for a test (#10053)\n\n`an_ordinary_large_commit_message_or_pr_body_still_passes` sent twelve 64 KB lines through\nthe hook and took 222 to 250 s of the 300 CI gives a test, on runners where the debug guard reads\neach in about 18 s. It is now one test for the pull request body, one for the commit message and\none for the lines a chat holds, each sending four, with the same assertions.\n\nPart of #10053.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9TMW9MZ8YBXSFA33S22FZM\nPurlis-Persona: steward\n\n* An issue number's cost is held at 64 KB too, the size the hook's tests send (#10053)\n\nPart of #10053.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9TMW9MZ8YBXSFA33S22FZM\nPurlis-Persona: steward\n\n* An ordinary line's type is named, for clippy's type_complexity (#10053)\n\nPart of #10053.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9TMW9MZ8YBXSFA33S22FZM\nPurlis-Persona: steward\n\n* The hook's ordinary-body tests get the guard module's fifteen minutes (#10053)\n\nAfter the split, the commit message's four hook calls alone took 246 s of the 300 nextest gives\na test: a body in a double-quoted substitution is read as commands too (#7131), and what any\nordinary body costs the guard has grown since 12-05 (#10079). These tests say what the guard\ndecides, not how fast, so they get the slow-timeout the guard module in purlis-core has, and\ntheir budget (PATIENCE) is lifted to the same fifteen minutes. How fast the guard decides on\nsuch a body is held on the CPU by\n`an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading`.\n\nPart of #10053.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9TMW9MZ8YBXSFA33S22FZM\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T20:24:56Z",
+          "tree_id": "e13bc762e85f3e692fa82d9ae91bb8819cb0be80",
+          "url": "https://github.com/purlis/purlis/commit/eb360665d74af991022fcb387dad2a60fe4c7956"
+        },
+        "date": 1797805038564,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5587905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.544, 0.558, 0.559, 0.565, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.322264500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.211, 16.231, 16.322, 16.327, 16.400 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.8055295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.282, 100.416, 100.806, 101.277, 102.178 ms"
           }
         ]
       }
