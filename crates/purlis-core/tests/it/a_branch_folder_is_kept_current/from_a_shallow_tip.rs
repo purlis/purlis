@@ -1,0 +1,92 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! #10067: a runner's clone holds its tip alone (#10022), and a branch folder in it is fetched
+//! and pushed without asking the forge for the history it was cut without.
+//!
+//! git sends a shallow clone the whole history of every ref that does not descend from what it
+//! holds. A plain fetch of the remote asks for every branch, so on a forge with many branches it
+//! asked for nearly the whole repository, and `purlis worktree update --fetch-only` on a pool
+//! took longer than git's 120 s.
+
+use super::*;
+
+/// The commit of the first history of the forge, and of a branch of it that parts from `main`
+/// below the tip the clone is cut to: a ref that does not descend from what the clone holds.
+struct Below {
+    root: String,
+    side: String,
+}
+
+/// The forge with some history under `main` and a branch `old-side` that parts from it below
+/// `main`'s tip, and the world's clone made again as a runner's: `main`'s tip alone, its history
+/// cut below it, and `origin` fetching every branch, as a clone's remote does by default.
+fn a_shallow_tip(w: &World) -> Below {
+    let root = out(&w.theirs, &["rev-parse", "HEAD"]);
+    for n in 0..4 {
+        w.they_commit(&format!("history-{n}.txt"), "history\n");
+    }
+    git(&w.theirs, &["checkout", "-q", "-b", "old-side", "HEAD~2"]);
+    commit_in(&w.theirs, "side.txt", "side\n");
+    git(&w.theirs, &["push", "-q", "origin", "HEAD:old-side"]);
+    let side = out(&w.theirs, &["rev-parse", "HEAD"]);
+    git(&w.theirs, &["checkout", "-q", "main"]);
+
+    std::fs::remove_dir_all(&w.clone).unwrap();
+    let url = format!("file://{}", w.forge.display());
+    let parent = w.clone.parent().unwrap();
+    git(
+        parent,
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            "--branch",
+            "main",
+            &url,
+            w.clone.to_str().unwrap(),
+        ],
+    );
+    // `--depth` fetches one branch from then on: a runner's clone fetches them all.
+    git(&w.clone, &["remote", "set-branches", "origin", "*"]);
+    assert_eq!(
+        out(&w.clone, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+    assert!(!holds(&w.clone, &root), "the clone is cut below main's tip");
+    Below { root, side }
+}
+
+#[test]
+fn a_branch_folder_in_a_tip_alone_fetches_its_base_and_pushes_without_the_history_below_it() {
+    purlis_core::unsteered!();
+    let w = world();
+    let below = a_shallow_tip(&w);
+    let (code, cut) = add(&w, "p1", None);
+    assert_eq!(code, 0, "{cut}");
+    let piece = w.piece("p1");
+    w.they_commit("newer.txt", "newer\n");
+    let theirs = forge_has(&w, "main");
+
+    let (code, said) = update(&w, "p1", &UpdateStep::FetchOnly, &Reach::default());
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(out(&piece, &["rev-parse", "origin/main"]), theirs);
+    assert!(
+        !holds(&w.clone, &below.root),
+        "the fetch brought the history the clone was cut without"
+    );
+    assert!(
+        !holds(&w.clone, &below.side),
+        "the fetch brought a branch the folder does not read"
+    );
+
+    commit_in(&piece, "mine.txt", "mine\n");
+    let (code, said) = push(&w, "p1");
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(forge_has(&w, "p1"), out(&piece, &["rev-parse", "HEAD"]));
+    assert!(
+        !holds(&w.clone, &below.root),
+        "the push's fetch brought the history the clone was cut without"
+    );
+}
