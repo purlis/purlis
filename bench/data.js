@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797805048549,
+  "lastUpdate": 1797805576700,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81984,6 +81984,48 @@ window.BENCHMARK_DATA = {
             "value": 100.8055295,
             "unit": "ms",
             "extra": "median of 5 runs: 100.282, 100.416, 100.806, 101.277, 102.178 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9dd3dd593d69ac5e2fbc1847a8b6c6f653d70060",
+          "message": "Phone app design: navigation, chats, several computers (#9915) (#10106)\n\nThe design of the full iPhone app, as approved on 2026-12-21, and a link to it from the iPhone app's README.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKPV3E2V82PCE0EF9YNDF1\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T21:36:37Z",
+          "tree_id": "8afb2dc5d47a614d2f29379a55a0a5f4dc2b3cc3",
+          "url": "https://github.com/purlis/purlis/commit/9dd3dd593d69ac5e2fbc1847a8b6c6f653d70060"
+        },
+        "date": 1797805565717,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4435685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.440, 0.443, 0.444, 0.454, 0.465 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.710262999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.571, 16.606, 16.710, 16.743, 16.760 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.01236300000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.708, 101.334, 102.012, 102.709, 103.031 ms"
           }
         ]
       }
