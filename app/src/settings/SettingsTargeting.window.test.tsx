@@ -8,7 +8,13 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, nameOf, rootOf, settled, type Answers } from "../projectSwitch.testkit";
 import { forgetRailMode, RAIL_MODE } from "../railMode";
 import { stripNamed } from "../test-strips";
-import { chosenIn, offeredIn, pickIn, selectNamed } from "../ui/select/select.testkit";
+import {
+  chosenIn,
+  offeredIn,
+  pickIn,
+  querySelectNamed,
+  selectNamed,
+} from "../ui/select/select.testkit";
 import { forgetEntering } from "./entering";
 import { forgetGroups } from "./links";
 import { showSettings } from "./show";
@@ -178,7 +184,7 @@ describe("the Workspace select", () => {
     await palette("Project settings…");
     await settled(asked);
     await waitFor(() => expect(cover()).not.toBeNull());
-    expect(within(covering()).queryByRole("button", { name: /Workspace$/ })).toBeNull();
+    expect(querySelectNamed("Workspace", covering())).toBeNull();
   }, 60_000);
 
   it("defaults to the workspace an explicit entry names", async () => {
@@ -187,6 +193,23 @@ describe("the Workspace select", () => {
     await settled(asked);
     await waitFor(() => expect(cover()).not.toBeNull());
     expect(chosenIn(workspaceSelect())).toBe("w2");
+  }, 60_000);
+
+  it("on ⌘,, defaults to the focused workspace over the last one shown", async () => {
+    const core = await aWindow(SHAPE, ANSWERS);
+    act(() => showSettings({ level: "workspace", plane: rootOf(0), workspace: "w0" }));
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    await pickIn(workspaceSelect(), "w2");
+    await settled(core.asked);
+    fireEvent.click(within(covering()).getByRole("button", { name: "Done" }));
+    await settled(core.asked);
+
+    // ⌘, opens at the focused workspace's level, on w0, the workspace the person came from.
+    await core.say("settings-asked");
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(chosenIn(workspaceSelect())).toBe("w0");
   }, 60_000);
 
   it("else to the last one shown in that project, remembered per project", async () => {
@@ -279,6 +302,8 @@ describe("the title bar's chips while Settings shows", () => {
     await userEvent.click(chip("w1"));
     await settled(asked);
     expect(level()).toBe(`Project ${nameOf(0)}`);
+    // Dimmed, they name the work under Settings, which is on w0 still.
+    expect(litChip()).toBe("w0");
     // The press set the select, which the Workspace level then shows.
     await choose(asked, "Workspace w1");
     expect(dimmed()).toBe(0);

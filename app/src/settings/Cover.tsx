@@ -120,7 +120,6 @@ export function SettingsCover({
   }, []);
   const editing =
     level === "you" ? "you" : level === "project" ? `${plane}` : `${plane}\u0000${workspace}`;
-  const name = projectName ?? plane ?? "";
   return (
     <div className="body">
       <div className="panes">
@@ -133,7 +132,7 @@ export function SettingsCover({
           <header className="view-head">
             <h2>{SETTINGS_TITLE}</h2>
             <p data-testid="settings-editing" className="ui-text-secondary">
-              {editedBy(level, name, workspace)}
+              {editedBy(level, projectName ?? plane ?? "", workspace)}
             </p>
             {level === "workspace" && workspace !== undefined && workspaces !== undefined && (
               // Outside the page it changes, which is drawn afresh for each workspace, so the
@@ -157,7 +156,7 @@ export function SettingsCover({
                 workspace={workspace}
                 level={level}
                 onLevelChange={onLevelChange}
-                projectName={plane === undefined ? undefined : name}
+                projectName={projectName}
               />
             </ForTheTarget>
           </div>

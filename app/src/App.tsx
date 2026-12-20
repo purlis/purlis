@@ -3301,19 +3301,20 @@ function App() {
     }),
     [switchDoes, windowDoes, pickSettingsWorkspace],
   );
-  /** **The projects as the title bar draws them**: while Settings shows, the lit chip of the
-   *  project in front follows the Workspace select, so the title bar never contradicts the
-   *  header. */
+  /** **The projects as the title bar draws them**: while Settings shows at the Workspace level,
+   *  the lit chip of the project in front follows the Workspace select, so the title bar never
+   *  contradicts the header. At You and Project the chips are dimmed and name the work under
+   *  Settings, as they do outside it. */
   const switchProjectsShown = useMemo<SwitchProject[]>(
     () =>
-      !settings.shows || settingsWorkspace === undefined
+      !settings.shows || settingsLevel !== "workspace" || settingsWorkspace === undefined
         ? switchProjects
         : switchProjects.map((one) =>
             one.plane !== inFront || one.workspaces === undefined
               ? one
               : { ...one, workspaces: { ...one.workspaces, focused: settingsWorkspace } },
           ),
-    [switchProjects, settings.shows, settingsWorkspace, inFront],
+    [switchProjects, settings.shows, settingsLevel, settingsWorkspace, inFront],
   );
   /** A workspace of another project the switcher went to, focused once that project is in
    *  front and settled (`switchDoes.go`). */
