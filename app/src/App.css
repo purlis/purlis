@@ -7718,9 +7718,12 @@ nav.piece-files-head {
    Settings the whole window, so at 1024px (ADR 0054) its view is wider than the 728px above, yet
    a table there still gets less than its full width and would scroll sideways in its frame. Up
    to a view between that and the default 1280px window, where the tables keep their columns
-   (`settings-tables.e2e.ts`), a table on the page is its form too. */
+   (`settings-tables.e2e.ts`), a table on the page is its form too. Only under the cover, whose
+   width it answers to: a page drawn elsewhere, as a story draws it, keeps the 728px rule. */
 @container settings-view (max-width: 1100px) {
-  .ui-settings-page .ui-setting-control:has([data-scope="table"][data-part="frame"]) {
+  [data-settings-cover]
+    .ui-settings-page
+    .ui-setting-control:has([data-scope="table"][data-part="frame"]) {
     max-inline-size: 31rem;
   }
 }
