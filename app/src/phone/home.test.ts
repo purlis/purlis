@@ -67,7 +67,12 @@ const CHAT: Required<Record<keyof Chat, true>> = {
   project_name: true,
 };
 const FINISHED: Required<Record<keyof Finished, true>> = { chat: true, says: true, at: true };
-const MARKS: Required<Record<keyof Marks, true>> = { quiet: true, away: true };
+const MARKS: Required<Record<keyof Marks, true>> = {
+  quiet: true,
+  away: true,
+  snoozed: true,
+  seen: true,
+};
 const REPORT: Required<Record<keyof Report, true>> = { text: true, at: true };
 const CHANGES: Required<Record<keyof Changes, true>> = { base: true, files: true };
 const FILE: Required<Record<keyof ChangedFile, true>> = {
