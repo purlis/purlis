@@ -1197,7 +1197,12 @@ mod cases {
             },
             Result::is_ok,
         );
-        assert_eq!(queued, Ok(()), "every answer, in order: {said:#?}");
+        // A live queue's place is whatever it is that night: only that it took it is pinned.
+        assert_eq!(
+            queued.map(|_| ()),
+            Ok(()),
+            "every answer, in order: {said:#?}"
+        );
         spent(&over);
     }
 
@@ -6855,7 +6860,7 @@ mod merge_answer_scenes {
             };
             assert_eq!(
                 backend.enqueue_at(&me, "acme/api", &pr(), HEAD, &how_to),
-                Ok(())
+                Ok(purlis_core::forge::pr::Enqueued { position: Some(1) })
             );
             check();
         }

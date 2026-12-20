@@ -355,11 +355,13 @@ fn merged_as_asked() -> Result<super::Pressed, super::Refused> {
     })
 }
 
-/// What a press that put request 12 in main's merge queue returns (#9920).
+/// What a press that put request 12 in main's merge queue returns (#9920): at the place the
+/// forge contract's recording of GitHub's enqueue names, first (#9949).
 fn queued_as_asked() -> Result<super::Pressed, super::Refused> {
     Ok(super::Pressed {
         told: Told::Queued {
             base: "main".to_owned(),
+            position: Some(1),
         },
         surprise: None,
     })
@@ -939,6 +941,73 @@ fn a_press_on_a_repo_with_a_merge_queue_queues_it_at_the_asks_head_through_the_f
         0,
         "every recorded call was made, and no merge past the queue was asked: {:?}",
         transport.unspent()
+    );
+}
+
+/// #9949: GitHub answered the enqueue with no queue entry, and a read after would say the
+/// request conflicts. Whether it was queued is not known, so the ask is not put away as a
+/// conflict: it waits, and the chat is told the forge did not say whether it was done, never
+/// that it refused.
+#[test]
+fn a_press_github_answers_with_no_queue_entry_is_told_as_unconfirmed_not_as_a_conflict() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    let mut exchanges = vec![github_pull_into("main")];
+    exchanges.extend(github_contract("lands_through_queue"));
+    exchanges.push(github_pull_into("main"));
+    let mut enqueue = github_contract("enqueue_at");
+    enqueue[1]["reply"]["out"] = serde_json::json!(
+        serde_json::json!({"data": {"enqueuePullRequest": {"mergeQueueEntry": null}}}).to_string()
+    );
+    exchanges.extend(enqueue);
+    let mut conflicting = github_pull_into("main");
+    conflicting["reply"]["out"] = serde_json::json!(
+        serde_json::json!({"number": 12, "title": "Add the parser", "user": {"login": "octo"},
+            "head": {"sha": HEAD}, "state": "open", "mergeable": false,
+            "mergeable_state": "dirty",
+            "base": {"ref": "main", "repo": {"allow_merge_commit": true}}})
+        .to_string()
+    );
+    exchanges.push(conflicting);
+    let transport = recorded(exchanges);
+    asked_once_more(&project);
+    let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+    let put_away = std::cell::Cell::new(false);
+
+    let pressed = super::press(
+        &project.holds,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &backend_of,
+        &|| {},
+        &|_, _| put_away.set(true),
+    );
+
+    let Err(super::Refused {
+        said,
+        told: Some(Told::Unconfirmed { why }),
+    }) = &pressed
+    else {
+        panic!("told as not confirmed: {pressed:?}");
+    };
+    assert!(why.contains("no merge queue entry"), "{why}");
+    assert!(
+        said.starts_with("the forge did not say whether it was done:"),
+        "{said}"
+    );
+    assert!(!put_away.get(), "never put away as a conflict");
+    assert_eq!(project.holds.every().len(), 1, "the ask waits");
+    assert_eq!(
+        transport.unspent().len(),
+        1,
+        "its mergeability was not read again"
     );
 }
 
@@ -2260,7 +2329,7 @@ fn a_request_is_kept_as_queued_before_its_ask_goes() {
     // The core takes the ask away only once this has answered.
     assert_eq!(
         forge.land(&request_at(HEAD), false, mergehold::LandAs::Merge),
-        Ok(mergehold::Merged::Queued)
+        Ok(mergehold::Merged::Queued { position: Some(1) })
     );
     assert_eq!(waits(&project), Some(MergeWaits::Queued));
 }
@@ -2885,6 +2954,7 @@ fn a_press_that_queues_tells_its_chat_queued_and_then_merged_once() {
         assert_eq!(pressed_through(&project, exchanges), Ok(None));
         let queued = Told::Queued {
             base: "main".to_owned(),
+            position: Some(1),
         };
         assert_eq!(
             told_to_4(&project),
@@ -3086,6 +3156,7 @@ fn one_open_read_of_a_queued_request_tells_nothing_and_its_merge_after_is_told()
     assert_eq!(pressed_through(&project, exchanges), Ok(None));
     let queued = Told::Queued {
         base: "main".to_owned(),
+        position: Some(1),
     };
 
     *project.landing.lock().unwrap() = Some(Landing::Open);
