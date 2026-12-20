@@ -74,6 +74,7 @@ pub(crate) const GITLAB_SCENES: &[&str] = &[
     "publishing",
     "tags",
     "tags_nested",
+    "tags_overlap",
     "group_maintainer",
     "instance_admin",
     "owner",
@@ -958,7 +959,11 @@ mod gitlab {
         for how in HOWS {
             assert_eq!(
                 lock_of("maintainers", how, &[]).state,
-                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
+                with_the_person(vec![
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                    Gap::NestedTagsUnconfirmed
+                ])
             );
         }
     }
@@ -974,6 +979,7 @@ mod gitlab {
                     past(main_rule(), role("developer"), BypassMode::PullRequest),
                     maintainers(main_rule()),
                     maintainers(tags_rule()),
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -988,7 +994,11 @@ mod gitlab {
             assert_eq!(
                 lock_of("no_one", how, &[]).state,
                 LockState::NotLocked {
-                    open: vec![maintainers(main_rule()), maintainers(tags_rule())],
+                    open: vec![
+                        maintainers(main_rule()),
+                        maintainers(tags_rule()),
+                        Gap::NestedTagsUnconfirmed,
+                    ],
                     accepted: Vec::new(),
                 }
             );
@@ -1008,6 +1018,7 @@ mod gitlab {
                     maintainers(main_rule()),
                     past(tags_rule(), role("admin"), BypassMode::Always),
                     maintainers(tags_rule()),
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -1027,6 +1038,7 @@ mod gitlab {
                     ),
                     maintainers(main_rule()),
                     maintainers(tags_rule()),
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -1046,6 +1058,7 @@ mod gitlab {
                     ),
                     maintainers(main_rule()),
                     maintainers(tags_rule()),
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -1061,6 +1074,7 @@ mod gitlab {
                     past(main_rule(), Actor::DeployKey(9), BypassMode::Always),
                     maintainers(main_rule()),
                     maintainers(tags_rule()),
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -1077,6 +1091,7 @@ mod gitlab {
                     Gap::DefaultBranchNotLocked {
                         branch: "main".to_owned()
                     },
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -1109,6 +1124,7 @@ mod gitlab {
                             pattern: "release/*".to_owned(),
                         },
                     },
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -1135,6 +1151,7 @@ mod gitlab {
                             pattern: "release/*".to_owned(),
                         },
                     },
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -1172,6 +1189,7 @@ mod gitlab {
             maintainers(exact),
             maintainers(team.clone()),
             maintainers(tags_rule()),
+            Gap::NestedTagsUnconfirmed,
         ];
         for how in HOWS {
             let state = lock::read(
@@ -1209,6 +1227,7 @@ mod gitlab {
                             pattern: "release/*".to_owned(),
                         },
                     },
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -1238,6 +1257,53 @@ mod gitlab {
         }
     }
 
+    /// **GitLab's `*` may stop at a `/`** (#10046): GitLab documents its `*` as running past
+    /// one, but no answer recorded from a GitLab shows it, so a `*` tag rule covers every tag
+    /// only on a reading the lock never takes on a guess. The gap names it, and the lock is not
+    /// locked until the person accepts it.
+    #[test]
+    fn a_gitlab_star_tag_rule_names_tags_holding_a_slash_as_unconfirmed() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let state = lock_of("maintainers", how, &[]).state;
+            let LockState::NotLocked { open, .. } = &state else {
+                panic!("{state:?} is not not locked");
+            };
+            assert!(open.contains(&Gap::NestedTagsUnconfirmed), "{open:?}");
+        }
+    }
+
+    /// **Every tag rule's creators count where `*` covers the tags** (#10046): GitLab grants a
+    /// tag's creation where any rule that names it allows it, so with `*` for Maintainers and
+    /// `v*` for Developers, the Developers may still create protected tags. A reading that
+    /// counted only `*`'s creators named the Maintainers alone.
+    #[test]
+    fn overlapping_gitlab_tag_rules_count_every_rules_creators_where_star_covers_the_tags() {
+        purlis_core::unsteered!();
+        let v_rule = (
+            ruleset(
+                RulesetId::Pattern("v*".to_owned()),
+                Level::Repository,
+                Target::Tag,
+                "protected tags v*",
+            ),
+            covers(&["~ALL"]),
+        );
+        for how in HOWS {
+            let state = lock_of("tags_overlap", how, &[]).state;
+            let LockState::NotLocked { open, .. } = &state else {
+                panic!("{state:?} is not not locked");
+            };
+            for gap in [
+                past(v_rule.clone(), role("developer"), BypassMode::Always),
+                maintainers(tags_rule()),
+                Gap::NestedTagsUnconfirmed,
+            ] {
+                assert!(open.contains(&gap), "{gap:?} not in {open:?}");
+            }
+        }
+    }
+
     /// The sign-in's role is the higher of its project's and its group's: a Developer of the
     /// project who is a Maintainer of its group is past a rule for Maintainers.
     #[test]
@@ -1246,7 +1312,11 @@ mod gitlab {
         for how in HOWS {
             assert_eq!(
                 lock_of("group_maintainer", how, &[]).state,
-                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
+                with_the_person(vec![
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                    Gap::NestedTagsUnconfirmed
+                ])
             );
         }
     }
@@ -1258,7 +1328,11 @@ mod gitlab {
         for how in HOWS {
             assert_eq!(
                 lock_of("instance_admin", how, &[]).state,
-                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
+                with_the_person(vec![
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                    Gap::NestedTagsUnconfirmed
+                ])
             );
         }
     }
@@ -1270,7 +1344,11 @@ mod gitlab {
         for how in HOWS {
             assert_eq!(
                 lock_of("owner", how, &[]).state,
-                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
+                with_the_person(vec![
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                    Gap::NestedTagsUnconfirmed
+                ])
             );
         }
     }
@@ -1376,6 +1454,7 @@ mod gitlab {
                     Gap::GroupBranchRulesUnread {
                         group: named(7, "acme"),
                     },
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -1401,6 +1480,7 @@ mod gitlab {
                         covers(&["refs/heads/nightly"]),
                     )),
                     maintainers(tags_rule()),
+                    Gap::NestedTagsUnconfirmed,
                 ])
             );
         }
@@ -1465,7 +1545,13 @@ mod gitlab {
         }
 
         fn with(more: Vec<Gap>) -> LockState {
-            with_the_person(the_rules_gaps().into_iter().chain(more).collect())
+            with_the_person(
+                the_rules_gaps()
+                    .into_iter()
+                    .chain(more)
+                    .chain([Gap::NestedTagsUnconfirmed])
+                    .collect(),
+            )
         }
 
         fn variable(key: &str, scope: &str) -> Gap {
@@ -2081,6 +2167,7 @@ mod agreeing {
         ("gitlab", "publishing", Seen::None),
         ("gitlab", "tags", Seen::Protects),
         ("gitlab", "tags_nested", Seen::Protects),
+        ("gitlab", "tags_overlap", Seen::Protects),
         ("gitlab", "group_maintainer", Seen::Protects),
         ("gitlab", "instance_admin", Seen::Protects),
         ("gitlab", "owner", Seen::Protects),

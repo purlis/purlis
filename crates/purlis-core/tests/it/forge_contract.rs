@@ -2646,6 +2646,9 @@ const SCENES: &[(&str, &str, &str)] = &[
     ("gitlab", "forge_protects_branch", "failed"),
     ("gitlab", "forge_protects_branch", "forbidden"),
     ("gitlab", "forge_protects_branch", "forbidden_new"),
+    ("gitlab", "forge_protects_branch", "paged"),
+    ("gitlab", "forge_protects_branch", "group_new"),
+    ("gitlab", "forge_protects_branch", "group_made"),
     ("github", "keep_images", "first"),
     ("github", "keep_images", "planted"),
     ("github", "keep_images", "merge"),
@@ -6644,6 +6647,53 @@ mod forge_protects_branch_scenes {
             let (backend, me, check) = scene("gitlab", "forbidden", how);
             assert_eq!(
                 backend.forge_protects_branch(&me, "acme/api", "hotfix/1"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// **Where GitLab's rules end is its `x-next-page` to say** (#10046): a host may serve
+    /// fewer rules a page than the 100 asked, and a wildcard on a later page still covers the
+    /// branch. A reader that took the short first page as the whole list read it as open.
+    #[test]
+    fn a_gitlab_wildcard_on_a_later_page_of_rules_protects_the_branch() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "paged", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// **A project in a group may answer to the group's rules** (#10046), which its own list may
+    /// leave out: the lock names them unread, and so a name not made yet, which no rule of the
+    /// project's covers, has unreadable rules, and the route refuses the push. Never open.
+    #[test]
+    fn in_a_group_a_gitlab_name_not_made_yet_no_project_rule_covers_has_unreadable_rules() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_new", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Unreadable)
+            );
+            check();
+        }
+    }
+
+    /// In a group, a branch already made that no rule of the project's covers is read by its own
+    /// `protected`, which GitLab works out from every rule, the group's included (#10046).
+    #[test]
+    fn in_a_group_a_gitlab_branch_a_group_rule_protects_reads_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_made", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
                 Ok(BranchRules::Protected)
             );
             check();

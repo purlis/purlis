@@ -954,8 +954,11 @@ pub trait Requests {
     /// - GitHub: the rules its rulesets give the branch (`rules/branches/{branch}`, which applies
     ///   each ruleset's patterns itself) where one restricts who makes, updates or merges it, or
     ///   any classic branch protection of the branch (`branches/{branch}/protection`).
-    /// - GitLab: any protected branch rule whose name covers it (`protected_branches`, an
-    ///   inherited group rule included), matched as GitLab matches a wildcard: `*` alone.
+    /// - GitLab: any protected branch rule of the project's whose name covers it
+    ///   (`protected_branches`, every page), matched as GitLab matches a wildcard: `*` alone. In
+    ///   a project in a group, whose group's rules the list may leave out (#10046), a branch no
+    ///   rule of the project's covers answers by its own `protected`, and a name not made yet is
+    ///   [`BranchRules::Unreadable`].
     ///
     /// **Strict**: a read that fails, and an answer purlis cannot read whole, is an error, never
     /// "not protected"; the route refuses the push on it. The one exception is GitLab's `401` or

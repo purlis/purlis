@@ -2288,13 +2288,13 @@ impl ForgeRoutes {
         let unread = self.forge_rules_unread(project);
         if !unread.is_empty() {
             row.detail.push_str(&format!(
-                "; the sign-in could not read the forge's own branch rules of {}, so a \
-                 chat makes no new branch there",
+                "; purlis could not read every forge branch rule of {} (a sign-in below \
+                 Maintainer, or a GitLab group's rules), so a chat makes no new branch there",
                 unread.join(", ")
             ));
             row.hint = "a forge rule may let this sign-in's role push a name it covers, so \
-                        purlis can't tell a new branch is safe: sign in as a Maintainer, or \
-                        make the branch and let the chat push it"
+                        purlis can't tell a new branch is safe: make the branch and let the chat \
+                        push it, or sign in as a Maintainer where the sign-in is below one"
                 .to_owned();
         }
         row
