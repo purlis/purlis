@@ -2450,6 +2450,10 @@ mod write_answer_tests {
         Reply::of(code, out.to_owned(), err.to_owned())
     }
 
+    /// One case of the table: its name, whether the write is GraphQL's, what came back, and the
+    /// failure's kind and whether it may have been made.
+    type Row = (&'static str, bool, Result<Reply, NoAnswer>, Failure, bool);
+
     /// **#10062, item 5: how each failure of a merge or enqueue write is read.** A write that may
     /// still have been made (no answer, a failure or timeout on the forge's side, an answer that
     /// does not say it was done) is never read as the forge's refusal; one the forge refused
@@ -2463,7 +2467,7 @@ mod write_answer_tests {
         let mixed =
             r#"{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"a"},{"message":"b"}]}"#;
         let spent = [("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "99")];
-        let rows: Vec<(&str, bool, Result<Reply, NoAnswer>, Failure, bool)> = vec![
+        let rows: Vec<Row> = vec![
             // The native transport, by status.
             (
                 "502",
