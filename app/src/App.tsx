@@ -2572,8 +2572,9 @@ function App() {
     const usual =
       pane?.querySelector<HTMLElement>(`[${CHAT_KEYBOARD}] textarea`) ??
       pane?.querySelector<HTMLElement>('[data-scope="view-frame"][data-part="root"]') ??
+      // Only what Tab reaches: an element of tabindex -1 is for a script to focus, never a
+      // place the keyboard is left on.
       pane?.querySelector<HTMLElement>('button, [tabindex]:not([tabindex="-1"])') ??
-      pane?.querySelector<HTMLElement>("[tabindex]") ??
       slot?.querySelector<HTMLElement>(`[${CHAT_KEYBOARD}] textarea`);
     usual?.focus({ preventScroll: true });
   }, [covered]);

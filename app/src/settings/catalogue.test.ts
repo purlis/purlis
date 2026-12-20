@@ -103,7 +103,14 @@ function built(level: "project" | "workspace"): Map<string, string> {
 describe("the catalogue of Settings groups", () => {
   it("holds the You level's groups, in its order, with the other words each is found by", () => {
     // The palette reads `also` here and the Settings filter reads the builder's: one list.
-    expect(SETTINGS_GROUPS.you.map(({ widensReach: _, ...one }) => one)).toEqual(
+    // Whether a group widens reach is the catalogue's own mark, tested below.
+    expect(
+      SETTINGS_GROUPS.you.map((one) => {
+        const kept: Partial<typeof one> = { ...one };
+        delete kept.widensReach;
+        return kept;
+      }),
+    ).toEqual(
       youGroups().map(({ id, label, also }) =>
         also === undefined ? { id, label } : { id, label, also },
       ),

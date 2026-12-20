@@ -135,9 +135,15 @@ export function SettingsCover({
   const [handNews, setHandNews] = useState("");
   if (handAt.plane !== plane || handAt.count !== handNow) {
     setHandAt({ plane, count: handNow });
-    // Another project's count, after a retarget, is no arrival.
-    if (handAt.plane === plane)
-      setHandNews(handNow > 0 ? handSaid(handNow, hand?.chats) : "Nothing waits on you");
+    // Another project's count, after a retarget, is no arrival: what was said for the project
+    // before is cleared, so the same words after a later change are said again.
+    setHandNews(
+      handAt.plane !== plane
+        ? ""
+        : handNow > 0
+          ? handSaid(handNow, hand?.chats)
+          : "Nothing waits on you",
+    );
   }
   const editing =
     level === "you" ? "you" : level === "project" ? `${plane}` : `${plane}\u0000${workspace}`;
@@ -157,7 +163,9 @@ export function SettingsCover({
             </h2>
             <Button onPress={onDone}>Done</Button>
             {said}
-            <p className="sr-only" role="status" aria-live="polite" aria-label="Needs you">
+            {/* No name of its own: a named live region may be read out by its name, not the
+                count it says. */}
+            <p className="sr-only" role="status" aria-live="polite">
               {handNews}
             </p>
           </header>

@@ -141,7 +141,6 @@ afterEach(() => {
 const nav = () => screen.getByRole("navigation", { name: "Groups" });
 const level = (name: string) => screen.getByRole("radio", { name });
 
-/** The keyboard is on the group nav's current group, named `group` when given. */
 /** The keyboard is on Settings' own heading (#10000), the nav's current group named `group`. */
 async function onTheHeading(group?: string) {
   await waitFor(() => {

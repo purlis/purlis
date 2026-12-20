@@ -91,6 +91,13 @@ const covering = () => {
   if (found === null) throw new Error("Settings is not shown");
   return found;
 };
+/** Where Settings says the hand's count aloud: the live region in its head, which has no name
+ *  of its own, so a screen reader reads out the count and not a label. */
+const handNews = () => {
+  const found = covering().querySelector<HTMLElement>('.view-head > [role="status"]');
+  if (found === null) throw new Error("Settings has no live region for the hand");
+  return found;
+};
 /** The level Settings shows, by the switcher's checked radio. */
 const level = () =>
   within(covering())
@@ -658,6 +665,25 @@ describe("focus on leaving", () => {
 
     await waitFor(() => expect(inTheFocusedPane()).toBe(true));
   }, 60_000);
+
+  it("never lands on what only a script may focus, in a pane with nothing else to focus", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    const pane = document.querySelector<HTMLElement>(".pane-frame[data-focused], .pane.focused");
+    if (pane === null) throw new Error("no focused pane");
+    // Only a script may focus what is left in the pane: its controls are out of reach.
+    for (const one of pane.querySelectorAll<HTMLElement>("button, [tabindex]")) {
+      if (one.getAttribute("tabindex") !== "-1") one.setAttribute("tabindex", "-1");
+      if (one instanceof HTMLButtonElement)
+        one.replaceWith(Object.assign(document.createElement("span"), { tabIndex: -1 }));
+    }
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await done(asked);
+
+    expect(pane.contains(document.activeElement)).toBe(false);
+  }, 60_000);
 });
 
 describe("focus mode", () => {
@@ -744,6 +770,31 @@ describe("the Esc ladder", () => {
     await userEvent.keyboard("{Escape}");
     await settled(asked);
     expect(cover()).toBeNull();
+  }, 60_000);
+
+  it("puts the raw editor away with its draft kept, to be found again on re-opening", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+    const file = () =>
+      within(within(covering()).getByRole("navigation", { name: "Edit as TOML" })).getByRole(
+        "button",
+        { name: "charter.toml" },
+      );
+    const editor = () =>
+      within(covering()).findByRole("textbox", { name: "charter.toml, as TOML" });
+    await userEvent.click(file());
+    await userEvent.type(await editor(), "# a draft not yet saved");
+    expect(await editor()).toHaveTextContent("# a draft not yet saved");
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(within(covering()).queryByRole("textbox", { name: "charter.toml, as TOML" })).toBeNull();
+    expect(cover()).not.toBeNull();
+
+    await userEvent.click(file());
+    expect(await editor()).toHaveTextContent("# a draft not yet saved");
   }, 60_000);
 
   it("closes a select's open list first, as its own rung", async () => {
@@ -1123,13 +1174,58 @@ describe("the needs-you hand and ⇧⌘I", () => {
     await palette("Settings…");
     await settled(core.asked);
     await waitFor(() => expect(cover()).not.toBeNull());
-    const said = within(covering()).getByRole("status", { name: "Needs you" });
+    const said = handNews();
+    // No name of its own, so a screen reader reads the count rather than a label.
+    expect(said).toHaveAccessibleName("");
     expect(said).toHaveTextContent("");
 
     waiting = 2;
     await core.say(ASKS_CHANGED, { plane: rootOf(0) });
 
     await waitFor(() => expect(said).toHaveTextContent("2 things wait on you"));
+  }, 60_000);
+
+  it("a retarget says nothing, and clears what was said for the project before", async () => {
+    let waiting = 1;
+    const ask = (session: number) => ({
+      session,
+      ask: `question:${session}`,
+      says: "Waiting on your reply",
+      options: [],
+      source: "question",
+      chain: [`steward ${session}`],
+      answer: { via: "in-its-pane" },
+    });
+    const core = await aWindow(WAITING, {
+      ...SETTINGS,
+      asks_waiting: (given) => ({
+        plane: given.plane,
+        asks: given.plane === rootOf(0) ? [5, 4, 3].slice(0, waiting).map(ask) : [],
+      }),
+    });
+    await palette("Settings…");
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    waiting = 2;
+    await core.say(ASKS_CHANGED, { plane: rootOf(0) });
+    await waitFor(() => expect(handNews()).toHaveTextContent("2 things wait on you"));
+
+    fireEvent.click(projectTab(1));
+    await settled(core.asked);
+    expect(projectInFront()).toBe(nameOf(1));
+    expect(handNews()).toHaveTextContent("");
+    fireEvent.click(projectTab(0));
+    await settled(core.asked);
+    expect(projectInFront()).toBe(nameOf(0));
+    expect(handNews()).toHaveTextContent("");
+
+    // A later change is said again, even in words said before the retarget.
+    waiting = 3;
+    await core.say(ASKS_CHANGED, { plane: rootOf(0) });
+    await waitFor(() => expect(handNews()).toHaveTextContent("3 things wait on you"));
+    waiting = 2;
+    await core.say(ASKS_CHANGED, { plane: rootOf(0) });
+    await waitFor(() => expect(handNews()).toHaveTextContent("2 things wait on you"));
   }, 60_000);
 
   it("⇧⌘I closes Settings and opens the Asks", async () => {
