@@ -653,6 +653,7 @@ impl State {
                     }
                     Moved::FinishedGone { chat } => view.finished.retain(|one| one.chat != chat),
                     Moved::Marks(marks) => view.marks = marks,
+                    Moved::Projects(_) => {}
                 }
                 self.viewed(now, step);
             }

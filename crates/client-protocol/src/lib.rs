@@ -36,14 +36,21 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// and projects, finished work and the person's marks in the snapshot, and a chat's report and
 /// changes read one at a time ([`ReadOf`]). 1.3 (#9757): the asks seen and snoozed among the
 /// marks ([`Marks::seen`], [`Marks::snoozed`]), and a mark of an ask carried out
-/// ([`Doing::Mark`]).
-pub const VERSION: (u16, u16) = (1, 3);
+/// ([`Doing::Mark`]). 1.4 (#10098): what the phone's Chats tab needs, each optional: on a chat
+/// its workspace, the chat that started it, its kind, its Chat state, when it last did
+/// something, its last line, its persona, harness and branch and how much it changed
+/// ([`ChatShown`]); on an ask the chat that asks ([`AskShown::ask_chat`]); in the snapshot the
+/// projects and the computer's name ([`Snapshot::projects`], [`Snapshot::home_name`]).
+pub const VERSION: (u16, u16) = (1, 4);
 
 /// The version whose home sends names, finished work and marks, and answers a read (#9913).
 pub const READS: (u16, u16) = (1, 2);
 
 /// The version whose home sends the asks seen and snoozed, and carries out a mark (#9757).
 pub const MARKS: (u16, u16) = (1, 3);
+
+/// The version whose home sends what the Chats tab needs, and the projects (#10098).
+pub const CHATS: (u16, u16) = (1, 4);
 
 /// The most bytes a client's frame is: an action's words and its names. A longer one ends the
 /// link.
@@ -189,6 +196,48 @@ pub enum FromHome {
     ReadAnswer { id: u64, read: Box<Reading> },
 }
 
+impl FromHome {
+    /// **This frame as a client of `minor` is sent it**, with only what that client's version
+    /// has, or none where it knows no such frame. What a version does not have is never sent to
+    /// a client of it, so a home sends nothing a client has no rule to show.
+    pub fn known_at(self, minor: u16) -> Option<Self> {
+        Some(match self {
+            Self::Snapshot(snapshot) => Self::Snapshot(snapshot),
+            Self::Change(change) => {
+                if !change.moved.known_at(minor) {
+                    return None;
+                }
+                let Change {
+                    epoch,
+                    revision,
+                    now,
+                    moved,
+                } = *change;
+                Self::Change(Box::new(Change {
+                    epoch,
+                    revision,
+                    now,
+                    moved,
+                }))
+            }
+            Self::Acted { id, acted } => {
+                let Acted { class, outcome } = *acted;
+                let outcome = match outcome {
+                    Outcome::Changed { ask } => Outcome::Changed {
+                        ask,
+                    },
+                    outcome => outcome,
+                };
+                Self::Acted {
+                    id,
+                    acted: Box::new(Acted { class, outcome }),
+                }
+            }
+            frame @ Self::ReadAnswer { .. } => frame,
+        })
+    }
+}
+
 /// **What a client draws its first screen from.**
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -210,6 +259,45 @@ pub struct Snapshot {
     /// The person's marks, as the computer has them (1.2).
     #[serde(default, skip_serializing_if = "Marks::is_empty")]
     pub marks: Marks,
+    /// Each project a window of the home shows, with or without a chat now (1.4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ProjectShown>,
+    /// The computer's name, as the person named it there (1.4). None where the home cannot
+    /// read one. Never the names the home is found by on a network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_name: Option<String>,
+}
+
+impl Snapshot {
+    /// This snapshot as a client of `minor` is sent it: one before 1.3 knows no seen or snoozed
+    /// marks, and one before 1.4 nothing of what the Chats tab needs.
+    pub fn known_at(mut self, minor: u16) -> Self {
+        self.marks = std::mem::take(&mut self.marks).known_at(minor);
+        if minor < CHATS.1 {
+            self.projects = Vec::new();
+            self.home_name = None;
+            self.chats = self
+                .chats
+                .into_iter()
+                .map(|chat| chat.known_at(minor))
+                .collect();
+            self.asks = self
+                .asks
+                .into_iter()
+                .map(|ask| ask.known_at(minor))
+                .collect();
+        }
+        self
+    }
+}
+
+/// **A project a window of the home shows** (1.4), by its id and its name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectShown {
+    pub project: String,
+    /// Its name, as the window shows it, masked. None where it could not be masked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// **A chat that finished a turn** and waits for the person (1.2).
@@ -288,7 +376,7 @@ pub struct Away {
 }
 
 /// A chat, in summary.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatShown {
     /// Its id.
     pub chat: String,
@@ -313,6 +401,78 @@ pub struct ChatShown {
     /// takes no message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<String>,
+    /// The workspace it works in, by the name it is filed under, which [`Doing::Start`] names
+    /// (1.4). None for a chat at the project's root, or where the name could not be sent whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    /// That workspace's name, as the window shows it, masked (1.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
+    /// The chat that started it, by its id (1.4). None for a chat the person started, or one
+    /// whose starter is no longer listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// `chat` or `task` (1.4): a task owes the chat that started it a report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Its Chat state (1.4, ADR 0121 decision 17), as the window's mark has it: `needs`,
+    /// `stuck`, `failed`, `working`, `waiting`, `idle`, `ended` or `cant-tell`. None where the
+    /// home does not know it. A client draws a word it does not know as [`Self::state`] says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_state: Option<String>,
+    /// When it last did something, in the home's time (1.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<u64>,
+    /// The first line of what it said last, masked (1.4). None where a phone may not be shown
+    /// what it said, or the line could not be masked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    /// The persona it runs as, by name (1.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
+    /// The harness it runs in, by name (1.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    /// The branch of its own it works on, masked (1.4). None where it works on none, or a
+    /// phone may not be shown what it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// How much that branch changed against the branch it was cut from (1.4). None where the
+    /// home does not know it without reading the whole change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<ChangedShown>,
+}
+
+impl ChatShown {
+    /// This chat as a client of `minor` is sent it: one before 1.4 is sent nothing of what the
+    /// Chats tab needs.
+    pub fn known_at(self, minor: u16) -> Self {
+        if minor >= CHATS.1 {
+            return self;
+        }
+        Self {
+            workspace: None,
+            workspace_name: None,
+            parent: None,
+            kind: None,
+            chat_state: None,
+            last: None,
+            line: None,
+            persona: None,
+            harness: None,
+            branch: None,
+            changed: None,
+            ..self
+        }
+    }
+}
+
+/// **How much a chat's branch changed** (1.4): files, and lines added and taken away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedShown {
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
 }
 
 /// An ask a chat waits on, as this client may be shown it.
@@ -344,6 +504,22 @@ pub struct AskShown {
     /// When its wait ended unanswered: an answer is then kept for the chat's same request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timed_out: Option<u64>,
+    /// The chat that asks, by its id (1.4). None where it is not listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_chat: Option<String>,
+}
+
+impl AskShown {
+    /// This ask as a client of `minor` is sent it: one before 1.4 is sent no asking chat's id.
+    pub fn known_at(self, minor: u16) -> Self {
+        if minor >= CHATS.1 {
+            return self;
+        }
+        Self {
+            ask_chat: None,
+            ..self
+        }
+    }
 }
 
 /// One answer an ask offers this client.
@@ -389,6 +565,8 @@ pub enum Moved {
     FinishedGone { chat: String },
     /// The person's marks are now these (1.2).
     Marks(Marks),
+    /// The projects are now these (1.4).
+    Projects(Vec<ProjectShown>),
 }
 
 impl Moved {
@@ -397,6 +575,17 @@ impl Moved {
         match self {
             Self::Finished(_) | Self::FinishedGone { .. } | Self::Marks(_) => minor >= READS.1,
             _ => true,
+        }
+    }
+
+    /// This change as a client of `minor` is sent it, where it [knows it](Self::known_at): its
+    /// marks, its chat and its ask with only the fields that client's version has.
+    pub fn as_known_at(self, minor: u16) -> Self {
+        match self {
+            Self::Marks(marks) => Self::Marks(marks.known_at(minor)),
+            Self::Chat(chat) => Self::Chat(Box::new(chat.known_at(minor))),
+            Self::Ask(ask) => Self::Ask(Box::new(ask.known_at(minor))),
+            moved => moved,
         }
     }
 }

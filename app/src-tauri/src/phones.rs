@@ -360,6 +360,45 @@ impl purlis_host::phones::route::OnThisMachine for Here {
     fn unhidden(&self, line: &str) -> String {
         unhidden(line)
     }
+
+    /// The name the person gave this computer in its own settings (#10098): macOS's computer
+    /// name, or a Linux machine's pretty host name and else its host name.
+    fn computer_name(&self) -> Option<String> {
+        computer_name()
+    }
+}
+
+/// This computer's name, as its Sharing settings show it.
+#[cfg(target_os = "macos")]
+fn computer_name() -> Option<String> {
+    let mut scutil = std::process::Command::new("/usr/sbin/scutil");
+    scutil.args(["--get", "ComputerName"]);
+    let out = purlis_core::forklock::output(&mut scutil).ok()?;
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !name.is_empty()).then_some(name)
+}
+
+/// This computer's pretty host name, as `hostnamectl` sets it, and else its host name.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn computer_name() -> Option<String> {
+    let pretty = std::fs::read_to_string("/etc/machine-info")
+        .ok()
+        .and_then(|info| pretty_host_name(&info));
+    pretty.or_else(|| {
+        let name = std::fs::read_to_string("/etc/hostname").ok()?;
+        let name = name.trim();
+        (!name.is_empty()).then(|| name.to_owned())
+    })
+}
+
+/// `PRETTY_HOSTNAME` of a `machine-info` file, its quotes taken off.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn pretty_host_name(info: &str) -> Option<String> {
+    let value = info
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("PRETTY_HOSTNAME="))?;
+    let name = value.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// A phone's own name without what a reader would not see in it.

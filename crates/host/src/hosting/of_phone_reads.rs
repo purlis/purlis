@@ -185,6 +185,18 @@ impl Reads {
         self.summaries.get(project).map(|(_, summary)| summary)
     }
 
+    /// **Each project a window said what it shows of** (#10098), with or without a chat now, by
+    /// its id and the name its window gave it.
+    pub(super) fn projects(&self) -> Vec<client::ProjectShown> {
+        self.summaries
+            .iter()
+            .map(|(project, (_, summary))| client::ProjectShown {
+                project: project.clone(),
+                name: summary.name.clone(),
+            })
+            .collect()
+    }
+
     /// The person's marks: Quiet on the computer and away from it, as the window that said so
     /// last has them, and each ask `holds` says is held that its project's window says is
     /// snoozed or seen (#9757), in one order, so the same marks are the same view.

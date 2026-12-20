@@ -172,7 +172,7 @@ where
             () = linked.ended() => {
                 // What the phone had begun is answered before the link ends: its own removal too.
                 while let Some(done) = at_work.join_next().await {
-                    if let Ok(said) = done {
+                    if let Some(said) = done.ok().and_then(|said| said.known_at(minor)) {
                         write(&mut io, &said, within).await?;
                     }
                 }
@@ -226,7 +226,7 @@ where
                 }
             }
             Some(done) = at_work.join_next() => {
-                if let Ok(acted) = done {
+                if let Some(acted) = done.ok().and_then(|acted| acted.known_at(minor)) {
                     write(&mut io, &acted, within).await?;
                 }
             }
@@ -274,6 +274,7 @@ fn first(hosting: &Hosting, phones: &Phones, since: Option<&Cursor>) -> Sent {
                 .collect(),
             None => vec![FromHome::Snapshot(Box::new(view.snapshot(
                 phones.home(),
+                hosting.route().and_then(|route| route.home_name()),
                 &hosting.outcomes_store(),
                 now,
             )))],
@@ -333,8 +334,8 @@ where
     Ok(())
 }
 
-/// Sends `sent`, less each change a phone of `minor` does not know, each frame `within` its time,
-/// and notes when each ask in it was: what an Allow of it is judged by.
+/// Sends `sent`, each frame as a phone of `minor` knows it and none it does not, each `within`
+/// its time, and notes when each ask in it was: what an Allow of it is judged by.
 async fn send<S>(
     io: &mut Framed<S, LengthDelimitedCodec>,
     shown: &mut HashMap<String, Instant>,
@@ -345,12 +346,11 @@ async fn send<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let known = |frame: &FromHome| match frame {
-        FromHome::Change(change) => change.moved.known_at(minor),
-        _ => true,
-    };
-    for frame in sent.frames.into_iter().filter(known) {
-        let frame = marks_known_at(frame, minor);
+    for frame in sent
+        .frames
+        .into_iter()
+        .filter_map(|frame| frame.known_at(minor))
+    {
         write(io, &frame, within).await?;
         let at = Instant::now();
         match &frame {
@@ -374,24 +374,6 @@ where
         revision: sent.revision,
         told_at: Instant::now(),
     })
-}
-
-/// `frame`, its marks as a phone of `minor` knows them: one before 1.3 is sent no seen or
-/// snoozed (#9757).
-fn marks_known_at(frame: FromHome, minor: u16) -> FromHome {
-    match frame {
-        FromHome::Snapshot(mut snapshot) => {
-            snapshot.marks = std::mem::take(&mut snapshot.marks).known_at(minor);
-            FromHome::Snapshot(snapshot)
-        }
-        FromHome::Change(mut change) => {
-            if let Moved::Marks(marks) = &mut change.moved {
-                *marks = std::mem::take(marks).known_at(minor);
-            }
-            FromHome::Change(change)
-        }
-        frame => frame,
-    }
 }
 
 /// Writes `frame` to the phone, or ends its link where the phone takes none of it in `within`: a

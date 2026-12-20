@@ -8,6 +8,10 @@
 //! - **What every screen shows** ([`summary`]): the project's name, each open chat's name, each
 //!   chat that finished a turn and waits for the person with the first line of what it said, and
 //!   whether the person is Quiet or away. Given to the session host, which every phone reads.
+//! - **What the Chats tab shows of each open chat** ([`summary`]'s `about`, #10098): its
+//!   workspace, the chat that started it, whether it is a task, its persona and harness, each
+//!   name masked; and, only where a phone may read the chat as its name and finished line are
+//!   read, its last line and its branch.
 //! - **What was seen and snoozed** ([`summary`], [`mark`]; #9757): the asks the project's seen
 //!   and snooze records name, which every client reads through the host, and a phone's mark of an
 //!   ask kept in those same records, so a mark made on one client reads the same on another.
@@ -31,9 +35,9 @@ use purlis_core::inboxupdates::Store;
 use purlis_core::secrets::forphone::{self, HowItRuns};
 use purlis_session_protocol::asks::AskOutcome;
 use purlis_session_protocol::phones::{
-    AskSeen, AskSnoozed, ChatFinished, ChatNamed, MOST_READ_BYTES, MarkForAPhone, PhoneDiff,
-    PhoneFileChanged, PhoneHunk, PhoneMark, PhoneRead, PhoneReads, PhoneSummary, QuietUntil,
-    ReadForAPhone,
+    AskSeen, AskSnoozed, ChatAbout, ChatFinished, ChatNamed, MOST_READ_BYTES, MarkForAPhone,
+    PhoneDiff, PhoneFileChanged, PhoneHunk, PhoneMark, PhoneRead, PhoneReads, PhoneSummary,
+    QuietUntil, ReadForAPhone,
 };
 
 use crate::piecefiles::{ChangeMark, FileDiff, GitHunk};
@@ -102,6 +106,7 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
         })
         .collect();
     let finished = finished(waiting, first_seen, now);
+    let about = open.iter().map(|one| about(held, chats, one)).collect();
     let (quiet, away_since) = crate::asknotify::quiet_and_away();
     let (snoozed, seen) = marks_in(Store::here().as_ref(), held.root(), now);
     PhoneSummary {
@@ -126,6 +131,66 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
         away_since,
         snoozed,
         seen,
+        about,
+    }
+}
+
+/// **What a phone's Chats tab shows of the open chat `one` of `held`** (#10098). What is the
+/// plane's own is given for every chat, each name masked; what the chat said or the branch it
+/// changed only where a phone may read the chat ([`may_show`]), and its line only where it said
+/// it in this run, as a finished chat's line is.
+fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> ChatAbout {
+    let workspace_name = one
+        .workspace
+        .as_deref()
+        .and_then(forphone::masked_for_a_phone);
+    let readable = may_show(chats.how_it_runs_for_a_phone(one.session).as_ref()) || one.session > 0;
+    // Read before the ledger is taken, so no lock of the chats is taken under it.
+    let since = chats.started_here_at(one.session);
+    let cwd = chats.chat_at(one.session).and_then(|at| at.cwd);
+    let line = if readable && one.harness.is_some() {
+        let mut ledger = held.tasks().ledger();
+        let said_in_this_run =
+            since.is_some_and(|since| ledger.last_said_since(one.session, since).is_some());
+        said_in_this_run
+            .then(|| ledger.last_said(one.session).and_then(first_line_masked))
+            .flatten()
+    } else {
+        None
+    };
+    let branch = if readable {
+        cwd.and_then(|cwd| purlis_core::files::turns::place_of(held.root(), &cwd))
+            .and_then(|place| place.piece)
+            .and_then(|piece| forphone::masked_for_a_phone(&piece))
+    } else {
+        None
+    };
+    ChatAbout {
+        chat: one.session,
+        // Its filed name, only where masking leaves it whole: a name a phone starts a chat in.
+        workspace: one
+            .workspace
+            .clone()
+            .filter(|name| workspace_name.as_deref() == Some(name.as_str())),
+        workspace_name,
+        parent: None,
+        task: one
+            .from
+            .as_ref()
+            .is_some_and(|from| from.mode == purlis_core::reopen::Mode::Task),
+        // The Chat state and the time of a chat's last move are the window's page's alone
+        // (`shownState.ts`, `chatClock`): not known here, so not said.
+        chat_state: None,
+        last: None,
+        line,
+        persona: one
+            .persona
+            .as_deref()
+            .and_then(forphone::masked_for_a_phone),
+        harness: one.harness.map(|harness| harness.title().to_owned()),
+        branch,
+        // Not known without reading the branch's whole change, which no summary does.
+        changed: None,
     }
 }
 
@@ -718,6 +783,103 @@ mod tests {
     }
 
     /// A chat this process started whole in a sandbox of its own, in the run `R1`.
+    /// A project with two chats in its workspace `alpha`: the first as `steward`, and a task it
+    /// started working in a branch folder of its own.
+    fn two_chats() -> (tempfile::TempDir, std::sync::Arc<Held>, u32, u32) {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = dir.path().join("project");
+        let alpha = root.join("workspaces").join("alpha");
+        let piece = alpha.join(".worktrees").join("repo").join("fix-the-test");
+        std::fs::create_dir_all(&piece).expect("a branch folder");
+        std::fs::write(purlis_core::names::manifest(&root), "schema = 1\n").expect("the project");
+        let planes = crate::planes::Planes::telling(
+            std::sync::Arc::new(|_| {}),
+            crate::Shipped::default(),
+            None,
+        );
+        let id = planes.open(&root);
+        let held = planes.held(&id).expect("held");
+        let size = purlis_core::engine::Size {
+            columns: 80,
+            rows: 24,
+        };
+        let start = |cwd: &std::path::Path, persona: Option<&str>| {
+            let chat = purlis_core::reopen::Chat {
+                program: "/bin/sh".to_owned(),
+                args: vec!["-c".to_owned(), "sleep 5".to_owned()],
+                name: "sh".to_owned(),
+                cwd: Some(cwd.to_path_buf()),
+                persona: persona.map(str::to_owned),
+                ..Default::default()
+            };
+            held.chats().start(&chat, size).expect("it runs")
+        };
+        let lead = start(&alpha, Some("steward"));
+        let task = start(&piece, None);
+        held.chats().handed_from_for_tests(
+            task,
+            purlis_core::reopen::HandedFrom {
+                id: None,
+                chat: lead,
+                name: "steward 1".to_owned(),
+                workspace: purlis_core::active::Place::Workspace("alpha".to_owned()),
+                report: purlis_core::reopen::Owed::Due,
+                mode: purlis_core::reopen::Mode::Task,
+                depth: 1,
+                root: None,
+                above: None,
+                by_person: false,
+                long: false,
+                policy: None,
+            },
+        );
+        (dir, held, lead, task)
+    }
+
+    #[test]
+    fn the_chats_tab_is_told_each_chats_workspace_persona_and_the_chat_that_started_it() {
+        let (_dir, held, lead, task) = two_chats();
+
+        let summary = summary(&held, &FirstSeen::default(), 1_000);
+
+        let of = |chat: u32| {
+            summary
+                .about
+                .iter()
+                .find(|one| one.chat == chat)
+                .unwrap_or_else(|| panic!("chat {chat} is told"))
+        };
+        let (lead, task) = (of(lead), of(task));
+        assert_eq!(lead.workspace.as_deref(), Some("alpha"));
+        assert_eq!(lead.workspace_name.as_deref(), Some("alpha"));
+        assert_eq!(lead.persona.as_deref(), Some("steward"));
+        assert_eq!((lead.parent, lead.task), (None, false));
+        assert_eq!((task.parent, task.task), (Some(lead.chat), true));
+        assert_eq!(task.workspace.as_deref(), Some("alpha"));
+    }
+
+    #[test]
+    fn a_chat_a_phone_may_not_read_has_no_line_or_branch_told() {
+        let (_dir, held, _lead, task) = two_chats();
+        assert!(
+            !may_show(held.chats().how_it_runs_for_a_phone(task).as_ref()),
+            "a program purlis started no secret through is not read"
+        );
+
+        let summary = summary(&held, &FirstSeen::default(), 1_000);
+
+        let task = summary
+            .about
+            .iter()
+            .find(|one| one.chat == task)
+            .expect("the task is told");
+        assert_eq!((&task.line, &task.branch), (&None, &None));
+        assert!(
+            summary.chats.iter().all(|one| one.chat != task.chat),
+            "nor its name, by the same rule"
+        );
+    }
+
     fn readable() -> HowItRuns {
         HowItRuns {
             started_by_this_process: true,
