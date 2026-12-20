@@ -109,13 +109,10 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
             .root()
             .file_name()
             .and_then(|name| forphone::masked_for_a_phone(&name.to_string_lossy())),
-        chats: named(open.iter().map(|one| {
-            (
-                one.session,
-                chats.how_it_runs_for_a_phone(one.session),
-                chats.shown_name(one.session),
-            )
-        })),
+        chats: named(
+            open.iter()
+                .map(|one| (one.session, chats.shown_name(one.session))),
+        ),
         finished,
         quiet: quiet.then(QuietUntil::default),
         away_since,
@@ -260,15 +257,13 @@ fn mark_in(
     AskOutcome::Done {}
 }
 
-/// **The names a phone is shown of the chats `open`**, each given as its number, how it runs and
-/// the name the window shows it under.
-fn named(
-    open: impl IntoIterator<Item = (u32, Option<HowItRuns>, Option<String>)>,
-) -> Vec<ChatNamed> {
-    // A chat's name only where a phone may read the chat (#9913).
+/// **The names a phone is shown of the chats `open`**, each given as its number and the name the
+/// window shows it under: of every open chat, masked as a read is, whether or not a phone may read
+/// the chat. A chat's name is the person's label or purlis's own default, never the chat's words.
+/// One that cannot be masked is left out.
+fn named(open: impl IntoIterator<Item = (u32, Option<String>)>) -> Vec<ChatNamed> {
     open.into_iter()
-        .filter(|(_, how, _)| may_show(how.as_ref()))
-        .filter_map(|(chat, _, name)| {
+        .filter_map(|(chat, name)| {
             Some(ChatNamed {
                 chat,
                 name: forphone::masked_for_a_phone(&name?)?,
@@ -837,29 +832,17 @@ mod tests {
 
     #[test]
     fn a_phone_is_given_every_open_chats_name_masked_whether_or_not_it_may_read_the_chat() {
-        let taken_back = HowItRuns {
-            started_by_this_process: false,
-            ..readable()
-        };
-        let in_part = HowItRuns {
-            whole: false,
-            ..readable()
-        };
-        let resumed = HowItRuns {
-            resumes_an_earlier_conversation: true,
-            ..readable()
-        };
         // A made-up token of a documented shape, built in halves so no scanner takes it for one.
         let token = ["ghp_", &"Ab1".repeat(12)].concat();
         let shown = named(vec![
-            (1, Some(readable()), Some("steward 3".to_owned())),
-            (2, Some(taken_back), Some("Fix the login page".to_owned())),
-            (3, Some(in_part), Some("claude 4".to_owned())),
-            (4, Some(resumed), Some("dev 5".to_owned())),
-            (5, None, Some("zsh 6".to_owned())),
-            (6, Some(readable()), None),
-            (7, None, Some(format!("key {token}"))),
-            (8, None, Some("red\u{1b}[0m".to_owned())),
+            (1, Some("steward 3".to_owned())),
+            (2, Some("Fix the login page".to_owned())),
+            (3, Some("claude 4".to_owned())),
+            (4, Some("dev 5".to_owned())),
+            (5, Some("zsh 6".to_owned())),
+            (6, None),
+            (7, Some(format!("key {token}"))),
+            (8, Some("red\u{1b}[0m".to_owned())),
         ]);
         let names: Vec<(u32, &str)> = shown
             .iter()
