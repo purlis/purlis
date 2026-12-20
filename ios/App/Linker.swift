@@ -212,6 +212,8 @@ final class Linker {
         stop()
         keys.forget(home)
         pinned = nil
+        // The removed pairing's client goes too, and a read it held is answered.
+        client = nil
         said = Said(version: said.version)
         tell()
         return computer

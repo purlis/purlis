@@ -799,6 +799,12 @@ impl State {
         if !pending.waited {
             return;
         }
+        // What the ask shows now is the snapshot's: only that it changed is kept.
+        let acted = if matches!(acted.outcome, Outcome::Changed { .. }) {
+            Outcome::Changed { ask: None }.into()
+        } else {
+            acted
+        };
         self.settled.push(Kept {
             act: pending.act,
             made_at,

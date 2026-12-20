@@ -124,11 +124,13 @@ export interface Shown {
   answers?: KeptAnswer[];
 }
 
-/** The answer kept for `ask` as it is shown now, where there is one. */
+/** The answer kept for `ask` as it is shown now, where there is one: the one still waiting, or
+ *  else the latest that has what it came to. */
 export function keptFor(ask: Ask, answers: readonly KeptAnswer[] = []): KeptAnswer | undefined {
-  const same = (kept: KeptAnswer) =>
-    kept.project === ask.project && kept.ask === ask.ask && kept.digest === ask.digest;
-  return answers.find(same);
+  const same = answers.filter(
+    (kept) => kept.project === ask.project && kept.ask === ask.ask && kept.digest === ask.digest,
+  );
+  return same.find((kept) => kept.acted === undefined) ?? same[same.length - 1];
 }
 
 /** The acts this layout makes. A stop and a message name the run they were made in, and a

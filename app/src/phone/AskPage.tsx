@@ -16,8 +16,9 @@
  * - **While the computer is not reached, only what allows nothing is offered** (#9765): a Deny
  *   is kept on the phone and sent when the computer can be reached, within 24 hours, and lands
  *   only on the ask as it was read. An Allow is never kept, so it waits for the computer.
- * - **An answer kept for this ask is said in place of the answers**, waiting or with what it came
- *   to, so the ask is never answered twice from this phone and an answer that came later is told.
+ * - **An answer kept for this ask and still waiting is said in place of the answers**, so the ask
+ *   is never answered twice from this phone. Once it has what it came to, that is said above the
+ *   answers, which come back while the ask still waits.
  */
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "../ui/badge/Badge";
@@ -79,8 +80,11 @@ function Answers({
   const offered = ask.choices ?? [];
   // With no computer reached, only what allows nothing is offered: it is kept and sent later.
   const choices = reached ? offered : offered.filter((choice) => !choice.allows);
+  // Only an answer still waiting holds the answers back: one that came to something is told.
+  const waiting = kept?.acted === undefined ? kept : undefined;
+  const settled = kept?.acted !== undefined ? kept : undefined;
   // Whether the answers are drawn, so when they were is when they can first be pressed.
-  const answerable = !gone && kept === undefined && choices.length > 0;
+  const answerable = !gone && waiting === undefined && choices.length > 0;
   // An unlock waited on as the answers went, or as the computer was lost, is not waited on when
   // they come back: the answers drawn then are others.
   const drawnAs = `${answerable}:${reached}`;
@@ -157,10 +161,10 @@ function Answers({
         {at.said}
       </p>
     );
-  } else if (kept !== undefined) {
+  } else if (waiting !== undefined) {
     drawn = (
       <p role="status" className="ui-text-body">
-        {keptSaid(kept, reached)}
+        {keptSaid(waiting, reached)}
       </p>
     );
   } else if (at.is === "sending") {
@@ -242,6 +246,9 @@ function Answers({
       aria-busy={at.is === "sending" || undefined}
       className="phone-answers"
     >
+      {settled !== undefined && at.is !== "over" && (
+        <p className="ui-text-body">{keptSaid(settled, reached)}</p>
+      )}
       {drawn}
     </div>
   );
