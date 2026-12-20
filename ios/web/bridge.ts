@@ -117,6 +117,8 @@ export interface LinkSaid {
   ended?: LinkEnded;
   /** What the computer last showed, as the client protocol's snapshot in JSON. */
   snapshot?: string;
+  /** The answers this phone keeps for a day (#9765), as a JSON list. */
+  answers?: string;
 }
 
 /** **What the page may ask of the live link** (#9912). The page names what it acts on; the native

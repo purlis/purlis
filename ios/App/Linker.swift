@@ -13,6 +13,10 @@ import UIKit
 ///
 /// - **While the app is in front it stays linked**, connecting again after a lost link, waiting
 ///   longer each time up to half a minute, and the page is told whether the computer is reached.
+/// - **A Deny or a reply is kept for a day, through a close of the app** (#9765): Rust says what
+///   it keeps, and it is written in the Keychain item of the pairing's key set, so it goes with
+///   the pairing, and handed back to Rust when the app opens again. It goes on the next link the
+///   app makes while in front. An Allow is never kept.
 /// - **The words the unlock asks for are drawn here, from what the computer sent** (ADR 0136 §6):
 ///   the page names an ask and a choice, Rust makes the action from its own view, and the signing
 ///   key signs it after the phone's unlock. The page's text can never change what is unlocked for.
@@ -33,6 +37,9 @@ final class Linker {
         /// Why the link will not come back by itself: a word the page has words for.
         var ended: String?
         var snapshot: String?
+        /// The answers kept for a day (#9765), waiting or with what they came to, as Rust gives
+        /// them in JSON.
+        var answers: String?
     }
 
     private let keys: Keys
@@ -223,7 +230,12 @@ final class Linker {
             client = try? Client(
                 home: home.home, homeKey: home.key, address: home.address, port: home.port,
                 device: home.device)
+            // A pairing kept aside has no device id, so it made no answer to keep.
+            if !aside, let kept = keys.keptAnswers(of: home.keys) {
+                client?.restore(kept: kept)
+            }
             said = Said(version: said.version)
+            said.answers = client?.answers()
         }
         tickWhileInFront()
         connect()
@@ -401,6 +413,11 @@ final class Linker {
                 outcomes.removeValue(forKey: action)?.resume(returning: outcome ?? [:])
             case .ended(let why):
                 ended(why)
+            case .kept(let kept, let answers):
+                // Only for the pairing linked now: one removed since is never written again.
+                if let pinned, !trying { try? keys.keepAnswers(kept, of: pinned.keys) }
+                said.answers = answers
+                tell()
             }
         }
     }
@@ -534,6 +551,10 @@ final class Linker {
         case "no_device":
             return "this phone was paired without hearing its name, so pair it again to answer from it"
         case "nothing_shown": return "nothing has come from your computer yet"
+        case "not_reached":
+            return "your computer can't be reached, and only a Deny is sent later"
+        case "waiting": return "an answer to this is already waiting to be sent"
+        case "too_many": return "too many answers are waiting to be sent"
         default: return "this phone doesn't do that"
         }
     }

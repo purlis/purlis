@@ -100,11 +100,35 @@ export interface Marks {
   seen?: { project: string; ask: string }[];
 }
 
+/** **An answer this phone keeps for a day** (#9765): a Deny or a reply, made with or without
+ *  signal, waiting to be sent, or with what it came to. Bound to the ask by its digest. */
+export interface KeptAnswer {
+  action: string;
+  project: string;
+  chat: number;
+  ask: string;
+  digest: string;
+  /** The answer's words, and the ask's, on one line each. */
+  label: string;
+  says: string;
+  /** What it came to, once the computer said, or once its day passed. */
+  acted?: Acted;
+}
+
 /** Everything the layout draws. */
 export interface Shown {
   snapshot: Snapshot;
   /** Whether the computer is reached now. Where it is not, the snapshot is the last one read. */
   reached: boolean;
+  /** The answers this phone keeps for a day, oldest first, where it keeps any. */
+  answers?: KeptAnswer[];
+}
+
+/** The answer kept for `ask` as it is shown now, where there is one. */
+export function keptFor(ask: Ask, answers: readonly KeptAnswer[] = []): KeptAnswer | undefined {
+  const same = (kept: KeptAnswer) =>
+    kept.project === ask.project && kept.ask === ask.ask && kept.digest === ask.digest;
+  return answers.find(same);
 }
 
 /** The acts this layout makes. A stop and a message name the run they were made in, and a

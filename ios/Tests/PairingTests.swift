@@ -135,6 +135,16 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(enclave.count, 0, "removing a pairing left its Secure Enclave keys")
     }
 
+    func testAnswersKeptForADayOutliveTheAppAndGoWithThePairing() throws {
+        let pinned = try pairedHome()
+        let kept = #"{"home":"01J9HME0000000000000000000","answers":[]}"#
+        try keys.keepAnswers(kept, of: pinned.keys)
+        XCTAssertEqual(Keys(service: keys.service).keptAnswers(of: pinned.keys), kept)
+        keys.forget(Self.home)
+        XCTAssertNil(
+            keys.keptAnswers(of: pinned.keys), "a removed pairing's answers would still be sent")
+    }
+
     func testAReinstallWipesWhatAnOldInstallLeft() throws {
         _ = try pairedHome()
         keys.wipeWhatAnOldInstallLeft()

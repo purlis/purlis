@@ -7,7 +7,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWN_JUST_NOW } from "./AskPage";
-import type { Acted, Ask, Home, Shown, Unlock, Unlocked } from "./home";
+import type { Acted, Ask, Home, KeptAnswer, Shown, Unlock, Unlocked } from "./home";
 import { Phone } from "./Phone";
 import {
   INSTALL,
@@ -56,6 +56,38 @@ const openTheAsk = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe("the Inbox", () => {
+  it("lists the answers sent later, with what each came to", () => {
+    const answers: KeptAnswer[] = [
+      {
+        action: "01JONE",
+        project: INSTALL.project,
+        chat: 4,
+        ask: INSTALL.ask,
+        digest: "a1",
+        label: "Deny",
+        says: "Run this command in the shop folder",
+      },
+      {
+        action: "01JTWO",
+        project: INSTALL.project,
+        chat: 5,
+        ask: "01JGONE",
+        digest: "b1",
+        label: "Deny",
+        says: "Delete the build folder",
+        acted: { class: "nothing_done", outcome: { too_old: {} } },
+      },
+    ];
+    phone({ shown: { ...withAsks([INSTALL]), reached: false, answers } });
+    const kept = within(screen.getByRole("region", { name: "Answers sent later" }));
+    expect(kept.getByText(/Your answer, Deny, will be sent when/)).toBeInTheDocument();
+    expect(
+      kept.getByText(
+        "Your computer couldn't be reached within 24 hours, so your answer, Deny, did nothing.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("lists what runs out first before what has waited longest, and counts it", () => {
     phone({ shown: SHOWN });
     const waiting = screen.getByRole("grid", { name: "Waiting for you" });
@@ -198,11 +230,64 @@ describe("an ask's answers", () => {
     expect(button("Deny")).toBeInTheDocument();
   });
 
-  it("offers no answer while the computer is not reached", async () => {
-    const { user } = phone({ shown: { ...withAsks([INSTALL]), reached: false } });
+  it("offers only a Deny while the computer is not reached, and hands it on to be sent later", async () => {
+    const { act: acts, user } = phone({ shown: { ...withAsks([INSTALL]), reached: false } });
     await openTheAsk(user);
-    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(screen.getByText(/To allow this, wait until it can be reached/)).toBeInTheDocument();
+    await user.click(button("Deny"));
+    const answer = { project: INSTALL.project, chat: 4, ask: INSTALL.ask, digest: "a1" };
+    expect(acts).toHaveBeenCalledWith({ answer: { ...answer, answer: "deny" } }, undefined);
+  });
+
+  it("offers no answer while the computer is not reached where every answer allows", async () => {
+    const allowOnly = { ...INSTALL, choices: [{ id: "allow", label: "Allow", allows: true }] };
+    const { user } = phone({ shown: { ...withAsks([allowOnly]), reached: false } });
+    await openTheAsk(user);
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(screen.getByText(/so this can't be answered now/)).toBeInTheDocument();
+  });
+
+  it("says an answer kept for the ask in place of its answers, then what it came to", async () => {
+    const kept: KeptAnswer = {
+      action: "01JKEPT",
+      project: INSTALL.project,
+      chat: 4,
+      ask: INSTALL.ask,
+      digest: "a1",
+      label: "Deny",
+      says: "Run this command in the shop folder",
+    };
+    const offline = { ...withAsks([INSTALL]), reached: false };
+    const { act: acts, user, show } = phone({ shown: { ...offline, answers: [kept] } });
+    await openTheAsk(user);
+    const answering = () => within(screen.getByRole("group", { name: "Your answer" }));
+    expect(answering().getByText(/Your answer, Deny, will be sent when/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+    const elsewhere: Acted = {
+      class: "nothing_done",
+      outcome: { answered_elsewhere: { by: "local-ui" } },
+    };
+    show({ ...withAsks([INSTALL]), answers: [{ ...kept, acted: elsewhere }] });
+    expect(
+      answering().getByText("This was already answered on your computer. Your answer did nothing."),
+    ).toBeInTheDocument();
+    expect(acts).not.toHaveBeenCalled();
+  });
+
+  it("offers answers again to an ask that changed after an answer was kept for it", async () => {
+    const kept: KeptAnswer = {
+      action: "01JKEPT",
+      project: INSTALL.project,
+      chat: 4,
+      ask: INSTALL.ask,
+      digest: "a0",
+      label: "Deny",
+      says: "Run this command in the shop folder",
+    };
+    const { user } = phone({ shown: { ...withAsks([INSTALL]), answers: [kept] } });
+    await openTheAsk(user);
+    expect(button("Deny")).toBeInTheDocument();
   });
 
   it("never says an answer was sent when the home did not answer", async () => {

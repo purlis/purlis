@@ -13,7 +13,11 @@
  *   after the card has gone sends nothing. A Deny needs no unlock.
  * - **An answer is bound to what was read**: it names the ask's digest, and an ask that changes
  *   while it is open says so and starts its answers again.
- * - **No answers while the computer is not reached**, since none would arrive.
+ * - **While the computer is not reached, only what allows nothing is offered** (#9765): a Deny
+ *   is kept on the phone and sent when the computer can be reached, within 24 hours, and lands
+ *   only on the ask as it was read. An Allow is never kept, so it waits for the computer.
+ * - **An answer kept for this ask is said in place of the answers**, waiting or with what it came
+ *   to, so the ask is never answered twice from this phone and an answer that came later is told.
  */
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "../ui/badge/Badge";
@@ -27,11 +31,12 @@ import {
   type Choice,
   type Doing,
   type Home,
+  type KeptAnswer,
   type Proof,
   type Unlock,
 } from "./home";
 import { PhonePage, type Back } from "./Page";
-import { askerSaid, NOT_KNOWN, oneLine, outcomeSaid, waitSaid, whole } from "./said";
+import { askerSaid, keptSaid, NOT_KNOWN, oneLine, outcomeSaid, waitSaid, whole } from "./said";
 import { UnlockStep, type UnlockAt } from "./UnlockStep";
 
 /** What a press on an answer drawn just now says. */
@@ -52,6 +57,7 @@ function Answers({
   ask,
   reached,
   gone,
+  kept,
   act,
   unlock,
   settleMs,
@@ -59,6 +65,8 @@ function Answers({
   ask: Ask;
   reached: boolean;
   gone: boolean;
+  /** The answer this phone keeps for the ask as it is shown, where there is one. */
+  kept?: KeptAnswer;
   act: Home["act"];
   unlock: Unlock;
   settleMs: number;
@@ -68,21 +76,25 @@ function Answers({
   // Which unlock is being waited on. Cancel, another try and leaving all move it on, so an
   // answer to an earlier one finds itself late.
   const turn = useRef(0);
-  const choices = ask.choices ?? [];
+  const offered = ask.choices ?? [];
+  // With no computer reached, only what allows nothing is offered: it is kept and sent later.
+  const choices = reached ? offered : offered.filter((choice) => !choice.allows);
   // Whether the answers are drawn, so when they were is when they can first be pressed.
-  const answerable = reached && !gone;
-  // An unlock waited on as the answers went is not waited on when they come back.
-  const [were, setWere] = useState(answerable);
-  if (were !== answerable) {
-    setWere(answerable);
+  const answerable = !gone && kept === undefined && choices.length > 0;
+  // An unlock waited on as the answers went, or as the computer was lost, is not waited on when
+  // they come back: the answers drawn then are others.
+  const drawnAs = `${answerable}:${reached}`;
+  const [were, setWere] = useState(drawnAs);
+  if (were !== drawnAs) {
+    setWere(drawnAs);
     if (at.is === "unlocking") setAt({ is: "choosing" });
   }
   const drawnAt = useRef(Infinity);
   useEffect(() => {
     drawnAt.current = answerable ? performance.now() : Infinity;
-    // Answers that went are no longer waited on: an unlock must not answer for them.
-    if (!answerable) turn.current += 1;
-  }, [answerable]);
+    // Answers drawn again are not the ones an unlock was asked for: it must not answer for them.
+    turn.current += 1;
+  }, [answerable, reached]);
   useEffect(
     () => () => {
       turn.current += 1;
@@ -139,10 +151,22 @@ function Answers({
   };
 
   let drawn;
-  if (at.is === "over" || at.is === "sending") {
+  if (at.is === "over") {
     drawn = (
       <p role="status" className="ui-text-body">
-        {at.is === "over" ? at.said : `Sending your answer: ${oneLine(at.choice.label)}.`}
+        {at.said}
+      </p>
+    );
+  } else if (kept !== undefined) {
+    drawn = (
+      <p role="status" className="ui-text-body">
+        {keptSaid(kept, reached)}
+      </p>
+    );
+  } else if (at.is === "sending") {
+    drawn = (
+      <p role="status" className="ui-text-body">
+        {`Sending your answer: ${oneLine(at.choice.label)}.`}
       </p>
     );
   } else if (gone) {
@@ -151,7 +175,7 @@ function Answers({
         The chat no longer waits for an answer to this.
       </p>
     );
-  } else if (!reached) {
+  } else if (!reached && choices.length === 0) {
     drawn = (
       <p role="status" className="ui-text-body">
         Your computer can't be reached, so this can't be answered now.
@@ -173,7 +197,14 @@ function Answers({
   } else {
     drawn = (
       <>
-        {!mayAllow(ask) && (
+        {!reached && (
+          <p className="ui-text-body">
+            {mayAllow(ask)
+              ? "Your computer can't be reached. An answer that allows nothing is sent when it can be, if that's within 24 hours. To allow this, wait until it can be reached."
+              : "Your computer can't be reached. Your answer is sent when it can be, if that's within 24 hours."}
+          </p>
+        )}
+        {reached && !mayAllow(ask) && (
           <p className="ui-text-body">
             {choices.length === 0
               ? "Open this on your computer to answer it."
@@ -193,7 +224,7 @@ function Answers({
             ))}
           </ButtonRow>
         )}
-        {mayAllow(ask) && ask.answer_on_your_computer === true && (
+        {reached && mayAllow(ask) && ask.answer_on_your_computer === true && (
           <p className="ui-text-secondary">Your computer offers more answers to this.</p>
         )}
         <p role="status" className="ui-text-secondary phone-said">
@@ -222,6 +253,7 @@ export function AskPage({
   project,
   reached,
   gone = false,
+  kept,
   back,
   act,
   unlock,
@@ -236,6 +268,8 @@ export function AskPage({
   reached: boolean;
   /** The home no longer holds it: `ask` is as it last stood. */
   gone?: boolean;
+  /** The answer this phone keeps for it as it is shown, where there is one (#9765). */
+  kept?: KeptAnswer;
   back: Back;
   act: Home["act"];
   unlock: Unlock;
@@ -270,6 +304,7 @@ export function AskPage({
           ask={ask}
           reached={reached}
           gone={gone}
+          kept={kept}
           act={act}
           unlock={unlock}
           settleMs={settleMs}

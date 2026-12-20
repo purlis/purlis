@@ -6,7 +6,7 @@
  * (`app/src/phone`, #9763), fed what the native half's link says each time it moves.
  *
  * - **What the computer last sent stays on screen** while it cannot be reached, and the layout
- *   says so and offers no answer.
+ *   says so and offers only what allows nothing, which is kept and sent later (#9765).
  * - **A link that will not come back by itself says why** and what to do: the computer removed
  *   this phone, it no longer takes this phone's keys, or the two do not understand each other.
  * - **A chat's report, changes and screen are not sent yet** (#9913): each says to open it on the
@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../../app/src/ui/button/Button";
 import { EmptyState } from "../../app/src/ui/empty-state/EmptyState";
-import type { Home, Snapshot } from "../../app/src/phone/home";
+import type { Home, KeptAnswer, Snapshot } from "../../app/src/phone/home";
 import { Phone } from "../../app/src/phone/Phone";
 import type { Link, LinkEnded, LinkSaid } from "./bridge";
 
@@ -74,6 +74,14 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
       return undefined;
     }
   }, [said?.snapshot]);
+  const answers = useMemo<KeptAnswer[] | undefined>(() => {
+    if (said?.answers === undefined) return undefined;
+    try {
+      return JSON.parse(said.answers) as KeptAnswer[];
+    } catch {
+      return undefined;
+    }
+  }, [said?.answers]);
   const home = useMemo<Home>(
     () => ({
       act: (doing, proof) => link.act(doing, proof),
@@ -120,7 +128,11 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
   }
   return (
     <div className="phone-live">
-      <Phone shown={{ snapshot, reached: said.reached }} home={home} unlock={link.unlock} />
+      <Phone
+        shown={{ snapshot, reached: said.reached, answers }}
+        home={home}
+        unlock={link.unlock}
+      />
       <footer className="phone-live-foot">{pairingButton}</footer>
     </div>
   );
