@@ -1019,9 +1019,17 @@ export const commands = {
 	 *  Lists `folder` as one chats here may be granted (D-1342-10), this machine only: every refusal
 	 *  a write grant makes, but the allowlist it adds to. Answers the list as it is now, and what
 	 *  the folder holds that later code is loaded from, for the warning Settings shows.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	listGrantableFolder: (plane: PlaneId, folder: string) => typedError<GrantableListed, string>(__TAURI_INVOKE("list_grantable_folder", { plane, folder })),
-	/**  Takes `folder` off the folders chats here may be granted. Answers the list as it is now. */
+	/**
+	 *  Takes `folder` off the folders chats here may be granted. Answers the list as it is now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
+	 */
 	unlistGrantableFolder: (plane: PlaneId, folder: string) => typedError<string[], string>(__TAURI_INVOKE("unlist_grantable_folder", { plane, folder })),
 	/**  The vaults chat `session` was refused and the person has not answered, oldest first. */
 	vaultRefusals: (plane: PlaneId, session: number) => typedError<VaultRefused[], string>(__TAURI_INVOKE("vault_refusals", { plane, session })),
@@ -1398,6 +1406,9 @@ export const commands = {
 	 *  **Sets project `plane`'s `[chats] hibernate_after` to `after`** (SC-4h, #7637), in its local
 	 *  file alone, and answers it as the files spell it. Refused for a value under 10 minutes or of
 	 *  another shape, with nothing written. The gate arms its one deadline anew.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	setHibernateAfter: (plane: PlaneId, after: string) => typedError<string, string>(__TAURI_INVOKE("set_hibernate_after", { plane, after })),
 	/**
@@ -1555,6 +1566,9 @@ export const commands = {
 	/**
 	 *  Confirms `level`, the level the row showed for `persona` (the project's for `None`), as
 	 *  yours: refused where the file no longer says it.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	confirmSandboxLevel: (plane: PlaneId, persona: string | null, level: string) => typedError<string, string>(__TAURI_INVOKE("confirm_sandbox_level", { plane, persona, level })),
 	/**
@@ -3855,6 +3869,9 @@ export const commands = {
 	/**
 	 *  **Turns keeping tasks' screens on or off in project `plane`** (#6306), in its local file
 	 *  alone; off deletes every kept screen. The window asks the person before it turns it off.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	setTaskScreens: (plane: PlaneId, keep: boolean) => typedError<TaskScreens, string>(__TAURI_INVOKE("set_task_screens", { plane, keep })),
 	/**
