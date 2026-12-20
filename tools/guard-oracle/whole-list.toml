@@ -1,0 +1,5 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# The guard oracle's marker (#9949): while this file is here, a pull request's run draws the whole
+# public list. The next commit removes it.
