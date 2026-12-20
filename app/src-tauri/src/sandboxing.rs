@@ -3603,29 +3603,25 @@ pub async fn revoke_sandbox_grant(
     id: String,
 ) -> Result<Vec<SandboxGrant>, String> {
     crate::settings::written_from(&window, &plane)?;
-    revoke_and_list(&planes, plane, id).await
+    let revoke = revoking(&planes, plane, id)?;
+    // On a blocking thread, as `sandbox_grants` is: the list it answers asks git (#1543).
+    crate::answer("revoke_sandbox_grant", "revoking a sandbox grant", revoke).await
 }
 
-/// [`revoke_sandbox_grant`]'s work once the window check has passed: the grant revoked, then
-/// the list as it is now.
-pub(crate) async fn revoke_and_list(
+/// [`revoke_sandbox_grant`]'s work once the window check has passed, to run off the window's
+/// thread: the grant revoked, then the list as it is now.
+pub(crate) fn revoking(
     planes: &Planes,
     plane: PlaneId,
     id: String,
-) -> Result<Vec<SandboxGrant>, String> {
+) -> Result<impl FnOnce() -> Result<Vec<SandboxGrant>, String> + Send + 'static, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
     let browsers_ended = std::sync::Arc::clone(planes.browsers_ended());
-    // On a blocking thread, as `sandbox_grants` is: the list it answers asks git (#1543).
-    crate::answer(
-        "revoke_sandbox_grant",
-        "revoking a sandbox grant",
-        move || {
-            revoke_granted(&held, &plane, network.as_ref(), &browsers_ended, &id)?;
-            Ok(all_grants_of(&held))
-        },
-    )
-    .await
+    Ok(move || {
+        revoke_granted(&held, &plane, network.as_ref(), &browsers_ended, &id)?;
+        Ok(all_grants_of(&held))
+    })
 }
 
 /// **Takes the grant called `id` away** in `held`, audited, as Revoke on Settings' Granted list

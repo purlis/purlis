@@ -93,9 +93,11 @@ impl Showing {
         if self.window_set(plane).iter().any(|shown| shown == label) {
             return Ok(());
         }
-        Err("purlis cannot change this project's settings from this window, since it does not \
+        Err(
+            "purlis cannot change this project's settings from this window, since it does not \
              show the project. Change them in the project window or one of its tab windows."
-            .to_owned())
+                .to_owned(),
+        )
     }
 
     /// Which of `plane`'s windows `label` is: `0` for the window holding it, a tab window's

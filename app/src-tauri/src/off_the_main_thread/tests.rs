@@ -464,7 +464,8 @@ async fn revoke_sandbox_grant(
     plane: PlaneId,
     id: String,
 ) -> Result<Vec<crate::sandboxing::SandboxGrant>, String> {
-    crate::sandboxing::revoke_and_list(&planes, plane, id).await
+    let revoke = crate::sandboxing::revoking(&planes, plane, id)?;
+    crate::answer("revoke_sandbox_grant", "revoking a sandbox grant", revoke).await
 }
 
 #[test]
