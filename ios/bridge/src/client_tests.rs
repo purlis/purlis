@@ -658,7 +658,7 @@ async fn an_ask_already_answered_says_so_and_the_phone_keeps_that_for_the_page()
     assert_eq!(answers[0]["acted"]["outcome"]["answered_elsewhere"]["by"], "local-ui");
 
     // Opened again, the app still says what became of it.
-    let reopened = client(&identity);
+    let reopened = self::client(&identity);
     reopened.restore(kept);
     let answers: serde_json::Value = serde_json::from_str(&reopened.answers()).unwrap();
     assert_eq!(answers[0]["acted"]["outcome"]["answered_elsewhere"]["by"], "local-ui");
