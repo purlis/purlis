@@ -4172,6 +4172,7 @@ const STANDS_ON: &[(&str, &[&str])] = &[
             "checkbox",
             "disclosure",
             "field",
+            "meter",
             "notice",
             "option-card",
             "pending",

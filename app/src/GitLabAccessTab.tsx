@@ -5,7 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { commands, type GitlabRow, type GitlabShown, type PlaneId } from "./bindings";
 import { answer, whyOf } from "./commandAnswer";
 import { Notice } from "./Notice";
-import { askSettingsLink, type SettingsLink } from "./settings/links";
+import { type SettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { KeyRound } from "lucide-react";
 import { Badge } from "./ui/badge/Badge";
 import { EmptyState } from "./ui/empty-state/EmptyState";
@@ -116,7 +117,12 @@ export function GitLabAccessTab({ plane }: { plane: PlaneId }) {
       <Notice
         cause="gitlab-access-one-login"
         title="Your sign-in replaces this"
-        fixes={[{ label: "Open accounts", onPress: () => askSettingsLink(plane, ACCOUNTS) }]}
+        fixes={[
+          {
+            label: "Open accounts",
+            onPress: () => showSettingsLink(ACCOUNTS, plane),
+          },
+        ]}
       >
         A chat on this machine works as you, through the GitLab sign-in you make once for each host
         in Settings › You › Accounts. A chat on a pool uses your sign-in too. purlis sets up no new

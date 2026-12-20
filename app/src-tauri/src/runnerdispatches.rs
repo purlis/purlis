@@ -181,6 +181,8 @@ impl HeldDispatch {
 #[derive(Debug, Default)]
 pub struct RunnerDispatches {
     held: Mutex<Inner>,
+    /// The project's record of what waits and starts, for a restart to tell (#9928).
+    record: Mutex<Option<std::sync::Arc<crate::dispatchlost::Record>>>,
 }
 
 /// What [`RunnerDispatches`] keeps, under one lock, so a refusal and a new ask of the same chat
@@ -238,8 +240,12 @@ pub struct Refused {
 }
 
 impl RunnerDispatches {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    /// What is held, under its lock; the record follows it as the lock is let go (#9928).
+    fn lock(&self) -> Locked<'_> {
+        Locked {
+            inner: self.held.lock().unwrap_or_else(PoisonError::into_inner),
+            record: &self.record,
+        }
     }
 
     /// Holds `wanted`, of a chat running as `from` on `pool`: its id, or why not. A move (no
@@ -410,6 +416,33 @@ impl RunnerDispatches {
         })
     }
 
+    /// **Keeps the project's record of what waits and starts in `record`** (#9928), from now on
+    /// as it changes.
+    pub fn keep_record_in(&self, record: std::sync::Arc<crate::dispatchlost::Record>) {
+        *self.record.lock().unwrap_or_else(PoisonError::into_inner) = Some(record);
+        drop(self.lock());
+    }
+
+    /// **The dispatches the last run left waiting or starting** (#9928), each with its chat's
+    /// session number now where that chat is open again: the record is emptied, and follows
+    /// what is held from now on.
+    pub fn told_lost(
+        &self,
+        session_of: impl Fn(&str) -> Option<u32>,
+    ) -> Vec<(u32, crate::dispatchlost::Waiting)> {
+        let Some(record) = self
+            .record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return Vec::new();
+        };
+        let lost = record.told(session_of);
+        drop(self.lock());
+        lost
+    }
+
     /// Every dispatch held, oldest first.
     pub fn every(&self) -> Vec<HeldDispatch> {
         self.lock().held.clone()
@@ -517,6 +550,57 @@ impl RunnerDispatches {
             })
             .map(|one| chat_keep_id(one.kept_for, &one.pool))
             .collect()
+    }
+}
+
+/// **What is held, under its lock** ([`RunnerDispatches::lock`]): let go, it makes the project's
+/// record what waits and starts now (#9928), which writes only where that changed.
+struct Locked<'a> {
+    inner: std::sync::MutexGuard<'a, Inner>,
+    record: &'a Mutex<Option<std::sync::Arc<crate::dispatchlost::Record>>>,
+}
+
+impl std::ops::Deref for Locked<'_> {
+    type Target = Inner;
+    fn deref(&self) -> &Inner {
+        &self.inner
+    }
+}
+
+impl std::ops::DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut Inner {
+        &mut self.inner
+    }
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        let Some(record) = self
+            .record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return;
+        };
+        let now: Vec<(u32, String, Option<String>, bool)> = self
+            .inner
+            .held
+            .iter()
+            .map(|one| {
+                let pool = match &one.wanted.runs_on {
+                    Some(StartChoice::Pool(pool)) => Some(pool.clone()),
+                    _ => one.pool.clone(),
+                };
+                (
+                    one.session,
+                    one.wanted.shown().unwrap_or_default(),
+                    pool,
+                    one.starting.is_some(),
+                )
+            })
+            .collect();
+        record.keep(&now);
     }
 }
 
@@ -1197,13 +1281,67 @@ fn started(
         .ok()
         .and_then(|would| would.to)
         .or_else(|| one.to().map(str::to_owned));
-    let said = {
-        let _named = purlis_session_protocol::steps::starting(start);
-        crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+    let (said, told) = {
+        let _named = purlis_session_protocol::steps::starting(start.clone());
+        let watch = watched(held, &one.wanted, start);
+        // Its limits kept as data, so a stop names the one change that lets it start (#9928).
+        let (said, _) = purlis_core::poollimits::attempt(|| {
+            crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+        });
+        (said, watch.is_none_or(crate::startnotes::Watch::finished))
     };
+    // **A start that ended waiting on something else** (a grant, memory, the person's answer on
+    // the sandbox) had no last word: the chat is told where it now waits, in place of the stage
+    // it was told last (#9928).
+    if !told {
+        crate::handoff::tell_starting(held, &one.wanted, &said);
+    }
     drop(claim);
     held.chats().asks_may_have_moved();
     Ok(said)
+}
+
+/// **The watch on an approved dispatch's start** (#9928), where it starts on a pool: its chat is
+/// told it was approved, then each stage as the start reaches it (`crate::startnotes`). A start
+/// on this machine is over in moments and is told by its last word alone.
+fn watched(
+    held: &Held,
+    wanted: &crate::handoff::Wanted,
+    start: purlis_session_protocol::steps::StartId,
+) -> Option<crate::startnotes::Watch> {
+    let pool = starts_on(held, wanted)?;
+    crate::handoff::tell_starting(
+        held,
+        wanted,
+        &format!("the person approved it, and its start on pool {pool} begins"),
+    );
+    let weak = held.weak();
+    let told = wanted.clone();
+    Some(crate::startnotes::Watch::begin(
+        start,
+        crate::handoff::start_key(wanted),
+        Some(pool),
+        move |note| {
+            if let Some(held) = weak.upgrade() {
+                crate::handoff::tell_starting(&held, &told, note);
+            }
+        },
+    ))
+}
+
+/// **The pool `wanted` starts on**, where it starts on one: the one it names, else where its
+/// workspace's levels put its chats. `None` for this machine, or levels that can't be read.
+fn starts_on(held: &Held, wanted: &crate::handoff::Wanted) -> Option<String> {
+    match &wanted.runs_on {
+        Some(StartChoice::Pool(pool)) => return Some(pool.clone()),
+        Some(StartChoice::ThisMachine) => return None,
+        None => {}
+    }
+    let workspace = crate::handoff::would_start(held, wanted).ok()?.workspace;
+    let config = held.chats().pools_in()?;
+    purlis_core::pools::chat_place(&config, held.root(), workspace.as_deref(), None)
+        .ok()?
+        .pool
 }
 
 /// **Refuse** on a held dispatch: nothing starts. Window-only.

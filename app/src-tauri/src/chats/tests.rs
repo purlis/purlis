@@ -3849,10 +3849,14 @@ fn asking_about_older_sandboxes_compiles_once_for_chats_that_started_alike() {
 
 #[test]
 fn a_chat_that_ran_without_the_sandbox_and_moved_to_a_runner_says_so_on_its_tab() {
-    // #9939: a run on a runner never inherits the opt-out, and the tab of the chat that took its
-    // place says it runs sandboxed again, as a restart's does.
+    // #9939, driven as a move's switch drives it (`Held::switch`), #9983: a new run where it now
+    // runs, held apart, then put in the old one's place, then the old one ends. A run on a runner
+    // never inherits the opt-out, and the tab of the chat that took its place says it runs
+    // sandboxed again, as a restart's does. Where the new run runs is what its host says, as the
+    // router knows a run as its pool's before it starts: the move passes nothing on to get wrong.
     let plane = a_sandboxed_plane();
-    let mut chats = restartable_chats_of(plane.path(), Pretend::default());
+    let host = Pretend::default();
+    let mut chats = restartable_chats_of(plane.path(), host.clone());
     let _said = saying(&mut chats);
     let opt_out = purlis_core::sandbox::OptOut { reason: None };
     let unsandboxed = chats
@@ -3866,7 +3870,7 @@ fn a_chat_that_ran_without_the_sandbox_and_moved_to_a_runner_says_so_on_its_tab(
         .expect("starts");
     let sandboxed = chats
         .start_as_opted(
-            &a_chat_in_with(plane.path(), None),
+            &a_chat_in_with(plane.path(), Some("11111111-2222-4333-8444-666666666666")),
             SIZE,
             false,
             Why::New,
@@ -3876,13 +3880,52 @@ fn a_chat_that_ran_without_the_sandbox_and_moved_to_a_runner_says_so_on_its_tab(
     assert!(chats.started_unsandboxed(unsandboxed));
     assert!(!chats.started_unsandboxed(sandboxed));
 
-    chats.says_sandboxed_on_its_runner(unsandboxed, 901);
-    chats.says_sandboxed_on_its_runner(sandboxed, 902);
+    host.on_pool("builds");
+    let mut moved = Vec::new();
+    for was in [unsandboxed, sandboxed] {
+        let new = chats.start_again_held(was, SIZE).expect("it starts there");
+        host.runs_on_pool(new, "builds");
+        let new = chats.took_over(was, new).expect("it takes its place");
+        chats.close(was).expect("the run it left ends");
+        moved.push(new);
+    }
 
-    assert_eq!(chats.start_notes(901), [SANDBOXED_ON_ITS_RUNNER]);
+    assert!(!chats.started_unsandboxed(moved[0]));
+    assert_eq!(chats.start_notes(moved[0]), [SANDBOXED_ON_ITS_RUNNER]);
     assert!(
-        chats.start_notes(902).is_empty(),
-        "a sandboxed chat is told nothing"
+        !chats
+            .start_notes(moved[1])
+            .iter()
+            .any(|note| note == SANDBOXED_ON_ITS_RUNNER),
+        "a sandboxed chat is told nothing of it"
+    );
+}
+
+#[test]
+fn a_chat_that_ran_without_the_sandbox_and_moved_to_this_machine_is_not_told_of_a_runner() {
+    let plane = a_sandboxed_plane();
+    let mut chats = restartable_chats_of(plane.path(), Pretend::default());
+    let _said = saying(&mut chats);
+    let opt_out = purlis_core::sandbox::OptOut { reason: None };
+    let was = chats
+        .start_as_opted(
+            &a_resumable_chat_in(plane.path()),
+            SIZE,
+            false,
+            Why::New,
+            Some(&opt_out),
+        )
+        .expect("starts");
+
+    let new = chats.start_again_held(was, SIZE).expect("it starts here");
+    let new = chats.took_over(was, new).expect("it takes its place");
+    chats.close(was).expect("the run it left ends");
+
+    assert!(
+        !chats
+            .start_notes(new)
+            .iter()
+            .any(|note| note == SANDBOXED_ON_ITS_RUNNER)
     );
 }
 
@@ -14858,4 +14901,54 @@ fn closing_the_last_chat_in_a_branch_folder_ends_its_branchs_run() {
     );
     chats.close(second).expect("closes");
     assert_eq!(marks(), "refs/purlis/ran-at-runner/builds/task");
+}
+
+/// #9913: **a chat whose start brought back an earlier conversation is not one a phone reads**,
+/// though this process started it: a Restart, or a relaunch after the app restarted or was
+/// updated, resumes what an earlier run held.
+#[test]
+fn a_chat_started_here_that_resumed_an_earlier_conversation_is_said_to_have_resumed_it() {
+    let plane = tempfile::tempdir().expect("a plane");
+    let chats = Chats::new();
+    for (session, how) in [
+        (1, Reopened::Resumed(SessionId::new(ID).expect("an id"))),
+        (2, Reopened::Fresh(Fresh::SessionNamedByTheOperator)),
+        (3, Reopened::Fresh(Fresh::NoConversationRecorded)),
+    ] {
+        lock(&chats.open).insert(
+            session,
+            Running {
+                chat: a_resumable_chat_in(plane.path()),
+                how,
+                harness: Some(Harness::ClaudeCode),
+                declared: None,
+                workspace: None,
+                confinement: None,
+                confines: None,
+                started_with: StartedWith::default(),
+                composed_by_its_host: false,
+                pools_unknown: false,
+                ran: None,
+                grants_as: None,
+                skills: None,
+                plane_skills: true,
+                skills_read: Default::default(),
+                last_prompt: None,
+                runs_as: None,
+                runners_word: None,
+                reports_verified: false,
+                clones_at_start: None,
+                prompt_key: None,
+            },
+        );
+        lock(&chats.started_here).insert(session, std::time::Instant::now());
+    }
+    let resumed = |session| {
+        let how = chats.how_it_runs_for_a_phone(session).expect("open");
+        assert!(how.started_by_this_process, "{session}");
+        how.resumes_an_earlier_conversation
+    };
+    assert!(resumed(1), "a resume");
+    assert!(resumed(2), "a session its own arguments name");
+    assert!(!resumed(3), "a new conversation");
 }

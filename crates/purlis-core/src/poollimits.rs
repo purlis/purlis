@@ -756,6 +756,14 @@ pub fn attempt<T>(work: impl FnOnce() -> T) -> (T, Option<Refused>) {
     (done, refused)
 }
 
+/// **What the [`attempt`] running on this thread was refused on so far** (#9928), left where it
+/// is: what a start that stopped tells the chat that asked it to change, before the attempt
+/// ends. `None` outside an attempt, and inside one refused on no limit.
+#[must_use]
+pub fn refused_so_far() -> Option<Refused> {
+    ATTEMPT.with_borrow(|now| now.as_ref().and_then(Clone::clone))
+}
+
 /// **`hit`, on pool `pool`**, in words, and kept for the [`attempt`] it refused. Only purlis's own
 /// measure of a limit comes here, never a number a runner said: a runner cannot choose what the
 /// person is offered.

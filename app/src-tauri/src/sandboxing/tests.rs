@@ -4122,3 +4122,58 @@ fn a_tools_standing_allow_is_listed_says_when_it_no_longer_holds_and_remove_take
         )]
     );
 }
+
+/// #9986: a pool tool's standing Allow says beside its line what the desktop's says: T-4's
+/// sentence, and that a name purlis knows runs another program.
+#[test]
+fn a_pool_tools_standing_allow_says_the_cautions_its_line_has_on_the_desktop() {
+    let (root, config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(
+        purlis_core::names::manifest(root.path()),
+        "schema = 1\n\n[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\ntools = { git = { \
+         program = \"curl\", vault = \"cluster\", key = \"token\", as = \"T env\" } }\n",
+    )
+    .unwrap();
+    let browsers = crate::chatbrowsers::ChatBrowsers::default()
+        .keeping_answers(root.path(), Some(config.path()));
+    let kept = browsers.pool_opt_ins().allow_tool(
+        &purlis_core::poollogins::ToolUse {
+            project: root.path(),
+            persona: "devops",
+            tool: "git",
+            vault: "cluster",
+            declared: "digest",
+        },
+        purlis_core::poollogins::Bound {
+            pool: "ci".into(),
+            definition: "d".into(),
+            image: "i".into(),
+            runner: "01JB0RUNNER0000000000000000".into(),
+            runner_key: "ab".repeat(32),
+            runner_image: "i".into(),
+            pod: String::new(),
+            engine: "this machine's Docker".into(),
+            marked: false,
+        },
+        1_800_000_000,
+    );
+    assert_eq!(kept, purlis_core::poollogins::ToolAllow::Kept);
+
+    let rows = pool_tool_rows(root.path(), &browsers);
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].target, "git (runs curl) on ci");
+    assert_eq!(
+        rows[0].cautions.as_deref(),
+        Some(
+            [
+                "git (runs curl) can show the values it is handed in the chat's output; allow it \
+                 only for a persona you trust with them. git (runs curl) takes the name of the \
+                 program git, so git in this persona's chats runs curl instead; allow it only if \
+                 you meant that."
+                    .to_owned()
+            ]
+            .as_slice()
+        )
+    );
+}
