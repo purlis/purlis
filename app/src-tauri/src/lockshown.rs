@@ -763,6 +763,11 @@ pub(crate) fn gap_words(kind: Kind, gap: &Gap) -> String {
              pipelines a CI/CD variable that is not protected.",
             group.name
         ),
+        Gap::GroupBranchRulesUnread { group } => format!(
+            "purlis cannot see whether the group {}, or a group above it, has a protected branch \
+             rule that lets someone else push to this project's branches.",
+            group.name
+        ),
         Gap::CiProtectedBranchPattern { rule } => format!(
             "The protected branch rule {} can match a branch a chat makes. That branch is then \
              protected, so its pipelines, a merge request's included, get the protected CI/CD \
