@@ -1935,6 +1935,7 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
         met.report();
         return readings;
     }
+    note_cold_read("segments", cmd);
     let ((readings, unread), met) = met_within(|| unread_within(|| read_segments(cmd)));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
@@ -1956,7 +1957,7 @@ const LARGE_READING: usize = 4096;
 /// reading's texts pushed out the other's on every turn, so each was read again from the
 /// start where one `#` in an ordinary commit message asked for both (#10053). Also the layout
 /// memo's ([`crate::heredoc`]).
-pub(crate) const READINGS_KEPT: usize = 16;
+pub(crate) const READINGS_KEPT: usize = 4;
 
 /// A large text [`segment_readings`] kept: the text, the reading it was read on
 /// ([`reading_now`]), whether its walk met a nesting past [`MAX_NESTING`], what it met that is
@@ -1971,40 +1972,70 @@ std::thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-// [DEBUG-h10053] cold reads on this thread, for a diagnostic run only.
+/// **A text a memo keeps, read from the start** ([`segment_readings`],
+/// [`crate::heredoc::heredoc_layout`]): which reader read it, a fingerprint of the text, its
+/// length and the reading it was read on ([`reading_now`]). Recorded only inside
+/// [`cold_reads_within`], and only where `test-support` is on, so that a test can count the
+/// readings a verdict takes exactly, as no clock can (#10053).
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ColdRead {
+    /// `"segments"` or `"layout"`.
+    pub reader: &'static str,
+    /// The text's fingerprint: two reads of one text have the same.
+    pub text: u64,
+    /// The text's length in bytes.
+    pub len: usize,
+    /// The reading it was read on: [`reading_now`]'s answer.
+    pub reading: (bool, bool, bool, bool, bool),
+}
+
 #[cfg(feature = "test-support")]
 std::thread_local! {
-    static DEBUG_H10053: std::cell::RefCell<Vec<(&'static str, usize, ReadingNow)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    /// The cold reads [`cold_reads_within`] is recording on this thread, where it is.
+    static COLD_READS: std::cell::RefCell<Option<Vec<ColdRead>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// [DEBUG-h10053] Notes a cold read of `len` bytes by `kind` on the reading now.
+/// Records that `reader` read `text` from the start, inside [`cold_reads_within`].
 #[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn debug_h10053_note(kind: &'static str, len: usize) {
-    DEBUG_H10053.with(|c| c.borrow_mut().push((kind, len, reading_now())));
+pub(crate) fn note_cold_read(reader: &'static str, text: &str) {
+    use std::hash::{Hash, Hasher};
+    COLD_READS.with(|reads| {
+        if let Some(reads) = reads.borrow_mut().as_mut() {
+            let mut hasher = std::hash::DefaultHasher::new();
+            text.hash(&mut hasher);
+            reads.push(ColdRead {
+                reader,
+                text: hasher.finish(),
+                len: text.len(),
+                reading: reading_now(),
+            });
+        }
+    });
 }
 
-/// [DEBUG-h10053] Takes this thread's cold reads.
+/// Where `test-support` is off, nothing is recorded.
+#[cfg(not(feature = "test-support"))]
+pub(crate) fn note_cold_read(_reader: &'static str, _text: &str) {}
+
+/// `read`, and every text a memo keeps that was read from the start on this thread while it
+/// ran, in order ([`ColdRead`]).
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub fn debug_h10053_take() -> Vec<(&'static str, usize, (bool, bool, bool, bool, bool))> {
-    DEBUG_H10053.with(|c| c.take())
+pub fn cold_reads_within<T>(read: impl FnOnce() -> T) -> (T, Vec<ColdRead>) {
+    let outer = COLD_READS.replace(Some(Vec::new()));
+    let answer = read();
+    let reads = COLD_READS.replace(outer).unwrap_or_default();
+    (answer, reads)
 }
 
 fn read_segments(cmd: &str) -> Vec<Reading> {
     let cmd = unbacktick(cmd);
     let (walked, measured) = match lex(&cmd) {
-        Ok(toks) => {
-            #[cfg(feature = "test-support")]
-            debug_h10053_note("segments-lexed", cmd.len());
-            (walk_segments(toks).0, true)
-        }
-        Err(_) => {
-            #[cfg(feature = "test-support")]
-            debug_h10053_note("segments-fallback", cmd.len());
-            (fallback_walk(&cmd).0, false)
-        }
+        Ok(toks) => (walk_segments(toks).0, true),
+        Err(_) => (fallback_walk(&cmd).0, false),
     };
     let chars: Vec<char> = cmd.chars().collect();
     let source = |t: &Tok| match (usize::try_from(t.start), usize::try_from(t.end)) {

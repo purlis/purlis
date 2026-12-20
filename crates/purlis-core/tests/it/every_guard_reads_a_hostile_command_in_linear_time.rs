@@ -21,10 +21,11 @@ use std::time::{Duration, Instant};
 use purlis_core::forge::{Forge, Kind};
 use purlis_core::guardcaps::{MAX_LAYERS, MAX_NESTING};
 use purlis_core::handoffguard::Caller;
+use purlis_core::shellseg::ColdRead;
 use purlis_core::toolgate::{self, Call, Launched, Plane};
 use purlis_core::{
     cloneupdate, commitguard, consentspelling, credguard, floorguard, guardcaps, handoffguard,
-    leakguard, paramword, planeroot, projectgit, proseguard, rootupdate,
+    leakguard, paramword, planeroot, projectgit, proseguard, rootupdate, shellseg,
 };
 
 /// A hostile shape: its name, and the command at a given size in bytes.
@@ -1302,6 +1303,35 @@ impl Ground {
     /// for one shape below (#8925). A hook reads each command in a process of its own, cold, and
     /// a thread of its own reads it the same way.
     fn verdict_time(&self, cmd: &str, mode: &str) -> Taken {
+        self.on_a_thread_of_its_own(cmd, mode, |verdict| {
+            let (began, began_on_the_cpu) = (Instant::now(), on_the_cpu());
+            let began_split = Split::now();
+            verdict();
+            Taken {
+                wall: began.elapsed(),
+                cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
+                split: Split::now()
+                    .zip(began_split)
+                    .map(|(now, then)| now.since(then)),
+            }
+        })
+    }
+
+    /// Every text the guards' memos keep that the whole verdict on `cmd`, asked in `mode`, read
+    /// from the start, in order, on a thread of its own as [`Self::verdict_time`] reads it, cold
+    /// ([`shellseg::cold_reads_within`]).
+    fn cold_reads(&self, cmd: &str, mode: &str) -> Vec<ColdRead> {
+        self.on_a_thread_of_its_own(cmd, mode, |verdict| shellseg::cold_reads_within(verdict).1)
+    }
+
+    /// `measure`, handed the whole verdict on `cmd` asked in `mode` to run, on a thread of its
+    /// own: see [`Self::verdict_time`] for why.
+    fn on_a_thread_of_its_own<T: Send>(
+        &self,
+        cmd: &str,
+        mode: &str,
+        measure: impl FnOnce(&dyn Fn()) -> T + Send,
+    ) -> T {
         std::thread::scope(|scope| {
             scope
                 .spawn(|| {
@@ -1325,16 +1355,9 @@ impl Ground {
                             permission_mode: Some(mode),
                         },
                     };
-                    let (began, began_on_the_cpu) = (Instant::now(), on_the_cpu());
-                    let began_split = Split::now();
-                    let _ = toolgate::verdict(&call, Some(&plane));
-                    Taken {
-                        wall: began.elapsed(),
-                        cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
-                        split: Split::now()
-                            .zip(began_split)
-                            .map(|(now, then)| now.since(then)),
-                    }
+                    measure(&|| {
+                        let _ = toolgate::verdict(&call, Some(&plane));
+                    })
                 })
                 .join()
                 .expect("the verdict's thread")
@@ -1821,44 +1844,70 @@ fn ordinary_lines(paragraph: &str, bytes: usize) -> [OrdinaryLine; 2] {
     ]
 }
 
-/// How many times what the same body without a `#` costs the whole verdict a body with one may
-/// cost: three. A `#` read as word text is read again as a comment
-/// (`shellseg::on_either_hash_reading`, #9791), at most twice the work of what reads it; the
-/// third is the load's. Both bodies are timed a moment apart on the same machine, on the CPU,
-/// so how fast the runner is does not move the ratio.
-const A_HASH_ALLOWANCE: u32 = 3;
+/// A reading a text was read on, as [`ColdRead::reading`] has it.
+type ReadingOf = (bool, bool, bool, bool, bool);
 
-/// Each guard family's CPU time on `hashed` and on `plain`, as a miss prints them.
-fn by_family(root: &Path, hashed: &str, plain: &str) -> String {
-    families(root)
-        .iter()
-        .enumerate()
-        .map(|(which, (name, _))| {
-            format!(
-                "{name} {:?} / {:?}",
-                family_time(root, which, hashed),
-                family_time(root, which, plain)
-            )
+/// The readings a verdict took, as its cold reads name them: each reading some text a memo keeps
+/// was read on.
+fn readings_of(cold: &[ColdRead]) -> std::collections::BTreeSet<ReadingOf> {
+    cold.iter().map(|read| read.reading).collect()
+}
+
+/// Each cold read of a text the same reader had read already on the same reading, in the same
+/// verdict: one its memo let go of before it was asked for again, as a memo of four did on each
+/// turn of the two `#` readings (#10053).
+fn read_again(cold: &[ColdRead]) -> Vec<ColdRead> {
+    let mut seen = std::collections::HashSet::new();
+    cold.iter()
+        .filter(|read| !seen.insert((read.reader, read.text, read.reading)))
+        .copied()
+        .collect()
+}
+
+/// The cold reads of one verdict as a miss prints them: how many, and how many KB, by reader and
+/// reading, each reading's flags in [`shellseg::reading_now`]'s order (`${` the old way, no
+/// `case`, as before O5, `#` as before #9791, comments read).
+fn told_by_reading(cold: &[ColdRead]) -> String {
+    let mut by: std::collections::BTreeMap<(&str, ReadingOf), (usize, usize)> =
+        std::collections::BTreeMap::new();
+    for read in cold {
+        let counted = by.entry((read.reader, read.reading)).or_default();
+        counted.0 += 1;
+        counted.1 += read.len;
+    }
+    by.iter()
+        .map(|((reader, reading), (count, bytes))| {
+            format!("{reader} {reading:?}: {count} reads, {} KB", bytes / 1024)
         })
         .collect::<Vec<_>>()
-        .join(", ")
+        .join("; ")
 }
 
 /// **An issue number in an ordinary large body costs the whole verdict no more than a second
 /// reading** (#10053). A `#` is in nearly every commit message and pull request body, and from
 /// #9831 on one alone made the verdict on a 64 KB commit message about seven times as slow: 3.4
 /// s of the Bash hook's 5 s in an optimised build, against 0.47 s for the same body without
-/// it, so on a loaded machine the hook refused an ordinary commit as out of time. A ratio of two
-/// bodies of one size on the CPU, so it holds the guards' own work and not the runner's speed or
-/// load; the hook's budget behind it is `purlis-cli`'s. At [`SMALL`] and at the 64 KB the hook's
-/// tests send.
+/// it, so on a loaded machine the hook refused an ordinary commit as out of time. Its memos had
+/// room for four large texts, and the two readings a `#` asks for took turns pushing each
+/// other's texts out, so each was read again from the start.
+///
+/// Counted, not timed: the guards record each text their memos keep that they read from the
+/// start ([`shellseg::cold_reads_within`]), so the same verdict gives the same count on every
+/// run and every runner. A CPU ratio of the two bodies was tried first, and it sat at three on
+/// every run, the line it was held to: 3.06 on one run, 3.4 on another, of the same work (#10053).
+/// Two things hold, in each mode, at [`SMALL`] and at the 64 KB the hook's tests send:
+///
+/// - **no text is read twice on one reading**: the memos have room for every large text one
+///   verdict reads (`shellseg::READINGS_KEPT`), so a reading costs its texts once;
+/// - **a `#` asks for at most a second reading**: the verdict on the body with one reads in at
+///   most twice as many readings as on the same body without it
+///   (`shellseg::on_either_hash_reading`, #9791).
+///
+/// How fast a verdict is in all is held by the hook's budget and its tests in `purlis-cli`.
 #[test]
 fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
     purlis_core::unsteered!();
     let ground = Ground::new();
-    let within = |plain: Duration, hashed: Duration| {
-        hashed < plain * A_HASH_ALLOWANCE + TOO_QUICK_TO_COMPARE
-    };
     let lines: Vec<(OrdinaryLine, OrdinaryLine)> = [SMALL, SMALL * GROWTH]
         .into_iter()
         .flat_map(|bytes| {
@@ -1871,29 +1920,29 @@ fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
     for ((what, hashed), (_, plain)) in &lines {
         assert_eq!(guardcaps::refusal(hashed), None, "{what}");
         for mode in MODES {
-            // The least of up to [`TRIES`] runs of each, timed again only on a miss: another
-            // thread's work adds CPU time to a verdict and never takes it away.
-            let mut took = (
-                ground.verdict_time(plain, mode),
-                ground.verdict_time(hashed, mode),
-            );
-            for _ in 1..TRIES {
-                if within(took.0.cpu, took.1.cpu) {
-                    break;
+            let line = format!("{what}, {mode}, {} KB", hashed.len() / 1024);
+            let without = ground.cold_reads(plain, mode);
+            let with = ground.cold_reads(hashed, mode);
+            for (body, cold) in [("without a `#`", &without), ("with one", &with)] {
+                let again = read_again(cold);
+                if !again.is_empty() {
+                    wrong.push(format!(
+                        "{line}, {body}: {} texts read again on a reading they were read on \
+                         already, {:?}; every cold read: {}",
+                        again.len(),
+                        again,
+                        told_by_reading(cold)
+                    ));
                 }
-                took = (
-                    took.0.least(ground.verdict_time(plain, mode)),
-                    took.1.least(ground.verdict_time(hashed, mode)),
-                );
             }
-            if !within(took.0.cpu, took.1.cpu) {
+            let (readings_without, readings_with) =
+                (readings_of(&without).len(), readings_of(&with).len());
+            if readings_with > 2 * readings_without.max(1) {
                 wrong.push(format!(
-                    "{what}, {mode}, {} KB: {} on the CPU without a `#`, {} with one; each \
-                     family with and without: {}",
-                    hashed.len() / 1024,
-                    took.0.told(),
-                    took.1.told(),
-                    by_family(Path::new(&ground.root), hashed, plain)
+                    "{line}: {readings_with} readings with a `#`, {readings_without} without; \
+                     with: {}; without: {}",
+                    told_by_reading(&with),
+                    told_by_reading(&without)
                 ));
             }
         }
@@ -2397,126 +2446,4 @@ fn a_separator_the_shell_may_fill_in_is_read_in_time_proportional_to_the_line() 
             "{shape}: 16 KB took {t_small:?}, 64 KB took {t_large:?}"
         );
     }
-}
-
-/// [DEBUG-h10053] A diagnostic run only: the cold reads and CPU of each ordinary line, plain and
-/// with a `#`, as a whole verdict and family by family. Fails on purpose to print them.
-#[test]
-fn debug_h10053_cold_reads_of_an_ordinary_large_body() {
-    purlis_core::unsteered!();
-    let ground = Ground::new();
-    type Cold = Vec<(&'static str, usize, (bool, bool, bool, bool, bool))>;
-    let sum = |cold: &Cold| -> String {
-        let mut by: std::collections::BTreeMap<String, (usize, usize)> =
-            std::collections::BTreeMap::new();
-        for (kind, len, r) in cold {
-            let key = format!(
-                "{kind} b{}c{}a{}h{}m{}{}",
-                u8::from(r.0),
-                u8::from(r.1),
-                u8::from(r.2),
-                u8::from(r.3),
-                u8::from(r.4),
-                if *len >= 4096 { " large" } else { "" }
-            );
-            let e = by.entry(key).or_default();
-            e.0 += 1;
-            e.1 += len;
-        }
-        let total: usize = cold.iter().map(|c| c.1).sum();
-        format!(
-            "total {} reads {} KB; {}",
-            cold.len(),
-            total / 1024,
-            by.iter()
-                .map(|(k, (n, b))| format!("{k}: {n}x {}KB", b / 1024))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    let verdict = |cmd: &str, mode: &str| -> (Duration, Cold) {
-        std::thread::scope(|scope| {
-            scope
-                .spawn(|| {
-                    let plane = Plane {
-                        root: &ground.root,
-                        forges: &ground.forges,
-                        session_dir: &ground.root,
-                        launched: Launched {
-                            sandboxed: true,
-                            chat_dir: Some(&ground.chat_dir),
-                            attendance: None,
-                        },
-                    };
-                    let call = Call {
-                        command: cmd,
-                        cwd: &ground.root,
-                        state_dir: &ground.state,
-                        caller: Caller {
-                            agent_id: None,
-                            harness: Some("claude-code"),
-                            permission_mode: Some(mode),
-                        },
-                    };
-                    let _ = purlis_core::shellseg::debug_h10053_take();
-                    let began = on_the_cpu();
-                    let _ = toolgate::verdict(&call, Some(&plane));
-                    let cpu = on_the_cpu().saturating_sub(began);
-                    (cpu, purlis_core::shellseg::debug_h10053_take())
-                })
-                .join()
-                .expect("the verdict's thread")
-        })
-    };
-    let family = |which: usize, cmd: &str| -> (Duration, Cold) {
-        std::thread::scope(|scope| {
-            scope
-                .spawn(|| {
-                    let families = families(Path::new(&ground.root));
-                    let _ = purlis_core::shellseg::debug_h10053_take();
-                    let began = on_the_cpu();
-                    (families[which].1)(cmd);
-                    let cpu = on_the_cpu().saturating_sub(began);
-                    (cpu, purlis_core::shellseg::debug_h10053_take())
-                })
-                .join()
-                .expect("the family's thread")
-        })
-    };
-    let mut out = Vec::new();
-    for bytes in [SMALL, SMALL * GROWTH] {
-        let hashed = ordinary_lines(ORDINARY_PARAGRAPH, bytes);
-        let plain = ordinary_lines(&ORDINARY_PARAGRAPH.replace('#', ""), bytes);
-        for ((what, hashed), (_, plain)) in hashed.iter().zip(plain.iter()) {
-            for mode in MODES {
-                let runs: Vec<((Duration, Cold), (Duration, Cold))> = (0..3)
-                    .map(|_| (verdict(plain, mode), verdict(hashed, mode)))
-                    .collect();
-                out.push(format!(
-                    "== {what}, {mode}, {} KB: cpu plain {:?} hashed {:?}\n  plain: {}\n  hashed: {}",
-                    hashed.len() / 1024,
-                    runs.iter().map(|r| r.0.0).collect::<Vec<_>>(),
-                    runs.iter().map(|r| r.1.0).collect::<Vec<_>>(),
-                    sum(&runs[0].0.1),
-                    sum(&runs[0].1.1),
-                ));
-                let same = runs
-                    .iter()
-                    .all(|r| r.0.1.len() == runs[0].0.1.len() && r.1.1.len() == runs[0].1.1.len());
-                out.push(format!("  cold reads the same in each run: {same}"));
-            }
-            for (which, (name, _)) in families(Path::new(&ground.root)).iter().enumerate() {
-                let p = family(which, plain);
-                let h = family(which, hashed);
-                out.push(format!(
-                    "  family {name}: cpu {:?} / {:?}\n    plain: {}\n    hashed: {}",
-                    p.0,
-                    h.0,
-                    sum(&p.1),
-                    sum(&h.1)
-                ));
-            }
-        }
-    }
-    panic!("[DEBUG-h10053]\n{}", out.join("\n"));
 }

@@ -2748,6 +2748,7 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
         met.report();
         return layout;
     }
+    shellseg::note_cold_read("layout", cmd);
     let ((layout, too_deep), met) =
         shellseg::met_within(|| shellseg::too_deep_within(|| layout_of(cmd)));
     if too_deep {
@@ -2861,8 +2862,6 @@ fn command_lines(lines: &[&str]) -> Vec<CommandLine> {
 }
 
 fn layout_of(cmd: &str) -> Vec<LayoutLine> {
-    #[cfg(feature = "test-support")]
-    shellseg::debug_h10053_note("layout", cmd.len()); // [DEBUG-h10053]
     // A text with no `<<`, or with no line after its first, holds no heredoc body: every line
     // is a command line, and the walk below would answer just that. It read every opener
     // and every substitution of such a line to find so, and the guards ask it of each
