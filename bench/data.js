@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797724401255,
+  "lastUpdate": 1797729073596,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81312,6 +81312,48 @@ window.BENCHMARK_DATA = {
             "value": 100.667652,
             "unit": "ms",
             "extra": "median of 5 runs: 100.446, 100.552, 100.668, 100.838, 101.552 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dbaf818c86b837f4bad11b2dd25dcd4e31fdca49",
+          "message": "Seen and snoozed shared through the host, a phone counted only while heard lately, and a phone's snooze checked (#9757) (#10033)\n\n* The host keeps whether the person is at each client: the window by its word, a phone while its link follows (#9757)\n\nThe rules moved from purlis-core into the host, which links no core, so the host can keep them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7RF3K03Y79XC1BEWJEXXGQ\nPurlis-Persona: steward\n\n* Away counts a paired phone: the host tells the window when a phone has the person, session protocol 1.120 (#9757)\n\nThe notifier counts the person away only where no window has the keyboard and no phone has\nthem. What a phone is shown of the computer stays the window's word.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7RF3K03Y79XC1BEWJEXXGQ\nPurlis-Persona: steward\n\n* Seen and snoozed are shared through the host: a phone's mark is kept in the window's records, client protocol 1.3 (#9757)\n\nThe window names the asks snoozed and seen in its summary, the host shows each phone those it\nholds, and a phone's seen or snooze of an ask is handed to the window that gave it, which keeps\nit in the project's records (session protocol 1.120). A phone before 1.3 is sent neither.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7RF3K03Y79XC1BEWJEXXGQ\nPurlis-Persona: steward\n\n* Tests: a silent phone, a stalled write, a lapse on the host's timer, a full window queue, a snooze's time and a snooze that would not hold (#9757)\n\nEach fails against the code as it stands; the stubs marked in it only let the tests build.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA86B97Y9SB08HV9PT76S1S3\nPurlis-Persona: steward\n\n* A phone counts only while heard lately, its lapse reaches the window on a host timer, writes to it are bounded, and a phone's snooze is checked and answered as it ends (#9757)\n\n- serving renews a phone's attendance only while its link heard it lately (hostlink::Heard, any frame, pings included), and ends it otherwise; each renewal arms a host timer that tells the windows once the word lapses; each write to a phone has 20 s.\n- A phone's snooze until a time gone by is refused, one far ahead is kept for a week.\n- The window snoozes a chat with every ask it lists for it, and answers Refused where the snooze would not hold.\n- The windows' record of being told at a phone moves only once each still there has it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA86B97Y9SB08HV9PT76S1S3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T00:31:00Z",
+          "tree_id": "37cdd67b01232cd30f3a9d8fc65891de6e35c030",
+          "url": "https://github.com/purlis/purlis/commit/dbaf818c86b837f4bad11b2dd25dcd4e31fdca49"
+        },
+        "date": 1797729060257,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.523339,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.512, 0.521, 0.523, 0.525, 0.533 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.456525999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.239, 16.351, 16.457, 16.457, 16.501 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.72604000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.191, 101.856, 102.726, 103.708, 104.808 ms"
           }
         ]
       }
