@@ -24,10 +24,10 @@ const BUDGET: Duration = Duration::from_secs(2);
 const SLACK: Duration = Duration::from_millis(2500);
 
 /// The budget, in milliseconds, for a test of an ordinary large body ([`Here::answer_patiently`]):
-/// ten minutes, more than CI gives a whole test (`.config/nextest.toml`'s five), so no verdict
+/// fifteen minutes, as long as CI gives these tests whole (`.config/nextest.toml`), so no verdict
 /// there is the budget's. At one minute, on loaded merge-group runners the hook ran out of it on
 /// an ordinary commit message and the verdict became a refusal (#10053).
-const PATIENCE: &str = "600000";
+const PATIENCE: &str = "900000";
 
 /// What the sentence for a hook out of time says.
 const OUT_OF_TIME: &str = "could not check it in time";

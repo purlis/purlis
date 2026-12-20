@@ -62,6 +62,17 @@ slow-timeout = { period = "60s", terminate-after = 15 }
 # thirty minutes of its forty-five.
 retries = 0
 
+# The hook's tests of what it decides about an ordinary 64 KB body, sent through a debug build
+# (#10053). They say nothing about speed: their budget is lifted past this limit
+# (`PATIENCE`), and how fast the guard decides on such a body is held on the CPU by the module
+# above. A commit message's body in a double-quoted substitution is read as commands too, as bash
+# 3.2 may run it (#7131), and on 2026-12-20 four such calls took 246 s of the 300 every test is
+# given, on a runner where the guard's cost on any ordinary body had grown since 12-05 (#10079).
+# Given the fifteen minutes the guard module above has, so the runner's load ends none of them.
+[[profile.ci.overrides]]
+filter = "package(purlis-cli) & binary(it) & test(/^a_guard_decides_within_its_budget::an_ordinary_large_/)"
+slow-timeout = { period = "60s", terminate-after = 15 }
+
 # The whole verdict's ratio of two times is read with nothing beside it (#9104, #9183): another
 # test on the same cores adds CPU time to a verdict, for the longer of the two sizes more than the
 # shorter, and the test went red with no guard changed. On a Linux runner alone every shape read
