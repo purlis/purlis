@@ -1053,14 +1053,18 @@ pub async fn workspace_file(
 /// line was added, `false` when it was there already.
 // The window's alone (`WINDOW_ONLY`): only the person's press shares a file of theirs, since a
 // script may hold a token, so no link may ask for it. Not a doc comment's place, as above.
+// And refused from a window that does not show the project: only its own window or one of its
+// tab windows writes there (#10038).
 #[tauri::command]
 #[specta::specta]
 pub async fn workspace_save_with_the_project(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     workspace: String,
     path: String,
 ) -> Result<bool, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer(
         "workspace_save_with_the_project",

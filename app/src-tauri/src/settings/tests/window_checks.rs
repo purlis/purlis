@@ -49,6 +49,7 @@ const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
     ("dispatchgrants.rs", "revoke_dispatch_grant"),
     ("dispatchgrants.rs", "set_dispatch_workspace"),
     ("dispatchgrants.rs", "revoke_dispatch_to_any"),
+    ("dispatchgrants.rs", "allow_dispatch_to_any"),
 ];
 
 /// The source of a file [`WINDOW_CHECKED_WRITES`] names.
@@ -136,17 +137,21 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| !word.is_empty())
 }
 
-/// **Every type that carries a project** in `sources`: `PlaneId`, and each struct or enum with a
-/// field (or a variant's) of one of them, or an `Option` of one (`ThemeAt`, `OpenProject`), to
-/// a fixed point, so a type holding a type holding a `PlaneId` carries one too. A type that
-/// only keys or lists projects (`HashMap<PlaneId, _>`, as `Planes` does) carries none.
+/// **Every type that carries a project** in `sources`: `PlaneId`, and each struct or enum a
+/// window can send (it derives `Deserialize`) with a field (or a variant's) of one of them, or
+/// an `Option`, a `Box` or an `Arc` of one (`ThemeAt`, `OpenProject`), to a fixed point, so a
+/// type holding a type holding a `PlaneId` carries one too. A type that only keys or lists
+/// projects (`HashMap<PlaneId, _>`) carries none, and nor does the app's own state, which no
+/// window sends (`Planes`).
 fn types_carrying_a_project<'a>(sources: &[&'a str]) -> std::collections::BTreeSet<&'a str> {
     let mut definitions: Vec<(&str, &str)> = Vec::new();
     for source in sources {
         for keyword in ["struct ", "enum "] {
             let mut rest = *source;
             while let Some(at) = rest.find(keyword) {
-                let line = &rest[rest[..at].rfind('\n').map_or(0, |n| n + 1)..at];
+                let start = source.len() - rest.len();
+                let line_start = start + rest[..at].rfind('\n').map_or(0, |n| n + 1);
+                let line = &source[line_start..start + at];
                 let after = &rest[at + keyword.len()..];
                 rest = after;
                 // Only a definition: what comes before the keyword on its line is a visibility,
@@ -155,18 +160,13 @@ fn types_carrying_a_project<'a>(sources: &[&'a str]) -> std::collections::BTreeS
                 if !(visibility.is_empty() || visibility.starts_with("pub")) {
                     continue;
                 }
+                if !attributes_above(&source[..line_start]).contains("Deserialize") {
+                    continue;
+                }
                 let Some(name) = words(after).next() else {
                     continue;
                 };
-                // A definition's body: a braced one to its first line that closes at the
-                // start, a tuple struct to its `;`.
-                let end = after
-                    .find(&format!("\n{CLOSE}"))
-                    .into_iter()
-                    .chain(after.find(';'))
-                    .min()
-                    .unwrap_or(after.len());
-                definitions.push((name, &after[name.len()..end]));
+                definitions.push((name, body_of(&after[name.len()..])));
             }
         }
     }
@@ -184,8 +184,48 @@ fn types_carrying_a_project<'a>(sources: &[&'a str]) -> std::collections::BTreeS
     }
 }
 
+/// The doc comment and attributes just above a definition, from the text `before` its line:
+/// the lines back to a blank one or the end of the item before.
+fn attributes_above(before: &str) -> &str {
+    let mut from = before.len();
+    for line in before.lines().rev() {
+        let trimmed = line.trim();
+        let ends_an_item = trimmed.ends_with([';', OPEN, CLOSE])
+            && !(trimmed.starts_with('#') || trimmed.starts_with('/'));
+        if trimmed.is_empty() || ends_an_item {
+            break;
+        }
+        from = before[..from].rfind(line).unwrap_or(0);
+    }
+    &before[from..]
+}
+
+/// A definition's body, from the text after its name: a tuple or unit struct's up to its `;`,
+/// a braced one's up to the brace that closes it, so a `;` in a field's comment or an array's
+/// length does not end it, and an indented one ends where it does.
+fn body_of(after: &str) -> &str {
+    let open = after.find(OPEN).unwrap_or(after.len());
+    if let Some(semi) = after[..open].find(';') {
+        return &after[..semi];
+    }
+    let mut depth = 0usize;
+    for (at, c) in after.char_indices().skip_while(|(at, _)| *at < open) {
+        match c {
+            OPEN => depth += 1,
+            CLOSE => {
+                depth -= 1;
+                if depth == 0 {
+                    return &after[..at];
+                }
+            }
+            _ => {}
+        }
+    }
+    after
+}
+
 /// The type of each field of a definition's `body` that is one type, or an `Option` of one,
-/// by its name (`crate::planes::PlaneId` is `PlaneId`). A field is a `name: Type` or an item
+/// by its name (`crate::planes::PlaneId` is `PlaneId`), a `Box` or an `Arc` of one too. A field is a `name: Type` or an item
 /// of a tuple's parens, so a variant's name (`Project` of a `GrantLevel`) is none. Fields part
 /// at a line, a `,`, a paren or a brace outside any `<…>`, so a map's `HashMap<PlaneId, Held>`
 /// stays one field of three types. Comments and attributes are left out.
@@ -193,8 +233,8 @@ fn fields_of(body: &str) -> Vec<&str> {
     let mut items = Vec::new();
     let (mut angle, mut tuple) = (0usize, 0usize);
     for line in body.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("//") || trimmed.starts_with('#') {
+        let line = &line[..line.find("//").unwrap_or(line.len())];
+        if line.trim().starts_with('#') {
             continue;
         }
         let mut from = 0;
@@ -229,7 +269,7 @@ fn fields_of(body: &str) -> Vec<&str> {
             };
             let mut types = words(ty)
                 .filter(|word| word.starts_with(char::is_uppercase))
-                .filter(|word| *word != "Option");
+                .filter(|word| !matches!(*word, "Option" | "Box" | "Arc"));
             let one = types.next()?;
             types.next().is_none().then_some(one)
         })
@@ -237,9 +277,9 @@ fn fields_of(body: &str) -> Vec<&str> {
 }
 
 /// Whether the body of `command`, a command's text from its `fn` line, opens with the window
-/// check: its first statement, up to the first `;`, asks
-/// [`written_from`](super::written_from) of the calling window. An optional place may wrap it
-/// in `if let Some(at) = &at`, whose first statement it then is.
+/// check: its first statement is the call of [`written_from`](super::written_from) on the
+/// calling window, or, for an optional place, `if let Some(at) = &at` whose first statement
+/// that call is.
 fn opens_with_the_window_check(command: &str) -> bool {
     let Some((params, after)) = parameters_of(command) else {
         return false;
@@ -247,9 +287,24 @@ fn opens_with_the_window_check(command: &str) -> bool {
     let Some(open) = after.find(OPEN) else {
         return false;
     };
-    let body = &after[open + 1..];
-    let first = &body[..body.find(';').unwrap_or(body.len())];
-    params.contains("window: tauri::Window") && first.contains("settings::written_from(&window, ")
+    let call = "crate::settings::written_from(&window, ";
+    let body = after[open + 1..].trim_start();
+    let first = match body.strip_prefix("if let Some(") {
+        Some(rest) => {
+            let Some((name, rest)) = rest.split_once(") = &") else {
+                return false;
+            };
+            let Some(rest) = rest.strip_prefix(name) else {
+                return false;
+            };
+            let Some(rest) = rest.trim_start().strip_prefix(OPEN) else {
+                return false;
+            };
+            rest.trim_start()
+        }
+        None => body,
+    };
+    params.contains("window: tauri::Window") && first.starts_with(call)
 }
 
 /// #10038: the scan reads a command whose `fn` line has no return type, which ended its
@@ -271,25 +326,43 @@ fn the_scan_reads_a_command_with_no_return_type() {
     );
 }
 
-/// #10038: a command that carries its project in a struct (`at: Option<ThemeAt>`) names a
-/// project as one taking a `PlaneId` does, and so does a struct holding that struct.
+/// #10038: a command that carries its project in a struct the window sends
+/// (`at: Option<ThemeAt>`) names a project as one taking a `PlaneId` does, and so does a struct
+/// holding that struct; the app's own state, which no window sends, does not.
 #[test]
 fn a_type_holding_a_plane_id_carries_a_project_and_so_does_one_holding_it() {
     let source = concat!(
-        "pub struct ThemeAt {\n    pub plane: crate::planes::PlaneId,\n    pub workspace: \
-         Option<String>,\n}\n",
-        "pub struct Wider {\n    pub at: ThemeAt,\n}\n",
-        "pub struct OpenProject(Option<PlaneId>);\n",
-        "pub struct Elsewhere {\n    pub name: String,\n}\n",
-        "pub enum Placed {\n    Here(Wider),\n    Nowhere,\n}\n",
-        "pub enum Named {\n    Wider { id: String },\n    ThemeAt(String),\n    Placed,\n}\n",
+        "#[derive(Deserialize)]\npub struct ThemeAt {\n    pub plane: crate::planes::PlaneId,\n    \
+         pub workspace: Option<String>,\n}\n",
+        "/// Wider.\n#[derive(Debug, Deserialize)]\npub struct Wider {\n    pub at: ThemeAt,\n}\n",
+        "#[derive(Deserialize)]\npub struct OpenProject(Option<PlaneId>);\n",
+        "#[derive(Deserialize)]\npub struct Elsewhere {\n    pub name: String,\n}\n",
+        "#[derive(\n    Deserialize,\n)]\npub enum Placed {\n    Here(Wider),\n    Nowhere,\n}\n",
+        "#[derive(Deserialize)]\npub enum Named {\n    Wider { id: String },\n    ThemeAt(String),\n    \
+         Placed,\n}\n",
         "/// A struct named in a comment PlaneId is no definition.\n",
-        "pub struct Planes {\n    held: Mutex<HashMap<PlaneId, Held>>,\n}\n",
-        "pub struct Listed {\n    /// The PlaneId of it.\n    pub of: Vec<String>,\n}\n",
+        "#[derive(Deserialize)]\npub struct Keyed {\n    held: Mutex<HashMap<PlaneId, Held>>,\n}\n",
+        "#[derive(Deserialize)]\npub struct Listed {\n    /// The PlaneId of it.\n    pub of: \
+         Vec<String>, // see: PlaneId\n}\n",
+        "#[derive(Deserialize)]\npub struct Late {\n    /// The key; or none.\n    pub key: [u8; \
+         32],\n    pub plane: PlaneId,\n}\n",
+        "#[derive(Deserialize)]\npub struct Boxed {\n    pub at: Box<ThemeAt>,\n}\n",
+        "mod inner {\n    #[derive(Deserialize)]\n    pub struct Indented {\n        pub plane: \
+         Arc<PlaneId>,\n    }\n}\n",
+        "#[derive(Debug, Default)]\npub struct Planes {\n    open: PlaneId,\n    gate: Arc<Gate>,\n}\n",
     );
     assert_eq!(
         types_carrying_a_project(&[source]),
-        std::collections::BTreeSet::from(["OpenProject", "PlaneId", "Placed", "ThemeAt", "Wider"])
+        std::collections::BTreeSet::from([
+            "Boxed",
+            "Indented",
+            "Late",
+            "OpenProject",
+            "PlaneId",
+            "Placed",
+            "ThemeAt",
+            "Wider",
+        ])
     );
 }
 
@@ -311,9 +384,23 @@ fn the_window_check_counts_only_as_the_first_statement() {
                     &at.plane)?;\n    }\n}";
     let no_window = "pub async fn d(plane: PlaneId) {\n    \
                      crate::settings::written_from(&window, &plane)?;\n}";
+    let guarded = "pub async fn f(window: tauri::Window, plane: PlaneId) {\n    if false {\n        \
+                   crate::settings::written_from(&window, &plane)?;\n    }\n}";
+    let other_option = "pub async fn g(window: tauri::Window, at: Option<ThemeAt>) {\n    if let \
+                        Some(x) = &other {\n        crate::settings::written_from(&window, \
+                        &x.plane)?;\n    }\n}";
     assert_eq!(
-        [first, second, optional, no_window, restricted].map(opens_with_the_window_check),
-        [true, false, true, false, true]
+        [
+            first,
+            second,
+            optional,
+            no_window,
+            restricted,
+            guarded,
+            other_option
+        ]
+        .map(opens_with_the_window_check),
+        [true, false, true, false, true, false, false]
     );
 }
 
@@ -549,12 +636,8 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "keep_dispatch_blocked",
             "never_dispatch",
             "dispatch_standing",
-            "lift_dispatch_never",
-            "allow_dispatch_to_any",
             "decline_project_dispatch",
             "accept_project_dispatch",
-            "give_back_dispatch",
-            "remove_dormant_dispatch",
             "allow_dispatch_anywhere",
             "accept_project_dispatch_in",
             "decline_project_dispatch_in",
@@ -562,6 +645,16 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "dispatch_arrival",
             "answer_dispatch_arrival",
             "dispatch_gone_told",
+        ],
+    ),
+    (
+        "dispatchgrants.rs",
+        "Settings' Dispatch grants table: a never lifted, a set-aside grant given back or \
+         removed; not named by #10038, left for a ruling",
+        &[
+            "lift_dispatch_never",
+            "give_back_dispatch",
+            "remove_dormant_dispatch",
         ],
     ),
     (
@@ -783,7 +876,6 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "running_sessions",
         ],
     ),
-    ("lib.rs", "reads, and writes nothing", &["plane_at_launch"]),
     (
         "live.rs",
         "a LIVE workspace's readers",
@@ -949,7 +1041,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "seal_unvouched_project_nevers",
         ],
     ),
-    ("poolprofiles.rs", "reads, and writes nothing", &["pool_profiles"]),
+    (
+        "poolprofiles.rs",
+        "reads, and writes nothing",
+        &["pool_profiles"],
+    ),
     (
         "poolprofiles.rs",
         "a pool's record on this machine: the project names only the default it starts from",
@@ -1154,11 +1250,7 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "save_repo",
         ],
     ),
-    (
-        "searchfiles.rs",
-        "the window's search",
-        &["search_files"],
-    ),
+    ("searchfiles.rs", "the window's search", &["search_files"]),
     (
         "secretasks.rs",
         "the person's answer to an ask: a consent, not a setting",
