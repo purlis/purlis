@@ -330,9 +330,12 @@ fn an_undeclared_run_reported_again_at_once_is_not_taken() {
 
 /// **The Notice says only the Allow is left once its program is declared for the persona it was
 /// shown under, and goes once it is armed** (#10010, #10050), and only then: a program still
-/// undeclared, or declared under another persona, keeps it as it was.
+/// undeclared, or declared under another persona, keeps it as it was. A line that goes again, or
+/// one no Allow would arm, brings the plain Notice back, so it never says an Allow is left when
+/// one would arm nothing.
 #[test]
-fn an_undeclared_notice_waits_for_the_allow_once_declared_and_goes_once_armed() {
+fn an_undeclared_notice_waits_for_the_allow_once_declared_is_plain_again_if_not_and_goes_once_armed()
+ {
     use purlis_core::settings::declaring::Standing;
     let (noticed, told) = noticed();
     let shown = undeclared_shown(
@@ -376,11 +379,28 @@ fn an_undeclared_notice_waits_for_the_allow_once_declared_and_goes_once_armed() 
     noticed.stood_since(&only("devops", "psql", Standing::WaitsForTheAllow));
     assert_eq!(told.lock().expect("held").len(), 2, "said once");
 
+    // The line goes again (a revert, a branch, a pull): the plain Notice, with its line, again.
+    noticed.stood_since(&|_, _| Standing::Undeclared);
+    assert_eq!(
+        noticed.all()[0].undeclared.as_ref(),
+        Some(&shown),
+        "plain again"
+    );
+    // Back in place, and then a policy or this machine holds it: no Allow is said to be left.
+    noticed.stood_since(&only("devops", "psql", Standing::WaitsForTheAllow));
+    noticed.stood_since(&only("devops", "psql", Standing::Held));
+    assert_eq!(
+        noticed.all()[0].undeclared.as_ref(),
+        Some(&shown),
+        "held is plain"
+    );
+
+    noticed.stood_since(&only("devops", "psql", Standing::WaitsForTheAllow));
     noticed.stood_since(&only("devops", "psql", Standing::Armed));
     assert!(noticed.all().is_empty(), "nothing else was said of it");
     let told = told.lock().expect("held");
-    assert_eq!(told.len(), 3);
-    assert_eq!(told[2].undeclared, None);
+    assert_eq!(told.len(), 7);
+    assert_eq!(told[6].undeclared, None);
 }
 
 /// A Notice that names no program showed no line, so no reading takes it down or rewords it.

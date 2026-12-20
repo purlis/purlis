@@ -363,3 +363,66 @@ fn a_declared_line_waits_for_the_allow_and_is_armed_once_the_list_as_it_is_is_al
         Standing::WaitsForTheAllow
     );
 }
+
+/// **A policy that forbids a persona's tools holds the line, Allow or not** (#10050): no Allow
+/// would arm it, so it never reads as waiting for one.
+#[test]
+fn a_declared_line_a_policy_forbids_is_held_and_never_waits_for_the_allow() {
+    let project = tempfile::tempdir().unwrap();
+    let line = r#"psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }"#;
+    std::fs::write(
+        project.path().join("charter.toml"),
+        format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{line}\n"),
+    )
+    .unwrap();
+    crate::sandbox::policy::set_for_this_test(crate::sandbox::policy::Locks::parse(
+        r#"{"sandbox": {"persona-tools": false}}"#,
+        Path::new("/etc/purlis/policy.json"),
+    ));
+    let held = standing(project.path(), "devops", "psql");
+    crate::sandbox::policy::set_for_this_test(crate::sandbox::policy::Locks::none());
+    assert_eq!(held, Standing::Held);
+    assert_eq!(
+        standing(project.path(), "devops", "psql"),
+        Standing::WaitsForTheAllow,
+        "the policy lifted, only the Allow is left"
+    );
+}
+
+/// **Reading where the line stands takes no Allow away** (#10050): an Allow of a list that has
+/// changed since is not marked changed by the read, so the list coming back finds it in force.
+#[test]
+fn reading_where_a_line_stands_marks_no_allow_changed() {
+    let project = tempfile::tempdir().unwrap();
+    let manifest = project.path().join("charter.toml");
+    let line = r#"psql = { vault = "db", as = "PGPASSWORD env", key = "pass" }"#;
+    let declared = format!("[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{line}\n");
+    std::fs::write(&manifest, &declared).unwrap();
+    let shown = crate::sandbox::persona::shown(project.path())
+        .into_iter()
+        .find(|one| one.persona == "devops")
+        .expect("devops's list is shown for its Allow");
+    crate::sandbox::local::allow_persona_hosts(project.path(), "devops", &shown.digest).unwrap();
+
+    // A branch whose list differs, read while it is checked out.
+    std::fs::write(
+        &manifest,
+        format!(
+            "{declared}pg_dump = {{ vault = \"db\", as = \"PGPASSWORD env\", key = \"pass\" }}\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        standing(project.path(), "devops", "psql"),
+        Standing::WaitsForTheAllow
+    );
+
+    std::fs::write(&manifest, &declared).unwrap();
+    assert_eq!(standing(project.path(), "devops", "psql"), Standing::Armed);
+    assert!(
+        crate::sandbox::local::allowed_persona_hosts(project.path())
+            .iter()
+            .all(|one| !one.changed),
+        "the Allow was not marked changed"
+    );
+}

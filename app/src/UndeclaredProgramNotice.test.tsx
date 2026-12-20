@@ -141,6 +141,14 @@ describe("UndeclaredProgramNotice (#9736)", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("stays put away when the dismissed report turns into the waiting one (#10050)", async () => {
+    held.undeclared = PSQL;
+    render(<UndeclaredProgramNotice plane="/p" session={4} />);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    tell({ ...PSQL, waits_for_the_allow: true });
+    expect(screen.queryByText(/only the Allow is left/)).toBeNull();
+  });
+
   it("is put away by Dismiss and brought back by another refused program", async () => {
     held.undeclared = PSQL;
     render(<UndeclaredProgramNotice plane="/p" session={4} />);
