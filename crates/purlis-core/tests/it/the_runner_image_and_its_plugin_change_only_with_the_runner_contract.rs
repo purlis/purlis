@@ -6,6 +6,7 @@
 //! Rust, still runs it (`WHOLE_TREE_GUARDS` in `tools/ci-scope.mjs`).
 
 use purlis_core::runnerimage::RUNNER_CONTRACT;
+use sha2::Digest as _;
 
 /// **What a kept runner runs, beside what this build would make, is held by the runner
 /// contract** (#10066): an update keeps a runner whose image says this build's contract, so a
@@ -15,7 +16,7 @@ use purlis_core::runnerimage::RUNNER_CONTRACT;
 /// record is written again: a decision, with `RUNNER_CONTRACT`'s rule before it.
 #[test]
 fn a_change_to_either_writes_the_record_again() {
-    use sha2::Digest as _;
+    purlis_core::unsteered!();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = vec![std::path::PathBuf::from("runner-image/Dockerfile")];
     let mut folders = vec![std::path::PathBuf::from("app/src-tauri/plugin")];
