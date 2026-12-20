@@ -12,6 +12,7 @@ import { askWayOut } from "../saving";
 import { ASKS_CHANGED } from "../permissionAsks";
 import { onAMac } from "../tabKeys";
 import { stripNamed } from "../test-strips";
+import { allSelects } from "../ui/select/select.testkit";
 import { forgetEntering } from "./entering";
 import { forgetGroups, PICK_VAULT } from "./links";
 import { LEAVING_PATIENCE, leaveSettingsFor } from "./leaving";
@@ -745,6 +746,52 @@ describe("the Esc ladder", () => {
     expect(cover()).toBeNull();
   }, 60_000);
 
+  it("closes a select's open list first, as its own rung", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    act(() => showSettingsLink({ group: "project.harness" }, rootOf(0)));
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    const select = await waitFor(() => {
+      const found = allSelects(covering())[0];
+      if (found === undefined) throw new Error("no select yet");
+      return found;
+    });
+    act(() => select.focus());
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("listbox");
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(cover()).not.toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(cover()).toBeNull();
+  }, 60_000);
+
+  it("leaves the filter alone for an editor that is not the raw one", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    const filter = within(covering()).getByRole("searchbox", { name: "Search settings" });
+    await userEvent.type(filter, "zzz");
+    // Another editor's holder, as `LightEditor` marks it, drawn in a group.
+    const editor = document.createElement("div");
+    editor.setAttribute("data-editor", "");
+    editor.tabIndex = 0;
+    covering().querySelector(".view-body")?.append(editor);
+    act(() => editor.focus());
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+
+    expect(cover()).not.toBeNull();
+    expect(filter).toHaveValue("zzz");
+    editor.remove();
+  }, 60_000);
+
   it("clears a field holding text not yet added before it closes Settings", async () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Project settings…");
@@ -1050,7 +1097,9 @@ describe("the needs-you hand and ⇧⌘I", () => {
     await settled(asked);
 
     expect(cover()).toBeNull();
-    expect(await screen.findByRole("tabpanel", { name: "Asks" })).toBeInTheDocument();
+    const asks = await screen.findByRole("tabpanel", { name: "Asks" });
+    // The keyboard follows the hand to the Asks, never back to the work it left (#10000).
+    await waitFor(() => expect(asks.contains(document.activeElement)).toBe(true));
   }, 60_000);
 
   it("the hand's count changing while Settings shows is said aloud", async () => {

@@ -7,7 +7,7 @@ import type { PlaneId } from "../bindings";
 import { askToOpenChatLog, BlockedMarkers, type BlockedMarkersHeld } from "../blockedMarkers";
 import { ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "../ReadOnlyLine";
 import { inAChat, inAnEditor, SETTINGS_COVER } from "../keys/contexts";
-import { handSaid } from "../NeedsYou";
+import { handSaid, type Hand } from "../NeedsYou";
 import { Button } from "../ui/button/Button";
 import type { Level } from "./groups";
 import { SETTINGS_HEADING } from "./entering";
@@ -83,7 +83,7 @@ export function SettingsCover({
   /** What an action taken in Settings answered (story 51), drawn in its head. */
   said?: ReactNode;
   /** What the needs-you hand counts (`NeedsYou.tsx`): said aloud as it changes. */
-  hand?: { count: number; chats: boolean };
+  hand?: Hand;
 }) {
   const own = useRef<HTMLElement>(null);
   const { stepBackRef, hold } = useStepBackHolder();
@@ -107,7 +107,7 @@ export function SettingsCover({
       // The inline terminal keeps Esc, as a chat's does.
       if (inAChat(on) || (on instanceof Element && on.closest(".xterm"))) return;
       // The level's rungs: the raw editor put away, then the filter cleared.
-      if (stepBackRef.current?.() === true) {
+      if (stepBackRef.current?.(inAnEditor(on)) === true) {
         event.preventDefault();
         return;
       }

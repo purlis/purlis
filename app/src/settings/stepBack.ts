@@ -7,9 +7,11 @@ import { createContext, useCallback, useContext, useEffect, useRef, type RefObje
  * **One step back inside Settings, as Esc asks for it** (#10000, spec #9987 § Keys and focus):
  * the rungs of the Esc ladder that only the level on screen knows of. It leaves the raw editor if
  * a file's text is on screen, else clears the filter if it holds anything, and answers whether it
- * did either; the cover closes Settings only when it did neither (`Cover.tsx`).
+ * did either; the cover closes Settings only when it did neither (`Cover.tsx`). With the keyboard
+ * in an editor that is not the raw one (`inAnotherEditor`), the filter is left alone: that
+ * editor's Esc is its own.
  */
-export type StepBack = () => boolean;
+export type StepBack = (inAnotherEditor: boolean) => boolean;
 
 /** How the level on screen hands the cover its step back, and takes it away (`undefined`). */
 type Hold = (step: StepBack | undefined) => void;
@@ -35,7 +37,7 @@ export function useStepBack(step: StepBack): void {
   });
   useEffect(() => {
     if (hold === undefined) return;
-    hold(() => latest.current());
+    hold((inAnotherEditor) => latest.current(inAnotherEditor));
     return () => hold(undefined);
   }, [hold]);
 }

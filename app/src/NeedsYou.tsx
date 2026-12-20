@@ -120,6 +120,9 @@ export function quietSaid(quiet: readonly Quiet[]): string {
     : `Nothing has asked for you, but ${quiet.length} chats can't tell purlis they're waiting`;
 }
 
+/** What the needs-you hand counts: `count` asks, or `count` chats in the queue (`chats`). */
+export type Hand = { count: number; chats: boolean };
+
 /** What the hand says it counts: `count` asks, or `count` chats in the queue (`chats`). */
 export function handSaid(count: number, chats = false): string {
   return chats

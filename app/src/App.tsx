@@ -165,7 +165,7 @@ import {
 } from "./TitleBarSwitch";
 import { slideTowards } from "./workspaceSlide";
 import { pinsChanged } from "./workspacePins";
-import type { Needing, Quiet } from "./NeedsYou";
+import type { Hand, Needing, Quiet } from "./NeedsYou";
 import { asksMoved, notSnoozed, useAsks } from "./asks";
 import { askedIn, handOf } from "./askedIn";
 import { useDockBadge } from "./dockBadge";
@@ -3016,10 +3016,11 @@ function App() {
    *  decision 1). Each project tab counts its own, and the Dock badge every one. */
   const askedCount = asked === undefined ? undefined : handOf(asked, inFront);
   /** What the needs-you hand counts: the asks, or the chats in the queue before they are read. */
-  const hand = {
-    count: askedCount ?? needing.filter((one) => one.plane === inFront).length,
-    chats: askedCount === undefined,
-  };
+  const handCount = askedCount ?? needing.filter((one) => one.plane === inFront).length;
+  const hand = useMemo<Hand>(
+    () => ({ count: handCount, chats: askedCount === undefined }),
+    [handCount, askedCount],
+  );
   // The Dock badge is the total (#5999). A tab window says nothing of its own (#4768).
   useDockBadge(tabWindow === null ? asked : undefined);
   /** What a quit would end in every window: the main window is the one asked (`lifecycle.rs`),

@@ -570,13 +570,13 @@ function Shown({
    * filter that holds anything is cleared, the keyboard in its box. Neither: Settings closes.
    */
   const [leftFile, setLeftFile] = useState<{ file: string }>();
-  useStepBack(() => {
+  useStepBack((inAnotherEditor) => {
     if (rawFile !== undefined) {
       setEditing(undefined);
       setLeftFile({ file: named(rawFile.file) });
       return true;
     }
-    if (searching) {
+    if (searching && !inAnotherEditor) {
       searchFor(() => {
         setFilter("");
         setSetHere(false);
