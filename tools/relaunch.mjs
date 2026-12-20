@@ -33,6 +33,10 @@
 // a record holding a studio chat brings it back with the chip on its pane foot that names its
 // skill and its job, and the record the app writes again still holds the link and its start.
 //
+// **And old Settings tabs in the record come back as nothing** (#9998, spec #9987): Settings covers
+// the window and is never a tab, so a record from before holding Settings tabs (pinned, in front,
+// under its old keys, alone in a tab window) puts back the rest, with no empty strip or window.
+//
 // **And every launch runs its chats in the session host** (#2004, #2005): there is no other place
 // a chat runs, so the second launch has to bring the chat the first ran back on its conversation.
 // Ending the app with a signal is not a quit: its host keeps the chats for the grace period, for
@@ -198,6 +202,9 @@ const idOf = (element) => Object.values(element)[0];
 
 /**
  * Waits for the launch's question and presses `answer` in it — the button whose text it is.
+ * `reading`, when given, is read once the answer is pressed: a `{ selector, wanted }` waits for
+ * one element's text, and a function of the port, the session, the deadline and the steps reads
+ * what it likes.
  *
  * Before pressing, it waits `hold` ms with the question up and reports how many chats the
  * stand-in harness had seen started by then, which is the whole of "nothing starts while the
@@ -247,7 +254,9 @@ function pressing(answer, argvFile, hold = 2_000, reading) {
         const read =
           reading === undefined
             ? undefined
-            : await readingOnceDrawn(port, session, until, steps, reading);
+            : typeof reading === "function"
+              ? await reading(port, session, until, steps)
+              : await readingOnceDrawn(port, session, until, steps, reading);
         return { startedWhileAsking, said, focused: focused.trim(), read };
       }
     }
@@ -334,7 +343,11 @@ async function theAppRuns(name, plane, done, answer, extra = {}) {
       steps.step("waiting for what the launch should do");
     }
     // A launch that did not come up says what else of the app's still runs (#8344).
-    const failed = (why) => ({ ok: false, output: `${output}${why}${stillRunning(app.pid)}`, answered });
+    const failed = (why) => ({
+      ok: false,
+      output: `${output}${why}${stillRunning(app.pid)}`,
+      answered,
+    });
     while (Date.now() < until) {
       if (refused) return failed(`\n(answering failed: ${refused})`);
       if (done() && (!answer || answered)) return { ok: true, output, answered };
@@ -593,7 +606,10 @@ check(
 // carry: the chat this script wrote has none, so the app deals it one and may not write that
 // down until something changes.
 const DEALT = 7;
-writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), dealt: DEALT }));
+writeFileSync(
+  record,
+  JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), dealt: DEALT }),
+);
 const before = argvSeen(argvFile).length;
 const recordCleared = () => {
   try {
@@ -730,14 +746,11 @@ const fifth = await theAppRuns(
 check(
   "a studio chat comes back on its conversation",
   fifth.ok && argvSeen(argvFile).at(-1)?.includes(`--resume ${CONVERSATION}`),
-  fifth.ok
-    ? `it was given: ${JSON.stringify(argvSeen(argvFile).at(-1) ?? "")}`
-    : fifth.output,
+  fifth.ok ? `it was given: ${JSON.stringify(argvSeen(argvFile).at(-1) ?? "")}` : fifth.output,
 );
 check(
   "and its pane foot names its skill and its job, as before the relaunch",
-  fifth.answered?.read?.includes("test-design · writing outcome evals") ===
-    true,
+  fifth.answered?.read?.includes("test-design · writing outcome evals") === true,
   `its foot said: ${JSON.stringify(fifth.answered?.read)}`,
 );
 const studioKept = JSON.parse(readFileSync(record, "utf8")).chats?.[0]?.studio;
@@ -749,7 +762,6 @@ check(
     studioKept?.started === STUDIO.started,
   `the record holds ${JSON.stringify(studioKept)}`,
 );
-
 
 // A chat the person hibernated, in front as they quit, beside a hot chat whose background shell
 // the quit ended (SC-4e, #7634): the relaunch gives the hibernated one no reopen, visible or not,
@@ -827,6 +839,136 @@ check(
   `the record holds ${JSON.stringify(asleepKept.map((chat) => [chat.name, chat.hibernated]))}`,
 );
 
+// Old Settings tabs in the record (#9998, spec #9987 stories 82 and 83): Settings covers the
+// window since #10011 and is never a tab, so none comes back. A pinned one in front of its strip,
+// the legacy keys (the Project settings page's empty key, the Preferences tab), and a tab window
+// that held only Settings, beside a chat and the Saving view, which stay. The strip keeps a tab
+// in front, and no empty window is made for the tab window.
+const SETTINGS_CHAT = "11111111-2222-4333-8444-555555555511";
+const aViewOf = (view, key, title) => ({ view: { view, key, title } });
+writeFileSync(
+  record,
+  JSON.stringify(
+    {
+      version: 1,
+      at: STAMPED,
+      chats: [aChatOf("ide.11", SETTINGS_CHAT, { number: 11, active: true })],
+      tabs: [
+        {
+          workspace: "",
+          pinned: true,
+          front: true,
+          tree: aViewOf("settings", "project", "Settings"),
+        },
+        { workspace: "", tree: { chat: 11 } },
+        { workspace: "", tree: aViewOf("saving", "", "Saving") },
+        { workspace: "", tree: aViewOf("settings", "you", "Settings") },
+        { workspace: "", tree: aViewOf("settings", "", "Project settings") },
+        { workspace: "", tree: aViewOf("preferences", "", "Preferences") },
+        { workspace: "", window: 1, front: true, tree: aViewOf("settings", "you", "Settings") },
+      ],
+      strip: "",
+    },
+    null,
+    2,
+  ),
+);
+
+/** One element's property, by the W3C call that reads it whether or not it is shown. */
+const propertyOf = (port, session, element, name) =>
+  webdriver(port, "GET", `/session/${session}/element/${idOf(element)}/property/${name}`);
+
+/**
+ * What the window put back: each tab's name on the strip, the one in front, the windows there
+ * are, and whether Settings covers the window. Read once the Saving tab is drawn, and again
+ * after a while, so a tab window made a moment later is counted too.
+ */
+async function whatCameBack(port, session, until, steps) {
+  const strip = async () => {
+    const tabs = await webdriver(port, "POST", `/session/${session}/elements`, {
+      using: "css selector",
+      value: '[data-strip="Tabs"] [role="tab"]',
+    });
+    const read = [];
+    for (const tab of tabs) {
+      const [name] = await webdriver(
+        port,
+        "POST",
+        `/session/${session}/element/${idOf(tab)}/elements`,
+        {
+          using: "css selector",
+          value: ".tab-name",
+        },
+      );
+      read.push({
+        name:
+          name === undefined ? "" : String(await propertyOf(port, session, name, "textContent")),
+        front:
+          (await webdriver(
+            port,
+            "GET",
+            `/session/${session}/element/${idOf(tab)}/attribute/aria-selected`,
+          )) === "true",
+      });
+    }
+    return read;
+  };
+  steps.step("waiting for the strip to put the Saving tab back");
+  let tabs = [];
+  while (Date.now() < until && !tabs.some((tab) => tab.name === "Saving")) {
+    tabs = await strip().catch(() => []);
+    if (!tabs.some((tab) => tab.name === "Saving"))
+      await new Promise((tick) => setTimeout(tick, 250));
+  }
+  steps.step("holding, for a tab window made late");
+  await new Promise((tick) => setTimeout(tick, 3_000));
+  tabs = await strip();
+  const windows = await webdriver(port, "GET", `/session/${session}/window/handles`);
+  const covers = await webdriver(port, "POST", `/session/${session}/elements`, {
+    using: "css selector",
+    value: "[data-settings-cover]",
+  });
+  return { tabs, windows, settings: covers.length > 0 };
+}
+
+const seventh = await theAppRuns(
+  "the seventh launch, with old Settings tabs in the record",
+  plane,
+  () => startsOn(SETTINGS_CHAT) >= 1,
+  pressing("Reopen all sessions", argvFile, 0, whatCameBack),
+);
+const cameBack = seventh.answered?.read;
+check(
+  "a launch with old Settings tabs in its record comes up and reopens its chat",
+  seventh.ok && startsOn(SETTINGS_CHAT) >= 1,
+  seventh.ok ? `it was started ${startsOn(SETTINGS_CHAT)} time(s)` : seventh.output,
+);
+check(
+  "and puts back no Settings tab, pinned or not, under any of its old keys",
+  cameBack !== undefined &&
+    !cameBack.tabs.some((tab) => /^(Settings|Project settings|Preferences)\b/.test(tab.name)),
+  `the strip holds ${JSON.stringify(cameBack?.tabs)}`,
+);
+check(
+  "and keeps the Saving tab beside the chat",
+  cameBack?.tabs.some((tab) => tab.name === "Saving") === true && cameBack.tabs.length >= 2,
+  `the strip holds ${JSON.stringify(cameBack?.tabs)}`,
+);
+check(
+  "and the strip whose front tab was a Settings tab has another tab in front, never none",
+  cameBack?.tabs.filter((tab) => tab.front).length === 1,
+  `the strip holds ${JSON.stringify(cameBack?.tabs)}`,
+);
+check(
+  "and makes no window for the tab window that held only Settings",
+  cameBack?.windows.length === 1,
+  `the windows are ${JSON.stringify(cameBack?.windows)}`,
+);
+check(
+  "and Settings does not come back either",
+  cameBack?.settings === false,
+  `Settings ${cameBack?.settings ? "covers" : "does not cover"} the window`,
+);
 
 console.log(failures.length === 0 ? "\nall good" : `\n${failures.length} failed`);
 finish(failures.length === 0 ? 0 : 1);

@@ -334,7 +334,7 @@ function doing(): Doing & { calls: string[] } {
     openWorkspaceSettings: note("openWorkspaceSettings"),
     switchLive: note("switchLive"),
     renameWorkspace: note("renameWorkspace"),
-    openSettingsTab: note("openSettingsTab"),
+    showSettingsAtFocus: note("showSettingsAtFocus"),
     openYourSettings: note("openYourSettings"),
     readAgain: note("readAgain"),
     taskBranch: note("taskBranch"),
@@ -775,7 +775,7 @@ describe("the one list of actions", () => {
       expect(row?.title).toBe("Settings…");
       expect(row?.available).toBe(true);
       await run(offers, "settings.show", hands);
-      expect(hands.calls).toEqual(["openSettingsTab"]);
+      expect(hands.calls).toEqual(["showSettingsAtFocus"]);
       expect(offers.filter((one) => /preferences/i.test(one.title))).toEqual([]);
     }
   });
@@ -2129,7 +2129,7 @@ describe("carrying out a row", () => {
         "toggleRegion:navigation",
         "toggleRegion:aside",
         "toggleRegion:panel",
-        "openSettingsTab",
+        "showSettingsAtFocus",
         "openYourSettings",
         "installCli",
         // Links in this pane… (#6332): each drawn pane's own.

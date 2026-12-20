@@ -42,6 +42,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { OWN_MARKS, ViewPane } from "../Views";
+import { SettingsCover } from "../settings/Cover";
 import { SOME_WORK, UNREAD_WORK } from "../workRows.fixtures";
 import { SearchTab } from "../SearchTab";
 import type { Offer } from "../actions";
@@ -1302,35 +1303,6 @@ const STATES: State[] = [
     answers: { vault_open: VAULT_TROUBLED },
     drawn: /the keyring is locked/,
   },
-  {
-    name: "Settings, at the Project level",
-    view: { from: null, view: "settings", key: "project" },
-    drawn: /charter\.toml/,
-  },
-  {
-    name: "Settings, at the Project level, its Appearance with a theme picked",
-    view: { from: null, view: "settings", key: "project" },
-    answers: { project_theme: THEME_PICKED, project_theme_drawn: "purlis-light" },
-    drawn: /charter\.toml picks it/,
-    then: async () => {
-      await userEvent.click(await screen.findByRole("button", { name: "Appearance" }));
-    },
-  },
-  {
-    name: "Settings, at the Project level, charter.toml as TOML",
-    view: { from: null, view: "settings", key: "project" },
-    drawn: /The whole file, comments and all/,
-    then: async () => {
-      await userEvent.click(
-        within(await screen.findByRole("navigation", { name: "Edit as TOML" })).getByRole(
-          "button",
-          {
-            name: "charter.toml",
-          },
-        ),
-      );
-    },
-  },
   { name: "Saving", view: { from: null, view: "saving", key: "" }, drawn: /site/ },
   {
     name: "Agent identity, set up",
@@ -1928,20 +1900,6 @@ const STATES: State[] = [
     drawn: /could not read the shared archive/,
   },
   {
-    name: "Settings at a workspace's level",
-    view: { from: null, view: "workspace-settings", key: WORKSPACE },
-    drawn: /Published with the project/,
-  },
-  {
-    name: "Settings at a workspace's level, its custom colour",
-    view: { from: null, view: "workspace-settings", key: WORKSPACE },
-    answers: { workspace_settings: WORKSPACE_COLOURED },
-    then: async () => {
-      await userEvent.click(await screen.findByRole("button", { name: "Appearance" }));
-    },
-    drawn: /Custom colour/,
-  },
-  {
     name: "a workspace's repo instructions",
     view: { from: null, view: "repo-instructions", key: WORKSPACE },
     drawn: /AGENTS\.md/,
@@ -1976,11 +1934,6 @@ const STATES: State[] = [
       },
     },
     drawn: /^A harness is installed$/,
-  },
-  {
-    name: "Settings, at the You level",
-    view: { from: null, view: "settings", key: "you" },
-    drawn: /^Text$/,
   },
   {
     name: "a branch's files",
@@ -2128,6 +2081,63 @@ const SEARCHES: State[] = [
   },
 ];
 
+/**
+ * **One state Settings draws** (#10011): Settings is no view tab, but drawn over the window
+ * (`settings/Cover.tsx`), so its states are drawn with what draws it, at a level.
+ */
+type SettingsState = Omit<State, "view"> & { level: "you" | "project" | "workspace" };
+
+const SETTINGS_STATES: SettingsState[] = [
+  {
+    name: "Settings, at the Project level",
+    level: "project",
+    drawn: /charter\.toml/,
+  },
+  {
+    name: "Settings, at the Project level, its Appearance with a theme picked",
+    level: "project",
+    answers: { project_theme: THEME_PICKED, project_theme_drawn: "purlis-light" },
+    drawn: /charter\.toml picks it/,
+    then: async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Appearance" }));
+    },
+  },
+  {
+    name: "Settings, at the Project level, charter.toml as TOML",
+    level: "project",
+    drawn: /The whole file, comments and all/,
+    then: async () => {
+      await userEvent.click(
+        within(await screen.findByRole("navigation", { name: "Edit as TOML" })).getByRole(
+          "button",
+          {
+            name: "charter.toml",
+          },
+        ),
+      );
+    },
+  },
+  {
+    name: "Settings at a workspace's level",
+    level: "workspace",
+    drawn: /Published with the project/,
+  },
+  {
+    name: "Settings at a workspace's level, its custom colour",
+    level: "workspace",
+    answers: { workspace_settings: WORKSPACE_COLOURED },
+    then: async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Appearance" }));
+    },
+    drawn: /Custom colour/,
+  },
+  {
+    name: "Settings, at the You level",
+    level: "you",
+    drawn: /^Text$/,
+  },
+];
+
 describe("every kind of view is drawn here", () => {
   it("has a state for every view charter has, and for an extension's", () => {
     // A new view gets a glyph in `OWN_MARKS` the day it is added, so a view this file has not
@@ -2176,6 +2186,23 @@ describe.each(Object.keys(BUILT_IN))("every view in %s", (theme) => {
         onVaultChanged={() => {}}
         offerFor={offerFor}
         onPress={() => {}}
+      />,
+    );
+    await state.then?.();
+    expect((await screen.findAllByText(state.drawn)).length).toBeGreaterThan(0);
+    expect(complaints(container)).toEqual([]);
+  });
+
+  it.each(SETTINGS_STATES)("draws Settings, $name, with tokens only", async (state) => {
+    core(state.answers);
+    state.before?.();
+    const { container } = render(
+      <SettingsCover
+        plane={PLANE}
+        workspace={WORKSPACE}
+        level={state.level}
+        onLevelChange={() => {}}
+        onDone={() => {}}
       />,
     );
     await state.then?.();

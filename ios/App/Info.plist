@@ -17,6 +17,10 @@
 	<!-- What the system shows as it asks the person, the first time pairing needs each (#9911). -->
 	<key>NSCameraUsageDescription</key>
 	<string>purlis reads the pairing code your computer shows. Nothing the camera sees is kept.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_purlis._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>purlis reaches your computer on your own network, to pair with it and to show what waits there.</string>
 	<key>NSFaceIDUsageDescription</key>

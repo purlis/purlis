@@ -4,10 +4,11 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { $, browser, expect } from "@wdio/globals";
+import { browser, expect } from "@wdio/globals";
 import { anEmptyRecord, copyFixturePlane } from "../harness.js";
 import { PROJECTS, ask, inFront, openFromTheStrip } from "../switching.js";
 import { tooltipOf } from "../tooltips.js";
+import { leaveSettings, pressCommandComma, untilSettingsShows } from "../settings.js";
 
 /**
  * **Settings › Project in a read-only project: a control is off or on by the file it writes**
@@ -27,11 +28,10 @@ import { tooltipOf } from "../tooltips.js";
  * Only what holds whichever way the rows that move between the files are drawn is asserted here:
  * `SettingsTab.test.tsx` and `ProjectLevel.test.tsx` hold each kind of row against a mocked side.
  *
- * **Its own project, copied into the run's tree**, and let go of at the end, with its Settings tab
- * closed by its own × and the launch's project back in front: one app process serves the run.
+ * **Its own project, copied into the run's tree**, and let go of at the end, with Settings left
+ * with Done and the launch's project back in front: one app process serves the run.
  */
 
-const TABS = '[data-strip="Tabs"]';
 const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 const GROUPS = 'nav[aria-label="Groups"]';
 
@@ -196,10 +196,8 @@ describe("Settings › Project in a read-only project", function () {
     await openFromTheStrip(mine);
 
     // Settings, for the project in front, at the Project level.
-    await browser.executeAsync((done: () => void) => {
-      void window.__TAURI__.event.emit("settings-asked").then(done, done);
-    });
-    await $(LEVEL).waitForExist({ timeout: 30_000 });
+    await pressCommandComma();
+    await untilSettingsShows();
     await browser.waitUntil(
       async () =>
         browser.execute((selector: string) => {
@@ -218,12 +216,7 @@ describe("Settings › Project in a read-only project", function () {
   });
 
   after(async () => {
-    await browser.execute((strip: string) => {
-      for (const closer of document.querySelectorAll<HTMLElement>(
-        `${strip} button[aria-label^="Close Settings"]`,
-      ))
-        closer.click();
-    }, TABS);
+    await leaveSettings();
     for (const plane of (await ask<string[]>("open_planes")).filter((one) => one !== first))
       await ask("close_plane", { plane });
     // The launch's project in front again, from its own tab.

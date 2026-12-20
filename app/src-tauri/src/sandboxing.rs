@@ -3591,26 +3591,37 @@ pub async fn sandbox_grants(
 
 /// **Revoke** on Settings' Granted list (#1348): the grant called `id` is taken out of every
 /// later start, and audited. Answers the list as it is now.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn revoke_sandbox_grant(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     id: String,
 ) -> Result<Vec<SandboxGrant>, String> {
+    crate::settings::written_from(&window, &plane)?;
+    let revoke = revoking(&planes, plane, id)?;
+    // On a blocking thread, as `sandbox_grants` is: the list it answers asks git (#1543).
+    crate::answer("revoke_sandbox_grant", "revoking a sandbox grant", revoke).await
+}
+
+/// [`revoke_sandbox_grant`]'s work once the window check has passed, to run off the window's
+/// thread: the grant revoked, then the list as it is now.
+pub(crate) fn revoking(
+    planes: &Planes,
+    plane: PlaneId,
+    id: String,
+) -> Result<impl FnOnce() -> Result<Vec<SandboxGrant>, String> + Send + 'static, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
     let browsers_ended = std::sync::Arc::clone(planes.browsers_ended());
-    // On a blocking thread, as `sandbox_grants` is: the list it answers asks git (#1543).
-    crate::answer(
-        "revoke_sandbox_grant",
-        "revoking a sandbox grant",
-        move || {
-            revoke_granted(&held, &plane, network.as_ref(), &browsers_ended, &id)?;
-            Ok(all_grants_of(&held))
-        },
-    )
-    .await
+    Ok(move || {
+        revoke_granted(&held, &plane, network.as_ref(), &browsers_ended, &id)?;
+        Ok(all_grants_of(&held))
+    })
 }
 
 /// **Takes the grant called `id` away** in `held`, audited, as Revoke on Settings' Granted list
@@ -3908,13 +3919,18 @@ fn listed_folders(root: &std::path::Path) -> Vec<String> {
 /// Lists `folder` as one chats here may be granted (D-1342-10), this machine only: every refusal
 /// a write grant makes, but the allowlist it adds to. Answers the list as it is now, and what
 /// the folder holds that later code is loaded from, for the warning Settings shows.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn list_grantable_folder(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     folder: String,
 ) -> Result<GrantableListed, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer("list_grantable_folder", ANSWERING_SANDBOX, move || {
         list_folder(&root, &sandbox::Machine::this(), &folder)
@@ -3952,13 +3968,18 @@ pub struct GrantableListed {
 }
 
 /// Takes `folder` off the folders chats here may be granted. Answers the list as it is now.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn unlist_grantable_folder(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     folder: String,
 ) -> Result<Vec<String>, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer("unlist_grantable_folder", ANSWERING_SANDBOX, move || {
         sandbox::local::unlist_grantable(&root, std::path::Path::new(&folder))

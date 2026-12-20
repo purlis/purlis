@@ -9,8 +9,6 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { SettingsTab } from "./SettingsTab";
 import { forgetGroups } from "./links";
 import type { Level } from "./groups";
-import { ViewPane } from "../Views";
-import { settingsView, workspaceSettingsTitle, workspaceSettingsView } from "../tabs";
 import type {
   ProjectExtension,
   ProjectTheme,
@@ -1018,79 +1016,6 @@ describe("a charter.local.toml git would carry (charter-app#319)", () => {
     await at("Extensions");
 
     expect(screen.queryByText(/charter reads nothing in it/)).toBeNull();
-  });
-});
-
-describe("Settings at a workspace's level, as a view", () => {
-  it("is drawn in a view pane for its workspace, asking open_view nothing", async () => {
-    const { asked } = core();
-    render(
-      <ViewPane
-        plane={PLANE}
-        view={workspaceSettingsView("alpha")}
-        title={workspaceSettingsTitle("alpha")}
-        workspace="alpha"
-        waits={false}
-        offered={[]}
-        onOpenView={() => undefined}
-        onAsk={() => undefined}
-        onVaultChanged={() => undefined}
-      />,
-    );
-
-    expect(await screen.findByRole("region", { name: "Settings · alpha" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Workspace" })).toBeChecked();
-    expect(await within(nav()).findByRole("button", { name: "Live" })).toBeInTheDocument();
-    expect(asked("open_view")).toEqual([]);
-  });
-
-  it("moves the pane it is in to the Project level", async () => {
-    core();
-    const moved: [string, string][] = [];
-    render(
-      <ViewPane
-        plane={PLANE}
-        view={workspaceSettingsView("alpha")}
-        title={workspaceSettingsTitle("alpha")}
-        workspace="alpha"
-        waits={false}
-        offered={[]}
-        onOpenView={() => undefined}
-        onAsk={() => undefined}
-        onVaultChanged={() => undefined}
-        onShowInstead={(_from, to, title) => moved.push([`${to.view}/${to.key}`, title])}
-      />,
-    );
-    await within(await screen.findByRole("navigation", { name: "Groups" })).findByRole("button", {
-      name: "Live",
-    });
-
-    await userEvent.click(screen.getByRole("radio", { name: "Project" }));
-
-    expect(moved).toEqual([["settings/project", "Settings"]]);
-  });
-
-  it("moves a Project-level pane on a workspace's strip to that workspace's level", async () => {
-    core();
-    const moved: [string, string][] = [];
-    render(
-      <ViewPane
-        plane={PLANE}
-        view={settingsView("project")}
-        title="Settings"
-        workspace="alpha"
-        waits={false}
-        offered={[]}
-        onOpenView={() => undefined}
-        onAsk={() => undefined}
-        onVaultChanged={() => undefined}
-        onShowInstead={(_from, to, title) => moved.push([`${to.view}/${to.key}`, title])}
-      />,
-    );
-
-    await userEvent.click(await screen.findByRole("radio", { name: "Workspace" }));
-
-    expect(moved).toEqual([["workspace-settings/alpha", "Settings · alpha"]]);
   });
 });
 

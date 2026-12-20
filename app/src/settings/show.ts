@@ -9,8 +9,9 @@ import { levelOf, type SettingsLink } from "./links";
  * palette rows, right-click "Project settings…" and "Workspace settings…", the Inbox, the
  * question band, the action-result link and every settings link call {@link showSettings} or,
  * holding a link, {@link showSettingsLink}, and the window (`App`) alone hears them. The window
- * holds one Settings state from what it is asked, and today shows Settings as a tab of the
- * target project, or drawn alone where the opener is with no project open.
+ * holds one Settings state from what it is asked, and shows Settings over the window with the
+ * target project in front (`Cover.tsx`, #10011), or over the Welcome, at You, with no project
+ * open.
  */
 
 /**
@@ -45,10 +46,13 @@ export type SettingsAt = {
  * {@link showSettingsLink} instead, so no level typed by hand sits beside a link and disagrees
  * with the level its group is at.
  */
-export type SettingsAsk = {
-  level: Level;
+export type SettingsAsk = (
+  | { level: Exclude<Level, "workspace">; workspace?: never }
+  // A workspace's level is asked with the workspace it is about: none, and there is nothing
+  // to show at it.
+  | { level: "workspace"; workspace: string }
+) & {
   plane?: string;
-  workspace?: string;
   origin?: ChatOrigin;
   link?: never;
 };
@@ -88,3 +92,10 @@ export function hearSettingsShown(hear: (at: SettingsAt) => void): () => void {
     hearing.delete(hear);
   };
 }
+
+/**
+ * **What the window holding a project hears a tab window of it ask** (#10012, spec #9987 §
+ * Windows): a tab window shows no Settings of its own, so its ways in reach the holder through
+ * `ask_settings_in_holder`, which brings that window forward and tells it this.
+ */
+export const SETTINGS_ASKED_HERE = "settings-asked-here";

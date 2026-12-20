@@ -2555,6 +2555,70 @@ pub fn quote_map(line: &str) -> Vec<bool> {
     scan(line, Hash::Text).flags
 }
 
+/// Whether a quote is open at the end of a text that grows at its end, as [`quote_map`]'s last
+/// entry answers for the whole text so far, each character read about once however often it is
+/// asked (#9963). The heredoc layout asks it after each line it folds into a command line while
+/// a quote stays open, and walking the whole command line again each time read a long text after
+/// a quote that never closes in the square of its length.
+///
+/// **Only for a text whose next character, once it grows, is a newline**, as each line the
+/// layout folds in begins with one. The walk looks at most a few characters ahead, through
+/// backslash-newlines; so a walk of the text so far stops two characters short of its end, which
+/// it reads as before, and the next question walks on from there.
+/// [`GrowingQuoteMap`] reads a text that does not grow exactly as [`quote_map`]: no look ahead
+/// from a character before that point reaches past the end, where a character added later could
+/// change it. One reaching the end looks for a backslash or a character that opens a context,
+/// and a newline is neither, so the answer is the same once a newline stands there. One reaching
+/// the last character, a backslash, can pass it only with a newline after it, which the text
+/// would hold before then only were the line the layout folded in a single backslash, which it
+/// folds as a continuation instead.
+#[derive(Default)]
+pub(crate) struct GrowingQuoteMap {
+    chars: Vec<char>,
+    found: Option<Scanned>,
+    /// Where the walk stopped, two characters short of the end of the text it last read.
+    at: QuoteWalkAt,
+}
+
+impl GrowingQuoteMap {
+    /// `text` added at the end.
+    pub(crate) fn push_str(&mut self, text: &str) {
+        self.chars.extend(text.chars());
+    }
+
+    /// Whether a quote is open at the end of the text so far: [`quote_map`]'s last entry.
+    pub(crate) fn open_at_end(&mut self) -> bool {
+        let n = self.chars.len();
+        let found = self.found.get_or_insert_with(|| Scanned {
+            flags: Vec::new(),
+            ticks: Vec::new(),
+            comments: Vec::new(),
+            doubts: 0,
+        });
+        found.flags.resize(n + 1, false);
+        found.ticks.clear();
+        walk(
+            &self.chars,
+            Hash::Text,
+            false,
+            &mut self.at,
+            n.saturating_sub(2),
+            found,
+        );
+        // At most two characters are left, so at most two contexts close before the end: the
+        // three innermost say which is open there, and the walk copies no more than those.
+        let stack = &self.at.stack;
+        let mut to_the_end = QuoteWalkAt {
+            i: self.at.i,
+            stack: stack[stack.len().saturating_sub(3)..].to_vec(),
+            in_test: self.at.in_test,
+        };
+        debug_assert!(n.saturating_sub(to_the_end.i) <= 2);
+        walk(&self.chars, Hash::Text, false, &mut to_the_end, n, found);
+        quoted_now(&to_the_end.stack)
+    }
+}
+
 /// What [`scan`] finds in a text.
 struct Scanned {
     /// [`quote_map`]'s answer.
@@ -2634,25 +2698,60 @@ pub fn backticks(line: &str) -> Vec<(usize, Backtick)> {
 /// Where `hash` reads comments, the `${` and the pattern parenthesis [`begins_a_comment`] asks
 /// about are contexts too. Neither is quoted, so they change no flag of a text with no comment.
 fn scan(line: &str, hash: Hash<'_>) -> Scanned {
-    let mut comments: Vec<std::ops::Range<usize>> = Vec::new();
-    let mut doubts = 0;
-    let mut ticks: Vec<(usize, Backtick)> = Vec::new();
     let chars: Vec<char> = line.chars().collect();
     let n = chars.len();
-    let mut flags = vec![false; n + 1];
-    let mut stack: Vec<&'static str> = Vec::new();
-    fn quoted_now(stack: &[&'static str]) -> bool {
-        stack.last().is_some_and(|t| QUOTED_CONTEXTS.contains(t))
-    }
-    let mut i = 0usize;
-    // Whether a `[[` stands open where the walk is: its pattern's `#` may be text.
-    let mut in_test = false;
+    let mut found = Scanned {
+        flags: vec![false; n + 1],
+        ticks: Vec::new(),
+        comments: Vec::new(),
+        doubts: 0,
+    };
     // A word's group (`a(b #c)`) is a pattern zsh reads, and bash too behind extglob's `@?*+!`.
     // Anywhere else bash stops at it, and zsh, which reads a text it is handed whole, refuses
     // one whose quotes do not balance: so a text that names no zsh is read as bash reads it.
     let zsh = matches!(hash, Hash::Comment { .. }) && line.contains("zsh");
-    while i < n {
-        let here = quoted_now(&stack);
+    let mut at = QuoteWalkAt::default();
+    walk(&chars, hash, zsh, &mut at, n, &mut found);
+    found.flags[n] = quoted_now(&at.stack);
+    found
+}
+
+/// Whether the innermost context open in `stack` is a quotation ([`QUOTED_CONTEXTS`]).
+fn quoted_now(stack: &[&'static str]) -> bool {
+    stack.last().is_some_and(|t| QUOTED_CONTEXTS.contains(t))
+}
+
+/// Where [`scan`]'s walk stands between two characters: the next one it reads, the contexts open
+/// there, and whether a `[[` stands open (its pattern's `#` may be text).
+#[derive(Default)]
+struct QuoteWalkAt {
+    i: usize,
+    stack: Vec<&'static str>,
+    in_test: bool,
+}
+
+/// [`scan`]'s one pass over `chars`, from where `at` stands to the first character at or past
+/// `until`, writing what it finds into `found`, whose `flags` hold at least one entry for each
+/// character. `zsh` says the text names zsh.
+fn walk(
+    chars: &[char],
+    hash: Hash<'_>,
+    zsh: bool,
+    at: &mut QuoteWalkAt,
+    until: usize,
+    found: &mut Scanned,
+) {
+    let n = chars.len();
+    let (mut i, mut in_test) = (at.i, at.in_test);
+    let stack = &mut at.stack;
+    let Scanned {
+        flags,
+        ticks,
+        comments,
+        doubts,
+    } = found;
+    while i < until {
+        let here = quoted_now(stack);
         flags[i] = here;
         let c = chars[i];
         let top = stack.last().copied().unwrap_or("");
@@ -2684,8 +2783,8 @@ fn scan(line: &str, hash: Hash<'_>) -> Scanned {
                     continue;
                 }
                 '#' => {
-                    let placed = begins_a_comment(&chars, i, top, in_test);
-                    doubts += usize::from(placed.is_none());
+                    let placed = begins_a_comment(chars, i, top, in_test);
+                    *doubts += usize::from(placed.is_none());
                     if placed.unwrap_or(doubtful) {
                         let start = i;
                         while i < n && chars[i] != '\n' {
@@ -2720,7 +2819,7 @@ fn scan(line: &str, hash: Hash<'_>) -> Scanned {
             if c == '\'' {
                 stack.pop();
             }
-        } else if let Some(end) = spliced_end(&chars, i, "$(") {
+        } else if let Some(end) = spliced_end(chars, i, "$(") {
             // `$\<newline>(` too: the shell removes the pair first, in `"…"` as outside.
             stack.push("(");
             flags[i + 1..end].fill(here);
@@ -2740,14 +2839,14 @@ fn scan(line: &str, hash: Hash<'_>) -> Scanned {
                 stack.pop();
             }
         } else if let Some(end) =
-            spliced_end(&chars, i, "$'").filter(|_| dollar_opens_quote(&chars, i))
+            spliced_end(chars, i, "$'").filter(|_| dollar_opens_quote(chars, i))
         {
             stack.push("$'");
             flags[i + 1..end].fill(here);
             i = end;
             continue;
         } else if let Some(end) =
-            spliced_end(&chars, i, "$\"").filter(|_| dollar_opens_quote(&chars, i))
+            spliced_end(chars, i, "$\"").filter(|_| dollar_opens_quote(chars, i))
         {
             // A double-quoted run whose `$` the shell drops: the same context `"` opens, so a
             // `$(`/backtick inside is live and a heredoc opener in it is real.
@@ -2762,13 +2861,7 @@ fn scan(line: &str, hash: Hash<'_>) -> Scanned {
         }
         i += 1;
     }
-    flags[n] = quoted_now(&stack);
-    Scanned {
-        flags,
-        ticks,
-        comments,
-        doubts,
-    }
+    (at.i, at.in_test) = (i, in_test);
 }
 
 /// `cmd` with each ACTIVE backslash-newline removed — bash's first transformation, before tokens
@@ -3156,6 +3249,50 @@ mod tests {
             .filter(|&c| is_wordchar(c) != WORDCHARS.contains(c))
             .collect();
         assert!(disagree.is_empty(), "{disagree:?}");
+    }
+
+    /// #9963: a quote map read as its text grows a line at a time answers, after each line,
+    /// what [`quote_map`] answers for the whole text so far. Lines are made of every character
+    /// that opens, closes or escapes a context, `$` runs and backslashes at their ends among
+    /// them, joined by newlines as the heredoc layout folds them, each line also in parts as it
+    /// splices a continuation. A line that is a lone backslash the layout folds as a
+    /// continuation, so none stands last.
+    #[test]
+    fn a_growing_quote_map_answers_what_the_quote_map_of_the_whole_text_answers() {
+        const ALPHABET: [char; 9] = ['\'', '"', '$', '(', ')', '\\', '`', 'a', ' '];
+        let mut seed = 0x9963_u64;
+        let mut next = |below: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below
+        };
+        let mut wrong = Vec::new();
+        for _ in 0..20_000 {
+            let mut map = GrowingQuoteMap::default();
+            let mut text = String::new();
+            for k in 0..next(7) + 1 {
+                let line: String = loop {
+                    let line: String = (0..next(6)).map(|_| ALPHABET[next(9)]).collect();
+                    if line != "\\" {
+                        break line;
+                    }
+                };
+                if k > 0 {
+                    text.push('\n');
+                    map.push_str("\n");
+                }
+                let cut = next(line.len() + 1);
+                map.push_str(&line[..cut]);
+                map.push_str(&line[cut..]);
+                text.push_str(&line);
+                let whole = quote_map(&text).last().copied().unwrap_or(false);
+                if map.open_at_end() != whole {
+                    wrong.push(format!("{text:?}: the whole text says {whole}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// The segments each reading of [`on_either_reading`] gives `cmd`, in turn.

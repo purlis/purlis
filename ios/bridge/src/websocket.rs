@@ -19,7 +19,10 @@ use tungstenite::protocol::frame::coding::{Control, Data, OpCode};
 const PATH: &str = "/purlis";
 
 /// The subprotocol that asks for a pairing.
-const PAIRING: &str = "purlis-pair.1";
+pub(crate) const PAIRING: &str = "purlis-pair.1";
+
+/// The subprotocol that asks for a paired phone's own link (#9912).
+pub(crate) const PHONE: &str = "purlis-phone.1";
 
 /// The most bytes of the home's answer read.
 const MOST_ANSWER_BYTES: usize = 4096;
@@ -53,23 +56,27 @@ pub(crate) enum NotUpgraded {
 pub(crate) struct Upgrade {
     key: String,
     read: Vec<u8>,
+    /// The subprotocol asked for, which the answer must name.
+    asked: &'static str,
 }
 
 impl Upgrade {
-    /// A request to the route at `host` (an address and port), and its bytes.
-    pub(crate) fn asked(host: &str) -> Result<(Self, Vec<u8>), NotUpgraded> {
+    /// A request to the route at `host` (an address and port) for the subprotocol `asked`
+    /// ([`PAIRING`] or [`PHONE`]), and its bytes.
+    pub(crate) fn asked(host: &str, asked: &'static str) -> Result<(Self, Vec<u8>), NotUpgraded> {
         let mut key = [0u8; 16];
         getrandom::fill(&mut key).map_err(|_| NotUpgraded::NotUnderstood)?;
         let key = STANDARD.encode(key);
         let said = format!(
             "GET {PATH} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
              Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: \
-             {PAIRING}\r\n\r\n"
+             {asked}\r\n\r\n"
         );
         Ok((
             Self {
                 key,
                 read: Vec::new(),
+                asked,
             },
             said.into_bytes(),
         ))
@@ -109,7 +116,7 @@ impl Upgrade {
                 .map(|header| header.value)
         };
         let proved = one("sec-websocket-accept") == Some(accept(&self.key).as_bytes());
-        let pairs = one("sec-websocket-protocol") == Some(PAIRING.as_bytes());
+        let pairs = one("sec-websocket-protocol") == Some(self.asked.as_bytes());
         // The home agrees to no extension, so an answer naming one is not the home's.
         let plain = one("sec-websocket-extensions").is_none();
         if proved && pairs && plain {

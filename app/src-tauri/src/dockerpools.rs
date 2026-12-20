@@ -1858,14 +1858,19 @@ pub async fn send_leaves_out(
 
 /// **Sets what a workspace's sends to a pool's runner leave out** (#2046): the person's list in
 /// its settings, one file or folder in a clone per entry. Answers what it holds after.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_send_leaves_out(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
     entries: Vec<String>,
 ) -> Result<Vec<String>, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer(
         "set_send_leaves_out",
@@ -1902,14 +1907,19 @@ pub async fn send_from_forge(
 
 /// **Sets whether a pool's runners may take a workspace's history from the forge** (#9364): the
 /// person's choice in its settings, which only ever asks for less. Answers what it holds after.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_send_from_forge(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
     allow: bool,
 ) -> Result<bool, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer(
         "set_send_from_forge",
@@ -1920,13 +1930,18 @@ pub async fn set_send_from_forge(
 }
 
 /// **Sets a workspace to follow its project** (#4536): the person's choice in its settings.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn follow_project_chats_run_on(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
 ) -> Result<ChatsRunOn, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
@@ -1969,13 +1984,18 @@ pub async fn project_chats_run_on(
 }
 
 /// **Sets where a project's workspaces run their chats by default** (#4536).
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_project_chats_run_on(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     pool: Option<String>,
 ) -> Result<ProjectChatsRunOn, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
@@ -2072,14 +2092,19 @@ pub async fn pool_held_runners(name: String) -> Result<Vec<String>, String> {
 }
 
 /// **Sets where a workspace's chats run** (#2046): the person's choice in its settings.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_chats_run_on(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
     pool: Option<String>,
 ) -> Result<ChatsRunOn, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {

@@ -161,6 +161,7 @@ describe("how the Chats list is drawn (#1499, V100-73)", () => {
 
     setChatsListPrefs({ grouped: false });
     await expect.poll(() => written.length).toBe(2);
-    expect("chats" in JSON.parse(written[1])).toBe(false);
+    // Taken out of the file (#9988): sent as null, the one key changed.
+    expect(JSON.parse(written[1]).chats).toBeNull();
   });
 });

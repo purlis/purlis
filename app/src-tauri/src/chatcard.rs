@@ -725,13 +725,18 @@ pub(crate) async fn task_screens(
 
 /// **Turns keeping tasks' screens on or off in project `plane`** (#6306), in its local file
 /// alone; off deletes every kept screen. The window asks the person before it turns it off.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn set_task_screens(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     keep: bool,
 ) -> Result<TaskScreens, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer(
         "set_task_screens",

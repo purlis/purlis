@@ -111,6 +111,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "artifact_link_follow",
             "artifact_links_opened",
             "ask_chat_restart",
+            "ask_settings_in_holder",
             "ask_to_quit",
             "cancel_create_project",
             "cancel_get_project",

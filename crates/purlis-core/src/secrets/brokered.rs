@@ -3231,7 +3231,7 @@ pub fn login_by_the_browser_tool(name: &str) -> String {
 
 /// `persona`'s tools as the project at `root` lists them now, under its policy: what a refusal
 /// of an undeclared command names as declared but not armed in the chat.
-fn declared_now(root: &Path, persona: &str) -> Vec<crate::sandbox::tools::Tool> {
+pub(crate) fn declared_now(root: &Path, persona: &str) -> Vec<crate::sandbox::tools::Tool> {
     crate::sandbox::Plane::read(root)
         .in_force(&crate::sandbox::policy::Locks::of(root))
         .and_then(|policy| {

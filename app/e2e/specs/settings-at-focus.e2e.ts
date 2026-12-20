@@ -7,17 +7,26 @@ import { $, browser, expect } from "@wdio/globals";
 import { openMenuOn } from "../acting.js";
 import { ALL_WORKSPACES, goToAWorkspace, goToWorkspace } from "../titleBarWorkspaces.js";
 import { anEmptyRecord, copyFixturePlane } from "../harness.js";
+import { tabNames } from "../reach.js";
 import { closeProject, openThroughTheTrustQuestion } from "../opening.js";
+import {
+  SETTINGS,
+  leaveSettings,
+  pressCommandComma,
+  untilSettingsIsGone,
+  untilSettingsShows,
+} from "../settings.js";
 
 /**
- * **The quiet gears, and ⌘, at the focused level**, in the built app (SE-23, #1173; V89g and
- * V89i on #558): the gear on the project in front opens Settings at the Project level, a value
- * changed there lands in `charter.toml` on disk, and the app menu's Settings… opens the focused
- * workspace's level.
+ * **Project settings… on the project's menu, and ⌘, at the focused level**, in the built app
+ * (SE-23, #1173; V89i on #558; the gears' scenario until #9998, since no gears exist since
+ * #2915): the menu of the project in front shows Settings over the window at the Project level,
+ * a value changed there lands in `charter.toml` on disk, Done leaves it, and the app menu's
+ * Settings… shows the focused workspace's level and leaves Settings on a second press (#10011).
  *
- * `src/settings/SettingsGears.test.tsx` owns which tab carries a gear, its name, its Tab stop and
- * the stylesheet's quiet; what only a scenario can say is that the path holds with the real core
- * behind it and the real file under it.
+ * `src/settings/SettingsAtFocus.test.tsx` owns which level each way in opens and the menu key;
+ * what only a scenario can say is that the path holds with the real core behind it and the real
+ * file under it.
  *
  * **⌘, is sent as the event the menu sends** (`settings-asked`, `lifecycle.rs`). The accelerator
  * is a native menu's, which a WebDriver keystroke never reaches — it is synthesised inside the
@@ -26,8 +35,8 @@ import { closeProject, openThroughTheTrustQuestion } from "../opening.js";
  *
  * **Its own project, copied into the run's tree** (charter-app#129's fence): it writes a setting,
  * so it may only ever be pointed at a plane the run itself made. **It closes it through the
- * window**, by the tab's own ×, as `saving.e2e.ts` does, and asserts the tab is gone: one app
- * process serves the whole run, so a project left in front here, with its Settings tab, is the
+ * window**, by the tab's own ×, as `saving.e2e.ts` does, once Settings is left, and asserts the
+ * tab is gone: one app process serves the whole run, so a project left in front here is the
  * strip every later spec reads. `close_plane` asked directly takes the tab out too
  * (`plane-closed`, #1242); the × is what an operator presses.
  */
@@ -37,7 +46,7 @@ const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 
 const mine = (() => {
   const copied = copyFixturePlane();
-  const renamed = join(dirname(copied), "gears");
+  const renamed = join(dirname(copied), "at-focus");
   renameSync(copied, renamed);
   const root = realpathSync(renamed);
   // Nothing to put back, so opening it starts no chat for the next spec to inherit.
@@ -88,7 +97,7 @@ async function ask<T>(command: string, args: Record<string, unknown> = {}): Prom
   return answer.ok as T;
 }
 
-/** The level the Settings tab on screen is at, by its switcher. */
+/** The level Settings is at, by its switcher. */
 async function levelBecomes(want: string): Promise<void> {
   let saw = "";
   await browser.waitUntil(
@@ -112,7 +121,7 @@ const sharedFile = () => join(mine, "charter.toml");
 const sharedBefore = readFileSync(join(mine, "charter.toml"), "utf8");
 const localFile = () => join(mine, "charter.local.toml");
 
-describe("the settings gears, and ⌘, at the focused level", function () {
+describe("Project settings… on the project's menu, and ⌘, at the focused level", function () {
   this.timeout(180_000);
 
   /** The project the launch opened, which this spec never touches. */
@@ -137,8 +146,9 @@ describe("the settings gears, and ⌘, at the focused level", function () {
   });
 
   after(async () => {
-    // The window as it was found: this spec's project closed from its own tab, which takes its
-    // Settings tab with it and brings the launch's project back to the front.
+    // The window as it was found: Settings left, then this spec's project closed from its own
+    // tab, which brings the launch's project back to the front.
+    await leaveSettings();
     const closer = `${PROJECTS} [role="tab"][aria-label="${basename(mine)}"]`;
     if (await $(closer).isExisting()) {
       await closeProject(closer);
@@ -154,21 +164,14 @@ describe("the settings gears, and ⌘, at the focused level", function () {
     writeFileSync(sharedFile(), sharedBefore);
   });
 
-  it("opens Project settings from the gear on the project in front, and writes charter.toml", async () => {
+  it("shows Project settings from the menu of the project in front, writes charter.toml, and leaves on Done", async () => {
     // The plane root is not a workspace, so nothing narrower than the project is focused.
     await goToWorkspace("Plane root");
 
-    // Quiet until its tab is under the pointer or the keyboard, and neither can be made to show
-    // it from here: a WebDriver pointer move does not make WebKit match `:hover` (macOS and
-    // WebKitGTK, run 37260967190), a WebDriver Tab is synthesised inside the page and moves no
-    // focus, and whether a scripted focus matches `:focus-visible` depends on what the specs
-    // before this one did with the pointer. So the gear is pressed as it is, and its quiet is
-    // `SettingsGears.test.tsx`'s to hold: the stylesheet's rules, and that a Tab from the strip
-    // reaches it (D-SE23f). What this holds is the path from that press to the file.
-    // The rail has no gear (#2915): its project's menu has the same row.
     await openMenuOn(`${PROJECTS} [role="tab"][aria-selected="true"]`);
     await $('[role="menu"]').$('[role="menuitem"]*=Settings').click();
 
+    await untilSettingsShows("the project's Settings… did not cover the window with Settings");
     await levelBecomes("Project");
 
     await $('nav[aria-label="Groups"]').$("button=Saving").click();
@@ -220,20 +223,28 @@ describe("the settings gears, and ⌘, at the focused level", function () {
       2,
     );
     expect(more.left).toBeGreaterThanOrEqual(box.right - 1);
+
+    // Done leaves Settings, and the work it covered is in front again.
+    await leaveSettings();
+    await $(ALL_WORKSPACES).waitForExist({ timeout: 20_000 });
   });
 
-  it("opens the focused workspace's level on the app menu's Settings…", async () => {
+  it("shows the focused workspace's level on the app menu's Settings…, and leaves on a second", async () => {
     const focused = await goToAWorkspace();
     expect(focused).not.toBe("");
 
-    await browser.executeAsync((done: () => void) => {
-      void window.__TAURI__.event.emit("settings-asked").then(done, done);
-    });
+    await pressCommandComma();
 
+    await untilSettingsShows("⌘, did not cover the window with Settings");
     await levelBecomes("Workspace");
-    await expect($('[data-strip="Tabs"] [role="tab"][aria-selected="true"]')).toHaveText(
-      `Settings · ${focused}`,
-      { containing: true },
+    // What it edits is said beside the level: that workspace, and no other.
+    await expect($(`${SETTINGS} .ui-settings-about`)).toHaveText(
+      expect.stringContaining(`The workspace ${focused},`),
     );
+    // A second ⌘, leaves it, and no tab was opened for it: Settings is no tab (#10011).
+    await pressCommandComma();
+    await untilSettingsIsGone("a second ⌘, left Settings covering the window");
+    await $(ALL_WORKSPACES).waitForExist({ timeout: 20_000 });
+    expect((await tabNames()).filter((one) => one.startsWith("Settings"))).toEqual([]);
   });
 });

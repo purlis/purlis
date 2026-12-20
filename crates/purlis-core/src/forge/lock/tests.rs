@@ -87,6 +87,7 @@ fn the_person_alone() -> Protection {
         sign_in_can_bypass: None,
         ci: None,
         roles_only: false,
+        unread_group_rules: None,
     }
 }
 
@@ -1414,4 +1415,28 @@ fn a_loosening_that_keeps_the_base_covered_is_another_gaps_digest() {
         }),
         ""
     );
+}
+
+/// **A group's protected branch rules, unread, never read as locked** (#9436): rules no one
+/// bypasses, in a project whose group may set rules of its own that let others push, leave it
+/// not locked until the person accepts the gap; accepted, it reads locked but for it.
+#[test]
+fn a_project_whose_groups_branch_rules_are_unread_reads_not_locked_until_accepted() {
+    let group = Named {
+        id: 7,
+        name: "acme".to_owned(),
+    };
+    let protection = Protection {
+        unread_group_rules: Some(group.clone()),
+        ..no_one()
+    };
+    let gap = Gap::GroupBranchRulesUnread { group };
+    assert_eq!(open(protection.clone()), vec![gap.clone()]);
+    assert_eq!(
+        read(&facts(protection), std::slice::from_ref(&gap)).state,
+        LockState::LockedExcept {
+            accepted: vec![gap.clone()]
+        }
+    );
+    assert!(!gap.accepted_by_default());
 }

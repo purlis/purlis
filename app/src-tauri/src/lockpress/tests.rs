@@ -87,6 +87,7 @@ impl LockReads for Forge {
                 sign_in_can_bypass: Some(false),
                 ci: None,
                 roles_only: false,
+                unread_group_rules: None,
             }),
         };
         Facts {
