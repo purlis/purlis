@@ -95,7 +95,7 @@ export function UndeclaredProgramLine({
         cause={`undeclared-program:${session}:${program ?? "unnamed"}`}
         at="pane"
         tone="attention"
-        label="Waiting for the Allow"
+        label="Line in place"
         persona={persona}
         link={settings}
         onDismiss={dismiss}
