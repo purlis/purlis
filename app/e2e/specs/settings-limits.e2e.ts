@@ -104,7 +104,7 @@ async function theLimitsStacked() {
     const head = table?.querySelector("thead");
     if (!table || !room || !head) return null;
     return {
-      room: { ...box(room), width: room.clientWidth },
+      room: { ...box(room), width: room.clientWidth, needs: room.scrollWidth },
       scrolls: room.scrollWidth > room.clientWidth + 1,
       headings: getComputedStyle(head).display,
       rows: [...table.querySelectorAll("tbody tr")].map((tr) => {
@@ -297,6 +297,10 @@ describe("the limits' lines and the set's native controls, in the real WebView",
       await $('table[aria-label="Dispatch limits"]').waitForDisplayed({ timeout: 20_000 });
       const atDefault = await viewWidth();
       if (atDefault < 0) throw new Error("Settings' view under the cover is not drawn");
+      // The table's frame at the default window, and the width the table needs, for the failure.
+      const wide = await theLimitsStacked();
+      const atDefaultFrame =
+        wide === null ? "not drawn" : `${wide.room.width} px, needing ${wide.room.needs} px`;
       await windowIs(1280 - (atDefault - 1101), 800);
       const view = await viewWidth();
       if (view <= 1100 || view > 1102)
@@ -308,7 +312,7 @@ describe("the limits' lines and the set's native controls, in the real WebView",
       const cut = seen.rows.filter((row) => row.cut);
       if (seen.scrolls || cut.length > 0)
         throw new Error(
-          `in a ${view} px view the table's frame is ${seen.room.width} px: it scrolls ${seen.scrolls}, cut ${JSON.stringify(cut.map((row) => row.cutCells))}`,
+          `in a ${view} px view the table's frame is ${seen.room.width} px and the table needs ${seen.room.needs} px (at the default window's ${atDefault} px view: ${atDefaultFrame}): it scrolls ${seen.scrolls}, cut ${JSON.stringify(cut.map((row) => row.cutCells))}`,
         );
       expect(seen.rows.length).toBeGreaterThanOrEqual(1);
     } finally {
