@@ -1842,7 +1842,8 @@ impl Talk {
     /// this run (#8265): a held act's ask numbers start again at 1 each run, so a lost "Ask 1"
     /// and a new "Ask 1" of the same act, repo and branch are two words, and neither replaces
     /// the other.
-    pub fn outcome_word(&mut self, chat: u32, outcome: crate::askoutcome::Outcome) {
+    /// Answers whether it was kept.
+    pub fn outcome_word(&mut self, chat: u32, outcome: crate::askoutcome::Outcome) -> bool {
         use crate::askoutcome::{About, Answer};
         let outcome = match outcome.about {
             About::Host { host } => {
@@ -1851,7 +1852,7 @@ impl Talk {
                     .map(|host| host.to_string())
                     .filter(|host| !host.starts_with("*."))
                 else {
-                    return;
+                    return false;
                 };
                 crate::askoutcome::Outcome {
                     about: About::Host { host },
@@ -1869,6 +1870,7 @@ impl Talk {
                 if was.about == outcome.about && lost(&was.answer) == lost(&outcome.answer))
         });
         said.push(PersonSaid::Asked { number, outcome });
+        true
     }
 
     /// **Keeps purlis's word to chat `chat` on a workspace it asked the person to remove**

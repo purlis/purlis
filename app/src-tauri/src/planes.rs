@@ -6117,11 +6117,13 @@ impl Planes {
                 }
             })
         });
+        // A chat waiting for the answer is typed purlis's line about it, so it has a next turn
+        // to be handed it in (#10092).
         held.chats().tell_network_words_to({
             let weak = Arc::downgrade(&held);
             Arc::new(move |session, word| {
                 if let Some(strong) = weak.upgrade() {
-                    strong.tasks().ledger().talk.outcome_word(session, word);
+                    crate::dispatched::ask_answered(&strong, session, word);
                 }
             })
         });

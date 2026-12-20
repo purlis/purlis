@@ -3537,6 +3537,20 @@ pub fn settle_above(held: &Held, chat: u32) {
     }
 }
 
+/// **The person answered an Ask of chat `chat`'s in the window** (#10092): purlis's one line
+/// for it is kept for the chat's next turn, and a chat waiting for that answer is typed
+/// purlis's line, so its hook hands it over and it carries on by itself; a chat at work is
+/// typed it as its turn ends ([`moved`]). It is the answer's own words that reach the chat,
+/// never the line: an Allow says retry, and a Keep blocked or Keep off says don't.
+///
+/// **Woken on a thread of its own** ([`wake_later`]): an answer is told from under the locks
+/// of the Ask it answers, and nothing is typed into a pane under them.
+pub fn ask_answered(held: &Held, chat: u32, outcome: purlis_core::askoutcome::Outcome) {
+    if held.tasks().ledger().ask_answered(chat, outcome) {
+        wake_later(held, vec![Wake::Tell(chat)]);
+    }
+}
+
 /// **Hands chat `chat` a message the person sent it from their paired phone** (#9764), at the
 /// turn purlis's own line starts, by the chat's own hook, as the person's words in the window
 /// are: quoted as data inside purlis's own words. Nothing of the message is ever typed.
