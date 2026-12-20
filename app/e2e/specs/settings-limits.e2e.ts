@@ -325,8 +325,16 @@ describe("the limits' lines and the set's native controls, in the real WebView",
             ? []
             : Array.from(page.querySelectorAll("*"))
                 .filter((el) => frame === null || frame === undefined || !frame.contains(el))
-                .map((el) => ({ el, at: el.getBoundingClientRect() }))
-                .filter(({ at }) => at.width > 1 && at.height > 1 && at.right > edge + 1)
+                // A box may reach past the column by its own negative margin and no further: the
+                // rows do, by `--space-2`, to give a focus ring at the column's edge room (App.css).
+                .map((el) => ({
+                  el,
+                  at: el.getBoundingClientRect(),
+                  bleed: Math.max(0, -parseFloat(getComputedStyle(el).marginRight) || 0),
+                }))
+                .filter(
+                  ({ at, bleed }) => at.width > 1 && at.height > 1 && at.right > edge + bleed + 1,
+                )
                 .slice(0, 6)
                 .map(({ el, at }) => ({
                   tag: el.tagName.toLowerCase(),
@@ -340,6 +348,7 @@ describe("the limits' lines and the set's native controls, in the real WebView",
           cover: sideways(document.querySelector("[data-settings-cover] .view-body")),
           body: sideways(document.querySelector("[data-settings-cover] .ui-settings-body")),
           page: scrolls(page),
+          rows: scrolls(frame?.closest(".ui-setting-rows") ?? null),
           document: sideways(document.documentElement),
           frame: box(frame),
           column: box(page),
@@ -377,6 +386,7 @@ describe("the limits' lines and the set's native controls, in the real WebView",
           cover: around.cover,
           body: around.body,
           page: around.page,
+          rows: around.rows,
           document: around.document,
         };
         if (Object.values(scrolled).some((one) => one !== false))
