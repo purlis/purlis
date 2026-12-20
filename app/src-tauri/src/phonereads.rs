@@ -109,18 +109,13 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
             .root()
             .file_name()
             .and_then(|name| forphone::masked_for_a_phone(&name.to_string_lossy())),
-        // A chat's name only where a phone may read the chat (#9913).
-        chats: open
-            .iter()
-            .filter(|one| may_show(chats.how_it_runs_for_a_phone(one.session).as_ref()))
-            .filter_map(|one| {
-                let name = chats.shown_name(one.session)?;
-                Some(ChatNamed {
-                    chat: one.session,
-                    name: forphone::masked_for_a_phone(&name)?,
-                })
-            })
-            .collect(),
+        chats: named(open.iter().map(|one| {
+            (
+                one.session,
+                chats.how_it_runs_for_a_phone(one.session),
+                chats.shown_name(one.session),
+            )
+        })),
         finished,
         quiet: quiet.then(QuietUntil::default),
         away_since,
@@ -263,6 +258,23 @@ fn mark_in(
         }
     }
     AskOutcome::Done {}
+}
+
+/// **The names a phone is shown of the chats `open`**, each given as its number, how it runs and
+/// the name the window shows it under.
+fn named(
+    open: impl IntoIterator<Item = (u32, Option<HowItRuns>, Option<String>)>,
+) -> Vec<ChatNamed> {
+    // A chat's name only where a phone may read the chat (#9913).
+    open.into_iter()
+        .filter(|(_, how, _)| may_show(how.as_ref()))
+        .filter_map(|(chat, _, name)| {
+            Some(ChatNamed {
+                chat,
+                name: forphone::masked_for_a_phone(&name?)?,
+            })
+        })
+        .collect()
 }
 
 /// Whether a phone may be shown what the chat that runs as `how` said or changed, in its own run.
@@ -820,6 +832,60 @@ mod tests {
                 (7, None)
             ],
             "every finished chat is listed, and only the first says what it said"
+        );
+    }
+
+    #[test]
+    fn a_phone_is_given_every_open_chats_name_masked_whether_or_not_it_may_read_the_chat() {
+        let taken_back = HowItRuns {
+            started_by_this_process: false,
+            ..readable()
+        };
+        let in_part = HowItRuns {
+            whole: false,
+            ..readable()
+        };
+        let resumed = HowItRuns {
+            resumes_an_earlier_conversation: true,
+            ..readable()
+        };
+        // A made-up token of a documented shape, built in halves so no scanner takes it for one.
+        let token = ["ghp_", &"Ab1".repeat(12)].concat();
+        let shown = named(vec![
+            (1, Some(readable()), Some("steward 3".to_owned())),
+            (2, Some(taken_back), Some("Fix the login page".to_owned())),
+            (3, Some(in_part), Some("claude 4".to_owned())),
+            (4, Some(resumed), Some("dev 5".to_owned())),
+            (5, None, Some("zsh 6".to_owned())),
+            (6, Some(readable()), None),
+            (7, None, Some(format!("key {token}"))),
+            (8, None, Some("red\u{1b}[0m".to_owned())),
+        ]);
+        let names: Vec<(u32, &str)> = shown
+            .iter()
+            .map(|one| (one.chat, one.name.as_str()))
+            .collect();
+        let chats: Vec<u32> = names.iter().map(|(chat, _)| *chat).collect();
+        assert_eq!(
+            chats,
+            [1, 2, 3, 4, 5, 7],
+            "a chat's name is not its words: every open chat is named, and left out only where \
+             it has none or cannot be masked"
+        );
+        assert_eq!(
+            names[..5],
+            [
+                (1, "steward 3"),
+                (2, "Fix the login page"),
+                (3, "claude 4"),
+                (4, "dev 5"),
+                (5, "zsh 6"),
+            ]
+        );
+        assert!(
+            names[5].1.starts_with("key ") && !names[5].1.contains(&token),
+            "a name is masked as a read is: {}",
+            names[5].1
         );
     }
 
