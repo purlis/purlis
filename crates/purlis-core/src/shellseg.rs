@@ -1993,12 +1993,18 @@ pub fn debug_h10053_take() -> Vec<(&'static str, usize, (bool, bool, bool, bool,
 }
 
 fn read_segments(cmd: &str) -> Vec<Reading> {
-    #[cfg(feature = "test-support")]
-    debug_h10053_note("segments", cmd.len());
     let cmd = unbacktick(cmd);
     let (walked, measured) = match lex(&cmd) {
-        Ok(toks) => (walk_segments(toks).0, true),
-        Err(_) => (fallback_walk(&cmd).0, false),
+        Ok(toks) => {
+            #[cfg(feature = "test-support")]
+            debug_h10053_note("segments-lexed", cmd.len());
+            (walk_segments(toks).0, true)
+        }
+        Err(_) => {
+            #[cfg(feature = "test-support")]
+            debug_h10053_note("segments-fallback", cmd.len());
+            (fallback_walk(&cmd).0, false)
+        }
     };
     let chars: Vec<char> = cmd.chars().collect();
     let source = |t: &Tok| match (usize::try_from(t.start), usize::try_from(t.end)) {
