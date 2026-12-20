@@ -4592,6 +4592,17 @@ impl crate::hostedasks::AsksHere for AsksOf {
             None => purlis_session_protocol::phones::PhoneRead::Gone {},
         }
     }
+
+    fn mark_for_a_phone(
+        &self,
+        mark: &purlis_session_protocol::phones::MarkForAPhone,
+        asks_of_its_chat: &[String],
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        match self.0.upgrade() {
+            Some(held) => crate::phonereads::mark(&held, mark, asks_of_its_chat),
+            None => purlis_session_protocol::asks::AskOutcome::Gone {},
+        }
+    }
 }
 
 impl Planes {
@@ -6465,7 +6476,8 @@ impl Planes {
             .filter_map(|root| {
                 // A record charter refuses to read puts nothing back, so it is not asked about;
                 // the refusal is said where it always was, when the project is opened.
-                let record = reopen::read_or_refusal(&root).ok()?;
+                // A launch puts back no Settings tab (#9996), so one alone is nothing to ask about.
+                let record = reopen::read_or_refusal(&root).ok()?.without_settings();
                 flagged |= record.relaunch_after_update;
                 record.holds_anything().then_some(Waiting {
                     chats: record.chats.len(),

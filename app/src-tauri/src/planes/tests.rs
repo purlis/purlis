@@ -2227,6 +2227,32 @@ fn the_question_names_each_project_with_something_to_put_back_and_what() {
 }
 
 #[test]
+fn a_project_holding_only_settings_tabs_is_no_question() {
+    // #9996: a launch puts back no Settings tab, so a record holding only those has nothing to
+    // ask about.
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let other = a_plane(&dir.path().join("other"));
+    reopen::write(
+        &other,
+        &reopen::Record {
+            views: vec![reopen::View {
+                view: "settings".to_owned(),
+                key: "you".to_owned(),
+                pinned: true,
+                ..a_persona_view()
+            }],
+            ..reopen::Record::default()
+        },
+    )
+    .expect("the record is written");
+    let planes = planes();
+    resolving_with(&planes, Ok(root.clone()), |_| Ok(root.clone()));
+
+    assert!(planes.relaunch_ask(&[other]).is_none());
+}
+
+#[test]
 fn nothing_to_put_back_anywhere_is_no_question() {
     let dir = tempfile::tempdir().expect("a directory");
     let root = a_plane(&dir.path().join("plane"));

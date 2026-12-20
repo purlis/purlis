@@ -34,11 +34,16 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// and the asks. 1.1 (#9764): each chat names the last turn it began ([`ChatShown::turn`]),
 /// which a message names. 1.2 (#9913): what each screen of the phone shows, the names of chats
 /// and projects, finished work and the person's marks in the snapshot, and a chat's report and
-/// changes read one at a time ([`ReadOf`]).
-pub const VERSION: (u16, u16) = (1, 2);
+/// changes read one at a time ([`ReadOf`]). 1.3 (#9757): the asks seen and snoozed among the
+/// marks ([`Marks::seen`], [`Marks::snoozed`]), and a mark of an ask carried out
+/// ([`Doing::Mark`]).
+pub const VERSION: (u16, u16) = (1, 3);
 
 /// The version whose home sends names, finished work and marks, and answers a read (#9913).
 pub const READS: (u16, u16) = (1, 2);
+
+/// The version whose home sends the asks seen and snoozed, and carries out a mark (#9757).
+pub const MARKS: (u16, u16) = (1, 3);
 
 /// The most bytes a client's frame is: an action's words and its names. A longer one ends the
 /// link.
@@ -228,12 +233,47 @@ pub struct Marks {
     /// Away from the computer, and since when.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub away: Option<Away>,
+    /// Each ask that waits snoozed, on any client (1.3, #9757).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snoozed: Vec<Snoozed>,
+    /// Each ask that waits and the person has seen, on any client (1.3, #9757).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen: Vec<AskNamed>,
 }
 
 impl Marks {
     pub fn is_empty(&self) -> bool {
-        self.quiet.is_none() && self.away.is_none()
+        self.quiet.is_none()
+            && self.away.is_none()
+            && self.snoozed.is_empty()
+            && self.seen.is_empty()
     }
+
+    /// These marks as a client of `minor` is sent them: one before 1.3 knows no seen or snoozed.
+    pub fn known_at(mut self, minor: u16) -> Self {
+        if minor < MARKS.1 {
+            self.snoozed = Vec::new();
+            self.seen = Vec::new();
+        }
+        self
+    }
+}
+
+/// **An ask snoozed** (1.3): put away with its chat until `until` where it comes back by itself,
+/// and otherwise until its chat asks something new.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snoozed {
+    pub project: String,
+    pub ask: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+}
+
+/// An ask, by its project and its id (1.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskNamed {
+    pub project: String,
+    pub ask: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

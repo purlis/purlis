@@ -41,3 +41,4 @@
 {"read_answer":{"id":12,"read":{"too_large":{}}}}
 {"read_answer":{"id":12,"read":{"gone":{}}}}
 {"read_answer":{"id":11,"read":{"refused":{"why":"no purlis window that holds this chat's project could be reached. Open the project on your computer"}}}}
+{"change":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":14,"now":1797500014,"moved":{"marks":{"snoozed":[{"project":"01J9PRJCT00000000000000000","ask":"01J9ASK0000000000000000001","until":1797503600},{"project":"01J9PRJCT00000000000000000","ask":"01J9ASK0000000000000000002"}],"seen":[{"project":"01J9PRJCT00000000000000000","ask":"01J9ASK0000000000000000001"}]}}}}

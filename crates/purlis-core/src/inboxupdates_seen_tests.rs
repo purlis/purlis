@@ -196,3 +196,26 @@ fn many_looks_at_a_chat_s_blocks_keep_one_key_and_leave_the_other_new_markers() 
         "another chat's look is its own"
     );
 }
+
+/// Seen and snoozed are the home's records, keyed by what was seen or snoozed and never by the
+/// client: two clients reach the same records through the home's data home, so a mark one made
+/// reads the same on the other.
+#[test]
+fn an_ask_seen_or_snoozed_on_one_client_reads_the_same_on_another() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path().join("project");
+    std::fs::create_dir_all(&root).expect("a project");
+    let on_the_window = Store::in_data(&dir.path().join("data"));
+    let on_the_phone = Store::in_data(&dir.path().join("data"));
+
+    on_the_phone
+        .see(&root, &["ask:a1".to_owned()], 100)
+        .expect("seen");
+    let held = [(7_u32, vec!["ask:a2".to_owned()])].into_iter().collect();
+    on_the_phone
+        .snooze(&root, held, Some(500))
+        .expect("snoozed");
+
+    assert!(on_the_window.seen(&root).contains_key("ask:a1"));
+    assert!(on_the_window.snoozed(&root).contains_key(&7));
+}

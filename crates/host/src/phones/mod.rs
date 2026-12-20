@@ -16,6 +16,7 @@
 //! reading and writing. It holds public keys, names and times. A file that cannot be read whole
 //! admits nobody and is never written over.
 
+pub mod clients;
 pub(crate) mod pairing;
 pub mod route;
 pub(crate) mod serving;
@@ -55,6 +56,10 @@ const READ_AT_MOST: u64 = 256 * 1024;
 pub(crate) const MOST_REFUSALS: u32 = 10;
 
 const REFUSALS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The longest a phone's snooze holds, in seconds (#9757): a week, well past the window's own
+/// longest, until tomorrow at 09:00. A later time a phone gives is kept as this.
+pub(crate) const LONGEST_SNOOZE_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// What a phone is told whose record is gone.
 pub(crate) const NO_LONGER_PAIRED: &str = "this phone is no longer paired with this computer";

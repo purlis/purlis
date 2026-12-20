@@ -31,6 +31,7 @@ use crate::files::Reader;
 use crate::hookwire::relay::{Keeping, Relaying};
 use crate::state::kept::ByTheRecord;
 
+mod handed;
 mod record;
 pub use record::{how_its_run_ended, its_run_ends, its_run_hibernates};
 mod turns;
@@ -410,6 +411,44 @@ pub struct KeptBoard {
     /// ones whose lines and end reach it, so the only ones a turn may wait on with no window
     /// there (#2244). A chat on a pool, or one its vendor runs, is never among them.
     runs_here: Arc<Mutex<std::collections::BTreeSet<u32>>>,
+    /// Whether a window holds the project now: it took this board whole, or took the last line
+    /// handed on, and has not gone since. While one does, it ends each wait on a chat's own work
+    /// on time itself, and this board is moved as it says.
+    window_holds: Arc<std::sync::atomic::AtomicBool>,
+    /// The lines handed on to the window that it has not replied to yet ([`handed`]).
+    handed: Arc<Mutex<handed::Handed>>,
+    /// Each wait on a chat's own work this host ends on time, as the chat and its limit: one
+    /// timer for each, however many lines are heard while it waits (#3878).
+    timed: Arc<Mutex<std::collections::BTreeSet<(u32, i64)>>>,
+}
+
+/// How often a wait on a chat's own work that this host ends on time looks at the clock while
+/// it holds (#3878), as the window's does: the machine's own clock, so a wait that ran out while
+/// the machine slept ends as it wakes.
+const A_WAIT_LOOKS_AT_THE_CLOCK_EVERY: Duration = Duration::from_secs(30);
+
+/// A [`KeptBoard`] its timers hold without keeping it ([`KeptBoard::downgrade`]): the board
+/// again while anything else holds it, and nothing once it has gone.
+struct Downgraded {
+    board: std::sync::Weak<Mutex<crate::state::Board>>,
+    root: Option<Arc<Path>>,
+    runs_here: std::sync::Weak<Mutex<std::collections::BTreeSet<u32>>>,
+    window_holds: std::sync::Weak<std::sync::atomic::AtomicBool>,
+    handed: std::sync::Weak<Mutex<handed::Handed>>,
+    timed: std::sync::Weak<Mutex<std::collections::BTreeSet<(u32, i64)>>>,
+}
+
+impl Downgraded {
+    fn upgrade(&self) -> Option<KeptBoard> {
+        Some(KeptBoard {
+            board: self.board.upgrade()?,
+            root: self.root.clone(),
+            runs_here: self.runs_here.upgrade()?,
+            window_holds: self.window_holds.upgrade()?,
+            handed: self.handed.upgrade()?,
+            timed: self.timed.upgrade()?,
+        })
+    }
 }
 
 /// The most a board answered to a window may be, its frame's envelope aside.
@@ -456,22 +495,154 @@ impl KeptBoard {
     }
 
     /// `heard`, which no window took, moved on this board: what a chat waits on read from the
-    /// project's reopen record for a line that can end a turn, and for no other.
+    /// project's reopen record for a line that can end a turn or nudge it after one, as the
+    /// window reads it for no other.
+    ///
+    /// **A chat that leaves its turn, by whatever line, settles the board** (#2244): a task's
+    /// end held on it waited on it being in a turn. A `Stop` read with the record settles it
+    /// there ([`crate::state::Board::hear_by`]); any other line that ends the turn (an API
+    /// error's `StopFailure`, a `SessionStart` of a clear or a resume in the middle of it, a
+    /// `SessionEnd`) settles it here. A wait on the chat's own work it begins is ended on time.
     fn hear_with_no_window(&self, heard: &crate::hookwire::relay::Heard) {
         use crate::hookwire::relay::Heard;
-        let asks_the_record = matches!(
-            heard,
-            Heard::Report(report) if crate::state::kept::ends_or_nudges_a_turn(report)
-        );
-        let record = asks_the_record.then(|| self.record()).flatten();
+        let now = jiff::Timestamp::now().as_second();
+        let Heard::Report(report) = heard else {
+            self.board().hear_at(heard, now);
+            return;
+        };
+        let record = crate::state::kept::ends_or_nudges_a_turn(report)
+            .then(|| self.record())
+            .flatten();
         let here = self.here().clone();
         let runs_here = |number: u32| here.contains(&number);
         let by = record.as_ref().map(|record| ByTheRecord {
             record,
             runs_here: &runs_here,
         });
-        self.board()
-            .hear_by(heard, jiff::Timestamp::now().as_second(), by.as_ref());
+        let (left_its_turn, own_work) = {
+            let mut board = self.board();
+            let running = |board: &crate::state::Board| {
+                board.state(report.chat) == crate::state::State::Running
+            };
+            let was = running(&board);
+            board.hear_by(heard, now, by.as_ref());
+            (
+                was && !running(&board),
+                board.own_work(report.chat).and_then(|work| work.until),
+            )
+        };
+        if left_its_turn && by.is_none() {
+            self.settle();
+        }
+        if let Some(until) = own_work {
+            self.end_on_time(report.chat, until);
+        }
+    }
+
+    /// Whether a window holds the project now.
+    fn window_holds(&self) -> bool {
+        self.window_holds.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn held_by_a_window(&self, holds: bool) {
+        self.window_holds
+            .store(holds, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn handed(&self) -> std::sync::MutexGuard<'_, handed::Handed> {
+        self.handed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn timed(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeSet<(u32, i64)>> {
+        self.timed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// **Each wait on a chat's own work due by `now`**, seconds since 1970, **is over**, where no
+    /// window holds the project to end it on time itself (#3878,
+    /// [`crate::state::Board::own_work_lapsed`]): its turn's end is then what it would have been
+    /// with nothing in flight, read with what the chat waits on by the project's reopen record. A
+    /// wait not yet due stays.
+    pub fn lapse_due(&self, now: i64) {
+        if self.window_holds() {
+            return;
+        }
+        let due: Vec<u32> = self
+            .board()
+            .own_work_limits()
+            .into_iter()
+            .filter(|(_, until)| *until <= now)
+            .map(|(chat, _)| chat)
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        let record = self.record();
+        let here = self.here().clone();
+        let runs_here = |number: u32| here.contains(&number);
+        let by = record.as_ref().map(|record| ByTheRecord {
+            record,
+            runs_here: &runs_here,
+        });
+        let mut board = self.board();
+        for chat in due {
+            let waits = by.as_ref().map_or_else(crate::state::Waits::default, |by| {
+                board.waits_by_the_record(by, chat)
+            });
+            board.own_work_lapsed(chat, now, waits);
+        }
+    }
+
+    /// **Ends chat `chat`'s wait on its own work at `until`**, seconds since 1970, where no window
+    /// holds the project then (#3878): a chat that never wakes still comes to need the person, as
+    /// the window's own timer has it. One timer for each wait; it lets go once the wait is no
+    /// longer the chat's, or a window holds the project, which ends it itself and hands it back
+    /// as it goes ([`KeptBoard::window_went`]).
+    fn end_on_time(&self, chat: u32, until: i64) {
+        if self.window_holds() || !self.timed().insert((chat, until)) {
+            return;
+        }
+        let timer = self.downgrade();
+        let spawned = std::thread::Builder::new()
+            .name("purlis-own-work-kept".to_owned())
+            .spawn(move || {
+                loop {
+                    let Some(kept) = timer.upgrade() else {
+                        return;
+                    };
+                    let now = jiff::Timestamp::now().as_second();
+                    let same = !kept.window_holds()
+                        && kept.board().own_work(chat).and_then(|work| work.until) == Some(until);
+                    if !same || now >= until {
+                        if same {
+                            kept.lapse_due(now);
+                        }
+                        kept.timed().remove(&(chat, until));
+                        return;
+                    }
+                    drop(kept);
+                    let left = Duration::from_secs(until.abs_diff(now));
+                    std::thread::sleep(left.min(A_WAIT_LOOKS_AT_THE_CLOCK_EVERY));
+                }
+            });
+        if let Err(why) = spawned {
+            self.timed().remove(&(chat, until));
+            host_says(&format!(
+                "chat {chat}'s wait on its own work cannot be ended on time here ({why}): it ends \
+                 when a window holds the project again"
+            ));
+        }
+    }
+
+    /// This board, held by nothing but the timers it sets: they let go as it goes.
+    fn downgrade(&self) -> Downgraded {
+        Downgraded {
+            board: Arc::downgrade(&self.board),
+            root: self.root.clone(),
+            runs_here: Arc::downgrade(&self.runs_here),
+            window_holds: Arc::downgrade(&self.window_holds),
+            handed: Arc::downgrade(&self.handed),
+            timed: Arc::downgrade(&self.timed),
+        }
     }
 
     /// **Each end of turn held on this board that waits on nothing now is the person's**, by
@@ -492,20 +663,39 @@ impl KeptBoard {
 
     /// **The window went** (#2244): what it held an end of turn for may be what only it could
     /// move, so each end of turn held here is asked again, as a program's end asks it.
+    ///
+    /// **Each wait on a chat's own work is ended on time here from now** (#3878): the window
+    /// ended it while it held the project.
     pub fn window_went(&self) {
+        self.held_by_a_window(false);
         self.settle();
+        let limits = self.board().own_work_limits();
+        for (chat, until) in limits {
+            self.end_on_time(chat, until);
+        }
     }
 
-    /// What hands each line on through `hand_on`, the board moved by one no window took.
+    /// What hands each line on through `hand_on`, the board moved by one no window took. A line
+    /// a window took is kept until it replies ([`KeptBoard::replied`]), so one it moved on
+    /// before it went is not heard here again as it goes.
     pub fn handing_on(&self, hand_on: purlis_host::HandOn) -> crate::hookwire::relay::HandOn {
         let kept = self.clone();
         Box::new(move |id, heard| {
+            kept.handed().handing(id, heard);
             let told = serde_json::to_value(heard).is_ok_and(|line| hand_on(id, line));
+            kept.held_by_a_window(told);
             if !told {
+                kept.handed().done(id);
                 kept.hear_with_no_window(heard);
             }
             told
         })
+    }
+
+    /// The window replied to the line handed on as `id`: it moved on it, or chose not to, and
+    /// nothing of it is heard here.
+    pub fn replied(&self, id: u64) {
+        self.handed().done(id);
     }
 
     /// The window made `moved` of chat `number` on its own board: whether this host read it.
@@ -513,6 +703,7 @@ impl KeptBoard {
     pub fn moved(&self, number: u32, moved: serde_json::Value) -> bool {
         match serde_json::from_value::<crate::state::Move>(moved) {
             Ok(moved) => {
+                self.handed().moved(number, &moved);
                 self.board().make(number, moved);
                 true
             }
@@ -534,6 +725,8 @@ impl KeptBoard {
     /// last messages is answered without them, said in the log, so a relaunch loses the
     /// strip's text before it loses any chat's state.
     pub fn whole(&self) -> Result<serde_json::Value, String> {
+        // A window takes it: it ends each wait on a chat's own work on time from now.
+        self.held_by_a_window(true);
         let board = self.board().kept();
         let size_of = |kept: &serde_json::Value| {
             serde_json::to_vec(kept).map_or(usize::MAX, |said| said.len())
@@ -565,8 +758,13 @@ impl KeptBoard {
     }
 
     /// A line handed on whose window went before it replied (#2006): heard here, as one no
-    /// window took is.
+    /// window took is, **unless the window moved on it before it went**: its move is on this
+    /// board already, and a second would raise a refused commit twice, or take a background
+    /// turn for the person's reply ([`handed`]).
     fn unheard(&self, heard: &crate::hookwire::relay::Heard) {
+        if self.handed().moved_on_before_it_went(heard) {
+            return;
+        }
         self.hear_with_no_window(heard);
     }
 
@@ -975,6 +1173,7 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn replied(&self, id: u64, reply: serde_json::Value) {
+        self.board.replied(id);
         match serde_json::from_value(reply) {
             Ok(replied) => self.relaying.replied(id, replied),
             Err(why) => host_says(&format!("a reply the window sent could not be read: {why}")),
