@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797807907774,
+  "lastUpdate": 1797810823950,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82068,6 +82068,48 @@ window.BENCHMARK_DATA = {
             "value": 102.115749,
             "unit": "ms",
             "extra": "median of 5 runs: 101.505, 102.021, 102.116, 102.421, 102.567 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5b1d3cf842e2920c0804fa9529b94072d51f02e8",
+          "message": "A Deny given on the phone without signal is sent later, once (#9765) (#10117)\n\n* A Deny given on the phone without signal is sent later, once (#9765)\n\nWhile the computer can't be reached, an ask on the phone offers only what\nallows nothing. The bridge keeps a Deny or a reply for up to 24 hours by the\nphone's clock, through a close of the app: Swift writes it in a Keychain item\nof the pairing's key set, so removing the pairing removes it, and a computer\nthat no longer knows the phone empties it. It goes again under its id on\neach link, names its ask's digest, and the home lands it once, on that ask as\nit was read. What it came to is kept as long and said in the Inbox's\nAnswers sent later. An Allow is still never queued: it is made only while the\ncomputer is reached and dropped after five minutes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9VRPEPAKP7ZR8ZC2WCSWBA\nPurlis-Persona: steward\n\n* An answer listed as sent later is one that waited for a link (#9765)\n\nA Deny answered on the link it was made on is told on its own card and is\nnot listed under Answers sent later. A Deny past its day is always listed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9VRPEPAKP7ZR8ZC2WCSWBA\nPurlis-Persona: steward\n\n* Name the client helper by path where a local of its name hides it (#9765)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9VRPEPAKP7ZR8ZC2WCSWBA\nPurlis-Persona: steward\n\n* The iPhone app reads a chat's report and changes from its computer (#10076)\n\nThe bridge's client sends a read of a chat's report or changes in the run\nthe computer last showed, looked up in its own view, never one the page\nnames, and hands the answer on in the page's own Read shape. A computer\nthat agreed to a protocol before 1.2 is sent no read: the page says to\nopen it there. A read the computer did not answer on its link, or within\n30 seconds, is answered with none, so the page offers Try again and never\nwaits for ever; Swift answers any read of a client it lets go the same way.\n\nThe chat's screen still says to open it on the computer: the host sends\nno screen yet (#9913 left it for the chat view).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9YB77H9JCSXJC3YQTKAVFJ\nPurlis-Persona: steward\n\n* Phone stories' pictures for answers sent later, and the Notice guard's counts (#9765)\n\nNotReached now offers Deny; AnswersSentLater is new. Pictures drawn by this\npull request's stories run. The phone's ask card and Inbox each say where an\nanswer kept to send later stands, in a live line of their own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9VRPEPAKP7ZR8ZC2WCSWBA\nPurlis-Persona: steward\n\n* Tests: a settled kept answer leaves the ask's answers drawn, and a kept Changed holds no ask (#9765)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAABPK944ZFQP0S0GGYPY14J\nPurlis-Persona: steward\n\n* Only a kept answer still waiting holds an ask's answers back; a kept Changed holds no ask; Remove pairing lets go of the client (#9765)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAABPK944ZFQP0S0GGYPY14J\nPurlis-Persona: steward\n\n* The settled line is asked for in the ask's answer group, not the Inbox's list (#9765)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAABPK944ZFQP0S0GGYPY14J\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T23:05:54Z",
+          "tree_id": "a6c38f4af24db6f572b06a2970e3cc25a84a5056",
+          "url": "https://github.com/purlis/purlis/commit/5b1d3cf842e2920c0804fa9529b94072d51f02e8"
+        },
+        "date": 1797810806086,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6806725,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.664, 0.664, 0.681, 0.686, 0.691 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.607446,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.405, 16.502, 16.607, 16.668, 16.706 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0522895,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.514, 101.629, 102.052, 102.157, 102.741 ms"
           }
         ]
       }
