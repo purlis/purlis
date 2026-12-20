@@ -442,7 +442,8 @@ pub struct SettingsInHolder {
 /// **The window's alone** (`purlis_session_protocol::ui::WINDOW_ONLY`): Settings opens only on
 /// the person's press (story 17), so no link and no chat reaches it. And **refused from a window
 /// that does not show the project**: only the project's own windows (the holder and its tab
-/// windows) may ask Settings for it. Refused too where no window holds the project.
+/// windows) may ask Settings for it. Refused too where no window holds the project, and where
+/// the way in names an origin in another project.
 #[tauri::command]
 #[specta::specta]
 pub fn ask_settings_in_holder(
@@ -466,6 +467,15 @@ fn asked_in_holder<R: Runtime>(
 ) -> Result<String, String> {
     if showing.window_of(asking, &at.plane).is_none() {
         return Err("This window does not show that project.".to_owned());
+    }
+    // Done goes back to the origin, so an origin in another project would lead out of the one
+    // Settings shows, to a chat the ask never came from.
+    if at
+        .origin
+        .as_ref()
+        .is_some_and(|origin| origin.plane != at.plane)
+    {
+        return Err("The way into Settings came from another project.".to_owned());
     }
     let holder = showing
         .holder(&at.plane)
