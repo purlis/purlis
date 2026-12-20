@@ -290,6 +290,48 @@ describe("an ask's answers", () => {
     expect(button("Deny")).toBeInTheDocument();
   });
 
+  it("offers the answers again beside an answer kept for the ask that came to nothing", async () => {
+    const tooOld: KeptAnswer = {
+      action: "01JKEPT",
+      project: INSTALL.project,
+      chat: 4,
+      ask: INSTALL.ask,
+      digest: "a1",
+      label: "Deny",
+      says: "Run this command in the shop folder",
+      acted: { class: "nothing_done", outcome: { too_old: {} } },
+    };
+    const { user } = phone({ shown: { ...withAsks([INSTALL]), answers: [tooOld] } });
+    await openTheAsk(user);
+    expect(
+      screen.getByText(
+        "Your computer couldn't be reached within 24 hours, so your answer, Deny, did nothing.",
+      ),
+    ).toBeInTheDocument();
+    expect(button("Deny")).toBeInTheDocument();
+    expect(button("Allow once")).toBeInTheDocument();
+  });
+
+  it("holds the answers back while a later answer kept for the ask waits", async () => {
+    const refused: KeptAnswer = {
+      action: "01JKEPT",
+      project: INSTALL.project,
+      chat: 4,
+      ask: INSTALL.ask,
+      digest: "a1",
+      label: "Deny",
+      says: "Run this command in the shop folder",
+      acted: { class: "nothing_done", outcome: { refused: { why: "not now" } } },
+    };
+    const waiting: KeptAnswer = { ...refused, action: "01JLATER", acted: undefined };
+    const offline = { ...withAsks([INSTALL]), reached: false, answers: [refused, waiting] };
+    const { user } = phone({ shown: offline });
+    await openTheAsk(user);
+    const answering = within(screen.getByRole("group", { name: "Your answer" }));
+    expect(answering.getByText(/Your answer, Deny, will be sent when/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+  });
+
   it("never says an answer was sent when the home did not answer", async () => {
     const { user } = phone({ home: { act: () => Promise.reject(new Error("lost")) } });
     await openTheAsk(user);

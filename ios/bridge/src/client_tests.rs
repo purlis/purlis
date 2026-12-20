@@ -674,6 +674,29 @@ async fn an_ask_already_answered_says_so_and_the_phone_keeps_that_for_the_page()
 }
 
 #[tokio::test]
+async fn an_ask_that_changed_is_kept_as_changed_without_the_ask_as_it_is_now() {
+    let identity = Arc::new(home_identity());
+    let client = read_then_cut_off(&identity).await;
+    let (action, _) = deny_with_no_link(&client);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let changed = Outcome::Changed {
+        ask: Some(Box::new(ask("d2"))),
+    };
+    let _home = tokio::spawn(answering(home_end, identity.clone(), changed.clone()));
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let settled = client.tick_at(Instant::now() + Duration::from_secs(3));
+    let seen = carry(&client, &mut phone_end, settled, |seen| acted_of(seen).is_some()).await;
+    assert_eq!(acted_of(&seen), Some((action, Acted::from(changed))));
+    let (kept, answers) = kept_of(&seen).unwrap();
+    let outcome = &answers[0]["acted"]["outcome"];
+    assert!(outcome["changed"].is_object(), "{outcome}");
+    assert!(outcome["changed"].get("ask").is_none(), "the snapshot shows it now");
+    let written: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    let outcome = &written["answers"][0]["acted"]["outcome"];
+    assert!(outcome["changed"].get("ask").is_none(), "nor is it written: {outcome}");
+}
+
+#[tokio::test]
 async fn a_deny_kept_when_the_app_closed_comes_back_and_goes_once_under_its_id() {
     let identity = Arc::new(home_identity());
     let before = read_then_cut_off(&identity).await;
