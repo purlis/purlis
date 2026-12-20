@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797805576700,
+  "lastUpdate": 1797807907774,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82026,6 +82026,48 @@ window.BENCHMARK_DATA = {
             "value": 102.01236300000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.708, 101.334, 102.012, 102.709, 103.031 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "98319c6101bcb9380b48294a2acbcfb90088af51",
+          "message": "Hook channel: a line whose reply timed out is let go of, and a window that goes during a hand-off is not held (#2244) (#10043)\n\n* Tests: a line whose reply timed out, two equal lines waiting, and a window that goes as it takes a line (#2244)\n\nThey fail against the hook channel as it is: a stale moved line swallows a\nlater equal Stop, and a window that goes during a hand-off is held for ever.\nThe keeping now names each line by its number and is told of a timeout; the\nboard ignores both so far.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA908QY171YQ74MJPKG7AQCR\nPurlis-Persona: steward\n\n* Hook channel: a line whose reply timed out is let go of, and a window that goes during a hand-off is not held (#2244)\n\nA line handed on is kept no more once its reply does not come in time, and an\nunheard line is found by the number it was handed on as, not its words, so a\nstale moved Stop can no longer swallow a later equal one. Whether a window\nholds the project is set with a count of its changes: a hand-off's word stands\nonly where no window took the board or went while it ran. The 2026-12-20\nADR 0068 amendment says both.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA908QY171YQ74MJPKG7AQCR\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T22:19:02Z",
+          "tree_id": "628a58824aae9981fc2789c15950b18293efd291",
+          "url": "https://github.com/purlis/purlis/commit/98319c6101bcb9380b48294a2acbcfb90088af51"
+        },
+        "date": 1797807890816,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.688187,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.678, 0.685, 0.688, 0.693, 0.703 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4341655,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.377, 16.409, 16.434, 16.585, 16.879 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.115749,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.505, 102.021, 102.116, 102.421, 102.567 ms"
           }
         ]
       }
