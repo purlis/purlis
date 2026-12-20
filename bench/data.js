@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797769489876,
+  "lastUpdate": 1797774884737,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81564,6 +81564,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3047015,
             "unit": "ms",
             "extra": "median of 5 runs: 101.158, 101.184, 101.305, 102.735, 103.273 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "aa2fa6e0c844ae83b9d88e18a5a37a1e5359beac",
+          "message": "Window check on Project and Workspace settings writes (#10059)\n\n* Settings writes take the calling window and refuse outside the project's window set (#10003)\n\nEvery Project and Workspace settings write command now takes the window that asked\nand refuses unless it is the project window or one of its tab windows\n(Showing::window_set). theme_levels_adopt joins the session link's window-only list.\nA table-driven test reads each listed command's source and fails when one skips the\ncheck, and every project command of settings.rs and dockerpools.rs must be a known\nread or a listed write.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA79YCGXCWRBWJEGVZE3EJC3\nPurlis-Persona: steward\n\n* Answer the revoke through the door in its own body; regenerate bindings (#10003)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA79YCGXCWRBWJEGVZE3EJC3\nPurlis-Persona: steward\n\n* Window check on the five sibling settings writes, a scan over every app command that names a project, and a refused theme adoption asked again (#10003)\n\nset_hibernate_after, set_task_screens, list_grantable_folder, unlist_grantable_folder and\nconfirm_sandbox_level take the calling window and ask settings::written_from first. The\ncompleteness scan now walks every app source and fails on a command taking a PlaneId that is\nneither a checked write nor listed in NOT_SETTINGS_WRITES with its reason. adoptOnce forgets a\nplace whose adoption the core refused, so the next draw asks again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA8JDNJJP1A1V0KJ8BTVBVP8\nPurlis-Persona: steward\n\n* Regenerate bindings for the window-checked settings writes (#10003)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA8JDNJJP1A1V0KJ8BTVBVP8\nPurlis-Persona: steward\n\n* Settings: the window-check table tests live in their own file, so the local-layer checker sees settings.rs's test module whole (#10003)\n\nThe local-layer checker leaves out an inline #[cfg(test)] module by\ncounting braces per line, and the command_text helper's string literal\n\"\\n}\\n\" ended that count early, so an existing test reading\ncharter.local.toml read as production code. The #10003 tests move,\nunchanged apart from their include_str! paths, into\nsettings/tests/window_checks.rs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9BA45T40S56VC8VSV4H7MX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T12:36:21Z",
+          "tree_id": "08e0460051c4f13588d124b0e5b8b81e3217b02b",
+          "url": "https://github.com/purlis/purlis/commit/aa2fa6e0c844ae83b9d88e18a5a37a1e5359beac"
+        },
+        "date": 1797774875056,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5656815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.558, 0.562, 0.566, 0.568, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.327005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.125, 16.252, 16.327, 16.349, 16.407 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.6015845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.723, 102.402, 102.602, 103.058, 103.134 ms"
           }
         ]
       }
