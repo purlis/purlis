@@ -312,13 +312,38 @@ describe("the limits' lines and the set's native controls, in the real WebView",
           const { left, right } = el.getBoundingClientRect();
           return { left, right };
         };
+        // The page is a block, not a scroller: it scrolls only if its overflow says it may. What
+        // matters of it is that nothing outside the table's frame reaches past its column.
+        const scrolls = (el: Element | null) => {
+          if (el === null) return null;
+          const { overflowX } = getComputedStyle(el);
+          return overflowX !== "visible" && overflowX !== "clip" && sideways(el);
+        };
+        const edge = page?.getBoundingClientRect().right ?? 0;
+        const past =
+          page === null
+            ? []
+            : Array.from(page.querySelectorAll("*"))
+                .filter((el) => frame === null || frame === undefined || !frame.contains(el))
+                .map((el) => ({ el, at: el.getBoundingClientRect() }))
+                .filter(({ at }) => at.width > 1 && at.height > 1 && at.right > edge + 1)
+                .slice(0, 6)
+                .map(({ el, at }) => ({
+                  tag: el.tagName.toLowerCase(),
+                  class: el.getAttribute("class") ?? "",
+                  part: el.getAttribute("data-part") ?? "",
+                  text: (el.textContent ?? "").trim().slice(0, 40),
+                  right: Math.round(at.right),
+                  edge: Math.round(edge),
+                }));
         return {
           cover: sideways(document.querySelector("[data-settings-cover] .view-body")),
           body: sideways(document.querySelector("[data-settings-cover] .ui-settings-body")),
-          page: sideways(page),
+          page: scrolls(page),
           document: sideways(document.documentElement),
           frame: box(frame),
           column: box(page),
+          past,
         };
       });
     try {
@@ -357,6 +382,10 @@ describe("the limits' lines and the set's native controls, in the real WebView",
         if (Object.values(scrolled).some((one) => one !== false))
           throw new Error(
             `in a ${view} px view something past the table's frame scrolls sideways (or is not drawn): ${JSON.stringify(scrolled)}`,
+          );
+        if (around.past.length > 0)
+          throw new Error(
+            `in a ${view} px view something outside the table's frame reaches past the page's column: ${JSON.stringify(around.past)}`,
           );
       }
     } finally {
