@@ -2180,6 +2180,160 @@ fn a_run_stopped_while_its_start_reads_the_forge_is_left_with_no_route_and_no_le
     assert!(scene.routes.row(project).problem);
 }
 
+/// A start of `run` in `project` reads the forge, held by the test, while `meanwhile` runs; it
+/// answers once `meanwhile` is done. The project's read leaves a repo out, so what the start
+/// kept shows on the doctor's row without a bound listener.
+fn while_a_start_reads<'s, T: Send>(
+    scene: &'s Scene,
+    project: &Path,
+    start: impl FnOnce(&'s ForgeRoutes) -> T + Send,
+    meanwhile: impl FnOnce(),
+) -> T {
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    let (began_tx, began) = std::sync::mpsc::channel();
+    let (go, go_rx) = std::sync::mpsc::channel();
+    *lock(&scene.recorded.held_read) = Some((began_tx, go_rx));
+    std::thread::scope(|scope| {
+        let routes = &scene.routes;
+        let start = scope.spawn(move || start(routes));
+        began.recv().expect("the start reads the forge");
+        meanwhile();
+        go.send(()).expect("the start is still reading");
+        start.join().expect("the start returns")
+    })
+}
+
+/// What a start kept of its read: whether the doctor's row still names its left-out repo, with
+/// the forge's own read answering nothing.
+fn kept_a_left_out(scene: &Scene, project: &Path) -> bool {
+    lock(&scene.recorded.left_out).clear();
+    scene.routes.row(project).problem
+}
+
+/// #9833: a chat put back whose program exits while its start reads the forge (#8406) has no
+/// committed run to stop, so its exit is remembered, and the commit after it stops what the
+/// start kept, as for an exit while the route is held.
+#[test]
+fn a_program_that_exits_while_its_start_reads_the_forge_has_what_it_kept_stopped_by_the_commit() {
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+
+    let guard = while_a_start_reads(
+        &scene,
+        project,
+        |routes| routes.guard_reattached("chat-1", "run-1", project, None),
+        || scene.routes.stop_session(7),
+    );
+    guard.commit(7);
+
+    assert!(
+        !kept_a_left_out(&scene, project),
+        "no left-out outlives the program: {:?}",
+        scene.routes.row(project)
+    );
+    assert!(
+        !scene.routes.is_live("run-1"),
+        "no route outlives the program"
+    );
+    assert!(
+        !scene.routes.sessions().of_run.contains_key(&7),
+        "no route is committed to the ended session"
+    );
+    assert_eq!(scene.listener.alive.load(Ordering::SeqCst), 0);
+    assert!(scene.routes.sessions().exited.is_empty());
+}
+
+/// #9833: a runner whose link goes while its run's start reads the forge is refused, and keeps
+/// nothing: the run is stopped by its peer's link going, as a live one is.
+#[test]
+fn a_runner_whose_link_goes_while_its_start_reads_the_forge_is_refused_and_keeps_nothing() {
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), project.to_path_buf());
+
+    let forward = while_a_start_reads(
+        &scene,
+        project,
+        |routes| routes.for_runner(&runner(), "chat-9", "job-1"),
+        || scene.routes.stop_peer("runner-1"),
+    );
+
+    assert!(
+        !kept_a_left_out(&scene, project),
+        "no left-out outlives the link: {:?}",
+        scene.routes.row(project)
+    );
+    assert!(
+        matches!(forward, RunnerForward::Refused),
+        "a gone runner is handed nothing: {forward:?}"
+    );
+    assert!(!scene.routes.is_live("job-1"));
+    assert_eq!(scene.listener.alive.load(Ordering::SeqCst), 0);
+}
+
+/// #9833: a project that closes while a start of its chat reads the forge leaves that start
+/// nothing to keep; another project's start is untouched.
+#[test]
+fn a_project_that_closes_while_its_start_reads_the_forge_leaves_it_nothing() {
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+
+    let started = while_a_start_reads(
+        &scene,
+        project,
+        |routes| routes.start("chat-1", "run-1", project),
+        || {
+            scene.routes.stop_project(Path::new("/p/other"));
+            scene.routes.stop_project(project);
+        },
+    );
+
+    assert!(
+        !kept_a_left_out(&scene, project),
+        "no left-out outlives the project: {:?}",
+        scene.routes.row(project)
+    );
+    assert!(matches!(started, Ok(None)));
+    assert!(!scene.routes.is_live("run-1"));
+    assert_eq!(scene.listener.alive.load(Ordering::SeqCst), 0);
+}
+
+/// #9833: a start that began before its run stopped, and finishes after a later start of the
+/// same run has made its route, ends nothing of the later start's: it was stopped, the later
+/// start was not.
+#[test]
+fn a_start_stopped_while_it_reads_leaves_a_later_starts_route_alone() {
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+
+    let stale = while_a_start_reads(
+        &scene,
+        project,
+        |routes| routes.start("chat-1", "run-1", project),
+        || {
+            scene.routes.stop("run-1");
+            // The later start reads at once (the held read is the first start's): it keeps its
+            // left-out, and its route where a listener binds.
+            let _ = scene.routes.start("chat-1", "run-1", project);
+        },
+    );
+
+    assert!(
+        matches!(stale, Ok(None)),
+        "the stopped start answers as stopped"
+    );
+    assert!(
+        kept_a_left_out(&scene, project),
+        "the later start's left-out stays: {:?}",
+        scene.routes.row(project)
+    );
+    assert!(
+        scene.routes.is_live("run-1"),
+        "the later start's route stays"
+    );
+    assert_eq!(scene.listener.alive.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn the_doctor_row_names_a_repo_its_own_read_left_out_even_when_no_repo_was_given() {
     let scene = Scene::new();
