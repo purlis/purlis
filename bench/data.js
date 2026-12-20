@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797774884737,
+  "lastUpdate": 1797778075457,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81606,6 +81606,48 @@ window.BENCHMARK_DATA = {
             "value": 102.6015845,
             "unit": "ms",
             "extra": "median of 5 runs: 100.723, 102.402, 102.602, 103.058, 103.134 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9838df13d3b140b27479dd0f8e4f857ae080685a",
+          "message": "GitLab's lock reader fails closed where GitLab's answer shape is unconfirmed (#9436) (#10065)\n\n* GitLab's lock reader fails closed where GitLab's answer shape is unconfirmed (#9436)\n\nThree readings of G11 decided a lock state on a shape no live GitLab answer\nconfirms. Each now fails closed:\n\n- A project in a group names its group's protected branch rules as unread\n  (Gap::GroupBranchRulesUnread), CI/CD on or off. The lock cache moves to v4.\n- A branch rule's * is held within one /-separated part where the lock claims\n  coverage: release/* covers release/next, never release/v1/next.\n- Lists end where x-next-page says, which the native transport now keeps. A\n  full page that does not say, or a page that contradicts itself, cannot be\n  read.\n\nEvery GitLab lock recording names the doc shape class it stands for.\n\nPart of #7214.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA8CDNYAZC0SX7RH62M41EE0\nPurlis-Persona: steward\n\n* GitLab's lock reader counts a wider rule's actors on a nested branch another rule covers (#9436, #10044 review)\n\nThe narrow match decides coverage only. A rule that GitLab's documented\nwide reading of `*` stretches over a covered branch still adds its push\nand merge lists there, because GitLab grants the most permissive rule\nthat names a branch. A branch that only the wide reading names stays\nuncovered. Also pins the lock cache's v4 bump with a v3 GitLab entry.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA96KTHF86QVRGGV6SJ2WPA4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T13:36:54Z",
+          "tree_id": "9237a8ad0369724127aee83112c862c6460a5ad2",
+          "url": "https://github.com/purlis/purlis/commit/9838df13d3b140b27479dd0f8e4f857ae080685a"
+        },
+        "date": 1797778064064,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6919435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.688, 0.691, 0.692, 0.696, 0.705 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5756245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.217, 16.422, 16.576, 16.726, 16.796 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.72467,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.486, 101.412, 101.725, 102.009, 102.266 ms"
           }
         ]
       }
