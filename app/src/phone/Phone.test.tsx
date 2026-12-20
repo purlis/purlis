@@ -303,8 +303,9 @@ describe("an ask's answers", () => {
     };
     const { user } = phone({ shown: { ...withAsks([INSTALL]), answers: [tooOld] } });
     await openTheAsk(user);
+    const answering = within(screen.getByRole("group", { name: "Your answer" }));
     expect(
-      screen.getByText(
+      answering.getByText(
         "Your computer couldn't be reached within 24 hours, so your answer, Deny, did nothing.",
       ),
     ).toBeInTheDocument();
