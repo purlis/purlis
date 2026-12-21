@@ -58,6 +58,11 @@ pub const LONGEST: Duration = Duration::from_secs(15 * 60);
 /// What a sign-in ended at its longest says, which the window's side adds the limit to.
 pub const TOOK_TOO_LONG: &str = "the sign-in took too long, so purlis ended it";
 
+/// What a sign-in its view left says, where it did not end by itself in the time it was left
+/// for (#10170).
+pub const LEFT_UNFINISHED: &str =
+    "the sign-in was left before it finished, and it did not finish by itself, so purlis ended it";
+
 /// How long a sign-in runs with no one asking for its next step before it is ended: a window
 /// that went away. Its driver asks again at least this often.
 #[cfg(not(test))]
@@ -1643,6 +1648,11 @@ impl Driving {
     /// `docker exec` does, the login ends with its input, on the runner ([`super::held`]).
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    /// **The view that drove it went away** (#10170): the login is not ended for that.
+    pub fn leave(&self, _within: Duration) {
+        self.cancel();
     }
 
     /// Refused once it was cancelled or stopped, so nothing more is passed on while the login
