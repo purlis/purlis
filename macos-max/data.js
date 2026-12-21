@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797855202511,
+  "lastUpdate": 1797857926836,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -40954,6 +40954,126 @@ window.BENCHMARK_DATA = {
             "value": 123,
             "unit": "ms",
             "extra": "median of 10 switches: 128, 113, 146, 125, 126, 121, 108, 130, 113, 115 ms; worst 146 ms; commit 26d44e02a114ffdc15641fecf20a6cfb479ad3a6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0385e61431ec1584cd576c23d6721bbd3cbac833",
+          "message": "Settings asks: stay, dialog over Settings, or leave; palette under Settings (#10135)\n\n* Settings targeting: Workspace select, chip variant, project switcher, named labels (#9999)\n\nThe Workspace level gets a select over every workspace of the project, pinned\nor not, defaulting to the explicit entry's workspace, else the last one shown\nthere (remembered per project for this launch). While Settings shows, the\ntitle bar's chips and workspace popover set the select and the lit chip\nfollows it; chips are dimmed at You and Project. The project switcher shown\nwhile the rail hides retargets like the rail. Level labels carry names and\nthe header says what is edited.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAA92YP05XWVZWCNNFS0G31R\nPurlis-Persona: steward\n\n* Settings targeting: review fixes (#9999)\n\nThe lit chip follows the Workspace select only at the Workspace level; at You\nand Project the dimmed chips name the work under Settings. A test reaches the\nselect's default through a real way in (⌘,), the select's absence is asked\nthrough the select testkit, and the cover passes the project's name as given.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAA92YP05XWVZWCNNFS0G31R\nPurlis-Persona: steward\n\n* Tests read Settings' level by its id, through one helper per layer (#9999)\n\nA level's label now names what it edits after the level (\"Project purlis\"),\nso five e2e specs that matched the bare word timed out, and four window\ntests outside the PR's run set went red. Window tests read the level with\nsrc/settings/levels.testkit.ts, e2e specs with levelShown/pickLevel/\nuntilLevel in e2e/settings.ts: both by the radio's value, never its words.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAADFD6KAX7SRN52BVH6M8XD\nPurlis-Persona: steward\n\n* Settings remembers only a workspace it was named, held in state (#9999)\n\nApp.tsx read lastShownWorkspace (a ref) during render while an effect\nwrote it, and the effect stored the select's fallback (the focused or\nfirst workspace) as if it had been shown. The memory is now state,\nwritten where a workspace is named: an explicit entry, the select, a chip\nor a switcher's row.\n\nTests for the focused-then-first fallbacks, a fallback never remembered,\nand the switcher's workspace row at the Project level; the explicit ⌘,\ntest says it is one. A comment says why the lit chip's menu acts on the\nselect's workspace at Workspace.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAADFD6KAX7SRN52BVH6M8XD\nPurlis-Persona: steward\n\n* Review round: the e2e level helpers read a radio's value by its kind, and two more tests use the testkit (#9999)\n\nlevelShown/pickLevel share one selector and read an input's value or a\nrole=\"radio\" element's value attribute (a ?? never fell back, as an\ninput's value is never nullish). locate-project waits with untilLevel's\npick like the other specs. SettingsTab and ProjectLevel tests find level\nradios by id too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAADFD6KAX7SRN52BVH6M8XD\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image\n\nBy the update-baselines label (.github/workflows/stories-baselines.yml).\n\n* Put the Cover story baselines back as 3f8f9dc0 has them (step one of replacing the bot's 626930cd by copy)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKA8X9EWW4R77W2K71TDQA\nPurlis-Persona: steward\n\n* stories: Cover story baselines by blob from the bot's 626930cd (drawn in the pinned image)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKA8X9EWW4R77W2K71TDQA\nPurlis-Persona: steward\n\n* Format locate-project.e2e.ts\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAMPN7VVSR1C4F2F0GT24CB\nPurlis-Persona: steward\n\n* Settings asks: the palette under Settings lists settings rows and leaves for work rows; a group link stays (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n* Settings asks: a window case per asks-table row that leaves, and the dialogs Settings draws over itself (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n* Settings asks: pair a phone, a confirmation and a forge sign-in over Settings; a workspace pin leaves first (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n* Settings asks: the palette step of settings-search runs under Settings again; a changelog fragment (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n* Settings asks, review round: a project's row and the switcher retarget and close and move act in place from the palette under Settings; the workspace's rows at every level; a group row's id has one spelling (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n* Settings asks: a skill studio link to a group is heard going straight into Settings (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-21T10:29:01Z",
+          "tree_id": "d5946a1cdee7f70220dc9e71d7ea3cd43011b4d5",
+          "url": "https://github.com/purlis/purlis/commit/0385e61431ec1584cd576c23d6721bbd3cbac833"
+        },
+        "date": 1797857915677,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 41, 40, 40, 44, 39, 41, 38, 45 ms; worst 46 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 44, 43, 41, 42, 43, 43, 44, 43 ms; worst 55 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 51, 49, 53, 48, 53, 48, 53, 48, 53 ms; worst 53 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 50, 49, 49, 51, 52, 49, 50, 51, 50 ms; worst 52 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 41, 51, 37, 41, 53, 42, 42, 42, 38 ms; worst 53 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 317,
+            "unit": "ms",
+            "extra": "median of 10 switches: 318, 309, 313, 310, 322, 309, 331, 324, 316, 324 ms; worst 331 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 67, 48, 37, 41, 51, 44, 51, 48, 45, 47 ms; worst 67 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 128, 124, 129, 131, 126, 119, 121, 129, 129, 136 ms; worst 136 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 43, 39, 39, 37, 42, 41, 38, 40 ms; worst 45 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 38, 39, 39, 39, 39, 37, 38, 42 ms; worst 42 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 41, 42, 40, 40, 46, 42, 44, 41, 44 ms; worst 46 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 38, 43, 42, 43, 42, 41, 43, 45, 43 ms; worst 45 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 40, 40, 43, 41, 48, 44, 42, 41, 51 ms; worst 51 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 267,
+            "unit": "ms",
+            "extra": "median of 10 switches: 270, 262, 266, 283, 295, 262, 266, 268, 259, 281 ms; worst 295 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 51, 52, 44, 42, 66, 43, 38, 46, 51 ms; worst 66 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 124.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 125, 124, 138, 129, 102, 126, 120, 122, 122 ms; worst 138 ms; commit 0385e61431ec1584cd576c23d6721bbd3cbac833, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
