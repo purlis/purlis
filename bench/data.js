@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797844207919,
+  "lastUpdate": 1797844312696,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82404,6 +82404,48 @@ window.BENCHMARK_DATA = {
             "value": 101.51605799999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.373, 101.197, 101.516, 101.846, 102.306 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e77f0fa778ee3a9467c52ef05631930c39f37ded",
+          "message": "A pool chat's worktree add in a tip-only clone fetches only its base and its branch (#10108) (#10124)\n\n* Tests: a chat's cut in a tip-only clone fetches its base and its branch and no other branch (#10108)\n\nA runner's clone holds main's tip alone (#10022); the forge has twelve branches parting from\nmain below that tip. Red by reasoning: gitbroker::fetched_for_a_cut runs fetch_remote, a plain\n'git fetch --prune <remote>', and git sends a shallow clone the whole history of each ref that\ndoes not descend from what it holds, so the clone ends up holding the forge's first commit and\nevery unrelated branch's tip. The second test keeps #8356 in a tip-only clone: a name the forge\nhas still refuses the cut.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAB0Q2V6VKP3GKB04SERW562\nPurlis-Persona: steward\n\n* A pool chat's worktree add in a tip-only clone fetches only its base and its branch, at their tips (#10108)\n\nCause: gitbroker::fetched_for_a_cut, the fetch before a chat's cut (#8356), ran fetch_remote on\nevery remote, a plain 'git fetch --prune <remote>'. git sends a shallow clone the whole history\nof each ref that does not descend from what it holds, so in a pool chat's tip-only clone (#10022)\nit asked purlis/purlis for nearly all of its 3 GB across ~1,600 branches, as #10067 found for\nupdate and push.\n\n- fetched_for_a_cut now goes through repocmd::sync::fetch_branches (#10071): a full clone fetches\n  each remote whole, as before. A shallow one asks each remote for the branch the cut makes,\n  whose name a remote having refuses the cut (#8356), and, from the base's own remote, the branch\n  the base reads (the remote's default with no base, nothing for --base HEAD), each at depth 1.\n- pieceupdate::named_on_remote: the base-to-(remote, branch) reading brought_up and fetched_piece\n  each spelled out, once. base_on_remote adds a base a tip-only clone has not fetched yet.\n- A cut checks out the base's tip and reads no merge base, so it does not deepen; joined still\n  deepens when an update needs where the folder and its base part.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAB0Q2V6VKP3GKB04SERW562\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T07:12:33Z",
+          "tree_id": "cb7d46c4378be207c9ffce1958e9cb9cd9ce9ef7",
+          "url": "https://github.com/purlis/purlis/commit/e77f0fa778ee3a9467c52ef05631930c39f37ded"
+        },
+        "date": 1797844294903,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7123545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.685, 0.712, 0.712, 0.717, 0.717 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.476172000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.382, 16.398, 16.476, 16.615, 16.754 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.87170449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.459, 101.739, 102.872, 103.015, 103.990 ms"
           }
         ]
       }
