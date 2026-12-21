@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797866740039,
+  "lastUpdate": 1797870830082,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -41314,6 +41314,126 @@ window.BENCHMARK_DATA = {
             "value": 122.5,
             "unit": "ms",
             "extra": "median of 10 switches: 126, 121, 112, 123, 122, 104, 127, 115, 134, 132 ms; worst 134 ms; commit 476a0847d177728d5e7de8e8cbfb1fe74773af76, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d284b533e4b16f00560d1ba8ce3931b7087be913",
+          "message": "A persona's desktop Allow, one tool line at a time (#10133) (#10142)\n\n* One core function decides what a persona's chat is armed with (#10137)\n\npersona::arming answers, for a persona in a project on this machine,\nwhich hosts and tool lines a chat of it is armed with: the committed\nlines under policy, and where the Allow kept here stands. The local\nstart (in_force_here, tools_in_force_here), the unjudged reader of\n#10050, the Notice and Settings (shown), the runner's digest and the\nnot-armed sentence all go through it. No change in what any chat is\narmed with; table tests pin today's answers at the seam.\n\nCloses #10137\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABKDN60MXA502TQQ3FMEMQE\nPurlis-Persona: steward\n\n* A persona's Allow is kept one tool line at a time, and armed so locally (#10138)\n\nEach tool line of a persona now has its own state on this machine:\nallowed, waiting or refused, bound to the line whole and to whether the\npersona is the default (persona::line_digest). The hosts keep their one\nAllow. A chat is armed with its allowed lines only; a waiting or\nrefused line is refused in fixed words naming Settings > Sandbox.\n\nEditing a line voids that line alone, a new line comes in waiting, a\nremoved line's state is dropped, and the default flipping has every\nline wait. A policy lock still wins and leaves the kept state alone. An\nAllow kept before this change carries over as every line allowed while\nits digest matches, and is written back by line on the next judged\nread. The Notice's one Allow keeps the hosts and every line shown\n(persona::allow_all); a press on one line is persona::keep_line. Only\nthe window writes them. The desktop still carries its single digest to\na runner only where every host and line is allowed.\n\nADR 0067 amended; plane-format's persona_hosts_mine row says the shape.\n\nCloses #10138\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABKDN60MXA502TQQ3FMEMQE\nPurlis-Persona: steward\n\n* Allow, Refuse and Revoke each of a persona's tool lines in the window (#10139)\n\nThe persona's arrival Notice and Settings › Sandbox list its hosts and every tool\nline with where it stands (allowed, waiting, refused, locked by policy), each with\nits own buttons and the core's caution for that line alone. Each press is the\nwindow's new press_persona_line (WINDOW_ONLY, audited), which keeps one line, or\nthe hosts, through persona::keep_line / keep_hosts, bound to the digest shown.\n\n- The Notice's one Allow (allow_all) keeps a refused line refused.\n- Granted shows a hosts row and one persona-tool row per allowed line; Revoke on a\n  line revokes that line alone, on the hosts row the hosts alone. A line policy\n  locks shows as locked.\n- PersonaLines is the shared rows component; stories for mixed states, Settings'\n  Revoke and a locked persona.\n- Folds in the rustfmt order of mod persona_arming_tests that commit 1 got wrong.\n\nCloses #10139\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABKDN60MXA502TQQ3FMEMQE\nPurlis-Persona: steward\n\n* A runner arms the same tool lines its desktop allowed: session protocol 1.121 (#10140)\n\nstart_program may carry tools_allowed_lines, the digest of each tool line the person\nallowed on the desktop (persona::lines_allowed_here). The runner arms each tool whose\nline, as it reads the persona, has a digest named, and no other\n(persona::tools_its_desktop_allowed, now given a DesktopAllowed): a line declared\notherwise on the runner is not armed there.\n\n- The desktop sends tools_allowed, the whole digest, only where every line and the\n  hosts are allowed, so a runner before 1.121 (which ignores the new field) arms no\n  tool of a persona allowed in part.\n- A start from a desktop before 1.121 names tools_allowed alone and is held to the\n  whole list as before.\n- The new field is named only by the window or its host's relay, refused like\n  tools_allowed elsewhere; tested per scope.\n- No hosts digest rides beside the lines: a runner never arms a persona's hosts from\n  a start.\n- Seam tests: partial set, old runner, old desktop, a line changed on the runner,\n  desktop and runner arming the same lines.\n\nCloses #10140\nCloses #10133\nCloses #9965\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABKDN60MXA502TQQ3FMEMQE\nPurlis-Persona: steward\n\n* A press on a persona's line is checked before it is audited (#10139)\n\npress_line audited the press and only then let keep_line check the digest, so a\npress on a line changed since it was shown was audited as made though nothing was\nkept. The checks move into persona::check_line and check_hosts, which press_line\nasks before the audit and keep_line and keep_hosts still ask.\n\nA window test (sandboxing/tests.rs) allows one line alone, sees its own Granted\nrow, revokes it from that row, and pins the audits: none for an unaudited, stale\nor hosts-Refuse press.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABKDN60MXA502TQQ3FMEMQE\nPurlis-Persona: steward\n\n* Drop an unused binding left in why_tool_is_not_armed (#10138)\n\nThe per-line sentences moved into line_waits and line_refused, which read\nALLOW_IS_ASKED themselves; the binding left behind failed the build under\n-D warnings.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABKDN60MXA502TQQ3FMEMQE\nPurlis-Persona: steward\n\n* Generated bindings, R-170 copy, and the window lists the persona lines moved (#10139)\n\n- bindings.ts and uiRpc.ts as CI's generator writes them (the hand edit lost\n  the generator's trailing spaces).\n- A refused line says \"You refused it on this machine\": a stop is Blocked,\n  never Refused, in window copy (R-170).\n- windowControls: persona.rs no longer names an unlinked Allow (the per-line\n  sentences point to Settings › Sandbox), so its entry leaves the exact list.\n- The press_line test expects the line as audited (\"sentry-read (runs\n  sentry-cli) ...\").\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABKDN60MXA502TQQ3FMEMQE\nPurlis-Persona: steward\n\n* A persona's hosts keep their own Allow when a tool line changes; PersonaLines pictures (#10138, #10139)\n\na_persona_s_tools_reach_no_chat_until_this_machine_allows_them_with_its_hosts\nasserted that a teammate's change to the persona's tool voids its hosts too: the\nold whole-Allow shape, one digest over hosts and tools. Spec #10133 keeps \"one host\nAllow, bound to the hosts digest as now, plus a map from tool name to a line\nstate\", so the hosts, unchanged, stay armed and the changed tool line arms nothing.\nThat is no wider: the hosts stand only while their kept digest is the digest of\nthe host list and reach as they stand, exactly what the person allowed. The test\nnow asserts that, and that a host added voids the hosts' Allow.\n\nThe 72 baselines of PersonaLines.stories.tsx (3 stories, 12 cells, Chromium and\nWebKit), drawn by the stories run of e002bbbeb2 and taken with\nstory-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABKDN60MXA502TQQ3FMEMQE\nPurlis-Persona: steward\n\n* Tests: a press, the one Allow or a carry-over worked out from an earlier read keeps what was pressed since\n\nThree tests that fail as the writes stand: each rebuilds the persona's whole\nentry from a read made before the write, so a line revoked or refused in\nbetween comes back. The carry-over moves into its own function, unchanged,\nso the test can land it after a Refuse.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n* A persona's Allow is changed as it stands, in one locked read and write, never rebuilt from an earlier read\n\nEach write of a persona's Allow (a press on a line or on the hosts, the\nNotice's one Allow, a judged read's carry-over, marking an Allow changed,\ndropping a changed line's state) is now one read-modify-write under the\nfile's lock (local::edit_persona_allow). A press changes only the line or\nthe hosts pressed; the one Allow adds only lines still without a state for\nthe line as shown, so a Refuse made since stands; the carry-over writes only\nwhere the old whole Allow is still the one it read; a mark or a drop touches\nonly the digest it judged. A press no longer rewrites the hosts' Allow from\nwhat was shown, so one a policy hides keeps its digest.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n* Test: a chat's Network view names a persona's allowed hosts while one of its lines waits\n\npersona_reach is the Network view's list, moved into its own function\nunchanged. It filters on Shown::allowed(), which is false while any line\nwaits, so the test fails: the chat is armed with the hosts, and the view\ndoes not say they are the persona's.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n* A chat's Network view names a persona's hosts as its own whenever a start arms them\n\nThe view read Shown::allowed(), which since lines have states is false while\nany tool line waits, so a chat armed with its persona's hosts had them shown\nas merely allowed. It now reads Shown::armed_hosts(), what the start arms.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n* Test: the Notice's one Allow is audited without a line the person refused\n\nThe one Allow keeps a refused line refused, but its audit names every\nreached tool, so this fails: the log would say the refused line was granted.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n* The Notice's one Allow is audited as what it keeps: the hosts and the lines it allows\n\nA line the person refused stays refused under the one Allow, and is no\nlonger named in its audit as granted.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n* Test: Always under a lock on persona tools keeps the state of each line it did not write\n\nAlways writes the old whole-list Allow over the persona's lines, of the\ntools a chat reaches now, so a line the lock hides loses its state and waits\nwhen the lock lifts. The test fails as Always stands.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n* Always keeps the line it wrote in the shape of lines, and every other line's state as it stands\n\nAlways wrote the old whole-list Allow, of the tools a chat reaches now, over\nthe persona's lines, so a line a policy locked lost its state. It now allows\nonly the lines the write added or replaced, as written and each bound to\nitself, in one locked read and write (persona::allow_written); the hosts'\nAllow and every other line, locked ones included, stay as kept. A line a\nchat would not get here is not allowed, and waits once it would.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n* Finish's gh Allow asks for a persona whose whole list is allowed, none of its lines refused\n\nwrite_and_allow allowed for a persona whose Shown::allowed() held, which\nsince lines have states is also true with a line refused. It now reads\nShown::wholly_allowed(), as Always does, and says so.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n* Each tool line's Allow, Refuse and Revoke is named for its persona too\n\nTwo personas that declare the same tool gave two buttons of one name on\nSettings › Sandbox. They are now named as the hosts' buttons are, such as\n\"Allow devops's sentry-write\".\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n* ADR 0067's line-by-line amendment says what the code does\n\nThe one Allow leaves a refused line refused; a line's state goes at the next\njudged read; a persona taken out whole keeps its states; a runner holds its\ndesktop's word with its own filter; each write is one locked read and write;\nAlways keeps its line alone; a downgrade arms nothing and asks again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACA0JBBFDH2BB70EFKKWY03\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T14:52:29Z",
+          "tree_id": "b1dd5e01eef137f489f7c3653aaf2eed25aa8f91",
+          "url": "https://github.com/purlis/purlis/commit/d284b533e4b16f00560d1ba8ce3931b7087be913"
+        },
+        "date": 1797870806963,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 40, 41, 41, 43, 40, 40, 37, 38 ms; worst 45 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 45, 43, 45, 42, 44, 42, 44, 44, 43 ms; worst 56 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 51, 51, 50, 51, 52, 51, 49, 52, 50 ms; worst 52 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 47, 49, 44, 51, 48, 49, 46, 51, 46 ms; worst 51 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 40, 40, 51, 50, 43, 50, 36, 40, 37 ms; worst 51 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 308,
+            "unit": "ms",
+            "extra": "median of 10 switches: 307, 307, 306, 299, 318, 308, 308, 320, 315, 336 ms; worst 336 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 50, 46, 40, 40, 45, 46, 44, 40, 51 ms; worst 51 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 123,
+            "unit": "ms",
+            "extra": "median of 10 switches: 144, 117, 123, 122, 128, 121, 121, 123, 126, 125 ms; worst 144 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 39, 41, 38, 40, 40, 41, 38, 44 ms; worst 46 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 39, 40, 37, 39, 39, 39, 40, 38, 42 ms; worst 42 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 47, 45, 43, 41, 46, 47, 43, 42, 44 ms; worst 47 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 40, 42, 41, 37, 45, 40, 44, 43, 40 ms; worst 58 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 36, 52, 41, 42, 44, 45, 35, 51, 59 ms; worst 59 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 266, 260, 276, 285, 259, 265, 262, 259, 257 ms; worst 285 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 50, 41, 50, 52, 52, 54, 46, 52 ms; worst 54 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 113, 159, 155, 127, 128, 124, 105, 137, 119, 122 ms; worst 159 ms; commit d284b533e4b16f00560d1ba8ce3931b7087be913, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
