@@ -4556,7 +4556,11 @@ fn a_stopped_runner_noted_before_its_wake_is_asked_once_it_runs() {
     a_stopped_runner_draining(config.path(), &fake, 0);
     let kept = runners::named(config.path(), "first").unwrap().unwrap();
     let stopped = fake.docker().ran(&kept.made).unwrap();
-    assert_eq!(drain_look(&kept, stopped), DrainLook::Held, "it stopped during its drain");
+    assert_eq!(
+        drain_look(&kept, stopped),
+        DrainLook::Held,
+        "it stopped during its drain"
+    );
 
     note_before_its_wake(config.path(), &fake.docker(), "first").unwrap();
 
@@ -4580,7 +4584,10 @@ fn only_a_stopped_runner_not_held_is_noted_before_its_wake() {
     a_pool_draining(config.path(), &fake);
     let before = runners::named(config.path(), "first").unwrap().unwrap();
     assert!(note_before_its_wake(config.path(), &fake.docker(), "first").is_err());
-    assert_eq!(runners::named(config.path(), "first").unwrap().unwrap(), before);
+    assert_eq!(
+        runners::named(config.path(), "first").unwrap().unwrap(),
+        before
+    );
 
     let config = tempfile::tempdir().unwrap();
     let fake = a_docker(&runner_answers());
@@ -4588,7 +4595,10 @@ fn only_a_stopped_runner_not_held_is_noted_before_its_wake() {
     hold(config.path(), "first").unwrap();
     let before = runners::named(config.path(), "first").unwrap().unwrap();
     assert!(note_before_its_wake(config.path(), &fake.docker(), "first").is_err());
-    assert_eq!(runners::named(config.path(), "first").unwrap().unwrap(), before);
+    assert_eq!(
+        runners::named(config.path(), "first").unwrap().unwrap(),
+        before
+    );
 }
 
 /// **A stopped runner whose home holds a chat's conversation is held** (#4633, ruled 2026-11-02):

@@ -907,7 +907,10 @@ fn a_stopped_runner_that_did_not_answer(machine: &Machine) {
         &lists_nothing,
     );
     assert_eq!(names(machine), ["first", "first-fedcba98"], "{said:?}");
-    assert!(said.iter().any(|one| one.contains("not checked")), "{said:?}");
+    assert!(
+        said.iter().any(|one| one.contains("not checked")),
+        "{said:?}"
+    );
     assert_eq!(
         not_checked_on(&machine.config, "first"),
         [("first".to_owned(), NotChecked::Stopped)]
