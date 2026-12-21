@@ -4311,7 +4311,12 @@ fn a_persona_s_tool_line_is_allowed_alone_listed_as_its_own_row_and_revoked_from
         (heard[0].1, heard[0].2.as_str()),
         ("trust.sandbox.grant", "persona-tool")
     );
-    assert!(heard[0].3.starts_with("devops: sentry-cli"), "{heard:?}");
+    assert!(
+        heard[0]
+            .3
+            .starts_with("devops: sentry-read (runs sentry-cli)"),
+        "{heard:?}"
+    );
     assert_eq!(
         (heard[1].1, heard[1].2.as_str()),
         ("trust.sandbox.revoke", "persona-tool")

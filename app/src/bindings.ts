@@ -12459,7 +12459,7 @@ export type GrantWhat =
  *  this project's, on this machine. Given from the tool's own Ask
  *  (`always_allow_pool_tool`), never from a block's Allow.
  */
-"pool-tool" |
+"pool-tool" | 
 /**
  *  One tool line of a persona, which you allowed on this machine (#10139). Allowed from its
  *  own row on the persona's Notice or in Settings (`press_persona_line`), never from a
@@ -15531,13 +15531,13 @@ export type PersonaImage = {
 export type PersonaLinePress = "allow" | "refuse" | "revoke";
 
 /**  **Where one tool line stands here** (#10139, [`sandbox::persona::LineState`]). */
-export type PersonaLineState =
+export type PersonaLineState = 
 /**  Allowed as it is: a chat as the persona is armed with it. */
-"allowed" |
+"allowed" | 
 /**  Waits for the person's Allow or Refuse: not armed. */
-"waiting" |
+"waiting" | 
 /**  Refused as it is: not armed, and not asked about again. */
-"refused" |
+"refused" | 
 /**  A policy forbids persona tools: no Allow is offered. */
 "locked";
 

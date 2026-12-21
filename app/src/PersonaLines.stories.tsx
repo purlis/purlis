@@ -91,7 +91,7 @@ export const EachLineStandsOnItsOwn: Story = {
     await expect(read).toHaveTextContent("Allowed on this machine.");
     await expect(within(read).queryByRole("button")).toBeNull();
     await expect(write).toHaveTextContent("Waits for you.");
-    await expect(curl).toHaveTextContent(`Refused on this machine. ${CAUTION}`);
+    await expect(curl).toHaveTextContent(`You refused it on this machine. ${CAUTION}`);
     await expect(read).not.toHaveTextContent("curl can show");
     await expect(within(curl).queryByRole("button")).toBeNull();
 

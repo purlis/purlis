@@ -18,7 +18,7 @@ import { Button, ButtonRow } from "./ui/button/Button";
 const STATE_SAID: Record<PersonaToolLine["state"], string> = {
   allowed: "Allowed on this machine",
   waiting: "Waits for you",
-  refused: "Refused on this machine",
+  refused: "You refused it on this machine",
   locked: "Locked by policy: no chat gets it",
 };
 
