@@ -115,7 +115,16 @@ import { Onboarding } from "./Onboarding";
 import { useGitPresence } from "./gitPresence";
 import { useOnboarding } from "./useOnboarding";
 import { SettingsCover } from "./settings/Cover";
-import { levelOf, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
+import {
+  groupShownAt,
+  levelOf,
+  linkToGroup,
+  settingsPlace,
+  type SettingsLink,
+} from "./settings/links";
+import { appliesAtStart } from "./settings/catalogue";
+import { offerRetry } from "./settings/retry";
+import { hearWritten } from "./settings/written";
 import { enterSettings, PATIENCE } from "./settings/entering";
 import { closeTheDialog, dialogPressedIn, openOverSettings } from "./settings/entryGate";
 import {
@@ -407,6 +416,8 @@ function App() {
   const [settings, setSettings] = useState<WindowSettings>({ level: "you", shows: false });
   /** The same, as the last draw left it: read by what is heard between draws. */
   const settingsNow = useRef(settings);
+  /** Where the group Settings shows is remembered (`links.ts`), as the last draw left it. */
+  const settingsPlaceNow = useRef<string>(undefined);
   /** **The workspace Settings last showed in each project** (spec #9987 § Targeting): what its
    *  Workspace select starts on where no way in names one. Held for this launch, and written
    *  only where a workspace is named (a way in, the select, a chip or a switcher's row), never
@@ -1445,6 +1456,51 @@ function App() {
     setSettings((was) => (was.shows ? { ...was, shows: false } : was));
   }, []);
   /**
+   * **A change written while Settings shows for a chat** (#10002): where the group on screen
+   * applies only at a chat's start, Back's chat offers to restart before it types Try again.
+   */
+  useEffect(
+    () =>
+      hearWritten(() => {
+        const now = settingsNow.current;
+        const place = settingsPlaceNow.current;
+        if (!now.shows || now.origin === undefined || place === undefined) return;
+        const group = groupShownAt(place);
+        if (group === undefined || !appliesAtStart(group)) return;
+        setSettings((was) =>
+          was.shows && !was.startsOnlyChanged ? { ...was, startsOnlyChanged: true } : was,
+        );
+      }),
+    [],
+  );
+  /**
+   * **Back to the chat** (#10002, spec #9987 § Back to the chat): Settings closes, the chat's
+   * project comes to the front with the chat shown and the keyboard in it, and the chat offers
+   * Try again, or Restart chat and try again after a change only its next start takes. Raising a
+   * tab window the chat is in is the tab windows' (T10).
+   */
+  const backToTheChat = useCallback(() => {
+    const { origin, startsOnlyChanged } = settingsNow.current;
+    if (origin === undefined) return;
+    const { plane, chat } = origin;
+    offerRetry(plane, chat, startsOnlyChanged === true);
+    // An ask that leaves Settings: closed first, the chat shown once its project has settled in
+    // front, so the keyboard lands in it after the work has put back its own focus.
+    leaveSettingsFor({
+      plane,
+      go: () => {
+        void reportsNow.current[plane]?.run({
+          id: `settings.back:${chat}`,
+          title: "Back to the chat",
+          available: true,
+          reason: "",
+          does: { verb: "showChat", session: chat },
+        });
+        giveKeyboardTo(plane, chat);
+      },
+    });
+  }, []);
+  /**
    * **The ask that leaves Settings, waiting** (#10012, `settings/leaving.ts`): Settings is closed
    * first, and the ask runs once its project is in front, settled, and offers its row. One per
    * window: a later ask takes its place, and a retarget before it runs drops it.
@@ -1897,6 +1953,26 @@ function App() {
     workspacesInFront?.names[0];
   const settingsLevel =
     settings.level === "workspace" && settingsWorkspace === undefined ? "project" : settings.level;
+  /** **Back to the chat this way in came from** (#10002): offered while that chat is open, named
+   *  with its project where Settings shows another. */
+  const backFrom = settings.origin;
+  const backChat =
+    backFrom === undefined
+      ? undefined
+      : reports[backFrom.plane]?.fleet?.find((one) => one.session === backFrom.chat);
+  const backOffered =
+    backFrom === undefined || backChat === undefined
+      ? undefined
+      : {
+          label:
+            backFrom.plane === inFront
+              ? `Back to ${backChat.name}`
+              : `Back to ${backChat.name} in ${calledOn(backFrom.plane)}`,
+          onBack: backToTheChat,
+        };
+  useLayoutEffect(() => {
+    settingsPlaceNow.current = settingsPlace(settingsLevel, inFront, settingsWorkspace);
+  }, [settingsLevel, inFront, settingsWorkspace]);
   /** **The Workspace select, a chip or a switcher's row picked `workspace` of `plane`**: Settings
    *  shows it, at the level it is at (the level changes only when the person picks another). */
   const pickSettingsWorkspace = useCallback(
@@ -3826,6 +3902,7 @@ function App() {
                     );
                   }}
                   onDone={leaveSettings}
+                  back={backOffered}
                   hand={inFront === undefined ? undefined : hand}
                   said={
                     saidInSettings && (
@@ -4026,6 +4103,9 @@ function fromTheTabWindow(asked: SettingsInHolder): SettingsAt {
 type WindowSettings = SettingsAt & {
   /** Whether Settings is drawn over the window (#10011). */
   shows: boolean;
+  /** **A change only a chat's next start takes was written** since this way in (#10002): Back's
+   *  chat offers Restart chat and try again. */
+  startsOnlyChanged?: boolean;
 };
 
 export default App;

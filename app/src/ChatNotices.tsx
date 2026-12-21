@@ -42,6 +42,7 @@ import { type HandedFrom } from "./handedFrom";
 import { stateOf, useChatsHere, useChatsSelect } from "./chatState";
 import { showSettingsLink } from "./settings/show";
 import { ChatOffers } from "./ViewOpen";
+import { TryAgainNotice } from "./TryAgainNotice";
 
 /**
  * **What a chat's pane says above its terminal** (#1035, split out of `PlaneView.tsx`): its
@@ -442,6 +443,8 @@ export function ChatNotices({
           onDismiss={onDismissStartNote}
         />
       )}
+      {/* Back from Settings brought the person here (#10002): one press types "Try again". */}
+      <TryAgainNotice plane={plane} session={session} onRestart={onRestart} />
       <PersonaGrantsNotice
         plane={plane}
         session={session}

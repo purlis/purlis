@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useShowAskedVault } from "./vaultBoxAsk";
+import { retryFollowsRestart } from "./settings/retry";
 import { SigningSetupAsked } from "./SigningRefusal";
 import {
   memo,
@@ -7720,9 +7721,11 @@ export const PlaneView = memo(function PlaneView({
       // Its tab keeps its pin: the tab is the same, its chat in a new session.
       noteStarted(chat);
       followRestart(was, chat.session);
+      // Try again, owed after Back's restart, goes into the new run (#10002).
+      retryFollowsRestart(plane, was, chat.session);
       change((tabs) => replaceSession(tabs, was, chat.session));
     },
-    [change, followRestart, noteStarted],
+    [change, followRestart, noteStarted, plane],
   );
 
   /**

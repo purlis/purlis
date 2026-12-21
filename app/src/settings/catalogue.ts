@@ -58,6 +58,11 @@ export type CataloguedGroup = {
    *  sandbox level. A link to one of its settings puts the keyboard on the group's heading, never
    *  on the control, so a link can never put such a control under the next key press. */
   widensReach?: true;
+  /** **It applies only at a chat's start** (#10002, spec #9987 § Back to the chat): each such
+   *  group's own text says a change reaches a chat from its next start (the sandbox, its level and
+   *  hosts, the harness a chat starts on, profiles). After a change to one, the chat Settings
+   *  was entered from offers "Restart chat and try again" in place of "Try again". */
+  startsOnly?: true;
 };
 
 export const SETTINGS_GROUPS: Readonly<
@@ -79,13 +84,13 @@ export const SETTINGS_GROUPS: Readonly<
     { id: "you.machine.pools", label: "Pools" },
     { id: "you.machine.phones", label: "Phones" },
     { id: "you.accounts", label: "Accounts", widensReach: true },
-    { id: "you.profiles", label: "Profiles", widensReach: true },
+    { id: "you.profiles", label: "Profiles", widensReach: true, startsOnly: true },
     { id: "you.previews", label: "Previews" },
   ],
   project: [
     { id: "project.general", label: "General" },
     { id: "project.saving", label: "Saving" },
-    { id: "project.harness", label: "Harness & profiles", widensReach: true },
+    { id: "project.harness", label: "Harness & profiles", widensReach: true, startsOnly: true },
     // Behind the Skill studio's flag (#4610): offered only while it is on.
     { id: "project.skills", label: "Skills" },
     // Behind the same flag (#6031).
@@ -95,11 +100,11 @@ export const SETTINGS_GROUPS: Readonly<
       also: ["skill policy", "skill_policy", "allow list", "block list", "minimum age"],
     },
     { id: "project.skill-acts", label: "Recorded skill acts", also: ["skill audit", "audit"] },
-    { id: "project.sandbox", label: "Sandbox", widensReach: true },
-    { id: "project.sandbox.mine", label: "Your hosts", widensReach: true },
-    { id: "project.sandbox.yours", label: "Your level", widensReach: true },
-    { id: "project.sandbox.personas", label: "Persona hosts", widensReach: true },
-    { id: "project.sandbox.network", label: "Network", widensReach: true },
+    { id: "project.sandbox", label: "Sandbox", widensReach: true, startsOnly: true },
+    { id: "project.sandbox.mine", label: "Your hosts", widensReach: true, startsOnly: true },
+    { id: "project.sandbox.yours", label: "Your level", widensReach: true, startsOnly: true },
+    { id: "project.sandbox.personas", label: "Persona hosts", widensReach: true, startsOnly: true },
+    { id: "project.sandbox.network", label: "Network", widensReach: true, startsOnly: true },
     { id: "project.dispatch", label: "Dispatch", widensReach: true },
     { id: "project.chats", label: "Chats", also: ["hibernate", "idle", "rest"] },
     { id: "project.runs", label: "Runs on" },
@@ -131,10 +136,23 @@ export const SETTINGS_GROUPS: Readonly<
  * (`project.harness.profile.<name>` is Harness & profiles').
  */
 export function widensReach(group: string): boolean {
+  return catalogued(group)?.widensReach === true;
+}
+
+/**
+ * **Whether a change in `group` reaches a chat only at its next start**
+ * ({@link CataloguedGroup.startsOnly}), read as {@link widensReach} reads its field.
+ */
+export function appliesAtStart(group: string): boolean {
+  return catalogued(group)?.startsOnly === true;
+}
+
+/** `group`'s own entry, or that of the nearest catalogued group it is a page or part of. */
+function catalogued(group: string): CataloguedGroup | undefined {
   const all = Object.values(SETTINGS_GROUPS).flat();
   for (let at = group; at !== ""; at = at.includes(".") ? at.slice(0, at.lastIndexOf(".")) : "") {
     const found = all.find((one) => one.id === at);
-    if (found !== undefined) return found.widensReach === true;
+    if (found !== undefined) return found;
   }
-  return false;
+  return undefined;
 }

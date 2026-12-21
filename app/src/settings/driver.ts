@@ -15,6 +15,7 @@ import type {
 } from "../bindings";
 import { valueAt, type Control, type Group, type Saving, type Shown } from "./fileControls";
 import type { FileSetting, SettingsFileId } from "./groups";
+import { tellWritten } from "./written";
 
 /**
  * **The settings driver** (SE-17's, generalised for SE-20): what every level whose settings are
@@ -317,6 +318,8 @@ export function useSettingsDriver<T>(target: string, level: Level<T>): Driver<T>
       // theme and colour it draws while this is in front.
       extensionsChanged(plane);
       projectThemeChanged(plane);
+      // What Back's chat offers may depend on it: a change only a chat's next start takes.
+      tellWritten();
     },
     [plane],
   );
