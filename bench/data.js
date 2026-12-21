@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797827016641,
+  "lastUpdate": 1797827594298,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82152,6 +82152,48 @@ window.BENCHMARK_DATA = {
             "value": 101.483113,
             "unit": "ms",
             "extra": "median of 5 runs: 100.583, 101.374, 101.483, 101.746, 103.315 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "48d29a48dd4656e43f901edc72d2c3ad3d41bb23",
+          "message": "The merge hold reads each floor reading of a line once: a long commit message is checked in half the time (#10081) (#10126)\n\n* The merge hold reads each floor reading of a line once: a long commit message is checked in half the time (#10081)\n\nThe CLI budget test ran out of its 60 s on its first commit-shaped call\nin merge groups. The slow arm is the merge hold, not the gate: outside a\nplane the gate skips A4's floor (45-85 ms in release on the test's 64 KB\nshapes), while mergehold::held took 1.6 s on the commit shape and 0.2 s\non the request body.\n\nThe hold reads a line on each of its readings (on_both_readings), and on\neach reads it through floorguard::merge_reason, whose own\non_either_reading has already read the line on every one of those\nreadings. One hold made sixteen full floor readings of the 64 KB line\n(about 100 ms each, every one reading 5.6x the line) where eight differ:\nthe line and its line with the defaults taken, each on four readings\n(plain, cases off, hashes off, both).\n\nfloorguard::keeping_readings keeps each top-level floor reading for the\nlength of one hold call, keyed by the line, unattended, merges-only, the\nreaders' reading (shellseg::reading_now) and the payload's directory. A\nreading is kept only with no floor level around it, and what it reported\nto the readers around it (unread or too deep, Met, a split in braces, a\nnesting past MAX_NEST) is reported again on each hit, as\nsegment_readings does.\n\nRelease, best of 4 interleaved: the commit-shape hold 1.52 s -> 0.78 s;\nuser CPU over the test's four cases 3.45 s -> 1.97 s. A replay of\n111,598 real commands through the hold and the leak guard, with and\nwithout the keep: identical answers.\n\nThe test the_hold_reads_an_ordinary_large_body_in_about_twice_the_floor_s_own_time\nholds the hold to three times one floor reading on the thread's CPU. Red\nwithout the keep (debug: 7.93 s against 1.92 s), green with it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAA6VQF0KSFB0NQSBF6YW3PK\nPurlis-Persona: steward\n\n* Guard oracle marker: this pull request touches reader paths, so its run draws the whole public list (#10081)\n\nThe next commit removes this file.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAA6VQF0KSFB0NQSBF6YW3PK\nPurlis-Persona: steward\n\n* Remove the guard oracle marker: its run drew the whole public list clean (#10081)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAA6VQF0KSFB0NQSBF6YW3PK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T03:38:12Z",
+          "tree_id": "8536f79ec02f381c5df7b43b1a347099f76c10c7",
+          "url": "https://github.com/purlis/purlis/commit/48d29a48dd4656e43f901edc72d2c3ad3d41bb23"
+        },
+        "date": 1797827577044,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5708825,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.564, 0.571, 0.583, 0.584 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.355321500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.321, 16.343, 16.355, 16.397, 16.418 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5420145,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.921, 101.027, 101.542, 102.798, 103.560 ms"
           }
         ]
       }
