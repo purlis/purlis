@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797844616591,
+  "lastUpdate": 1797846097657,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82488,6 +82488,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9980415,
             "unit": "ms",
             "extra": "median of 5 runs: 100.459, 101.916, 101.998, 102.300, 102.566 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "18e5539118baf556c662a855cb064c4f4cda13ab",
+          "message": "GitLab's push check reads every page and a group's rules as the lock does; the lock names nested tags and every tag rule's creators (#10046) (#10080)\n\n* GitLab's lock reader fails closed where GitLab's answer shape is unconfirmed (#9436)\n\nThree readings of G11 decided a lock state on a shape no live GitLab answer\nconfirms. Each now fails closed:\n\n- A project in a group names its group's protected branch rules as unread\n  (Gap::GroupBranchRulesUnread), CI/CD on or off. The lock cache moves to v4.\n- A branch rule's * is held within one /-separated part where the lock claims\n  coverage: release/* covers release/next, never release/v1/next.\n- Lists end where x-next-page says, which the native transport now keeps. A\n  full page that does not say, or a page that contradicts itself, cannot be\n  read.\n\nEvery GitLab lock recording names the doc shape class it stands for.\n\nPart of #7214.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA8CDNYAZC0SX7RH62M41EE0\nPurlis-Persona: steward\n\n* GitLab's lock reader counts a wider rule's actors on a nested branch another rule covers (#9436, #10044 review)\n\nThe narrow match decides coverage only. A rule that GitLab's documented\nwide reading of `*` stretches over a covered branch still adds its push\nand merge lists there, because GitLab grants the most permissive rule\nthat names a branch. A branch that only the wide reading names stays\nuncovered. Also pins the lock cache's v4 bump with a v3 GitLab entry.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA96KTHF86QVRGGV6SJ2WPA4\nPurlis-Persona: steward\n\n* GitLab's push check reads every page and a group's rules as the lock does, and the lock names nested tags and every tag rule's creators (#10046)\n\n- forge_protects_branch and held.rs's protected_tips page the protected\n  branch rules by x-next-page, with the lock reader's next_page: a full\n  page with nothing said cannot be read.\n- In a project in a group, a branch no project rule covers reads its own\n  protected flag, and a name not made yet is Unreadable: never Open on\n  the project's list alone, as the lock names GroupBranchRulesUnread.\n- A * tag rule names Gap::NestedTagsUnconfirmed (Protection field\n  nested_tags_unconfirmed; lock cache v5).\n- Where * covers the tags, every other tag rule joins ~ALL, so its\n  creators count.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9VS0Z4V2CRK7VXGG3ZZHZB\nPurlis-Persona: steward\n\n* Name the protects test host's answer type, for clippy (#10046)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9VS0Z4V2CRK7VXGG3ZZHZB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T07:21:16Z",
+          "tree_id": "faeed777c0dd61c710c23767159263b62d9df58b",
+          "url": "https://github.com/purlis/purlis/commit/18e5539118baf556c662a855cb064c4f4cda13ab"
+        },
+        "date": 1797846078450,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3630645,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.357, 0.363, 0.363, 0.374, 0.384 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.385416,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.350, 16.360, 16.385, 16.403, 16.424 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6382315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.669, 100.967, 101.638, 101.799, 101.869 ms"
           }
         ]
       }
