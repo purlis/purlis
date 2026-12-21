@@ -258,6 +258,14 @@ function without<T>(record: Readonly<Record<string, T>>, id: string): Record<str
 }
 
 /**
+ * **The drivers showing each target now**, each by the function that reads its files again
+ * (#10004, spec #9987 story 40): a write that answers after its driver has gone (Settings moved
+ * to another target, and maybe back) is dropped, and whatever shows that target now is read
+ * again, since it may have been read before the write landed.
+ */
+const showing = new Map<string, Set<() => void>>();
+
+/**
  * **The driver for one level**, keyed by `target` (the project, or the project and workspace):
  * a new target starts over. The level's functions are read at the time they are used, so a
  * caller need not hold them still.
@@ -302,6 +310,19 @@ export function useSettingsDriver<T>(target: string, level: Level<T>): Driver<T>
   useEffect(() => {
     void readFiles();
   }, [readFiles]);
+  /** The target this driver shows now: `undefined` once it is gone. */
+  const shown = useRef<string | undefined>(target);
+  useEffect(() => {
+    shown.current = target;
+    const readAgain = () => enqueue(readFiles);
+    const here = showing.get(target) ?? new Set();
+    showing.set(target, here.add(readAgain));
+    return () => {
+      shown.current = undefined;
+      here.delete(readAgain);
+      if (here.size === 0) showing.delete(target);
+    };
+  }, [target, enqueue, readFiles]);
   const changes = usePlaneChanged([plane], SETTINGS);
   useEffect(() => {
     if (changes > 0) enqueue(readFiles);
@@ -310,15 +331,24 @@ export function useSettingsDriver<T>(target: string, level: Level<T>): Driver<T>
   /** What a write left the level as: what the next one is made against, and what is shown. */
   const took = useCallback(
     (saved: T) => {
+      // The window keeps of its surveyed panels, views and themes what is on here, and the
+      // theme and colour it draws while this is in front: told of every write that landed.
+      const told = () => {
+        extensionsChanged(plane);
+        projectThemeChanged(plane);
+      };
+      // **A write for a target no longer shown here is dropped** (story 40): what shows that
+      // target now reads it again instead.
+      if (shown.current !== target) {
+        for (const readAgain of showing.get(target) ?? []) readAgain();
+        return told();
+      }
       held.current = saved;
       setNow({ ok: saved });
       latest.current.inForce();
-      // The window keeps of its surveyed panels, views and themes what is on here, and the
-      // theme and colour it draws while this is in front.
-      extensionsChanged(plane);
-      projectThemeChanged(plane);
+      told();
     },
-    [plane],
+    [plane, target],
   );
 
   /** Writes `edits` to `which` for `id`; answers whether the core wrote them. */
