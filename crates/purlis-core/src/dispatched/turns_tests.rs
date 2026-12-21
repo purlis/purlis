@@ -27,25 +27,15 @@ fn texts(read: &Read) -> Vec<String> {
         .collect()
 }
 
-/// RED on purpose: the ring before the fix reads every entry as it is.
+/// What `turns` reads of chat 7's run, as though no value were remembered since its entries
+/// were cut, so a value another test remembers meanwhile withholds none of them.
 fn read_as_cut(turns: &Turns) -> Read {
-    turns.read(7, RUN).expect("the run's ring")
-}
-
-/// RED on purpose: the ledger before the fix has no methods for its turn record.
-trait BeforeTheFix {
-    fn keep_turns(&mut self, keep: impl FnOnce(&mut Turns));
-    fn read_turns(&self, chat: u32, run: &str) -> Option<Read>;
-}
-
-impl BeforeTheFix for Ledger {
-    fn keep_turns(&mut self, keep: impl FnOnce(&mut Turns)) {
-        keep(&mut self.turns);
-    }
-
-    fn read_turns(&self, chat: u32, run: &str) -> Option<Read> {
-        self.turns.read(chat, run)
-    }
+    let under = turns.rings[&7]
+        .held
+        .iter()
+        .find_map(|held| held.cut_under)
+        .unwrap_or_else(crate::secrets::seen::generation);
+    turns.read_under(7, RUN, under).expect("the run's ring")
 }
 
 #[test]
@@ -550,7 +540,7 @@ fn a_cut_entry_is_withheld_once_a_value_is_remembered_after_it_was_cut() {
     // What the cut took is gone, so the kept end could be the head of the value remembered
     // later, which a mask at read could no longer find whole.
     let head = "Wv later remembered head";
-    let tail = "and its tail past the cut 3d";
+    let tail = "and its tail that runs on past the cut 3d";
     let start = ENTRY_MOST_BYTES - CUT_MARK.len() - head.len();
     let mut turns = Turns::default();
     turns.keep(
@@ -560,6 +550,11 @@ fn a_cut_entry_is_withheld_once_a_value_is_remembered_after_it_was_cut() {
         answered(&format!("{}{head}-{tail}", "a".repeat(start))),
     );
     turns.keep(7, RUN, 2, answered("short and whole"));
+    let kept = texts(&turns.read(7, RUN).expect("the run's ring"));
+    assert!(
+        kept[0].ends_with(&format!("{head}{CUT_MARK}")),
+        "not cut at the head"
+    );
     crate::secrets::seen::remember(&format!("{head}-{tail}"));
 
     let read = turns.read(7, RUN).expect("the run's ring");

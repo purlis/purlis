@@ -22,10 +22,25 @@
 //! so a vault value read after the entry was kept is masked too. An entry the masks cannot vouch
 //! for is [`Kind::Withheld`], and the rest still reads.
 //!
+//! **Masked whole, then cut.** A text is masked before it is cut to [`ENTRY_MOST_BYTES`], so a
+//! value the cut would part is masked first. A level-3 reply, gathered in pieces, is gathered
+//! past the cut by more than the longest value remembered and [`SHAPE_REACH`], so a value that
+//! starts before the cut is whole when it is masked; where that much could not be gathered, the
+//! reply is withheld.
+//!
+//! **A cut entry is vouched for only against the values known when it was cut.** What was cut
+//! off is gone, so its kept end could be the head of a value remembered later, which the mask
+//! at read can no longer find whole. An entry that was cut is therefore withheld when it is read
+//! once any value has been remembered since it was cut ([`crate::secrets::seen::generation`]).
+//!
 //! **Bounded.** At most [`ENTRIES_KEPT`] entries and [`BYTES_KEPT`] bytes of text per ring, the
 //! oldest dropped first; an entry's text at most [`ENTRY_MOST_BYTES`], cut with [`CUT_MARK`].
+//!
+//! **Nothing prints its words.** No type here that holds a chat's text derives `Debug`: each
+//! says its shape and numbers, never its text.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
 
 use crate::harness::model::{Said, Turn};
 
@@ -40,6 +55,25 @@ pub const ENTRY_MOST_BYTES: usize = 8 * 1024;
 
 /// What ends an entry's text that was cut to [`ENTRY_MOST_BYTES`].
 pub const CUT_MARK: &str = "\n… the rest is on your computer";
+
+/// **How far past the cut a level-3 reply is gathered for credential shapes**: more than the
+/// least any shape of [`crate::secretshape`] needs to be found, so a credential that starts
+/// before the cut shows enough of itself for its shape to be masked.
+pub const SHAPE_REACH: usize = 1024;
+
+/// The most bytes of a level-3 reply gathered, whatever the longest value remembered.
+const GATHER_MOST: usize = 64 * 1024;
+
+/// How many runs a chat's ring remembers it moved past, so a late event of one is ignored.
+const RUNS_PASSED: usize = 8;
+
+/// **How far past the cut a reply must reach to be vouched for**: the longest value remembered,
+/// and [`SHAPE_REACH`]. Past every bound once a value could not be remembered.
+fn reach() -> usize {
+    crate::secrets::seen::longest()
+        .unwrap_or(0)
+        .saturating_add(SHAPE_REACH)
+}
 
 /// Who sent a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,15 +92,23 @@ pub enum Delivery {
 }
 
 /// How a task a chat started ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TaskEnded {
     pub outcome: String,
     /// Its report's first line, where it sent one.
     pub says: Option<String>,
 }
 
+impl fmt::Debug for TaskEnded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TaskEnded")
+            .field("says", &self.says.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// What one entry records.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Kind {
     /// A message sent to the chat, from a phone or by purlis.
     Sent {
@@ -99,6 +141,36 @@ pub enum Kind {
     },
     /// An entry the masks could not vouch for.
     Withheld,
+}
+
+impl fmt::Debug for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Sent { by, act, state, .. } => f
+                .debug_struct("Sent")
+                .field("by", by)
+                .field("act", act)
+                .field("state", state)
+                .finish_non_exhaustive(),
+            Self::Asked { .. } => f.debug_struct("Asked").finish_non_exhaustive(),
+            Self::Ran { exit, failed, .. } => f
+                .debug_struct("Ran")
+                .field("exit", exit)
+                .field("failed", failed)
+                .finish_non_exhaustive(),
+            Self::Answered { .. } => f.debug_struct("Answered").finish_non_exhaustive(),
+            Self::Ask { outcome, .. } => f
+                .debug_struct("Ask")
+                .field("ended", &outcome.is_some())
+                .finish_non_exhaustive(),
+            Self::Task { chat, ended, .. } => f
+                .debug_struct("Task")
+                .field("chat", chat)
+                .field("ended", ended)
+                .finish_non_exhaustive(),
+            Self::Withheld => f.debug_struct("Withheld").finish(),
+        }
+    }
 }
 
 impl Kind {
@@ -147,23 +219,36 @@ impl Kind {
         self
     }
 
-    /// **Itself masked and cut to [`ENTRY_MOST_BYTES`]**: masked whole first, so a value the cut
-    /// would part is still found, then each text cut to its share of what is left.
-    fn kept(self) -> Self {
+    /// **Itself masked and cut to [`ENTRY_MOST_BYTES`]**, and whether any text was cut: masked
+    /// whole first, so a value the cut would part is still found, then each text cut to its
+    /// share of what is left. A command is put on one line, and masked again on it.
+    fn kept(self) -> (Self, bool) {
         let mut kind = self.masked();
+        if let Self::Ran { line, .. } = &mut kind
+            && line.contains(['\n', '\r'])
+        {
+            *line = line.replace(['\n', '\r'], " ");
+            kind = kind.masked();
+        }
         let texts = kind.texts_mut();
         let share = ENTRY_MOST_BYTES / texts.len().max(1);
+        let mut was_cut = false;
         for text in texts {
-            cut(text, share);
+            was_cut |= cut(text, share);
         }
-        kind
+        (kind, was_cut)
     }
 }
 
-/// `text` cut to at most `most` bytes with [`CUT_MARK`] at its end, on a character's edge.
-fn cut(text: &mut String, most: usize) {
+/// `text` cut to at most `most` bytes with [`CUT_MARK`] at its end, on a character's edge; true
+/// where it was cut.
+///
+/// No mark follows another: a text cut before is cut again only where it is longer than
+/// `most`, so it is cut at or before `most` less a mark, which is before where its own mark
+/// starts, and its mark goes with what is cut off.
+fn cut(text: &mut String, most: usize) -> bool {
     if text.len() <= most {
-        return;
+        return false;
     }
     let mut at = most.saturating_sub(CUT_MARK.len());
     while !text.is_char_boundary(at) {
@@ -171,10 +256,11 @@ fn cut(text: &mut String, most: usize) {
     }
     text.truncate(at);
     text.push_str(CUT_MARK);
+    true
 }
 
 /// One entry of a ring.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Entry {
     /// Its number in its ring, from 1, never used again in that ring.
     pub id: u64,
@@ -185,70 +271,125 @@ pub struct Entry {
     pub kind: Kind,
 }
 
+impl fmt::Debug for Entry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Entry")
+            .field("id", &self.id)
+            .field("at", &self.at)
+            .field("turn", &self.turn)
+            .field("kind", &self.kind)
+            .finish()
+    }
+}
+
+/// An entry as its ring holds it.
+struct Held {
+    entry: Entry,
+    /// Where its text was cut, the [`crate::secrets::seen::generation`] it was masked under
+    /// before the cut: past it, what was cut off could have ended a value now remembered.
+    cut_under: Option<u64>,
+}
+
 /// **One chat's ring, for one run.**
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Ring {
     run: String,
-    entries: VecDeque<Entry>,
+    /// The runs of the chat this ring's run followed, the newest last, at most [`RUNS_PASSED`].
+    passed: VecDeque<String>,
+    held: VecDeque<Held>,
     bytes: usize,
     next: u64,
     turn: u32,
     dropped: bool,
     /// At level 3, the message of the turn under way, so far.
     answer: String,
+    /// Whether that message ran past what was gathered of it.
+    answer_ran_over: bool,
+}
+
+impl fmt::Debug for Ring {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ring")
+            .field("run", &self.run)
+            .field("entries", &self.held.len())
+            .field("bytes", &self.bytes)
+            .field("next", &self.next)
+            .field("turn", &self.turn)
+            .field("dropped", &self.dropped)
+            .field("answer_bytes", &self.answer.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Ring {
-    fn of(run: &str) -> Self {
+    fn of(run: &str, passed: VecDeque<String>) -> Self {
         Self {
             run: run.to_owned(),
+            passed,
             next: 1,
             ..Self::default()
         }
     }
 
-    fn keep(&mut self, at: u64, kind: Kind) {
-        let mut kind = kind.kept();
+    /// Keeps `kind`, heard at `at` in turn `turn`, masked and cut; `generation` is the one read
+    /// before its text was first masked.
+    fn keep(&mut self, at: u64, turn: u32, kind: Kind, generation: u64) {
+        let (mut kind, was_cut) = kind.kept();
         let bytes = kind.bytes();
-        self.entries.push_back(Entry {
-            id: self.next,
-            at,
-            turn: self.turn,
-            kind,
+        self.held.push_back(Held {
+            entry: Entry {
+                id: self.next,
+                at,
+                turn,
+                kind,
+            },
+            cut_under: was_cut.then_some(generation),
         });
         self.next += 1;
         self.bytes += bytes;
-        while self.entries.len() > ENTRIES_KEPT || self.bytes > BYTES_KEPT {
-            let Some(mut oldest) = self.entries.pop_front() else {
+        self.drop_past_bounds();
+    }
+
+    /// Drops the oldest entries until the ring is within its bounds.
+    fn drop_past_bounds(&mut self) {
+        while self.held.len() > ENTRIES_KEPT || self.bytes > BYTES_KEPT {
+            let Some(mut oldest) = self.held.pop_front() else {
                 break;
             };
-            self.bytes -= oldest.kind.bytes();
+            self.bytes -= oldest.entry.kind.bytes();
             self.dropped = true;
         }
     }
 
     /// Changes the latest entry `pick` finds by `change`, and keeps the count of bytes and the
-    /// bounds as they would be had it come so.
+    /// bounds as they would be had it come so. An entry cut before a value was remembered is
+    /// withheld in place of changed, as what was cut off cannot be masked again.
     fn change(&mut self, pick: impl Fn(&Kind) -> bool, change: impl FnOnce(&mut Kind)) {
-        let Some(at) = self.entries.iter().rposition(|entry| pick(&entry.kind)) else {
+        let generation = crate::secrets::seen::generation();
+        let Some(at) = self.held.iter().rposition(|held| pick(&held.entry.kind)) else {
             return;
         };
-        let Some(entry) = self.entries.remove(at) else {
+        let Some(Held { entry, cut_under }) = self.held.remove(at) else {
             return;
         };
         let mut kind = entry.kind;
         self.bytes -= kind.bytes();
-        change(&mut kind);
-        let mut kind = kind.kept();
+        let (mut kind, cut_under) = if cut_under.is_some_and(|under| under != generation) {
+            (Kind::Withheld, None)
+        } else {
+            change(&mut kind);
+            let (kind, was_cut) = kind.kept();
+            (kind, cut_under.or(was_cut.then_some(generation)))
+        };
         self.bytes += kind.bytes();
-        self.entries.insert(at, Entry { kind, ..entry });
-        while self.bytes > BYTES_KEPT {
-            let Some(mut oldest) = self.entries.pop_front() else {
-                break;
-            };
-            self.bytes -= oldest.kind.bytes();
-            self.dropped = true;
-        }
+        self.held.insert(
+            at,
+            Held {
+                entry: Entry { kind, ..entry },
+                cut_under,
+            },
+        );
+        self.drop_past_bounds();
     }
 }
 
@@ -262,34 +403,68 @@ pub struct Read {
 }
 
 /// **Every chat's turn record, as the window holds it.** In memory only.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Turns {
     rings: HashMap<u32, Ring>,
+    /// The chats that closed, whose late events are ignored. A chat's number is dealt once in a
+    /// launch, so none comes back under one.
+    forgotten: HashSet<u32>,
+}
+
+impl fmt::Debug for Turns {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Turns")
+            .field("rings", &self.rings)
+            .field("forgotten", &self.forgotten.len())
+            .finish()
+    }
 }
 
 impl Turns {
-    /// Chat `chat`'s ring for run `run`: a new one where it held one for another run.
-    fn ring(&mut self, chat: u32, run: &str) -> &mut Ring {
-        let ring = self.rings.entry(chat).or_insert_with(|| Ring::of(run));
-        if ring.run != run {
-            *ring = Ring::of(run);
+    /// **Chat `chat`'s ring for run `run`**: a new one where it held one for another run, and
+    /// none for a chat that closed or a run the chat has moved past, whose event came late.
+    fn ring(&mut self, chat: u32, run: &str) -> Option<&mut Ring> {
+        if self.forgotten.contains(&chat) {
+            return None;
         }
-        ring
+        let ring = self
+            .rings
+            .entry(chat)
+            .or_insert_with(|| Ring::of(run, VecDeque::new()));
+        if ring.run != run {
+            if ring.passed.iter().any(|passed| passed == run) {
+                return None;
+            }
+            let mut passed = std::mem::take(&mut ring.passed);
+            passed.push_back(std::mem::take(&mut ring.run));
+            while passed.len() > RUNS_PASSED {
+                passed.pop_front();
+            }
+            *ring = Ring::of(run, passed);
+        }
+        Some(ring)
     }
 
     /// **Keeps `kind`, heard of chat `chat` in run `run` at `at`**, masked and cut.
     pub fn keep(&mut self, chat: u32, run: &str, at: u64, kind: Kind) {
-        self.ring(chat, run).keep(at, kind);
+        let generation = crate::secrets::seen::generation();
+        if let Some(ring) = self.ring(chat, run) {
+            let turn = ring.turn;
+            ring.keep(at, turn, kind, generation);
+        }
     }
 
     /// **A turn of chat `chat` began in run `run`**: every message sent that waited is
     /// delivered.
     pub fn turn_began(&mut self, chat: u32, run: &str) {
-        let ring = self.ring(chat, run);
+        let Some(ring) = self.ring(chat, run) else {
+            return;
+        };
         ring.turn += 1;
         ring.answer.clear();
-        for entry in &mut ring.entries {
-            if let Kind::Sent { state, .. } = &mut entry.kind {
+        ring.answer_ran_over = false;
+        for held in &mut ring.held {
+            if let Kind::Sent { state, .. } = &mut held.entry.kind {
                 *state = Delivery::Delivered;
             }
         }
@@ -325,32 +500,41 @@ impl Turns {
     }
 
     /// **At level 3, chat `chat`'s run `run` was sent the prompt `text` at `at`**: kept as what
-    /// was asked, as each turn's prompt is in the first version (ADR 0138).
+    /// was asked, as each turn's prompt is in the first version (ADR 0138), in the turn it
+    /// opens, since that turn begins only once it is sent.
     pub fn prompted(&mut self, chat: u32, run: &str, at: u64, text: &str) {
-        self.keep(
-            chat,
-            run,
-            at,
-            Kind::Asked {
-                text: text.to_owned(),
-            },
-        );
+        let generation = crate::secrets::seen::generation();
+        if let Some(ring) = self.ring(chat, run) {
+            let turn = ring.turn.saturating_add(1);
+            let text = text.to_owned();
+            ring.keep(at, turn, Kind::Asked { text }, generation);
+        }
     }
 
     /// **At level 3, what chat `chat`'s agent reported in run `run` at `at`**: a tool call's
     /// title, and the turn's message once the turn ends. Its text in pieces is gathered until
-    /// then, and gathers at most [`ENTRY_MOST_BYTES`] and a character more, so a long reply is
-    /// cut and marked. Nothing else is kept.
+    /// then, to twice [`ENTRY_MOST_BYTES`], the longest value remembered and [`SHAPE_REACH`]
+    /// (at most 64 KiB), masked whole, then cut and marked. A message that ran past what was
+    /// gathered is withheld where, once masked, it does not reach the longest value remembered
+    /// and [`SHAPE_REACH`] past the cut, as a value at the cut could then run on past its end.
+    /// Nothing else is kept.
     pub fn heard_over_acp(&mut self, chat: u32, run: &str, at: u64, event: &crate::acp::Event) {
         match event {
             crate::acp::Event::Text(piece) => {
-                let ring = self.ring(chat, run);
-                let room = (ENTRY_MOST_BYTES + 4).saturating_sub(ring.answer.len());
+                let Some(ring) = self.ring(chat, run) else {
+                    return;
+                };
+                let most = ENTRY_MOST_BYTES
+                    .saturating_add(reach())
+                    .saturating_mul(2)
+                    .min(GATHER_MOST);
+                let room = most.saturating_sub(ring.answer.len());
                 let mut end = room.min(piece.len());
                 while !piece.is_char_boundary(end) {
                     end -= 1;
                 }
                 ring.answer.push_str(&piece[..end]);
+                ring.answer_ran_over |= end < piece.len();
             }
             crate::acp::Event::ToolCall { title, .. } => self.keep(
                 chat,
@@ -364,36 +548,62 @@ impl Turns {
             ),
             crate::acp::Event::Said(Said::Turn(Turn::Began)) => self.turn_began(chat, run),
             crate::acp::Event::Said(Said::Turn(Turn::Ended)) => {
-                let ring = self.ring(chat, run);
+                let generation = crate::secrets::seen::generation();
+                let Some(ring) = self.ring(chat, run) else {
+                    return;
+                };
                 let text = std::mem::take(&mut ring.answer);
-                if !text.is_empty() {
-                    ring.keep(at, Kind::Answered { text });
+                let ran_over = std::mem::take(&mut ring.answer_ran_over);
+                if text.is_empty() {
+                    return;
                 }
+                let kind = match (Kind::Answered { text }).masked() {
+                    Kind::Answered { text }
+                        if ran_over && text.len() < ENTRY_MOST_BYTES.saturating_add(reach()) =>
+                    {
+                        Kind::Withheld
+                    }
+                    kind => kind,
+                };
+                let turn = ring.turn;
+                ring.keep(at, turn, kind, generation);
             }
             _ => {}
         }
     }
 
     /// **Chat `chat`'s ring for run `run`, each entry masked again**: none where it holds none
-    /// for that run.
+    /// for that run. An entry that was cut is withheld once a value was remembered since.
     pub fn read(&self, chat: u32, run: &str) -> Option<Read> {
+        self.read_under(chat, run, crate::secrets::seen::generation())
+    }
+
+    /// [`Self::read`], as though `generation` were what is remembered now.
+    fn read_under(&self, chat: u32, run: &str, generation: u64) -> Option<Read> {
         let ring = self.rings.get(&chat).filter(|ring| ring.run == run)?;
         Some(Read {
             entries: ring
-                .entries
+                .held
                 .iter()
-                .map(|entry| Entry {
-                    kind: entry.kind.clone().masked(),
-                    ..entry.clone()
+                .map(|held| Entry {
+                    id: held.entry.id,
+                    at: held.entry.at,
+                    turn: held.entry.turn,
+                    kind: if held.cut_under.is_some_and(|under| under != generation) {
+                        Kind::Withheld
+                    } else {
+                        held.entry.kind.clone().masked()
+                    },
                 })
                 .collect(),
             from_start: !ring.dropped,
         })
     }
 
-    /// Chat `chat` has closed: its ring goes with it.
+    /// Chat `chat` has closed: its ring goes with it, and what is heard of it later is ignored.
     pub fn forget(&mut self, chat: u32) {
         self.rings.remove(&chat);
+        self.forgotten.insert(chat);
     }
 }
 

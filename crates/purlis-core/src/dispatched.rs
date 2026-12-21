@@ -789,8 +789,9 @@ pub struct Ledger {
     remasked: std::collections::BTreeSet<u32>,
     /// **By chat, its turn record for the run it is in** (ADR 0138, #10143): what was sent
     /// and asked, what it ran and answered, its asks and tasks, masked when kept and again
-    /// when read. **In memory only**, and display only: nothing in this ledger reads it.
-    pub turns: turns::Turns,
+    /// when read. **In memory only**, and display only: nothing in this ledger reads it. Only
+    /// [`Self::keep_turns`], [`Self::read_turns`] and [`Self::forget`] reach it.
+    turns: turns::Turns,
 }
 
 /// A task whose chat has closed.
@@ -1571,6 +1572,18 @@ impl Ledger {
             .map(|entry| (entry.lately, entry.restart))
             .unwrap_or_default();
         lately.liveness(running, restart, now)
+    }
+
+    /// **Hands the turn record to `keep`**, to keep what was heard of a chat (ADR 0138): it
+    /// answers nothing back, so nothing in this ledger decides by it.
+    pub fn keep_turns(&mut self, keep: impl FnOnce(&mut turns::Turns)) {
+        keep(&mut self.turns);
+    }
+
+    /// **Chat `chat`'s turn record for run `run`**, each entry masked again as it is read
+    /// ([`turns::Turns::read`]).
+    pub fn read_turns(&self, chat: u32, run: &str) -> Option<turns::Read> {
+        self.turns.read(chat, run)
     }
 
     /// Chat `chat` has closed. `task_of` is its asking chat and its name, where it was a task:
