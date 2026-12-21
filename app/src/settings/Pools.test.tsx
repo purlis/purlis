@@ -197,6 +197,14 @@ beforeEach(() => {
         );
         return null;
       }
+      if (cmd === "set_docker_pool_image_kind") {
+        pools = pools.map((one) =>
+          one.name === a.name
+            ? { ...one, image_kind: a.kind === "dev_lane" ? ("dev_lane" as const) : null }
+            : one,
+        );
+        return null;
+      }
       if (cmd === "set_pool_warms_on_open") {
         pools = pools.map((one) =>
           one.name === a.name ? { ...one, warms_on_open: a.on as boolean } : one,
@@ -1567,6 +1575,26 @@ describe("A cluster pool (#3292)", () => {
     expect(marks()[0]?.args).toEqual({ name: "build-box", owned: true, pin: PIN });
     await waitFor(() => expect(within(group).getByRole("radio", { name: MINE })).toBeChecked());
     expect(within(group).queryByRole("switch", { name: "This is my own" })).toBeNull();
+  });
+
+  it("changes what a pool runs on a press, to the image that builds code (#9610)", async () => {
+    pools = [a_pool("build-box")];
+    const group = await poolsGroup();
+    const kinds = await within(group).findByRole("radiogroup", { name: "What pool build-box runs" });
+    expect(within(kinds).getByRole("radio", { name: "Runs chats" })).toBeChecked();
+    expect(within(kinds).getByText(/About 2 GB/)).toBeTruthy();
+    await userEvent.click(within(kinds).getByRole("radio", { name: "Runs chats and builds code" }));
+    // Nothing changes until the press: a new runner is made for it.
+    expect(calls.some((call) => call.cmd === "set_docker_pool_image_kind")).toBe(false);
+    await userEvent.click(within(group).getByRole("button", { name: "Change runner" }));
+    await waitFor(() => expect(pools[0]?.image_kind).toBe("dev_lane"));
+    expect(calls.filter((call) => call.cmd === "set_docker_pool_image_kind")[0]?.args).toEqual({
+      name: "build-box",
+      kind: "dev_lane",
+    });
+    await waitFor(() =>
+      expect(within(group).queryByRole("button", { name: "Change runner" })).toBeNull(),
+    );
   });
 
   it("over SSH connects when a project opens until the person turns it off (#7866)", async () => {
