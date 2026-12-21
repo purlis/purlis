@@ -116,7 +116,7 @@ const NONE_ON: ReadonlySet<string> = new Set();
 /** One of the project's two settings files, read and saying nothing: what its page is drawn from. */
 const FILE = (which: "shared" | "local") => ({
   which,
-  file: which === "shared" ? "charter.toml" : "charter.local.toml",
+  file: which === "shared" ? "purlis.toml" : "purlis.local.toml",
   exists: which === "shared",
   text: "",
   refusals: [],
