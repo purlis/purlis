@@ -4181,6 +4181,67 @@ fn a_pool_tools_standing_allow_says_the_cautions_its_line_has_on_the_desktop() {
     );
 }
 
+/// #10138: the Notice's one Allow keeps a refused line refused, so its audit names only the
+/// hosts and the lines it allows.
+#[test]
+fn the_one_allow_is_audited_without_a_line_the_person_refused() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    std::fs::write(
+        root.join("charter.toml"),
+        "schema = 1\n\n[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\n\
+         hosts = [\"10.0.0.5:6443\"]\n\
+         tools = { sentry-read = { program = \"sentry-cli\", vault = \"devops\", as = \
+         \"SENTRY_TOKEN env\", key = \"read\" }, sentry-write = { program = \"sentry-cli\", \
+         vault = \"devops\", as = \"SENTRY_TOKEN env\", key = \"write\" } }\n",
+    )
+    .expect("toml");
+    let write = state_of(root).persona_hosts[0]
+        .lines
+        .clone()
+        .expect("its lines")
+        .into_iter()
+        .find(|line| line.name == "sentry-write")
+        .expect("write");
+    let heard = std::sync::Mutex::new(Vec::new());
+    let audit = |_: Option<u32>, audited: &sandbox::grant::Audited<'_>| {
+        heard
+            .lock()
+            .unwrap()
+            .push((audited.what.to_owned(), audited.target.to_owned()));
+        Ok(())
+    };
+    press_line(
+        root,
+        "devops",
+        Some("sentry-write"),
+        &write.digest,
+        PersonaLinePress::Refuse,
+        &audit,
+    )
+    .expect("refused");
+    heard.lock().unwrap().clear();
+    let shown = state_of(root).persona_hosts[0].clone();
+    allow_persona(root, "devops", &shown.digest, &audit, 9).expect("allowed");
+    let heard = heard.into_inner().unwrap();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    let (what, target) = &heard[0];
+    assert_eq!(what, sandbox::local::PERSONA_HOSTS);
+    assert!(target.contains("10.0.0.5:6443"), "{target}");
+    assert!(target.contains("sentry-read"), "{target}");
+    assert!(
+        !target.contains("sentry-write"),
+        "the refused line is not granted: {target}"
+    );
+    let now = state_of(root).persona_hosts[0].clone();
+    let state = now
+        .lines
+        .as_ref()
+        .and_then(|lines| lines.iter().find(|line| line.name == "sentry-write"))
+        .map(|line| line.state);
+    assert_eq!(state, Some(PersonaLineState::Refused));
+}
+
 /// #10139: one tool line of a persona is allowed on its own, audited as that line, listed as a
 /// Granted row of its own, and revoked from that row alone; its hosts cannot be refused.
 #[test]
