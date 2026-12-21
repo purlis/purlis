@@ -722,24 +722,63 @@ pub fn tools_allowed_here_unjudged(
         .unwrap_or_default()
 }
 
-/// **`persona`'s tools for the one chat a runner starts, where its desktop's person allowed
-/// exactly this list** (#4071): nobody on a runner can answer an Allow, so the start says what was
-/// allowed there, as `digest`, held here to the persona as this runner reads it. Its tools alone:
-/// its hosts stay [`in_force_here`]'s, which this never widens. Nothing of it is kept. A tool armed
-/// so is still sent nothing unless the desktop's gate passes and the person allows that run.
+/// **What a start from a desktop says its person allowed of the chat's persona** (#4071,
+/// #10140): what a runner, where nobody can answer an Allow, arms the persona's tools by.
+/// `lines` (1.121) names each tool line allowed there by its [`line_digest`]; `whole` (1.55) is
+/// the digest of the whole list, which a desktop sends only where every line and the hosts are
+/// allowed, so a runner before 1.121, which reads `whole` alone, never arms a line refused or
+/// waiting there. Neither says anything of the persona's hosts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DesktopAllowed {
+    pub whole: Option<String>,
+    pub lines: Option<Vec<String>>,
+}
+
+impl DesktopAllowed {
+    /// The word of a desktop before 1.121: the whole list's digest alone.
+    pub fn whole(digest: &str) -> Self {
+        Self {
+            whole: Some(digest.to_owned()),
+            lines: None,
+        }
+    }
+
+    /// Whether it says nothing was allowed.
+    pub fn says_nothing(&self) -> bool {
+        self.whole.is_none() && self.lines.is_none()
+    }
+}
+
+/// **`persona`'s tools for the one chat a runner starts, of what its desktop's person allowed**
+/// (#4071, #10140): nobody on a runner can answer an Allow, so the start says what was allowed
+/// there (`said`), held here to the persona as this runner reads it. Where it names lines, each
+/// tool whose line here has a digest it names, and no other: a line declared otherwise here than
+/// there is not armed. Where it names the whole list alone, as a desktop before 1.121 does, every
+/// tool where that is the digest of the list as read here, and none otherwise. Its tools alone:
+/// its hosts stay [`in_force_here`]'s, which this never widens. Nothing of it is kept. A tool
+/// armed so is still sent nothing unless the desktop's gate passes and the person allows that run.
 pub fn tools_its_desktop_allowed(
     root: &Path,
     personas: &BTreeMap<String, Grants>,
     persona: &str,
     locks: &Locks,
-    digest: &str,
+    said: &DesktopAllowed,
 ) -> Vec<super::tools::Tool> {
     let Some(grants) = of(personas, Some(persona)) else {
         return Vec::new();
     };
     let (tools, _) = reached_tools(root, persona, grants, locks);
-    let now = digest_of(&reached(grants, locks), &tools, is_default(root, persona));
-    if now == digest { tools } else { Vec::new() }
+    let default = is_default(root, persona);
+    if let Some(lines) = &said.lines {
+        return tools
+            .into_iter()
+            .filter(|tool| lines.contains(&line_digest(tool, default)))
+            .collect();
+    }
+    match &said.whole {
+        Some(digest) if digest_of(&reached(grants, locks), &tools, default) == *digest => tools,
+        _ => Vec::new(),
+    }
 }
 
 /// **What the person on this machine allowed of `persona`, as its digest** (#4071): what a start
@@ -752,6 +791,39 @@ pub fn digest_allowed_here(
 ) -> Option<String> {
     let (hosts, tools) = allowed_here(root, personas, Some(persona), locks)?;
     Some(digest_of(&hosts, &tools, is_default(root, persona)))
+}
+
+/// **Each tool line of `persona` the person on this machine allowed, by its digest** (#10140):
+/// what a start of it on a runner of 1.121 or later carries, so that runner arms those lines
+/// and no other. None where no line is allowed.
+pub fn lines_allowed_here(
+    root: &Path,
+    personas: &BTreeMap<String, Grants>,
+    persona: &str,
+    locks: &Locks,
+) -> Option<Vec<String>> {
+    let shown = arming(root, personas, persona, locks, true)?;
+    let lines: Vec<String> = shown
+        .lines
+        .iter()
+        .filter(|line| line.state == LineState::Allowed)
+        .map(|line| line.digest.clone())
+        .collect();
+    (!lines.is_empty()).then_some(lines)
+}
+
+/// **What a start of `persona` on a runner says its person here allowed** (#4071, #10140): the
+/// lines allowed, and the whole list's digest only where all of it is.
+pub fn desktop_allowed_here(
+    root: &Path,
+    personas: &BTreeMap<String, Grants>,
+    persona: &str,
+    locks: &Locks,
+) -> DesktopAllowed {
+    DesktopAllowed {
+        whole: digest_allowed_here(root, personas, persona, locks),
+        lines: lines_allowed_here(root, personas, persona, locks),
+    }
 }
 
 /// **Whether an Allow of `persona`'s list, as `text`, the project's file, says it, blesses only

@@ -40,10 +40,17 @@ whose digest does not match grants nothing, and every line waits, as before.
 
 ## A runner
 
-A runner start carries what its desktop allowed (#4071). The desktop carries the single digest
-only where the person allowed every host and every line, so an older runner, which arms every
-tool on that digest, never arms a line the person waits on or refused. How a runner arms one
-line at a time is the next amendment's (#10140).
+A runner start carries what its desktop allowed (#4071). Since session protocol 1.121 (#10140)
+it carries `tools_allowed_lines`, the digest of each line allowed there, and the runner arms each
+tool whose line, as it reads the persona, has a digest named, and no other: a line declared
+otherwise on the runner is not armed there. The desktop carries the single digest,
+`tools_allowed`, only where the person allowed every host and every line, so a runner before
+1.121, which ignores the new word and arms every tool on that digest, arms nothing of a persona
+allowed in part, never a line the person waits on or refused. A start from a desktop before
+1.121 carries the digest alone, and a runner holds it to the whole list as before.
+
+Neither word says anything of the persona's hosts: a runner never arms them from a start, so no
+hosts digest rides beside the lines.
 
 ## What stays
 

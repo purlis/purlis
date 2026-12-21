@@ -495,3 +495,106 @@ fn allowing_the_hosts_alone_arms_the_hosts_and_leaves_every_line_as_it_stood() {
     keep_hosts(root.path(), &shown(root.path(), SENTRY), "", false).expect("kept");
     assert_eq!(here(root.path(), SENTRY), arms(&[], &["sentry-read"]));
 }
+
+// ---- a runner arms the same lines (#10140) ---------------------------------------------------
+
+/// What a runner at `runner` arms of devops as `text` lists it there, told `said` by the start.
+fn on_the_runner(
+    runner: &std::path::Path,
+    text: &str,
+    said: &super::persona::DesktopAllowed,
+) -> Vec<String> {
+    super::persona::tools_its_desktop_allowed(
+        runner,
+        &policy(text).personas,
+        "devops",
+        &Locks::none(),
+        said,
+    )
+    .into_iter()
+    .map(|tool| tool.name)
+    .collect()
+}
+
+/// What a start of devops from `desktop` says its person allowed there.
+fn said_by(desktop: &std::path::Path, text: &str) -> super::persona::DesktopAllowed {
+    super::persona::desktop_allowed_here(desktop, &policy(text).personas, "devops", &Locks::none())
+}
+
+#[test]
+fn a_runner_arms_the_lines_its_desktop_allowed_and_no_other() {
+    let desktop = tempfile::tempdir().expect("a project");
+    let runner = tempfile::tempdir().expect("the same project there");
+    press(desktop.path(), SENTRY, "sentry-read", Press::Allow);
+    press(desktop.path(), SENTRY, "sentry-write", Press::Refuse);
+    let said = said_by(desktop.path(), SENTRY);
+    assert_eq!(said.whole, None, "not all of it is allowed");
+    assert_eq!(said.lines.as_ref().map(Vec::len), Some(1));
+    // The runner and the desktop arm the same lines.
+    assert_eq!(on_the_runner(runner.path(), SENTRY, &said), ["sentry-read"]);
+    assert_eq!(here(desktop.path(), SENTRY).tools, ["sentry-read"]);
+}
+
+#[test]
+fn a_runner_before_the_lines_arms_nothing_of_a_persona_allowed_in_part() {
+    // It reads the whole digest alone, which the desktop does not send here.
+    let desktop = tempfile::tempdir().expect("a project");
+    let runner = tempfile::tempdir().expect("the same project there");
+    press(desktop.path(), SENTRY, "sentry-read", Press::Allow);
+    let said = said_by(desktop.path(), SENTRY);
+    let old = super::persona::DesktopAllowed {
+        whole: said.whole,
+        lines: None,
+    };
+    assert!(old.says_nothing());
+    assert_eq!(
+        on_the_runner(runner.path(), SENTRY, &old),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_desktop_that_allowed_all_of_it_says_the_whole_digest_too_and_either_arms_every_line() {
+    let desktop = tempfile::tempdir().expect("a project");
+    let runner = tempfile::tempdir().expect("the same project there");
+    allow_all(desktop.path(), &shown(desktop.path(), SENTRY)).expect("kept");
+    let said = said_by(desktop.path(), SENTRY);
+    let whole = said.whole.clone().expect("all of it allowed");
+    let both = ["sentry-read", "sentry-write"];
+    assert_eq!(on_the_runner(runner.path(), SENTRY, &said), both);
+    // A runner before 1.121 reads the whole digest alone.
+    assert_eq!(
+        on_the_runner(
+            runner.path(),
+            SENTRY,
+            &super::persona::DesktopAllowed::whole(&whole)
+        ),
+        both
+    );
+}
+
+#[test]
+fn a_desktop_before_the_lines_is_held_to_the_whole_list_as_before() {
+    let runner = tempfile::tempdir().expect("a project there");
+    let grants = &policy(SENTRY).personas["devops"];
+    let whole = digest_of(&grants.hosts, &grants.tools, false);
+    let old = |digest: &str| {
+        on_the_runner(
+            runner.path(),
+            SENTRY,
+            &super::persona::DesktopAllowed::whole(digest),
+        )
+    };
+    assert_eq!(old(&whole), ["sentry-read", "sentry-write"]);
+    assert_eq!(old("another list"), Vec::<String>::new());
+}
+
+#[test]
+fn a_line_declared_otherwise_on_the_runner_is_not_armed_there() {
+    let desktop = tempfile::tempdir().expect("a project");
+    let runner = tempfile::tempdir().expect("the project there, its write line changed");
+    allow_all(desktop.path(), &shown(desktop.path(), SENTRY)).expect("kept");
+    let said = said_by(desktop.path(), SENTRY);
+    let there = SENTRY.replace("key = \"write\"", "key = \"admin\"");
+    assert_eq!(on_the_runner(runner.path(), &there, &said), ["sentry-read"]);
+}

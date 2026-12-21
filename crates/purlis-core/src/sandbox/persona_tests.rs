@@ -693,7 +693,14 @@ fn a_runner_arms_a_persona_s_tools_on_its_desktops_digest_and_never_its_hosts() 
     );
 
     let armed = |persona: &str, said: &str| {
-        tools_its_desktop_allowed(runner.path(), &personas, persona, &none, said).len()
+        tools_its_desktop_allowed(
+            runner.path(),
+            &personas,
+            persona,
+            &none,
+            &super::persona::DesktopAllowed::whole(said),
+        )
+        .len()
     };
     assert_eq!(armed("devops", "another"), 0, "another list arms nothing");
     assert_eq!(armed("reviewer", &digest), 0, "no other persona");

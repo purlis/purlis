@@ -8159,7 +8159,7 @@ fn for_start_at(
             &policy::Locks::of(root),
             &crate::programs::search_dirs(),
             &writable,
-            chat.tools_allowed_by_desktop.as_deref(),
+            chat.tools_allowed_by_desktop.as_ref(),
         ) {
             applied.confines.tools = resolved.ready.clone();
             applied.tools = Some(Box::new(resolved));
@@ -8232,7 +8232,7 @@ fn floor_for_start(
             &policy::Locks::of(root),
             &crate::programs::search_dirs(),
             &writable,
-            chat.tools_allowed_by_desktop.as_deref(),
+            chat.tools_allowed_by_desktop.as_ref(),
         ) {
             let programs: Vec<PathBuf> = resolved
                 .ready

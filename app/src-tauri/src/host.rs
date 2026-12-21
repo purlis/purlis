@@ -152,9 +152,12 @@ pub struct Named {
     pub without_sandbox: bool,
     /// Where its start chose to run it (#4536): what the router asks before the levels.
     pub runs_on: Option<purlis_core::machine::StartChoice>,
-    /// What the person allowed of its persona here, as its digest: what arms its tools on a
-    /// runner (1.55, #4071).
+    /// What the person allowed of its persona here, as its digest, where they allowed all of it:
+    /// what arms its tools on a runner before 1.121 (1.55, #4071).
     pub tools_allowed: Option<String>,
+    /// Each tool line of its persona the person allowed here, by its digest: what arms those
+    /// tools, and no other, on a runner of 1.121 or later (#10140).
+    pub tools_allowed_lines: Option<Vec<String>>,
     /// Whether the plane's skills reach it, as this window read the Skill studio's flag: what a
     /// runner arms it by (1.62, SK-20b #3084).
     pub plane_skills: bool,
