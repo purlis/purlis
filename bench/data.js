@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797859740775,
+  "lastUpdate": 1797861054864,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82866,6 +82866,48 @@ window.BENCHMARK_DATA = {
             "value": 101.70382749999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.356, 100.829, 101.704, 101.818, 102.410 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "73a3e12692374b37860f712bd3cba5a719fa8178",
+          "message": "Settings keys: Esc ladder, focus, Keyboard shortcuts listing, hand announcement (#10000) (#10163)\n\n* Settings keys: Esc ladder, focus on entry and leaving, the hand said aloud, the settings yield listed (#10000)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAD1BHD12P771E50QX1V18R\nPurlis-Persona: steward\n\n* Settings keys: rewrite the entry-focus tests to the heading, lint the step back, changelog fragment (#10000)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAD1BHD12P771E50QX1V18R\nPurlis-Persona: steward\n\n* Settings keys: review round: another editor keeps its Esc, a select's list is the first rung, the keyboard follows the hand (#10000)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAD1BHD12P771E50QX1V18R\nPurlis-Persona: steward\n\n* Settings keys: the Notice guard lists the hand's live region; tests that followed a profile link land on its heading (#10000)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAD1BHD12P771E50QX1V18R\nPurlis-Persona: steward\n\n* A click on the level switcher keeps the keyboard on it, as the arrows do (R3)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAP6JCE9TDX698XS4SC1R0G\nPurlis-Persona: steward\n\n* Settings keys, fix round: the hand's news cleared on a retarget and unnamed, a draft kept by Esc tested, the leave fallback only on what Tab reaches (#10000)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAP6JCE9TDX698XS4SC1R0G\nPurlis-Persona: steward\n\n* A click on a level's words keeps the focus on the switcher, focused or not (R3); the hand's live region is found by its own part\n\nThe switcher's onChange set arrowedTo only when the focus was already inside it. In the app's\nWebKit a click on a Segment's words may never focus its hidden radio, so the focus fell back to\nthe heading. onChange fires only from the switcher, so it now marks the pick unconditionally.\nThe test clicks the level's visible words (jsdom, like WebKit, leaves the radio unfocused) and\nwas seen red on the old line.\n\nThe hand's live region carries data-part=\"hand-news\", and the tests select it by that, not\nby .view-head > [role=status], which an earlier notice in the head could match.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAT3YCM9XJKG6CDXHHK0P40\nPurlis-Persona: steward\n\n* The view's Settings story no longer hangs WebKit on a page heading under the actions (#10000)\n\nViewTabs' Settings story checked nothing pressable passes under the pane's\nactions with `waitFor`, whose check hides the pane head and shows it again.\n`waitFor` re-runs a failing check on every change in the document, so the\ncheck ran in one task forever: the page stopped and stories (webkit 7/12)\nhung silently until the 30-minute cancel. Settings' page heading became\nfocusable by script (`tabIndex={-1}`) for #10000, matched the check's\n`[tabindex]`, and lies under the actions, so the check failed.\n\nAn element of tabindex -1 is pressed by nothing and reached by no Tab, so the\ncheck leaves it out; and the wait now asks once a frame, with a deadline, so\na check that fails is a red that says what is under the actions, never a hang.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC29FWS705QSMSHTC03CXMP\nPurlis-Persona: steward\n\n* Settings' focus-trap test starts from the cover's first control, the Workspace select since #10110 (#10000)\n\nMain's Settings targeting (#10110) put a Workspace select in Settings' head,\nbefore Done, so Shift+Tab from Done landed on the select, inside Settings.\nThe test now focuses the first control Tab reaches in the cover.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC29FWS705QSMSHTC03CXMP\nPurlis-Persona: steward\n\n* The cheat sheet's pictures say which window keys stand back while Settings shows (#10000)\n\nDrawn by #10156's stories run (50790071987), both browsers, every pictured\ncell; pulled with the baselines puller. The hang in stories (webkit 7/12) had\nkept these from ever being drawn on #10120.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC29FWS705QSMSHTC03CXMP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T13:05:23Z",
+          "tree_id": "f07c235a01afec8e1dcecdf05c0a098e289cdce1",
+          "url": "https://github.com/purlis/purlis/commit/73a3e12692374b37860f712bd3cba5a719fa8178"
+        },
+        "date": 1797861044479,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.378873,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.351, 0.367, 0.379, 0.381, 0.383 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.315092,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.239, 16.247, 16.315, 16.432, 16.700 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.62662250000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.093, 101.299, 101.627, 101.702, 101.901 ms"
           }
         ]
       }
