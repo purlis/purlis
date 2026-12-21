@@ -9,8 +9,10 @@
 //! ([`purlis_core::runnerimage::of_this_version`]): signed by the updater's key over its line,
 //! for this version, purlis's own image by digest. Then, on this machine:
 //!
-//! - **each pool of purlis's own image gets a runner of that image beside its old one**
-//!   ([`purlis_core::pools::follow`]): new chats start on it, and the old one drains;
+//! - **each pool of purlis's own image whose runner needs it gets a runner of that image beside
+//!   its old one** ([`purlis_core::pools::follow_when_needed`], #10066): new chats start on it,
+//!   and the old one drains. A runner whose image keeps this build's runner contract is kept, with
+//!   the sign-ins in its home, until the person presses Update runner on its Pool page;
 //! - **each draining runner with no chat left is removed** ([`purlis_core::pools::drain`]),
 //!   unpaired first over a link of its own, and one that stopped during its drain is held for
 //!   the person ([`purlis_core::pools::DrainLook::Held`]), as is one that had stopped before it
@@ -664,7 +666,8 @@ fn lock_waiting() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<W
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// **Moves each pool of purlis's own image on `machine` to `image`, and removes each draining
+/// **Moves each pool of purlis's own image on `machine` whose runner needs it to `image`
+/// ([`purlis_core::pools::follow_when_needed`]), and removes each draining
 /// runner `chats_on` says no chat is left on**: what was done, and what failed, a line each.
 /// With no `image`, only the draining runners. How many chats each one still keeps is noted for
 /// the Pools group ([`waiting_on`]).
@@ -687,8 +690,16 @@ pub fn follow_and_drain(
             let moved = desktop.clone().and_then(|desktop| {
                 // A pool on another machine follows on its own engine (ADR 0123 §1).
                 let docker = machine.for_pool(pool.name())?.docker;
-                purlis_core::pools::follow(&machine.config, &docker, pool.name(), image, &desktop)
-                    .map_err(|why| why.to_string())
+                // Only where its runner needs it (#10066): one that keeps this build's runner
+                // contract is kept, with the sign-ins in its home.
+                purlis_core::pools::follow_when_needed(
+                    &machine.config,
+                    &docker,
+                    pool.name(),
+                    image,
+                    &desktop,
+                )
+                .map_err(|why| why.to_string())
             });
             said.push(match moved {
                 Ok(Some(kept)) => format!(

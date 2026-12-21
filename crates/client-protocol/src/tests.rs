@@ -142,6 +142,7 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
         "changes",
         "open_on_your_computer",
         "too_large",
+        "projects",
     ] {
         assert!(
             said.contains(&format!("{{\"{word}\":")),
@@ -294,4 +295,178 @@ fn a_client_before_1_3_is_sent_no_seen_or_snoozed_marks() {
         }
     );
     assert_eq!(at_1_3, marks);
+}
+
+/// The recorded 1.4 frame of `kind` (`snapshot` or a change's `moved` word), read.
+fn recorded_1_4(kind: &str) -> FromHome {
+    RECORDED
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("JSON"))
+        .filter(|value| match kind {
+            "snapshot" => value["snapshot"]["home_name"].is_string(),
+            moved => {
+                value["change"]["revision"].as_u64() > Some(15)
+                    && value["change"]["moved"].get(moved).is_some()
+            }
+        })
+        .map(|value| serde_json::from_value(value).expect("a frame"))
+        .next()
+        .unwrap_or_else(|| panic!("no recorded 1.4 {kind}"))
+}
+
+fn snapshot_of(frame: FromHome) -> Snapshot {
+    let FromHome::Snapshot(snapshot) = frame else {
+        panic!("not a snapshot: {frame:?}");
+    };
+    *snapshot
+}
+
+/// Each field 1.4 added is recorded, so one added later without a recording fails here.
+#[test]
+fn every_field_1_4_added_is_recorded() {
+    let snapshot = snapshot_of(recorded_1_4("snapshot"));
+    assert!(snapshot.home_name.is_some(), "no recorded home_name");
+    assert!(!snapshot.projects.is_empty(), "no recorded project");
+    assert!(
+        snapshot.asks.iter().any(|ask| ask.ask_chat.is_some()),
+        "no recorded ask_chat"
+    );
+    let task = snapshot
+        .chats
+        .iter()
+        .find(|chat| chat.parent.is_some())
+        .expect("a recorded task");
+    let ChatShown {
+        workspace,
+        workspace_name,
+        parent,
+        kind,
+        chat_state,
+        last,
+        line,
+        persona,
+        harness,
+        branch,
+        changed,
+        ..
+    } = task;
+    for (field, recorded) in [
+        ("workspace", workspace.is_some()),
+        ("workspace_name", workspace_name.is_some()),
+        ("parent", parent.is_some()),
+        ("kind", kind.is_some()),
+        ("chat_state", chat_state.is_some()),
+        ("last", last.is_some()),
+        ("line", line.is_some()),
+        ("persona", persona.is_some()),
+        ("harness", harness.is_some()),
+        ("branch", branch.is_some()),
+        ("changed", changed.is_some()),
+    ] {
+        assert!(recorded, "no recorded {field}");
+    }
+    assert_eq!(
+        task.parent.as_deref(),
+        Some(snapshot.chats[0].chat.as_str())
+    );
+}
+
+/// A frame of 1.3 has none of 1.4's fields, and still reads.
+#[test]
+fn a_frame_of_1_3_reads_with_none_of_what_1_4_added() {
+    let line = RECORDED
+        .lines()
+        .find(|line| line.starts_with("{\"snapshot\""))
+        .expect("the first recorded snapshot");
+    let snapshot = snapshot_of(serde_json::from_str(line).expect(line));
+    assert_eq!(snapshot.home_name, None);
+    assert!(snapshot.projects.is_empty());
+    assert_eq!(snapshot.chats[0].clone().known_at(3), snapshot.chats[0]);
+    assert_eq!(snapshot.asks[0].ask_chat, None);
+}
+
+/// A phone of 1.3 is sent a 1.4 home's frames as 1.3 has them: none of what 1.4 added, and no
+/// change of the projects, so it is sent nothing it has no rule to show.
+#[test]
+fn a_client_before_1_4_is_sent_nothing_1_4_added() {
+    let words = |frame: &FromHome| serde_json::to_string(frame).unwrap();
+    let added = [
+        "\"workspace\"",
+        "\"workspace_name\"",
+        "\"parent\"",
+        "\"kind\"",
+        "\"chat_state\"",
+        "\"last\"",
+        "\"line\"",
+        "\"persona\"",
+        "\"harness\"",
+        "\"branch\"",
+        "\"changed\"",
+        "\"ask_chat\"",
+        "\"projects\"",
+        "\"home_name\"",
+    ];
+    for kind in ["snapshot", "chat", "ask"] {
+        let frame = recorded_1_4(kind);
+        let at_1_4 = frame.clone().known_at(4).expect("a 1.4 phone knows it");
+        assert_eq!(at_1_4, frame, "a 1.4 phone is sent it whole");
+        let at_1_3 = words(&frame.known_at(3).expect("a 1.3 phone knows it"));
+        for field in added {
+            assert!(
+                !at_1_3.contains(field),
+                "{kind} sent {field} to 1.3: {at_1_3}"
+            );
+        }
+    }
+    let projects = recorded_1_4("projects");
+    assert_eq!(projects.clone().known_at(3), None, "1.3 knows no projects");
+    assert_eq!(projects.clone().known_at(4), Some(projects));
+}
+
+/// What 1.3 had is kept whole for a phone of 1.3: only what 1.4 added goes.
+#[test]
+fn a_client_before_1_4_keeps_all_1_3_had() {
+    let snapshot = snapshot_of(recorded_1_4("snapshot"));
+    let frame = FromHome::Snapshot(Box::new(snapshot.clone()));
+    let at_1_3 = snapshot_of(frame.known_at(3).expect("a 1.3 phone knows it"));
+    let task = &snapshot.chats[1];
+    let shown = &at_1_3.chats[1];
+    assert_eq!(
+        (
+            &shown.chat,
+            &shown.run,
+            &shown.name,
+            &shown.project_name,
+            &shown.turn
+        ),
+        (
+            &task.chat,
+            &task.run,
+            &task.name,
+            &task.project_name,
+            &task.turn
+        )
+    );
+    assert_eq!(at_1_3.asks[0].says, snapshot.asks[0].says);
+    assert_eq!(at_1_3.revision, snapshot.revision);
+}
+
+/// An ask a changed outcome carries is cut to what the phone's version has.
+#[test]
+fn an_ask_in_an_outcome_is_sent_as_the_phones_version_has_it() {
+    let snapshot = snapshot_of(recorded_1_4("snapshot"));
+    let acted = |ask: AskShown| FromHome::Acted {
+        id: 4,
+        acted: Box::new(Acted::from(Outcome::Changed {
+            ask: Some(Box::new(ask)),
+        })),
+    };
+    let ask = snapshot.asks[0].clone();
+    let at_1_3 = acted(ask.clone()).known_at(3);
+    let without = AskShown {
+        ask_chat: None,
+        ..ask.clone()
+    };
+    assert_eq!(at_1_3, Some(acted(without)));
+    assert_eq!(acted(ask.clone()).known_at(4), Some(acted(ask)));
 }

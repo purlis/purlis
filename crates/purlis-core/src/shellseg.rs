@@ -1941,6 +1941,7 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
         met.report();
         return readings;
     }
+    read_cold(Memo::Segments, cmd, reading);
     let ((readings, unread), met) = met_within(|| unread_within(|| read_segments(cmd)));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
@@ -1950,6 +1951,66 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
         kept.push((cmd.to_owned(), reading, unread, met, readings.clone()));
     });
     readings
+}
+
+/// Notes that `memo` read the large text `cmd` from the start on `reading`, as
+/// [`large_texts_read_cold`] answers it. Only a test build notes it.
+pub(crate) fn read_cold(memo: Memo, cmd: &str, reading: ReadingNow) {
+    #[cfg(any(test, feature = "test-support"))]
+    READ_COLD.with(|read| {
+        use std::hash::{Hash, Hasher};
+        let mut text = std::collections::hash_map::DefaultHasher::new();
+        cmd.hash(&mut text);
+        read.borrow_mut().push((memo, text.finish(), reading));
+    });
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = (memo, cmd, reading);
+}
+
+/// Which kept reading [`read_cold`] notes a text of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Memo {
+    /// [`segment_readings`]'.
+    Segments,
+    /// The heredoc layout's ([`crate::heredoc::heredoc_layout`]).
+    Layout,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    /// Each large text this thread has read from the start ([`read_cold`]): which kept reading
+    /// read it, the text's hash, and the reading it was read on.
+    static READ_COLD: std::cell::RefCell<Vec<(Memo, u64, ReadingNow)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// **For tests only**: what this thread has read of large texts from the start, kept readings
+/// not counted, by [`segment_readings`] and by the heredoc layout
+/// ([`crate::heredoc::heredoc_layout`]). A kept reading is a pure function of its text and the
+/// reading it was read on, so a text read from the start twice on one reading is a kept reading
+/// pushed out and paid for again: a test counts that directly, whatever the machine's load
+/// (#10129).
+#[cfg(any(test, feature = "test-support"))]
+pub fn large_texts_read_cold() -> ColdReadings {
+    READ_COLD.with(|read| {
+        let read = read.borrow();
+        let mut seen = std::collections::HashSet::new();
+        ColdReadings {
+            read: read.len(),
+            again: read.iter().filter(|key| !seen.insert(**key)).count(),
+        }
+    })
+}
+
+/// [`large_texts_read_cold`]'s answer.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColdReadings {
+    /// How many large texts were read from the start.
+    pub read: usize,
+    /// How many of those were read from the start before, by the same kept reading on the same
+    /// reading: each a reading kept and then pushed out.
+    pub again: usize,
 }
 
 /// A text this long is read once however often it is asked for ([`segment_readings`]).
@@ -2590,17 +2651,38 @@ pub(crate) struct GrowingQuoteMap {
     found: Option<Scanned>,
     /// Where the walk stopped, two characters short of the end of the text it last read.
     at: QuoteWalkAt,
+    /// Whether [`GrowingQuoteMap::open_at_end`] answered since the text last grew: the next
+    /// character must then be a newline (#10074).
+    asked: bool,
 }
 
 impl GrowingQuoteMap {
     /// `text` added at the end.
+    ///
+    /// Once [`GrowingQuoteMap::open_at_end`] has answered, `text` must begin with a newline: the
+    /// answer holds only for a text whose next character is one.
     pub(crate) fn push_str(&mut self, text: &str) {
+        debug_assert!(
+            !self.asked || text.is_empty() || text.starts_with('\n'),
+            "a growing quote map asked grows only by a newline first, not {text:?}"
+        );
+        if !text.is_empty() {
+            self.asked = false;
+        }
         self.chars.extend(text.chars());
     }
 
     /// Whether a quote is open at the end of the text so far: [`quote_map`]'s last entry.
+    ///
+    /// The text's last line must not be a lone backslash, which a newline after it would splice
+    /// away: the walk read up to it would then have looked past it.
     pub(crate) fn open_at_end(&mut self) -> bool {
         let n = self.chars.len();
+        debug_assert!(
+            !self.chars.ends_with(&['\\']) || (n >= 2 && self.chars[n - 2] != '\n'),
+            "a growing quote map is not asked at a line that is a lone backslash"
+        );
+        self.asked = true;
         let found = self.found.get_or_insert_with(|| Scanned {
             flags: Vec::new(),
             ticks: Vec::new(),
@@ -2608,6 +2690,8 @@ impl GrowingQuoteMap {
             doubts: 0,
         });
         found.flags.resize(n + 1, false);
+        // Nothing reads the backticks; clearing them keeps a long text's from piling up, each
+        // short walk to the end listing its last two characters' again.
         found.ticks.clear();
         walk(
             &self.chars,
@@ -3268,10 +3352,13 @@ mod tests {
     /// that opens, closes or escapes a context, `$` runs and backslashes at their ends among
     /// them, joined by newlines as the heredoc layout folds them, each line also in parts as it
     /// splices a continuation. A line that is a lone backslash the layout folds as a
-    /// continuation, so none stands last.
+    /// continuation, so none stands last. A CR, a character of more than one byte, `#` and
+    /// braces are among them too (#10074).
     #[test]
     fn a_growing_quote_map_answers_what_the_quote_map_of_the_whole_text_answers() {
-        const ALPHABET: [char; 9] = ['\'', '"', '$', '(', ')', '\\', '`', 'a', ' '];
+        const ALPHABET: [char; 14] = [
+            '\'', '"', '$', '(', ')', '\\', '`', 'a', ' ', '\r', 'é', '#', '{', '}',
+        ];
         let mut seed = 0x9963_u64;
         let mut next = |below: usize| {
             seed = seed
@@ -3285,7 +3372,9 @@ mod tests {
             let mut text = String::new();
             for k in 0..next(7) + 1 {
                 let line: String = loop {
-                    let line: String = (0..next(6)).map(|_| ALPHABET[next(9)]).collect();
+                    let line: String = (0..next(8))
+                        .map(|_| ALPHABET[next(ALPHABET.len())])
+                        .collect();
                     if line != "\\" {
                         break line;
                     }
@@ -3294,7 +3383,11 @@ mod tests {
                     text.push('\n');
                     map.push_str("\n");
                 }
-                let cut = next(line.len() + 1);
+                let cut = line
+                    .char_indices()
+                    .map(|(at, _)| at)
+                    .nth(next(line.chars().count() + 1))
+                    .unwrap_or(line.len());
                 map.push_str(&line[..cut]);
                 map.push_str(&line[cut..]);
                 text.push_str(&line);
@@ -3305,6 +3398,40 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// #10074: a growing quote map answers only for a text whose next character is a newline,
+    /// so a debug build refuses to grow it by anything else once it has answered.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "grows only by a newline first")]
+    fn a_growing_quote_map_asked_mid_line_refuses_to_grow_by_more_than_a_newline() {
+        let mut map = GrowingQuoteMap::default();
+        map.push_str("echo 'a");
+        let _ = map.open_at_end();
+        map.push_str("b'");
+    }
+
+    /// #10074: nor is it asked at a line that is a lone backslash, which a newline after it
+    /// would splice away.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "lone backslash")]
+    fn a_growing_quote_map_is_not_asked_at_a_lone_backslash_line() {
+        let mut map = GrowingQuoteMap::default();
+        map.push_str("echo 'a\n\\");
+        let _ = map.open_at_end();
+    }
+
+    /// And a question followed by a newline, or by nothing at all, is what it answers.
+    #[test]
+    fn a_growing_quote_map_asked_then_grown_by_a_newline_answers_again() {
+        let mut map = GrowingQuoteMap::default();
+        map.push_str("echo 'a");
+        assert!(map.open_at_end());
+        map.push_str("");
+        map.push_str("\nb'");
+        assert!(!map.open_at_end());
     }
 
     /// The segments each reading of [`on_either_reading`] gives `cmd`, in turn.

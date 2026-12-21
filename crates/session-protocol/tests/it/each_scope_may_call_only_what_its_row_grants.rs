@@ -997,7 +997,7 @@ async fn only_the_window_or_its_hosts_relay_names_what_the_person_allowed_of_a_p
             .is_some_and(|why| why.contains("persona's tools"));
         let windows = matches!(scope, Scope::LocalUi | Scope::RemoteLink);
         assert_eq!(refused, !windows, "{scope}");
-        // And the lines allowed, one by one (1.121, #10140), on the same terms.
+        // And the lines allowed, one by one (1.122, #10140), on the same terms.
         let said = client
             .call(Command::StartProgram(Box::new(session::StartProgram {
                 tools_allowed_lines: Some(vec!["line".into()]),

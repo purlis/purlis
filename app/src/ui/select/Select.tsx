@@ -13,7 +13,8 @@
  *   R64). Its list stands on the popover family's `menu` surface and each option is the menu
  *   family's row, its tick the row's `indicator`. A screen gives a select a place (`className`
  *   for margin, width, flex, order), never a look.
- * - **Sizes**: `sm` 24, `md` 28 (the default), `lg` 32, as the text input's. One size per row.
+ * - **Sizes**: `sm` 24, `md` 28 (the default), `lg` 32 and `touch` (at least 44, a finger's, the
+ *   phone layout's, #10100), as the text input's. One size per row.
  * - **Keyboard first**: Space, Enter, ↑ or ↓ open it on the option it holds; ↑ and ↓ move and
  *   stop at the ends; Enter picks; Escape closes it and leaves the value as it was; a letter
  *   typed goes to the first option it starts. **A long list is filtered** ({@link FILTERED_FROM}
@@ -66,8 +67,9 @@ import { ErrorLine, TextField, describedBy, useFormSummary, type FieldSize } fro
 import { HeldAim, PopoverFilter, Surface } from "../popover/Popover";
 import { Tooltip } from "../tooltip/Tooltip";
 
-/** The select's sizes: the text input's, 24, 28 and 32 px at the default text size and density. */
-export const SELECT_SIZES = ["sm", "md", "lg"] as const satisfies readonly FieldSize[];
+/** The select's sizes: the text input's, 24, 28 and 32 px at the default text size and density,
+ *  and a finger's, at least 44 px at any. */
+export const SELECT_SIZES = ["sm", "md", "lg", "touch"] as const satisfies readonly FieldSize[];
 export type SelectSize = (typeof SELECT_SIZES)[number];
 
 /** **From how many options a select's list is filtered** (R165: a list of more than a few is

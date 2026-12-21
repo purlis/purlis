@@ -562,7 +562,7 @@ fn a_desktop_that_allowed_all_of_it_says_the_whole_digest_too_and_either_arms_ev
     let whole = said.whole.clone().expect("all of it allowed");
     let both = ["sentry-read", "sentry-write"];
     assert_eq!(on_the_runner(runner.path(), SENTRY, &said), both);
-    // A runner before 1.121 reads the whole digest alone.
+    // A runner before 1.122 reads the whole digest alone.
     assert_eq!(
         on_the_runner(
             runner.path(),

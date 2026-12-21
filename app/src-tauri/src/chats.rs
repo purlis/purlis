@@ -7336,7 +7336,7 @@ impl Chats {
                         without_sandbox: runner_without_sandbox,
                         runs_on: chat.runs_on.clone(),
                         // The whole digest only where all of it is allowed, so a runner before
-                        // 1.121 never arms a line refused or waiting here (#10140).
+                        // 1.122 never arms a line refused or waiting here (#10140).
                         tools_allowed: desktop_allowed.whole.clone(),
                         tools_allowed_lines: desktop_allowed.lines.clone(),
                         // The Skill studio's flag this start read (#3445): a runner arms it by

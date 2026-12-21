@@ -724,9 +724,9 @@ pub fn tools_allowed_here_unjudged(
 
 /// **What a start from a desktop says its person allowed of the chat's persona** (#4071,
 /// #10140): what a runner, where nobody can answer an Allow, arms the persona's tools by.
-/// `lines` (1.121) names each tool line allowed there by its [`line_digest`]; `whole` (1.55) is
+/// `lines` (1.122) names each tool line allowed there by its [`line_digest`]; `whole` (1.55) is
 /// the digest of the whole list, which a desktop sends only where every line and the hosts are
-/// allowed, so a runner before 1.121, which reads `whole` alone, never arms a line refused or
+/// allowed, so a runner before 1.122, which reads `whole` alone, never arms a line refused or
 /// waiting there. Neither says anything of the persona's hosts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DesktopAllowed {
@@ -735,7 +735,7 @@ pub struct DesktopAllowed {
 }
 
 impl DesktopAllowed {
-    /// The word of a desktop before 1.121: the whole list's digest alone.
+    /// The word of a desktop before 1.122: the whole list's digest alone.
     pub fn whole(digest: &str) -> Self {
         Self {
             whole: Some(digest.to_owned()),
@@ -753,7 +753,7 @@ impl DesktopAllowed {
 /// (#4071, #10140): nobody on a runner can answer an Allow, so the start says what was allowed
 /// there (`said`), held here to the persona as this runner reads it. Where it names lines, each
 /// tool whose line here has a digest it names, and no other: a line declared otherwise here than
-/// there is not armed. Where it names the whole list alone, as a desktop before 1.121 does, every
+/// there is not armed. Where it names the whole list alone, as a desktop before 1.122 does, every
 /// tool where that is the digest of the list as read here, and none otherwise. Its tools alone:
 /// its hosts stay [`in_force_here`]'s, which this never widens. Nothing of it is kept. A tool
 /// armed so is still sent nothing unless the desktop's gate passes and the person allows that run.
@@ -794,7 +794,7 @@ pub fn digest_allowed_here(
 }
 
 /// **Each tool line of `persona` the person on this machine allowed, by its digest** (#10140):
-/// what a start of it on a runner of 1.121 or later carries, so that runner arms those lines
+/// what a start of it on a runner of 1.122 or later carries, so that runner arms those lines
 /// and no other. None where no line is allowed.
 pub fn lines_allowed_here(
     root: &Path,

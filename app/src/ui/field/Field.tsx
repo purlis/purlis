@@ -18,7 +18,8 @@
  *   React Aria's state attributes, and a theme's parts reach the same attributes (ADR 0103). A
  *   screen gives a field a place (`className` for margin, width, flex, order), never a look.
  * - **Sizes** (a text input): `sm` 24, `md` 28 (the default), `lg` 32, which is only for a list's
- *   main filter field.
+ *   main filter field, and `touch` (#10100), a finger's: at least 44 px tall whatever the text
+ *   size, the phone layout's, as the button's and the list's `touch` are.
  * - **It validates inline, on blur** (N26): `validate` says what is wrong with a value, and the
  *   field says it under the box when the person leaves it, then follows their typing until it is
  *   right. A refusal from elsewhere (`error`, the core's words) is said at once. Either marks the
@@ -67,8 +68,9 @@ import { reveal } from "../reveal";
 import { Tooltip } from "../tooltip/Tooltip";
 import { useWindowLeft } from "../windowLeft";
 
-/** The text input's sizes: 24, 28 and 32 px at the default text size and density (`field.css`). */
-export const FIELD_SIZES = ["sm", "md", "lg"] as const;
+/** The text input's sizes: 24, 28 and 32 px at the default text size and density, and a finger's,
+ *  at least 44 px at any (`field.css`). */
+export const FIELD_SIZES = ["sm", "md", "lg", "touch"] as const;
 export type FieldSize = (typeof FIELD_SIZES)[number];
 
 /** The native handlers a call site hands the element typed in, as React gives them. */

@@ -60,6 +60,41 @@ impl Kind {
 /// The manifest's key for the runner image.
 pub const KEY: &str = Kind::Runner.key();
 
+/// **The label purlis's runner image says its runner contract in** (#10066, ruled 2026-12-20):
+/// `runner-image/Dockerfile` sets it to [`contract`], and an image built on it (the dev-lane
+/// image) keeps it.
+pub const CONTRACT_LABEL: &str = "dev.purlis.runner-contract";
+
+/// **What a desktop asks of its pool's runner beyond the two protocols' majors** (#10066): one
+/// more whenever a desktop needs of a runner what an older runner image cannot do, so that every
+/// pool's runner is made again at the next update. Nothing else makes a pool's runner again on
+/// an update: a newer image alone does not.
+///
+/// Raising it is the one way a release reaches the runners updates keep, so it rises with:
+///
+/// - a fix of the runner image's own security: a CVE in its base, or the base's weekly pin
+///   (`runner-image/base.json`), which carries those fixes;
+/// - any fix of the runner's security in purlis itself, the `purlis` the image runs;
+/// - any change to the plugin the image carries (`/usr/local/lib/purlis/plugin`, from
+///   `app/src-tauri/plugin`), whose skills and hooks would otherwise go stale on kept runners;
+/// - anything else a desktop needs that an older runner image cannot do.
+///
+/// Raise it, and the `runner-image/Dockerfile` label with it, in the same pull request. A test
+/// fails at each change to the Dockerfile or the plugin until `runner-image/contract.sha256` is
+/// written again, so each such change is a decision about this number.
+pub const RUNNER_CONTRACT: u16 = 1;
+
+/// **The runner contract of this build** (#10066): the session protocol's major, the host link's
+/// and [`RUNNER_CONTRACT`], as `session-1.link-1.runner-1`. A pool's runner whose image's
+/// [`CONTRACT_LABEL`] says the same is kept after an update ([`crate::pools::follow_when_needed`]).
+pub fn contract() -> String {
+    format!(
+        "session-{}.link-{}.runner-{RUNNER_CONTRACT}",
+        purlis_session_protocol::session::VERSION.major,
+        purlis_session_protocol::hostlink::VERSION.major,
+    )
+}
+
 /// **The runner image the update manifest `manifest` names for `version`**, checked with the
 /// updater's public key `pubkey` (the base64 `tauri.conf.json` carries): `None` where the
 /// manifest is of another version or names none, as a release from before #2749 does.
