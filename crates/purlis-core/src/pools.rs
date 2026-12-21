@@ -1743,8 +1743,28 @@ pub fn note_before_its_wake(
     docker: &Docker,
     name: &str,
 ) -> Result<(), Refused> {
-    let _ = (config_root, docker, name);
-    Ok(())
+    let locked = runners::lock(config_root);
+    let kept = runners::named(config_root, name)?
+        .filter(|kept| kept.draining && !kept.held)
+        .ok_or_else(|| {
+            Refused::Other(format!(
+                "no runner {name} drains unheld on this machine, so it is not woken"
+            ))
+        })?;
+    let ran = docker
+        .ran(&kept.made)
+        .map_err(|why| Refused::Other(why.0))?;
+    let Some(finished) = ran.finished.filter(|_| !ran.running) else {
+        return Err(Refused::Other(format!(
+            "runner {name} is not stopped as Docker says, so it is not woken"
+        )));
+    };
+    runners::note_locked(
+        config_root,
+        name,
+        |kept| kept.last_stop = Some(finished),
+        &locked,
+    )
 }
 
 /// What a look makes of a draining runner's container ([`drain_look`]).
@@ -1755,15 +1775,16 @@ pub enum DrainLook {
     /// Its removal began once no chat was left: it goes without being woken.
     NoChat,
     /// **It had stopped before its drain began and starts none since**, so no chat runs on it:
-    /// it is not woken, and is held where its home holds a conversation a stop before ended
-    /// ([`held_for_its_conversations`], #4633). Otherwise it stays unchecked for work a fetch
-    /// does not bring until it runs again or the person lets it go (ADR 0089, amended 2026-11-07).
+    /// it is held where its home holds a conversation a stop before ended
+    /// ([`held_for_its_conversations`], #4633). Otherwise a look wakes it to check it for work a
+    /// fetch does not bring, and drains it (#10093, ADR 0089 amended 2026-12-21).
     StoppedBefore,
-    /// **It stopped during its drain, or it may have**, so it stays with its home until the
-    /// person brings its chats' conversations back ([`bring_back`]) or discards them
-    /// ([`remove_held`]). Asking cannot say otherwise: the chats a stop
-    /// ended are not listed by the host that runs after it, so a runner a link started again
-    /// answers none.
+    /// **It stopped during its drain, or it may have**. Still stopped, its home is read as for
+    /// [`DrainLook::StoppedBefore`]: one that holds a conversation holds it, and one that holds
+    /// none is woken to be checked ([`note_before_its_wake`], #10093). Started again since, it
+    /// stays with its home until the person brings its chats' conversations back
+    /// ([`bring_back`]) or discards them ([`remove_held`]): the chats a stop ended are not
+    /// listed by the host that runs after it, so a runner a link started again answers none.
     Held,
 }
 

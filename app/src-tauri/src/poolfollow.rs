@@ -14,12 +14,14 @@
 //!   and the old one drains. A runner whose image keeps this build's runner contract is kept, with
 //!   the sign-ins in its home, until the person presses Update runner on its Pool page;
 //! - **each draining runner with no chat left is removed** ([`purlis_core::pools::drain`]),
-//!   unpaired first over a link of its own, and one that stopped during its drain is held for
-//!   the person ([`purlis_core::pools::DrainLook::Held`]), as is one that had stopped before it
-//!   or was removed outside purlis whose home holds a chat's conversation
-//!   ([`purlis_core::pools::held_for_its_conversations`], #4633). One of those two whose home
-//!   holds none cannot be checked for work a fetch does not bring without being woken, so it stays
-//!   unchecked until it runs again or the person lets it go ([`NotChecked`]);
+//!   unpaired first over a link of its own. **One found stopped has its home read first**, without
+//!   starting it ([`purlis_core::pools::held_for_its_conversations`], #4633): one whose home holds
+//!   a chat's conversation is held for the person, and one whose home holds none is woken, checked
+//!   as a running one is and drained, its sign-ins carried and its home removed (#10093, ruled
+//!   2026-12-21). One that stopped during its drain and was started again since is held
+//!   ([`purlis_core::pools::DrainLook::Held`]). One woken that does not answer, or one removed
+//!   outside purlis whose home holds no conversation, stays unchecked until it runs again or the
+//!   person lets it go ([`NotChecked`]);
 //! - **a pool of a team's own image is never moved**: its row says its runner is behind
 //!   (`crate::dockerpools::docker_pool_version`).
 //!
@@ -522,8 +524,8 @@ pub fn let_go(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum NotChecked {
-    /// Its container had stopped before its drain, and has not run since: it is there, stopped,
-    /// and is checked once it runs again.
+    /// Its container was found stopped, and did not answer once woken to be checked (#10093): it
+    /// is there, and is checked once it runs again.
     Stopped,
     /// Its container was removed outside purlis, and only its home volume is left, which nothing
     /// can check.
@@ -807,7 +809,32 @@ pub fn follow_and_drain(
             });
             continue;
         }
-        let to = match ToARunner::of_kept(machine, &kept) {
+        let at = (
+            machine.config.clone(),
+            kept.pool().to_owned(),
+            kept.name().to_owned(),
+        );
+        // One Docker no longer lists is not taken as idle on its own (#4149): Docker may only be
+        // pointing at another engine, and its chats run on where it is. One that answered its
+        // unpairing cannot be asked, and takes no chat (#4146): only its removal is left.
+        let ran = machine.ran(&kept);
+        let stopped = matches!(&ran, Ok(ran) if !ran.running);
+        let look = ran.map(|ran| purlis_core::pools::drain_look(&kept, ran));
+        // **A stopped one is woken to be checked once its home is read** (#10093, ruled
+        // 2026-12-21): with no chat's conversation there, nothing its stop ended is left to keep,
+        // so its link starts it and it is checked as a running one is. Otherwise a stopped
+        // draining runner kept its container and home after every update.
+        let wakes = !kept.unpaired
+            && stopped
+            && matches!(look, Ok(DrainLook::Held | DrainLook::StoppedBefore));
+        // Only a runner that runs, or is woken, is asked what it holds.
+        let runs = wakes || matches!(look, Ok(DrainLook::Ask) | Err(_));
+        let linked = if wakes {
+            ToARunner::of_kept_waking(machine, &kept)
+        } else {
+            ToARunner::of_kept(machine, &kept)
+        };
+        let to = match linked {
             Ok(to) => to,
             Err(why) => {
                 said.push(format!(
@@ -817,24 +844,56 @@ pub fn follow_and_drain(
                 continue;
             }
         };
-        let at = (
-            machine.config.clone(),
-            kept.pool().to_owned(),
-            kept.name().to_owned(),
-        );
-        // Nothing is woken to be asked (#2051). One Docker no longer lists is not taken as idle
-        // on its own (#4149): Docker may only be pointing at another engine, and its chats run
-        // on where it is. One that answered its unpairing cannot be asked, and takes no chat
-        // (#4146): only its removal is left.
-        let look = machine
-            .ran(&kept)
-            .map(|ran| purlis_core::pools::drain_look(&kept, ran));
-        // Only a runner that runs is asked what it holds: one stopped is not woken to be asked.
-        let runs = matches!(look, Ok(DrainLook::Ask) | Err(_));
-        let stopped_before = matches!(look, Ok(DrainLook::StoppedBefore));
         let chats = match look {
             _ if kept.unpaired => Ok(0),
-            Ok(DrainLook::Held) => {
+            Ok(DrainLook::Held | DrainLook::StoppedBefore) if wakes => {
+                let how = if matches!(look, Ok(DrainLook::StoppedBefore)) {
+                    "had stopped before its drain"
+                } else {
+                    "stopped during its drain"
+                };
+                if let Some(line) = kept_for_its_conversations(machine, &kept, how) {
+                    lock_waiting().remove(&at);
+                    lock_left().remove(&at);
+                    said.push(line);
+                    continue;
+                }
+                if let Err(why) = purlis_core::pools::note_before_its_wake(
+                    &machine.config,
+                    &machine.docker,
+                    kept.name(),
+                ) {
+                    said.push(format!(
+                        "draining runner {} {how} and was not woken to be checked, so it stays \
+                         until it runs again or is let go in Devices: {why}",
+                        kept.name()
+                    ));
+                    lock_left().insert(at, Left::NotChecked(NotChecked::Stopped));
+                    continue;
+                }
+                if stays_for_what_it_owes(machine, &kept, &at, &mut said) {
+                    lock_waiting().remove(&at);
+                    continue;
+                }
+                match chats_on(&to) {
+                    Ok(chats) => Ok(chats),
+                    // Woken or not, it did not answer: it stays unchecked, as before its wake.
+                    Err(why) => {
+                        lock_waiting().remove(&at);
+                        said.push(format!(
+                            "draining runner {} {how} and did not answer once woken, so it is \
+                             not checked and stays until it runs again or is let go in Devices: \
+                             {why}",
+                            kept.name()
+                        ));
+                        lock_left().insert(at, Left::NotChecked(NotChecked::Stopped));
+                        continue;
+                    }
+                }
+            }
+            // Stopped during its drain and started again since: what it lists says nothing of
+            // what the stop ended.
+            Ok(DrainLook::Held | DrainLook::StoppedBefore) => {
                 lock_waiting().remove(&at);
                 said.push(match purlis_core::pools::hold(&machine.config, kept.name()) {
                     Ok(()) => format!(
@@ -847,17 +906,6 @@ pub fn follow_and_drain(
                 continue;
             }
             Ok(DrainLook::NoChat) => Ok(0),
-            Ok(DrainLook::StoppedBefore) => {
-                if let Some(line) =
-                    kept_for_its_conversations(machine, &kept, "had stopped before its drain")
-                {
-                    lock_waiting().remove(&at);
-                    lock_left().remove(&at);
-                    said.push(line);
-                    continue;
-                }
-                Ok(0)
-            }
             // **What it owes is read before it is asked anything** (2026-11-26): a runner that
             // stays for it stays whatever runs there, so it is not linked to. How many chats run
             // there is then not known, so an older look's count is not said for it.
@@ -895,18 +943,7 @@ pub fn follow_and_drain(
         // **Nor with work no fetch brings** (ruled 2026-11-07): a fetch brings the branches of the
         // clones that are here, so the runner lists every repository it holds, and each is proved
         // home as a fresh runner's is. What is not stays on it, with the runner, and the Pools
-        // group says so.
-        // One that had stopped before its drain is not woken to list it (#2051): it stays,
-        // unchecked, until it runs again or the person lets it go.
-        if !kept.unpaired && stopped_before {
-            said.push(format!(
-                "draining runner {} had stopped before its drain and is not checked, so it stays \
-                 until it runs again or is let go in Devices",
-                kept.name()
-            ));
-            lock_left().insert(at, Left::NotChecked(NotChecked::Stopped));
-            continue;
-        }
+        // group says so. One stopped was woken to list it (#10093).
         if !kept.unpaired && runs {
             let left = match left_on(&to) {
                 Ok(left) => left,
