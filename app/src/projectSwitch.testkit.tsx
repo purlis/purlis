@@ -142,6 +142,10 @@ type Core = {
   /** Says `event` with `payload` to every listener of it, as the core does (the app menu's
    *  `settings-asked`, for one). */
   say: (event: string, payload?: unknown) => Promise<void>;
+  /** Names `plane`'s workspaces `names` in every `plane_sidebar` answer from now on, as a
+   *  removal or a rename leaves them: each is given no chat. Said to the window by
+   *  `planeChanged(plane, "sidebar")`. */
+  nameWorkspaces: (plane: string, names: readonly string[]) => void;
 };
 
 /** `value` with the keys of every object in it in reverse order. */
@@ -175,6 +179,7 @@ function core(shape: Shape, answers: Answers = {}): Core {
   const asked: Asked[] = [];
   let held: Promise<void> | undefined;
   let reversed = false;
+  const named = new Map<string, readonly string[]>();
   const roots = Array.from({ length: shape.projects }, (_, n) => rootOf(n));
   const chats = new Map(
     roots.map((root, n) => [root, chatsOf(root, shape, shape.chatsIn?.[n] ?? shape.chats)]),
@@ -263,14 +268,16 @@ function core(shape: Shape, answers: Answers = {}): Core {
       return { plane: given.path, ask: null };
     }
     if (cmd === "plane_sidebar") {
+      const names =
+        named.get(plane ?? "") ?? Array.from({ length: shape.workspaces }, (_, w) => `w${w}`);
       const answer = {
         root: plane ?? "",
-        workspaces: Array.from({ length: shape.workspaces }, (_, w) => ({
-          name: `w${w}`,
-          path: `${plane}/workspaces/w${w}`,
+        workspaces: names.map((name) => ({
+          name,
+          path: `${plane}/workspaces/${name}`,
           vision: "Ship it",
           todos: ["one thing", "another"],
-          chats: open.filter((one) => one.cwd === `${plane}/workspaces/w${w}`),
+          chats: open.filter((one) => one.cwd === `${plane}/workspaces/${name}`),
           colour: null,
           live: false,
         })),
@@ -379,6 +386,9 @@ function core(shape: Shape, answers: Answers = {}): Core {
     },
     reverseSidebarKeys: () => {
       reversed = true;
+    },
+    nameWorkspaces: (plane, names) => {
+      named.set(plane, names);
     },
     say: async (event, payload = null) => {
       await act(async () => {

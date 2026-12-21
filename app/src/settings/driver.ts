@@ -259,6 +259,15 @@ function without<T>(record: Readonly<Record<string, T>>, id: string): Record<str
 }
 
 /**
+ * **The drivers showing each target now**, each by the function that reads its files again
+ * (#10004, spec #9987 story 40): a write that answers after its driver has gone (Settings moved
+ * to another target, and maybe back) is dropped, and whatever shows that target now is read
+ * again, since it may have been read before the write landed. It relies on the caller keying
+ * each driver's component by its target (`SettingsTab`'s `key`), so a driver mounts per target.
+ */
+const showing = new Map<string, Set<() => void>>();
+
+/**
  * **The driver for one level**, keyed by `target` (the project, or the project and workspace):
  * a new target starts over. The level's functions are read at the time they are used, so a
  * caller need not hold them still.
@@ -285,7 +294,18 @@ export function useSettingsDriver<T>(target: string, level: Level<T>): Driver<T>
     queue.current = queue.current.then(work, work);
   }, []);
 
+  /** The target this driver shows now: `undefined` once it is gone. */
+  const shown = useRef<string | undefined>(target);
+  /**
+   * Reads the files again. **A driver whose target it no longer shows reads nothing** (story
+   * 40): whatever shows that target now reads it instead. So a write, landed or refused, that
+   * answers after its driver has gone has that target's page read again, wherever it is shown.
+   */
   const readFiles = useCallback((): Promise<void> => {
+    if (shown.current !== target) {
+      for (const readAgain of showing.get(target) ?? []) readAgain();
+      return Promise.resolve();
+    }
     const mine = ++reading.current;
     return latest.current
       .read()
@@ -296,13 +316,22 @@ export function useSettingsDriver<T>(target: string, level: Level<T>): Driver<T>
         setNow(said);
         latest.current.inForce();
       });
-    // The target is what a read is of.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target]);
 
   useEffect(() => {
     void readFiles();
   }, [readFiles]);
+  useEffect(() => {
+    shown.current = target;
+    const readAgain = () => enqueue(readFiles);
+    const here = showing.get(target) ?? new Set();
+    showing.set(target, here.add(readAgain));
+    return () => {
+      shown.current = undefined;
+      here.delete(readAgain);
+      if (here.size === 0) showing.delete(target);
+    };
+  }, [target, enqueue, readFiles]);
   const changes = usePlaneChanged([plane], SETTINGS);
   useEffect(() => {
     if (changes > 0) enqueue(readFiles);
@@ -311,17 +340,20 @@ export function useSettingsDriver<T>(target: string, level: Level<T>): Driver<T>
   /** What a write left the level as: what the next one is made against, and what is shown. */
   const took = useCallback(
     (saved: T) => {
-      held.current = saved;
-      setNow({ ok: saved });
-      latest.current.inForce();
       // The window keeps of its surveyed panels, views and themes what is on here, and the
-      // theme and colour it draws while this is in front.
+      // theme and colour it draws while this is in front: told of every write that landed.
       extensionsChanged(plane);
       projectThemeChanged(plane);
       // What Back's chat offers may depend on it: a change only a chat's next start takes.
       tellWritten();
+      // **A write for a target no longer shown here is dropped** (story 40): what shows that
+      // target now reads it again instead (`readFiles`).
+      if (shown.current !== target) return void readFiles();
+      held.current = saved;
+      setNow({ ok: saved });
+      latest.current.inForce();
     },
-    [plane],
+    [plane, target, readFiles],
   );
 
   /** Writes `edits` to `which` for `id`; answers whether the core wrote them. */
