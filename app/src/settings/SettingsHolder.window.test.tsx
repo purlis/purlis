@@ -131,6 +131,13 @@ const RAISE = "press_elsewhere";
 
 const cover = () => screen.queryByRole("region", { name: "Settings" });
 
+/** The project in front, by its name on the rail: the one Settings shows. */
+const inFront = () =>
+  within(stripNamed("Projects"))
+    .getAllByRole("tab")
+    .find((tab) => tab.getAttribute("aria-selected") === "true")
+    ?.getAttribute("aria-label");
+
 describe("in a tab window", () => {
   it("says so when the holder could not be asked", async () => {
     const { say } = await aTabWindow(() => {
@@ -229,12 +236,7 @@ describe("in the window holding the project", () => {
 
     await waitFor(() => expect(cover()).not.toBeNull());
     expect(levelShown(cover() as HTMLElement)).toBe("workspace");
-    expect(
-      within(stripNamed("Projects"))
-        .getAllByRole("tab")
-        .find((tab) => tab.getAttribute("aria-selected") === "true")
-        ?.getAttribute("aria-label"),
-    ).toBe("project-1");
+    expect(inFront()).toBe("project-1");
   }, 60_000);
 
   it("with something open over it, Settings shows once it is closed", async () => {
@@ -283,6 +285,49 @@ describe("in the window holding the project", () => {
 
     expect(cover()).toBe(shown);
     expect(levelShown(cover() as HTMLElement)).toBe("project");
+  }, 60_000);
+
+  /** What ⌘, in a tab window of project `n` asks. */
+  const plainAsk = (n: number): SettingsInHolder => ({
+    level: "project",
+    plane: rootOf(n),
+    workspace: null,
+    link: null,
+    origin: null,
+  });
+
+  it("⌘, from another project's tab window shows that project's Settings", async () => {
+    const core = await aWindow({ projects: 2, chats: 1, workspaces: 1 }, SETTINGS);
+    await core.say("settings-asked-here", plainAsk(0));
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(inFront()).toBe("project-0");
+
+    await core.say("settings-asked-here", plainAsk(1));
+    expect(cover()).not.toBeNull();
+    await settled(core.asked);
+
+    await waitFor(() => expect(inFront()).toBe("project-1"));
+    expect(cover()).not.toBeNull();
+    expect(levelShown(cover() as HTMLElement)).toBe("project");
+  }, 60_000);
+
+  it("⌘, from a tab window is read against the project Settings shows now, not the one it opened on", async () => {
+    const core = await aWindow({ projects: 2, chats: 1, workspaces: 1 }, SETTINGS);
+    await core.say("settings-asked-here", plainAsk(0));
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    // The rail moves Settings to the other project.
+    fireEvent.click(within(stripNamed("Projects")).getByRole("tab", { name: "project-1" }));
+    await settled(core.asked);
+    expect(inFront()).toBe("project-1");
+    expect(cover()).not.toBeNull();
+
+    await core.say("settings-asked-here", plainAsk(0));
+    await settled(core.asked);
+
+    await waitFor(() => expect(inFront()).toBe("project-0"));
+    expect(cover()).not.toBeNull();
   }, 60_000);
 
   it("⌘, from a tab window while Settings shows for a chat keeps Back to it", async () => {

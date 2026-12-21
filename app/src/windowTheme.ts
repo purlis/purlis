@@ -3,7 +3,7 @@
 
 import { useEffect } from "react";
 import type { PlaneId } from "./bindings";
-import { drawThemeFor } from "./Extensions";
+import { drawThemeFor, drawYourTheme } from "./Extensions";
 
 /** What the project in front says of the theme the window draws, and whether Settings shows. */
 export type WindowThemeAt = {
@@ -35,7 +35,8 @@ export type WindowThemeAt = {
  * **While Settings shows, the window is drawn in your own theme** (#10007, spec #9987 § Theme,
  * story 27), title bar and rail included, as it is with no project in front: a project's theme
  * can never disguise a setting. The Theme and Appearance groups preview a level's theme in their
- * own cards. Leaving Settings draws the project's again.
+ * own cards. Leaving Settings draws the project's again. Why the project's extensions could not
+ * be read stays said meanwhile.
  */
 export function useWindowTheme({
   inFront,
@@ -47,7 +48,12 @@ export function useWindowTheme({
   settingsShows,
 }: WindowThemeAt): void {
   useEffect(() => {
-    if (settingsShows) void drawThemeFor("every");
+    if (settingsShows)
+      void drawYourTheme(
+        inFront !== undefined && on === undefined && unread !== undefined && pick !== undefined
+          ? { plane: inFront, pick, why: unread }
+          : undefined,
+      );
     else if (inFront === undefined) {
       if (!restoring) void drawThemeFor("every");
     } else if (on !== undefined && pick !== undefined)

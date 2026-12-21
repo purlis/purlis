@@ -1417,7 +1417,9 @@ function App() {
       const asked = Date.now();
       const tryNow = () => {
         settingsWaiting.current = undefined;
-        if (slot === null || !slot.isConnected || !drawnOverTheWindow(slot)) return show();
+        // The slot is drawn unconditionally for as long as the window is, and this wait is
+        // cleared as the window goes, so it is never out of the document here with a dialog up.
+        if (!drawnOverTheWindow(slot)) return show();
         const waited = Date.now() - asked;
         // Looked at often while a press's own surface closes, then seldom while a dialog is
         // answered: a tab window's ask may wait for as long as the person takes.
@@ -1463,9 +1465,17 @@ function App() {
     // hears nothing: caught where it is made, so the refusal is never an unhandled rejection.
     const listening = listen<SettingsInHolder>(SETTINGS_ASKED_HERE, ({ payload }) => {
       if (!planesNow.current.includes(payload.plane)) return;
-      // **⌘, there while Settings shows here raises it, never changes it** (story 69): the
-      // window has come forward, and what shows, Back included, stays. A link still lands.
-      if (settingsNow.current.shows && payload.link === null && payload.origin === null) return;
+      // **⌘, there while Settings shows that project here raises it, never changes it** (story
+      // 69): the window has come forward, and what shows, Back included, stays. A link still
+      // lands, and so does another project's ⌘,. The project shown is the one in front, which a
+      // rail press moves without a new way in (`settings.plane` stays the one asked for).
+      if (
+        settingsNow.current.shows &&
+        payload.plane === inFrontNow.current &&
+        payload.link === null &&
+        payload.origin === null
+      )
+        return;
       showHere(fromTheTabWindow(payload), payload.plane, Number.POSITIVE_INFINITY);
     }).catch(() => undefined);
     return () => {

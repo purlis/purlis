@@ -493,6 +493,25 @@ export function drawThemeFor(
   unread?: string,
 ) {
   sayTheUnread(unread, pick, at?.plane);
+  return drawFor(on, pick, at);
+}
+
+/**
+ * Draws your own theme over the window while Settings shows (#10007), as with no project in
+ * front. `unread` is the project in front's, whose Notice stays said: Settings is where the
+ * person puts it right.
+ */
+export function drawYourTheme(unread?: { plane: PlaneId; pick: string | null; why: string }) {
+  sayTheUnread(unread?.why, unread?.pick ?? null, unread?.plane);
+  return drawFor("every", null);
+}
+
+/** Draws the theme {@link drawThemeFor} and {@link drawYourTheme} ask for. */
+function drawFor(
+  on: ReadonlySet<string> | "every",
+  pick: string | null,
+  at?: { plane: PlaneId; workspace?: string },
+) {
   const next = at === undefined ? null : { plane: at.plane, workspace: at.workspace ?? null };
   // A switch to another workspace (or project) repaints with a short crossfade; the first draw
   // of the launch is at once.

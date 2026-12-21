@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { forgetExtensionThemes } from "../Extensions";
+import { extensionsChanged, forgetExtensionsOn } from "../extensionsOn";
 import { forgetProjectThemes } from "../projectTheme";
 import { aWindow, rootOf, settled, type Answers } from "../projectSwitch.testkit";
 import {
@@ -18,6 +19,7 @@ import {
   type Token,
   WORKSPACE_COLOURS,
 } from "../theme/theme";
+import { aboutThisMachine, sayAboutThisMachine } from "../windowprefs";
 import { forgetEntering } from "./entering";
 import { forgetGroups } from "./links";
 import { showSettings } from "./show";
@@ -39,9 +41,11 @@ beforeEach(() => {
   forgetGroups();
   forgetExtensionThemes();
   forgetProjectThemes();
+  forgetExtensionsOn();
 });
 afterEach(() => {
   cleanup();
+  sayAboutThisMachine("extensions unread", undefined);
   clearMocks();
 });
 
@@ -108,5 +112,39 @@ describe("while Settings shows", () => {
     fireEvent.click(within(cover() as HTMLElement).getByRole("button", { name: "Done" }));
     await settled(asked);
     await waitFor(() => expect(onTheWindow()).toBe(tintedHere));
+  }, 60_000);
+
+  it("why the project's extensions were not read is still said, until they are read", async () => {
+    let refused = true;
+    const { asked } = await aWindow(
+      { projects: 1, chats: 1, workspaces: 1 },
+      {
+        ...ANSWERS,
+        extensions_on: () => {
+          if (refused) throw new Error("the record is unreadable");
+          return [];
+        },
+      },
+    );
+    const unread = () => aboutThisMachine().filter((one) => one.subject === "extensions unread");
+    // Asked once more before the window says so.
+    await waitFor(() => expect(unread()).toHaveLength(1), { timeout: 5_000 });
+    const said = unread()[0];
+    expect(said.readAgain).toBe(rootOf(0));
+
+    act(() => showSettings({ level: "project", plane: rootOf(0) }));
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    await waitFor(() => expect(drawn(DEFAULT_THEME)).toBe(true));
+
+    // The same line, with its Read again: Settings is where the person puts it right.
+    expect(unread()).toEqual([said]);
+
+    refused = false;
+    act(() => extensionsChanged(rootOf(0)));
+    await settled(asked);
+    await waitFor(() => expect(unread()).toEqual([]));
+    expect(cover()).not.toBeNull();
+    expect(drawn(DEFAULT_THEME)).toBe(true);
   }, 60_000);
 });
