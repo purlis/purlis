@@ -575,6 +575,58 @@ fn always_writes_the_one_line_and_allows_it_here() {
     );
 }
 
+/// #10138: Always keeps the line it writes in the shape of lines, so a line a policy locks now
+/// keeps the state kept for it, and lifting the policy brings it back.
+#[test]
+fn always_under_a_lock_on_persona_tools_keeps_the_state_of_each_line_it_did_not_write() {
+    let dir = project(
+        "[sandbox]\nmode = \"on\"\n\n[sandbox.personas.qa]\nhosts = [\"10.0.0.5:6443\"]\n\
+         tools = { sentry-read = { program = \"sentry-cli\", vault = \"qa\", as = \
+         \"SENTRY_TOKEN env\", key = \"username\" } }\n",
+    );
+    let root = dir.path();
+    let qa = |root: &Path| {
+        sandbox::persona::shown(root)
+            .into_iter()
+            .find(|one| one.persona == "qa")
+            .expect("declared")
+    };
+    sandbox::persona::allow_all(root, &qa(root)).expect("allowed");
+    let locks = Locks::parse(
+        r#"{"sandbox": {"persona-tools": false}}"#,
+        Path::new("/etc/purlis/policy.json"),
+    );
+    let with = |text: &str| -> Result<String, String> {
+        Ok(text.replace(
+            "key = \"username\" } }",
+            "key = \"username\" }, other-read = { program = \"sentry-cli\", vault = \"qa\", \
+             as = \"SENTRY_TOKEN env\", key = \"password\" } }",
+        ))
+    };
+    let line = Line {
+        persona: "qa",
+        vault: "qa",
+        vault_too: false,
+        with: &with,
+    };
+    written(root, &locks, &line, 7, &|_, _| Ok(())).expect("written");
+    assert!(file_of(root).contains("other-read"), "{}", file_of(root));
+    // The lock lifts.
+    let now = qa(root);
+    let state = |name: &str| {
+        now.lines
+            .iter()
+            .find(|line| line.tool.name == name)
+            .map(|line| line.state)
+    };
+    assert_eq!(
+        state("sentry-read"),
+        Some(sandbox::persona::LineState::Allowed),
+        "the line allowed before the lock is allowed again"
+    );
+    assert_eq!(now.standing, sandbox::persona::Standing::Allowed);
+}
+
 #[test]
 fn always_is_not_offered_while_the_personas_list_waits_for_an_allow() {
     let dir = project(
