@@ -61,12 +61,98 @@ const SCHEME = String.raw`\p{L}[\p{L}\p{N}+.-]*:\/\/`;
 const WEB = new RegExp(String.raw`(?<![\p{L}\p{N}+.-])${SCHEME}[^\s<>"'${"`"}\p{Cc}]+`, "giu");
 
 /**
- * **A chat's number** (#6217): the word `chat` and a number, as a word of its own. A bare `#641`
- * is an issue's number and never a chat, and a title never links: the core looks the number up
- * in the pane's project, and one no chat there had is no link. At most nine digits and no leading
- * zero, as the core reads one (`panelinks/chat.rs`, `MOST_DIGITS`).
+ * **What a list of numbers names**, by the word that opens it (#10155): chats, issues, or pull
+ * and merge requests (`change`).
  */
-const CHAT = /(?<![\p{L}\p{N}_#/.-])[Cc]hat [1-9]\d{0,8}(?![\p{L}\p{N}_])/gu;
+type ListKind = "chat" | "issue" | "change";
+
+/**
+ * **A list's opening word** (#6217, #10155), as a word of its own, then one space and a number:
+ * `chat`/`chats`; `issue`/`issues`; `PR`/`PRs`, `MR`/`MRs`, `pull request(s)` and
+ * `merge request(s)`; each lower case or capitalised as a sentence starts it. Not after a
+ * letter, a digit, `#`, `/`, `.` or `-`, so the middle of a word, a path or a key (`PR-1234`)
+ * opens none, and a count (`3 PRs`, `3 PRs 2 days ago`) opens none: a word after a number and a
+ * blank counts, and names no list.
+ */
+const LIST_HEAD =
+  /(?<![\p{L}\p{N}_#/.-]|\d )(?:(?<chat>[Cc]hats?)|(?<issue>[Ii]ssues?)|(?<change>PRs?|MRs?|[Pp]ull [Rr]equests?|[Mm]erge [Rr]equests?)) (?=#?[1-9])/gu;
+
+/**
+ * **A number in a list**: at most nine digits and no leading zero, as the core reads one
+ * (`panelinks/chat.rs` and `panelinks/issue.rs`, `MOST_DIGITS`), as a word of its own and not
+ * a version's, a decimal's or a large number's first part (`1.97`, `125,719`). An issue's or a request's may be written
+ * `#7949`; a chat's never is: a bare `#641` is an issue's number, never a chat.
+ */
+const LISTED = /(?<hash>#?)(?<number>[1-9]\d{0,8})(?![\p{L}\p{N}_#]|[.,]\d)/uy;
+
+/** What goes between two numbers of a list: `, `, ` and `, `, and `, ` or `, `, or `, ` & `, `/`. */
+const BETWEEN = /(?:,? (?:and|or|&) |, |\/)/uy;
+
+/** A list's number: where its digits (with a `#` written before them) start and end, the
+ *  number, and whether it was written `#N`. */
+type Listed = { start: number; end: number; number: string; hash: boolean };
+
+/** **A list of numbers** in a line: its kind, where its word starts, and its numbers, in order. */
+type NumberList = { kind: ListKind; start: number; numbers: Listed[] };
+
+/**
+ * **The lists of numbers in `line`** (#10155): a word ({@link LIST_HEAD}), then numbers
+ * ({@link LISTED}) with what goes between them ({@link BETWEEN}), to the first thing that is
+ * neither. A list's kind is its word's, and it never changes partway: `chat 5 and PR 6` is two
+ * lists.
+ */
+function listsIn(line: string): NumberList[] {
+  const lists: NumberList[] = [];
+  for (const head of line.matchAll(LIST_HEAD)) {
+    const groups = head.groups ?? {};
+    const kind: ListKind =
+      groups.chat !== undefined ? "chat" : groups.issue !== undefined ? "issue" : "change";
+    const numbers: Listed[] = [];
+    let at = head.index + head[0].length;
+    for (;;) {
+      LISTED.lastIndex = at;
+      const one = LISTED.exec(line);
+      const hash = one?.groups?.hash === "#";
+      // A chat's number is never written `#641`.
+      if (one === null || (hash && kind === "chat")) break;
+      numbers.push({ start: at, end: LISTED.lastIndex, number: one.groups?.number ?? "", hash });
+      BETWEEN.lastIndex = LISTED.lastIndex;
+      if (BETWEEN.exec(line) === null) break;
+      at = BETWEEN.lastIndex;
+    }
+    if (numbers.length > 0) lists.push({ kind, start: head.index, numbers });
+  }
+  return lists;
+}
+
+/**
+ * **A listed number as the core is handed it** (#10155): `chat 582` for a chat, `#7949` for an
+ * issue and `!7949` for a pull or merge request, GitLab's own way of writing one, which the
+ * core opens as the request on either forge. The core's readers keep the one form each.
+ */
+const asTheCoreReads = (kind: ListKind, number: string): LinkCandidate =>
+  kind === "chat"
+    ? { kind: "chat", text: `chat ${number}` }
+    : { kind: "issue", text: `${kind === "issue" ? "#" : "!"}${number}` };
+
+/**
+ * **The candidates a list stands for**: each number written bare, the first with the list's
+ * word before it, as `chat 641` alone always linked, the rest the number alone. One written
+ * `#7949` is no candidate here: it is an issue's number as it stands ({@link ISSUE}).
+ */
+function listedIn(list: NumberList, from = 0): Found[] {
+  return list.numbers.slice(from).flatMap((one, at) => {
+    if (one.hash) return [];
+    const start = at + from === 0 ? list.start : one.start;
+    return [{ ...asTheCoreReads(list.kind, one.number), start, end: one.end }];
+  });
+}
+
+/** Where a list ends: just past its last number. */
+const listEnd = (list: NumberList) => list.numbers[list.numbers.length - 1].end;
+
+/** A path's words that are only numbers and slashes (`125/719`): inside a list, its numbers. */
+const NUMBERS_AND_SLASHES = /^\d+(?:\/\d+)+$/u;
 
 /**
  * **An issue or pull request's number** (#6223): `#6223`, or `owner/repo#6223` (a GitLab group may
@@ -128,11 +214,13 @@ const FILE_ADDRESS = /^file:/iu;
 /**
  * **The candidates in `line`**, left to right: addresses (`scheme://…`, a `file://` one a file),
  * then issue and pull request numbers outside them (`#6223`, `owner/repo#6223`, #6223), then file
- * paths outside both, with the punctuation a sentence puts after one left out, then chats'
- * numbers (`chat 641`, #6217) outside all of them.
+ * paths outside both, with the punctuation a sentence puts after one left out, then the numbers
+ * of lists (`chat 641`, `chats 125, 719, 582`, `PRs 7949 and 7969`; #6217, #10155) outside all
+ * of them, each number a candidate of its own.
  */
 export function candidatesIn(line: string): Found[] {
   const found: Found[] = [];
+  const lists = listsIn(line);
   for (const match of line.matchAll(WEB)) {
     const text = balanced(match[0].replace(TRAILING, ""));
     if (text.length === 0) continue;
@@ -158,16 +246,17 @@ export function candidatesIn(line: string): Found[] {
     const end = start + text.length;
     if (text.length === 0 || !readsAsAPath(text)) continue;
     if (addresses.some((one) => start < one.end && end > one.start)) continue;
+    // `chats 125/719` is two numbers of a list, not a path.
+    const inAList = lists.some((list) => start >= list.start && end <= listEnd(list));
+    if (inAList && NUMBERS_AND_SLASHES.test(text)) continue;
     found.push({ kind: "file", text, start, end });
     paths += 1;
   }
   const before = [...found];
-  for (const match of line.matchAll(CHAT)) {
-    const start = match.index;
-    const end = start + match[0].length;
+  for (const one of lists.flatMap((list) => listedIn(list))) {
     // Words inside an address or a path are theirs.
-    if (before.some((one) => start < one.end && end > one.start)) continue;
-    found.push({ kind: "chat", text: match[0], start, end });
+    if (before.some((had) => one.start < had.end && one.end > had.start)) continue;
+    found.push(one);
   }
   return found.sort((a, b) => a.start - b.start);
 }
@@ -550,19 +639,21 @@ const endsInItsNumber = (one: Found) =>
 const OPENS_WITH_A_NUMBER = /^#\d+(?![\p{L}\p{N}_-])/u;
 
 /**
- * **Whether `last`, a candidate that reaches a joint, goes on as `whole` into `next`**, the words
- * past the joint: `whole` is read from the same start, is of the same kind and reaches past the
+ * **Whether `last`, a candidate that reaches the joint at `at` of the line's `text`, goes on as
+ * `whole` into the words past it**: `whole` is read from the same start, is of the same kind and reaches past the
  * joint, and the join takes in nothing that reads as words of their own. Nothing either side of
  * the joint a link does not go on with ({@link GOES_ON_WITH}: a frame's border, a bullet, a
  * marker), no digits onto a number ({@link endsInItsNumber}),
  * no issue's number (`#12`) onto an address as its fragment, and no second `/` after one.
  */
-function goesOn(last: Found, whole: Found, at: number, next: string): boolean {
+function goesOn(last: Found, whole: Found, at: number, text: string): boolean {
   if (whole.start !== 0 || whole.kind !== last.kind) return false;
   if (last.start + whole.end <= at) return false;
-  // Both sides of the joint, and every character taken on past it, are a link's.
-  const joint = at - last.start;
-  if (!goesOnWith(whole.text.slice(joint - 1))) return false;
+  // Both sides of the joint, and every character taken on past it, are a link's: read from the
+  // line, as a listed number's text is the core's form (`chat 582`), not its words.
+  const words = text.slice(last.start, last.start + whole.end);
+  const next = text.slice(at);
+  if (!goesOnWith(words.slice(at - last.start - 1))) return false;
   if (endsInItsNumber(last) && /^\d/u.test(next)) return false;
   if (OPENS_WITH_A_NUMBER.test(next)) return false;
   return !(last.text.endsWith("/") && next.startsWith("/"));
@@ -589,7 +680,7 @@ function candidatesAcross(line: Wrapped): Found[] {
     const last = found.at(-1);
     if (last !== undefined && last.end === from) {
       const [whole] = candidatesIn(line.text.slice(last.start, to));
-      if (whole !== undefined && goesOn(last, whole, from, line.text.slice(from))) {
+      if (whole !== undefined && goesOn(last, whole, from, line.text)) {
         const end = last.start + whole.end;
         found.pop();
         const pieces = [...(last.pieces ?? [last]), ...here.filter((one) => one.start < end)];
@@ -603,6 +694,84 @@ function candidatesAcross(line: Wrapped): Found[] {
     found.push(...here);
   }
   return found;
+}
+
+/** A list's kind as a word that opens one, for reading the numbers it goes on with. */
+const WORD_OF: Record<ListKind, string> = { chat: "chats", issue: "issues", change: "PRs" };
+
+/** What may end a line inside a list, after its last number: a separator, its blank cut off. */
+const ENDS_OPEN = /^(?:,|,? (?:and|or|&)|\/)?$/u;
+
+/** A numbered list item's number at a row's start (`1. `, `12) `), which goes on with no list. */
+const AN_ITEMS_NUMBER = /^[.)](?:\s|$)/u;
+
+/**
+ * **The list `line` goes on with from the line before it** (#10155, ADR 0132 as amended
+ * 2026-12-21), in `line`'s own places: where the line before, past its last list's last number,
+ * holds nothing but a separator (`chats 125, 719,` then `582 and 601`), or ends on the number
+ * itself and `line` opens with a separator (`chats 125, 719` then `, 582`). Only the numbers it
+ * opens with are read, each where it stands, and a list read so goes on again into the line
+ * after, to at most {@link MOST_ROWS} lines back. A harness that wraps its words itself breaks
+ * a list at a blank, where no row reaches the pane's edge, so this reads across any line break
+ * the program wrote on the normal screen: it joins no words, and only names what a number is.
+ * Never on the alternate screen, never into a numbered item (`1. `), and never where the line
+ * before was cut.
+ */
+function goingOn(
+  pane: Terminal,
+  line: Wrapped,
+  nothing: DrawsNothing,
+  back = MOST_ROWS,
+): NumberList | undefined {
+  if (back <= 0 || line.cutBefore || line.first === 0) return undefined;
+  if (pane.buffer.active.type === "alternate") return undefined;
+  const lead = /^\s*/u.exec(line.text)?.[0].length ?? 0;
+  const opens = line.text.slice(lead);
+  // Only a line that opens with a number or a separator can go on with a list.
+  if (!/^(?:#?[1-9]|[,/&]|and |or )/u.test(opens)) return undefined;
+  const before = lineAt(pane, line.first - 1, nothing);
+  if (before === undefined || before.last >= line.first) return undefined;
+  const lists = listsIn(before.text);
+  const carried = goingOn(pane, before, nothing, back - rowsIn(before));
+  if (carried !== undefined) lists.push(carried);
+  const last = lists.reduce<NumberList | undefined>(
+    (latest, one) => (latest === undefined || listEnd(one) > listEnd(latest) ? one : latest),
+    undefined,
+  );
+  if (last === undefined) return undefined;
+  const rest = before.text.slice(listEnd(last)).trimEnd();
+  if (!ENDS_OPEN.test(rest)) return undefined;
+  // The list read again as one: its word and a number, what ended the line before, and this one.
+  const joiner = rest.endsWith("/") || /^[,/]/u.test(opens) ? "" : " ";
+  const head = `${WORD_OF[last.kind]} 1${rest}${joiner}`;
+  const [whole] = listsIn(`${head}${opens}`);
+  if (whole?.start !== 0) return undefined;
+  const numbers = whole.numbers.slice(1).map((one) => ({
+    ...one,
+    start: one.start - head.length + lead,
+    end: one.end - head.length + lead,
+  }));
+  const first = numbers.at(0);
+  if (first === undefined) return undefined;
+  // `1. ` opening a row is the next item of a numbered list, not a list's number.
+  if (first.start === lead && AN_ITEMS_NUMBER.test(line.text.slice(first.end))) return undefined;
+  return { kind: last.kind, start: first.start, numbers };
+}
+
+/** **The candidates of `line`** as the pane links them: read across its joints
+ *  ({@link candidatesAcross}), and the numbers of a list it goes on with from the line before
+ *  ({@link goingOn}), each a candidate of its own, where nothing else is. */
+function candidatesOf(pane: Terminal, line: Wrapped, nothing: DrawsNothing): Found[] {
+  const found = candidatesAcross(line);
+  const list = goingOn(pane, line, nothing);
+  if (list === undefined) return found;
+  const more = list.numbers.flatMap((one) =>
+    one.hash ? [] : [{ ...asTheCoreReads(list.kind, one.number), start: one.start, end: one.end }],
+  );
+  const free = more.filter((one) =>
+    found.every((had) => one.start >= had.end || one.end <= had.start),
+  );
+  return [...found, ...free].sort((a, b) => a.start - b.start);
 }
 
 /** Whether `found` runs off the part of its line read: it would open cut short. */
@@ -1362,7 +1531,7 @@ export function linkPane(pane: Terminal, hands: LinkHands): LinkedPane {
           !cells.some((cell) => markedHere.some((one) => covers(one, cell.x, cell.y)))
         );
       };
-      const onRow = candidatesAcross(wrapped).filter(onTheRow);
+      const onRow = candidatesOf(pane, wrapped, hands.core.drawsNothing).filter(onTheRow);
       if (onRow.length === 0) return give(undefined);
       void Promise.all(onRow.map((found) => answeredWithPieces(found, onTheRow, seenOf))).then(
         (answered) => {
@@ -1475,7 +1644,7 @@ function onScreenNewestFirst(pane: Terminal, marked: Marked[], nothing: DrawsNot
         place: placeOf(pane, first.x, first.y, width),
       };
     };
-    for (const one of candidatesAcross(wrapped)) {
+    for (const one of candidatesOf(pane, wrapped, nothing)) {
       const shown = shownAs(one);
       if (shown === undefined) continue;
       const pieces = one.pieces?.flatMap((piece) => shownAs(piece) ?? []);
