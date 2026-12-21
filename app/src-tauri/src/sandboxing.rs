@@ -1025,6 +1025,8 @@ pub(crate) fn keeping_events_for_tests(
     planes.recording_events(Some(events))
 }
 
+/// Whether something of `persona`'s waits for the person's Allow in the project at `root`: its
+/// hosts or any one of its tool lines (#10138), so its arrival Notice stands.
 pub(crate) fn persona_hosts_wait(root: &std::path::Path, persona: Option<&str>) -> bool {
     let Some(persona) = persona else {
         return false;

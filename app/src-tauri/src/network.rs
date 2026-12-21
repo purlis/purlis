@@ -771,7 +771,8 @@ fn chat_network_of(
 }
 
 /// The hosts a chat as `persona` reaches as that persona's in the project at `root`: those a
-/// start there arms it with.
+/// start there arms it with ([`sandbox::persona::Shown::armed_hosts`]), whatever its tool lines'
+/// states.
 fn persona_reach(
     root: &Path,
     plane: &sandbox::Plane,
@@ -783,8 +784,8 @@ fn persona_reach(
     };
     sandbox::persona::shown_in(root, plane, locks)
         .into_iter()
-        .filter(|one| one.persona == persona && one.allowed())
-        .flat_map(|one| one.hosts)
+        .filter(|one| one.persona == persona)
+        .flat_map(|one| one.armed_hosts())
         .map(|host| host.to_string())
         .collect()
 }
