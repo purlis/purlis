@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797661250364,
+  "lastUpdate": 1797836278539,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -40238,6 +40238,124 @@ window.BENCHMARK_DATA = {
             "value": 348,
             "unit": "ms",
             "extra": "median of 10 switches: 376, 335, 326, 351, 339, 352, 338, 363, 345, 381 ms; worst 381 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide",
+            "email": "aaron.yor@gmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "07dd23d4b02e860858d80f3828d84eeb193e9c88",
+          "message": "A runner chat's undeclared program shows its declaring line in a Notice (#9736) (#10030)\n\n* Tests: a runner tells its desktop of an undeclared program, and the window's line is built from checked fields (#9736)\n\nRed by reasoning: Heard::Undeclared, brokered::undeclared and settings::declaring do not\nexist on main.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* A runner tells its desktop of a run its persona declares no tool for, and the core builds the declaring line from checked fields (#9736)\n\nThe runner's host refused a secret exec of an undeclared program with text only. It now\ntells its desktop, on the hook-line channel it already uses, a new line kind naming the\npersona, the program's file name, the vault and each hand-over: names only, never a value\nor an argument. A window older than it drops the kind, as with Heard::Committed.\n\nsettings::declaring builds the line from that report alone. Each field is checked by the\nrules a declaration is read with; one that fails is left out with a fixed sentence that\nrepeats nothing of it. The line is read back through tools::keyed and shown only where it\nreads as exactly the reported tool.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* Tests: the desktop hears an undeclared run from its chat's own runner, and the chat's pane shows its line (#9736)\n\nRed by reasoning: Hooks::when_undeclared, stuck::undeclared_shown, Noticed::undeclared and\nUndeclaredProgramNotice do not exist on main.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* A runner chat's undeclared program shows its declaring line in a Notice on the chat's pane (#9736)\n\nThe desktop hears the runner's new line only from the host the chat runs on, takes the\npersona from its own record of the chat (and shows nothing where the runner names another),\nand builds the line with settings::declaring. Only the newest is kept per chat, with the\nchat's other standing facts, and told only when it changed, so a runner cannot stack\nNotices. The pane's Notice says why, shows the line and the table and file it goes in, and\noffers Copy the line, Open Sandbox settings and Dismiss. No Run grant (#5234 stays closed).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* rustfmt the new tests and the declaring module (#9736)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* The undeclared program's Notice says once why there is no line, and its With The Line baselines (#9736)\n\nWhere the core left the program or vault out, its own sentence already says there is no\nline, so the Notice's general one is left out. Baselines for the With The Line story are\ntaken from run 50473650930 (story-baselines-pull.mjs). The No Line To Show pictures follow\nfrom the next run, since this change moves them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* No Line To Show baselines for the undeclared program's Notice (#9736)\n\nTaken from run 50476992065 with story-baselines-pull.mjs, after the copy fix moved them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* Review fixes for the undeclared program's Notice (#9736)\n\n- The line goes under the persona whose tools the chat runs with by the app's record, never\n  the one it was started as; a report naming any other draws nothing.\n- No line for a program ADR 0112 offers no Run grant (tools::not_for_a_run_grant, now\n  public), nor for a vault the persona may not use here, judged by brokered::authorise.\n- Every left-out field gets a fixed sentence; a refused program's name is not repeated.\n- tools::plain_name is the one plainness test; a vault name is held to tools::MOST_NAME.\n- A report within two seconds of the last one taken for a chat is dropped before it is read.\n- Dismiss holds for as long as the window runs, so a pane that comes back keeps it away.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R2K91BH39HPN0E1X8KJFT\nPurlis-Persona: steward\n\n* The undeclared program's Notice opens Settings through showSettingsLink (#9736)\n\nMain's settings cutover (#10025) replaced askSettingsLink with the window's one funnel,\nshowSettingsLink; the Notice and its test move onto it, with the chat as the origin as\nChatNotices gives it. No behaviour changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA7WR7MMAX3B2TSXB4E7RAJA\nPurlis-Persona: steward\n\n* Prettier's layout for the undeclared Notice's Settings assertion (#9736)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA7WR7MMAX3B2TSXB4E7RAJA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-20T05:50:48Z",
+          "url": "https://github.com/purlis/purlis/commit/07dd23d4b02e860858d80f3828d84eeb193e9c88"
+        },
+        "date": 1797836261442,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 42, 41, 42, 41, 44, 39, 40, 41, 40 ms; worst 48 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 45, 42, 46, 43, 43, 45, 44, 42, 45 ms; worst 58 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 47, 50, 50, 51, 53, 51, 55, 54, 47 ms; worst 55 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 51, 49, 47, 52, 50, 49, 67, 50, 50 ms; worst 67 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 41, 41, 56, 44, 40, 42, 42, 39, 41 ms; worst 56 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 314,
+            "unit": "ms",
+            "extra": "median of 10 switches: 311, 311, 315, 325, 321, 313, 315, 309, 304, 332 ms; worst 332 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 43, 40, 54, 38, 49, 38, 48, 39, 51 ms; worst 54 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 129, 132, 125, 125, 123, 141, 127, 123, 128 ms; worst 141 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 34, 40, 36, 39, 40, 39, 39, 45 ms; worst 46 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 39, 39, 39, 38, 39, 39, 39, 39, 41 ms; worst 41 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 42, 42, 41, 44, 41, 43, 41, 43 ms; worst 44 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 33, 42, 41, 43, 41, 40, 43, 44, 42 ms; worst 44 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 36, 42, 45, 45, 39, 43, 36, 41, 61 ms; worst 61 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 262.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 270, 269, 262, 263, 257, 254, 277, 258, 282, 257 ms; worst 282 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 68, 51, 38, 49, 54, 49, 47, 46, 46, 43 ms; worst 68 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 148, 155, 128, 120, 127, 131, 136, 124, 121 ms; worst 155 ms; commit 07dd23d4b02e860858d80f3828d84eeb193e9c88, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
