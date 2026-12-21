@@ -88,6 +88,7 @@ impl LockReads for Forge {
                 ci: None,
                 roles_only: false,
                 unread_group_rules: None,
+                nested_tags_unconfirmed: false,
             }),
         };
         Facts {

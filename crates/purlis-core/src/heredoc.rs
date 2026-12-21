@@ -2748,6 +2748,7 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
         met.report();
         return layout;
     }
+    shellseg::read_cold(shellseg::Memo::Layout, cmd, reading);
     let ((layout, too_deep), met) =
         shellseg::met_within(|| shellseg::too_deep_within(|| layout_of(cmd)));
     if too_deep {
@@ -2786,6 +2787,30 @@ struct HeredocAt {
 /// steps past the same bodies ([`runs_after_its_close`], #8970). A pipeline that goes on past
 /// the last line ends in an empty command line, as the shell reads one there.
 fn command_lines(lines: &[&str]) -> Vec<CommandLine> {
+    command_lines_reading_quotes_with::<shellseg::GrowingQuoteMap>(lines)
+}
+
+/// Whether a quote is open at the end of a command line [`command_lines`] folds as it grows.
+trait OpenQuote: Default {
+    /// `text` added at the end.
+    fn push_str(&mut self, text: &str);
+    /// Whether a quote is open at the end of the text so far.
+    fn open_at_end(&mut self) -> bool;
+}
+
+impl OpenQuote for shellseg::GrowingQuoteMap {
+    fn push_str(&mut self, text: &str) {
+        shellseg::GrowingQuoteMap::push_str(self, text);
+    }
+
+    fn open_at_end(&mut self) -> bool {
+        shellseg::GrowingQuoteMap::open_at_end(self)
+    }
+}
+
+/// [`command_lines`], with `Q` saying where a quote stays open; its tests compare
+/// [`shellseg::GrowingQuoteMap`] with [`shellseg::quote_map`] of the whole text (#10074).
+fn command_lines_reading_quotes_with<Q: OpenQuote>(lines: &[&str]) -> Vec<CommandLine> {
     let n = lines.len();
     let mut out = Vec::new();
     // The brackets open at the end of the command text read so far: a bracket opened on one
@@ -2799,7 +2824,7 @@ fn command_lines(lines: &[&str]) -> Vec<CommandLine> {
         let mut folded = String::new();
         // Whether a quote is open at the end of `folded`, read as it grows: walking all of it
         // again for each line folded in read a long quote in the square of its length (#9963).
-        let mut quotes = shellseg::GrowingQuoteMap::default();
+        let mut quotes = Q::default();
         while i < n {
             let line = lines[i];
             i += 1;
@@ -4638,6 +4663,76 @@ pub(crate) mod hedged_shapes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The old reading of [`command_lines`]: the quote map of the whole command line again at
+    /// each question (#9963's square-time walk), kept here as what the growing map must answer.
+    #[derive(Default)]
+    struct WholeTextQuotes(String);
+
+    impl OpenQuote for WholeTextQuotes {
+        fn push_str(&mut self, text: &str) {
+            self.0.push_str(text);
+        }
+
+        fn open_at_end(&mut self) -> bool {
+            shellseg::quote_map(&self.0)
+                .last()
+                .copied()
+                .unwrap_or(false)
+        }
+    }
+
+    type CommandLineSeen = (
+        std::ops::Range<usize>,
+        String,
+        usize,
+        Vec<(Opener, std::ops::Range<usize>, bool, Option<usize>)>,
+    );
+
+    fn seen(lines: Vec<CommandLine>) -> Vec<CommandLineSeen> {
+        lines
+            .into_iter()
+            .map(|l| {
+                let heredocs = l.heredocs.into_iter();
+                let heredocs = heredocs.map(|h| (h.opener, h.body, h.found, h.terminator));
+                (l.lines, l.folded, l.end, heredocs.collect())
+            })
+            .collect()
+    }
+
+    /// #10074: the command lines the layout folds, the heredocs they open and where those
+    /// bodies lie are the same whether an open quote is read as the line grows or from the
+    /// whole line again at each question. The texts hold every character that opens, closes or
+    /// escapes a context, a CR, a character of more than one byte, comments, braces, heredoc
+    /// openers and their terminators, and lines that end in a backslash, so a question also
+    /// comes after a line folded from continued parts.
+    #[test]
+    fn the_command_lines_read_with_a_growing_quote_map_are_those_read_from_the_whole_text() {
+        const TOKENS: [&str; 20] = [
+            "'", "\"", "$", "(", ")", "\\", "`", "a", " ", "\r", "é", "#", "{", "}", "<<E",
+            "<<'E'", "<<-E", "E", "|", "\\\\",
+        ];
+        let mut seed = 0x10074_u64;
+        let mut next = |below: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below
+        };
+        let mut wrong = Vec::new();
+        for _ in 0..20_000 {
+            let lines: Vec<String> = (0..next(8) + 1)
+                .map(|_| (0..next(7)).map(|_| TOKENS[next(TOKENS.len())]).collect())
+                .collect();
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let growing = seen(command_lines(&lines));
+            let whole = seen(command_lines_reading_quotes_with::<WholeTextQuotes>(&lines));
+            if growing != whole {
+                wrong.push(format!("{lines:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 
     /// A word zsh fills in with a modifier on its value (`-$D:t`, with `D` set to `/-`) may be
     /// a `secret exec`'s `--`, and the verb is read as the shell unquotes it (#9636 round 2).

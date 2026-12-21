@@ -129,6 +129,7 @@ beforeEach(() => {
     draining: 0,
     held: 0,
     named: null,
+    newer: false,
     waiting: 0,
     owed: [],
     owed_why: null,
@@ -1030,6 +1031,7 @@ describe("You › This machine › Pools", () => {
       draining: 1,
       held: 0,
       named: null,
+      newer: false,
       waiting: 2,
       owed: [],
       owed_why: null,
@@ -1042,7 +1044,7 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
       await within(group).findByText(
-        /Its runner runs purlis 0\.4\.2-dev\.16, and this machine runs 0\.4\.2-dev\.17\. New chats start on a runner of 0\.4\.2-dev\.17 once that version's runner image is published\./,
+        /Its runner runs purlis 0\.4\.2-dev\.16, and this machine runs 0\.4\.2-dev\.17\. The pool stays on its runner, with its sign-ins, until 0\.4\.2-dev\.17 needs a newer one\./,
       ),
     ).toHaveTextContent(
       /1 older runner keeps its chats until they end, then purlis removes it once their work is brought back\./,
@@ -1064,6 +1066,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 0,
       named: true,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1090,6 +1093,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 0,
       named: null,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1215,6 +1219,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 1,
       named: null,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1241,6 +1246,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 0,
       named: null,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1300,6 +1306,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 0,
       named: false,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1317,7 +1324,7 @@ describe("You › This machine › Pools", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the old wording when purlis has said nothing of this version's release", async () => {
+  it("says the pool stays on its runner when purlis has said nothing of this version's release (#10066)", async () => {
     pools = [a_pool("builds")];
     version = {
       runner: "0.4.2-dev.16",
@@ -1327,6 +1334,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 0,
       named: null,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1339,10 +1347,51 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
       await within(group).findByText(
-        /New chats start on a runner of 0\.4\.2-dev\.17 once that version's runner image is published\./,
+        /The pool stays on its runner, with its sign-ins, until 0\.4\.2-dev\.17 needs a newer one\./,
       ),
     ).toBeInTheDocument();
     expect(group).not.toHaveTextContent(/has no runner image/);
+    expect(within(group).queryByRole("button", { name: "Update runner" })).toBeNull();
+  });
+
+  it("says a newer runner image is available, and Update runner asks first, then moves the pool to it (#10066)", async () => {
+    pools = [a_pool("builds")];
+    version = {
+      runner: "0.4.2-dev.16",
+      why: null,
+      desktop: "0.4.2-dev.17",
+      follows: true,
+      draining: 0,
+      held: 0,
+      named: true,
+      newer: true,
+      waiting: 0,
+      owed: [],
+      owed_why: null,
+      left: [],
+      not_checked: [],
+    };
+    render(<App />);
+    const nav = await yourSettings();
+    await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
+    const group = await screen.findByRole("region", { name: "Pools" });
+    expect(
+      await within(group).findByText(
+        /A newer runner image, of purlis 0\.4\.2-dev\.17, is available\. Pool builds's runner still works with this version, so it keeps its sign-ins\./,
+      ),
+    ).toBeInTheDocument();
+    expect(group).not.toHaveTextContent(/until 0\.4\.2-dev\.17 needs a newer one/);
+
+    await userEvent.click(within(group).getByRole("button", { name: "Update runner…" }));
+    const asked = await screen.findByRole("alertdialog", { name: "Replace pool builds's runner?" });
+    expect(asked).toHaveTextContent(/Chats running now carry on on the old runner until they end/);
+    expect(calls).not.toContainEqual({ cmd: "pool_setup_move_runner", args: { pool: "builds" } });
+
+    await userEvent.click(within(asked).getByRole("button", { name: "Replace the runner" }));
+
+    await vi.waitFor(() =>
+      expect(calls).toContainEqual({ cmd: "pool_setup_move_runner", args: { pool: "builds" } }),
+    );
   });
 });
 
@@ -1792,6 +1841,7 @@ describe("owedSaid", () => {
     draining: 1,
     held: 0,
     named: null,
+    newer: false,
     waiting: 0,
     owed: [{ path: "/p/alpha", name: "alpha", opened: opened(secondsAgo), open_now: false }],
     owed_why: null,
@@ -1830,6 +1880,7 @@ describe("leftSaid", () => {
     draining: 1,
     held: 0,
     named: null,
+    newer: false,
     waiting: 0,
     owed: [],
     owed_why: null,

@@ -35,6 +35,7 @@ use secrecy::SecretString;
 use serde_json::Value;
 
 use super::credential::CredentialSource;
+use super::gitlab::lock::{PAGES, PER_PAGE, next_page, x_next_page};
 use super::http::TokenSource;
 use super::transport::{Call, Field, Method, NoAnswer, Reply, Transport};
 use super::{Forge, ForgeError, Kind, LIST_TIMEOUT, quote};
@@ -162,6 +163,51 @@ impl Rest {
     fn person(&self) -> &dyn Transport {
         self.person.as_ref()
     }
+
+    /// **Every entry of the GitLab list at `path`**, a page at a time, to where GitLab's
+    /// `x-next-page` says it ends ([`next_page`], #10046): never a page shorter than the one
+    /// asked, which a host may serve, and never a full page with nothing said. A failed read,
+    /// an answer that is no list and a list longer than [`PAGES`] pages are errors.
+    fn gitlab_pages(
+        &self,
+        over: &dyn Transport,
+        path: &str,
+        doing: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut all = Vec::new();
+        for page in 1..=PAGES + 1 {
+            let call = Call::get(
+                format!("{path}?per_page={PER_PAGE}&page={page}"),
+                LIST_TIMEOUT,
+            );
+            let reply = super::writelog::send_listed(
+                over,
+                &self.forge,
+                &call,
+                super::writelog::WINDOW,
+                self.chat.as_deref(),
+            )
+            .map_err(|why| why.said().to_owned())?;
+            if !reply.ok() {
+                return Err(format!("{doing}: {}", reply.said(self.kind())));
+            }
+            let Value::Array(entries) = json_of(&reply) else {
+                return Err(format!("{doing}: the forge's answer is not a list"));
+            };
+            let ends = next_page(x_next_page(&reply.headers), page, entries.len())
+                .map_err(|why| format!("{doing}: {why}"))?;
+            if page > PAGES && !entries.is_empty() {
+                break;
+            }
+            all.extend(entries);
+            if ends {
+                return Ok(all);
+            }
+        }
+        Err(format!(
+            "{doing}: GitLab listed more than {PAGES} pages, more than purlis reads"
+        ))
+    }
 }
 
 fn json_of(reply: &Reply) -> Value {
@@ -222,9 +268,6 @@ pub(crate) fn wildcard_matches(pattern: &str, branch: &str) -> bool {
     }
     rest.len() >= last.len() && rest.ends_with(last)
 }
-
-/// The most protected branch rules one GitLab page holds, and that purlis reads.
-const GITLAB_PAGE: usize = 100;
 
 /// **Whether GitLab's protected branch `rules` stop a direct push to `branch`, and its making**
 /// (#8728, #8737): a rule of its own exact name lets only maintainers (40) or no one (0) push and
@@ -970,25 +1013,16 @@ impl HeldForge for GitLabHeld {
         let listed = self
             .0
             .get(self.0.person(), &path, "reading the protected branches")?;
-        let path = format!(
-            "{}/protected_branches?per_page={GITLAB_PAGE}",
-            Self::project(repo)
-        );
-        let rules = self
-            .0
-            .get(self.0.person(), &path, "reading the protected branch rules")?;
-        let rules = rules
-            .as_array()
-            .ok_or_else(|| "the forge's protected branch rules are not a list".to_owned())?;
-        // A full page may have more behind it, and a wildcard rule past it would be missed: one
-        // that matches a branch decides against it, so not reading it would vouch where GitLab
-        // lets a developer push. A short page is all of them; the branches' page, cut short,
-        // only vouches for fewer.
-        if rules.len() >= GITLAB_PAGE {
-            return Err(format!(
-                "the project has {GITLAB_PAGE} or more protected branch rules, more than purlis reads"
-            ));
-        }
+        // Every rule, to where GitLab's `x-next-page` says the list ends (#10046): a wildcard
+        // rule on a later page that matches a branch decides against it, so not reading it
+        // would vouch where GitLab lets a developer push. The branches' page, cut short, only
+        // vouches for fewer.
+        let rules = self.0.gitlab_pages(
+            self.0.person(),
+            &format!("{}/protected_branches", Self::project(repo)),
+            "reading the protected branch rules",
+        )?;
+        let rules = rules.as_slice();
         tips_of(
             &listed,
             |branch| &branch["commit"]["id"],

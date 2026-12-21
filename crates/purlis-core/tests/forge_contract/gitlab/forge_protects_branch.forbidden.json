@@ -6,7 +6,7 @@
         "endpoint": {
           "rest": {
             "method": null,
-            "path": "projects/acme%2Fapi/protected_branches?per_page=100"
+            "path": "projects/acme%2Fapi/protected_branches?per_page=100&page=1"
           }
         },
         "fields": []

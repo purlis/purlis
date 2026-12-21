@@ -9,13 +9,16 @@
 //! the container is removed outside purlis and the runner made again; an update is followed.
 //! Each step checks what the window would show.
 //!
-//! Two things stand in, and only these. **The sign-in**: no account signs in on CI, so the
+//! Three things stand in, and only these. **The sign-in**: no account signs in on CI, so the
 //! profile's folder on the runner is given a credentials file of a token no service would take,
 //! as Claude Code's own login writes it, and Claude Code itself says it is signed in there. No
 //! model answers. **The image's name**: an update is followed only between images of purlis's
 //! own name, and this build's is in the job's registry, so the `docker` this test's pool uses
 //! is the real one, told the job's registry wherever a command names purlis's, and naming
-//! purlis's again in what it answers. The digests are real.
+//! purlis's again in what it answers. The digests are real. **The runner contract**: both
+//! images say one older than this build's (`tests/parity/build-images.sh`), so each update the
+//! journey makes is one its runner has to follow (#10066): one within the contract keeps the
+//! runner, which `purlis_core::pools`'s own tests hold.
 
 use purlis_core::profilestore::onrunner::{self, Kept};
 use purlis_core::profilestore::sign_in::Standing;
