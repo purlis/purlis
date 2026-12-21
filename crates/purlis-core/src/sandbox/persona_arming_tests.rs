@@ -457,3 +457,41 @@ fn a_waiting_line_is_refused_in_fixed_words_that_name_the_line_and_settings() {
         "{why:?}"
     );
 }
+
+// ---- a press on a persona's hosts or lines in the window (#10139) ---------------------------
+
+#[test]
+fn the_one_allow_never_undoes_a_refused_line() {
+    let root = tempfile::tempdir().expect("a project");
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    assert_eq!(
+        state_of(root.path(), SENTRY, "sentry-write"),
+        LineState::Refused
+    );
+}
+
+#[test]
+fn allowing_the_hosts_alone_arms_the_hosts_and_leaves_every_line_as_it_stood() {
+    use super::persona::{digest, keep_hosts};
+    let root = tempfile::tempdir().expect("a project");
+    press(root.path(), SENTRY, "sentry-read", Press::Allow);
+    let now = shown(root.path(), SENTRY);
+    let hosts = digest(&now.hosts, false);
+    assert!(
+        keep_hosts(root.path(), &now, "another", true).is_err(),
+        "hosts changed after they were shown"
+    );
+    keep_hosts(root.path(), &now, &hosts, true).expect("kept");
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    // Revoked, the hosts go and the read line stays armed.
+    keep_hosts(root.path(), &shown(root.path(), SENTRY), "", false).expect("kept");
+    assert_eq!(here(root.path(), SENTRY), arms(&[], &["sentry-read"]));
+}

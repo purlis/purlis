@@ -773,6 +773,14 @@ export const commands = {
 	 */
 	allowPersonaHosts: (plane: PlaneId, persona: string, digest: string) => typedError<SandboxState, string>(__TAURI_INVOKE("allow_persona_hosts", { plane, persona, digest })),
 	/**
+	 *  **A press on one of a persona's lines** (#10139, spec #10133): with `tool`, that tool line
+	 *  as it was shown (`digest`), allowed, refused or revoked; without, the persona's hosts as they
+	 *  were shown, allowed or revoked. Every other line keeps its state. A line or hosts changed
+	 *  since they were shown are refused, and nothing is kept. Audited, then kept on this machine.
+	 *  The window's alone (`WINDOW_ONLY`): no link and no chat makes it.
+	 */
+	pressPersonaLine: (plane: PlaneId, persona: string, tool: string | null, digest: string, press: PersonaLinePress) => typedError<SandboxState, string>(__TAURI_INVOKE("press_persona_line", { plane, persona, tool, digest, press })),
+	/**
 	 *  **Allow on this machine**, on the Notice of what a project expects or in Settings › Sandbox
 	 *  (ADR 0093, ruling 2): the person lets every chat of this project reach what its committed
 	 *  file declares, of what the question showed (`shown`, each as the window drew it). Each is
@@ -12451,7 +12459,13 @@ export type GrantWhat =
  *  this project's, on this machine. Given from the tool's own Ask
  *  (`always_allow_pool_tool`), never from a block's Allow.
  */
-"pool-tool";
+"pool-tool" |
+/**
+ *  One tool line of a persona, which you allowed on this machine (#10139). Allowed from its
+ *  own row on the persona's Notice or in Settings (`press_persona_line`), never from a
+ *  block's Allow.
+ */
+"persona-tool";
 
 /**  The folders chats may be granted, and those just dropped from the list. */
 export type GrantableFolders = {
@@ -15485,6 +15499,22 @@ export type PersonaHosts = {
 	 *  `tools`, and no Allow is of it; `null` where none is.
 	 */
 	refused?: string[] | null,
+	/**
+	 *  **Whether the person allowed its hosts here as they are** (#10139): hosts keep one Allow,
+	 *  apart from its tool lines. `null` where a chat would reach no host of its own.
+	 */
+	hosts_allowed?: boolean | null,
+	/**
+	 *  What an Allow of its hosts alone sends back (`press_persona_line` with no tool); `null`
+	 *  where a chat would reach no host of its own.
+	 */
+	hosts_digest?: string | null,
+	/**
+	 *  **Each of its tool lines with its own state here** (#10139, spec #10133), each answered
+	 *  on its own: allowed, waiting, refused, or locked by policy. `null` where it declares no
+	 *  tool.
+	 */
+	lines?: PersonaToolLine[] | null,
 };
 
 /**
@@ -15496,6 +15526,20 @@ export type PersonaImage = {
 	mime: string,
 	base64: string,
 };
+
+/**  **What one press on a persona's line does** (#10139, [`sandbox::persona::Press`]). */
+export type PersonaLinePress = "allow" | "refuse" | "revoke";
+
+/**  **Where one tool line stands here** (#10139, [`sandbox::persona::LineState`]). */
+export type PersonaLineState =
+/**  Allowed as it is: a chat as the persona is armed with it. */
+"allowed" |
+/**  Waits for the person's Allow or Refuse: not armed. */
+"waiting" |
+/**  Refused as it is: not armed, and not asked about again. */
+"refused" |
+/**  A policy forbids persona tools: no Allow is offered. */
+"locked";
 
 /**
  *  What a persona is drawn with, wherever it appears (#1449): a built-in icon's name, a
@@ -15539,6 +15583,22 @@ export type PersonaSkillChange = "add" | "remove";
 export type PersonaSkills = {
 	persona: string,
 	skills: StudioSkill[],
+};
+
+/**  **One tool line of a persona, as the Notice and Settings show it** (#10139). */
+export type PersonaToolLine = {
+	/**  The tool's name, which a press names. */
+	name: string,
+	/**  The line whole as a person reads it. */
+	line: string,
+	/**  What a press on exactly this line sends back. */
+	digest: string,
+	state: PersonaLineState,
+	/**
+	 *  The core's sentence for this line where its program is a general-purpose one (T-4),
+	 *  said beside it and never part of what it is bound to; `null` where none is.
+	 */
+	caution?: string | null,
 };
 
 /**  Where a smart close stands. */

@@ -9367,9 +9367,9 @@ mod kept_tests;
 #[cfg(test)]
 mod opencode_tests;
 #[cfg(test)]
-mod persona_tests;
-#[cfg(test)]
 mod persona_arming_tests;
+#[cfg(test)]
+mod persona_tests;
 #[cfg(test)]
 mod reach_tests;
 #[cfg(test)]
