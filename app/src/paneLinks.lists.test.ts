@@ -125,12 +125,26 @@ describe("a list of issues' or pull requests' numbers", () => {
     ]);
   });
 
+  it("reads a list's word after another number, a time or an issue's number", () => {
+    expect(read("see #10155 chat 641")).toEqual([
+      ["issue", "#10155", "#10155"],
+      ["chat", "chat 641", "chat 641"],
+    ]);
+    expect(read("at 17:01 chat 641")).toEqual([["chat", "chat 641", "chat 641"]]);
+    expect(read("issue 10155 PR 10158")).toEqual([
+      ["issue", "#10155", "issue 10155"],
+      ["issue", "!10158", "PR 10158"],
+    ]);
+    expect(read("2026-12-21 PR 10158 merged")).toEqual([["issue", "!10158", "PR 10158"]]);
+  });
+
   it("reads no count, version, other tracker's key or other word as one", () => {
     for (const line of [
       "3 PRs",
       "3 PRs merged",
       "Merged 3 PRs 2 days ago",
       "opened 4 chats 10 minutes ago",
+      "2 chats 5 and 6",
       "PR-1234",
       "JIRA PR-1234",
       "PR 1.97",

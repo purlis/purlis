@@ -71,12 +71,19 @@ type ListKind = "chat" | "issue" | "change";
  * `chat`/`chats`; `issue`/`issues`; `PR`/`PRs`, `MR`/`MRs`, `pull request(s)` and
  * `merge request(s)`; each lower case or capitalised as a sentence starts it. Not after a
  * letter, a digit, `#`, `/`, `.` or `-`, so the middle of a word, a path or a key (`PR-1234`)
- * opens none, and a count (`3 PRs`, `3 PRs 2 days ago`) opens none: a word after a number and a
- * blank counts, and names no list. A run of `_` before it is Markdown's emphasis only where no
- * word stands before the run ({@link LISTED}).
+ * opens none. A run of `_` before it is Markdown's emphasis only where no word stands before the
+ * run ({@link LISTED}). A plural word after a count opens none ({@link COUNTED}).
  */
 const LIST_HEAD =
-  /(?<![\p{L}\p{N}#/.-]_*|\d _*)(?:(?<chat>[Cc]hats?)|(?<issue>[Ii]ssues?)|(?<change>PRs?|MRs?|[Pp]ull [Rr]equests?|[Mm]erge [Rr]equests?)) (?=(?:[*_`]|~~)*#?[1-9])/gu;
+  /(?<![\p{L}\p{N}#/.-]_*)(?:(?<chat>[Cc]hat)|(?<issue>[Ii]ssue)|(?<change>PR|MR|[Pp]ull [Rr]equest|[Mm]erge [Rr]equest))(?<plural>s?) (?=(?:[*_`]|~~)*#?[1-9])/gu;
+
+/**
+ * **A count before a plural word** (`3 PRs`, `3 PRs 2 days ago`, `opened 4 chats 10 minutes
+ * ago`): a number of its own and a blank, which says how many and names no list. Only a plural
+ * word is counted, and only after a bare number: `#10155 chat 641`, `17:01 chat 641` and
+ * `issue 10155 PR 10158` each open a list.
+ */
+const COUNTED = /(?<![\p{L}\p{N}:./#_-])\d+ _*$/u;
 
 /**
  * **A number in a list**: at most nine digits and no leading zero, as the core reads one
@@ -112,6 +119,7 @@ function listsIn(line: string): NumberList[] {
   const lists: NumberList[] = [];
   for (const head of line.matchAll(LIST_HEAD)) {
     const groups = head.groups ?? {};
+    if (groups.plural === "s" && COUNTED.test(line.slice(0, head.index))) continue;
     const kind: ListKind =
       groups.chat !== undefined ? "chat" : groups.issue !== undefined ? "issue" : "change";
     const numbers: Listed[] = [];
@@ -718,6 +726,12 @@ const ENDS_OPEN = /^(?:,|,? (?:and|or|&)|\/)?$/u;
 /** A numbered list item's number at a row's start (`1. `, `12) `), which goes on with no list. */
 const AN_ITEMS_NUMBER = /^[.)](?:\s|$)/u;
 
+/** A word after a number: what a sentence that opens with a number (`2026 was …`) has. */
+const A_WORD_AFTER = /^\s+\p{L}/u;
+
+/** A separator that joins the number after it to the list, whatever follows: `and`, `or`, `&`. */
+const JOINS = /(?:and|or|&)$/u;
+
 /**
  * **The list `line` goes on with from the line before it** (#10155, ADR 0132 as amended
  * 2026-12-21), in `line`'s own places: where the line before, past its last list's last number,
@@ -768,6 +782,13 @@ function goingOn(
   if (first === undefined) return undefined;
   // `1. ` opening a row is the next item of a numbered list, not a list's number.
   if (first.start === lead && AN_ITEMS_NUMBER.test(line.text.slice(first.end))) return undefined;
+  // `2026 was a good year` under `chats 125, 719,` is a sentence that opens with a number, not
+  // the list's: a row that opens with its one number and a word after it goes on with the list
+  // only after `and`, `or` or `&`, which say a number comes.
+  const alone = first.start === lead && numbers.length === 1;
+  const after = line.text.slice(first.end);
+  const aWord = A_WORD_AFTER.test(after) && !ENDS_OPEN.test(after.trimEnd());
+  if (alone && aWord && !JOINS.test(rest)) return undefined;
   return { kind: last.kind, start: first.start, numbers };
 }
 

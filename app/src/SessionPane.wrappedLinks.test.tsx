@@ -908,6 +908,32 @@ describe("a list of numbers over more than one row", () => {
     expect(texts).not.toContain("chat 6");
   });
 
+  it("reads no count the terminal wrapped before its word: `3 PRs 2 days ago` opens no PR 2", async () => {
+    const { term, drawn } = await opened();
+    // "Merged 3 " fills row 0 to its edge, and "PRs 2 days ago" wraps onto row 1.
+    const head = "Merged 3 ";
+    await write(term, `${"x".repeat(COLS - head.length - 1)} ${head}PRs 2 days ago, chat 641`);
+
+    hover(drawn, 1, 1);
+    hover(drawn, 20, 1);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "chat", text: "chat 641" }));
+    await settle();
+
+    expect(resolved().map((one) => one.text)).not.toContain("!2");
+  });
+
+  it("ends the list where the next line's first number is followed by a word", async () => {
+    const { term, drawn } = await opened();
+    await write(term, "chats 125, 719,\r\n2026 was a good year, chat 641");
+
+    hover(drawn, 1, 1);
+    hover(drawn, 27, 1);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "chat", text: "chat 641" }));
+    await settle();
+
+    expect(resolved().map((one) => one.text)).not.toContain("chat 2026");
+  });
+
   it("ends the list at a number the program broke at the edge: its digits below are no chat's", async () => {
     const { term, drawn } = await opened();
     const head = "chats 125, 7";
