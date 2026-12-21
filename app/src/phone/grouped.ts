@@ -19,7 +19,7 @@
  */
 import { CHAT_STATE_NAMES, CHAT_STATES, type ChatState } from "../shownState";
 import type { Chat, Snapshot } from "./home";
-import { oneLine } from "./said";
+import { chatSaid, oneLine } from "./said";
 
 /** A chat's Chat state, where the home sent one this phone knows. */
 export function stateOf(chat: Chat): ChatState | undefined {
@@ -122,9 +122,11 @@ export interface Group {
   /** How many chats it holds at its top, the tasks under them aside. */
   count: number;
   waits: boolean;
-  /** The chats not done, each followed by every task under it. */
+  /** The chats not done, each followed by every task under it, and the done chats with a task
+   *  not done or anything that waits for you. */
   live: Placed[];
-  /** The chats done, each followed by every task under it: folded into one line. */
+  /** The chats done, with every task under them done and nothing that waits for you: folded
+   *  into one line. */
   done: Placed[];
 }
 
@@ -191,6 +193,10 @@ export function grouped(chats: readonly Chat[], snapshot: Snapshot): ProjectGrou
         ];
         const lasts = inIt.map((chat) => chat.last).filter((last) => last !== undefined);
         const waits = inIt.some((chat) => waitsOn(chat, snapshot));
+        // A block folds as done only when its chat and every task under it are done and none
+        // waits for you: a done chat whose task still runs, or that asks, stays in view.
+        const finished = ({ top, tasks }: { top: Chat; tasks: Chat[] }) =>
+          [top, ...tasks].every((one) => isDone(one) && !waitsOn(one, snapshot));
         return {
           group: {
             id: `${project}:${space ?? ""}`,
@@ -198,8 +204,8 @@ export function grouped(chats: readonly Chat[], snapshot: Snapshot): ProjectGrou
             named: space !== undefined && inIt[0]?.workspace_name !== undefined,
             count: all.length,
             waits,
-            live: all.filter((one) => !isDone(one.top)).flatMap(place),
-            done: all.filter((one) => isDone(one.top)).flatMap(place),
+            live: all.filter((one) => !finished(one)).flatMap(place),
+            done: all.filter(finished).flatMap(place),
           },
           waits,
           latest: lasts.length === 0 ? undefined : Math.max(...lasts),
@@ -220,13 +226,13 @@ export function grouped(chats: readonly Chat[], snapshot: Snapshot): ProjectGrou
   );
 }
 
-/** **Whether a chat is found by `typed`**: in its name, its last line, its workspace's name or
- *  its project's, whatever the case. */
+/** **Whether a chat is found by `typed`**: in the name its row shows, its last line, its
+ *  workspace's name or its project's, whatever the case. */
 export function isFound(chat: Chat, typed: string, snapshot: Snapshot): boolean {
   const looked = typed.trim().toLowerCase();
   if (looked === "") return true;
   const words = [
-    chat.name,
+    chatSaid(chat),
     chat.line,
     chat.workspace_name,
     projectName(chat.project, snapshot),

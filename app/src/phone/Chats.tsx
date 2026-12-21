@@ -8,12 +8,14 @@
  * - **Grouped by project, then workspace** (`grouped.ts`): each project a section with its name
  *   once there are two, each workspace a group that folds, with how many chats it holds and the
  *   waiting colour while anything in it waits for you. Each task stands one step in under the chat
- *   that started it, and the done chats of a group fold into one line at its end.
+ *   that started it, and the done chats of a group fold into one line at its end: a done chat
+ *   only once every task under it is done and nothing in it waits for you.
  * - **What is folded is kept** while the phone is open: the tab stays drawn under the other one,
  *   and the folds are held here by their group's key, so a snapshot that moves a group keeps it.
- * - **Search** looks in chat names, their last line, and workspace and project names, and lists
- *   what it finds as one flat list, waiting first, with where each chat is under its name. **The
- *   project filter** narrows the groups and the search alike, once there are two projects.
+ * - **Search** looks in chat names, as their rows show them, their last line, and workspace and
+ *   project names, and lists what it finds as one flat list, waiting first, with where each chat
+ *   is under its name. **The project filter** narrows the groups and the search alike, once there
+ *   are two projects.
  * - **A row draws only what the home sent**: the chat's mark where the home sent its Chat state,
  *   when it last did something, its last line. A home before protocol 1.4 sends none of it, nor
  *   any workspace, so its chats are one flat list, each with its project under its name.
@@ -140,8 +142,10 @@ export function PhoneChats({
     if (name !== undefined && !projects.some((one) => one.value === chat.project))
       projects.push({ value: chat.project, label: name });
   }
-  // A project with no chat left is no filter.
-  const project = projects.some((one) => one.value === picked) ? picked : "";
+  // A project with no chat left is no filter, and nor is any once fewer than two have a name and
+  // the filter is not drawn: the pick is let go, so it does not come back with a second project.
+  const project = projects.length > 1 && projects.some((one) => one.value === picked) ? picked : "";
+  if (picked !== project) setPicked(project);
   const inProject = chats.filter((chat) => project === "" || chat.project === project);
   const typed = query.trim();
 
@@ -164,7 +168,7 @@ export function PhoneChats({
         return (
           <EmptyState
             variant="panel"
-            headline={`No chat matches "${typed}"`}
+            headline={`No chat matches “${typed}”`}
             body={SEARCH_LOOKS_IN}
           />
         );

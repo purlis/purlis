@@ -274,7 +274,7 @@ describe("the Chats tab", () => {
       "Tax rounding, Task, Waiting on you. shop › checkout",
     );
     await user.type(screen.getByRole("searchbox", { name: "Search chats" }), " nowhere");
-    expect(screen.getByText('No chat matches "rounding nowhere"')).toBeInTheDocument();
+    expect(screen.getByText("No chat matches “rounding nowhere”")).toBeInTheDocument();
     expect(screen.getByText(SEARCH_LOOKS_IN)).toBeInTheDocument();
   });
 
@@ -294,6 +294,25 @@ describe("the Chats tab", () => {
     const onlyShop = GROUPED.snapshot.chats.filter((one) => one.project_name === "shop");
     show({ ...GROUPED, snapshot: { ...GROUPED.snapshot, chats: onlyShop } });
     expect(screen.queryByRole("button", { name: /Project/ })).toBeNull();
+  });
+
+  it("lets go of the project picked once fewer than two projects have a name", async () => {
+    const { user, show } = await toChats(GROUPED);
+    await user.click(screen.getByRole("button", { name: /Project/ }));
+    await user.click(screen.getByRole("option", { name: "website" }));
+    expect(screen.queryByRole("grid", { name: /shop/ })).toBeNull();
+    const shopUnnamed = GROUPED.snapshot.chats.map((one) => {
+      if (one.project_name !== "shop") return one;
+      const rest = { ...one };
+      delete rest.project_name;
+      return rest;
+    });
+    const projects = (GROUPED.snapshot.projects ?? []).filter((one) => one.name !== "shop");
+    show({ ...GROUPED, snapshot: { ...GROUPED.snapshot, projects, chats: shopUnnamed } });
+    expect(screen.queryByRole("button", { name: /Project/ })).toBeNull();
+    expect(screen.getByRole("grid", { name: "Chats in A project" })).toBeInTheDocument();
+    show(GROUPED);
+    expect(screen.getByRole("grid", { name: "Chats in shop" })).toBeInTheDocument();
   });
 
   it("draws a chat's mark, time and last line only where the home sent them", async () => {

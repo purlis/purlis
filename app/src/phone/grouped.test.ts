@@ -58,6 +58,48 @@ describe("the chats by project and workspace", () => {
     expect(names(root?.done ?? [])).toEqual(["Footer links"]);
   });
 
+  describe("never folds away a chat that is not done or that waits for you", () => {
+    const groupOf = (chats: Chat[], over: Partial<Snapshot> = {}) =>
+      grouped(chats, at(chats, over))[0]?.groups[0];
+    const done = { state: "ended", chat_state: "ended" } as const;
+
+    it("keeps a done chat out of the fold while a task under it waits for you", () => {
+      const group = groupOf([
+        chat({ chat: "top", name: "Top", ...done }),
+        chat({ chat: "task", name: "Task", parent: "top", kind: "task", chat_state: "needs" }),
+      ]);
+      expect(names(group?.done ?? [])).toEqual([]);
+      expect(names(group?.live ?? [])).toEqual(["Top", "  Task"]);
+      expect(group?.live[0]?.taskWaits).toBe(true);
+    });
+
+    it("keeps a done chat out of the fold while a task under it still runs", () => {
+      const group = groupOf([
+        chat({ chat: "top", name: "Top", ...done }),
+        chat({ chat: "task", name: "Task", parent: "top", kind: "task", chat_state: "working" }),
+      ]);
+      expect(names(group?.done ?? [])).toEqual([]);
+      expect(names(group?.live ?? [])).toEqual(["Top", "  Task"]);
+    });
+
+    it("keeps a done chat out of the fold while an ask from it waits for you", () => {
+      const group = groupOf([chat({ chat: "top", name: "Top", ...done })], {
+        asks: [{ ...INSTALL, ask_chat: "top" }],
+      });
+      expect(names(group?.done ?? [])).toEqual([]);
+      expect(names(group?.live ?? [])).toEqual(["Top"]);
+    });
+
+    it("folds a done chat whose tasks are all done", () => {
+      const group = groupOf([
+        chat({ chat: "top", name: "Top", ...done }),
+        chat({ chat: "task", name: "Task", parent: "top", kind: "task", ...done }),
+      ]);
+      expect(names(group?.done ?? [])).toEqual(["Top", "  Task"]);
+      expect(group?.live).toEqual([]);
+    });
+  });
+
   it("brings a group whose chat waits before one more recent that does not", () => {
     const groups = grouped(
       [
@@ -189,6 +231,12 @@ describe("search", () => {
     expect(found("rounding")).toEqual(["Cart totals", "Tax rounding"]);
     expect(found("opening-hours")).toEqual(["Opening hours"]);
     expect(found("website")).toEqual(["Opening hours", "Footer links"]);
+  });
+
+  it("finds a chat the home sent no name for by the name its row shows", () => {
+    const unnamed = chat({ chat: "a", number: 7 });
+    expect(isFound(unnamed, "chat 7", at([unnamed]))).toBe(true);
+    expect(isFound(unnamed, "chat 8", at([unnamed]))).toBe(false);
   });
 
   it("never finds a chat by the workspace's name as it is filed, which is not masked", () => {
