@@ -17,12 +17,13 @@ reads it again when it is opened, so a pane never chooses what opens (spec #6208
 
 ## What links
 
-| Text                                                                                     | Opens                                                    |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| An `http:` or `https:` address                                                           | in your browser                                          |
-| A file's path (`src/main.rs:42:7`, `~/notes.md`, `/etc/hosts:3`) or a `file:///` address | in an editor tab, at its line and column. Nothing is run |
-| `chat 641`                                                                               | that chat in its tab, or an ended chat's card            |
-| Words a program marked as a link (OSC 8)                                                 | where the program said, read by that address's own rules |
+| Text                                                                                      | Opens                                                    |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| An `http:` or `https:` address                                                            | in your browser                                          |
+| A file's path (`src/main.rs:42:7`, `~/notes.md`, `/etc/hosts:3`) or a `file:///` address  | in an editor tab, at its line and column. Nothing is run |
+| `chat 641`, and each number of `chats 125, 719 and 582`                                   | that chat in its tab, or an ended chat's card            |
+| `#6223`, `owner/repo#6223`, `issue 7819`, each number of `PRs 7949, 7969` or `MRs 12, 14` | its page on the forge of the chat's folder's remote      |
+| Words a program marked as a link (OSC 8)                                                  | where the program said, read by that address's own rules |
 
 - **A path links only when the file is there**, read from the folder the chat started in (or
   `~` for your home folder). Path-shaped words that name no file are no link, and their hover
@@ -44,6 +45,21 @@ reads it again when it is opened, so a pane never chooses what opens (spec #6208
   (ADR 0132).
 - **A chat's number is looked up in the pane's own project.** A number no chat there had is no
   link. A title never links, and `#641` alone is an issue's number, not a chat.
+- **Every number of a list links on its own.** A list opens with its word (`chat`, `chats`,
+  `issue`, `issues`, `PR`, `PRs`, `pull request`, `MR`, `merge request` and their plurals, lower
+  case or capitalised), then numbers with `, `, `and`, `, and `, `or`, `&` or `/` between
+  them. Under the pointer each number is underlined alone, the first together with the list's
+  word. The word gives the list its kind, so `chat 5 and PR 6` is a chat and a pull request. A
+  pull or merge request's number opens the request's own page (`/pull/N` on GitHub,
+  `/-/merge_requests/N` on GitLab), even written `#7949` (`MRs #12, #14`), and an issue's number
+  its issue. A `#7949` outside any list is an issue's number, as it always was. A count (`3 PRs`), a version (`PR 1.2`) and another tracker's key
+  (`PR-1234`) are no list. A list a harness wraps onto its next line goes on there (ADR 0132).
+- **Markdown's emphasis is not the link's.** `_chat 641_`, `**#7819**`, `~~PR 12~~`,
+  `` `chat 641` `` and mixes such as `**_chat 641_**` link only the words inside, and so does
+  each number of a list, whether the list is emphasised whole (`_PRs 7949 and 7969_`) or number
+  by number (`chats **125**, **719**`). `_` is emphasis only at a word's edge, as CommonMark
+  reads it, so `snake_case_7`, `foo_#12` and `a_chat 5` link nothing, and a `_` inside a path
+  stays the path's.
 
 ## What asks first
 
