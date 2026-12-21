@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797883345408,
+  "lastUpdate": 1797890879563,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -41554,6 +41554,126 @@ window.BENCHMARK_DATA = {
             "value": 126.5,
             "unit": "ms",
             "extra": "median of 10 switches: 142, 127, 126, 142, 117, 124, 125, 128, 129, 124 ms; worst 142 ms; commit 92bc38907530588509684c44a8fa4fa700bcf4d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4",
+          "message": "Settings over the window: long pages scroll, and the nav pane reaches the bottom (#10160) (#10185)\n\n* Settings cover: a story pins a long page scrolling at a short window (#10160)\n\nRed first: under the cover the page column takes its content's height, so\nthe rows never scroll and the nav stops short of the bottom.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Settings cover story: the nav scrolls on its own, counted on real controls (#10160)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Settings over the window is the window's height, so a long page scrolls (#10160)\n\nUnder the cover, .panes was a plain block, so .view-pane's flex and\nmin-height: 0 did nothing: the view grew to the page, the page's rows had\nno height to scroll in, and the nav stopped where its groups did. The\ncover's .panes is now a flex column, as a tab's pane is, and the settings\ngrid has one row the view's height (an auto row takes its tallest\ncolumn's content).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Red: take the cover's CSS fix back out, so CI shows the story fail (#10160)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Settings over the window is the window's height, so a long page scrolls (#10160)\n\nPuts back the fix the red round took out: the cover's .panes is a flex\ncolumn, and the settings grid has one row the view's height.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Settings cover story: a window short enough that the page overflows at compact density too (#10160)\n\nAt 360px the default page's rows fit at compact density (220 of 220).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Settings cover story: the last control is reached when its end is in sight (#10160)\n\nAt 280px a tall control is taller than the rows' room in comfortable\ndensity, so its top can sit above the column while its end is in sight.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image\n\nBy the update-baselines label (.github/workflows/stories-baselines.yml).\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-21T20:24:44Z",
+          "tree_id": "d2e7d26452daa61e5c036d83f24330af4b920c3f",
+          "url": "https://github.com/purlis/purlis/commit/495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4"
+        },
+        "date": 1797890861795,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 44, 45, 40, 43, 44, 38, 41, 40, 38 ms; worst 46 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 48, 44, 47, 43, 43, 44, 43, 41, 44 ms; worst 55 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 52, 66, 51, 51, 51, 52, 51, 53, 50 ms; worst 66 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 53, 50, 54, 52, 51, 49, 46, 51, 46 ms; worst 54 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 41, 41, 44, 34, 44, 45, 43, 38 ms; worst 49 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 312, 303, 308, 309, 302, 328, 313, 313, 313, 322 ms; worst 328 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 67, 40, 37, 46, 61, 40, 38, 48, 56, 46 ms; worst 67 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126,
+            "unit": "ms",
+            "extra": "median of 10 switches: 133, 122, 126, 136, 126, 124, 124, 125, 128, 126 ms; worst 136 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 40, 39, 41, 38, 42, 39, 38, 44 ms; worst 45 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 36, 41, 41, 37, 42, 39, 36, 40 ms; worst 42 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 65, 45, 40, 43, 45, 42, 44, 43, 44 ms; worst 65 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 60, 38, 46, 45, 43, 42, 39, 44, 41, 43 ms; worst 60 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 49, 46, 45, 43, 41, 51, 49, 40 ms; worst 51 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 266,
+            "unit": "ms",
+            "extra": "median of 10 switches: 271, 284, 269, 270, 259, 260, 267, 265, 257, 256 ms; worst 284 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 45, 41, 50, 44, 45, 38, 48, 47, 49 ms; worst 50 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 126.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 119, 135, 142, 137, 119, 141, 121, 125, 123, 128 ms; worst 142 ms; commit 495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
