@@ -207,7 +207,7 @@ import {
 import { FOCUS_BACK, FOCUS_MODE, useFocusMode } from "./keys/focusMode";
 import { unsavedOf } from "./SavingView";
 import { unsavedMark } from "./unsavedMark";
-import { useUnsavedDrafts } from "./settings/drafts";
+import { draftsFollow, renameIn, useUnsavedDrafts } from "./settings/drafts";
 import { useRailMode } from "./railMode";
 import { Measured } from "./slowLog";
 import { mergeFocusOf, useMergeFocus } from "./mergeFocus";
@@ -1533,12 +1533,13 @@ function App() {
     const { origin, startsOnlyChanged } = settingsNow.current;
     if (origin === undefined) return;
     const { plane, chat } = origin;
-    offerRetry(plane, chat, startsOnlyChanged === true);
     // An ask that leaves Settings: closed first, the chat shown once its project has settled in
     // front, so the keyboard lands in it after the work has put back its own focus.
     leaveSettingsFor({
       plane,
       go: () => {
+        // Offered only once Settings is left: Keep editing on its question offers nothing.
+        offerRetry(plane, chat, startsOnlyChanged === true);
         void reportsNow.current[plane]?.run({
           id: `settings.back:${chat}`,
           title: "Back to the chat",
@@ -2024,6 +2025,32 @@ function App() {
     if (inFront === undefined && settings.level !== "you")
       setSettings((was) => ({ ...was, level: "you", plane: undefined, workspace: undefined }));
   }, [inFront, settings.level]);
+  /** The workspaces whose unsaved draft went with them in the last reading, until one of the two
+   *  effects after the next says so. */
+  const draftsLost = useRef<readonly { plane: PlaneId; workspace: string }[]>([]);
+  /** Each project's workspaces as last read. */
+  const draftedNames = useRef<ReadonlyMap<PlaneId, readonly string[]>>(new Map());
+  /**
+   * **A workspace's draft follows it** (#10005): through a rename, in any of the window's
+   * projects and whether or not Settings shows, and away with a workspace removed outside the
+   * window. It runs before the effect that moves Settings itself, whose note says what went.
+   */
+  useEffect(() => {
+    const seen = new Map<PlaneId, readonly string[]>();
+    for (const plane of planes) {
+      const before = draftedNames.current.get(plane);
+      const names = reports[plane]?.workspaces?.names ?? before;
+      if (names === undefined) continue;
+      seen.set(plane, names);
+      if (before === undefined || before === names) continue;
+      const lost = draftsFollow(plane, before, names);
+      draftsLost.current = [
+        ...draftsLost.current,
+        ...lost.map((workspace) => ({ plane, workspace })),
+      ];
+    }
+    draftedNames.current = seen;
+  }, [planes, reports]);
   /**
    * **The workspace Settings shows, gone from its project** (#10004, spec #9987 stories 73 and
    * 74), seen as the project's workspaces are read again. The window is told of no rename, and a
@@ -2043,10 +2070,9 @@ function App() {
     if (!settings.shows || settings.level !== "workspace" || inFront === undefined) return;
     const gone = was.shown;
     if (gone === undefined || namesInFront.includes(gone)) return;
-    const came = namesInFront.filter((one) => !before.includes(one));
-    const went = before.filter((one) => !namesInFront.includes(one));
-    if (came.length === 1 && went.length === 1) {
-      const to = came[0];
+    const renamed = renameIn(before, namesInFront);
+    if (renamed !== undefined) {
+      const { to } = renamed;
       setSettings((now) => ({ ...now, plane: inFront, workspace: to, link: undefined }));
       setLastShownWorkspace((now) =>
         now.get(inFront) === gone ? new Map(now).set(inFront, to) : now,
@@ -2055,10 +2081,15 @@ function App() {
     }
     setSettings((now) => ({ ...now, level: "project", workspace: undefined, link: undefined }));
     setNoteDismissed(undefined);
+    const others = draftsLost.current.filter(
+      (one) => one.plane !== inFront || one.workspace !== gone,
+    );
+    const went = others.length < draftsLost.current.length;
+    draftsLost.current = others;
     setSettingsNote({
       plane: inFront,
       cause: `settings-workspace-gone:${gone}`,
-      words: `${gone} was removed. Showing the project's settings.`,
+      words: `${gone} was removed${went ? ", and its settings draft went with it" : ""}. Showing the project's settings.`,
     });
   }, [
     inFront,
@@ -2068,6 +2099,19 @@ function App() {
     settings.level,
     forgetSettingsNote,
   ]);
+  // A draft gone with a workspace Settings was not showing is said on the window's own line.
+  useEffect(() => {
+    const lost = draftsLost.current;
+    if (lost.length === 0) return;
+    draftsLost.current = [];
+    setReport({
+      from: "settings.draft-gone",
+      refused: true,
+      words: lost
+        .map(({ workspace }) => `${workspace} was removed, and its settings draft went with it.`)
+        .join(" "),
+    });
+  }, [planes, reports]);
   /** **The note Settings' head says**, if any: the shown workspace removed, or the Workspace
    *  level asked of a project with no workspace (spec #9987 story 75), until it is dismissed. */
   const noteSaid = !settings.shows

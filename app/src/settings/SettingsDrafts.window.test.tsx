@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, nameOf, rootOf, settled, type Answers } from "../projectSwitch.testkit";
@@ -10,7 +18,7 @@ import { forgetRailMode, RAIL_MODE } from "../railMode";
 import { stripNamed } from "../test-strips";
 import { keepUnsaved, unsavedNow } from "../unsavedWork";
 import { textOf, typeIn } from "../editor/typing.testkit";
-import { forgetDrafts } from "./drafts";
+import { forgetDrafts, showDraftEditor, useEditorAsked } from "./drafts";
 import { forgetEntering } from "./entering";
 import { forgetGroups } from "./links";
 import { forgetRetries } from "./retry";
@@ -456,5 +464,19 @@ describe("a file changed on disk under a draft kept by the window", () => {
 
     await holds("# theirs\n");
     expect(unsavedNow()).toEqual([]);
+  }, 60_000);
+});
+
+describe("an ask for a draft's editor", () => {
+  it("that no editor matches is let go of, and opens nothing later", async () => {
+    const { asked } = await aWindow(SHAPE, answers([]));
+    const { result } = renderHook(() => useEditorAsked());
+
+    // A workspace the project does not have: Settings shows another target, with no such editor.
+    act(() => showDraftEditor({ plane: rootOf(0), file: "workspace", workspace: "gone" }));
+    await settled(asked);
+    expect(cover()).not.toBeNull();
+
+    await waitFor(() => expect(result.current).toBeUndefined(), { timeout: 10_000 });
   }, 60_000);
 });

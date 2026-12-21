@@ -18,7 +18,9 @@
  * - its check answers `"moved"` when the file changed on disk since the draft began, so the
  *   question offers only Keep editing and Discard and leave, and Settings' own "Keep my edit /
  *   Discard" is where the person chooses;
- * - Keep editing opens Settings at its editor.
+ * - Keep editing opens Settings at its editor;
+ * - it follows its workspace through a rename, and goes with a workspace removed outside the
+ *   window, which the window then says ({@link draftsFollow}).
  *
  * **Kept in memory only**, as the registry is: a relaunch starts afresh.
  */
@@ -99,7 +101,13 @@ async function onDisk(of: DraftOf): Promise<string | null | undefined> {
 /** **Settings at `of`'s editor**: its level, its target, and the file open. */
 export function showDraftEditor(of: DraftOf): void {
   asksMade += 1;
-  askNow = { key: keyOf(of), at: asksMade };
+  const at = asksMade;
+  askNow = { key: keyOf(of), at };
+  // Where Settings shows no such editor (its workspace gone, its project not in this window), the
+  // ask is let go of, or it would open the editor at some later, unasked time.
+  setTimeout(() => {
+    if (askNow?.at === at) editorOpened();
+  }, ASK_PATIENCE);
   showSettings(
     of.file === "workspace"
       ? { level: "workspace", plane: of.plane, workspace: of.workspace }
@@ -174,6 +182,60 @@ export function setDraft(
   told();
 }
 
+/**
+ * **Workspace `from` of `plane` is called `to` now**: its draft, the unsaved work it is, and an
+ * ask for its editor go by the new name, so its save writes there.
+ */
+export function renameDraftWorkspace(plane: string, from: string, to: string): void {
+  const was: DraftOf = { plane, file: "workspace", workspace: from };
+  const is: DraftOf = { plane, file: "workspace", workspace: to };
+  const one = kept.get(keyOf(was));
+  if (askNow?.key === keyOf(was)) askNow = { ...askNow, key: keyOf(is) };
+  if (one === undefined) return;
+  // The new name first, so the work is never missing from the registry between the two.
+  setDraft(is, one.name, one.draft);
+  setDraft(was, one.name, undefined);
+}
+
+/**
+ * **The rename between two readings of a project's workspaces**, if it is one (#10004): exactly
+ * one went and exactly one other came. The window is told of no rename, so anything else is read
+ * as a removal, never guessed at.
+ */
+export function renameIn(
+  before: readonly string[],
+  after: readonly string[],
+): { from: string; to: string } | undefined {
+  const came = after.filter((one) => !before.includes(one));
+  const went = before.filter((one) => !after.includes(one));
+  return came.length === 1 && went.length === 1 ? { from: went[0], to: came[0] } : undefined;
+}
+
+/**
+ * **`plane`'s workspaces were `before` and are `after`**: the drafts of those gone follow a
+ * rename, or are let go of with a removal, whose file no save can write any more. Answers each
+ * removed workspace whose draft held work not saved, for the window to say.
+ */
+export function draftsFollow(
+  plane: string,
+  before: readonly string[],
+  after: readonly string[],
+): readonly string[] {
+  const renamed = renameIn(before, after);
+  if (renamed !== undefined) {
+    renameDraftWorkspace(plane, renamed.from, renamed.to);
+    return [];
+  }
+  return before.filter((workspace) => {
+    if (after.includes(workspace)) return false;
+    const of: DraftOf = { plane, file: "workspace", workspace };
+    const one = kept.get(keyOf(of));
+    if (one === undefined) return false;
+    setDraft(of, one.name, undefined);
+    return unsavedDraft(one.draft);
+  });
+}
+
 /** Every draft, drawn again as they change. */
 function useKept(): readonly Kept[] {
   return useSyncExternalStore(subscribe, () => now);
@@ -192,6 +254,9 @@ export function useUnsavedDrafts(): readonly DraftOf[] {
   return useMemo(() => all.filter((one) => unsavedDraft(one.draft)).map((one) => one.of), [all]);
 }
 
+/** How long an ask for an editor waits for Settings to show it: past the entry gate's own wait
+ *  (`entering.ts`) and a level's reading. */
+const ASK_PATIENCE = 5_000;
 /** How many times an editor was asked for, so each ask is told from the last. */
 let asksMade = 0;
 /** **The editor Keep editing asked for**, by its draft's key, until Settings opened it: the

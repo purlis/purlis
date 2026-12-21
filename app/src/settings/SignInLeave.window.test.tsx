@@ -10,8 +10,10 @@ import { aWindow, rootOf, settled, type Answers } from "../projectSwitch.testkit
 import { forgetRailMode } from "../railMode";
 import { keepUnsaved, unsavedNow } from "../unsavedWork";
 import { forgetEntering } from "./entering";
+import { levelRadio, levelShown } from "./levels.testkit";
 import { forgetGroups } from "./links";
 import { leaveSettingsFor } from "./leaving";
+import { forgetRetries } from "./retry";
 import { showSettings } from "./show";
 
 /**
@@ -30,6 +32,7 @@ vi.mock("../SessionPane", () => ({
 beforeEach(() => {
   forgetEntering();
   forgetGroups();
+  forgetRetries();
 });
 afterEach(() => {
   cleanup();
@@ -93,6 +96,11 @@ const done = () => fireEvent.click(within(covering()).getByRole("button", { name
 async function signingIn(asked: Parameters<typeof settled>[0]) {
   act(() => showSettings({ level: "you", plane: rootOf(0) }));
   await settled(asked);
+  await signIn();
+}
+
+/** Under Settings at You: starts work's sign-in on builds. */
+async function signIn() {
   await userEvent.click(within(covering()).getByRole("button", { name: "Pools" }));
   await userEvent.click(
     await within(covering()).findByRole("button", { name: "Sign in: work on pool builds" }),
@@ -181,5 +189,79 @@ describe("leaving Settings while a pool's sign-in runs", () => {
     await userEvent.click(within(await question()).getByRole("button", { name: "Keep editing" }));
     await settled(asked);
     expect(cover()).not.toBeNull();
+  }, 60_000);
+});
+
+describe("Back to the chat while a pool's sign-in runs", () => {
+  it("offers no Try again where the question is answered Keep editing", async () => {
+    const { asked } = await aWindow(SHAPE, answers([]));
+    act(() =>
+      showSettings({ level: "you", plane: rootOf(0), origin: { plane: rootOf(0), chat: 1 } }),
+    );
+    await settled(asked);
+    await signIn();
+
+    await userEvent.click(within(covering()).getByRole("button", { name: /^Back to / }));
+    await userEvent.click(within(await question()).getByRole("button", { name: "Keep editing" }));
+    await settled(asked);
+    // Left by Done, not by Back: the chat is not asked to try anything again.
+    done();
+    await userEvent.click(
+      within(await question()).getByRole("button", { name: "Discard and leave" }),
+    );
+    await settled(asked);
+
+    expect(cover()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  }, 60_000);
+});
+
+describe("moving around inside Settings while a pool's sign-in runs", () => {
+  const strip = () =>
+    within(covering()).queryByRole("group", { name: "Signing work in on builds" });
+
+  it("keeps it through another level and back, and leaving still asks", async () => {
+    const sent: string[] = [];
+    const { asked } = await aWindow(SHAPE, answers(sent));
+    await signingIn(asked);
+
+    await userEvent.click(levelRadio("project", covering()));
+    await waitFor(() => expect(levelShown(covering())).toBe("project"));
+    await settled(asked);
+    expect(strip()).toBeNull();
+    expect(sent).toEqual([]);
+    // Out of sight it still runs, so leaving from here asks about it.
+    done();
+    await userEvent.click(within(await question()).getByRole("button", { name: "Keep editing" }));
+    await settled(asked);
+
+    await userEvent.click(levelRadio("you", covering()));
+    await settled(asked);
+    await waitFor(() => expect(strip()).toBeInTheDocument());
+    expect(sent).toEqual([]);
+
+    // Its own Cancel still ends it, and nothing is asked about after.
+    await userEvent.click(within(strip() as HTMLElement).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(sent).toEqual(["pool_sign_in_cancel"]));
+    expect(strip()).toBeNull();
+    expect(unsavedNow()).toEqual([]);
+  }, 60_000);
+
+  it("Discard and leave from another level ends it", async () => {
+    const sent: string[] = [];
+    const { asked } = await aWindow(SHAPE, answers(sent));
+    await signingIn(asked);
+    await userEvent.click(levelRadio("project", covering()));
+    await settled(asked);
+
+    done();
+    await userEvent.click(
+      within(await question()).getByRole("button", { name: "Discard and leave" }),
+    );
+    await settled(asked);
+
+    expect(cover()).toBeNull();
+    await waitFor(() => expect(sent).toEqual(["pool_sign_in_cancel"]));
+    expect(unsavedNow()).toEqual([]);
   }, 60_000);
 });

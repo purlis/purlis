@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState, type ReactNode } from "react";
-import type { PoolProfileRow, PoolProfiles as PoolProfilesAnswered } from "../bindings";
+import type { PoolProfileRow } from "../bindings";
 import {
   ASK_AGAIN_WHILE_FETCHING_MS,
   addProfileToPool,
@@ -17,8 +17,8 @@ import { List, ListRow } from "../ui/list/List";
 import { RowBelow, RowDescription, RowLabel, RowTrail } from "../ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../ui/menu/Menu";
 import { askProfileSignIn, askProfileSignOut } from "./links";
-import { keepUnsaved } from "../unsavedWork";
-import { PoolSignIn, approvesIn, drivenPlan, type SignInStanding } from "./PoolSignIn";
+import { drivenPlan, type SignInStanding } from "./PoolSignIn";
+import { SignInSlot, SignInsHeld, useSignInsHeld } from "./SignInsHeld";
 
 /** The harnesses whose sign-in purlis drives in place, with no terminal (#4042, #4044). */
 export const DRIVEN = new Set(["claude", "codex"]);
@@ -71,52 +71,35 @@ export function standingOnPool(pool: string, row: PoolProfileRow): string {
  * no project open, it says how to sign in from a terminal instead.
  * Nothing of this machine's sign-in goes to the runner. Each line says where it stands, and a
  * signed-in one offers Sign out, asked first, which runs the harness's own there (#4043).
+ *
+ * **A sign-in is held by what holds the page** (`SignInsHeld.tsx`): Settings' cover, so it
+ * outlives this page inside Settings; elsewhere these profiles themselves, and it ends with them.
  */
-export function PoolProfiles({ pool, plane }: { pool: string; plane: string | undefined }) {
+export function PoolProfiles(props: { pool: string; plane: string | undefined }) {
+  if (useSignInsHeld() !== undefined) return <Profiles {...props} />;
+  return (
+    <SignInsHeld plane={props.plane}>
+      <Profiles {...props} />
+    </SignInsHeld>
+  );
+}
+
+function Profiles({ pool, plane }: { pool: string; plane: string | undefined }) {
   const now = usePools();
   const asked = now.profiles[pool];
-  const [signing, setSigning] = useState<string>();
-  // The plan it signs in to, for a harness that serves several.
-  const [plan, setPlan] = useState<string>();
-  // The rows a sign-in was opened from: asked again meanwhile, they stay drawn, so its strip stays
-  // and its login with it.
-  const [heldRows, setHeldRows] = useState<PoolProfilesAnswered>();
+  const held = useSignInsHeld();
+  const under = held?.signIns.get(pool);
+  const signing = under?.row.name;
+  const failed = held?.failed.get(pool);
   // The profile whose Remove was pressed, asked about before it goes; and what a change said.
   const [removing, setRemoving] = useState<string | undefined>(undefined);
   const [said, setSaid] = useState<string | undefined>(undefined);
-  // What the open strip's line says, and the lines whose last sign-in failed.
-  const [strip, setStrip] = useState<SignInStanding>("signing-in");
-  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   // The profile whose Sign out was pressed, asked about first, then running; and what it said.
   const [out, setOut] = useState<{ name: string; running: boolean }>();
   const [outSaid, setOutSaid] = useState<{ text: string; trouble: boolean }>();
   useEffect(() => {
     if (asked === undefined) void askProfiles(pool, plane);
   }, [pool, plane, asked]);
-  /**
-   * **A sign-in that runs is unsaved work** (#10005, spec #9987 story 65): leaving Settings, or
-   * quitting, asks before it is ended. It is no project's, so a project's close or move does not
-   * ask about it; nor is it saved, so the question offers no Save and leave. Its Discard ends it
-   * here, as closing its strip does; leaving Settings ends it anyway, as the strip goes.
-   */
-  const running = signing !== undefined && (strip === "signing-in" || strip === "in-the-terminal");
-  useEffect(() => {
-    if (!running) return;
-    const key = `pool-sign-in\u0000${pool}`;
-    keepUnsaved(key, {
-      key,
-      plane: "",
-      name: `the sign-in of ${signing} on pool ${pool}`,
-      kind: "pool-sign-in",
-      handOver: () => null,
-      discard: () => {
-        setSigning(undefined);
-        setHeldRows(undefined);
-      },
-      goesWithSettings: true,
-    });
-    return () => keepUnsaved(key, undefined);
-  }, [running, signing, pool]);
   // A runner fetching a profile's harness answers once it is fetched: asked again until then,
   // keeping the rows shown (#4008).
   const fetching =
@@ -131,7 +114,9 @@ export function PoolProfiles({ pool, plane }: { pool: string; plane: string | un
     );
     return () => clearTimeout(timer);
   }, [pool, plane, asked, fetching]);
-  const rows = signing !== undefined && heldRows !== undefined ? heldRows : asked;
+  // The rows a sign-in was opened from: asked again meanwhile, they stay drawn, so its strip
+  // stays under them.
+  const rows = under?.rows ?? asked;
   if (rows === undefined || rows === "asking") {
     return (
       <p className="ui-setting-help ui-text-secondary">
@@ -154,31 +139,14 @@ export function PoolProfiles({ pool, plane }: { pool: string; plane: string | un
       </>
     );
   }
-  const signIn = (row: PoolProfileRow, provider?: string, device?: boolean) => {
-    if (plane !== undefined) askProfileSignIn(plane, row.name, provider, pool, device);
+  const signIn = (row: PoolProfileRow, provider?: string) => {
+    if (plane !== undefined) askProfileSignIn(plane, row.name, provider, pool);
   };
   const open = (row: PoolProfileRow, provider?: string) => {
     setRemoving(undefined);
     setOut(undefined);
     setOutSaid(undefined);
-    setStrip("signing-in");
-    setHeldRows(rows);
-    setPlan(provider);
-    setSigning(row.name);
-  };
-  const ended = (signedIn: boolean) => {
-    if (signing !== undefined) {
-      const name = signing;
-      setFailed((before) => {
-        const after = new Set(before);
-        if (strip === "failed") after.add(name);
-        else after.delete(name);
-        return after;
-      });
-    }
-    setSigning(undefined);
-    setHeldRows(undefined);
-    if (signedIn) void askProfiles(pool, plane);
+    held?.open(pool, row, rows, provider);
   };
   const add = async (name: string) => {
     setSaid(await addProfileToPool(pool, name, plane));
@@ -400,7 +368,6 @@ export function PoolProfiles({ pool, plane }: { pool: string; plane: string | un
     }
     return { trail, below };
   };
-  const signingRow = rows.kept.find((row) => row.name === signing);
   return (
     <>
       {lasts}
@@ -414,11 +381,11 @@ export function PoolProfiles({ pool, plane }: { pool: string; plane: string | un
             <ListRow key={row.name} id={row.name} textValue={row.name}>
               <RowLabel>{row.name}</RowLabel>
               <RowDescription>
-                {signing === row.name
-                  ? STANDING_SAID[strip]
+                {under !== undefined && signing === row.name
+                  ? STANDING_SAID[under.strip]
                   : out?.name === row.name && out.running
                     ? `Signing out on pool ${pool}…`
-                    : failed.has(row.name) && row.standing !== "signed-in"
+                    : failed?.has(row.name) === true && row.standing !== "signed-in"
                       ? STANDING_SAID.failed
                       : standingOnPool(pool, row)}
               </RowDescription>
@@ -448,27 +415,7 @@ export function PoolProfiles({ pool, plane }: { pool: string; plane: string | un
             </section>
           ),
         )}
-      {signingRow !== undefined && (
-        <PoolSignIn
-          pool={pool}
-          profile={signingRow.name}
-          kind={signingRow.kind}
-          harness={signingRow.harness}
-          provider={plan}
-          onEnd={ended}
-          onStanding={setStrip}
-          onTerminal={
-            plane === undefined
-              ? undefined
-              : () => {
-                  ended(false);
-                  // The harness's browser flow in a terminal has no way back to the runner, so
-                  // a login approved in the browser runs its device flow there.
-                  signIn(signingRow, plan, approvesIn(signingRow.kind, plan) || undefined);
-                }
-          }
-        />
-      )}
+      {under !== undefined && <SignInSlot of={under} />}
       {told}
       {outSaid !== undefined && (
         <p

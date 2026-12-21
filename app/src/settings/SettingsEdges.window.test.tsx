@@ -11,6 +11,7 @@ import { stripNamed } from "../test-strips";
 import { forgetEntering } from "./entering";
 import { forgetGroups } from "./links";
 import { showSettings } from "./show";
+import { unsavedNow } from "../unsavedWork";
 import { NO_PROJECT } from "./SettingsTab";
 import { levelRadio, levelShown } from "./levels.testkit";
 import { textOf, typeIn } from "../editor/typing.testkit";
@@ -357,6 +358,118 @@ describe("the workspace shown", () => {
     await waitFor(() => expect(levelShown(covering())).toBe("project"));
     expect(
       within(covering()).getByText("w1 was removed. Showing the project's settings."),
+    ).toBeInTheDocument();
+  }, 60_000);
+});
+
+describe("a workspace's draft, with the workspace gone from its project", () => {
+  type Saved = Record<string, unknown>;
+  /** A window whose quit has nothing to warn about, each workspace's save kept in `saved`. */
+  const drafting = (saved: Saved[]): Answers => ({
+    ...SETTINGS,
+    charter_windows: () => ["main"],
+    quit_cancelled: () => null,
+    save_workspace_settings: (given) => {
+      saved.push(given);
+      return { kind: "refused", reasons: ["Kept for the test."] };
+    },
+  });
+  const MINE = '{ "mine": true }\n';
+  const manifest = () =>
+    within(covering()).findByRole("textbox", { name: "workspace.json, as JSON" });
+  const editAsJson = () =>
+    userEvent.click(
+      within(within(covering()).getByRole("navigation", { name: "Edit as JSON" })).getByRole(
+        "button",
+        { name: "workspace.json" },
+      ),
+    );
+  const holdsMine = () => waitFor(async () => expect(textOf(await manifest())).toBe(MINE));
+  type Core = Awaited<ReturnType<typeof aWindow>>;
+  /** Settings at the first project's w1, with a draft typed into its manifest. */
+  async function aDraftOfW1({ asked }: Core) {
+    act(() => showSettings({ level: "workspace", plane: rootOf(0), workspace: "w1" }));
+    await settled(asked);
+    await editAsJson();
+    typeIn(await manifest(), MINE);
+    await holdsMine();
+  }
+  async function workspacesNow({ asked, nameWorkspaces, planeChanged }: Core, names: string[]) {
+    nameWorkspaces(rootOf(0), names);
+    await planeChanged(rootOf(0), "sidebar");
+    await settled(asked);
+  }
+  const done = () => fireEvent.click(within(covering()).getByRole("button", { name: "Done" }));
+
+  it("renamed: the draft follows it, and Save writes to the new name", async () => {
+    const saved: Saved[] = [];
+    const core = await aWindow(SHAPE, drafting(saved));
+    await aDraftOfW1(core);
+
+    await workspacesNow(core, ["w0", "backend", "w2"]);
+    await waitFor(() => expect(editing()).toBe(`Workspace · backend in ${nameOf(0)}`));
+    await editAsJson();
+    await holdsMine();
+    expect(unsavedNow().map((one) => [one.workspace, one.name])).toEqual([
+      ["backend", "workspace.json of backend"],
+    ]);
+    await userEvent.click(within(covering()).getByRole("button", { name: "Save workspace.json" }));
+
+    await waitFor(() =>
+      expect(saved).toEqual([
+        expect.objectContaining({
+          plane: rootOf(0),
+          workspace: "backend",
+          change: { kind: "raw", text: MINE },
+        }),
+      ]),
+    );
+  }, 60_000);
+
+  it("renamed with Settings not shown: Keep editing opens the draft at the new name", async () => {
+    const core = await aWindow(SHAPE, drafting([]));
+    await aDraftOfW1(core);
+    done();
+    await settled(core.asked);
+
+    await workspacesNow(core, ["w0", "backend", "w2"]);
+    await core.say("quit-asked");
+    const asking = await screen.findByRole("alertdialog", {
+      name: "Save your changes to workspace.json of backend?",
+    });
+    await userEvent.click(within(asking).getByRole("button", { name: "Keep editing" }));
+    await settled(core.asked);
+
+    await waitFor(() => expect(editing()).toBe(`Workspace · backend in ${nameOf(0)}`));
+    await holdsMine();
+  }, 60_000);
+
+  it("removed: the draft goes with it, and Settings' note says so", async () => {
+    const core = await aWindow(SHAPE, drafting([]));
+    await aDraftOfW1(core);
+
+    await workspacesNow(core, ["w0", "w2"]);
+
+    await waitFor(() => expect(levelShown(covering())).toBe("project"));
+    expect(
+      within(covering()).getByText(
+        "w1 was removed, and its settings draft went with it. Showing the project's settings.",
+      ),
+    ).toBeInTheDocument();
+    expect(unsavedNow()).toEqual([]);
+  }, 60_000);
+
+  it("removed with Settings not shown: the draft goes with it, and the window says so", async () => {
+    const core = await aWindow(SHAPE, drafting([]));
+    await aDraftOfW1(core);
+    done();
+    await settled(core.asked);
+
+    await workspacesNow(core, ["w0", "w2"]);
+
+    expect(unsavedNow()).toEqual([]);
+    expect(
+      (await screen.findAllByText("w1 was removed, and its settings draft went with it."))[0],
     ).toBeInTheDocument();
   }, 60_000);
 });

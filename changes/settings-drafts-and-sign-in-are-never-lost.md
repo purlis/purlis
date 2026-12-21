@@ -8,4 +8,6 @@
   Keep editing or Discard. The project's rail icon, its row in the project switcher and the file's
   entry in Settings carry the dot with "a settings draft not saved". Leaving Settings while a
   pool signs in through the inline strip asks first, and Quit from the command palette asks over
-  Settings instead of closing it.
+  Settings instead of closing it. A workspace's
+  draft follows a rename, and when a workspace is removed outside the window, purlis says that its
+  draft went with it. A pool's sign-in keeps running while you look at other pages of Settings.
