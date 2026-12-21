@@ -7801,6 +7801,8 @@ export const PlaneView = memo(function PlaneView({
         setOwedRestarts((owed) => owed.filter((one) => one !== session));
         setRestartNotYet((was) => withoutKey(was, session));
         setRestartTrouble((was) => ({ ...was, [session]: why }));
+        // A Try again waiting on this restart is offered again, not left owed (#10002).
+        retryRestartRefused(plane, session);
       };
       void commands
         .restartChat(plane, session, STARTING_SIZE.columns, STARTING_SIZE.rows, now)

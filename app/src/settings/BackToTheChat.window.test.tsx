@@ -390,6 +390,60 @@ describe("Try again", () => {
     expect(screen.queryByRole("button", { name: "Restart chat and try again" })).toBeNull();
   }, 60_000);
 
+  // The restart was owed, then failed: a thrown Error rejects the command, a thrown string is
+  // its error answer (`typedError`).
+  it.each([
+    ["throws", () => new Error("the chat could not be restarted")],
+    ["answers with an error", () => "the chat could not be restarted"],
+  ])(
+    "offers the restart again when the owed restart %s, and a later restart types nothing",
+    async (_how, failure) => {
+      const sent: Sent[] = [];
+      let fail = true;
+      const core = await aWindow(SHAPE, {
+        ...answers(sent),
+        restart_chat: () => {
+          if (fail) throw failure();
+          return { chat: restarted(9), not_yet: null, notices: [], ask_again: null };
+        },
+      });
+      const waits = (session: number, at: number) =>
+        core.chatMoved({
+          plane: rootOf(0),
+          session,
+          state: "waiting",
+          needs_you: false,
+          queue: [],
+          sequence: at,
+          moved_at: at,
+          reports: [],
+        });
+      waits(1, 1_000);
+      await settled(core.asked);
+      await backAfterAStartOnlyChange(core.asked);
+
+      await userEvent.click(screen.getByRole("button", { name: "Restart chat and try again" }));
+      await settled(core.asked);
+      // Failed: the press is offered again, and nothing waits on a restart that never comes.
+      expect(
+        await screen.findByRole("button", { name: "Restart chat and try again" }),
+      ).toBeInTheDocument();
+
+      // The chat restarted some other way: nothing is typed unasked.
+      fail = false;
+      await userEvent.click(
+        within(await chatList(CHAT_NAME)).getByRole("menuitem", { name: "Restart" }),
+      );
+      await settled(core.asked);
+      waits(9, 2_000);
+      await settled(core.asked);
+      expect(typedInto(sent, 9)).toEqual([]);
+      expect(typedInto(sent, 1)).toEqual([]);
+      expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    },
+    60_000,
+  );
+
   it("offers Try again by hand when typing it into the restarted chat fails", async () => {
     const sent: Sent[] = [];
     const core = await aWindow(SHAPE, {
