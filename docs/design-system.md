@@ -1601,6 +1601,7 @@ are no geometry token: they are the window's own family and its one monospace fa
 | `--font-size-base`      | 14px                                                         |
 | `--font-size-lg`        | 16px                                                         |
 | `--font-size-xl`        | 20px                                                         |
+| `--font-size-2xl`       | 26px                                                         |
 | `--font-weight-regular` | 400                                                          |
 | `--font-weight-medium`  | 500                                                          |
 | `--font-weight-strong`  | 600                                                          |
@@ -1651,6 +1652,7 @@ engine's (`purlis_core::theme::geometry::STEPS`), which the published schema car
 | `font-size.base` | `--font-size-base` | 12 to 18 px at 14px | 14 | 14 |
 | `font-size.lg` | `--font-size-lg` | 13 to 22 px at 14px | 16 | 16 |
 | `font-size.xl` | `--font-size-xl` | 16 to 28 px at 14px | 20 | 20 |
+| `font-size.2xl` | `--font-size-2xl` | 20 to 36 px at 14px | 26 | 26 |
 | `font-weight.regular` | `--font-weight-regular` | 300 to 500 | 400 | 400 |
 | `font-weight.medium` | `--font-weight-medium` | 400 to 600 | 500 | 500 |
 | `font-weight.strong` | `--font-weight-strong` | 500 to 800 | 600 | 600 |

@@ -218,7 +218,8 @@ export const LongRefusalLastInADialog: Story = {
   },
 };
 
-/** Each size, one box to a row: sm 24, md 28, lg 32, the last only for a list's main filter. */
+/** Each size, one box to a row: sm 24, md 28, lg 32, the third only for a list's main filter, and
+ *  touch, at least 44, the phone's (#10100). */
 export const Sizes: Story = {
   args: { "aria-label": "Filter" },
   render: () => (
@@ -275,6 +276,48 @@ export const SmallBesideAButton: Story = {
     }
     await userEvent.tab();
     await expect(field).toHaveFocus();
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **A touch search beside a touch button** (#10100): the phone's search, at least 44 CSS px tall,
+ * as tall as the touch button beside it, so a row of a finger's controls is one height. What is
+ * typed is in it, and Tab moves on to the button.
+ */
+export const TouchBesideAButton: Story = {
+  args: { "aria-label": "Search chats" },
+  render: () => (
+    <div
+      style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", inlineSize: "22rem" }}
+    >
+      {/* The field takes the room the button's words leave. */}
+      <div style={{ flex: "1 1 0", minInlineSize: 0 }}>
+        <Held
+          type="search"
+          size="touch"
+          icon={<Search aria-hidden="true" />}
+          aria-label="Search chats"
+          placeholder="Search chats"
+        />
+      </div>
+      <Button size="touch">Cancel</Button>
+    </div>
+  ),
+  play: async ({ canvas, userEvent }) => {
+    const field = canvas.getByRole("searchbox", { name: "Search chats" });
+    const box = field.parentElement as HTMLElement;
+    const cancel = canvas.getByRole("button", { name: "Cancel" });
+    await expect(box).toHaveAttribute("data-size", "touch");
+    await expect(box.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await expect(box.getBoundingClientRect().height).toBe(cancel.getBoundingClientRect().height);
+    await userEvent.tab();
+    await expect(field).toHaveFocus();
+    expectFocusInSight();
+    await userEvent.keyboard("checkout");
+    await expect(field).toHaveValue("checkout");
+    await userEvent.tab();
+    await expect(cancel).toHaveFocus();
     expectFocusInSight();
   },
 };

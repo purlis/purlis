@@ -298,7 +298,7 @@
 
 /* ---------------------------------------------------------------------------------------------
    Sizes: sm 24, md 28, lg 32 at the default text size and density (#2793, #2877), as the
-   button's. lg is only for a list's main filter field.
+   button's. lg is only for a list's main filter field; touch, at least 44, is the phone's.
 
    **sm's floor is 24 CSS px tall** (#3250, WCAG 2.5.8), the sm button's (#3210): the compact
    density draws the chrome at 18px and the scale's 24 at 16, and a smaller text size shrinks
@@ -314,5 +314,14 @@
 
 [data-scope="text-input"][data-part="root"][data-size="lg"] {
   block-size: calc(var(--size-control) + var(--space-2));
+  padding-inline: var(--space-5);
+}
+
+/* **touch** (#10100): a finger's box, at least 44 CSS px tall whatever the text size and density,
+   as the touch button beside it is (#9763), so a search and a filter on a phone are one row of
+   one height. Its words are the box's own size, which the phone's root size makes the iPhone's
+   body size. */
+[data-scope="text-input"][data-part="root"][data-size="touch"] {
+  block-size: max(44px, var(--size-control));
   padding-inline: var(--space-5);
 }
