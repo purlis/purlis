@@ -3,13 +3,15 @@
 
 //! **A `#` in a pattern zsh reads where a command does not start hides no command** (#9844).
 //! zsh opens a `[[ … ]]` after more than a command's start (a prefix word, a redirection),
-//! and reads a word after a redirection's `&` or `|` as the redirection's target, which may be a
-//! pattern. In both, a pattern's parentheses read on past a blank, so a `#` there is text and
-//! the rest of the line runs. Each line here is refused wherever the command written plainly
-//! is, and a `#` that does begin a comment still hides what follows it.
+//! and reads a word after a redirection's `&` or `|`, or after a here-string's `<<<`, as the
+//! redirection's target, which may be a pattern. In each, a pattern's parentheses read on past a
+//! blank, so a `#` there is text and the rest of the line runs. A redirection's `&` or `|` still
+//! leaves a keyword after it read: before one, zsh's numeric glob may close (`<->|`), which is no
+//! redirection. Each line here is refused wherever the command written plainly is, and a `#`
+//! that does begin a comment still hides what follows it.
 //!
 //! What runs was checked in bash 3.2.57 and zsh 5.9 with stand-ins for git: zsh runs the
-//! command after every line here, and bash runs none.
+//! command after every refused line here, and bash runs none but through `zsh -c`.
 
 use crate::a_substitution_in_a_word_not_wholly_bare_is_held_as_written_plainly::{Project, filled};
 
@@ -58,6 +60,38 @@ fn a_redirections_target_after_its_and_or_bar_holds_a_pattern() {
     ));
 }
 
+#[test]
+fn a_keyword_after_a_numeric_glob_before_a_bar_or_an_and_is_read() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&filled(
+        &[
+            "setopt nonomatch\necho a(b$(: <->|case a in a) : ;; esac) #|c) ; {}",
+            "setopt nonomatch\necho a(b$(: <->&case a in a) : ;; esac) #|c) ; {}",
+            "setopt nonomatch\necho a(b$(: a<1-9>|case a in a) : ;; esac) #|c) ; {}",
+            "setopt nonomatch; echo a(b$(: <->|case a in a) : ;; esac) #|c) ; {}",
+            "zsh -c 'setopt nonomatch; echo a(b$(: <->|case a in a) : ;; esac) #|c) ; {}'",
+        ],
+        HELD,
+    ));
+}
+
+#[test]
+fn a_here_strings_word_holds_a_pattern() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&filled(
+        &[
+            "setopt nonomatch\n<<< ( #|a) ; {}",
+            "setopt nonomatch\ntrue && <<< ( #|a) ; {}",
+            "setopt nonomatch\n: 2>&1 | <<< ( #|a) ; {}",
+            "setopt nonomatch; <<< ( #|a) ; {}",
+            "zsh -c 'setopt nonomatch; <<< ( #|a) ; {}'",
+        ],
+        HELD,
+    ));
+}
+
 /// The writes of #9844, each refused written plainly.
 const WRITES: &[&str] = &[
     "git add -A",
@@ -77,6 +111,9 @@ fn a_write_in_a_comment_after_a_redirection_or_an_operator_is_let_through() {
             "true >| f # c ; {}",
             "true >&| f # c ; {}",
             "[[ a == a ]] >/dev/null # c ; {}",
+            "cat <<< a # c ; {}",
+            "true <<< (a) # c ; {}",
+            ": <->|cat # c ; {}",
         ],
         WRITES,
     ) {

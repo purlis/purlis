@@ -498,14 +498,15 @@ pub(crate) const BEFORE_COMMENT: &str = " \t\n;|&()<>";
 /// does, or where it is a `case` pattern's or a function's `()`. And in the parentheses of a
 /// pattern, a word's (`a(b|c #d)`), a `case`'s or one `[[ … ]]` matches against, zsh reads on
 /// past a blank, so no comment begins there. zsh opens a `[[ … ]]` past a prefix word or a
-/// redirection too, and reads the word after a redirection's `&` or `|` as its target (#9844). A `(` holds a pattern wherever a word or a test is
-/// open and it is not plainly something else: every plain `(` in a `[[ … ]]`, an `=(` that makes
-/// no array (only one right after a name standing where a command starts does), a `<(` or `>(`
-/// whose `<` or `>` does not start its word unescaped, and a `( )` after no name standing so
-/// (#9806). Taking a group for a pattern's only adds a reading, and the second reading keeps the
-/// old one. bash and zsh part on an array's and a pattern's: each is taken
-/// for word text here, and [`shellseg::on_either_hash_reading`] judges the line again with the
-/// `#` as a comment.
+/// redirection too, and reads the word after a redirection's `&` or `|`, or after a here-string's
+/// `<<<`, as that redirection's target (#9844). A `(` holds a pattern wherever a word or a test
+/// is open and it is not plainly something else: every plain `(` in a `[[ … ]]` or a
+/// redirection's target, an `=(` that makes no array (only one right after a name standing where
+/// a command starts does), a `<(` or `>(` whose `<` or `>` does not start its word unescaped, and
+/// a `( )` after no name standing so (#9806). Taking a group for a pattern's only adds a
+/// reading, and the second reading keeps the old one. bash and zsh part on an array's and a
+/// pattern's: each is taken for word text here, and [`shellseg::on_either_hash_reading`] judges
+/// the line again with the `#` as a comment.
 #[derive(Debug, Default)]
 pub(crate) struct Hashes {
     in_words: std::collections::HashSet<usize>,
@@ -762,6 +763,11 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
     let mut word_at_command = false;
     // The stack's depth at each `[[` still open: every plain `(` in a test holds a pattern.
     let mut tests: Vec<usize> = Vec::new();
+    // The stack's depth where a redirection's `&` or `|`, or a here-string's `<<<`, was read, and
+    // whether its target's word has begun: every plain `(` in that one word holds a pattern
+    // (#9844). Where a command starts is left as it was: the target may be zsh's numeric glob
+    // closing (`<->|`), and a keyword after it must still be read.
+    let mut target: Option<(usize, bool)> = None;
     out.gone = vec![false; chars.len()];
     let mut k = 0;
     while k < chars.len() {
@@ -941,6 +947,17 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                     word_began = k;
                     word_at_command = command_position;
                 }
+                // A target ends at a blank, an operator or a redirection, or where its context
+                // closes.
+                if let Some((depth, begun)) = target {
+                    let ends = " \t\n;&|<>".contains(c) && (begun || !matches!(c, ' ' | '\t'));
+                    if stack.len() < depth || (stack.len() == depth && ends) {
+                        target = None;
+                    } else if stack.len() == depth && !begun {
+                        target = Some((depth, true));
+                    }
+                }
+                let in_target = target.is_some_and(|(depth, _)| depth == stack.len());
                 let after_next = || {
                     let after = past_continuations(chars, nj + 1);
                     chars.get(after).copied()
@@ -1042,10 +1059,14 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                             k = jump(&mut out.gone, chars, k, after);
                         }
                     }
-                    // A redirection's `&` or `|` ends no command: the word after it is the
-                    // redirection's target, which may be a pattern (#9844).
-                    '&' | '|' if ends_a_redirection(chars, &out.gone, k, escaped_at) => {}
-                    ';' | '&' | '|' => command_position = true,
+                    ';' | '&' | '|' => {
+                        command_position = true;
+                        // A redirection's `&` or `|`: the word after it is the redirection's
+                        // target, which may be a pattern (#9844).
+                        if c != ';' && ends_a_redirection(chars, &out.gone, k, escaped_at) {
+                            target = Some((stack.len(), false));
+                        }
+                    }
                     '\n' => {
                         command_position = true;
                         if stack.is_empty() {
@@ -1130,6 +1151,7 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                         let third = past_continuations(chars, nj + 1);
                         if chars.get(third) == Some(&'<') {
                             k = jump(&mut out.gone, chars, k, third); // a here-string
+                            target = Some((stack.len(), false));
                         } else if let Some((heredoc, end)) = heredoc_header(chars, nj + 1) {
                             jump(&mut out.gone, chars, k, nj);
                             pending.push_back(heredoc);
@@ -1151,6 +1173,7 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                             chars[k + 1..].iter().find(|c| !matches!(c, ' ' | '\t')) == Some(&')');
                         let defines = empty
                             && !in_test
+                            && !in_target
                             && before.is_none_or(|j| !"=<>".contains(chars[j]))
                             && (command_position || named_at_command);
                         let in_word = !command_position && !defines;
@@ -1165,7 +1188,7 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                         // a function's holds a pattern (#9806): taking one for a pattern's adds
                         // a reading, and the second reading keeps the old one.
                         let holds = match before.map(|j| chars[j]) {
-                            _ if inside_words || in_test => Holds::Pattern,
+                            _ if inside_words || in_test || in_target => Holds::Pattern,
                             Some('=')
                                 if named_at_command
                                     && names_an_array(chars, &out.gone, word_began, before) =>
@@ -1815,6 +1838,18 @@ mod tests {
             ": >&| ( #c|a)",
             ": >>| ( #c|a)",
             ": &>| ( #c|a)",
+            // A redirection's `&` or `|` leaves where a command starts as it was: before one,
+            // zsh's numeric glob may close (`<->|`), and a keyword after it is read. A
+            // here-string's word is a target too (#9844).
+            "echo a(b$(: <->|case a in a) : ;; esac) #c|d)",
+            "echo a(b$(: <->&case a in a) : ;; esac) #c|d)",
+            "echo a(b$(: a<1-9>|case a in a) : ;; esac) #c|d)",
+            "<<< ( #c|a)",
+            "true && <<< ( #c|a)",
+            ": 2>&1 | <<< ( #c|a)",
+            ": <<< ( #c|a)",
+            ": <<< a( #c|a)",
+            ": >& (a)( #c|a)",
         ] {
             if !text(line) {
                 missed.push(format!("{line:?} has no comment"));
@@ -1878,6 +1913,13 @@ mod tests {
             "a \\>& (b #c\n)",
             "a \\>| (b #c\n)",
             "[[ a == a ]]\n(b #c\n)",
+            ": <->|b #c",
+            ": <->&b #c",
+            "a <<< b #c",
+            "<<< (b) #c",
+            "a >& (b) #c",
+            "a 2>&1 ; (b #c\n)",
+            "a <<< b ; (c #d\n)",
         ] {
             if text(line) {
                 missed.push(format!("{line:?} has a comment"));
