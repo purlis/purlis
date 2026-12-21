@@ -7,7 +7,8 @@
 //!
 //! **Only where a launch hands the record to the window** (`Chats::begin_put_back` in the app),
 //! never in the record's own reading: a workspace rename reads and writes the record whole
-//! (`wscmd::rename`), and it still follows the Settings tabs it holds until the rename arms go.
+//! (`wscmd::rename`), moving an old Settings tab with its strip and leaving its key and title as
+//! they were (#10006).
 
 use super::Record;
 use super::layout::{Layout, Node, Pane};

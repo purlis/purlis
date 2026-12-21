@@ -35,7 +35,6 @@ import {
   renamedView,
   contentsOf,
   renameTab,
-  workspaceSettingsTitle,
   stopWaiting,
   viewKey,
   goneWithItsLaunch,
@@ -828,27 +827,22 @@ describe("a tab that shows a view (ADR 0043, as amended 2026-09-23)", () => {
     expect(refileViews(refiled, () => true, "outside")).toBe(refiled);
   });
 
-  it("follows its workspace to its new name, and the workspace's settings tab is renamed with it", () => {
-    // charter#367. Settings is no tab since #10011; the rename tables keep its record's view
-    // until the core's rename arms go with them (spec #9987, T9).
-    const workspaceSettingsView = (key: string): ViewRef => ({
-      from: null,
-      view: "workspace-settings",
-      key,
-    });
+  it("follows its workspace to its new name, and the workspace's changes tab is renamed with it", () => {
+    // charter#367.
+    const changesView = (key: string): ViewRef => ({ from: null, view: "changes", key });
     let tabs = openView(noTabs(), STEWARD, "steward", "alpha");
-    tabs = openView(tabs, workspaceSettingsView("alpha"), workspaceSettingsTitle("alpha"), "alpha");
-    tabs = openView(tabs, workspaceSettingsView("other"), workspaceSettingsTitle("other"), "other");
+    tabs = openView(tabs, changesView("alpha"), "Changes · alpha", "alpha");
+    tabs = openView(tabs, changesView("other"), "Changes · other", "other");
 
     const moved = followRename(tabs, "alpha", "beta");
 
-    const [first, settings, other] = moved.order.map((id) => moved.byId[id]);
+    const [first, changes, other] = moved.order.map((id) => moved.byId[id]);
     expect(workspaceOf(moved, first.id, filed)).toBe("beta");
-    expect(workspaceOf(moved, settings.id, filed)).toBe("beta");
-    expect(settings.name).toBe("Settings · beta");
-    expect(contentsOf(moved, settings.id)[0].content).toMatchObject({
+    expect(workspaceOf(moved, changes.id, filed)).toBe("beta");
+    expect(changes.name).toBe("Changes · beta");
+    expect(contentsOf(moved, changes.id)[0].content).toMatchObject({
       kind: "view",
-      view: workspaceSettingsView("beta"),
+      view: changesView("beta"),
     });
     expect(workspaceOf(moved, other.id, filed)).toBe("other");
     // Nothing at all when the workspace has no tab, so a caller can tell.
@@ -863,7 +857,6 @@ describe("a workspace's rename, in the keys of its views (#1248)", () => {
     // The keys as each view spells them (`todos.ts`, `memories.ts`, `pieceViews.ts`,
     // `sessions.ts`), written out: the core's `Move::view` is tested against the same ones.
     const cases: [string, string, string][] = [
-      ["workspace-settings", "alpha", "beta"],
       ["changes", "alpha", "beta"],
       ["repo-instructions", "alpha", "beta"],
       // The Work view (W6, #737).
@@ -895,6 +888,9 @@ describe("a workspace's rename, in the keys of its views (#1248)", () => {
       charter("persona", "alpha"),
       charter("vault", "alpha"),
       charter("session", "sessions/alpha.md"),
+      // Settings is no tab since #10011 and a launch drops an old record's tab of it (#9996),
+      // so a rename no longer rekeys it, here or in the core (#10006).
+      charter("workspace-settings", "alpha"),
       { from: "acme", view: "todo", key: "alpha/one" },
     ])
       expect(renamedView(view, "alpha", "beta")).toBeUndefined();
@@ -993,10 +989,6 @@ describe("a view an older launch left open", () => {
     // An extension's view of the same name is its own, and comes back; so does Saving.
     expect(goneWithItsLaunch({ from: "acme", view: "settings", key: "" })).toBe(false);
     expect(goneWithItsLaunch({ from: null, view: "saving", key: "" })).toBe(false);
-  });
-
-  it("keeps the title a workspace's Settings tab had, for the rename tables (D-1192-1)", () => {
-    expect(workspaceSettingsTitle("alpha")).toBe("Settings · alpha");
   });
 });
 
