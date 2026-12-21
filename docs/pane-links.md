@@ -54,6 +54,12 @@ reads it again when it is opened, so a pane never chooses what opens (spec #6208
   `/-/merge_requests/N` on GitLab), an issue's number its issue, and one written `#7949` links
   as it always did. A count (`3 PRs`), a version (`PR 1.2`) and another tracker's key
   (`PR-1234`) are no list. A list a harness wraps onto its next line goes on there (ADR 0132).
+- **Markdown's emphasis is not the link's.** `_chat 641_`, `**#7819**`, `~~PR 12~~`,
+  `` `chat 641` `` and mixes such as `**_chat 641_**` link only the words inside, and so does
+  each number of a list, whether the list is emphasised whole (`_PRs 7949 and 7969_`) or number
+  by number (`chats **125**, **719**`). `_` is emphasis only at a word's edge, as CommonMark
+  reads it, so `snake_case_7`, `foo_#12` and `a_chat 5` link nothing, and a `_` inside a path
+  stays the path's.
 
 ## What asks first
 

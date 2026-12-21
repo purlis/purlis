@@ -72,25 +72,32 @@ type ListKind = "chat" | "issue" | "change";
  * `merge request(s)`; each lower case or capitalised as a sentence starts it. Not after a
  * letter, a digit, `#`, `/`, `.` or `-`, so the middle of a word, a path or a key (`PR-1234`)
  * opens none, and a count (`3 PRs`, `3 PRs 2 days ago`) opens none: a word after a number and a
- * blank counts, and names no list.
+ * blank counts, and names no list. A run of `_` before it is Markdown's emphasis only where no
+ * word stands before the run ({@link LISTED}).
  */
 const LIST_HEAD =
-  /(?<![\p{L}\p{N}_#/.-]|\d )(?:(?<chat>[Cc]hats?)|(?<issue>[Ii]ssues?)|(?<change>PRs?|MRs?|[Pp]ull [Rr]equests?|[Mm]erge [Rr]equests?)) (?=#?[1-9])/gu;
+  /(?<![\p{L}\p{N}#/.-]_*|\d _*)(?:(?<chat>[Cc]hats?)|(?<issue>[Ii]ssues?)|(?<change>PRs?|MRs?|[Pp]ull [Rr]equests?|[Mm]erge [Rr]equests?)) (?=(?:[*_`]|~~)*#?[1-9])/gu;
 
 /**
  * **A number in a list**: at most nine digits and no leading zero, as the core reads one
  * (`panelinks/chat.rs` and `panelinks/issue.rs`, `MOST_DIGITS`), as a word of its own and not
  * a version's, a decimal's or a large number's first part (`1.97`, `125,719`). An issue's or a request's may be written
  * `#7949`; a chat's never is: a bare `#641` is an issue's number, never a chat.
+ *
+ * Markdown's emphasis may stand around a number (`**719**`, `_7949_`, `~~582~~`, a code span's
+ * backticks), and is no part of it. `_` is emphasis only at a word's edge, as CommonMark's
+ * flanking rules read it: a run of `_` with a letter or digit beyond it (`7_x`) is the word's,
+ * so it ends no number. A lone `~` is no marker: `chats ~125` is about so many.
  */
-const LISTED = /(?<hash>#?)(?<number>[1-9]\d{0,8})(?![\p{L}\p{N}_#]|[.,]\d)/uy;
+const LISTED =
+  /(?<open>(?:[*_`]|~~)*)(?<hash>#?)(?<number>[1-9]\d{0,8})(?!_*[\p{L}\p{N}#]|[.,]\d)(?:[*_`]|~~)*/uy;
 
 /** What goes between two numbers of a list: `, `, ` and `, `, and `, ` or `, `, or `, ` & `, `/`. */
 const BETWEEN = /(?:,? (?:and|or|&) |, |\/)/uy;
 
 /** A list's number: where its digits (with a `#` written before them) start and end, the
- *  number, and whether it was written `#N`. */
-type Listed = { start: number; end: number; number: string; hash: boolean };
+ *  number, whether it was written `#N`, and whether emphasis opened before it (`**719**`). */
+type Listed = { start: number; end: number; number: string; hash: boolean; marked: boolean };
 
 /** **A list of numbers** in a line: its kind, where its word starts, and its numbers, in order. */
 type NumberList = { kind: ListKind; start: number; numbers: Listed[] };
@@ -115,7 +122,11 @@ function listsIn(line: string): NumberList[] {
       const hash = one?.groups?.hash === "#";
       // A chat's number is never written `#641`.
       if (one === null || (hash && kind === "chat")) break;
-      numbers.push({ start: at, end: LISTED.lastIndex, number: one.groups?.number ?? "", hash });
+      const marked = (one.groups?.open ?? "").length;
+      const number = one.groups?.number ?? "";
+      const start = at + marked;
+      const end = start + (hash ? 1 : 0) + number.length;
+      numbers.push({ start, end, number, hash, marked: marked > 0 });
       BETWEEN.lastIndex = LISTED.lastIndex;
       if (BETWEEN.exec(line) === null) break;
       at = BETWEEN.lastIndex;
@@ -143,7 +154,8 @@ const asTheCoreReads = (kind: ListKind, number: string): LinkCandidate =>
 function listedIn(list: NumberList, from = 0): Found[] {
   return list.numbers.slice(from).flatMap((one, at) => {
     if (one.hash) return [];
-    const start = at + from === 0 ? list.start : one.start;
+    // Markers between the word and the number (`chats **125**`) are not drawn over.
+    const start = at + from === 0 && !one.marked ? list.start : one.start;
     return [{ ...asTheCoreReads(list.kind, one.number), start, end: one.end }];
   });
 }
@@ -159,10 +171,11 @@ const NUMBERS_AND_SLASHES = /^\d+(?:\/\d+)+$/u;
  * have subgroups), as a word of its own. Not after a letter, a digit, `&` (an HTML entity), `/`,
  * `#` or a word's own characters, and at most nine digits with no leading zero, as the core reads
  * one (`panelinks/issue.rs`). The core finds the forge from the chat's folder's remote; with none,
- * it is no link and says nothing.
+ * it is no link and says nothing. Markdown's `_` around it (`_#7819_`) is emphasis, not a word's,
+ * where no letter or digit stands beyond the run of `_`: `foo_#12` and `#12_foo` are no number.
  */
 const ISSUE =
-  /(?<![\p{L}\p{N}_.&#/-])(?:[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)+)?#[1-9]\d{0,8}(?![\p{L}\p{N}_#])/gu;
+  /(?<![\p{L}\p{N}.&#/-]_*)(?:[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)+)?#[1-9]\d{0,8}(?!_*[\p{L}\p{N}#])/gu;
 
 /** What a sentence, or Markdown's emphasis, puts after an address, which is not the address's. */
 const TRAILING = /[.,;:!?*_]+$/u;

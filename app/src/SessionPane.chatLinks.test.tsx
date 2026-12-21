@@ -459,3 +459,46 @@ describe("an ended chat's card opened from the keyboard's ways", () => {
     expect(await cardAnchor()).toMatchObject(AT_THE_LINK);
   });
 });
+
+/**
+ * **A chat's number inside emphasis**: the harness may draw its bold with SGR 1, so no marker is
+ * on screen, or write Markdown's `_chat 641_` as it stands. Either way the link is the words
+ * inside, and ⌘-click opens the chat.
+ */
+describe("a chat's number inside emphasis in a chat's pane", () => {
+  it("links a list drawn bold with SGR 1, with no asterisk on screen", async () => {
+    const pressed = vi.fn();
+    const { term, drawn } = await opened(pressed);
+    // "  chats 125, 719 · finished" in bold: chats 2–6, 125 at 8–10, 719 at 13–15.
+    await write(term, "  \u001b[1mchats 125, 719\u001b[22m · finished");
+    expect(term.buffer.active.getLine(0)?.translateToString(true)).not.toContain("*");
+
+    hover(drawn, 14, 0);
+    await waitFor(() => expect(asked("pane_link_resolve")).toHaveLength(2));
+    click(drawn, 14, 0, { ctrlKey: true });
+
+    await waitFor(() => expect(pressed).toHaveBeenCalledTimes(1));
+    expect((pressed.mock.calls[0][0] as Offer).does).toEqual({ verb: "focusChat", session: 719 });
+  });
+
+  it("opens chat 641 on ⌘-click on `_chat 641_`, and never from its markers", async () => {
+    Object.defineProperty(navigator, "platform", { configurable: true, get: () => "MacIntel" });
+    // "  _chat 641_ · finished": _ at 2, chat 641 at 3–10, _ at 11.
+    const { drawn } = await onAChat("_chat 641_");
+    expect(asked("pane_link_resolve")[0].args.candidates).toEqual([
+      { kind: "chat", text: "chat 641" },
+    ]);
+
+    click(drawn, 11, 0, { metaKey: true });
+    await new Promise((settle) => setTimeout(settle, 50));
+    expect(asked("pane_link_open")).toHaveLength(0);
+
+    hover(drawn, 4, 0);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    click(drawn, 4, 0, { metaKey: true });
+
+    const card = await screen.findByRole("dialog", { name: "#641 · Signed commits #5607" });
+    expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "chat", text: "chat 641" });
+    expect(within(card).getByTestId("closed-chat-card")).toHaveTextContent("Signed all 12.");
+  });
+});
