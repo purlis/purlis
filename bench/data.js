@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797850169889,
+  "lastUpdate": 1797851275642,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82656,6 +82656,48 @@ window.BENCHMARK_DATA = {
             "value": 101.464989,
             "unit": "ms",
             "extra": "median of 5 runs: 100.927, 100.972, 101.465, 101.613, 101.967 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3f5b4e091cfc46b25908b9a20f7d1aa7ae21d59a",
+          "message": "The phone has two tabs, Inbox and Chats, each with its own screens (#10099) (#10149)\n\n* The families draw what the phone design needs: a touch size, a row one step in, a row's swipe, a sheet and the large title (#10100)\n\nA field and a select take the touch size, at least 44 at any text size. A\nlist row takes level 2, standing under the row above it on the tree's\nguide, and menuActions: its menu, whose actions a finger also runs by\nswiping the row past its point, with a long press for the menu. The\ndialog family takes the sheet size, on the screen's bottom edge with\ntouch answers. The core's type scale takes an eighth step,\nfont-size.2xl, worn only by the new large title role.\n\nRefs #10100\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKZGE6FDK08DVVH41VWCAK\nPurlis-Persona: steward\n\n* A key pressed just after a swipe runs its row's press, and the sheet's field is looked for once it has risen (#10100)\n\nA swipe's lift is no press on its row, but the mark that said so stayed\nfor half a second, so Enter on that row in that time ran nothing. Any\nkey now takes the mark away. The sheet's story asked for its field in\nsight while the sheet was still rising.\n\nRefs #10100\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKZGE6FDK08DVVH41VWCAK\nPurlis-Persona: steward\n\n* The phone has two tabs, Inbox and Chats, each with its own screens (#10099)\n\nA tab bar joins the tabs family: a phone app's places along the bottom of\nits screen, a nav of links with the place you are in marked current, a\ncount on a place's icon heard as its description, and every press told to\nits owner, the chosen place's included. Its parts are in the theme\nmanifest as the tab-bar family.\n\nThe phone layout keeps one stack of screens per tab. Pressing the tab you\nare on goes back to its first screen. A pushed screen takes the whole\nheight with no tab bar, Back says where it goes (or Back past 12\ncharacters), and a finger at the left edge swipes it back. Each tab's\nfirst screen has a large title that gives way to the small one as its\nlist scrolls. Settings opens from the computer button on both tabs, and\nholds this phone's pairing until #10101 draws it.\n\nRefs #10099\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAARYTMZ2EC5DMRMFBX3FA1R\nPurlis-Persona: steward\n\n* The tab bar's words stand on the words' floor, and the High Risk Ask story is its own again (#10099)\n\nThe step under the floor is the harness monogram's alone, so the tab bar's\nwords and count take --font-size-xs. The phone's navigation bar takes its\nheight from its touch buttons, with no literal of its own. The wide\nscreen's walk through the tabs had landed in A High Risk Ask; it is back\nin On A Wide Screen.\n\nRefs #10099\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAARYTMZ2EC5DMRMFBX3FA1R\nPurlis-Persona: steward\n\n* A sheet's answers share its width, and the pictures of the new stories (#10100)\n\nThe sheet's button row was only as wide as its answers, so each answer\nshrank to its narrowest and Send reply broke onto two lines. The row\nnow spans the sheet, and the story checks that each answer takes more\nthan a third of it. The touch field's story gives its button the room\nits words need. Pictures are from this pull request's stories run\n50693163851; the sheet's and the touch field's are left for the next.\n\nRefs #10100\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKZGE6FDK08DVVH41VWCAK\nPurlis-Persona: steward\n\n* The tab bar draws from a stylesheet of its own, so the strip's guards read tabs.css alone (#10099)\n\ntabs.guard.test.ts holds every rule of tabs.css to the session strip's\npromises (no weight on a tab's words, nothing App.css sets on a tab's\ncell), and the tab bar's label weight and pointer met both. It moves to\nsrc/ui/tab-bar, its manifest family's name, with its stylesheet, and the\ntabs lint still refuses its scope written by hand.\n\nRefs #10099\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAARYTMZ2EC5DMRMFBX3FA1R\nPurlis-Persona: steward\n\n* The pictures of a sheet and of a touch field beside its button (#10100)\n\nFrom this pull request's stories run 50695827455.\n\nRefs #10100\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKZGE6FDK08DVVH41VWCAK\nPurlis-Persona: steward\n\n* The tab bar's stylesheet is in the list of window files Rust reads (#10099)\n\nparts_tab_bar_tests.rs reads tab-bar.css to hold the manifest's defaults\nto it, so a change to the sheet runs the Rust scope too; ci-scope's own\ntest names every such file.\n\nRefs #10099\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAARYTMZ2EC5DMRMFBX3FA1R\nPurlis-Persona: steward\n\n* The pictures of the phone's two tabs and of the tab bar (#10099)\n\nFrom this pull request's stories run 50703371493.\n\nRefs #10099\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAARYTMZ2EC5DMRMFBX3FA1R\nPurlis-Persona: steward\n\n* The pictures of the phone's Not reached and Answers sent later stories in the tabs (#10099)\n\nDrawn by #10149's stories run, taken with tools/story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABTDH09ZWHRV129Y0XC7BF8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T10:23:31Z",
+          "tree_id": "aa0de4e16294578c3a5c73d695f3d9b4880e452c",
+          "url": "https://github.com/purlis/purlis/commit/3f5b4e091cfc46b25908b9a20f7d1aa7ae21d59a"
+        },
+        "date": 1797851252523,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.573982,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.557, 0.574, 0.574, 0.579, 0.585 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3436245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.250, 16.321, 16.344, 16.358, 16.405 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.624586,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.383, 100.468, 100.625, 101.711, 101.711 ms"
           }
         ]
       }
