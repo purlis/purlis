@@ -83,14 +83,33 @@ beforeEach(() => {
               shown: one.target ?? one.text,
               does: { does: "opens", into: "browser" },
             }
-          : one.kind === "file" && files.includes(one.text)
+          : one.kind === "issue"
             ? {
-                kind: "file",
-                target: `/planes/one/${one.text}`,
+                kind: "url",
+                target: `https://github.com/purlis/purlis/pull/${one.text.slice(1)}`,
                 shown: one.text,
-                does: { does: "opens", into: "editor-tab" },
+                does: { does: "opens", into: "browser" },
               }
-            : null,
+            : one.kind === "chat"
+              ? {
+                  kind: "chat",
+                  target: one.text,
+                  shown: one.text,
+                  does: { does: "opens", into: "window" },
+                  chat: {
+                    is: "open",
+                    number: Number(one.text.slice("chat ".length)),
+                    workspace: "docs",
+                  },
+                }
+              : one.kind === "file" && files.includes(one.text)
+                ? {
+                    kind: "file",
+                    target: `/planes/one/${one.text}`,
+                    shown: one.text,
+                    does: { does: "opens", into: "editor-tab" },
+                  }
+                : null,
       );
     }
     if (cmd === "pane_link_open") return { answer: "opened", kind: "url", target: "x" };
@@ -800,6 +819,94 @@ describe("a link the program broke over rows at the pane's width", () => {
     await settle();
 
     expect(resolved()).toEqual([{ kind: "url", text: url }]);
+  });
+});
+
+/**
+ * **A list of chats' numbers cut by a wrap** (#10155, ADR 0132 as amended 2026-12-21): each
+ * number links where it stands, the list's word read on the row before.
+ */
+describe("a list of numbers over more than one row", () => {
+  it("links each number where the terminal wrapped the list", async () => {
+    const { term, drawn } = await opened();
+    // "chats 125, 719, " fills row 0 to its edge, and 582 wraps onto row 1.
+    const list = "chats 125, 719, ";
+    await write(term, `${"x".repeat(COLS - list.length - 1)} ${list}582 done`);
+
+    hover(drawn, 1, 1);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "chat", text: "chat 582" }));
+    await waitFor(() => expect(painted).toEqual([{ y: 1, x: 0, width: 3 }]));
+    click(drawn, 1, 1, { ctrlKey: true });
+
+    await waitFor(() => expect(openedLast()).toEqual({ kind: "chat", text: "chat 582" }));
+  });
+
+  it("links the numbers past a break the program wrote where its list goes on", async () => {
+    const { term, drawn } = await opened();
+    // The program's row ends at the pane's edge on 719, and it goes on with ", 582" below.
+    const head = "chats 125, 719";
+    await write(term, `${"x".repeat(COLS - head.length - 1)} ${head}\r\n, 582 done`);
+
+    hover(drawn, 3, 1);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "chat", text: "chat 582" }));
+    await waitFor(() => expect(painted).toEqual([{ y: 1, x: 2, width: 3 }]));
+    click(drawn, 3, 1, { ctrlKey: true });
+
+    await waitFor(() => expect(openedLast()).toEqual({ kind: "chat", text: "chat 582" }));
+  });
+
+  it("links the numbers a harness wrapped onto its next row at a blank, indented", async () => {
+    const { term, drawn } = await opened();
+    // As Claude Code wraps a reply: short rows, the next indented two blanks.
+    await write(term, "⏺ Done: chats 125, 719,\r\n  582 and 601 ended");
+
+    hover(drawn, 3, 1);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "chat", text: "chat 582" }));
+    expect(resolved()).toContainEqual({ kind: "chat", text: "chat 601" });
+    await waitFor(() => expect(painted).toEqual([{ y: 1, x: 2, width: 3 }]));
+    click(drawn, 3, 1, { ctrlKey: true });
+
+    await waitFor(() => expect(openedLast()).toEqual({ kind: "chat", text: "chat 582" }));
+  });
+
+  it("links a list that goes on over three lines from its last", async () => {
+    const { term, drawn } = await opened();
+    await write(term, "PRs 7949,\r\n7969 and\r\n7980 merged");
+
+    hover(drawn, 1, 2);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "issue", text: "!7980" }));
+    click(drawn, 1, 2, { ctrlKey: true });
+
+    await waitFor(() => expect(openedLast()).toEqual({ kind: "issue", text: "!7980" }));
+  });
+
+  it("never reads a numbered item, or a line after a closed list, as its numbers", async () => {
+    const { term, drawn } = await opened();
+    await write(term, "fixed issues 12 and\r\n1. Next, chats 5.\r\n6 tests pass");
+
+    hover(drawn, 0, 1);
+    hover(drawn, 0, 2);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "chat", text: "chat 5" }));
+    await settle();
+
+    const texts = resolved().map((one) => one.text);
+    expect(texts).not.toContain("#1");
+    expect(texts).not.toContain("chat 6");
+  });
+
+  it("ends the list at a number the program broke at the edge: its digits below are no chat's", async () => {
+    const { term, drawn } = await opened();
+    const head = "chats 125, 7";
+    await write(term, `${"x".repeat(COLS - head.length - 1)} ${head}\r\n19, 582 done`);
+
+    hover(drawn, 5, 1);
+    hover(drawn, COLS - 1, 0);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "chat", text: "chat 7" }));
+    await settle();
+
+    const texts = resolved().map((one) => one.text);
+    expect(texts).not.toContain("chat 719");
+    expect(texts).not.toContain("chat 582");
   });
 });
 

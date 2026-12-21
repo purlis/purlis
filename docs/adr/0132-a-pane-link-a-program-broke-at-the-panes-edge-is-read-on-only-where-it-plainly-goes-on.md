@@ -122,3 +122,7 @@ part xterm hands from a row past them.
   narrower, the terminal re-wraps the row the program broke, its last part no longer reaches
   the edge, and the pieces read apart until the program draws the screen again at the new
   width, which a full-screen interface does.
+
+## Amendments
+
+Each is a file of its own, by its date, in [`0132/`](0132/).

@@ -104,7 +104,21 @@ const SEEN: Record<string, LinkSeen> = {
   },
 };
 
+/** Chats 125, 719 and 582, each open in docs, as a list names them (#10155). */
+for (const number of [125, 719, 582]) {
+  SEEN[`chat ${number}`] = {
+    kind: "chat",
+    target: `chat ${number}`,
+    shown: `#${number} · Listed chat ${number}`,
+    does: { does: "opens", into: "window" },
+    chat: { is: "open", number, workspace: "docs" },
+  };
+}
+
 const OPENS: Record<string, unknown> = {
+  "chat 125": { answer: "chat", go: { to: "chat", session: 125 } },
+  "chat 719": { answer: "chat", go: { to: "chat", session: 719 } },
+  "chat 582": { answer: "chat", go: { to: "chat", session: 582 } },
   "chat 652": { answer: "chat", go: { to: "this_chat" } },
   "chat 660": { answer: "chat", go: { to: "chat", session: 660 } },
   "chat 641": { answer: "chat", go: { to: "card", card: CARD } },
@@ -200,14 +214,14 @@ describe("a chat's number in a pane's text", () => {
     expect(chats("  chat 641 · Signed commits #5607")).toEqual([
       { kind: "chat", text: "chat 641", start: 2, end: 10 },
     ]);
+    // Handed to the core in the one form it reads (#10155), whatever its case on screen.
     expect(candidatesIn("Chat 641 ended")).toEqual([
-      { kind: "chat", text: "Chat 641", start: 0, end: 8 },
+      { kind: "chat", text: "chat 641", start: 0, end: 8 },
     ]);
     for (const line of [
       "issue #641",
       "Signed commits #5607",
       "chat #641",
-      "chats 641",
       "chat 0641",
       "groupchat 641",
       "chat 641x",
@@ -301,6 +315,59 @@ describe("a chat link in a chat's pane", () => {
     ].map((one) => one.kind);
     expect(kinds.length).toBeGreaterThan(0);
     expect(new Set(kinds)).toEqual(new Set(["issue"]));
+  });
+});
+
+/**
+ * **A list of chats' numbers** (#10155): `chats 125, 719, 582` is three links, each drawn over its
+ * number alone (the first with the list's word), each asked of the core as `chat N`.
+ */
+describe("a list of chats' numbers in a chat's pane", () => {
+  // "  chats 125, 719, 582 · finished": chats 2–6, 125 at 8–10, 719 at 13–15, 582 at 18–20.
+  async function onAList(pressed: (offer: Offer) => void) {
+    const pane = await opened(pressed);
+    await write(pane.term, "  chats 125, 719, 582 · finished");
+    hover(pane.drawn, 19, 0);
+    // Each candidate on the line is asked of the core on its own.
+    await waitFor(() => expect(asked("pane_link_resolve")).toHaveLength(3));
+    return pane;
+  }
+
+  it("opens chat 582 on Ctrl+click on the list's third number", async () => {
+    const pressed = vi.fn();
+    const { drawn } = await onAList(pressed);
+    expect(asked("pane_link_resolve").flatMap((one) => one.args.candidates)).toEqual([
+      { kind: "chat", text: "chat 125" },
+      { kind: "chat", text: "chat 719" },
+      { kind: "chat", text: "chat 582" },
+    ]);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip).toHaveTextContent("#582 · Listed chat 582");
+
+    click(drawn, 19, 0, { ctrlKey: true });
+
+    await waitFor(() => expect(pressed).toHaveBeenCalledTimes(1));
+    expect((pressed.mock.calls[0][0] as Offer).does).toEqual({ verb: "focusChat", session: 582 });
+    expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "chat", text: "chat 582" });
+  });
+
+  it("opens the first number from its word, and nothing from what goes between", async () => {
+    const pressed = vi.fn();
+    const { drawn } = await onAList(pressed);
+
+    // The comma and blank between 719 and 582 are no link.
+    hover(drawn, 17, 0);
+    click(drawn, 17, 0, { ctrlKey: true });
+    await new Promise((settle) => setTimeout(settle, 50));
+    expect(asked("pane_link_open")).toHaveLength(0);
+
+    hover(drawn, 3, 0);
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent("#125 · Listed chat 125"),
+    );
+    click(drawn, 3, 0, { ctrlKey: true });
+    await waitFor(() => expect(pressed).toHaveBeenCalledTimes(1));
+    expect((pressed.mock.calls[0][0] as Offer).does).toEqual({ verb: "focusChat", session: 125 });
   });
 });
 
