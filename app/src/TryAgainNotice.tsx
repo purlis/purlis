@@ -45,7 +45,7 @@ export function TryAgainNotice({
       .sendInput(plane, session, TYPED)
       .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
       .then((done) => {
-        if (done.status === "error") setSaid(`purlis could not type it there: ${done.error}`);
+        if (done.status === "error") setSaid(`purlis could not type it in: ${done.error}`);
         else dropRetry(plane, session);
       })
       .finally(() => {
@@ -53,23 +53,23 @@ export function TryAgainNotice({
       });
   };
 
-  // Owed after a restart: typed once the new run waits for the person.
-  const owed = retry?.offered === false;
+  // Owed to the run a restart started, never the one it ended: typed once it waits for the person.
+  const owed = retry?.kind === "owed";
   useEffect(() => {
     if (owed && waiting) type();
     // `type` is drawn afresh each time; what moves the typing is the run's state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owed, waiting]);
 
-  if (retry === undefined || (!retry.offered && said === undefined)) return null;
-  const restart = retry.offered && retry.restart;
+  if (retry === undefined || (retry.kind !== "offer" && said === undefined)) return null;
+  const restart = retry.kind === "offer" && retry.restart;
   return (
     <Notice
       cause={`try-again:${session}`}
       at="pane"
       label="Try again"
       fixes={
-        retry.offered
+        retry.kind === "offer"
           ? [
               restart
                 ? {

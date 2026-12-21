@@ -127,6 +127,7 @@ import {
 import { appliesAtStart } from "./settings/catalogue";
 import { offerRetry } from "./settings/retry";
 import { hearWritten } from "./settings/written";
+import { onSandboxCommand } from "./sandboxAsked";
 import { enterSettings, PATIENCE } from "./settings/entering";
 import { closeTheDialog, dialogPressedIn, openOverSettings } from "./settings/entryGate";
 import {
@@ -1460,21 +1461,27 @@ function App() {
   /**
    * **A change written while Settings shows for a chat** (#10002): where the group on screen
    * applies only at a chat's start, Back's chat offers to restart before it types Try again.
+   * Heard from the levels' writes (`written.ts`) and from the window's sandbox commands
+   * (`sandboxAsked.ts`), which the Network, Allowed and Your level pages send themselves.
    */
-  useEffect(
-    () =>
-      hearWritten(() => {
-        const now = settingsNow.current;
-        const place = settingsPlaceNow.current;
-        if (!now.shows || now.origin === undefined || place === undefined) return;
-        const group = groupShownAt(place);
-        if (group === undefined || !appliesAtStart(group)) return;
-        setSettings((was) =>
-          was.shows && !was.startsOnlyChanged ? { ...was, startsOnlyChanged: true } : was,
-        );
-      }),
-    [],
-  );
+  useEffect(() => {
+    const changed = () => {
+      const now = settingsNow.current;
+      const place = settingsPlaceNow.current;
+      if (!now.shows || now.origin === undefined || place === undefined) return;
+      const group = groupShownAt(place);
+      if (group === undefined || !appliesAtStart(group)) return;
+      setSettings((was) =>
+        was.shows && !was.startsOnlyChanged ? { ...was, startsOnlyChanged: true } : was,
+      );
+    };
+    const stopWritten = hearWritten(changed);
+    const stopSandbox = onSandboxCommand(changed);
+    return () => {
+      stopWritten();
+      stopSandbox();
+    };
+  }, []);
   /**
    * **Back to the chat** (#10002, spec #9987 § Back to the chat): Settings closes, the chat's
    * project comes to the front with the chat shown and the keyboard in it, and the chat offers

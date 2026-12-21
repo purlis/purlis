@@ -8,9 +8,10 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, nameOf, rootOf, settled, type Answers } from "../projectSwitch.testkit";
 import { forgetRailMode } from "../railMode";
+import { sandboxCommandReturned } from "../sandboxAsked";
 import { stripNamed } from "../test-strips";
 import { forgetEntering } from "./entering";
-import { forgetGroups } from "./links";
+import { ALLOWED_LIST, forgetGroups } from "./links";
 import { forgetRetries } from "./retry";
 import { showSettings, showSettingsLink } from "./show";
 
@@ -225,17 +226,56 @@ describe("Try again", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   }, 60_000);
 
+  it("offers the restart after a sandbox command returns on a group a chat takes at its start", async () => {
+    const sent: Sent[] = [];
+    const { asked } = await aWindow(SHAPE, {
+      ...answers(sent),
+      // The Network page's own reads are not this test's: each says it could not read.
+      sandbox_network: () => {
+        throw new Error("not read here");
+      },
+      sandbox_grants: () => [],
+      grantable_folders: () => ({ folders: [], dropped: [] }),
+    });
+    act(() => showSettingsLink(ALLOWED_LIST, rootOf(0), CHAT));
+    await settled(asked);
+    await waitFor(() => expect(back()).not.toBeNull());
+
+    // Network's Allow, the Allowed list's Remove and Your level's Confirm each say so.
+    act(() => sandboxCommandReturned());
+    await userEvent.click(back() as HTMLElement);
+    await settled(asked);
+
+    expect(screen.getByRole("button", { name: "Restart chat and try again" })).toBeInTheDocument();
+  }, 60_000);
+
   it("restarts the chat first after a change to a group that applies only at its start, then types", async () => {
     const sent: Sent[] = [];
+    // The restart is held until the test lets it land, so the run that is ending stays drawn.
+    let land = () => {};
+    const landed = new Promise<void>((resolve) => {
+      land = resolve;
+    });
     const core = await aWindow(SHAPE, {
       ...answers(sent),
-      restart_chat: () => ({
-        chat: restarted(9),
-        not_yet: null,
-        notices: [],
-        ask_again: null,
-      }),
+      restart_chat: async () => {
+        await landed;
+        return { chat: restarted(9), not_yet: null, notices: [], ask_again: null };
+      },
     });
+    const waits = (session: number, at: number) =>
+      core.chatMoved({
+        plane: rootOf(0),
+        session,
+        state: "waiting",
+        needs_you: false,
+        queue: [],
+        sequence: at,
+        moved_at: at,
+        reports: [],
+      });
+    // The chat waits for the person, as a chat whose action was refused does.
+    waits(1, 1_000);
     await fromTheChat(core.asked);
     // Harness & profiles applies from a chat's next start ("The harness a chat starts on").
     act(() => showSettingsLink({ group: "project.harness" }, rootOf(0), CHAT));
@@ -257,19 +297,16 @@ describe("Try again", () => {
     expect(sent.filter((one) => one.cmd === "ask_chat_restart").map((one) => one.args)).toEqual([
       { plane: rootOf(0), session: 1 },
     ]);
-    // Nothing is typed into the run that is ending, and the words go to the new one once it
-    // waits for the person.
-    expect(typedInto(sent, 1)).toEqual([]);
-    core.chatMoved({
-      plane: rootOf(0),
-      session: 9,
-      state: "waiting",
-      needs_you: false,
-      queue: [],
-      sequence: 2_000,
-      moved_at: 2_000,
-      reports: [],
+    // Nothing is typed into the run that is ending, though it waits for the person, and the
+    // words go to the new one once it does.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
     });
+    expect(typedInto(sent, 1)).toEqual([]);
+    land();
+    await settled(core.asked);
+    expect(typedInto(sent, 1)).toEqual([]);
+    waits(9, 2_000);
     await settled(core.asked);
     await waitFor(() => expect(typedInto(sent, 9)).toEqual(["\x1b[200~Try again\x1b[201~"]));
   }, 60_000);
