@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797846551988,
+  "lastUpdate": 1797847754011,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82572,6 +82572,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6137315,
             "unit": "ms",
             "extra": "median of 5 runs: 100.349, 101.352, 101.614, 101.923, 102.723 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "26d44e02a114ffdc15641fecf20a6cfb479ad3a6",
+          "message": "A Retry joining a put back is asked only once its first chat is counted back (#10134) (#10147)\n\nThe test waited for the first chat to be open, but a started chat is open\nbefore it leaves the ones still to start, and the Retry's count reads the\nlatter, so the Retry could land between the two and read none back. It now\nwaits for both. Stressed 800 runs at 16 in parallel: 8 red before, 0 after.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABK2S4ZHGX2TNACNYGNB8Q1\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T09:20:05Z",
+          "tree_id": "2d59002546bff7884606ab208a91dcc6161c59e3",
+          "url": "https://github.com/purlis/purlis/commit/26d44e02a114ffdc15641fecf20a6cfb479ad3a6"
+        },
+        "date": 1797847732246,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5613295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.557, 0.561, 0.566, 0.569 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.306952,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.157, 16.235, 16.307, 16.345, 16.470 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.888341,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.513, 101.283, 101.888, 101.928, 102.281 ms"
           }
         ]
       }
