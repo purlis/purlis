@@ -883,6 +883,56 @@ pub fn digest_in(root: &Path, text: &str, persona: &str, locks: &Locks) -> Optio
     ))
 }
 
+/// **Always's Allow of the line it wrote** (#4595, #10138): each tool line of `persona` that
+/// `after`, the project's file as the write wrote it, declares as `before`, the file as that
+/// write read it, did not (a line added, or one replaced), allowed as written and bound to
+/// itself; the hosts' Allow and every other line's state, a line a policy locks included, as
+/// they stand. Worked out from the bytes written, never read back, so another writer's line
+/// never comes in under it. A line a chat would not get here (a policy forbids persona tools,
+/// or its program runs nothing here) is not allowed: it waits once it would. Kept in one read
+/// and write under the file's lock. Asked only after [`list_seen_in`] passed on `before`.
+pub fn allow_written(
+    root: &Path,
+    before: &str,
+    after: &str,
+    persona: &str,
+    locks: &Locks,
+) -> std::io::Result<()> {
+    let declared = |text: &str| {
+        let said = super::Plane::of(Some(text)).said();
+        said.policy
+            .or(said.unset)
+            .and_then(|policy| policy.personas.get(persona).cloned())
+    };
+    let Some(grants) = declared(after) else {
+        return Err(std::io::Error::other(format!(
+            "the project's file as written declares nothing for {persona}"
+        )));
+    };
+    let default = is_default(root, persona);
+    let was: Vec<String> = declared(before)
+        .map(|grants| {
+            grants
+                .tools
+                .iter()
+                .map(|tool| line_digest(tool, default))
+                .collect()
+        })
+        .unwrap_or_default();
+    let (tools, _) = reached_tools(root, persona, &grants, locks);
+    let added: Vec<super::local::PersonaLineKept> = tools
+        .iter()
+        .map(|tool| kept_line(tool, default, false))
+        .filter(|line| !was.contains(&line.digest))
+        .collect();
+    edit(root, persona, |_, lines| {
+        for line in added {
+            lines.retain(|one| one.tool != line.tool);
+            lines.push(line);
+        }
+    })
+}
+
 /// `persona`'s hosts and tools under `locks`, where the person here allowed every one of them
 /// as they are ([`Shown::wholly_allowed`]).
 fn allowed_here(
