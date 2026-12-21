@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797882006244,
+  "lastUpdate": 1797887539926,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83034,6 +83034,48 @@ window.BENCHMARK_DATA = {
             "value": 100.994885,
             "unit": "ms",
             "extra": "median of 5 runs: 100.780, 100.954, 100.995, 101.496, 102.298 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4",
+          "message": "Settings over the window: long pages scroll, and the nav pane reaches the bottom (#10160) (#10185)\n\n* Settings cover: a story pins a long page scrolling at a short window (#10160)\n\nRed first: under the cover the page column takes its content's height, so\nthe rows never scroll and the nav stops short of the bottom.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Settings cover story: the nav scrolls on its own, counted on real controls (#10160)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Settings over the window is the window's height, so a long page scrolls (#10160)\n\nUnder the cover, .panes was a plain block, so .view-pane's flex and\nmin-height: 0 did nothing: the view grew to the page, the page's rows had\nno height to scroll in, and the nav stopped where its groups did. The\ncover's .panes is now a flex column, as a tab's pane is, and the settings\ngrid has one row the view's height (an auto row takes its tallest\ncolumn's content).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Red: take the cover's CSS fix back out, so CI shows the story fail (#10160)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Settings over the window is the window's height, so a long page scrolls (#10160)\n\nPuts back the fix the red round took out: the cover's .panes is a flex\ncolumn, and the settings grid has one row the view's height.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Settings cover story: a window short enough that the page overflows at compact density too (#10160)\n\nAt 360px the default page's rows fit at compact density (220 of 220).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* Settings cover story: the last control is reached when its end is in sight (#10160)\n\nAt 280px a tall control is taller than the rows' room in comfortable\ndensity, so its top can sit above the column while its end is in sight.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC8ZP7QVVCHXM75QBHM63DC\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image\n\nBy the update-baselines label (.github/workflows/stories-baselines.yml).\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-21T20:24:44Z",
+          "tree_id": "d2e7d26452daa61e5c036d83f24330af4b920c3f",
+          "url": "https://github.com/purlis/purlis/commit/495d1b73d8ab796ffaa1d85ba3bd14de32dae6b4"
+        },
+        "date": 1797887519752,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.32592699999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.321, 0.326, 0.326, 0.332, 0.337 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.302019,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.014, 16.187, 16.302, 16.352, 16.721 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.54993200000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.156, 101.208, 101.550, 101.693, 102.504 ms"
           }
         ]
       }
