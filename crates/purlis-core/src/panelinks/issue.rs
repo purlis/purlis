@@ -435,5 +435,4 @@ fn within(path: &Path, project: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "issue_tests.rs"]
 mod tests;
