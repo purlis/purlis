@@ -24,6 +24,7 @@ import type {
 import { pickIn, querySelectNamed } from "../ui/select/select.testkit";
 import { tipOf } from "../ui/tooltip/tooltip.testkit";
 import { chooseInRow, moreFor, offeredInRow, rowMenu, rowsOf, unfold } from "./rowMenu.testkit";
+import { levelRadio } from "./levels.testkit";
 
 /**
  * **The Settings tab at the Project level** (SE-17, #1167; the spec on #558, V89b, V89e, V89h):
@@ -314,9 +315,9 @@ describe("the Project level", () => {
     core();
     render(<Tab at="you" />);
 
-    await userEvent.click(screen.getByRole("radio", { name: "Project" }));
+    await userEvent.click(levelRadio("project"));
 
-    expect(screen.getByRole("radio", { name: "Project" })).toBeChecked();
+    expect(levelRadio("project")).toBeChecked();
     expect(await within(nav()).findByRole("button", { name: "General" })).toBeInTheDocument();
   });
 
@@ -1082,7 +1083,7 @@ describe("the Project level of a read-only project (#826)", () => {
     // Why it is off: its group\'s description, which its legend\'s tooltip says too (#2908).
     expect(mode.closest("fieldset")).toHaveAccessibleDescription(SENTENCE);
     // The level switcher and the nav are not the project's files: still on.
-    expect(screen.getByRole("radio", { name: "You" })).toBeEnabled();
+    expect(levelRadio("you")).toBeEnabled();
   });
 
   /** The tab, on a read-only project, at the Project level. */

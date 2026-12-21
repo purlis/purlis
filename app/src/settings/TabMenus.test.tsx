@@ -16,6 +16,7 @@ import {
   workspaceChips,
   workspaceInFront,
 } from "../test-strips";
+import { levelShown } from "./levels.testkit";
 
 /**
  * **A tab's menu shows Settings at that tab's level** (#1213; over the window since #10011):
@@ -127,14 +128,6 @@ function projectTab(name: string): HTMLElement {
   return tab;
 }
 
-/** The level the Settings tab on screen is at, by its switcher. */
-const level = () =>
-  within(screen.getByRole("radiogroup", { name: /level/i }))
-    .getAllByRole("radio")
-    .find((radio) => (radio as HTMLInputElement).checked)
-    ?.closest("label")
-    ?.textContent?.trim();
-
 /** Right-clicks `on` and presses the menu's row called `row`. */
 async function fromItsMenu(on: HTMLElement, row: string) {
   fireEvent.contextMenu(on);
@@ -159,7 +152,7 @@ describe("a project tab's menu", () => {
     await fromItsMenu(projectTab("two"), "Settings…");
 
     await waitFor(() => expect(projectTab("two")).toHaveAttribute("aria-selected", "true"));
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
     expect(cover()).toBeInTheDocument();
   });
 
@@ -171,7 +164,7 @@ describe("a project tab's menu", () => {
 
     await fromItsMenu(projectTab("one"), "Settings…");
 
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
   });
 
   it("shows the same Settings from the palette's Project settings… and the menu, adding no tab", async () => {
@@ -181,10 +174,10 @@ describe("a project tab's menu", () => {
     const opened = tabs().map((tab) => tab.textContent);
 
     await fromItsMenu(projectTab("one"), "Settings…");
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
     await done();
     await palette("Project settings…");
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
     await done();
 
     expect(cover()).not.toBeInTheDocument();
@@ -209,7 +202,7 @@ describe("a workspace tab's menu", () => {
 
     await fromItsMenu(tab("beta"), "Settings…");
 
-    await waitFor(() => expect(level()).toBe("Workspace"));
+    await waitFor(() => expect(levelShown()).toBe("workspace"));
     expect(await screen.findByText(/^The workspace beta,/)).toBeInTheDocument();
     // The work under Settings is left as it was: alpha is still the workspace in front.
     await done();
@@ -229,7 +222,7 @@ describe("a workspace tab's menu", () => {
     const opened = tabs().map((tab) => tab.textContent);
 
     await fromItsMenu(alpha, "Settings…");
-    await waitFor(() => expect(level()).toBe("Workspace"));
+    await waitFor(() => expect(levelShown()).toBe("workspace"));
     expect(await screen.findByText(/^The workspace alpha,/)).toBeInTheDocument();
     await done();
 
@@ -242,7 +235,7 @@ describe("a workspace tab's menu", () => {
       .find((one) => one.textContent?.includes("alpha:"));
     if (row === undefined) throw new Error("no Workspace settings… row for alpha");
     await userEvent.click(row);
-    await waitFor(() => expect(level()).toBe("Workspace"));
+    await waitFor(() => expect(levelShown()).toBe("workspace"));
     expect(await screen.findByText(/^The workspace alpha,/)).toBeInTheDocument();
     await done();
 

@@ -65,6 +65,63 @@ pub struct PhoneSummary {
     /// Each ask the person has seen, as the project's seen record has it (1.120, #9757).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seen: Vec<AskSeen>,
+    /// What a phone's Chats tab shows of each open chat, by its number (1.121, #10098).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub about: Vec<ChatAbout>,
+}
+
+/// **What a phone's Chats tab shows of one open chat** (1.121, #10098), as the window has it.
+///
+/// What is the plane's own (its workspace, the chat that started it, whether it is a task, its
+/// persona and harness) is given for every open chat, each name masked. What the chat said or
+/// changed (its last line, its branch) is given only where a phone may read the chat, as its
+/// name and its finished line are: never a word more than those rules give.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatAbout {
+    pub chat: u32,
+    /// The workspace it works in, by the name it is filed under, only where masking leaves that
+    /// whole. None for a chat at the project's root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    /// That workspace's name, masked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
+    /// The number of the chat that started it, where another did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u32>,
+    /// Whether it was started as a task, which owes that chat a report.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub task: bool,
+    /// Its Chat state, as the window's mark has it (ADR 0121 decision 17). None where the
+    /// window does not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_state: Option<String>,
+    /// When it last did something, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<u64>,
+    /// The first line of what it said last, masked, where a phone may read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    /// The persona it runs as, masked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
+    /// The harness it runs in, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    /// The branch of its own it works on, masked, where a phone may read the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// How much that branch changed, where the window knows it without reading the change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<ChangedCount>,
+}
+
+/// **How much a branch changed** (1.121): files, and lines added and taken away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedCount {
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
 }
 
 /// **One ask snoozed** (1.120, #9757): put away with its chat, until `until` where it comes back

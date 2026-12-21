@@ -60,7 +60,7 @@ async function typeIn(value: string): Promise<void> {
 /** Opens Settings at Project › Chats. */
 async function chatsPage(): Promise<void> {
   await openProjectSettings();
-  await settingsAt("Project", "Chats");
+  await settingsAt("project", "Chats");
 }
 
 describe("Settings › Project › Chats › Hibernate after", () => {

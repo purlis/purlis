@@ -19,6 +19,7 @@ import {
   useAboutThisMachine,
 } from "./windowprefs";
 import { DEFAULT_THEME } from "./theme/theme";
+import { levelRadio } from "./settings/levels.testkit";
 
 /**
  * **Each alert, a Notice in the Inbox, carries its way out** (NO-6, #1238; #1695: the Alerts
@@ -277,7 +278,7 @@ describe("each alert in the Inbox", () => {
       within(row(open, "alert:front door")).getByRole("button", { name: "Fix it in Settings" }),
     );
 
-    expect(await screen.findByRole("radio", { name: "Project" })).toBeChecked();
+    expect(await waitFor(() => levelRadio("project"))).toBeChecked();
     const groups = screen.getByRole("navigation", { name: "Groups" });
     await waitFor(() =>
       expect(within(groups).getByRole("button", { name: "General" })).toHaveAttribute(

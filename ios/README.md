@@ -78,14 +78,25 @@ at pairing, the device key's signature over the handshake (no unlock), then the 
 
 - **The view.** Rust follows from the cursor it read to, applies each change, and hands the page
   the whole snapshot each time it moves. While the computer cannot be reached, the page keeps the
-  last one and the layout says so and offers no answer. A link that hears nothing for 30 seconds
+  last one and the layout says so, and offers only what allows nothing (below). A link that hears nothing for 30 seconds
   is taken as gone.
 - **An action.** The page names what it acts on; Rust makes the action from its own view, so the
   words the unlock asks for, and the bytes the signing key signs, are the computer's. An Allow, a
   message and Remove pairing ask for the phone's unlock; a Deny and a stop do not. Each action
   keeps its id until its outcome comes, and goes again under it on the next link, once the
-  computer has had its settle time. An action with no outcome after five minutes, linked or not,
-  is dropped and the page told: an Allow as ADR 0135 §4 asks, and every other kind the same.
+  computer has had its settle time. An Allow, a message, a stop and Remove pairing are made only
+  while the computer is reached, and one with no outcome after five minutes, linked or not, is
+  dropped and the page told: an Allow is never queued (ADR 0135 §4, ruled in #9775).
+- **A Deny or a reply is kept for a day** (#9765). Made with or without signal, it waits for its
+  outcome for up to 24 hours by the phone's clock, through a close of the app: Rust says what it
+  keeps, and Swift writes it in a Keychain item of the pairing's key set (`<key set>/kept`, on
+  this device only, never synced), so removing the pairing on the phone deletes it, and a computer
+  that says it no longer knows the phone empties it. It is sent on the next link the app makes
+  while in front. It names its ask and the digest it was shown with, so the computer lands it only
+  on that ask as it was read, and once, by its id; one ask has at most one answer waiting. Where
+  it waited for a link, what it came to is kept as long, so the Inbox's *Answers sent later* says
+  it after the app opens again: sent, already answered (and where), changed, gone, or not sent
+  within 24 hours.
 - **Remove pairing** sends the signed `remove_this_phone` where the computer is reached, then
   forgets the pairing here. The page says whether the computer removed the phone, could not be
   reached (or gave no outcome in 15 seconds), or was reached and did not confirm it; in the last

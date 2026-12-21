@@ -69,7 +69,15 @@ impl OnThisMachine for Arc<Here> {
     fn unhidden(&self, line: &str) -> String {
         line.replace('\u{202e}', "")
     }
+
+    fn computer_name(&self) -> Option<String> {
+        Some(COMPUTER_NAME.to_owned())
+    }
 }
+
+/// The name the person gave the computer a test's host is on, with a character a reader would
+/// not see in it.
+pub(crate) const COMPUTER_NAME: &str = "Studio\u{202e} Mac";
 
 /// `address` on `interface`, with its mask and no router.
 fn an_address(interface: &str, address: [u8; 4], mask: [u8; 4]) -> Own {
@@ -1121,4 +1129,39 @@ async fn turning_the_route_off_cancels_the_pairing() {
         Some(purlis_session_protocol::phones::PairingEnded::Cancelled)
     );
     home.until(|now| now.listening.is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_paired_phone_is_told_the_computers_name_as_a_phones_own_name_is_kept() {
+    use futures::{SinkExt as _, StreamExt as _};
+    use purlis_client_protocol::{Follow, FromClient, FromHome};
+    use tokio_util::codec::{Framed, LengthDelimitedCodec};
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+    let io = home.linked(&keys).await.unwrap();
+    let speaks = Speaks::new([Version {
+        major: purlis_client_protocol::VERSION.0,
+        minor: purlis_client_protocol::VERSION.1,
+    }]);
+    let (_, io) = version::offer_to(io, &speaks, purlis_client_protocol::MAGIC)
+        .await
+        .unwrap();
+    let mut io = Framed::new(io, LengthDelimitedCodec::new());
+
+    let follow = serde_json::to_vec(&FromClient::Follow(Follow::default())).unwrap();
+    io.send(bytes::Bytes::from(follow)).await.unwrap();
+    let frame = tokio::time::timeout(PATIENCE, io.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+
+    let FromHome::Snapshot(snapshot) = serde_json::from_slice(&frame).unwrap() else {
+        panic!("not a snapshot");
+    };
+    assert_eq!(snapshot.home_name.as_deref(), Some("Studio Mac"));
+    assert_ne!(COMPUTER_NAME, "Studio Mac", "the name kept is cleaned");
 }

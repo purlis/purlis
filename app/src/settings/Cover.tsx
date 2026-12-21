@@ -8,6 +8,7 @@ import { askToOpenChatLog, BlockedMarkers, type BlockedMarkersHeld } from "../bl
 import { ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "../ReadOnlyLine";
 import { inAChat, inAnEditor, SETTINGS_COVER } from "../keys/contexts";
 import { Button } from "../ui/button/Button";
+import { Select } from "../ui/select/Select";
 import type { Level } from "./groups";
 import { openOverSettings } from "./entryGate";
 import { leaveSettingsFor } from "./leaving";
@@ -62,7 +63,10 @@ export const SETTINGS_TITLE = "Settings";
  */
 export function SettingsCover({
   plane,
+  projectName,
   workspace,
+  workspaces,
+  onWorkspaceChange,
   level,
   onLevelChange,
   onDone,
@@ -70,8 +74,15 @@ export function SettingsCover({
 }: {
   /** The target project, the window's front one; none with no project open. */
   plane?: PlaneId;
+  /** What the person calls the target project: the header and the level labels name it. */
+  projectName?: string;
   /** The workspace at the Workspace level. */
   workspace?: string;
+  /** **Every workspace of the target project**, pinned or not, which the Workspace level's
+   *  select offers (spec #9987 § Targeting). */
+  workspaces?: readonly string[];
+  /** The Workspace select picked `to`. */
+  onWorkspaceChange?: (to: string) => void;
   level: Level;
   onLevelChange: (level: Level) => void;
   onDone: () => void;
@@ -120,6 +131,20 @@ export function SettingsCover({
         >
           <header className="view-head">
             <h2>{SETTINGS_TITLE}</h2>
+            <p data-testid="settings-editing" className="ui-text-secondary">
+              {editedBy(level, projectName ?? plane ?? "", workspace)}
+            </p>
+            {level === "workspace" && workspace !== undefined && workspaces !== undefined && (
+              // Outside the page it changes, which is drawn afresh for each workspace, so the
+              // select keeps the keyboard through a pick.
+              <Select
+                aria-label="Workspace"
+                size="sm"
+                value={workspace}
+                options={workspaces.map((one) => ({ value: one, label: one }))}
+                onValueChange={(to) => onWorkspaceChange?.(to)}
+              />
+            )}
             <Button onPress={onDone}>Done</Button>
             {said}
           </header>
@@ -131,6 +156,7 @@ export function SettingsCover({
                 workspace={workspace}
                 level={level}
                 onLevelChange={onLevelChange}
+                projectName={projectName}
               />
             </ForTheTarget>
           </div>
@@ -138,6 +164,16 @@ export function SettingsCover({
       </div>
     </div>
   );
+}
+
+/**
+ * **What the header says Settings edits** (spec #9987 story 28): the level, and what a change at
+ * it applies to.
+ */
+function editedBy(level: Level, project: string, workspace?: string): string {
+  if (level === "project") return `Project · ${project}`;
+  if (level === "workspace") return `Workspace · ${workspace ?? ""} in ${project}`;
+  return "You · This machine, every project";
 }
 
 /**

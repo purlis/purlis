@@ -981,8 +981,161 @@ fn is_sole_call(cmd: &str) -> bool {
 }
 
 /// [`release_floor_reason`], and how many bytes of text the floor read on the way, every level
-/// counted ([`Work`]).
+/// counted ([`Work`]): kept for the length of a [`keeping_readings`] where the reading is a whole
+/// line's own, and read afresh otherwise.
 fn metered(cmd: &str, unattended: bool) -> (Option<String>, usize) {
+    let Some(asked) = KeptAsk::now(cmd, unattended) else {
+        return metered_afresh(cmd, unattended);
+    };
+    let hit = KEPT.with_borrow(|kept| {
+        kept.as_ref()
+            .and_then(|kept| kept.iter().find(|reading| reading.asked == asked))
+            .map(|reading| (reading.said.clone(), reading.read, reading.met))
+    });
+    if let Some((said, read, met)) = hit {
+        met.report();
+        return (said, read);
+    }
+    let ((((said, read), unread), met), split) = shellseg::split_in_braces_within(|| {
+        shellseg::met_within(|| shellseg::unread_within(|| metered_afresh(cmd, unattended)))
+    });
+    let met = MetByAReading {
+        unread,
+        met,
+        split,
+        nested_too_deep: NESTED_TOO_DEEP.get(),
+    };
+    KEPT.with_borrow_mut(|kept| {
+        if let Some(kept) = kept {
+            if kept.len() >= READINGS_KEPT {
+                kept.remove(0);
+            }
+            kept.push(KeptReading {
+                asked,
+                said: said.clone(),
+                read,
+                met,
+            });
+        }
+    });
+    (said, read)
+}
+
+/// **Each whole line's reading by the floor is read once while `read` runs, however often it is
+/// asked for** (#10081): the merge hold reads a line on every one of its readings
+/// ([`crate::shellseg::on_both_readings`]), each time through [`merge_reason`], whose own
+/// [`crate::shellseg::on_either_reading`] has already read the line on each of those readings.
+/// A 64 KiB commit message was read through the floor sixteen times by one hold, where eight
+/// readings differ.
+///
+/// A reading is a function of the line and of what the readers read it with (the readings of
+/// [`crate::shellseg::reading_now`], whether unattended, whether for merges alone, the directory
+/// of the payload), all of which key what is kept; it is kept only where it is the whole line's
+/// own, with no level around it ([`KeptAsk::now`]). What a reading reports to the readers around
+/// it ([`MetByAReading`]) is reported again on each hit, as [`crate::shellseg::segment_readings`]
+/// does. Nests: inside another, `read` keeps to the outer one's readings. Nothing is kept once
+/// the outermost ends, a panic's unwinding included.
+pub fn keeping_readings<T>(read: impl FnOnce() -> T) -> T {
+    struct Forget(bool);
+    impl Drop for Forget {
+        fn drop(&mut self) {
+            if self.0 {
+                KEPT.set(None);
+            }
+        }
+    }
+    let outermost = KEPT.with_borrow_mut(|kept| {
+        let outermost = kept.is_none();
+        if outermost {
+            *kept = Some(Vec::new());
+        }
+        outermost
+    });
+    let _forget = Forget(outermost);
+    read()
+}
+
+/// How many readings one [`keeping_readings`] keeps: a line and its line with the defaults
+/// taken, each on the four readings a hold reads it on, with room to spare.
+const READINGS_KEPT: usize = 16;
+
+/// What a kept reading answered for ([`keeping_readings`]): the line, and everything else the
+/// floor reads it with.
+#[derive(Clone, PartialEq, Eq)]
+struct KeptAsk {
+    cmd: String,
+    unattended: bool,
+    only_merges: bool,
+    reading: shellseg::ReadingNow,
+    directory: Option<std::path::PathBuf>,
+}
+
+impl KeptAsk {
+    /// The ask of reading `cmd` now, where a reading of it may be kept: inside a
+    /// [`keeping_readings`], as a whole line's own reading, with no level of the floor around it
+    /// whose state the reading would take in.
+    fn now(cmd: &str, unattended: bool) -> Option<Self> {
+        let keeping = KEPT.with_borrow(Option::is_some);
+        let a_level_around = WORK.get().is_some()
+            || reading_a_hedge()
+            || NOT_ITS_WORDS.get()
+            || HANDED_TO_A_SHELL.get()
+            || the_line_may_plant_a_program()
+            || NESTED_TOO_DEEP.get()
+            || merge::brace_ccl_may_be_on()
+            || split::a_level_is_read();
+        (keeping && !a_level_around).then(|| Self {
+            cmd: cmd.to_owned(),
+            unattended,
+            only_merges: only_merges(),
+            reading: shellseg::reading_now(),
+            directory: directory_the_line_runs_in(),
+        })
+    }
+}
+
+/// What a reading reported to the readers around it, which a kept one reports again on a hit.
+#[derive(Clone, Copy)]
+struct MetByAReading {
+    /// A part of the line not read whole ([`shellseg::unread_within`]).
+    unread: Option<shellseg::Unread>,
+    /// What [`shellseg::on_either_reading`] reads again for ([`shellseg::Met`]).
+    met: shellseg::Met,
+    /// A word split inside a `${…}` ([`shellseg::split_in_braces_within`]).
+    split: bool,
+    /// A reading past [`MAX_NEST`] nobody asked about ([`nested_too_deep`]).
+    nested_too_deep: bool,
+}
+
+impl MetByAReading {
+    fn report(self) {
+        shellseg::report_unread(self.unread);
+        self.met.report();
+        if self.split {
+            shellseg::met_a_split_in_braces();
+        }
+        if self.nested_too_deep {
+            NESTED_TOO_DEEP.set(true);
+        }
+    }
+}
+
+/// A reading [`keeping_readings`] kept.
+struct KeptReading {
+    asked: KeptAsk,
+    said: Option<String>,
+    read: usize,
+    met: MetByAReading,
+}
+
+std::thread_local! {
+    /// The readings kept while a [`keeping_readings`] runs on this thread, and `None` outside one.
+    static KEPT: std::cell::RefCell<Option<Vec<KeptReading>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// [`metered`], read afresh.
+fn metered_afresh(cmd: &str, unattended: bool) -> (Option<String>, usize) {
     let outer = WORK.replace(Some(Work {
         read: 0,
         allowed: cmd.len().saturating_mul(WORK_FACTOR) + WORK_SLACK,

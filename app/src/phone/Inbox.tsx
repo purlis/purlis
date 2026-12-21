@@ -6,6 +6,10 @@
  * work they have not looked at. Every row opens something; **none answers**, so an Allow is only
  * ever on the ask's own card, under its whole words. How many asks wait is counted on the tab
  * bar's Inbox and over the list.
+ *
+ * **The answers this phone keeps for a day are listed last** (#9765): each Deny made without
+ * signal, waiting to be sent or with what it came to, so one sent after its ask has gone is still
+ * told, for example that the ask was already answered on the computer.
  */
 import type { ReactNode } from "react";
 import { Badge, Count } from "../ui/badge/Badge";
@@ -14,7 +18,7 @@ import { List, ListRow } from "../ui/list/List";
 import { RowBelow, RowLabel, RowTrail } from "../ui/list/Row";
 import { inOrder, type Shown } from "./home";
 import { PhonePage } from "./Page";
-import { NOT_MASKED_SAID, ago, askerSaid, chatSaid, oneLine } from "./said";
+import { NOT_MASKED_SAID, ago, askerSaid, chatSaid, keptSaid, oneLine } from "./said";
 
 /** How many asks wait, as a screen reader hears the count. */
 export const waitingSaid = (count: number) =>
@@ -42,6 +46,7 @@ export function PhoneInbox({
   const { snapshot } = shown;
   const finished = snapshot.finished ?? [];
   const asks = inOrder(snapshot.asks);
+  const kept = shown.answers ?? [];
   const named = (id: string) => snapshot.chats.find((chat) => chat.chat === id);
   return (
     <PhonePage title="Inbox" large heading={heading} end={end}>
@@ -104,6 +109,21 @@ export function PhoneInbox({
               );
             })}
           </List>
+        </section>
+      )}
+      {kept.length > 0 && (
+        <section aria-labelledby="phone-kept" className="phone-kept">
+          <h2 id="phone-kept" className="phone-section ui-text-label">
+            Answers sent later
+          </h2>
+          {kept.map((one) => (
+            <div key={one.action} role="group" aria-label={`${one.label}: ${one.says}`}>
+              <p className="ui-text-strong">{`${one.label}: ${one.says}`}</p>
+              <p role="status" className="ui-text-secondary">
+                {keptSaid(one, shown.reached)}
+              </p>
+            </div>
+          ))}
         </section>
       )}
     </PhonePage>

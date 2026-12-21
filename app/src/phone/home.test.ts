@@ -21,6 +21,7 @@ import {
   type Chat,
   type Finished,
   type Marks,
+  type Project,
   type Report,
   type Snapshot,
 } from "./home";
@@ -32,7 +33,9 @@ type Shown = { report: Report } | { changes: Changes };
 type Frame = {
   snapshot?: Snapshot;
   acted?: { acted: Acted };
-  change?: { moved: { finished?: Finished; marks?: Marks } };
+  change?: {
+    moved: { finished?: Finished; marks?: Marks; chat?: Chat; ask?: Ask; projects?: Project[] };
+  };
   read_answer?: { read: { shown?: Shown } & Record<string, unknown> };
 };
 
@@ -55,6 +58,8 @@ const SNAPSHOT: Required<Record<keyof Snapshot, true>> = {
   asks: true,
   finished: true,
   marks: true,
+  projects: true,
+  home_name: true,
 };
 const CHAT: Required<Record<keyof Chat, true>> = {
   chat: true,
@@ -65,7 +70,20 @@ const CHAT: Required<Record<keyof Chat, true>> = {
   turn: true,
   name: true,
   project_name: true,
+  workspace: true,
+  workspace_name: true,
+  parent: true,
+  kind: true,
+  chat_state: true,
+  last: true,
+  line: true,
+  persona: true,
+  harness: true,
+  branch: true,
+  changed: true,
 };
+const CHANGED = ["files", "added", "removed"];
+const PROJECT: Required<Record<keyof Project, true>> = { project: true, name: true };
 const FINISHED: Required<Record<keyof Finished, true>> = { chat: true, says: true, at: true };
 const MARKS: Required<Record<keyof Marks, true>> = {
   quiet: true,
@@ -101,6 +119,7 @@ const ASK: Required<Record<keyof Ask, true>> = {
   since: true,
   expires: true,
   timed_out: true,
+  ask_chat: true,
 };
 
 const unknown = (value: object, known: object) =>
@@ -121,6 +140,26 @@ describe("the client protocol's recorded frames", () => {
       for (const chat of snapshot.chats) expect(unknown(chat, CHAT)).toEqual([]);
       for (const ask of snapshot.asks) expect(unknown(ask, ASK)).toEqual([]);
     }
+  });
+
+  it("hold no field of a chat, an ask or a project a change brings that the phone does not know", () => {
+    const chats = [
+      ...snapshots.flatMap((snapshot) => snapshot.chats),
+      ...frames.flatMap((frame) => frame.change?.moved.chat ?? []),
+    ];
+    const asks = frames.flatMap((frame) => frame.change?.moved.ask ?? []);
+    const projects = [
+      ...snapshots.flatMap((snapshot) => snapshot.projects ?? []),
+      ...frames.flatMap((frame) => frame.change?.moved.projects ?? []),
+    ];
+    expect(projects.length).toBeGreaterThan(0);
+    expect(chats.some((chat) => chat.changed !== undefined)).toBe(true);
+    for (const chat of chats) {
+      expect(unknown(chat, CHAT)).toEqual([]);
+      if (chat.changed) expect(Object.keys(chat.changed).sort()).toEqual([...CHANGED].sort());
+    }
+    for (const ask of asks) expect(unknown(ask, ASK)).toEqual([]);
+    for (const project of projects) expect(unknown(project, PROJECT)).toEqual([]);
   });
 
   it("hold no field of finished work or the person's marks the phone does not know", () => {
