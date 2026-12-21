@@ -416,7 +416,20 @@ function App() {
   /** **Why Settings shows another target than the one it showed** (#10004, spec #9987 story 73):
    *  the workspace it showed in `plane` was removed. Said in its head until it is dismissed,
    *  another level is picked, another project comes to the front or Settings is left. */
-  const [settingsNote, setSettingsNote] = useState<{ plane: PlaneId; words: string }>();
+  const [settingsNote, setSettingsNote] = useState<{
+    plane: PlaneId;
+    cause: string;
+    words: string;
+  }>();
+  /** The cause of the note Settings' head said last that was dismissed: kept away until the
+   *  note is forgotten. */
+  const [noteDismissed, setNoteDismissed] = useState<string>();
+  /** Forgets the note and its dismissal: Settings shown or left, another level picked, or
+   *  another project in front. */
+  const forgetSettingsNote = useCallback(() => {
+    setSettingsNote(undefined);
+    setNoteDismissed(undefined);
+  }, []);
   const rememberShownWorkspace = useCallback((plane: PlaneId, workspace: string) => {
     setLastShownWorkspace((was) =>
       was.get(plane) === workspace ? was : new Map(was).set(plane, workspace),
@@ -1377,7 +1390,7 @@ function App() {
         if (link !== undefined) linkToGroup(place, link.group, link.setting, link.control);
         if (plane !== undefined && plane !== inFrontNow.current) setShowing({ at: "plane", plane });
         setSettings({ level, plane, workspace, link, origin: at.origin, shows: true });
-        setSettingsNote(undefined);
+        forgetSettingsNote();
         if (plane !== undefined && workspace !== undefined)
           rememberShownWorkspace(plane, workspace);
         enterSettings(place);
@@ -1439,7 +1452,7 @@ function App() {
       stopHearing();
       void listening.then((stop) => stop?.());
     };
-  }, [tabWindowNumber, rememberShownWorkspace]);
+  }, [tabWindowNumber, rememberShownWorkspace, forgetSettingsNote]);
   useEffect(() => () => clearTimeout(settingsWaiting.current), []);
   /** **Leaves Settings**: the work comes back as it was, the keyboard where it was in it. A way
    *  in still waiting at the entry gate is let go with it, or it would show Settings again. */
@@ -1447,8 +1460,8 @@ function App() {
     clearTimeout(settingsWaiting.current);
     settingsWaiting.current = undefined;
     setSettings((was) => (was.shows ? { ...was, shows: false } : was));
-    setSettingsNote(undefined);
-  }, []);
+    forgetSettingsNote();
+  }, [forgetSettingsNote]);
   /**
    * **The ask that leaves Settings, waiting** (#10012, `settings/leaving.ts`): Settings is closed
    * first, and the ask runs once its project is in front, settled, and offers its row. One per
@@ -1927,7 +1940,7 @@ function App() {
   useEffect(() => {
     const was = workspacesSeen.current;
     workspacesSeen.current = { plane: inFront, names: namesInFront, shown: settingsWorkspace };
-    if (was.plane !== inFront) return setSettingsNote(undefined);
+    if (was.plane !== inFront) return forgetSettingsNote();
     const before = was.names;
     if (before === undefined || namesInFront === undefined || before === namesInFront) return;
     if (!settings.shows || settings.level !== "workspace" || inFront === undefined) return;
@@ -1944,23 +1957,33 @@ function App() {
       return;
     }
     setSettings((now) => ({ ...now, level: "project", workspace: undefined, link: undefined }));
+    setNoteDismissed(undefined);
     setSettingsNote({
       plane: inFront,
+      cause: `settings-workspace-gone:${gone}`,
       words: `${gone} was removed. Showing the project's settings.`,
     });
-  }, [inFront, namesInFront, settingsWorkspace, settings.shows, settings.level]);
-  /** The note Settings' head says last dismissed: it stays away until the words change. */
-  const [noteDismissed, setNoteDismissed] = useState<string>();
+  }, [
+    inFront,
+    namesInFront,
+    settingsWorkspace,
+    settings.shows,
+    settings.level,
+    forgetSettingsNote,
+  ]);
   /** **The note Settings' head says**, if any: the shown workspace removed, or the Workspace
-   *  level asked of a project with no workspace (spec #9987 story 75). */
-  const noteWords = !settings.shows
+   *  level asked of a project with no workspace (spec #9987 story 75), until it is dismissed. */
+  const noteSaid = !settings.shows
     ? undefined
     : settings.level === "workspace" && inFront !== undefined && namesInFront?.length === 0
-      ? `${calledOn(inFront)} has no workspace. Showing the project's settings.`
+      ? {
+          cause: `settings-no-workspace:${inFront}`,
+          words: `${calledOn(inFront)} has no workspace. Showing the project's settings.`,
+        }
       : settingsNote !== undefined && settingsNote.plane === inFront && settingsLevel === "project"
-        ? settingsNote.words
+        ? settingsNote
         : undefined;
-  const settingsNoteShown = noteWords === noteDismissed ? undefined : noteWords;
+  const settingsNoteShown = noteSaid?.cause === noteDismissed ? undefined : noteSaid;
   /** **The Workspace select, a chip or a switcher's row picked `workspace` of `plane`**: Settings
    *  shows it, at the level it is at (the level changes only when the person picks another). */
   const pickSettingsWorkspace = useCallback(
@@ -3848,7 +3871,7 @@ function App() {
                   }}
                   level={settingsLevel}
                   onLevelChange={(level) => {
-                    setSettingsNote(undefined);
+                    forgetSettingsNote();
                     setSettings((was) => ({
                       ...was,
                       level,
@@ -3869,10 +3892,10 @@ function App() {
                   note={
                     settingsNoteShown !== undefined && (
                       <Notice
-                        cause="settings.target"
-                        onDismiss={() => setNoteDismissed(settingsNoteShown)}
+                        cause={settingsNoteShown.cause}
+                        onDismiss={() => setNoteDismissed(settingsNoteShown.cause)}
                       >
-                        {settingsNoteShown}
+                        {settingsNoteShown.words}
                       </Notice>
                     )
                   }

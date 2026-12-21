@@ -165,8 +165,9 @@ describe("a retarget", () => {
 });
 
 describe("a save that answers after its target has gone", () => {
-  /** A window whose saves wait until the answer is let go, each answering `text` saved. */
-  async function heldSaves() {
+  /** A window whose saves wait until the answer is let go, each answering its text saved, or
+   *  refused when `refused`. */
+  async function heldSaves(refused = false) {
     const saves: (() => void)[] = [];
     const core = await aWindow(SHAPE, {
       ...SETTINGS,
@@ -175,6 +176,11 @@ describe("a save that answers after its target has gone", () => {
         const change = given.change as { kind: string; text: string };
         return new Promise((done) => {
           saves.push(() => {
+            // Refused because the file moved on: someone else wrote it.
+            if (refused) {
+              shared.set(plane, FILE("shared", "# theirs\n"));
+              return done({ kind: "refused", reasons: ["The file moved on."] });
+            }
             const file = FILE("shared", change.text);
             shared.set(plane, file);
             done({ kind: "saved", file });
@@ -229,6 +235,26 @@ describe("a save that answers after its target has gone", () => {
     expect(readsOf(asked, rootOf(0))).toBeGreaterThan(before);
     await editAsToml("charter.toml");
     await holds("# saved late\n");
+  }, 60_000);
+
+  it("refused, has the page it was about read again too, and says nothing there", async () => {
+    const { asked, saves } = await heldSaves(true);
+    act(() => showSettings({ level: "project", plane: rootOf(0) }));
+    await settled(asked);
+    await saveTypedText("# refused late\n");
+    await waitFor(() => expect(saves).toHaveLength(1));
+
+    fireEvent.click(projectTab(1));
+    await settled(asked);
+    fireEvent.click(projectTab(0));
+    await settled(asked);
+
+    act(() => saves[0]());
+    await settled(asked);
+
+    expect(within(covering()).queryByText("The file moved on.")).toBeNull();
+    await editAsToml("charter.toml");
+    await holds("# theirs\n");
   }, 60_000);
 });
 
@@ -332,6 +358,26 @@ describe("a project with no workspace at the Workspace level", () => {
     await settled(asked);
     await waitFor(() => expect(levelShown(covering())).toBe("workspace"));
     expect(within(covering()).queryByText(/has no workspace/)).toBeNull();
+  }, 60_000);
+
+  it("dismissed, says it again once Settings is shown again", async () => {
+    const { asked, nameWorkspaces, planeChanged } = await aWindow(SHAPE, SETTINGS);
+    nameWorkspaces(rootOf(1), []);
+    await planeChanged(rootOf(1), "sidebar");
+    const note = `${nameOf(1)} has no workspace. Showing the project's settings.`;
+    act(() => showSettings({ level: "workspace", plane: rootOf(1), workspace: "w0" }));
+    await settled(asked);
+    expect(within(covering()).getByText(note)).toBeInTheDocument();
+
+    await userEvent.click(within(covering()).getByRole("button", { name: "Dismiss" }));
+    expect(within(covering()).queryByText(note)).toBeNull();
+
+    fireEvent.click(within(covering()).getByRole("button", { name: "Done" }));
+    await settled(asked);
+    act(() => showSettings({ level: "workspace", plane: rootOf(1), workspace: "w0" }));
+    await settled(asked);
+
+    expect(within(covering()).getByText(note)).toBeInTheDocument();
   }, 60_000);
 });
 
