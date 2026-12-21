@@ -18,6 +18,7 @@ import {
   whoReaches,
 } from "./personaHostsAllow";
 import { asksMoved } from "./asks";
+import { PersonaLines } from "./PersonaLines";
 
 /** The personas whose hosts or tools this machine has not allowed as they stand: hosts a chat
  *  would reach (none under a policy that forbids them), or tools (D-PE-ruling-1). */
@@ -44,6 +45,11 @@ export function waitingPersonas(state: SandboxState | null | undefined): Persona
  * the same Allow, on the same Notice (D-PE-ruling-1): one Allow is of its hosts and tools as
  * shown. **Not now** hides it until the project is opened again; nothing is kept. Allow is the
  * window's alone: on a link, whose client has no such call, the Notice says where to allow it.
+ *
+ * **One line at a time** (#10139, spec #10133): under the Allow of everything shown, the Notice
+ * lists the persona's hosts and each tool line with where it stands, each with its own Allow and
+ * Refuse ({@link PersonaLines}), so a person can allow a read tool and leave a write tool waiting.
+ * The one Allow never undoes a line refused. It goes once nothing waits.
  *
  * **It follows the project live** (#1407): the state is read again when the project's settings
  * change on disk (a pull, a branch switched, a hand's edit) and each time the window comes back
@@ -109,6 +115,7 @@ export function PersonaHostsNotice({
           };
           const what = whatWaits(one, hostsLocked);
           const tools = one.tools.length > 0;
+          const byLine = canAllow && (one.lines ?? []).length > 0;
           return (
             <Notice
               key={one.persona}
@@ -131,10 +138,11 @@ export function PersonaHostsNotice({
                   <>
                     The project's settings let {whoReaches(one)} {whatItLets(one, hostsLocked)},
                     through purlis with a credential from the vault.{" "}
-                    {/* T-4: the core's sentence for each general-purpose tool, then a space. */}
-                    {cautionsSaid(one) ? `${cautionsSaid(one)} ` : ""}Anyone who can change those
-                    settings can change this, so no chat here gets these {what} until you allow them
-                    on this machine. A change asks again. {FROM_NEXT_START}
+                    {/* T-4: the core's sentence for each general-purpose tool, then a space;
+                        where its lines are listed one by one, each is said beside its own. */}
+                    {byLine ? "" : cautionsSaid(one) ? `${cautionsSaid(one)} ` : ""}Anyone who can
+                    change those settings can change this, so no chat here gets these {what} until
+                    you allow them on this machine. A change asks again. {FROM_NEXT_START}
                   </>
                 ) : (
                   <>
@@ -150,6 +158,14 @@ export function PersonaHostsNotice({
                 {(one.refused ?? []).map((why) => ` ${why}.`).join("")}
                 {said[one.persona] ? <> {said[one.persona]}</> : null}
               </p>
+              {canAllow && (
+                <PersonaLines
+                  plane={plane}
+                  one={one}
+                  hostsLocked={hostsLocked}
+                  onPressed={(now) => wroteThrough(READS.sandboxState(plane), now)}
+                />
+              )}
             </Notice>
           );
         })}

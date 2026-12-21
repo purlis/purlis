@@ -361,7 +361,7 @@ describe("a page per harness profile", () => {
 describe("a link to a profile's page (#1296)", () => {
   const place = settingsPlace("project", PLANE);
 
-  it("shows the profile's page, its command focused when the link names it", async () => {
+  it("shows the profile's page, its heading focused, never its command, when the link names it", async () => {
     core();
     await atProject();
     await waitFor(() => expect(pages()).toContain("alt"));
@@ -369,7 +369,11 @@ describe("a link to a profile's page (#1296)", () => {
     act(() => linkToGroup(place, profilePage("alt"), profileCommand("alt")));
 
     expect(shown()).toHaveAccessibleName("alt");
-    await waitFor(() => expect(screen.getByLabelText("alt: command")).toHaveFocus());
+    // A profile widens what chats may reach (#10000): the next key press never lands on it.
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "alt", level: 2 })).toHaveFocus(),
+    );
+    expect(screen.getByLabelText("alt: command")).not.toHaveFocus();
   });
 
   it("lands on Harness & profiles for a profile with no page: committed, or renamed away", async () => {

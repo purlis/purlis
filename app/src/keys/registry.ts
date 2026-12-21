@@ -531,7 +531,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   },
   {
     id: "settings.open",
-    does: "Open Settings",
+    // ⌘, toggles (#10011, spec #9987 § Keys and focus).
+    does: "Open or close Settings",
     group: "Window",
     where: "window",
     kind: "native",
