@@ -170,6 +170,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "plane_fetch",
             "pool_setup_try_cancel",
             "pool_sign_in_cancel",
+            "pool_sign_in_leave",
             "press_elsewhere",
             "project_url_folder",
             "projects_handed",
