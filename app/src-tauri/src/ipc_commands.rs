@@ -810,6 +810,7 @@ macro_rules! app_commands {
                 poolprofiles::pool_sign_in_next,
                 poolprofiles::pool_sign_in_paste,
                 poolprofiles::pool_sign_in_cancel,
+                poolprofiles::pool_sign_in_leave,
                 poolprofiles::pool_sign_in_type,
                 poolprofiles::pool_sign_out,
                 devices::devices,

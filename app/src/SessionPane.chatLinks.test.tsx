@@ -104,7 +104,21 @@ const SEEN: Record<string, LinkSeen> = {
   },
 };
 
+/** Chats 125, 719 and 582, each open in docs, as a list names them (#10155). */
+for (const number of [125, 719, 582]) {
+  SEEN[`chat ${number}`] = {
+    kind: "chat",
+    target: `chat ${number}`,
+    shown: `#${number} · Listed chat ${number}`,
+    does: { does: "opens", into: "window" },
+    chat: { is: "open", number, workspace: "docs" },
+  };
+}
+
 const OPENS: Record<string, unknown> = {
+  "chat 125": { answer: "chat", go: { to: "chat", session: 125 } },
+  "chat 719": { answer: "chat", go: { to: "chat", session: 719 } },
+  "chat 582": { answer: "chat", go: { to: "chat", session: 582 } },
   "chat 652": { answer: "chat", go: { to: "this_chat" } },
   "chat 660": { answer: "chat", go: { to: "chat", session: 660 } },
   "chat 641": { answer: "chat", go: { to: "card", card: CARD } },
@@ -198,16 +212,16 @@ describe("a chat's number in a pane's text", () => {
     // A bare number is an issue's (#6223), never a chat's.
     const chats = (line: string) => candidatesIn(line).filter((one) => one.kind === "chat");
     expect(chats("  chat 641 · Signed commits #5607")).toEqual([
-      { kind: "chat", text: "chat 641", start: 2, end: 10 },
+      { kind: "chat", text: "chat 641", start: 2, end: 10, words: "chat 641" },
     ]);
+    // Handed to the core in the one form it reads (#10155), whatever its case on screen.
     expect(candidatesIn("Chat 641 ended")).toEqual([
-      { kind: "chat", text: "Chat 641", start: 0, end: 8 },
+      { kind: "chat", text: "chat 641", start: 0, end: 8, words: "Chat 641" },
     ]);
     for (const line of [
       "issue #641",
       "Signed commits #5607",
       "chat #641",
-      "chats 641",
       "chat 0641",
       "groupchat 641",
       "chat 641x",
@@ -305,6 +319,59 @@ describe("a chat link in a chat's pane", () => {
 });
 
 /**
+ * **A list of chats' numbers** (#10155): `chats 125, 719, 582` is three links, each drawn over its
+ * number alone (the first with the list's word), each asked of the core as `chat N`.
+ */
+describe("a list of chats' numbers in a chat's pane", () => {
+  // "  chats 125, 719, 582 · finished": chats 2–6, 125 at 8–10, 719 at 13–15, 582 at 18–20.
+  async function onAList(pressed: (offer: Offer) => void) {
+    const pane = await opened(pressed);
+    await write(pane.term, "  chats 125, 719, 582 · finished");
+    hover(pane.drawn, 19, 0);
+    // Each candidate on the line is asked of the core on its own.
+    await waitFor(() => expect(asked("pane_link_resolve")).toHaveLength(3));
+    return pane;
+  }
+
+  it("opens chat 582 on Ctrl+click on the list's third number", async () => {
+    const pressed = vi.fn();
+    const { drawn } = await onAList(pressed);
+    expect(asked("pane_link_resolve").flatMap((one) => one.args.candidates)).toEqual([
+      { kind: "chat", text: "chat 125" },
+      { kind: "chat", text: "chat 719" },
+      { kind: "chat", text: "chat 582" },
+    ]);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip).toHaveTextContent("#582 · Listed chat 582");
+
+    click(drawn, 19, 0, { ctrlKey: true });
+
+    await waitFor(() => expect(pressed).toHaveBeenCalledTimes(1));
+    expect((pressed.mock.calls[0][0] as Offer).does).toEqual({ verb: "focusChat", session: 582 });
+    expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "chat", text: "chat 582" });
+  });
+
+  it("opens the first number from its word, and nothing from what goes between", async () => {
+    const pressed = vi.fn();
+    const { drawn } = await onAList(pressed);
+
+    // The comma and blank between 719 and 582 are no link.
+    hover(drawn, 17, 0);
+    click(drawn, 17, 0, { ctrlKey: true });
+    await new Promise((settle) => setTimeout(settle, 50));
+    expect(asked("pane_link_open")).toHaveLength(0);
+
+    hover(drawn, 3, 0);
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent("#125 · Listed chat 125"),
+    );
+    click(drawn, 3, 0, { ctrlKey: true });
+    await waitFor(() => expect(pressed).toHaveBeenCalledTimes(1));
+    expect((pressed.mock.calls[0][0] as Offer).does).toEqual({ verb: "focusChat", session: 125 });
+  });
+});
+
+/**
  * **The card from the Links list or the menu's Open link stands at the link** (#6442): both close
  * on the press, so the row it came from is gone, and the card goes where a ⌘-click's does (the
  * prototype's D7). The terminal's screen is given a box here, as jsdom lays nothing out.
@@ -390,5 +457,48 @@ describe("an ended chat's card opened from the keyboard's ways", () => {
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Open link" }));
 
     expect(await cardAnchor()).toMatchObject(AT_THE_LINK);
+  });
+});
+
+/**
+ * **A chat's number inside emphasis**: the harness may draw its bold with SGR 1, so no marker is
+ * on screen, or write Markdown's `_chat 641_` as it stands. Either way the link is the words
+ * inside, and ⌘-click opens the chat.
+ */
+describe("a chat's number inside emphasis in a chat's pane", () => {
+  it("links a list drawn bold with SGR 1, with no asterisk on screen", async () => {
+    const pressed = vi.fn();
+    const { term, drawn } = await opened(pressed);
+    // "  chats 125, 719 · finished" in bold: chats 2–6, 125 at 8–10, 719 at 13–15.
+    await write(term, "  \u001b[1mchats 125, 719\u001b[22m · finished");
+    expect(term.buffer.active.getLine(0)?.translateToString(true)).not.toContain("*");
+
+    hover(drawn, 14, 0);
+    await waitFor(() => expect(asked("pane_link_resolve")).toHaveLength(2));
+    click(drawn, 14, 0, { ctrlKey: true });
+
+    await waitFor(() => expect(pressed).toHaveBeenCalledTimes(1));
+    expect((pressed.mock.calls[0][0] as Offer).does).toEqual({ verb: "focusChat", session: 719 });
+  });
+
+  it("opens chat 641 on ⌘-click on `_chat 641_`, and never from its markers", async () => {
+    Object.defineProperty(navigator, "platform", { configurable: true, get: () => "MacIntel" });
+    // "  _chat 641_ · finished": _ at 2, chat 641 at 3–10, _ at 11.
+    const { drawn } = await onAChat("_chat 641_");
+    expect(asked("pane_link_resolve")[0].args.candidates).toEqual([
+      { kind: "chat", text: "chat 641" },
+    ]);
+
+    click(drawn, 11, 0, { metaKey: true });
+    await new Promise((settle) => setTimeout(settle, 50));
+    expect(asked("pane_link_open")).toHaveLength(0);
+
+    hover(drawn, 4, 0);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    click(drawn, 4, 0, { metaKey: true });
+
+    const card = await screen.findByRole("dialog", { name: "#641 · Signed commits #5607" });
+    expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "chat", text: "chat 641" });
+    expect(within(card).getByTestId("closed-chat-card")).toHaveTextContent("Signed all 12.");
   });
 });

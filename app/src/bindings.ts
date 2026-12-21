@@ -5315,6 +5315,15 @@ export const commands = {
 	 */
 	poolSignInCancel: (flow: number) => __TAURI_INVOKE<void>("pool_sign_in_cancel", { flow }),
 	/**
+	 *  **Sign-in `flow`'s strip went away while it ran** (#10170): Settings closed, or the line it
+	 *  opened from went. Its login is not ended for that ([`driven::Driving::leave`]): a login
+	 *  whose terminal said it succeeded may still be saving there. purlis goes on asking its steps
+	 *  itself, as the strip did, so its last is heard here: signed in, a drain carries it again and
+	 *  the Inbox's waits for it go, as [`pool_sign_in_next`] does for a strip that stayed. Cancel is
+	 *  what ends a sign-in at once.
+	 */
+	poolSignInLeave: (flow: number) => __TAURI_INVOKE<void>("pool_sign_in_leave", { flow }),
+	/**
 	 *  **Passes what the person typed in the strip's terminal to sign-in `flow`**, as it is: on a
 	 *  cluster pool, only while its runner is still as the gate judged it ([`still_driving`]).
 	 */

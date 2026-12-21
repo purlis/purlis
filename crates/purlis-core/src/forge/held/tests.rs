@@ -852,7 +852,8 @@ fn a_github_forge_that_does_not_list_its_protected_branches_vouches_for_nothing(
 /// or maintainers merge and unprotect.
 fn gitlab_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Value)> {
     let branch = |name: &str, protected: bool, c: char| -> Value {
-        json!({"name": name, "protected": protected, "commit": {"id": sha(c).as_str()}})
+        json!({"name": name, "protected": protected, "commit": {"id": sha(c).as_str()},
+               "developers_can_push": false, "developers_can_merge": false})
     };
     let level = |n: u8| json!({"access_level": n, "user_id": null, "group_id": null});
     let rule = |name: &str, levels: Value| {
@@ -959,6 +960,35 @@ fn a_gitlab_branch_developers_may_unprotect_does_not_vouch() {
 fn gitlab_vouches_for_exactly_the_branches_its_own_rule_keeps_to_maintainers_or_no_one() {
     // Push, merge and unprotect levels all at no one (0) or maintainers (40), by role alone.
     assert_eq!(gitlab_vouchers(), vec![sha('5'), sha('6'), sha('7')]);
+}
+
+/// **A group's rule GitLab applies beside the project's** (#10084): the project's own rules keep
+/// `m75-policy`, `frozen` and `mixed` to maintainers, but a group rule the project's list leaves
+/// out may let developers push or merge. GitLab works each branch's `developers_can_push` and
+/// `developers_can_merge` out from every rule that applies, so a branch vouches only where both
+/// say no, and a record that says neither does not vouch. Before, the project's rules alone
+/// decided, and all three vouched.
+#[test]
+fn a_gitlab_branch_its_own_flags_let_developers_push_or_merge_does_not_vouch() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, call| match path {
+            "projects/acme%2Fapp/repository/branches?per_page=100" => Some((
+                200,
+                json!([
+                    {"name": "m75-policy", "protected": true, "commit": {"id": sha('5').as_str()},
+                     "developers_can_push": true, "developers_can_merge": false},
+                    {"name": "frozen", "protected": true, "commit": {"id": sha('6').as_str()},
+                     "developers_can_push": false, "developers_can_merge": true},
+                    {"name": "mixed", "protected": true, "commit": {"id": sha('7').as_str()}},
+                ]),
+            )),
+            _ => gitlab_protection(method, path, call),
+        },
+        vec![],
+    );
+    let vouchers = forge.protected_tips(&repo("acme/app")).unwrap();
+    assert!(vouchers.is_empty(), "{vouchers:?}");
 }
 
 #[test]

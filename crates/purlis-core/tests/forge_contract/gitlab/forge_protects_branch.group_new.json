@@ -1,5 +1,5 @@
 {
-  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), protected_branches.md: List protected branches, for task/x, which no rule of the project's covers; projects.md: Get a single project, in the group acme (#10046); and branches.md: Get a single repository branch, for a name not made yet (404 Branch Not Found)",
+  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), protected_branches.md: List protected branches, for task/x, which no rule of the project's covers; projects.md: Get a single project, in the group acme (#10046); group_protected_branches.md: List protected branches of the group acme, not there to read (404, an edition or a tier without them, #10084); and branches.md: Get a single repository branch, for a name not made yet (404 Branch Not Found)",
   "exchanges": [
     {
       "call": {
@@ -37,6 +37,23 @@
         "code": 0,
         "out": "{\"id\":3,\"path_with_namespace\":\"acme/api\",\"default_branch\":\"main\",\"visibility\":\"private\",\"namespace\":{\"id\":7,\"name\":\"acme\",\"path\":\"acme\",\"kind\":\"group\",\"full_path\":\"acme\"}}",
         "err": ""
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "groups/acme/protected_branches?per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 1,
+        "out": "{\"message\": \"404 Not found\"}",
+        "err": "glab: 404 Not found (HTTP 404)",
+        "status": 404
       }
     },
     {
