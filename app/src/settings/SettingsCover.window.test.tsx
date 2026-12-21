@@ -601,11 +601,13 @@ describe("Settings as a region", () => {
     expect(covering().tagName).toBe("SECTION");
     expect(covering()).toHaveAccessibleName("Settings");
 
-    // Its first control: the workspace's select where the level has one, else Done.
-    const first =
-      covering().querySelector<HTMLElement>('header [data-scope="select"]') ??
-      within(covering()).getByRole("button", { name: "Done" });
-    act(() => first.focus());
+    // Its first control is the first that Tab reaches in its head: the Workspace select at
+    // Workspace (#10110), else Done. Its heading is focused by a script alone.
+    const first = covering().querySelector<HTMLElement>(
+      'button:not([tabindex="-1"]), input:not([tabindex="-1"]), [tabindex="0"]',
+    );
+    expect(first).not.toBeNull();
+    act(() => first?.focus());
     await userEvent.tab({ shift: true });
 
     expect(document.activeElement).not.toBe(document.body);
