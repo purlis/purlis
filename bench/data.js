@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797851603012,
+  "lastUpdate": 1797854679002,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82740,6 +82740,48 @@ window.BENCHMARK_DATA = {
             "value": 101.51836700000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.886, 101.328, 101.518, 101.633, 101.931 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7d2e6b35791793d82caec3943f6ea715d4426cbe",
+          "message": "Settings edge states: stale results, skeleton, closed target, removed or renamed workspace (#10144)\n\n* Settings targeting: Workspace select, chip variant, project switcher, named labels (#9999)\n\nThe Workspace level gets a select over every workspace of the project, pinned\nor not, defaulting to the explicit entry's workspace, else the last one shown\nthere (remembered per project for this launch). While Settings shows, the\ntitle bar's chips and workspace popover set the select and the lit chip\nfollows it; chips are dimmed at You and Project. The project switcher shown\nwhile the rail hides retargets like the rail. Level labels carry names and\nthe header says what is edited.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAA92YP05XWVZWCNNFS0G31R\nPurlis-Persona: steward\n\n* Settings targeting: review fixes (#9999)\n\nThe lit chip follows the Workspace select only at the Workspace level; at You\nand Project the dimmed chips name the work under Settings. A test reaches the\nselect's default through a real way in (⌘,), the select's absence is asked\nthrough the select testkit, and the cover passes the project's name as given.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAA92YP05XWVZWCNNFS0G31R\nPurlis-Persona: steward\n\n* Tests read Settings' level by its id, through one helper per layer (#9999)\n\nA level's label now names what it edits after the level (\"Project purlis\"),\nso five e2e specs that matched the bare word timed out, and four window\ntests outside the PR's run set went red. Window tests read the level with\nsrc/settings/levels.testkit.ts, e2e specs with levelShown/pickLevel/\nuntilLevel in e2e/settings.ts: both by the radio's value, never its words.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAADFD6KAX7SRN52BVH6M8XD\nPurlis-Persona: steward\n\n* Settings remembers only a workspace it was named, held in state (#9999)\n\nApp.tsx read lastShownWorkspace (a ref) during render while an effect\nwrote it, and the effect stored the select's fallback (the focused or\nfirst workspace) as if it had been shown. The memory is now state,\nwritten where a workspace is named: an explicit entry, the select, a chip\nor a switcher's row.\n\nTests for the focused-then-first fallbacks, a fallback never remembered,\nand the switcher's workspace row at the Project level; the explicit ⌘,\ntest says it is one. A comment says why the lit chip's menu acts on the\nselect's workspace at Workspace.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAADFD6KAX7SRN52BVH6M8XD\nPurlis-Persona: steward\n\n* Review round: the e2e level helpers read a radio's value by its kind, and two more tests use the testkit (#9999)\n\nlevelShown/pickLevel share one selector and read an input's value or a\nrole=\"radio\" element's value attribute (a ?? never fell back, as an\ninput's value is never nullish). locate-project waits with untilLevel's\npick like the other specs. SettingsTab and ProjectLevel tests find level\nradios by id too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAADFD6KAX7SRN52BVH6M8XD\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image\n\nBy the update-baselines label (.github/workflows/stories-baselines.yml).\n\n* Put the Cover story baselines back as 3f8f9dc0 has them (step one of replacing the bot's 626930cd by copy)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKA8X9EWW4R77W2K71TDQA\nPurlis-Persona: steward\n\n* stories: Cover story baselines by blob from the bot's 626930cd (drawn in the pinned image)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKA8X9EWW4R77W2K71TDQA\nPurlis-Persona: steward\n\n* Format locate-project.e2e.ts\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAMPN7VVSR1C4F2F0GT24CB\nPurlis-Persona: steward\n\n* Settings never shows or saves against the wrong target (#10004)\n\nA save that answers after its target has gone is dropped, and whatever shows that\ntarget now reads it again. The workspace Settings shows, removed, moves Settings to\nthe Project level with a note; renamed (the shown name gone and exactly one other\ncome in the same reading), Settings follows it. The Workspace level asked of a\nproject with no workspace shows Project with a note. The last project closed leaves\nSettings at You. Window tests pin the reading stand-in on a retarget, the next\nproject on a close and the raw group of an unparseable charter.toml.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAZH663BGPSBFRBMBRTKR47\nPurlis-Persona: steward\n\n* Review round: a stale refusal reads the shown page again, and a note's dismissal is keyed by its cause (#10004)\n\nA write that answers after its driver has gone, landed or refused, has whatever\nshows its target read again (readFiles hands off), not only a landed one. The note\nin Settings' head names its cause (settings-workspace-gone:<name>,\nsettings-no-workspace:<project>), and its dismissal is forgotten whenever the note\nis: Settings shown or left, another level, another project.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAZH663BGPSBFRBMBRTKR47\nPurlis-Persona: steward\n\n* Settings passes over a workspace name its project does not have (#10004)\n\nAn entry or a kept name for a workspace the project lacks (one it never\nhad, or one removed while Settings was at another level or hidden) is no\nlonger shown: the select falls back as for no name, and the level and the\nnote agree. The late-save test says why it holds the remount, and the\ndriver's registry says it relies on the caller's key.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAB353X15FT79GCYYTCKGBT7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-21T11:18:27Z",
+          "tree_id": "f4fa292e6ab0f96e8da9490eda2d873fcd75802b",
+          "url": "https://github.com/purlis/purlis/commit/7d2e6b35791793d82caec3943f6ea715d4426cbe"
+        },
+        "date": 1797854664218,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7173585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.702, 0.710, 0.717, 0.717, 0.756 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.530808,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.464, 16.485, 16.531, 16.682, 16.826 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0972635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.424, 101.865, 102.097, 102.192, 102.305 ms"
           }
         ]
       }
