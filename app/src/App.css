@@ -2178,6 +2178,17 @@ body {
   overflow-y: auto;
 }
 
+/* **Settings over the window is the window's height, never its content's** (#10160). The cover
+   (`settings/Cover.tsx`) draws its view in `.panes` here, where `.panes` was a plain block: the
+   view's `flex` and `min-height: 0` meant nothing, it grew to the page, and the page's rows,
+   the one scroller, had no height to scroll in, while the nav stopped where its groups did. A
+   flex column gives the view the room under the bar, as a tab's pane does.
+   `Cover.stories.tsx` measures it at a short window. */
+.body > .panes:has(> [data-settings-cover]) {
+  display: flex;
+  flex-direction: column;
+}
+
 /* **The regions** (ADR 0038). A column of two: a row of the left side, the panes and the
    right-hand side, and the **Panel** under the three, the row's whole width (#1737). Every
    boundary is a `[data-separator]`, which is the same handle the pane splits use. */
@@ -7246,6 +7257,9 @@ nav.piece-files-head {
   /* 236 px (R37) wherever the pane is 944 px or more; narrower, a quarter of it and never under
      180 px, so a table on the page keeps its columns at the default window (#1859). */
   grid-template-columns: clamp(180px, 25%, 236px) minmax(0, 1fr);
+  /* One row, the view's height: an `auto` row takes its tallest column's content, so neither
+     column would be the one that scrolls, and a short one would stop above the bottom (#10160). */
+  grid-template-rows: minmax(0, 1fr);
   min-block-size: 0;
   min-inline-size: 0;
 }
