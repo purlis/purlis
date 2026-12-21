@@ -722,6 +722,8 @@ pub struct ForgeError {
     /// The forge answered a write, but its answer did not say the write was made
     /// ([`ForgeError::unconfirmed`], #9949).
     unconfirmed: bool,
+    /// The call failed before any write was sent ([`ForgeError::before_any_write`], #10062).
+    before_any_write: bool,
 }
 
 /// What kind of failure a [`ForgeError`] is (ADR 0070 §1).
@@ -760,6 +762,7 @@ impl ForgeError {
             failure,
             said: said.into(),
             unconfirmed: false,
+            before_any_write: false,
         }
     }
 
@@ -794,10 +797,32 @@ impl ForgeError {
     /// forge failed on its own side or timed out (a 5xx or a 408, [`ForgeError::passing`]). A
     /// spent budget is no such failure: the forge refused before acting. Any other refusal is
     /// the forge's outright, and nothing was done.
+    /// A failure [`ForgeError::before_any_write`] is none of these: nothing was sent to act.
     pub fn may_have_acted(&self) -> bool {
-        self.unconfirmed
-            || matches!(self.failure, Failure::Transport)
-            || (self.passing && !matches!(self.failure, Failure::RateLimited { .. }))
+        !self.before_any_write
+            && (self.unconfirmed
+                || matches!(self.failure, Failure::Transport)
+                || (self.passing && !matches!(self.failure, Failure::RateLimited { .. })))
+    }
+
+    /// **The same failure, of a write's answer that did not say it was made** (#10062): its kind
+    /// and words kept, read as [`ForgeError::unconfirmed`].
+    pub(crate) fn left_unconfirmed(self) -> ForgeError {
+        ForgeError {
+            unconfirmed: true,
+            ..self
+        }
+    }
+
+    /// **The same failure, of a read made before any write was sent** (#10062): a merge queue
+    /// probe that failed, say. Whatever its kind, the write it came before was never asked, so it
+    /// never [`ForgeError::may_have_acted`].
+    pub(crate) fn before_any_write(self) -> ForgeError {
+        ForgeError {
+            before_any_write: true,
+            unconfirmed: false,
+            ..self
+        }
     }
 
     /// charter could not ask.

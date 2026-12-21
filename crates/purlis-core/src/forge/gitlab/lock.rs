@@ -50,9 +50,14 @@
 //!   permissive rule that names a branch. A branch name holds no `*`, `?`, `[` or `\`
 //!   (`git check-ref-format`), so G5's glob reads it as itself.
 //! - **A tag rule** `*`, exactly, names every tag (`~ALL`): GitLab's documented rule for every
-//!   tag. Any other names only some, so it includes nothing the lock reads, and its pattern stays
-//!   in the ruleset's name (and its id, where GitLab answers none) only: the lock covers every
-//!   tag, and such a rule never reads as covering them.
+//!   tag. Any other names only some, so on its own it includes nothing the lock reads, and its
+//!   pattern stays in the ruleset's name (and its id, where GitLab answers none) only: the lock
+//!   covers every tag, and such a rule never reads as covering them. Where a `*` rule covers
+//!   them, the other rules' creators count there too ([`tag_rulesets`]): GitLab grants the most
+//!   permissive rule that names a tag. Whether `*` itself names a tag holding a `/` rests on the
+//!   same unconfirmed reading as a branch's `*`, so a `*` rule names that gap
+//!   ([`Protection::nested_tags_unconfirmed`], #10046), which leaves the lock not locked until
+//!   the person accepts it.
 //! - **A rule wider than the lock** ([`wider_than_the_lock`]) is any wildcard, whichever way its
 //!   `*` reads: there the wider reading is the one that fails closed.
 //!
@@ -121,11 +126,11 @@ use super::super::transport::Call;
 use super::super::{Failure, ForgeError, LIST_TIMEOUT, quote};
 
 /// Protected rules listed a page at a time: GitLab's largest page.
-const PER_PAGE: usize = 100;
+pub(in crate::forge) const PER_PAGE: usize = 100;
 
 /// Pages of a list read before it counts as unreadable rather than cut short: a page past these
 /// that is not empty makes the list cannot read.
-const PAGES: usize = 3;
+pub(in crate::forge) const PAGES: usize = 3;
 
 /// GitLab's access levels a protected rule can list.
 const DEVELOPER: u64 = 30;
@@ -242,19 +247,20 @@ fn protection(
         protected_patterns.extend(wider_than_the_lock(rule, &default_branch, publishing));
     }
     let what = format!("the protected tags of {path}");
-    for rule in listed(
+    let tag_rules = listed(
         asker,
         caller,
         &format!("{project}/protected_tags"),
         &what,
         "rules",
         Quoted::Yes,
-    )? {
-        let ruleset = tag_rule(&rule, &person)
-            .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
-        rulesets.push(ruleset);
-        rules.push(rule);
-    }
+    )?;
+    rulesets.extend(
+        tag_rulesets(&tag_rules, &person)
+            .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?,
+    );
+    let nested_tags_unconfirmed = tag_rules.iter().any(|rule| rule["name"] == "*");
+    rules.extend(tag_rules);
     let ci = ci_route(
         asker,
         caller,
@@ -275,6 +281,7 @@ fn protection(
         ci: Some(ci),
         roles_only: !rules.is_empty() && !rules.iter().any(names_a_user_or_group),
         unread_group_rules: group,
+        nested_tags_unconfirmed,
     })
 }
 
@@ -402,7 +409,7 @@ fn ci_route(
 }
 
 /// The group a project's `namespace` is, by its id and full path, or `None` for a user's own.
-fn group_of(namespace: &Value) -> Result<Option<Named>, String> {
+pub(super) fn group_of(namespace: &Value) -> Result<Option<Named>, String> {
     match namespace["kind"].as_str() {
         Some("user") => Ok(None),
         Some("group") => {
@@ -555,11 +562,7 @@ fn listed(
         let Value::Array(entries) = answer else {
             return Err(ForgeError::new(format!("{doing}: GitLab answered no list")));
         };
-        let said = headers
-            .iter()
-            .find(|(name, _)| name == "x-next-page")
-            .map(|(_, value)| value.as_str());
-        let ends = next_page(said, page, entries.len())
+        let ends = next_page(x_next_page(&headers), page, entries.len())
             .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
         if page > PAGES && !entries.is_empty() {
             break;
@@ -574,6 +577,14 @@ fn listed(
     )))
 }
 
+/// GitLab's `x-next-page` among a page's `headers`, where the transport kept it.
+pub(in crate::forge) fn x_next_page(headers: &[(String, String)]) -> Option<&str> {
+    headers
+        .iter()
+        .find(|(name, _)| name == "x-next-page")
+        .map(|(_, value)| value.as_str())
+}
+
 /// **Whether the list ends at page `page`**, which held `held` entries, by GitLab's
 /// `x-next-page` as `said` (#9436), or why that cannot be told:
 ///
@@ -583,7 +594,11 @@ fn listed(
 ///   the list, and a short one does not, so the next is read. A full page cannot be told from a
 ///   list cut short, so it cannot be read.
 /// - **More than the [`PER_PAGE`] asked** cannot be read either.
-fn next_page(said: Option<&str>, page: usize, held: usize) -> Result<bool, String> {
+pub(in crate::forge) fn next_page(
+    said: Option<&str>,
+    page: usize,
+    held: usize,
+) -> Result<bool, String> {
     if held > PER_PAGE {
         return Err(format!(
             "GitLab answered {held} entries on page {page}, more than the {PER_PAGE} asked"
@@ -696,6 +711,27 @@ fn branch_rule(
         ruleset(RulesetId::Id(id), name, Target::Branch, include, bypass),
         wide_only,
     )))
+}
+
+/// **The project's protected tag `rules` as [`Ruleset`]s** (#10046): GitLab grants a tag's
+/// creation where any rule that names it allows it, so where `*` covers every tag, every other
+/// rule's creators count on the tags too, and each such rule joins `~ALL`. Dropping them would
+/// read the tags `*` holds for Maintainers with only the Maintainers past it, while a narrower
+/// rule for Developers lets them create the tags it names. Where no rule is `*`, no rule covers
+/// every tag and none joins: the tags read as not covered, which no creator list makes worse.
+fn tag_rulesets(rules: &[Value], person: &Person) -> Result<Vec<Ruleset>, String> {
+    let mut read = rules
+        .iter()
+        .map(|rule| tag_rule(rule, person))
+        .collect::<Result<Vec<_>, _>>()?;
+    if read.iter().any(|ruleset| !ruleset.include.is_empty()) {
+        for ruleset in &mut read {
+            if ruleset.include.is_empty() {
+                ruleset.include.push("~ALL".to_owned());
+            }
+        }
+    }
+    Ok(read)
 }
 
 /// A protected tag rule as a [`Ruleset`]: GitLab's `*` names every tag (`~ALL`). Any other

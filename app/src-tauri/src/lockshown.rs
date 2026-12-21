@@ -768,6 +768,10 @@ pub(crate) fn gap_words(kind: Kind, gap: &Gap) -> String {
              rule that lets someone else push to this project's branches.",
             group.name
         ),
+        Gap::NestedTagsUnconfirmed => "purlis cannot confirm that the protected tag rule * also \
+             covers a tag with a / in its name, such as release/v1, so a chat may be able to \
+             make one."
+            .into(),
         Gap::CiProtectedBranchPattern { rule } => format!(
             "The protected branch rule {} can match a branch a chat makes. That branch is then \
              protected, so its pipelines, a merge request's included, get the protected CI/CD \

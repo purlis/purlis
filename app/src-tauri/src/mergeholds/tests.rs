@@ -1667,6 +1667,66 @@ fn a_watch_that_reads_it_landed_during_a_press_leaves_the_chat_log_one_answer() 
     }
 }
 
+/// A forge whose merge, while it is asked, has the person open View changes of the same ask:
+/// what View changes said is kept.
+struct ViewedDuringThePress<'a> {
+    project: &'a Fake,
+    viewed: Mutex<Option<Result<String, String>>>,
+}
+
+impl mergehold::MergeForge for ViewedDuringThePress<'_> {
+    fn at(&self, _: &MergeKey) -> Result<mergehold::At, String> {
+        Ok(mergehold::At {
+            base: "main".try_into().unwrap(),
+            squash: false,
+            conflicts: false,
+        })
+    }
+
+    fn merge_at(&self, _: &MergeKey, _: bool) -> Result<mergehold::Merged, String> {
+        let viewed = super::viewed(self.project, 4, "o/r", 12, HEAD);
+        *self.viewed.lock().unwrap() = Some(viewed);
+        Ok(mergehold::Merged::Now)
+    }
+}
+
+/// #10062, item 4: View changes opened while the ask's press is at the forge, where a push has
+/// moved the request since its row was drawn, says the press is still running, as the changelog
+/// of #9949 has it, never that the row was asked again at another head: the re-read leaves the
+/// ask to its press, which answers it.
+#[test]
+fn view_changes_during_a_press_says_the_press_is_still_running() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let key = project.holds.every()[0].key.clone();
+    *project.read.lock().unwrap() = Ok(at(MOVED));
+    let forge = ViewedDuringThePress {
+        project: &project,
+        viewed: Mutex::new(None),
+    };
+    let by = super::the_window().expect("the window");
+
+    let pressed = project
+        .holds
+        .holds
+        .press(4, &key, Seen::Protects, by, &forge);
+
+    assert!(pressed.is_ok(), "{pressed:?}");
+    assert_eq!(
+        forge.viewed.lock().unwrap().clone(),
+        Some(Err(mergehold::NotMerged::Performing(
+            mergehold::LandAs::Merge
+        )
+        .to_string())),
+        "View changes says the press is still running"
+    );
+}
+
 /// A forge's transport that notes, at each call, how often the window had been told.
 struct Notes {
     forge: Arc<purlis_core::forge::recorded::Recorded>,

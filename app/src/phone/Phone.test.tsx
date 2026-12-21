@@ -1,13 +1,16 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-/** The phone layout (#9763): what an answer waits for, what it never sends, and what is never
- *  drawn. Its look, keyboard and axe are its stories' (`Phone.stories.tsx`). */
+/** The phone layout (#9763, #10099): its tabs and where each screen goes back to, what an answer
+ *  waits for, what it never sends, and what is never drawn. Its look, keyboard and axe are its
+ *  stories' (`Phone.stories.tsx`). */
+import type { ReactNode } from "react";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWN_JUST_NOW } from "./AskPage";
 import type { Acted, Ask, Home, KeptAnswer, Shown, Unlock, Unlocked } from "./home";
+import { backSaid } from "./Page";
 import { Phone } from "./Phone";
 import {
   INSTALL,
@@ -36,13 +39,20 @@ function phone({
   home = {},
   unlock = sampleUnlock,
   settleMs = 0,
-}: { shown?: Shown; home?: Partial<Home>; unlock?: Unlock; settleMs?: number } = {}) {
+  settings,
+}: {
+  shown?: Shown;
+  home?: Partial<Home>;
+  unlock?: Unlock;
+  settleMs?: number;
+  settings?: ReactNode;
+} = {}) {
   const act = vi.fn<Home["act"]>(() =>
     Promise.resolve<Acted>({ class: "done", outcome: { done: {} } }),
   );
   const held = sampleHome({ act, ...home });
   const draw = (now: Shown) => (
-    <Phone shown={now} home={held} unlock={unlock} settleMs={settleMs} />
+    <Phone shown={now} home={held} unlock={unlock} settleMs={settleMs} settings={settings} />
   );
   const { rerender } = render(draw(shown));
   return { act, user: userEvent.setup(), show: (now: Shown) => rerender(draw(now)) };
@@ -50,6 +60,13 @@ function phone({
 
 const row = (name: RegExp) => screen.getByRole("row", { name });
 const button = (name: string) => screen.getByRole("button", { name });
+const tab = (name: string) => screen.getByRole("link", { name });
+/** Goes to the Chats tab, and opens the chat whose row starts with `name`. */
+const openChat = async (user: ReturnType<typeof userEvent.setup>, name: RegExp) => {
+  await user.click(tab("Chats"));
+  const chats = screen.getByRole("grid", { name: "Chats" });
+  await user.click(within(chats).getByRole("row", { name }));
+};
 const openTheAsk = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(row(/^Order page: Run this command/));
   await screen.findByRole("heading", { level: 2, name: "Order page" });
@@ -112,6 +129,74 @@ describe("the Inbox", () => {
     show({ ...SHOWN, snapshot: { ...SHOWN.snapshot, marks } });
     expect(screen.getByText("Quiet is on for another 2h.")).toBeInTheDocument();
     expect(screen.getByText("You've been away from your computer for 1h.")).toBeInTheDocument();
+  });
+});
+
+describe("the tabs", () => {
+  it("counts what waits on the Inbox tab, and draws no count when nothing does", () => {
+    const { show } = phone({ shown: SHOWN });
+    expect(tab("Inbox")).toHaveAccessibleDescription("3 asks wait for you");
+    expect(tab("Inbox")).toHaveAttribute("aria-current", "page");
+    show(withAsks([]));
+    expect(tab("Inbox")).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("lists the chats on the Chats tab, and none on the Inbox", async () => {
+    const { user } = phone({ shown: SHOWN });
+    expect(screen.queryByRole("grid", { name: "Chats" })).toBeNull();
+    await user.click(tab("Chats"));
+    expect(tab("Chats")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1, name: "Chats" })).toBeInTheDocument();
+    const names = within(screen.getByRole("grid", { name: "Chats" }))
+      .getAllByRole("row")
+      .map((one) => one.getAttribute("aria-label")?.split(",")[0]);
+    expect(names).toEqual(["Order page", "Opening hours", "Price import", "Footer links"]);
+  });
+
+  it("keeps each tab's screen while the other tab is open", async () => {
+    const { user } = phone();
+    await openTheAsk(user);
+    await user.click(tab("Chats"));
+    expect(screen.queryByRole("heading", { level: 2, name: "Order page" })).toBeNull();
+    expect(screen.getByText("Nothing is open")).toBeInTheDocument();
+    await user.click(tab("Inbox"));
+    expect(screen.getByRole("heading", { level: 2, name: "Order page" })).toBeInTheDocument();
+  });
+
+  it("goes back to a tab's first screen when the tab it is on is pressed", async () => {
+    const { user } = phone({ shown: SHOWN });
+    await openChat(user, /^Footer links/);
+    await user.click(await screen.findByRole("button", { name: "See what changed" }));
+    await screen.findByRole("heading", { level: 2, name: "What changed" });
+    await user.click(tab("Chats"));
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    expect(screen.getByText("Nothing is open")).toBeInTheDocument();
+  });
+
+  it("opens Settings from the computer button, and goes back to the tab it was opened on", async () => {
+    const { user } = phone({ settings: <p>This phone&apos;s pairing</p> });
+    await user.click(tab("Chats"));
+    await user.click(button("Your computer and settings"));
+    await screen.findByRole("heading", { level: 2, name: "Settings" });
+    expect(screen.getByText("This phone's pairing")).toBeInTheDocument();
+    await user.click(button("Back to Chats"));
+    await waitFor(() => expect(button("Your computer and settings")).toHaveFocus());
+  });
+
+  it("offers no computer button where Settings holds nothing", () => {
+    phone();
+    expect(screen.queryByRole("button", { name: "Your computer and settings" })).toBeNull();
+  });
+
+  it("says Back for a place whose name is longer than 12 characters, and names it whole to a reader", async () => {
+    const { user } = phone({ shown: SHOWN });
+    await openChat(user, /^Footer links/);
+    await user.click(await screen.findByRole("button", { name: "See what changed" }));
+    // "Footer links" is 12 characters: it fits.
+    expect(button("Back to Footer links")).toHaveTextContent(/^Footer links$/);
+    await user.click(button("Back to Footer links"));
+    expect(button("Back to Chats")).toHaveTextContent(/^Chats$/);
+    expect(backSaid("Footer links and pages")).toBe("Back");
   });
 });
 
@@ -359,8 +444,7 @@ describe("an ask's answers", () => {
 
 describe("what a chat made", () => {
   const openFooter = async (user: ReturnType<typeof userEvent.setup>) => {
-    const chats = screen.getByRole("grid", { name: "Chats" });
-    await user.click(within(chats).getByRole("row", { name: /^Footer links/ }));
+    await openChat(user, /^Footer links/);
     await screen.findByText(/All 14 tests pass/);
   };
 
@@ -372,7 +456,7 @@ describe("what a chat made", () => {
     await screen.findByText("This file isn't text, so its change can't be shown");
     await user.click(button("Back to What changed"));
     await user.click(button("Back to Footer links"));
-    await user.click(button("Back to Inbox"));
+    await user.click(button("Back to Chats"));
     await waitFor(() => expect(row(/^Footer links, website/)).toHaveFocus());
   });
 
@@ -385,8 +469,7 @@ describe("what a chat made", () => {
       shown: SHOWN,
       home: { [what]: () => Promise.resolve({ masked: false }) },
     });
-    const chats = screen.getByRole("grid", { name: "Chats" });
-    await user.click(within(chats).getByRole("row", { name: /^Footer links/ }));
+    await openChat(user, /^Footer links/);
     if (what === "changes") await user.click(button("See what changed"));
     if (what === "screen") await user.click(button("See its screen"));
     await screen.findByText(said);
@@ -399,8 +482,7 @@ describe("what a chat made", () => {
       .mockRejectedValueOnce(new Error("lost"))
       .mockResolvedValue({ masked: true, shown: {} });
     const { user } = phone({ shown: SHOWN, home: { report } });
-    const chats = screen.getByRole("grid", { name: "Chats" });
-    await user.click(within(chats).getByRole("row", { name: /^Footer links/ }));
+    await openChat(user, /^Footer links/);
     await screen.findByText("The report couldn't be read");
     await user.click(button("Try again"));
     await screen.findByText("This chat has reported nothing yet");
@@ -420,8 +502,7 @@ describe("a running chat", () => {
     },
   });
   const openOrderPage = async (user: ReturnType<typeof userEvent.setup>) => {
-    const chats = screen.getByRole("grid", { name: "Chats" });
-    await user.click(within(chats).getByRole("row", { name: /^Order page/ }));
+    await openChat(user, /^Order page/);
     await screen.findByRole("heading", { level: 3, name: "Send this chat a message" });
   };
 
@@ -477,8 +558,7 @@ describe("a running chat", () => {
 
   it("offers neither while the computer is not reached", async () => {
     const { user } = phone({ shown: running(false) });
-    const chats = screen.getByRole("grid", { name: "Chats" });
-    await user.click(within(chats).getByRole("row", { name: /^Order page/ }));
+    await openChat(user, /^Order page/);
     await screen.findByText(/can't be sent a message or stopped now/);
     expect(screen.queryByRole("button", { name: "Stop chat…" })).toBeNull();
   });

@@ -11,8 +11,12 @@
 //! which asks the hold of every line a chat sends, ran out of its time on it in CI.
 //!
 //! So the hold is held to the floor's own reading: a line and its line with the defaults taken,
-//! each read through the floor once, costs about twice what one reading of the floor costs, and
-//! never the four times it cost when each reading was read again.
+//! each read through the floor once on each of its readings: for a commit message, eight
+//! readings afresh where sixteen were read before. That is counted, not timed
+//! (`purlis_core::floorguard::floor_readings_afresh`), so how fast the runner is and how loaded
+//! it is do not move it (#10136). The time the hold takes against the floor's own reading is
+//! kept as a smoke check only: about twice it, and never the four times it cost when each
+//! reading was read again.
 
 use std::time::Duration;
 
@@ -77,6 +81,39 @@ const BODY: usize = 16 * 1024;
 /// room for what the hold reads besides. Reading each again on every reading cost four.
 const READINGS_OF_THE_FLOOR: u32 = 3;
 
+/// How many times one hold reads an ordinary large body through the floor afresh, in each of
+/// [`shapes`]: each line the hold reads, the line as written and its line with the defaults
+/// taken, once on each reading that differs. A request body fed to `gh` is read four times,
+/// where reading each again on every reading of the hold made it six; a commit message in a
+/// substitution eight times, where it was sixteen.
+const FLOOR_READINGS_OF_A_HOLD: [usize; 2] = [4, 8];
+
+#[test]
+fn the_hold_reads_an_ordinary_large_body_through_the_floor_once_on_each_reading() {
+    purlis_core::unsteered!();
+    for (shape, name) in ["a request body", "a commit message"]
+        .into_iter()
+        .enumerate()
+    {
+        let cmd = shapes(&a_body(BODY, shape))[shape].clone();
+        let afresh = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let before = floorguard::floor_readings_afresh();
+                    std::hint::black_box(mergehold::held(&cmd));
+                    floorguard::floor_readings_afresh() - before
+                })
+                .join()
+                .expect("the reading ends")
+        });
+        assert_eq!(
+            afresh, FLOOR_READINGS_OF_A_HOLD[shape],
+            "{name}: the hold read the line through the floor afresh {afresh} times"
+        );
+    }
+}
+
+/// A smoke check only: the count above is what holds the keep.
 #[test]
 fn the_hold_reads_an_ordinary_large_body_in_about_twice_the_floor_s_own_time() {
     purlis_core::unsteered!();

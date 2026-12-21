@@ -218,15 +218,6 @@ export function harnessCardView(harness: string): ViewRef {
 }
 
 /**
- * What Settings at a workspace's level was called as a tab (the core's `wscmd::rename` says the
- * same): "Settings" and the workspace it was at (D-1192-1). Settings is no tab since #10011; the
- * rename tables keep it until the core's rename arms go with them (spec #9987, T9).
- */
-export function workspaceSettingsTitle(workspace: string): string {
-  return `Settings · ${workspace}`;
-}
-
-/**
  * **A view tab of Settings, as a record from before #10011 holds it**: Settings at the You and
  * Project levels (the view `settings`, whatever its key, the empty one of the old Project
  * settings page included), at a workspace's level (`workspace-settings`), and the Preferences tab
@@ -859,7 +850,6 @@ export function focusedContent(tabs: Tabs): Content | undefined {
  * a file, a session record's file.
  */
 const BY_WORKSPACE: { view: string; spell: (workspace: string) => string; whole: boolean }[] = [
-  { view: "workspace-settings", spell: (ws) => ws, whole: true },
   { view: "changes", spell: (ws) => ws, whole: true },
   { view: WORK_VIEW, spell: (ws) => ws, whole: true },
   { view: "repo-instructions", spell: (ws) => ws, whole: true },
@@ -874,7 +864,6 @@ const BY_WORKSPACE: { view: string; spell: (workspace: string) => string; whole:
 
 /** What a view keyed by a workspace's name is titled, where the title says the name. */
 const TITLED_BY_WORKSPACE: Record<string, (workspace: string) => string> = {
-  "workspace-settings": workspaceSettingsTitle,
   changes: changesTitle,
   [WORK_VIEW]: workTitle,
   "repo-instructions": repoInstructionsTitle,
@@ -915,7 +904,7 @@ export function renamedView(
 /**
  * Every view tab follows a workspace renamed from `from` to `to` (charter#367): a view on its
  * strip moves to the new strip, and **every view keyed by the workspace's name is keyed by the
- * new one** ({@link renamedView}, #1248) — its settings, its changes, a todo, a memory, a piece's
+ * new one** ({@link renamedView}, #1248) — its changes, a todo, a memory, a piece's
  * files — so it reads the workspace where it is now, and opening the same thing again finds it.
  * A tab still called what its view is titled under the old name is titled by the new one. The
  * core does the same to the record (`wscmd::rename::Move::view`), so the two agree on what

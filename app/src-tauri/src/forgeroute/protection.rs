@@ -14,8 +14,9 @@
 //!   GitHub's rules for the branch and its classic protection, GitLab's protected branch rules.
 //! - **Fail closed.** A repo the run has no record of, a forge that could not be asked and an
 //!   answer that cannot be read are an `Err`, and the core refuses the push.
-//! - **Rules the sign-in may not read** ([`BranchRules::Unreadable`]: GitLab's `401` or `403`
-//!   below Maintainer, for a name not made yet) are an `Err` too, so the core refuses the push
+//! - **Rules purlis cannot read** ([`BranchRules::Unreadable`]: GitLab's `401` or `403` below
+//!   Maintainer, or a project in a group, whose group's rules are not read (#10046), for a name
+//!   not made yet) are an `Err` too, so the core refuses the push
 //!   (#9851): a rule may admit the sign-in's role, and the push would then make a protected
 //!   branch. The repo is noted as one whose forge rules are unread
 //!   ([`RunProtection::rules_unread`]), and the doctor's `forge route` row names it.
@@ -107,7 +108,9 @@ impl RunProtection {
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(format!("{}/{}", key.0, key.1));
                 // Not kept: a branch the person makes meanwhile is read by its own flag next time.
-                return Err("the sign-in may not read the forge's branch rules".to_owned());
+                return Err(
+                    "purlis cannot read every forge rule that may protect this branch".to_owned(),
+                );
             }
         };
         let mut kept = self.kept();
@@ -118,7 +121,7 @@ impl RunProtection {
         Ok(protected)
     }
 
-    /// `host/path` of each of the run's repos whose forge rules its sign-in could not read: there
+    /// `host/path` of each of the run's repos whose forge rules purlis could not read: there
     /// a chat's push makes no new branch.
     pub fn rules_unread(&self) -> Vec<String> {
         self.unread

@@ -146,8 +146,8 @@ fn a_plane() -> Plane {
         std::fs::write(path, text).unwrap();
     }
 
-    // The app's record: a chat in the clone, one elsewhere handed off from alpha, and two view
-    // tabs — one on alpha's strip, and alpha's own settings.
+    // The app's record: a chat in the clone, one elsewhere handed off from alpha, and view tabs —
+    // one on alpha's strip, and an old record's tab of alpha's Settings (no tab since #10011).
     let mut elsewhere = chat(&root.join("workspaces/other"), "2");
     elsewhere.from = Some(HandedFrom {
         id: None,
@@ -275,7 +275,8 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
 }
 
-/// Every record that named alpha now names beta, and every tree still works.
+/// Every record that named alpha now names beta, and every tree still works. An old record's
+/// Settings tab only moves with its strip: a launch drops it (#9996, #10006).
 fn everything_follows(plane: &Plane) {
     let root = &plane.root;
     let ws = root.join("workspaces/beta");
@@ -355,8 +356,11 @@ fn everything_follows(plane: &Plane) {
         crate::active::Place::Workspace("beta".into())
     );
     assert_eq!(record.views[0].workspace.as_deref(), Some("beta"));
-    assert_eq!(record.views[1].key, "beta");
-    assert_eq!(record.views[1].title, "Settings · beta");
+    // An old record's Settings tab moves with its strip and nothing more: a launch drops it
+    // (#9996), so its key and title are left as they were (#10006).
+    assert_eq!(record.views[1].workspace.as_deref(), Some("beta"));
+    assert_eq!(record.views[1].key, "alpha");
+    assert_eq!(record.views[1].title, "Settings · alpha");
     assert_eq!(record.views[2].key, "beta");
     assert_eq!(record.views[2].title, "Changes · beta");
     assert_eq!(record.views[3].key, "beta/svc/p1");
@@ -680,7 +684,6 @@ fn the_terminal_sees_the_apps_chats_only_while_an_app_is_listening() {
 fn a_move_rekeys_every_view_keyed_by_the_workspaces_name() {
     let moved = Move::in_plane(Path::new("/p"), "alpha", "beta");
     for (kind, before, after) in [
-        ("workspace-settings", "alpha", "beta"),
         ("changes", "alpha", "beta"),
         ("repo-instructions", "alpha", "beta"),
         // The Work view (W6, #737).
@@ -731,6 +734,9 @@ fn a_move_rekeys_every_view_keyed_by_the_workspaces_name() {
         ("persona", "alpha"),
         ("vault", "alpha"),
         ("session", "sessions/alpha.md"),
+        // Settings is no tab since #10011 and a launch drops an old record's tab of it (#9996),
+        // so a rename no longer rewrites it (#10006).
+        ("workspace-settings", "alpha"),
     ] {
         let mut one = view("other", kind, key, "a title");
         assert!(!moved.view(&mut one), "{kind} {key}");
@@ -755,12 +761,11 @@ fn a_move_rekeys_every_view_keyed_by_the_workspaces_name() {
     );
     moved.view(&mut archive);
     assert_eq!(archive.title, "Archived memory · beta");
-    // Settings at a workspace's level is "Settings · <ws>" (D-1192-1), and a title from a launch
-    // before that, "Workspace settings · <ws>", still follows: it says the new name the new way.
+    // An old record's Settings tab keeps every title it held, in every form it had (D-1192-1).
     for title in ["Settings · alpha", "Workspace settings · alpha"] {
         let mut settings = view("other", "workspace-settings", "alpha", title);
-        moved.view(&mut settings);
-        assert_eq!(settings.title, "Settings · beta", "{title}");
+        assert!(!moved.view(&mut settings), "{title}");
+        assert_eq!(settings.title, title);
     }
     let mut named = view("other", "repo-instructions", "alpha", "Mine");
     moved.view(&mut named);

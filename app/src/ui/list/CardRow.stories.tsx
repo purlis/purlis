@@ -10,7 +10,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, screen, waitFor, within } from "storybook/test";
-import { expectDrawnWhole, expectFocusInSight, untilFocused } from "../../stories.testkit";
+import {
+  expectDrawnWhole,
+  expectFocusInSight,
+  untilFocused,
+  untilSettled,
+} from "../../stories.testkit";
 import { Badge } from "../badge/Badge";
 import { Button } from "../button/Button";
 import { Menu, MenuItem, MenuWords } from "../menu/Menu";
@@ -170,6 +175,7 @@ export const SkillsViewCards: Story = {
       summary.clientHeight,
     );
     await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(LONG));
+    await untilSettled(screen.getByRole("tooltip"));
     expectDrawnWhole(screen.getByRole("tooltip"), "Cards: the cut description's tooltip");
     // Its menu, from the keys, and back.
     await userEvent.keyboard("{Shift>}{F10}{/Shift}");
@@ -178,6 +184,8 @@ export const SkillsViewCards: Story = {
       () => within(menu).getByRole("menuitem", { name: /Open in Skill studio/ }),
       "Cards: Shift+F10 opens the card's menu on its first row",
     );
+    // The menu is measured once it has arrived and stopped moving, never as it opens.
+    await untilSettled(menu);
     expectDrawnWhole(menu, "Cards: the card's menu");
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull(), { timeout: 3_000 });
@@ -193,6 +201,7 @@ export const SkillsViewCards: Story = {
     await waitFor(() =>
       expect(screen.getByRole("tooltip")).toHaveTextContent("No chat is in front to use it in."),
     );
+    await untilSettled(screen.getByRole("tooltip"));
     expectDrawnWhole(screen.getByRole("tooltip"), "Cards: the tooltip of the Use that is off");
     await userEvent.keyboard("{Enter}");
     await expect(canvas.getByRole("status")).toHaveTextContent("Reviewing the change");

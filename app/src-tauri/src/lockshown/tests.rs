@@ -142,6 +142,7 @@ fn protected(bypass: Vec<Bypass>, sign_in_can_bypass: Option<bool>) -> Protectio
         ci: None,
         roles_only: false,
         unread_group_rules: None,
+        nested_tags_unconfirmed: false,
     }
 }
 
@@ -1044,6 +1045,11 @@ fn gitlabs_ci_route_gaps_are_said_by_key_and_by_runner() {
              branch rule that lets someone else push to this project's branches.",
         ),
         (
+            Gap::NestedTagsUnconfirmed,
+            "purlis cannot confirm that the protected tag rule * also covers a tag with a / in \
+             its name, such as release/v1, so a chat may be able to make one.",
+        ),
+        (
             Gap::CiProtectedBranchPattern {
                 rule: purlis_core::forge::lock::ProtectedPattern {
                     id: 2,
@@ -1069,6 +1075,7 @@ fn a_gitlab_project_whose_rules_name_roles_only_says_so_with_the_ci_residuals() 
             Ok(Protection {
                 roles_only: true,
                 unread_group_rules: None,
+                nested_tags_unconfirmed: false,
                 ci: Some(purlis_core::forge::lock::CiRoute {
                     on: true,
                     job_token_pushes: false,

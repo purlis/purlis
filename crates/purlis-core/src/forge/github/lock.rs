@@ -150,6 +150,7 @@ fn protection(
         ci: None,
         roles_only: false,
         unread_group_rules: None,
+        nested_tags_unconfirmed: false,
     };
     with_write_keys(&mut protection, || {
         write_deploy_keys(asker, caller, &repo, path).map_err(|e| {
@@ -589,6 +590,7 @@ mod tests {
             ci: None,
             roles_only: false,
             unread_group_rules: None,
+            nested_tags_unconfirmed: false,
         }
     }
 

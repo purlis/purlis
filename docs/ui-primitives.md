@@ -1702,16 +1702,29 @@ owner's (`selected`, `onSelect`), so a view's history brings it back. Its parts 
 `page-tabs` family's: `tab`, `label`, `count`, `indicator`, `list` and `panel`. The segmented
 control is a radio group, never a page's tabs.
 
-`purlis/tabs-family` (an error) refuses a `tab`, `tablist` or `tabpanel` role written by hand,
-a page's or a strip's alike, and `data-scope="tabs"` or `"page-tabs"` outside `src/ui`, and is
-off in no file (#3134). **Where another family draws the tabs**, the project rail's column and
-buttons and an activity bar's group and items, it wears the tabs family's keyboard and roles
-rather than drawing its own: `useTabStrip` holds the tabs, `useTabStripRow` hands the container
-the keyboard along them and the tablist its role, name and orientation, and `AsStripTab` hands
-each family button its tab's role, `aria-selected`, Tab stop and focus. The keyboard is React
-Aria's, as the session strip's: the arrows along it, Home and End, wrapping at its ends, one
-Tab stop on the chosen tab, and manual activation. The title bar's workspaces are a toolbar of
-chips, never a tablist (#2916).
+**A phone's places are the `TabBar`** (#10099, `app/src/ui/tab-bar/TabBar.tsx`, the phone design's
+"Navigation"): the phone's Inbox and Chats along the bottom of its screen. Each place keeps its own
+stack of screens, which its owner holds, so a tab is a way to a place and not a tab of a panel: the
+bar is a `nav` of React Aria `Link`s, the place you are in marked `aria-current="page"` and
+`data-selected`. Pressing the place you are in is told to `onSelect` too, so its owner goes back to
+that place's first screen, as iOS's bar does. A count on a tab's icon is its description, never
+part of its name (past 99 it says 99+, and none is drawn at 0). The bar is 49 px over the safe area
+and each tab a finger's target, 44 px each way; its words are the words' floor (`--font-size-xs`),
+since the type guard keeps every size on the scale, so they grow with the text where iOS's stop at
+11 points.
+A press is drawn and a hover is not. Its parts are the `tab-bar` family's: `tab`, `icon`, `label`,
+`count` and `bar`.
+
+`purlis/tabs-family` (an error) refuses a `tab`, `tablist` or `tabpanel` role written by hand, a
+page's or a strip's alike, and `data-scope="tabs"`, `"page-tabs"` or `"tab-bar"` outside `src/ui`,
+and is off in no file (#3134). **Where another family draws the tabs**, the project rail's column
+and buttons and an activity bar's group and items, it wears the tabs family's keyboard and roles
+rather than drawing its own: `useTabStrip` holds the tabs, `useTabStripRow` hands the container the
+keyboard along them and the tablist its role, name and orientation, and `AsStripTab` hands each
+family button its tab's role, `aria-selected`, Tab stop and focus. The keyboard is React Aria's, as
+the session strip's: the arrows along it, Home and End, wrapping at its ends, one Tab stop on the
+chosen tab, and manual activation. The title bar's workspaces are a toolbar of chips, never a
+tablist (#2916).
 
 
 ## The activity family: the four corners

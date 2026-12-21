@@ -1,0 +1,49 @@
+{
+  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), protected_branches.md: List protected branches, served one rule a page where 100 were asked, with x-next-page saying where the list ends (#10046): main on the first page, task/* on the second, for task/x",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/protected_branches?per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\": 1, \"name\": \"main\", \"push_access_levels\": [{\"id\": 10, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"deploy_key_id\": null, \"user_id\": null, \"group_id\": null}], \"merge_access_levels\": [{\"id\": 11, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"user_id\": null, \"group_id\": null}], \"allow_force_push\": false, \"code_owner_approval_required\": false}]",
+        "err": "",
+        "headers": [
+          [
+            "x-next-page",
+            "2"
+          ]
+        ]
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/protected_branches?per_page=100&page=2"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\": 2, \"name\": \"task/*\", \"push_access_levels\": [{\"id\": 10, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"deploy_key_id\": null, \"user_id\": null, \"group_id\": null}], \"merge_access_levels\": [{\"id\": 11, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"user_id\": null, \"group_id\": null}], \"allow_force_push\": false, \"code_owner_approval_required\": false}]",
+        "err": "",
+        "headers": [
+          [
+            "x-next-page",
+            ""
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -10152,6 +10152,78 @@
         "switch.label.disabled.text": {
           "$ref": "#/$defs/part-text"
         },
+        "tab-bar.tab.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "tab-bar.tab.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.tab.pressed.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "tab-bar.tab.pressed.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.tab.selected.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "tab-bar.tab.selected.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.tab.focused.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "tab-bar.tab.focused.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.icon.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.icon.pressed.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.icon.selected.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.icon.focused.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.label.font-weight": {
+          "$ref": "#/$defs/part-font-weight"
+        },
+        "tab-bar.count.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "tab-bar.count.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.count.corner-radius": {
+          "$ref": "#/$defs/part-corner-radius"
+        },
+        "tab-bar.count.pressed.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "tab-bar.count.pressed.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.count.selected.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "tab-bar.count.selected.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.count.focused.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "tab-bar.count.focused.text": {
+          "$ref": "#/$defs/part-text"
+        },
+        "tab-bar.bar.fill": {
+          "$ref": "#/$defs/part-fill"
+        },
+        "tab-bar.bar.border-colour": {
+          "$ref": "#/$defs/part-border-colour"
+        },
         "table.root.fill": {
           "$ref": "#/$defs/part-fill"
         },
