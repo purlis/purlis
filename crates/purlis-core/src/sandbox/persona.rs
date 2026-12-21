@@ -894,7 +894,6 @@ pub fn why_tool_is_not_armed(
     if let ProgramHere::Refused(why) = &program {
         failing.push(format!("{persona}'s tool {name} runs nothing: {why}"));
     }
-    let allow = super::tools::ALLOW_IS_ASKED;
     match arming(root, personas, persona, locks, true) {
         Some(shown) => match shown.lines.iter().find(|line| line.tool.name == *name) {
             Some(line) if line.state == LineState::Waiting => {
