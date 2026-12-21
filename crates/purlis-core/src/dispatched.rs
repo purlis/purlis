@@ -787,6 +787,10 @@ pub struct Ledger {
     /// The chats whose `last` [`Self::masked_again`] changed, until
     /// [`Self::said_masked_again`] hands them on.
     remasked: std::collections::BTreeSet<u32>,
+    /// **By chat, its turn record for the run it is in** (ADR 0138, #10143): what was sent
+    /// and asked, what it ran and answered, its asks and tasks, masked when kept and again
+    /// when read. **In memory only**, and display only: nothing in this ledger reads it.
+    pub turns: turns::Turns,
 }
 
 /// A task whose chat has closed.
@@ -1978,6 +1982,7 @@ impl Ledger {
     pub fn waits_on(&self, chat: u32) -> bool {
         self.tasks.get(&chat).is_some_and(|task| task.end.is_some())
             || self.landed.get(&chat).is_some_and(|told| !told.is_empty())
+            || self.turns.holds(chat)
     }
 
     /// How long ago `task` started, where the app saw it start.
@@ -2834,6 +2839,8 @@ pub fn list_text(rows: &[Row]) -> String {
     }
     said
 }
+
+pub mod turns;
 
 #[cfg(test)]
 mod tests;
