@@ -1533,6 +1533,19 @@ pub(crate) fn allow_shown(
     at: u64,
 ) -> Result<(), String> {
     let persona = shown.persona.as_str();
+    // What the one Allow keeps allowed: a line refused here stays refused, so it is not audited
+    // as granted (#10138).
+    let kept: Vec<sandbox::tools::Tool> = shown
+        .lines
+        .iter()
+        .filter(|line| {
+            matches!(
+                line.state,
+                sandbox::persona::LineState::Allowed | sandbox::persona::LineState::Waiting
+            ) && shown.tools.contains(&line.tool)
+        })
+        .map(|line| line.tool.clone())
+        .collect();
     audit(
         None,
         &sandbox::grant::Audited {
@@ -1540,7 +1553,7 @@ pub(crate) fn allow_shown(
             what: sandbox::local::PERSONA_HOSTS,
             target: &format!(
                 "{persona}: {}{}",
-                hosts_and_tools(&shown.hosts, &shown.tools),
+                hosts_and_tools(&shown.hosts, &kept),
                 if shown.default {
                     " (the default persona: every chat that names no persona too)"
                 } else {
