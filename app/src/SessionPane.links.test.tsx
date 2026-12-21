@@ -316,6 +316,22 @@ describe("a link in a chat's pane", () => {
     );
   });
 
+  it("shows a list's number as written when it is refused, never the core's form", async () => {
+    opens = { answer: "refused", reason: "purlis found no forge for this folder" };
+    const { term, drawn } = await opened();
+    // "see PRs 7949, 7969 now": 7969 at 14–17.
+    await write(term, "see PRs 7949, 7969 now");
+    hover(drawn, 15, 0);
+    await waitFor(() => expect(asked("pane_link_resolve")).toHaveLength(2));
+
+    click(drawn, 15, 0, { ctrlKey: true });
+
+    const said = await screen.findByRole("dialog", { name: "Link not opened" });
+    expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "issue", text: "!7969" });
+    expect(said).toHaveTextContent("PR 7969");
+    expect(said).not.toHaveTextContent("!7969");
+  });
+
   it("asks first when the core says so, and answers with the ask's token", async () => {
     opens = {
       answer: "ask",
@@ -416,8 +432,8 @@ describe("a list of pull requests' numbers in a chat's pane (#10155)", () => {
     expect(asked("pane_link_resolve").flatMap((one) => one.args.candidates)).toEqual([
       { kind: "issue", text: "!7949" },
       { kind: "issue", text: "!7969" },
-      // Written `#N`, it is the issue's number it always was.
-      { kind: "issue", text: "#7980" },
+      // Written `#N` in a list of pull requests, it is a request's too.
+      { kind: "issue", text: "!7980" },
     ]);
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
     expect(tip).toHaveTextContent("https://github.com/purlis/purlis/pull/7969");

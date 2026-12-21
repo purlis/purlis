@@ -36,7 +36,7 @@ describe("a list of chats' numbers", () => {
 
   it("keeps `chat 641` alone as it always was: the word and the number, one candidate", () => {
     expect(candidatesIn("  chat 641 · finished")).toEqual([
-      { kind: "chat", text: "chat 641", start: 2, end: 10 },
+      { kind: "chat", text: "chat 641", start: 2, end: 10, words: "chat 641" },
     ]);
   });
 
@@ -92,11 +92,29 @@ describe("a list of issues' or pull requests' numbers", () => {
     );
   });
 
-  it("leaves a number written #N as the issue's number it already was", () => {
+  it("says each number as a person reads it, with the list's word made singular", () => {
+    const words = (line: string) => candidatesIn(line).map((one) => one.words);
+    expect(words("PRs 7949 and #7969")).toEqual(["PR 7949", "PR #7969"]);
+    expect(words("Merge requests 12, 14")).toEqual(["Merge request 12", "Merge request 14"]);
+    expect(words("chats **125**, 719")).toEqual(["chat 125", "chat 719"]);
+  });
+
+  it("hands a request list's #N on as the request's, so GitLab opens its merge request", () => {
     expect(read("PRs #7949 and #7969")).toEqual([
-      ["issue", "#7949", "#7949"],
-      ["issue", "#7969", "#7969"],
+      ["issue", "!7949", "PRs #7949"],
+      ["issue", "!7969", "#7969"],
     ]);
+    expect(read("MRs #12, #14")).toEqual([
+      ["issue", "!12", "MRs #12"],
+      ["issue", "!14", "#14"],
+    ]);
+    expect(read("PRs 7949 and #7969")).toEqual([
+      ["issue", "!7949", "PRs 7949"],
+      ["issue", "!7969", "#7969"],
+    ]);
+  });
+
+  it("leaves a number written #N as the issue's number it already was", () => {
     expect(read("issues #7819, #7930")).toEqual([
       ["issue", "#7819", "#7819"],
       ["issue", "#7930", "#7930"],
@@ -106,9 +124,9 @@ describe("a list of issues' or pull requests' numbers", () => {
       ["issue", "#7930", "#7930"],
     ]);
     // Bare and written numbers mixed: each links, the written one as it stands.
-    expect(read("PRs 7949 and #7969")).toEqual([
-      ["issue", "!7949", "PRs 7949"],
-      ["issue", "#7969", "#7969"],
+    expect(read("issues 7819 and #7930")).toEqual([
+      ["issue", "#7819", "issues 7819"],
+      ["issue", "#7930", "#7930"],
     ]);
   });
 

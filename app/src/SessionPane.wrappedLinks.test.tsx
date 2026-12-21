@@ -922,6 +922,18 @@ describe("a list of numbers over more than one row", () => {
     expect(resolved().map((one) => one.text)).not.toContain("!2");
   });
 
+  it("opens a request list's #N carried onto the next line as the request", async () => {
+    const { term, drawn } = await opened();
+    await write(term, "MRs #12,\r\n#14 and #15");
+
+    hover(drawn, 1, 1);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "issue", text: "!14" }));
+    click(drawn, 1, 1, { ctrlKey: true });
+
+    await waitFor(() => expect(openedLast()).toEqual({ kind: "issue", text: "!14" }));
+    expect(resolved().map((one) => one.text)).not.toContain("#14");
+  });
+
   it("ends the list where the next line's first number is followed by a word", async () => {
     const { term, drawn } = await opened();
     await write(term, "chats 125, 719,\r\n2026 was a good year, chat 641");

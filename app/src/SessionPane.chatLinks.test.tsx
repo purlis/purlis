@@ -212,11 +212,11 @@ describe("a chat's number in a pane's text", () => {
     // A bare number is an issue's (#6223), never a chat's.
     const chats = (line: string) => candidatesIn(line).filter((one) => one.kind === "chat");
     expect(chats("  chat 641 · Signed commits #5607")).toEqual([
-      { kind: "chat", text: "chat 641", start: 2, end: 10 },
+      { kind: "chat", text: "chat 641", start: 2, end: 10, words: "chat 641" },
     ]);
     // Handed to the core in the one form it reads (#10155), whatever its case on screen.
     expect(candidatesIn("Chat 641 ended")).toEqual([
-      { kind: "chat", text: "chat 641", start: 0, end: 8 },
+      { kind: "chat", text: "chat 641", start: 0, end: 8, words: "Chat 641" },
     ]);
     for (const line of [
       "issue #641",

@@ -125,4 +125,5 @@ part xterm hands from a row past them.
 
 ## Amendments
 
-Each is a file of its own, by its date, in [`0132/`](0132/).
+The amendments to this decision are files of their own in [`0132/`](0132/), one per
+amendment, named `<yyyy-mm-dd>-<slug>.md`.

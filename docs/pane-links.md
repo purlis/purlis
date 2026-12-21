@@ -51,8 +51,8 @@ reads it again when it is opened, so a pane never chooses what opens (spec #6208
   them. Under the pointer each number is underlined alone, the first together with the list's
   word. The word gives the list its kind, so `chat 5 and PR 6` is a chat and a pull request. A
   pull or merge request's number opens the request's own page (`/pull/N` on GitHub,
-  `/-/merge_requests/N` on GitLab), an issue's number its issue, and one written `#7949` links
-  as it always did. A count (`3 PRs`), a version (`PR 1.2`) and another tracker's key
+  `/-/merge_requests/N` on GitLab), even written `#7949` (`MRs #12, #14`), and an issue's number
+  its issue. A `#7949` outside any list is an issue's number, as it always was. A count (`3 PRs`), a version (`PR 1.2`) and another tracker's key
   (`PR-1234`) are no list. A list a harness wraps onto its next line goes on there (ADR 0132).
 - **Markdown's emphasis is not the link's.** `_chat 641_`, `**#7819**`, `~~PR 12~~`,
   `` `chat 641` `` and mixes such as `**_chat 641_**` link only the words inside, and so does
