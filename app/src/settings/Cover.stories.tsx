@@ -100,11 +100,20 @@ export const ALongPageAtAShortWindow: Story = {
     await expect(rows.scrollTop).toBeGreaterThan(0);
     await expect(done.getBoundingClientRect().top).toBe(doneAt);
     // The last control on the page is in sight once the rows are scrolled to their end.
-    const controls = rows.querySelectorAll<HTMLElement>("button, input, select, textarea, [role]");
+    const controls = rows.querySelectorAll<HTMLElement>(
+      "button, input, select, textarea, a[href], [role='switch'], [role='checkbox'], [role='combobox']",
+    );
     const last = controls[controls.length - 1];
     if (last === undefined) throw new Error("no control on the page");
     const seen = rows.getBoundingClientRect();
     await expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(seen.bottom + 1);
     await expect(last.getBoundingClientRect().top).toBeGreaterThanOrEqual(seen.top - 1);
+    // The nav, taller than the window here, scrolls on its own, and the head stays put.
+    const side = region.querySelector(".ui-settings-side");
+    if (!(side instanceof HTMLElement)) throw new Error("no nav column");
+    await expect(side.scrollHeight).toBeGreaterThan(side.clientHeight);
+    side.scrollTop = side.scrollHeight;
+    await expect(side.scrollTop).toBeGreaterThan(0);
+    await expect(done.getBoundingClientRect().top).toBe(doneAt);
   },
 };
