@@ -1725,12 +1725,15 @@ pub(crate) fn viewed(
     if read.at.sha != key.head.as_str() || read.at.base != key.base.as_str() {
         // Its row is redrawn where the request is now (Q242), which nobody has viewed; that
         // re-read counts the commits since the head the person viewed (Q277).
-        let reread = reread(project, session, repo, number, head, Reread::Watches);
-        // A pinned ask the push retired is asked nowhere (#9070).
-        if matches!(reread, Ok((_, _, Refreshed::Retired))) {
-            return Err(RETIRED.to_owned());
-        }
-        return Err(VIEW_MOVED.to_owned());
+        let reread = reread_as(project, session, repo, number, head, Reread::Watches);
+        return Err(match reread {
+            // A pinned ask the push retired is asked nowhere (#9070).
+            Ok((_, _, Refreshed::Retired)) => RETIRED.to_owned(),
+            // An ask whose press is at the forge is left to its press (#9949), and View changes
+            // says so (#10062): the row was not asked again anywhere.
+            Err(Unread::Held(why @ mergehold::NotMerged::Performing(_))) => why.to_string(),
+            _ => VIEW_MOVED.to_owned(),
+        });
     }
     let changes = project
         .changes(&on, key.base.as_str(), key.head.as_str())
@@ -1756,8 +1759,35 @@ pub(crate) fn reread(
     head: &str,
     why: Reread,
 ) -> Result<(MergeKey, mergehold::Facts, Refreshed), String> {
+    reread_as(project, session, repo, number, head, why).map_err(Unread::said)
+}
+
+/// Why a [`reread`] moved nothing: words of its own, or the core's refusal of the re-read.
+enum Unread {
+    Said(String),
+    Held(mergehold::NotMerged),
+}
+
+impl Unread {
+    fn said(self) -> String {
+        match self {
+            Unread::Said(said) => said,
+            Unread::Held(why) => why.to_string(),
+        }
+    }
+}
+
+/// [`reread`], with the core's refusal kept as it came.
+fn reread_as(
+    project: &dyn Project,
+    session: u32,
+    repo: &str,
+    number: u32,
+    head: &str,
+    why: Reread,
+) -> Result<(MergeKey, mergehold::Facts, Refreshed), Unread> {
     let holds = project.holds();
-    let (was, on) = waiting(holds, session, repo, number, head)?;
+    let (was, on) = waiting(holds, session, repo, number, head).map_err(Unread::Said)?;
     let read = project
         .read(
             &on,
@@ -1765,12 +1795,15 @@ pub(crate) fn reread(
             mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
             TheLock::Read,
         )
-        .map_err(|why| format!("purlis could not read it from the forge again ({why})."))?;
-    let now = key_at(&was, &read.at).map_err(|why| why.to_string())?;
+        .map_err(|why| {
+            Unread::Said(format!(
+                "purlis could not read it from the forge again ({why})."
+            ))
+        })?;
+    let now = key_at(&was, &read.at).map_err(|why| Unread::Said(why.to_string()))?;
     let refreshed = holds
         .holds
-        .refresh(session, &was, now.clone(), read.facts.clone(), why)
-        .map_err(|why| why.to_string());
+        .refresh(session, &was, now.clone(), read.facts.clone(), why);
     // The ask at the new head is on the forge the old one was raised on.
     if refreshed == Ok(Refreshed::Moved) {
         holds.on_forge(session, &now, on);
@@ -1791,7 +1824,7 @@ pub(crate) fn reread(
     // A press's re-read and View changes are paths that find a move (Q277).
     counted(project);
     project.moved();
-    let refreshed = refreshed?;
+    let refreshed = refreshed.map_err(Unread::Held)?;
     Ok((now, read.facts, refreshed))
 }
 

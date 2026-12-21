@@ -1653,7 +1653,7 @@ impl Requests for GitLab {
             }
         }
         let doing = format!("merging merge request !{} of {path}", pr.number);
-        let answer = self.0.ask(
+        let answer = self.0.ask_write(
             caller,
             &Call::write(Method::Put, format!("{mr}/merge"), fields),
             &doing,
@@ -1726,7 +1726,7 @@ impl Requests for GitLab {
             "adding merge request !{} of {path} to its merge train at {head_sha}",
             pr.number
         );
-        let answer = self.0.ask(
+        let answer = self.0.ask_write(
             caller,
             &Call::write(
                 Method::Post,
