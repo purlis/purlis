@@ -24,7 +24,7 @@ use purlis_core::handoffguard::Caller;
 use purlis_core::toolgate::{self, Call, Launched, Plane};
 use purlis_core::{
     cloneupdate, commitguard, consentspelling, credguard, floorguard, guardcaps, handoffguard,
-    leakguard, paramword, planeroot, projectgit, proseguard, rootupdate,
+    leakguard, paramword, planeroot, projectgit, proseguard, rootupdate, shellseg,
 };
 
 /// A hostile shape: its name, and the command at a given size in bytes.
@@ -1315,6 +1315,37 @@ impl Ground {
     /// for one shape below (#8925). A hook reads each command in a process of its own, cold, and
     /// a thread of its own reads it the same way.
     fn verdict_time(&self, cmd: &str, mode: &str) -> Taken {
+        self.on_a_thread_of_its_own(cmd, mode, |verdict| {
+            let (began, began_on_the_cpu) = (Instant::now(), on_the_cpu());
+            let began_split = Split::now();
+            verdict();
+            Taken {
+                wall: began.elapsed(),
+                cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
+                split: Split::now()
+                    .zip(began_split)
+                    .map(|(now, then)| now.since(then)),
+            }
+        })
+    }
+
+    /// What the whole verdict on `cmd` asked in `mode` reads of large texts from the start, on a
+    /// thread of its own, cold, as [`Ground::verdict_time`] times it
+    /// ([`shellseg::large_texts_read_cold`]).
+    fn cold_readings(&self, cmd: &str, mode: &str) -> shellseg::ColdReadings {
+        self.on_a_thread_of_its_own(cmd, mode, |verdict| {
+            verdict();
+            shellseg::large_texts_read_cold()
+        })
+    }
+
+    /// `around` on a new thread, handed the whole verdict on `cmd` asked in `mode`.
+    fn on_a_thread_of_its_own<T: Send>(
+        &self,
+        cmd: &str,
+        mode: &str,
+        around: impl FnOnce(&dyn Fn()) -> T + Send,
+    ) -> T {
         std::thread::scope(|scope| {
             scope
                 .spawn(|| {
@@ -1338,16 +1369,9 @@ impl Ground {
                             permission_mode: Some(mode),
                         },
                     };
-                    let (began, began_on_the_cpu) = (Instant::now(), on_the_cpu());
-                    let began_split = Split::now();
-                    let _ = toolgate::verdict(&call, Some(&plane));
-                    Taken {
-                        wall: began.elapsed(),
-                        cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
-                        split: Split::now()
-                            .zip(began_split)
-                            .map(|(now, then)| now.since(then)),
-                    }
+                    around(&|| {
+                        let _ = toolgate::verdict(&call, Some(&plane));
+                    })
                 })
                 .join()
                 .expect("the verdict's thread")
@@ -1834,80 +1858,51 @@ fn ordinary_lines(paragraph: &str, bytes: usize) -> [OrdinaryLine; 2] {
     ]
 }
 
-/// How many times what the same body without a `#` costs the whole verdict a body with one may
-/// cost: three. A `#` read as word text is read again as a comment
-/// (`shellseg::on_either_hash_reading`, #9791), at most twice the work of what reads it; the
-/// third is the load's. Both bodies are timed a moment apart on the same machine, on the CPU,
-/// so how fast the runner is does not move the ratio.
-const A_HASH_ALLOWANCE: u32 = 3;
-
-/// Each guard family's CPU time on `hashed` and on `plain`, as a miss prints them.
-fn by_family(root: &Path, hashed: &str, plain: &str) -> String {
-    families(root)
-        .iter()
-        .enumerate()
-        .map(|(which, (name, _))| {
-            format!(
-                "{name} {:?} / {:?}",
-                family_time(root, which, hashed),
-                family_time(root, which, plain)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// **An issue number in an ordinary large body costs the whole verdict no more than a second
-/// reading** (#10053). A `#` is in nearly every commit message and pull request body, and from
-/// #9831 on one alone made the verdict on a 64 KB commit message about seven times as slow: 3.4
-/// s of the Bash hook's 5 s in an optimised build, against 0.47 s for the same body without
-/// it, so on a loaded machine the hook refused an ordinary commit as out of time. A ratio of two
-/// bodies of one size on the CPU, so it holds the guards' own work and not the runner's speed or
-/// load; the hook's budget behind it is `purlis-cli`'s. At [`SMALL`] and at the 64 KB the hook's
-/// tests send.
+/// **An issue number in an ordinary large body costs the whole verdict no second reading of a
+/// text it has read** (#10053). A `#` is in nearly every commit message and pull request body,
+/// and a `#` read as word text has every nested reader read its text both ways
+/// (`shellseg::on_either_hash_reading`, #9791). The guards keep what they read of a large text,
+/// keyed by the text and the reading it was read on, and when they kept too few the two readings
+/// took turns pushing each other's texts out, so each was read again from the start: from #9831
+/// on, one `#` made the verdict on a 64 KB commit message about seven times as slow, 3.4 s of
+/// the Bash hook's 5 s in an optimised build, so on a loaded machine the hook refused an ordinary
+/// commit as out of time.
+///
+/// What a verdict reads from the start is counted, not timed (`shellseg::large_texts_read_cold`),
+/// so how fast the runner is and how loaded it is do not move it (#10129): no text is read from
+/// the start twice on one reading, and a body with a `#` reads at most each text the same body
+/// without one reads, on each of the four readings the `#` and comment rules ask for. At
+/// [`SMALL`] and at the 64 KB the hook's tests send; the hook's budget behind it is
+/// `purlis-cli`'s.
 #[test]
 fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
     purlis_core::unsteered!();
     let ground = Ground::new();
-    let within = |plain: Duration, hashed: Duration| {
-        hashed < plain * A_HASH_ALLOWANCE + TOO_QUICK_TO_COMPARE
-    };
-    let lines: Vec<(OrdinaryLine, OrdinaryLine)> = [SMALL, SMALL * GROWTH]
-        .into_iter()
-        .flat_map(|bytes| {
-            let hashed = ordinary_lines(ORDINARY_PARAGRAPH, bytes);
-            let plain = ordinary_lines(&ORDINARY_PARAGRAPH.replace('#', ""), bytes);
-            hashed.into_iter().zip(plain)
-        })
-        .collect();
     let mut wrong = Vec::new();
-    for ((what, hashed), (_, plain)) in &lines {
-        assert_eq!(guardcaps::refusal(hashed), None, "{what}");
-        for mode in MODES {
-            // The least of up to [`TRIES`] runs of each, timed again only on a miss: another
-            // thread's work adds CPU time to a verdict and never takes it away.
-            let mut took = (
-                ground.verdict_time(plain, mode),
-                ground.verdict_time(hashed, mode),
-            );
-            for _ in 1..TRIES {
-                if within(took.0.cpu, took.1.cpu) {
-                    break;
+    for bytes in [SMALL, SMALL * GROWTH] {
+        let hashed = ordinary_lines(ORDINARY_PARAGRAPH, bytes);
+        let plain = ordinary_lines(&ORDINARY_PARAGRAPH.replace('#', ""), bytes);
+        for ((what, hashed), (_, plain)) in hashed.iter().zip(&plain) {
+            assert_eq!(guardcaps::refusal(hashed), None, "{what}");
+            for mode in MODES {
+                let with = ground.cold_readings(hashed, mode);
+                let without = ground.cold_readings(plain, mode);
+                let at = format!("{what}, {mode}, {} KB", hashed.len() / 1024);
+                if with.again > 0 || without.again > 0 {
+                    wrong.push(format!(
+                        "{at}: texts read from the start again, {} of {} with a `#` and {} of {} \
+                         without one",
+                        with.again, with.read, without.again, without.read
+                    ));
                 }
-                took = (
-                    took.0.least(ground.verdict_time(plain, mode)),
-                    took.1.least(ground.verdict_time(hashed, mode)),
-                );
-            }
-            if !within(took.0.cpu, took.1.cpu) {
-                wrong.push(format!(
-                    "{what}, {mode}, {} KB: {} on the CPU without a `#`, {} with one; each \
-                     family with and without: {}",
-                    hashed.len() / 1024,
-                    took.0.told(),
-                    took.1.told(),
-                    by_family(Path::new(&ground.root), hashed, plain)
-                ));
+                if with.read - with.again > 4 * (without.read - without.again) {
+                    wrong.push(format!(
+                        "{at}: {} texts read from the start with a `#`, more than four readings \
+                         of the {} without one",
+                        with.read - with.again,
+                        without.read - without.again
+                    ));
+                }
             }
         }
     }
