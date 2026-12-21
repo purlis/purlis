@@ -191,7 +191,7 @@ where
                         following = None;
                         // The phone follows only while its app is in front (#9757).
                         hosting.phone_attends(device, link);
-                        let sent = first(hosting, &phones, follow.since.as_ref());
+                        let sent = first(hosting, &phones, follow.since.as_ref(), minor);
                         following.replace(send(&mut io, &mut shown, sent, minor, within).await?);
                     }
                     Ok(FromClient::Act { id, act }) => {
@@ -261,12 +261,14 @@ struct Sent {
 
 /// What a follow from `since` is sent first: the changes after it and the host's time, or a new
 /// snapshot where the host cannot continue from it.
-fn first(hosting: &Hosting, phones: &Phones, since: Option<&Cursor>) -> Sent {
+fn first(hosting: &Hosting, phones: &Phones, since: Option<&Cursor>, minor: u16) -> Sent {
     let now = hosting.phones_clock();
+    // Read before the view is taken: a read that failed before reads the computer again.
+    let home_name = hosting.route().and_then(|route| route.home_name());
     hosting.phones_view(phones, |view| {
         let changes = since
             .and_then(|cursor| view.continues(phones.home(), cursor))
-            .and_then(|revision| view.since(revision, now));
+            .and_then(|revision| view.since(revision, now, minor));
         let frames = match changes {
             Some(changes) => changes
                 .into_iter()
@@ -275,7 +277,7 @@ fn first(hosting: &Hosting, phones: &Phones, since: Option<&Cursor>) -> Sent {
                 .collect(),
             None => vec![FromHome::Snapshot(Box::new(view.snapshot(
                 phones.home(),
-                hosting.route().and_then(|route| route.home_name()),
+                home_name.as_deref(),
                 &hosting.outcomes_store(),
                 now,
             )))],
@@ -315,7 +317,7 @@ where
                     revision: view.revision(),
                 });
             }
-            view.since(last.revision, now).map(|changes| Sent {
+            view.since(last.revision, now, minor).map(|changes| Sent {
                 frames: changes
                     .into_iter()
                     .map(|change| FromHome::Change(Box::new(change)))
@@ -329,8 +331,15 @@ where
         // Nothing moved, and it is not quiet for long.
         None if hosting.phones_view(phones, |view| view.revision() == after) => return Ok(()),
         // More moved than the host keeps.
-        None => first(hosting, phones, None),
+        None => first(hosting, phones, None, minor),
     };
+    // Nothing this phone's version knows moved: it is at the revision, and told nothing.
+    if sent.frames.is_empty() {
+        if let Some(last) = following.as_mut() {
+            last.revision = sent.revision;
+        }
+        return Ok(());
+    }
     *following = Some(send(io, shown, sent, minor, within).await?);
     Ok(())
 }

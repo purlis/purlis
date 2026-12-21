@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Shown as Ask } from "./bindings";
+import type { ChatStateForAPhone, Shown as Ask } from "./bindings";
 import { needsOf, type ChatStates } from "./chatState";
 import type { ListedChat } from "./chatsTree";
 import { standingOfRows } from "./sessionTasks";
@@ -147,4 +147,16 @@ export function countsByState(chats: readonly FleetChat[]): Record<ChatState, nu
   >;
   for (const chat of chats) counts[chat.state] += 1;
   return counts;
+}
+
+/**
+ * **What a paired phone's Chats tab is told of each of one project's chats** (#10130): its Chat
+ * state and when it came into it, as this window worked them out. Handed to the window's Rust
+ * side (`phoneChatStates`), so the rule that picks a state is written once, in `shownState.ts`.
+ */
+export function forAPhone(chats: readonly FleetChat[]): ChatStateForAPhone[] {
+  // To be reverted (#10130): nothing is told.
+  return chats
+    .filter(() => false)
+    .map((chat) => ({ session: chat.session, state: chat.state, since: chat.since }));
 }

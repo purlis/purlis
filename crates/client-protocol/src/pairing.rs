@@ -116,6 +116,12 @@ pub enum HomeSays {
 /// would not see in it taken out by `unhidden`, which the home's binary brings. A name with nothing
 /// left is *Phone*.
 pub fn name_kept(name: &str, unhidden: impl Fn(&str) -> String) -> String {
+    line_kept(name, unhidden).unwrap_or_else(|| "Phone".to_owned())
+}
+
+/// **`name` kept as [`name_kept`] keeps it, or none where nothing a reader would see is left**:
+/// for a name with nothing to stand in for it, as the computer's own (#10130).
+pub fn line_kept(name: &str, unhidden: impl Fn(&str) -> String) -> Option<String> {
     // A line break is a space here, so it is taken as one before what is hidden goes.
     let one_line: String = name
         .chars()
@@ -129,11 +135,7 @@ pub fn name_kept(name: &str, unhidden: impl Fn(&str) -> String) -> String {
         .take(MOST_NAME_CHARS)
         .collect();
     let shown = shown.trim_end();
-    if shown.is_empty() {
-        "Phone".to_owned()
-    } else {
-        shown.to_owned()
-    }
+    (!shown.is_empty()).then(|| shown.to_owned())
 }
 
 #[cfg(test)]
@@ -186,6 +188,13 @@ mod tests {
         assert_eq!(kept("Sam\u{202E}'s \niPhone"), "Sam's iPhone");
         assert_eq!(kept("\u{202E}\n "), "Phone");
         assert_eq!(kept(&"x".repeat(200)).chars().count(), MOST_NAME_CHARS);
+    }
+
+    #[test]
+    fn a_name_of_only_hidden_characters_is_kept_as_none_where_nothing_stands_in() {
+        let kept = |name: &str| line_kept(name, |line| line.replace('\u{202E}', ""));
+        assert_eq!(kept("\u{202E}\n "), None);
+        assert_eq!(kept("Studio\u{202E} Mac").as_deref(), Some("Studio Mac"));
     }
 
     #[test]

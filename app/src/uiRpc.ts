@@ -708,6 +708,7 @@ export const commands = {
 	pairPhone: __WINDOW_ONLY_RESULT,
 	confirmPhone: __WINDOW_ONLY_RESULT,
 	cancelPhonePairing: __WINDOW_ONLY_RESULT,
+	phoneChatStates: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	stuckFine: __WINDOW_ONLY_RESULT,
@@ -5639,6 +5640,23 @@ export type ChatSkills = {
 	 *  so the chip on its pane says every need of the chat's own with no read of its own (#3953).
 	 */
 	missing: SkillsMissing | null,
+};
+
+/**
+ *  **One open chat's Chat state, as the window's page worked it out** (#10130): the one rule
+ *  for it is the page's (`shownState.ts`), so the page tells it here rather than this side
+ *  writing the rule again.
+ */
+export type ChatStateForAPhone = {
+	/**  The chat, by its number. */
+	session: number,
+	/**  Its Chat state, by its mark's key (`CHAT_STATES`). */
+	state: string,
+	/**
+	 *  When the window saw it come into that state, in milliseconds since 1970: none where it
+	 *  did not see that.
+	 */
+	since: number | null,
 };
 
 /**  One step of one chat's stop, as the window is told it. */
