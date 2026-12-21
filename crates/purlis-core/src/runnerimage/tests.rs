@@ -308,3 +308,22 @@ fn only_a_runner_of_an_older_purlis_is_behind() {
     assert!(!behind("0.5.2-dev.2719", "0.5.2-dev.2719"));
     assert!(!behind("not a version", "0.5.2-dev.2719"));
 }
+
+/// **purlis's runner image says this build's runner contract** (#10066): the label its
+/// Dockerfile sets is what a desktop of the same commit keeps a pool's runner by, so a change of
+/// either protocol's major, or of [`RUNNER_CONTRACT`], fails here until the label says it too.
+#[test]
+fn the_runner_image_says_the_runner_contract_of_its_own_build() {
+    let dockerfile = include_str!("../../../../runner-image/Dockerfile");
+    let said: Vec<&str> = dockerfile
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("LABEL "))
+        .filter_map(|label| label.trim().strip_prefix(&format!("{CONTRACT_LABEL}=")))
+        .collect();
+    assert_eq!(said, vec![format!("\"{}\"", contract())], "{dockerfile}");
+}
+
+#[test]
+fn the_runner_contract_names_both_protocols_majors_and_the_runners_own() {
+    assert_eq!(contract(), "session-1.link-1.runner-1");
+}

@@ -17200,6 +17200,13 @@ export type PoolVersion = {
 	 *  looked.
 	 */
 	named: boolean | null,
+	/**
+	 *  **A newer runner image is available** (#10066): this version's release names an image of
+	 *  purlis's own other than the pool's. An update keeps a runner that still keeps this build's
+	 *  runner contract, with its sign-ins, so the pool stays on it until the person presses
+	 *  Update runner.
+	 */
+	newer: boolean,
 	/**  How many chats those older runners still keep, as purlis last found them (#2865). */
 	waiting: number,
 	/**

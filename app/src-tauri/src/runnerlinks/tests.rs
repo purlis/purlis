@@ -1282,3 +1282,40 @@ async fn a_machine_with_sshd_up_and_dockerd_late_is_linked_again_without_a_click
     assert!(matches!(second, Some(Linked::Down(_))), "cat is no host");
     assert!(checks.load(Ordering::SeqCst) >= 2);
 }
+
+/// **A runner an update kept, of another purlis that keeps this build's runner contract, is no
+/// runner of another version** (#10066): its sign-in and sign-out are driven, and no link warns
+/// of it. One whose image says another contract, or none, or whose version could not be read,
+/// still stands apart, as before.
+#[test]
+fn a_runner_that_keeps_the_runner_contract_stands_with_this_desktop() {
+    let ours = "0.4.2-dev.17";
+    let keeps = || Some(purlis_core::runnerimage::contract());
+    assert_eq!(
+        how_it_stands("builds-1", Ok("0.4.2-dev.16".to_owned()), keeps, ours),
+        None
+    );
+    assert_eq!(
+        how_it_stands("builds-1", Ok(ours.to_owned()), || None, ours),
+        None
+    );
+    for said in [None, Some("session-1.link-1.runner-0".to_owned())] {
+        assert_eq!(
+            how_it_stands(
+                "builds-1",
+                Ok("0.4.2-dev.16".to_owned()),
+                || said.clone(),
+                ours
+            ),
+            Some(
+                "runner builds-1 runs purlis 0.4.2-dev.16, and this desktop runs 0.4.2-dev.17"
+                    .to_owned()
+            ),
+            "{said:?}"
+        );
+    }
+    assert!(
+        how_it_stands("builds-1", Err("no answer".to_owned()), keeps, ours)
+            .is_some_and(|why| why.contains("could not be read")),
+    );
+}
