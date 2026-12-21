@@ -1759,7 +1759,10 @@ fn a_release_with_no_dev_lane_image_is_noted_for_the_pools_that_build_code() {
     assert_eq!(this_versions_image_named_as(Kind::DevLane), Some(false));
     assert_eq!(this_versions_image_noted_as(Kind::DevLane), None);
 
-    note_named_as(Kind::DevLane, &Ok(Found::Named(Image::pinned(DEV_NEW).unwrap())));
+    note_named_as(
+        Kind::DevLane,
+        &Ok(Found::Named(Image::pinned(DEV_NEW).unwrap())),
+    );
     assert_eq!(this_versions_image_named_as(Kind::DevLane), Some(true));
     assert_eq!(
         this_versions_image_noted_as(Kind::DevLane),

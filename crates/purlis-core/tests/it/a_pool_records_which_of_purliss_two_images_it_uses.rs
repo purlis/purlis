@@ -117,12 +117,20 @@ fn a_pool_asked_to_build_code_is_of_the_dev_lane_image_and_its_command_says_so()
         ..Default::default()
     };
     assert_eq!(asked.pool().unwrap().image_kind(), Kind::DevLane);
-    assert!(asked.command().ends_with(" --builds-code"), "{}", asked.command());
+    assert!(
+        asked.command().ends_with(" --builds-code"),
+        "{}",
+        asked.command()
+    );
 
     let plain = Asked {
         kind: Kind::Runner,
         ..asked
     };
     assert_eq!(plain.pool().unwrap().image_kind(), Kind::Runner);
-    assert!(!plain.command().contains("--builds-code"), "{}", plain.command());
+    assert!(
+        !plain.command().contains("--builds-code"),
+        "{}",
+        plain.command()
+    );
 }

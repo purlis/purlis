@@ -1466,22 +1466,26 @@ pub async fn set_docker_pool_image_kind(
                 return Err(image_kind_not_named(kind));
             }
         };
-        crate::answer("set_docker_pool_image_kind", "changing the pool's image", move || {
-            let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
-            let machine = Machine::here(&config_root()?)?;
-            let desktop = machine.desktop()?.pinned();
-            let docker = machine.for_pool(&name)?.docker;
-            purlis_core::pools::change_kind(
-                &machine.config,
-                &docker,
-                &name,
-                kind.into(),
-                &image,
-                &desktop,
-            )
-            .map(|_| ())
-            .map_err(|why| refused_said(&why.to_string()))
-        })
+        crate::answer(
+            "set_docker_pool_image_kind",
+            "changing the pool's image",
+            move || {
+                let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
+                let machine = Machine::here(&config_root()?)?;
+                let desktop = machine.desktop()?.pinned();
+                let docker = machine.for_pool(&name)?.docker;
+                purlis_core::pools::change_kind(
+                    &machine.config,
+                    &docker,
+                    &name,
+                    kind.into(),
+                    &image,
+                    &desktop,
+                )
+                .map(|_| ())
+                .map_err(|why| refused_said(&why.to_string()))
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
