@@ -463,10 +463,14 @@ export const ChatsGrouped: Story = {
     await userEvent.tab();
     const checkout = canvas.getByRole("row", { name: "checkout, 3" });
     await untilFocused(() => checkout, "then to the first group");
+    // The family says whether a fold is open on its row's cell.
+    const said = within(checkout).getByRole("gridcell");
     await userEvent.keyboard("{Enter}");
-    await expect(checkout).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(said).toHaveAttribute("aria-expanded", "false"));
+    await expect(canvas.queryByRole("row", { name: /^Order page/ })).toBeNull();
     await userEvent.keyboard("{Enter}");
-    await expect(checkout).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(said).toHaveAttribute("aria-expanded", "true"));
+    await expect(canvas.getByRole("row", { name: /^Order page/ })).toBeVisible();
     const done = within(canvas.getByRole("grid", { name: "Chats in website" })).getByRole("row", {
       name: "1 done",
     });
