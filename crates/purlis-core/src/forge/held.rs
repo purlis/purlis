@@ -1007,8 +1007,11 @@ impl HeldForge for GitLabHeld {
     }
 
     fn protected_tips(&self, repo: &Repo) -> Result<Vec<HeadSha>, String> {
-        // Each branch says whether a protected branch rule, wildcards included, covers it; the
-        // rules then say which of those keep a push to maintainers or no one.
+        // Each branch says whether a protected branch rule, wildcards included, covers it, and
+        // whether developers may push to it or merge into it, which GitLab works out from every
+        // rule that applies, a group's included (#10084): the project's list may leave a group's
+        // rule out, so a branch vouches only where both say no. The project's rules then say
+        // which of those keep a push to maintainers or no one.
         let path = format!("{}/repository/branches?per_page=100", Self::project(repo));
         let listed = self
             .0
@@ -1028,6 +1031,8 @@ impl HeldForge for GitLabHeld {
             |branch| &branch["commit"]["id"],
             |branch| {
                 branch["protected"].as_bool() == Some(true)
+                    && branch["developers_can_push"].as_bool() == Some(false)
+                    && branch["developers_can_merge"].as_bool() == Some(false)
                     && text(branch, "name").is_some_and(|name| gitlab_stops_a_push(rules, name))
             },
         )

@@ -957,7 +957,8 @@ pub trait Requests {
     /// - GitLab: any protected branch rule of the project's whose name covers it
     ///   (`protected_branches`, every page), matched as GitLab matches a wildcard: `*` alone. In
     ///   a project in a group, whose group's rules the list may leave out (#10046), a branch no
-    ///   rule of the project's covers answers by its own `protected`, and a name not made yet is
+    ///   rule of the project's covers is matched against its groups' rules too (#10084); where
+    ///   a group's list is unread it answers by its own `protected`, and a name not made yet is
     ///   [`BranchRules::Unreadable`].
     ///
     /// **Strict**: a read that fails, and an answer purlis cannot read whole, is an error, never

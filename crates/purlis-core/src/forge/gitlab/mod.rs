@@ -391,27 +391,36 @@ fn rules_refused(answer: &Reply) -> bool {
     }
 }
 
-/// **Every protected branch rule of the project at `path`** (#9296), a page at a time, to where
-/// GitLab's `x-next-page` says the list ends ([`lock::next_page`], #10046): never a page shorter
-/// than the one asked, which a host may serve, and never a full page with nothing said. A list
-/// that runs past [`lock::PAGES`] pages is an error too. `None` where GitLab refuses the sign-in
-/// the list ([`rules_refused`]).
+/// Whether GitLab would not show the sign-in a group's protected branch rules (#10084): a
+/// refusal as [`rules_refused`] reads one (below the role the list needs), or a `404`, which
+/// GitLab answers where the group's list is not there to read (a tier or an edition without
+/// it, or a group the sign-in may not see). Either way the rules are unread, never "none".
+fn group_rules_unread(answer: &Reply) -> bool {
+    rules_refused(answer) || no_branch(answer)
+}
+
+/// **Every protected branch rule `owner` holds** (`projects/{path}` or `groups/{path}`, #9296,
+/// #10084), a page at a time, to where GitLab's `x-next-page` says the list ends
+/// ([`lock::next_page`], #10046): never a page shorter than the one asked, which a host may
+/// serve, and never a full page with nothing said. A list that runs past [`lock::PAGES`] pages
+/// is an error too. `None` where GitLab will not show the sign-in the list, as `unread` reads
+/// its first page's answer; a later page's failure of any kind is an error.
 fn protected_rules(
     asker: &Asker,
     caller: &Caller,
-    path: &str,
+    owner: &str,
     doing: &str,
+    unread: fn(&Reply) -> bool,
 ) -> Result<Option<Vec<Value>>, ForgeError> {
     let mut all = Vec::new();
     for page in 1..=lock::PAGES + 1 {
         let api = format!(
-            "projects/{}/protected_branches?per_page={}&page={page}",
-            quote(path),
+            "{owner}/protected_branches?per_page={}&page={page}",
             lock::PER_PAGE
         );
         let answer = asker.sent(caller, &Call::get(&api, LIST_TIMEOUT), doing)?;
         if !answer.ok() {
-            if page == 1 && rules_refused(&answer) {
+            if page == 1 && unread(&answer) {
                 return Ok(None);
             }
             return Err(ForgeError::answered(
@@ -463,6 +472,21 @@ fn branch_flag(
             "{doing}: GitLab did not say whether it is protected"
         ))),
     }
+}
+
+/// Whether any of the protected branch `rules` names `branch`, matched as GitLab matches a
+/// wildcard ([`crate::forge::held::wildcard_matches`]). A rule that names nothing cannot be
+/// matched, and is an error.
+fn covers(rules: &[Value], branch: &str, doing: &str) -> Result<bool, ForgeError> {
+    let mut covered = false;
+    for rule in rules {
+        let name = rule["name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| ForgeError::new(format!("{doing}: a rule names no branch")))?;
+        covered |= crate::forge::held::wildcard_matches(name, branch);
+    }
+    Ok(covered)
 }
 
 /// Whether GitLab answered that no branch has the name asked: a `404`, by its status where the
@@ -1179,13 +1203,16 @@ impl Requests for GitLab {
     /// ([`protected_rules`], #10046), and a rule that names nothing cannot be matched: each
     /// list read in part is an error, so the push is refused, never let through.
     ///
-    /// **A project in a group** (#10046) may answer to protected branch rules its group sets,
-    /// which the project's list may leave out: the lock reads them as unread
-    /// ([`Gap::GroupBranchRulesUnread`](crate::forge::lock::Gap::GroupBranchRulesUnread)), and
-    /// so does this. A branch no rule of the project's covers is read by its own `protected`,
-    /// which GitLab works out from every rule that applies to it; a name not made yet has
-    /// none, and is [`BranchRules::Unreadable`], which the route refuses. Never `Open` on the
-    /// project's list alone.
+    /// **A project in a group** (#10046, #10084) may answer to protected branch rules its group
+    /// sets (Premium), which the project's list may leave out. So a branch no rule of the
+    /// project's covers is matched against the rules of its group and of each group above it
+    /// (`groups/{path}/protected_branches`, every page), and is `Open` only where every one of
+    /// those lists was read whole and none covers it: a chat makes a new branch there as it
+    /// does in a user's own project. Where a group's list is unread (`401`, `403`, or a `404`:
+    /// an edition or a tier without it, a sign-in below the role it needs, a group it may not
+    /// see), the branch is read by its own `protected`, which GitLab works out from every rule
+    /// that applies to it; a name not made yet has none, and is [`BranchRules::Unreadable`],
+    /// which the route refuses. Never `Open` on the project's list alone.
     ///
     /// **A sign-in that may not read the rules** (GitLab answers `401` or `403` on
     /// `protected_branches` below Maintainer) is not an error: the branch's own `protected`
@@ -1197,30 +1224,40 @@ impl Requests for GitLab {
         path: &str,
         branch: &str,
     ) -> Result<BranchRules, ForgeError> {
+        let project = format!("projects/{}", quote(path));
         let doing = format!("reading the protected branches of {path}");
-        let Some(rules) = protected_rules(&self.0, caller, path, &doing)? else {
+        let Some(rules) = protected_rules(&self.0, caller, &project, &doing, rules_refused)? else {
             return branch_flag(&self.0, caller, path, branch);
         };
-        let mut covered = false;
-        for rule in &rules {
-            let name = rule["name"]
-                .as_str()
-                .filter(|name| !name.is_empty())
-                .ok_or_else(|| ForgeError::new(format!("{doing}: a rule names no branch")))?;
-            covered |= crate::forge::held::wildcard_matches(name, branch);
-        }
-        if covered {
+        if covers(&rules, branch, &doing)? {
             return Ok(BranchRules::Protected);
         }
-        let project = format!("projects/{}", quote(path));
         let doing = format!("reading which group {path} is in");
         let answer = self.0.ask(caller, &holding_secrets(&project), &doing)?;
-        match lock::group_of(&answer["namespace"])
+        let Some(group) = lock::group_of(&answer["namespace"])
             .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?
-        {
-            None => Ok(BranchRules::Open),
-            Some(_) => branch_flag(&self.0, caller, path, branch),
+        else {
+            return Ok(BranchRules::Open);
+        };
+        // The group and each group above it, from the top: a rule any of them sets may cover
+        // the branch, and one whose list is unread leaves the branch to its own `protected`.
+        let mut at = String::new();
+        for part in group.name.split('/') {
+            if !at.is_empty() {
+                at.push('/');
+            }
+            at.push_str(part);
+            let owner = format!("groups/{}", quote(&at));
+            let doing = format!("reading the protected branches of the group {at}");
+            let Some(rules) = protected_rules(&self.0, caller, &owner, &doing, group_rules_unread)?
+            else {
+                return branch_flag(&self.0, caller, path, branch);
+            };
+            if covers(&rules, branch, &doing)? {
+                return Ok(BranchRules::Protected);
+            }
         }
+        Ok(BranchRules::Open)
     }
 
     fn state(&self, caller: &Caller, path: &str, pr: &Pr) -> Result<State, ForgeError> {
