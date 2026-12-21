@@ -384,6 +384,12 @@ std::thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// Whether a level's [`Bindings`] are being read ([`Level`]), or every number is filled in
+/// ([`fills_every_number`]): what a reading of a whole line on its own takes in from none.
+pub(super) fn a_level_is_read() -> bool {
+    BINDINGS.with_borrow(Option::is_some) || fills_every_number()
+}
+
 /// **The line read at this level, with the lines around it, sets [`Bindings`]** while this
 /// lives: a script handed to a shell or a fed line is read with what the line it stands in
 /// sets, and what it sets itself (`bash -c $'\x78=…; $\x78'`).
