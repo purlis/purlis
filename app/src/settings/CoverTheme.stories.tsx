@@ -39,7 +39,7 @@ function UnderAProjectsTheme({ onDone }: { onDone: () => void }) {
   useWindowTheme({
     inFront: PLANE,
     workspace: undefined,
-    on: EVERY_ON,
+    on: NONE_ON,
     unread: undefined,
     pick: CLASSIC,
     restoring: false,
@@ -110,8 +110,8 @@ function UnderAProjectsTheme({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** Every approved extension: what the project has on doesn't matter here. */
-const EVERY_ON: ReadonlySet<string> = new Set();
+/** What the project has on: none, which doesn't matter while Settings shows. */
+const NONE_ON: ReadonlySet<string> = new Set();
 
 /** The cell's theme, as the story found it drawn. */
 let cell: Theme | null = null;

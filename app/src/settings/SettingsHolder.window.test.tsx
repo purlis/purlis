@@ -273,13 +273,46 @@ describe("in the window holding the project", () => {
     await core.say("settings-asked-here", asked);
     await settled(core.asked);
     await waitFor(() => expect(cover()).not.toBeNull());
+    const shown = cover();
 
-    // A second ⌘, there: the tab window asks again, and Settings stays.
+    // A second ⌘, there: the tab window asks again, and Settings stays, never closed and shown
+    // again (the same region, not a new one).
     await core.say("settings-asked-here", asked);
     await settled(core.asked);
     await new Promise((done) => setTimeout(done, 100));
 
-    expect(cover()).not.toBeNull();
+    expect(cover()).toBe(shown);
+    expect(levelShown(cover() as HTMLElement)).toBe("project");
+  }, 60_000);
+
+  it("⌘, from a tab window while Settings shows for a chat keeps Back to it", async () => {
+    const core = await aWindow(
+      { projects: 1, chats: 2, workspaces: 1, tabWindowed: [2] },
+      SETTINGS,
+    );
+    await core.say("settings-asked-here", {
+      level: "project",
+      plane: rootOf(0),
+      workspace: null,
+      link: { group: "project.general", workspace: null, setting: null, control: null },
+      origin: { plane: rootOf(0), chat: 2, window: 1 },
+    } satisfies SettingsInHolder);
+    await settled(core.asked);
+    const backTo = () =>
+      within(cover() as HTMLElement).queryByRole("button", { name: /^Back to / });
+    await waitFor(() => expect(backTo()).not.toBeNull());
+
+    await core.say("settings-asked-here", {
+      level: "workspace",
+      plane: rootOf(0),
+      workspace: "w0",
+      link: null,
+      origin: null,
+    } satisfies SettingsInHolder);
+    await settled(core.asked);
+    await new Promise((done) => setTimeout(done, 100));
+
+    expect(backTo()).not.toBeNull();
     expect(levelShown(cover() as HTMLElement)).toBe("project");
   }, 60_000);
 

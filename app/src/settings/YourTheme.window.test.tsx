@@ -7,7 +7,17 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { forgetExtensionThemes } from "../Extensions";
 import { forgetProjectThemes } from "../projectTheme";
 import { aWindow, rootOf, settled, type Answers } from "../projectSwitch.testkit";
-import { CLASSIC, CLASSIC_THEME, DEFAULT_THEME, inForce, sameTheme } from "../theme/theme";
+import {
+  CLASSIC,
+  CLASSIC_THEME,
+  DEFAULT_THEME,
+  inForce,
+  property,
+  sameTheme,
+  tinted,
+  type Token,
+  WORKSPACE_COLOURS,
+} from "../theme/theme";
 import { forgetEntering } from "./entering";
 import { forgetGroups } from "./links";
 import { showSettings } from "./show";
@@ -73,5 +83,30 @@ describe("while Settings shows", () => {
     await settled(asked);
     expect(cover()).toBeNull();
     await waitFor(() => expect(drawn(CLASSIC_THEME)).toBe(true));
+  }, 60_000);
+
+  it("a workspace's colour is taken off the window, and put back once it is left", async () => {
+    const { asked } = await aWindow(
+      { projects: 1, chats: 1, workspaces: 1, colour: WORKSPACE_COLOURS[0] },
+      { ...ANSWERS, project_theme_drawn: () => null },
+    );
+    // A token the workspace's colour tints on the whole window, and changes.
+    const colour = tinted(DEFAULT_THEME, WORKSPACE_COLOURS[0]).values;
+    const changed = (DEFAULT_THEME.tint.window as readonly Token[]).find(
+      (one) => colour[one] !== DEFAULT_THEME.values[one],
+    );
+    const token = property(changed as Token);
+    const onTheWindow = () => document.documentElement.style.getPropertyValue(token);
+    await waitFor(() => expect(onTheWindow()).not.toBe(""));
+    const tintedHere = onTheWindow();
+
+    act(() => showSettings({ level: "project", plane: rootOf(0) }));
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    await waitFor(() => expect(onTheWindow()).not.toBe(tintedHere));
+
+    fireEvent.click(within(cover() as HTMLElement).getByRole("button", { name: "Done" }));
+    await settled(asked);
+    await waitFor(() => expect(onTheWindow()).toBe(tintedHere));
   }, 60_000);
 });

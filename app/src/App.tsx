@@ -1459,10 +1459,13 @@ function App() {
     });
     // What a tab window of a project this window holds asked (`ask_settings_in_holder`): shown
     // once nothing is open over this window, however long the person takes to close it (spec
-    // #9987 story 68). A window that cannot listen (a unit test whose core refuses everything) hears nothing:
-    // caught where it is made, so the refusal is never an unhandled rejection.
+    // #9987 story 68). A window that cannot listen (a unit test whose core refuses everything)
+    // hears nothing: caught where it is made, so the refusal is never an unhandled rejection.
     const listening = listen<SettingsInHolder>(SETTINGS_ASKED_HERE, ({ payload }) => {
       if (!planesNow.current.includes(payload.plane)) return;
+      // **⌘, there while Settings shows here raises it, never changes it** (story 69): the
+      // window has come forward, and what shows, Back included, stays. A link still lands.
+      if (settingsNow.current.shows && payload.link === null && payload.origin === null) return;
       showHere(fromTheTabWindow(payload), payload.plane, Number.POSITIVE_INFINITY);
     }).catch(() => undefined);
     return () => {
@@ -2152,7 +2155,8 @@ function App() {
   });
   // And the workspace in front's colour on the window's accent and focus ring (charter-app#281),
   // live on every switch. The terminal is not told: nothing it draws is tinted.
-  const colourInFront = saying?.colour ?? null;
+  // Not while Settings shows, which is drawn in your own theme (`windowTheme.ts`).
+  const colourInFront = settings.shows ? null : (saying?.colour ?? null);
   useEffect(() => {
     drawTint(colourInFront);
   }, [colourInFront]);

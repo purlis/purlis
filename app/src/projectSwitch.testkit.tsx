@@ -61,6 +61,8 @@ export type Shape = {
   /** The first project's chats whose tabs are in its tab window 1, by session: none, unless
    *  said. */
   tabWindowed?: readonly number[];
+  /** The colour every workspace has (`workspace.json`'s): none, unless said. */
+  colour?: string;
 };
 
 /** The test's own clock, read for `syncMs`: the real one, taken before a test can hold the
@@ -281,7 +283,7 @@ function core(shape: Shape, answers: Answers = {}): Core {
           vision: "Ship it",
           todos: ["one thing", "another"],
           chats: open.filter((one) => one.cwd === `${plane}/workspaces/${name}`),
-          colour: null,
+          colour: shape.colour ?? null,
           live: false,
         })),
         personas: ["steward"],

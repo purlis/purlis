@@ -47,8 +47,9 @@ export function useWindowTheme({
   settingsShows,
 }: WindowThemeAt): void {
   useEffect(() => {
-    if (settingsShows || inFront === undefined) {
-      if (settingsShows || !restoring) void drawThemeFor("every");
+    if (settingsShows) void drawThemeFor("every");
+    else if (inFront === undefined) {
+      if (!restoring) void drawThemeFor("every");
     } else if (on !== undefined && pick !== undefined)
       void drawThemeFor(on, pick, { plane: inFront, workspace });
     else if (unread !== undefined && pick !== undefined)
