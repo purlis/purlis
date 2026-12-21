@@ -16,10 +16,17 @@
 //!   can change them.
 //! - **An action is sent once and kept until its outcome comes** (ADR 0135 §4 and §6), under the
 //!   id made for it, and sent again with that id on each new link, once the home has had the
-//!   settle time to show the link what it acts on. An action with no outcome after five minutes
-//!   is dropped, linked or not: an Allow as ADR 0135 §4 asks, and every other kind the same, so
-//!   the page never waits longer on one.
+//!   settle time to show the link what it acts on. An Allow, and every other action but an
+//!   answer that lets nothing run or a reply, with no outcome after five minutes is dropped,
+//!   linked or not, as ADR 0135 §4 asks, and is made only on a link that has reached the home.
+//! - **A Deny or a reply is kept for a day** (#9765, [`crate::kept`]): made with or without a
+//!   link, it waits for its outcome through a close of the app, for up to 24 hours, and what it
+//!   came to is kept for the page for as long. One ask has at most one answer waiting.
 //! - **A link that hears nothing for 30 seconds is taken as gone**: the home pings every 10.
+//! - **A chat's report and changes are read one at a time** (#10076), of the chat and in the run
+//!   the home last showed, and answered in the page's own shape (`Read` in `app/src/phone`). A
+//!   read is never sent again: one the home did not answer on its link, or within
+//!   [`READ_WAITS`], is answered with none, and the page offers Try again.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,10 +34,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use purlis_client_protocol::{
     self as protocol, Act, Acted, Cursor, Doing, Follow, FromClient, FromHome, Moved, Outcome,
-    Snapshot, signed,
+    ReadOf, ReadShown, Reading, Reads, Snapshot, signed,
 };
 use zeroize::Zeroizing;
 
+use crate::kept::{self, Kept, Named, ShownAnswer, Written};
 use crate::link::Broke;
 use crate::pairing::hex;
 use crate::phone_link::{Heard, PhoneLink};
@@ -50,6 +58,10 @@ const RESENT_AFTER: Duration = Duration::from_secs(2);
 /// How long an action waits for its outcome before the phone drops it: an Allow's limit (ADR 0135
 /// §4), which the phone keeps for every kind.
 const DROPPED_AFTER: Duration = Duration::from_secs(5 * 60);
+
+/// How long a read waits for its answer: past the 20 seconds the home gives its window to make
+/// it.
+const READ_WAITS: Duration = Duration::from_secs(30);
 
 /// The most characters of the home's words the unlock is asked for with.
 const MOST_REASON_CHARS: usize = 150;
@@ -80,8 +92,14 @@ pub enum ClientEvent {
     Shown { snapshot: String },
     /// What the action `action` came to, as the protocol's outcome in JSON.
     Acted { action: String, acted: String },
+    /// What the read `read` came to, as the page's `Read` in JSON, or none where the computer
+    /// did not answer it, or said the chat or its run is gone, or refused it.
+    Read { read: u64, answer: Option<String> },
     /// The link ended, and why. Nothing more is read of it.
     Ended { why: LinkEnded },
+    /// What is kept for the day moved: Swift writes `kept` where it outlives the app, and hands
+    /// it back to `restore` when the app opens again; the page reads `answers`.
+    Kept { kept: String, answers: String },
 }
 
 /// Why a link ended.
@@ -103,6 +121,13 @@ pub enum LinkEnded {
     Silent,
 }
 
+/// **A read asked for**: its id, which its answer comes under, and what to send.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Asked {
+    pub read: u64,
+    pub step: ClientStep,
+}
+
 /// **An action made, waiting for its signature where it needs one.**
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Prepared {
@@ -117,7 +142,7 @@ pub struct Prepared {
 
 /// **What making an action came to**: the action, or a word for why none was made, which the
 /// page has words for (`nothing_shown`, `no_device`, `gone`, `changed`, `not_offered`,
-/// `unsigned`, `unknown`).
+/// `unsigned`, `unknown`, `not_reached`, `waiting`, `too_many`).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Made {
     pub prepared: Option<Prepared>,
@@ -141,6 +166,12 @@ pub enum NotMade {
     Unsigned,
     #[error("no action was made under that id")]
     Unknown,
+    #[error("only a Deny or a reply is made while the computer is not reached")]
+    NotReached,
+    #[error("an answer to this is already waiting to be sent")]
+    Waiting,
+    #[error("too many answers are waiting to be sent")]
+    TooMany,
 }
 
 impl NotMade {
@@ -154,6 +185,9 @@ impl NotMade {
             Self::NotOffered => "not_offered",
             Self::Unsigned => "unsigned",
             Self::Unknown => "unknown",
+            Self::NotReached => "not_reached",
+            Self::Waiting => "waiting",
+            Self::TooMany => "too_many",
         }
     }
 }
@@ -173,6 +207,10 @@ enum Inside {
 
 /// One connection, from its upgrade to its end.
 struct Connection {
+    /// Counts the connections, so a read sent on one is not taken as answered on another.
+    serial: u64,
+    /// The minor version of the client protocol the home agreed to.
+    minor: u16,
     stage: Stage,
     link: PhoneLink,
     inside: Inside,
@@ -191,13 +229,45 @@ struct Pending {
     made_at: Instant,
     /// Whether it went on the link open now.
     sent: bool,
+    /// Where it is kept for the day: when it was made by the phone's clock, and what the page
+    /// names it by.
+    day: Option<(u64, Named)>,
+    /// Whether it waited for a link: made with none, carried over to another, or taken back after
+    /// the app closed. Only what waited is listed for the page with what it came to.
+    waited: bool,
+}
+
+/// An action made and not yet sent: whether it allows something, and what the page names it by.
+struct Unsent {
+    act: Act,
+    allows: bool,
+    named: Named,
+}
+
+/// A read sent, until its answer comes.
+struct Waiting {
+    read: u64,
+    /// The connection it went on, and its id there.
+    link: u64,
+    id: u64,
+    what: Reads,
+    asked_at: Instant,
 }
 
 struct State {
     connection: Option<Connection>,
+    /// How many connections were made.
+    links: u64,
     view: Option<Snapshot>,
-    prepared: HashMap<String, (Act, bool)>,
+    prepared: HashMap<String, Unsent>,
     pending: Vec<Pending>,
+    /// The answers kept for the day that have their outcome, oldest first.
+    settled: Vec<Kept>,
+    /// Whether what is kept for the day moved since Swift was last told.
+    kept_moved: bool,
+    /// How many reads were asked for.
+    asked: u64,
+    reading: Vec<Waiting>,
 }
 
 /// **This phone's client of one home.**
@@ -237,11 +307,62 @@ impl Client {
             device,
             state: Mutex::new(State {
                 connection: None,
+                links: 0,
                 view: None,
                 prepared: HashMap::new(),
                 pending: Vec::new(),
+                settled: Vec::new(),
+                kept_moved: false,
+                asked: 0,
+                reading: Vec::new(),
             }),
         }))
+    }
+
+    /// **Takes back what was kept for the day** before the app last closed: `kept`, as a `Kept`
+    /// event gave it. Only this home's, and this phone's, answers that let nothing run, and
+    /// replies, come back, each within its day; anything else in it is left out.
+    pub fn restore(&self, kept: String) {
+        let Ok(written) = serde_json::from_str::<Written>(&kept) else {
+            return;
+        };
+        if written.home != self.home {
+            return;
+        }
+        let mut state = self.state();
+        for one in written.answers {
+            let known = state.pending.iter().any(|pending| pending.act.action == one.act.action)
+                || state.settled.iter().any(|settled| settled.act.action == one.act.action);
+            if known
+                || !one.may_come_back(self.device.as_deref())
+                || state.pending.len() + state.settled.len() >= kept::MOST_KEPT
+            {
+                continue;
+            }
+            match one.acted {
+                Some(_) => state.settled.push(one),
+                None => state.pending.push(Pending {
+                    made_at: Instant::now(),
+                    sent: false,
+                    waited: true,
+                    day: Some((
+                        one.made_at,
+                        Named {
+                            label: one.label,
+                            says: one.says,
+                        },
+                    )),
+                    act: one.act,
+                }),
+            }
+        }
+        // What passed its day while the app was closed is told as too old at the next tick.
+    }
+
+    /// **The answers kept for the day**, waiting or with what they came to, as the page reads
+    /// them: a JSON list, oldest first.
+    pub fn answers(&self) -> String {
+        self.state().answers()
     }
 
     /// **A new connection**, as the holder of the link key `link_key`: the first bytes to send.
@@ -254,7 +375,10 @@ impl Client {
         let (upgrade, request) =
             Upgrade::asked(&self.at, websocket::PHONE).map_err(|_| BridgeError::NoRandomness)?;
         let mut state = self.state();
+        state.links += 1;
         state.connection = Some(Connection {
+            serial: state.links,
+            minor: 0,
             stage: Stage::Upgrading(upgrade),
             link: PhoneLink::new(&self.home, self.home_key, Zeroizing::new(private)),
             inside: Inside::Hello,
@@ -266,6 +390,7 @@ impl Client {
         });
         for pending in &mut state.pending {
             pending.sent = false;
+            pending.waited = true;
         }
         Ok(request)
     }
@@ -359,6 +484,12 @@ impl Client {
     pub fn forget(&self, action: String) {
         self.state().prepared.remove(&action);
     }
+
+    /// **Reads `what` (`report` or `changes`) of the chat `chat`**, in the run the home last
+    /// showed it in. Its answer comes as `Read` under the id given, in this step or a later one.
+    pub fn read(&self, chat: String, what: String) -> Asked {
+        self.read_at(&chat, &what, Instant::now())
+    }
 }
 
 impl Client {
@@ -367,7 +498,32 @@ impl Client {
         let device = self.device.clone().ok_or(NotMade::NoDevice)?;
         let mut state = self.state();
         let view = state.view.as_ref().ok_or(NotMade::NothingShown)?;
-        let (allows, reason) = judged(view, &doing)?;
+        let (allows, reason, named) = judged(view, &doing)?;
+        let for_the_day = kept::kept_for_the_day(&doing, allows);
+        // With no link that has reached the home, only what is kept for the day is made: an
+        // Allow is never queued (ADR 0135 §4 and §6).
+        let reached = state
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.viewed_at.is_some());
+        if !reached && !for_the_day {
+            return Err(NotMade::NotReached);
+        }
+        if let Some(names) = kept::answers(&doing) {
+            let waiting = state
+                .pending
+                .iter()
+                .any(|pending| kept::answers(&pending.act.doing) == Some(names));
+            if waiting {
+                return Err(NotMade::Waiting);
+            }
+        }
+        if for_the_day
+            && state.pending.iter().filter(|pending| pending.day.is_some()).count()
+                >= kept::MOST_KEPT
+        {
+            return Err(NotMade::TooMany);
+        }
         let act = Act {
             action: ulid().ok_or(NotMade::NotOffered)?,
             store: view.store.clone(),
@@ -388,7 +544,14 @@ impl Client {
             signs,
             reason,
         };
-        state.prepared.insert(act.action.clone(), (act, allows));
+        state.prepared.insert(
+            act.action.clone(),
+            Unsent {
+                act,
+                allows,
+                named,
+            },
+        );
         Ok(prepared)
     }
 
@@ -398,19 +561,43 @@ impl Client {
         signature: Option<Vec<u8>>,
     ) -> Result<ClientStep, NotMade> {
         let mut state = self.state();
-        let (mut act, allows) = state.prepared.remove(&action).ok_or(NotMade::Unknown)?;
+        let Unsent {
+            mut act,
+            allows,
+            named,
+        } = state.prepared.remove(&action).ok_or(NotMade::Unknown)?;
         if act.doing.needs_the_unlock(allows) {
             let signature = signature.ok_or(NotMade::Unsigned)?;
             act.signature = Some(hex(&signature));
         }
+        let day = kept::kept_for_the_day(&act.doing, allows).then(|| (wall_secs(), named));
+        state.kept_moved |= day.is_some();
+        let reached = state
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.viewed_at.is_some());
         state.pending.push(Pending {
             act,
             made_at: Instant::now(),
             sent: false,
+            day,
+            waited: !reached,
         });
         let mut step = ClientStep::default();
         state.send_waiting(&mut step, false);
+        state.tell_kept(&self.home, &mut step);
         Ok(step)
+    }
+
+    pub(crate) fn read_at(&self, chat: &str, what: &str, now: Instant) -> Asked {
+        let mut state = self.state();
+        state.asked += 1;
+        let read = state.asked;
+        let mut step = ClientStep::default();
+        if let Err(answer) = state.ask_read(read, chat, what, now, &mut step) {
+            step.events.push(ClientEvent::Read { read, answer });
+        }
+        Asked { read, step }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -423,6 +610,7 @@ impl Client {
         if let Err(why) = state.went_on(bytes, now, &self.home, &mut step) {
             state.end(&mut step, why);
         }
+        state.tell_kept(&self.home, &mut step);
         step
     }
 
@@ -436,23 +624,30 @@ impl Client {
         if silent {
             state.end(&mut step, LinkEnded::Silent);
         }
-        let mut dropped = Vec::new();
-        state.pending.retain(|pending| {
-            let old = now.duration_since(pending.made_at) >= DROPPED_AFTER;
-            if old {
-                dropped.push(pending.act.action.clone());
+        let link = state
+            .connection
+            .as_ref()
+            .map(|connection| connection.serial);
+        let mut unanswered = Vec::new();
+        state.reading.retain(|waiting| {
+            let waits =
+                Some(waiting.link) == link && now.duration_since(waiting.asked_at) < READ_WAITS;
+            if !waits {
+                unanswered.push(waiting.read);
             }
-            !old
+            waits
         });
-        for action in dropped {
-            step.events.push(acted(&action, Outcome::TooOld {}));
+        for read in unanswered {
+            step.events.push(ClientEvent::Read { read, answer: None });
         }
+        state.drop_the_old(now, wall_secs(), &mut step);
         let settled = state
             .connection
             .as_ref()
             .and_then(|connection| connection.viewed_at)
             .is_some_and(|viewed| now.duration_since(viewed) >= RESENT_AFTER);
         state.send_waiting(&mut step, settled);
+        state.tell_kept(&self.home, &mut step);
         step
     }
 
@@ -461,6 +656,23 @@ impl Client {
     pub(crate) fn age_pending(&self, by: Duration) {
         for pending in &mut self.state().pending {
             pending.made_at -= by;
+        }
+    }
+
+    /// Ages what is kept for the day by the phone's clock, for a test of the day.
+    #[cfg(test)]
+    pub(crate) fn age_kept(&self, by_secs: u64) {
+        let mut state = self.state();
+        for pending in &mut state.pending {
+            if let Some((made_at, _)) = pending.day.as_mut() {
+                *made_at -= by_secs;
+            }
+        }
+        for settled in &mut state.settled {
+            settled.made_at -= by_secs;
+            if let Some(at) = settled.settled_at.as_mut() {
+                *at -= by_secs;
+            }
         }
     }
 }
@@ -472,11 +684,192 @@ impl State {
             .and_then(|view| serde_json::to_string(view).ok())
     }
 
-    /// Ends the link open now, saying why.
+    /// **Sends the read `read`** of `what` of `chat`, or the answer it has at once: none where
+    /// nothing names the chat or the link is not open, and that it is read on the computer where
+    /// the home sends no reads or the chat has no run to read in.
+    fn ask_read(
+        &mut self,
+        read: u64,
+        chat: &str,
+        what: &str,
+        now: Instant,
+        step: &mut ClientStep,
+    ) -> Result<(), Option<String>> {
+        let what = serde_json::Value::String(what.to_owned());
+        let what: Reads = serde_json::from_value(what).map_err(|_| None::<String>)?;
+        let shown = self
+            .view
+            .as_ref()
+            .and_then(|view| view.chats.iter().find(|one| one.chat == chat))
+            .ok_or(None::<String>)?;
+        let run = shown.run.clone().ok_or_else(open_on_your_computer)?;
+        let connection = self
+            .connection
+            .as_mut()
+            .filter(|connection| connection.viewed_at.is_some())
+            .ok_or(None::<String>)?;
+        if (protocol::VERSION.0, connection.minor) < protocol::READS {
+            return Err(open_on_your_computer());
+        }
+        connection.next += 1;
+        let (link, id) = (connection.serial, connection.next);
+        let read_of = ReadOf {
+            chat: chat.to_owned(),
+            run,
+            what,
+        };
+        let frame =
+            framed_u32(&FromClient::Read { id, read: read_of }).map_err(|_| None::<String>)?;
+        if self.say_inside(&frame, step).is_err() {
+            self.end(step, LinkEnded::NotUnderstood);
+            return Err(None);
+        }
+        self.reading.push(Waiting {
+            read,
+            link,
+            id,
+            what,
+            asked_at: now,
+        });
+        Ok(())
+    }
+
+    /// Ends the link open now, saying why. A home that no longer knows this phone takes no
+    /// action of it, so nothing waits for one: each is told so, and nothing is kept.
     fn end(&mut self, step: &mut ClientStep, why: LinkEnded) {
+        if why == LinkEnded::NoLongerPaired {
+            self.kept_moved |= self.pending.iter().any(|pending| pending.day.is_some());
+            for pending in std::mem::take(&mut self.pending) {
+                step.events.push(acted(
+                    &pending.act.action,
+                    Outcome::Refused {
+                        why: NO_LONGER_PAIRED.to_owned(),
+                    },
+                ));
+            }
+            self.kept_moved |= !self.settled.is_empty();
+            self.prepared.clear();
+            self.settled.clear();
+        }
         if self.connection.take().is_some() {
             step.events.push(ClientEvent::Ended { why });
         }
+    }
+
+    /// **Drops what waited too long**: an action not kept for the day after five minutes, one
+    /// kept for the day after its day, by the phone's clock `wall`, and what one came to a day
+    /// after it came. Each dropped action is told as too old.
+    fn drop_the_old(&mut self, now: Instant, wall: u64, step: &mut ClientStep) {
+        let mut too_old = Vec::new();
+        for pending in std::mem::take(&mut self.pending) {
+            let old = match &pending.day {
+                // A clock moved by more than a day either way ends it too: the home judges the
+                // day by its own clock, whatever this one says.
+                Some((made_at, _)) => wall.abs_diff(*made_at) > kept::KEPT_FOR_SECS,
+                None => now.duration_since(pending.made_at) >= DROPPED_AFTER,
+            };
+            if old {
+                too_old.push(pending);
+            } else {
+                self.pending.push(pending);
+            }
+        }
+        for mut pending in too_old {
+            step.events.push(acted(&pending.act.action, Outcome::TooOld {}));
+            // A day passed with no outcome: it waited, whatever links came and went.
+            pending.waited = true;
+            self.settle(pending, Outcome::TooOld {}.into(), wall);
+        }
+        let before = self.settled.len();
+        self.settled.retain(|settled| {
+            settled
+                .settled_at
+                .is_some_and(|at| wall.abs_diff(at) <= kept::KEPT_FOR_SECS)
+        });
+        self.kept_moved |= self.settled.len() != before;
+    }
+
+    /// Keeps what `pending` came to for the page, where it was kept for the day and waited for a
+    /// link: one answered on the link it was made on is told on its own card, and listed no more.
+    fn settle(&mut self, pending: Pending, acted: Acted, wall: u64) {
+        let Some((made_at, named)) = pending.day else {
+            return;
+        };
+        self.kept_moved = true;
+        if !pending.waited {
+            return;
+        }
+        // What the ask shows now is the snapshot's: only that it changed is kept.
+        let acted = if matches!(acted.outcome, Outcome::Changed { .. }) {
+            Outcome::Changed { ask: None }.into()
+        } else {
+            acted
+        };
+        self.settled.push(Kept {
+            act: pending.act,
+            made_at,
+            label: named.label,
+            says: named.says,
+            acted: Some(acted),
+            settled_at: Some(wall),
+        });
+        while self.settled.len() > kept::MOST_KEPT {
+            self.settled.remove(0);
+        }
+        self.kept_moved = true;
+    }
+
+    /// What is kept for the day, as it is written for `home`.
+    fn written(&self, home: &str) -> Written {
+        let waiting = self.pending.iter().filter_map(|pending| {
+            let (made_at, named) = pending.day.as_ref()?;
+            Some(Kept {
+                act: pending.act.clone(),
+                made_at: *made_at,
+                label: named.label.clone(),
+                says: named.says.clone(),
+                acted: None,
+                settled_at: None,
+            })
+        });
+        Written {
+            home: home.to_owned(),
+            answers: self.settled.iter().cloned().chain(waiting).collect(),
+        }
+    }
+
+    /// The answers kept for the day, as the page reads them.
+    fn answers(&self) -> String {
+        let settled = self.settled.iter().filter_map(|settled| {
+            ShownAnswer::of(
+                &settled.act,
+                &settled.label,
+                &settled.says,
+                settled.acted.as_ref(),
+            )
+            .and_then(|shown| serde_json::to_value(shown).ok())
+        });
+        let waiting = self.pending.iter().filter_map(|pending| {
+            let (_, named) = pending.day.as_ref()?;
+            let shown = ShownAnswer::of(&pending.act, &named.label, &named.says, None)?;
+            serde_json::to_value(shown).ok()
+        });
+        serde_json::to_string(&settled.chain(waiting).collect::<Vec<_>>())
+            .unwrap_or_else(|_| "[]".to_owned())
+    }
+
+    /// Tells Swift what is kept for the day, where it moved.
+    fn tell_kept(&mut self, home: &str, step: &mut ClientStep) {
+        if !std::mem::take(&mut self.kept_moved) {
+            return;
+        }
+        let Ok(kept) = serde_json::to_string(&self.written(home)) else {
+            return;
+        };
+        step.events.push(ClientEvent::Kept {
+            kept,
+            answers: self.answers(),
+        });
     }
 
     fn went_on(
@@ -581,9 +974,7 @@ impl State {
                     let Some(answer) = hello_answer(&mut connection.read)? else {
                         return Ok(());
                     };
-                    if !answer {
-                        return Err(LinkEnded::Outdated);
-                    }
+                    connection.minor = answer.ok_or(LinkEnded::Outdated)?;
                     connection.inside = Inside::Frames;
                     let since = self.view.as_ref().filter(|view| view.home == home).map(|view| {
                         Cursor {
@@ -664,13 +1055,33 @@ impl State {
                 else {
                     return;
                 };
-                self.pending.retain(|pending| pending.act.action != action);
+                if let Some(at) = self
+                    .pending
+                    .iter()
+                    .position(|pending| pending.act.action == action)
+                {
+                    let pending = self.pending.remove(at);
+                    self.settle(pending, (*outcome).clone(), wall_secs());
+                }
                 if let Ok(acted) = serde_json::to_string(&outcome) {
                     step.events.push(ClientEvent::Acted { action, acted });
                 }
             }
-            // This app reads nothing on its own, so no read is answered to it.
-            FromHome::ReadAnswer { .. } => {}
+            FromHome::ReadAnswer { id, read } => {
+                let link = self.connection.as_ref().map(|connection| connection.serial);
+                let Some(at) = self
+                    .reading
+                    .iter()
+                    .position(|waiting| Some(waiting.link) == link && waiting.id == id)
+                else {
+                    return;
+                };
+                let waiting = self.reading.remove(at);
+                step.events.push(ClientEvent::Read {
+                    read: waiting.read,
+                    answer: for_the_page(waiting.what, *read),
+                });
+            }
         }
     }
 
@@ -724,7 +1135,7 @@ impl State {
 
 /// **Whether the page's `doing` may be made from `view`**: whether it allows something, and the
 /// home's words the unlock is asked for with.
-fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String), NotMade> {
+fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String, Named), NotMade> {
     match doing {
         Doing::Answer {
             project,
@@ -746,9 +1157,14 @@ fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String), NotMade> {
                 .iter()
                 .find(|one| &one.id == answer)
                 .ok_or(NotMade::Changed)?;
+            let named = Named {
+                label: one_line(&choice.label),
+                says: one_line(&shown.says),
+            };
             Ok((
                 choice.allows,
-                format!("{}: {}", one_line(&choice.label), one_line(&shown.says)),
+                format!("{}: {}", named.label, named.says),
+                named,
             ))
         }
         Doing::Send {
@@ -768,7 +1184,11 @@ fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String), NotMade> {
             if words.trim().is_empty() || words.len() > protocol::MOST_WORDS_BYTES {
                 return Err(NotMade::NotOffered);
             }
-            Ok((false, format!("Send this message: {}", one_line(words))))
+            Ok((
+                false,
+                format!("Send this message: {}", one_line(words)),
+                Named::none(),
+            ))
         }
         Doing::Stop { chat, run } => {
             let running = view
@@ -778,11 +1198,13 @@ fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String), NotMade> {
             if !running {
                 return Err(NotMade::Gone);
             }
-            Ok((false, String::new()))
+            Ok((false, String::new(), Named::none()))
         }
-        Doing::RemoveThisPhone {} => {
-            Ok((false, "Remove this phone from your computer".to_owned()))
-        }
+        Doing::RemoveThisPhone {} => Ok((
+            false,
+            "Remove this phone from your computer".to_owned(),
+            Named::none(),
+        )),
         // Not offered by this app yet: the home would judge each, and this app draws none.
         Doing::Reply { .. } | Doing::StartAgain { .. } | Doing::Start { .. } | Doing::Mark { .. } => {
             Err(NotMade::NotOffered)
@@ -799,6 +1221,33 @@ fn one_line(said: &str) -> String {
     let mut cut: String = line.chars().take(MOST_REASON_CHARS - 1).collect();
     cut.push('…');
     cut
+}
+
+/// The page's `Read` of something it may not be shown here: open it on the computer.
+fn open_on_your_computer() -> Option<String> {
+    Some(r#"{"masked":false}"#.to_owned())
+}
+
+/// **What the home's answer to a read of `what` is to the page**: its `Read`, in JSON, or none
+/// where there is nothing to show and nothing to open on the computer, or the home answered with
+/// something else than was read.
+pub(crate) fn for_the_page(what: Reads, reading: Reading) -> Option<String> {
+    let page = match reading {
+        Reading::Shown(ReadShown::Report { text }) if what == Reads::Report => {
+            let mut shown = serde_json::Map::new();
+            if let Some(text) = text {
+                shown.insert("text".to_owned(), text.into());
+            }
+            serde_json::json!({ "masked": true, "shown": shown })
+        }
+        Reading::Shown(ReadShown::Changes { base, files }) if what == Reads::Changes => {
+            serde_json::json!({ "masked": true, "shown": { "base": base, "files": files } })
+        }
+        Reading::OpenOnYourComputer {} => return open_on_your_computer(),
+        Reading::TooLarge {} => serde_json::json!({ "masked": false, "tooLarge": true }),
+        Reading::Shown(_) | Reading::Gone {} | Reading::Refused { .. } => return None,
+    };
+    Some(page.to_string())
 }
 
 fn acted(action: &str, outcome: Outcome) -> ClientEvent {
@@ -819,9 +1268,9 @@ fn client_hello() -> Vec<u8> {
     said
 }
 
-/// The home's answer to the hello, once it has all come: whether it agreed to a version this app
-/// speaks.
-fn hello_answer(read: &mut Vec<u8>) -> Result<Option<bool>, LinkEnded> {
+/// The home's answer to the hello, once it has all come: the minor version it agreed to, where
+/// this app speaks it.
+fn hello_answer(read: &mut Vec<u8>) -> Result<Option<Option<u16>>, LinkEnded> {
     let Some(head) = read.get(..MAGIC.len() + 2) else {
         return Ok(None);
     };
@@ -839,13 +1288,14 @@ fn hello_answer(read: &mut Vec<u8>) -> Result<Option<bool>, LinkEnded> {
         serde_json::from_slice(body).map_err(|_| LinkEnded::NotUnderstood)?;
     read.drain(..MAGIC.len() + 2 + length);
     let (major, minor) = protocol::VERSION;
-    let agreed = answer.get("accept").is_some_and(|version| {
-        version.get("major").and_then(serde_json::Value::as_u64) == Some(u64::from(major))
-            && version
-                .get("minor")
-                .and_then(serde_json::Value::as_u64)
-                .is_some_and(|theirs| theirs <= u64::from(minor))
-    });
+    let agreed = answer
+        .get("accept")
+        .filter(|version| {
+            version.get("major").and_then(serde_json::Value::as_u64) == Some(u64::from(major))
+        })
+        .and_then(|version| version.get("minor").and_then(serde_json::Value::as_u64))
+        .and_then(|theirs| u16::try_from(theirs).ok())
+        .filter(|theirs| *theirs <= minor);
     Ok(Some(agreed))
 }
 
@@ -874,6 +1324,13 @@ fn frame_u32(read: &mut Vec<u8>) -> Result<Option<Vec<u8>>, LinkEnded> {
     let frame = read[4..4 + length].to_vec();
     read.drain(..4 + length);
     Ok(Some(frame))
+}
+
+/// The phone's clock, in seconds since 1970: what a day kept is judged by here.
+fn wall_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// Crockford's base 32, as a ULID writes it.

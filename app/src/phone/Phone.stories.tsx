@@ -10,7 +10,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, screen, waitFor, within } from "storybook/test";
 import { atAPhonesText, expectFocusInSight, inAWindow, untilFocused } from "../stories.testkit";
-import type { Home, Shown, Unlock } from "./home";
+import type { Home, KeptAnswer, Shown, Unlock } from "./home";
 import { Phone } from "./Phone";
 import { INSTALL, NOT_WHOLE, NOW, PUSH, sampleHome, sampleUnlock, SHOWN, withAsks } from "./sample";
 
@@ -108,13 +108,58 @@ export const NothingWaits: Story = {
   },
 };
 
-/** The computer can't be reached: what it last sent is still read, and nothing is answered. */
+/** The computer can't be reached: what it last sent is still read, and only a Deny is offered,
+ *  to be sent when it can be (#9765). */
 export const NotReached: Story = {
   args: { shown: { ...withAsks([INSTALL]), reached: false } satisfies Shown },
   play: async ({ canvas, userEvent }) => {
-    await expect(canvas.getByText(/can't be reached/)).toBeVisible();
+    await expect(canvas.getByText(/can't be reached\. This is what it last sent/)).toBeVisible();
     await openInstall(userEvent);
-    await expect(canvas.getByText(/so this can't be answered now/)).toBeVisible();
+    await expect(canvas.getByText(/To allow this, wait until it can be reached/)).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Allow once" })).toBeNull();
+    await userEvent.tab();
+    await untilFocused(() => canvas.getByRole("button", { name: "Deny" }), "Deny");
+    expectFocusInSight();
+  },
+};
+
+const SENT_LATER: KeptAnswer[] = [
+  {
+    action: "01JKEPT0000000000000000001",
+    project: INSTALL.project,
+    chat: INSTALL.chat,
+    ask: INSTALL.ask,
+    digest: INSTALL.digest,
+    label: "Deny",
+    says: "Run this command in the shop folder: npm install --save-exact @shop/receipts@2.4.1",
+  },
+  {
+    action: "01JKEPT0000000000000000002",
+    project: INSTALL.project,
+    chat: 7,
+    ask: "01JB2Z3V5K7M9P1R3T5W7Y9A99",
+    digest: "c1",
+    label: "Deny",
+    says: "Run this command in the shop folder: rm -rf build",
+    acted: { class: "nothing_done", outcome: { answered_elsewhere: { by: "local-ui" } } },
+  },
+];
+
+/** **Answers sent later** (#9765): a Deny waiting for the computer, on its ask and in the Inbox,
+ *  and one that arrived after the ask was answered on the computer. */
+export const AnswersSentLater: Story = {
+  args: {
+    shown: { ...withAsks([INSTALL]), reached: false, answers: SENT_LATER } satisfies Shown,
+  },
+  play: async ({ canvas, userEvent }) => {
+    const kept = within(canvas.getByRole("region", { name: "Answers sent later" }));
+    await expect(kept.getByText(/Your answer, Deny, will be sent when/)).toBeVisible();
+    await expect(
+      kept.getByText("This was already answered on your computer. Your answer did nothing."),
+    ).toBeInTheDocument();
+    await openInstall(userEvent);
+    const answer = within(canvas.getByRole("group", { name: "Your answer" }));
+    await expect(answer.getByText(/Your answer, Deny, will be sent when/)).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Deny" })).toBeNull();
     expectFocusInSight();
   },

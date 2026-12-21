@@ -300,6 +300,13 @@ pub enum Held {
 /// after it, from the line as written and from the line with its defaults taken alike
 /// ([`crate::shellseg::Unread::NoEnd`]). A nesting too deep is the caps' to refuse.
 pub fn held(cmd: &str) -> Option<Held> {
+    // Every reading below reads the line through the floor ([`held_once`]), and the floor's
+    // own reading already reads it on each of them: a reading is read once (#10081).
+    crate::floorguard::keeping_readings(|| held_unkept(cmd))
+}
+
+/// [`held`], with nothing kept.
+fn held_unkept(cmd: &str) -> Option<Held> {
     let (held, unread) = crate::shellseg::unread_within(|| {
         // Read twice where a `${…}` held a blank or an operator, and what both readings hold
         // put together ([`crate::shellseg::on_both_readings`], #7709, rounds 4 and 6).

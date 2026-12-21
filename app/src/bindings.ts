@@ -1644,6 +1644,9 @@ export const commands = {
 	/**
 	 *  **Revoke** on Settings' list of any-persona grants: audited, then taken out. Answers what
 	 *  stands now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10038).
 	 */
 	revokeDispatchToAny: (plane: PlaneId, asking: string, level: GrantLevel) => typedError<DispatchStanding, string>(__TAURI_INVOKE("revoke_dispatch_to_any", { plane, asking, level })),
 	/**
@@ -3231,7 +3234,12 @@ export const commands = {
 	 *  over anything.
 	 */
 	skillSetExport: (plane: PlaneId, members: SkillSetMember[], zip: boolean) => typedError<string | null, string>(__TAURI_INVOKE("skill_set_export", { plane, members, zip })),
-	/**  **Sets where the project skill `name` reaches.** */
+	/**
+	 *  **Sets where the project skill `name` reaches.**
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10038).
+	 */
 	skillGrant: (plane: PlaneId, name: string, grant: SkillGrant) => typedError<SkillChanged, string>(__TAURI_INVOKE("skill_grant", { plane, name, grant })),
 	/**
 	 *  **Turns the project skill `name` off, or back on, in `workspace`.** A refused "on" names the
@@ -3241,6 +3249,9 @@ export const commands = {
 	/**
 	 *  **Pins the skill `name` for a workspace's or a persona's chats, or unpins it**, so no router
 	 *  hides it from them. One commit.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10038).
 	 */
 	skillPin: (plane: PlaneId, by: SkillPinner, name: string, on: boolean) => typedError<SkillChanged, string>(__TAURI_INVOKE("skill_pin", { plane, by, name, on })),
 	/**
@@ -3254,6 +3265,9 @@ export const commands = {
 	 *  **Chooses the router a workspace's or a persona's chats are routed by**, or takes the choice
 	 *  out (`router` null), from the Skill studio's Routing page (#3692). One commit; chats started
 	 *  after it are routed by it.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10038).
 	 */
 	skillRouterChoose: (plane: PlaneId, by: SkillPinner, router: string | null) => typedError<SkillChanged, string>(__TAURI_INVOKE("skill_router_choose", { plane, by, router })),
 	/**
@@ -3268,6 +3282,9 @@ export const commands = {
 	 *  is a number, or none for the one below it. New chats get it; an open chat keeps what it was
 	 *  handed, and its skills' stamp moves, so its restart offer comes as for any change of skills.
 	 *  `true` where it changed anything.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10038).
 	 */
 	skillBudgetSet: (plane: PlaneId, workspace: string | null, program: string, skills: number | null, chars: number | null) => typedError<boolean, string>(__TAURI_INVOKE("skill_budget_set", { plane, workspace, program, skills, chars })),
 	/**  **What the numbers typed in Change… would do to new chats** (#5353): nothing is written. */
@@ -9266,8 +9283,9 @@ export type ChatNoticed = {
 	/**
 	 *  **The newest run its runner refused of a program its persona declares no tool for**
 	 *  (#9736), with the line that would declare it: a standing fault its pane says in a Notice
-	 *  until it is dismissed, the chat closes or the project's file comes to declare the program
-	 *  for its persona (#10010). One per chat, so a runner can't fill the window.
+	 *  until it is dismissed, the chat closes or the program is armed on this machine: declared
+	 *  in the project's file for its persona (#10010) and allowed here (#10050). One per chat, so
+	 *  a runner can't fill the window.
 	 */
 	undeclared: UndeclaredProgram | null,
 };
@@ -23831,6 +23849,13 @@ export type UndeclaredProgram = {
 	file: string,
 	/**  What was left out of the runner's report, and why, each in a fixed sentence. */
 	dropped: string[],
+	/**
+	 *  **The line is in place and only this machine's Allow is left** (#10050): the project's
+	 *  file declares the program for the persona, and the Allow of its hosts and tools here does
+	 *  not hold the list as it is now. Read by the app from its own copy of the file and its own
+	 *  Allow, never from the runner.
+	 */
+	waits_for_the_allow: boolean,
 };
 
 /**  What an undo came to. */

@@ -4,7 +4,7 @@
 /** **The phone layout's words** for what the home reports: names, ages, marks and outcomes. */
 import { agoSaid } from "../inboxRules";
 import { marked } from "../invisible";
-import type { Ask, Chat, Outcome, Shown } from "./home";
+import type { Ask, Chat, KeptAnswer, Outcome, Shown } from "./home";
 
 /** `text` on one line, each character a reader would not see drawn as its mark. */
 export const oneLine = (text: string): string => marked(text, "marked");
@@ -110,6 +110,19 @@ export function outcomeSaid(outcome: Outcome, label: string): string {
   if ("refused" in outcome)
     return `Your computer refused this: ${oneLine(outcome.refused.why)}. Nothing was done.`;
   return NOT_KNOWN;
+}
+
+/** **What is said of an answer waiting for the computer to be reached.** */
+export const waitingSaid = (label: string): string =>
+  `Your answer, ${label}, will be sent when your computer can be reached, if that's within 24 hours.`;
+
+/** **What is said of an answer kept for a day**: waiting, on its way, or what it came to. */
+export function keptSaid(kept: KeptAnswer, reached: boolean): string {
+  const outcome = kept.acted?.outcome;
+  if (outcome !== undefined && "too_old" in outcome)
+    return `Your computer couldn't be reached within 24 hours, so your answer, ${kept.label}, did nothing.`;
+  if (outcome !== undefined) return outcomeSaid(outcome, kept.label);
+  return reached ? `Sending your answer: ${kept.label}.` : waitingSaid(kept.label);
 }
 
 /** What is said where no one can say whether an answer arrived. */

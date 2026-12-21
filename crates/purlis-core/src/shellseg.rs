@@ -1689,13 +1689,19 @@ pub(crate) fn met_within<T>(read: impl FnOnce() -> T) -> (T, Met) {
 }
 
 /// `read`, and whether [`lex`] split a word inside a `${…}` while it ran: what
-/// [`on_either_reading`] asks of a reading to judge it again the old way. For tests that hold
-/// a shortcut to a reader's own reports.
-#[cfg(test)]
+/// [`on_either_reading`] asks of a reading to judge it again the old way. For a cache that
+/// reports it again on a hit ([`met_a_split_in_braces`]), and tests that hold a shortcut to a
+/// reader's own reports.
 pub(crate) fn split_in_braces_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
     let _restore = KeepsOuter::new(&SPLIT_IN_BRACES);
     let answer = read();
     (answer, SPLIT_IN_BRACES.get())
+}
+
+/// Reports to the innermost [`on_either_reading`] that a word was split inside a `${…}`, as a
+/// reading kept from before does again on a hit ([`split_in_braces_within`]).
+pub(crate) fn met_a_split_in_braces() {
+    SPLIT_IN_BRACES.set(true);
 }
 
 /// **No `case` is read as the shell reads it while this lives** ([`on_either_reading`]), and
@@ -1855,7 +1861,7 @@ pub fn met_an_unreadable_line() {
 
 /// Reports `unread` to the innermost [`too_deep_within`] again, as a reading kept from before
 /// does.
-fn report(unread: Option<Unread>) {
+pub(crate) fn report_unread(unread: Option<Unread>) {
     match unread {
         Some(Unread::NoEnd) => met_an_unreadable_line(),
         Some(Unread::TooDeep) => met_a_string_too_deep(),
@@ -1931,14 +1937,14 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
             .find(|(text, read, ..)| text == cmd && *read == reading)
             .map(|(_, _, unread, met, readings)| (*unread, *met, readings.clone()))
     }) {
-        report(unread);
+        report_unread(unread);
         met.report();
         return readings;
     }
     let ((readings, unread), met) = met_within(|| unread_within(|| read_segments(cmd)));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
-        if kept.len() >= LARGE_READINGS_KEPT {
+        if kept.len() >= READINGS_KEPT {
             kept.remove(0);
         }
         kept.push((cmd.to_owned(), reading, unread, met, readings.clone()));
@@ -1949,8 +1955,14 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
 /// A text this long is read once however often it is asked for ([`segment_readings`]).
 const LARGE_READING: usize = 4096;
 /// How many large texts one thread keeps the reading of: the floor's two whole-text reads of a
-/// body, with room for the merge reading's.
-const LARGE_READINGS_KEPT: usize = 4;
+/// body, with room for the merge reading's, on each of the four readings the `#` and the comment
+/// rules ask for ([`on_either_hash_reading`], #9791, and [`on_either_reading`]'s comment
+/// reading, #9810). A reading is kept with the reading it was read on ([`reading_now`]), and
+/// the readings take turns as each nested reader reads its text both ways: at four, one
+/// reading's texts pushed out the other's on every turn, so each was read again from the
+/// start where one `#` in an ordinary commit message asked for both (#10053). Also the layout
+/// memo's ([`crate::heredoc`]).
+pub(crate) const READINGS_KEPT: usize = 16;
 
 /// A large text [`segment_readings`] kept: the text, the reading it was read on
 /// ([`reading_now`]), whether its walk met a nesting past [`MAX_NESTING`], what it met that is
