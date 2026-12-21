@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797887539926,
+  "lastUpdate": 1797893041651,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83076,6 +83076,48 @@ window.BENCHMARK_DATA = {
             "value": 101.54993200000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.156, 101.208, 101.550, 101.693, 102.504 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c5ef76da320569dc246b1f1a8cf1c63217f1df27",
+          "message": "A GitLab group project makes a new branch its groups' rules leave open; a branch vouches only where its own developer flags say no (#10084) (#10189)\n\n* A GitLab group project makes a new branch its groups' rules leave open; a branch vouches only where its own developer flags say no (#10084)\n\nThe forge route's push check now reads the protected branch rules of the\nproject's group and of each group above it, every page, before a push makes a\nbranch no rule of the project's covers: a name none of them covers is open, as\nin a user's own project and on GitHub. Where a group's list is unread (401,\n403, 404) it falls back to the branch's own flag, as before. The CI-file hold\nalso requires each GitLab branch's developers_can_push and\ndevelopers_can_merge to be false, which GitLab works out from every rule that\napplies. The fake forge models a group's protected branch rules. Adds tests\nfor the proxy readers' failure paths, and a changelog fragment that includes\nthe one-time 'not locked' read for repos with a '*' tag rule.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABTH854WZJYGBT21SENBKZH\nPurlis-Persona: steward\n\n* GitLab group scenes record the group protected-branch list the push check now reads (#10084)\n\ngroup_new's group list answers 404 (no group rules on the tier), so a new name stays Unreadable;\ngroup_made's group list holds the task/* rule that protects the branch. Two siblings: a 403 group\nlist leaves a made branch to its own protected flag, and a group list that covers nothing leaves a\nnew name open. The changes/ fragment's security sentence names only what the developer flags\ncatch (#10188, item 2).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD3TVW5QK4ZEWXE3YTE3T61\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T21:59:58Z",
+          "tree_id": "3ed1c75268459e85817fc8538aa23d6fab9b19c7",
+          "url": "https://github.com/purlis/purlis/commit/c5ef76da320569dc246b1f1a8cf1c63217f1df27"
+        },
+        "date": 1797893023513,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7181305,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.715, 0.716, 0.718, 0.738, 0.738 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5599365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.353, 16.421, 16.560, 16.665, 16.780 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9654455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.318, 101.729, 101.965, 102.036, 102.142 ms"
           }
         ]
       }
