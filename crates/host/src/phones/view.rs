@@ -245,7 +245,7 @@ mod tests {
         ChatShown {
             chat: "01CHAT".into(),
             project: "01PROJECT".into(),
-            name: "steward 1".into(),
+            name: Some("steward 1".into()),
             chat_state: Some(chat_state.into()),
             ..ChatShown::default()
         }
@@ -291,7 +291,7 @@ mod tests {
         refreshed_with(
             &mut view,
             ChatShown {
-                name: "steward 2".into(),
+                name: Some("steward 2".into()),
                 ..a_chat("idle")
             },
         );
