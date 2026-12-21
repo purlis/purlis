@@ -2873,7 +2873,7 @@ const LEFT_WITHIN: Duration = Duration::from_secs(2 * 60);
 /// what ends a sign-in at once.
 #[tauri::command]
 #[specta::specta]
-pub async fn pool_sign_in_leave(app: tauri::AppHandle, flow: u32) {
+pub fn pool_sign_in_leave(app: tauri::AppHandle, flow: u32) {
     let Some(driving) = held_driving(flow) else {
         return;
     };

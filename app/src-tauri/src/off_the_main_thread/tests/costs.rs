@@ -539,6 +539,9 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "forge_device_sign_in_cancel",
             "forge_pkce_sign_in_cancel",
             "pool_sign_in_cancel",
+            // A sign-in its strip left (#10170): a deadline set in memory, and its steps asked
+            // on a task of its own, never waited for.
+            "pool_sign_in_leave",
             "pool_setup_try_cancel",
         ],
     ),
