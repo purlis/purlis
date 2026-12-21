@@ -108,6 +108,13 @@ pub struct Protection {
     /// organization rulesets are read as rulesets).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread_group_rules: Option<Named>,
+    /// **Tags are covered by a rule whose `*` may stop at a `/`** (#10046): GitLab's `*` tag
+    /// rule names every tag only if its `*` runs past a `/`, which GitLab documents and no
+    /// answer recorded from a GitLab shows, so a tag holding a `/` (`release/v1`) may be open
+    /// where the rule reads as covering every tag. The lock names the gap
+    /// ([`Gap::NestedTagsUnconfirmed`]). `false` wherever a forge's rule says what it covers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nested_tags_unconfirmed: bool,
 }
 
 /// **What a pipeline on a chat's branch reaches** (#7214, `docs/research/gitlab-ci-route.md`):
@@ -529,6 +536,9 @@ pub enum Gap {
     /// may apply to its branches: the lock does not read them, so it cannot say none lets
     /// someone else push (#9436).
     GroupBranchRulesUnread { group: Named },
+    /// The rule that covers every tag may not cover a tag holding a `/`: whether GitLab's `*`
+    /// runs past one is unconfirmed (#10046).
+    NestedTagsUnconfirmed,
 }
 
 /// A ref the lock must cover, as a gap names it: a branch by name, or every tag.
@@ -874,6 +884,9 @@ fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> 
         gaps.insert(Gap::GroupBranchRulesUnread {
             group: group.clone(),
         });
+    }
+    if protection.nested_tags_unconfirmed {
+        gaps.insert(Gap::NestedTagsUnconfirmed);
     }
     if let Some(ci) = protection.ci.as_ref().filter(|ci| ci.on) {
         gaps.extend(

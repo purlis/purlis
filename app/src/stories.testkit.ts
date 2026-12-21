@@ -671,6 +671,21 @@ export const atTwiceTheText: Decorator = atText(DEFAULT_TEXT.window * 2);
 /** **The story at a phone's text** (#9763): the root at 17 px, what a phone draws body text in. */
 export const atAPhonesText: Decorator = atText(PHONE_TEXT);
 
+/** **The phone's three text sizes** (#10099, the phone design's "Type sizes"): what iOS's body
+ *  style is at its default size, at the larger sizes and at the accessibility sizes, in px. */
+export const PHONE_BODIES = { default: 17, larger: 21, accessibility: 28 } as const;
+
+/** The window's body role, in px at its own root (`--font-size-md`, 13 on a root of 14). */
+const BODY_ON_THE_WINDOW = 13;
+
+/**
+ * **The story at one of the phone's text sizes** (#10099): the root drawn so that the body role
+ * is `body` px, as the phone design sets it from the iPhone's text size: 17 × 14 / 13 ≈ 18.3 at
+ * the default size. Every role is rem on that root, so all of them follow.
+ */
+export const atAPhonesTextSize = (body: number): Decorator =>
+  atText((body * DEFAULT_TEXT.window) / BODY_ON_THE_WINDOW);
+
 const scrollsSideways = (element: Element): boolean => {
   const { overflowX } = getComputedStyle(element);
   return (
