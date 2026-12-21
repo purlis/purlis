@@ -2748,6 +2748,7 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
         met.report();
         return layout;
     }
+    shellseg::read_cold(shellseg::Memo::Layout, cmd, reading);
     let ((layout, too_deep), met) =
         shellseg::met_within(|| shellseg::too_deep_within(|| layout_of(cmd)));
     if too_deep {

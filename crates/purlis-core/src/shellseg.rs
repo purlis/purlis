@@ -1941,6 +1941,7 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
         met.report();
         return readings;
     }
+    read_cold(Memo::Segments, cmd, reading);
     let ((readings, unread), met) = met_within(|| unread_within(|| read_segments(cmd)));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
@@ -1950,6 +1951,66 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
         kept.push((cmd.to_owned(), reading, unread, met, readings.clone()));
     });
     readings
+}
+
+/// Notes that `memo` read the large text `cmd` from the start on `reading`, as
+/// [`large_texts_read_cold`] answers it. Only a test build notes it.
+pub(crate) fn read_cold(memo: Memo, cmd: &str, reading: ReadingNow) {
+    #[cfg(any(test, feature = "test-support"))]
+    READ_COLD.with(|read| {
+        use std::hash::{Hash, Hasher};
+        let mut text = std::collections::hash_map::DefaultHasher::new();
+        cmd.hash(&mut text);
+        read.borrow_mut().push((memo, text.finish(), reading));
+    });
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = (memo, cmd, reading);
+}
+
+/// Which kept reading [`read_cold`] notes a text of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Memo {
+    /// [`segment_readings`]'.
+    Segments,
+    /// The heredoc layout's ([`crate::heredoc::heredoc_layout`]).
+    Layout,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    /// Each large text this thread has read from the start ([`read_cold`]): which kept reading
+    /// read it, the text's hash, and the reading it was read on.
+    static READ_COLD: std::cell::RefCell<Vec<(Memo, u64, ReadingNow)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// **For tests only**: what this thread has read of large texts from the start, kept readings
+/// not counted, by [`segment_readings`] and by the heredoc layout
+/// ([`crate::heredoc::heredoc_layout`]). A kept reading is a pure function of its text and the
+/// reading it was read on, so a text read from the start twice on one reading is a kept reading
+/// pushed out and paid for again: a test counts that directly, whatever the machine's load
+/// (#10129).
+#[cfg(any(test, feature = "test-support"))]
+pub fn large_texts_read_cold() -> ColdReadings {
+    READ_COLD.with(|read| {
+        let read = read.borrow();
+        let mut seen = std::collections::HashSet::new();
+        ColdReadings {
+            read: read.len(),
+            again: read.iter().filter(|key| !seen.insert(**key)).count(),
+        }
+    })
+}
+
+/// [`large_texts_read_cold`]'s answer.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColdReadings {
+    /// How many large texts were read from the start.
+    pub read: usize,
+    /// How many of those were read from the start before, by the same kept reading on the same
+    /// reading: each a reading kept and then pushed out.
+    pub again: usize,
 }
 
 /// A text this long is read once however often it is asked for ([`segment_readings`]).
