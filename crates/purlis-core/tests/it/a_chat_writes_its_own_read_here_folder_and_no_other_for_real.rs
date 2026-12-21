@@ -21,7 +21,7 @@
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use purlis_core::hookwire::ChatToken;
 use purlis_core::sandbox::{self, Machine, Os, seatbelt};
@@ -225,7 +225,7 @@ fn read_as_the_linux_supervisor_reads_it_the_grant_opens_that_one_folder_alone()
     for denied in [&l.other, &l.spool] {
         assert!(!granted.allows(&Op::File {
             what: FileOp::ReadData,
-            path: Path::new(denied),
+            path: std::path::Path::new(denied),
             kind: Kind::Directory,
         }));
     }

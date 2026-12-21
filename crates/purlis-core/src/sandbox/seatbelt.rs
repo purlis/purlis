@@ -688,12 +688,25 @@ pub fn served(own: &mut Own, folder: &Path, ports: &[u16]) -> Result<(), &'stati
 fn read_here_denied(hook_socket: Option<&Path>) -> Option<Denial> {
     Some(Denial {
         class: super::Class::Integrity,
-        path: crate::secrets::readherespool::dir_for(hook_socket?)?,
+        path: read_here_dir(hook_socket?)?,
         access: Access::ReadWrite,
         named: None,
         reach: Reach::AndBelow,
         any_case: false,
     })
+}
+
+/// The read-here spool beside the hook socket at `socket`, where there is one: a unix socket's
+/// project alone keeps one ([`crate::secrets::readherespool::dir_for`]).
+#[cfg(unix)]
+pub(crate) fn read_here_dir(socket: &Path) -> Option<PathBuf> {
+    crate::secrets::readherespool::dir_for(socket)
+}
+
+/// Where there is no unix socket there is no read-here spool.
+#[cfg(not(unix))]
+pub(crate) fn read_here_dir(_socket: &Path) -> Option<PathBuf> {
+    None
 }
 
 /// **Gives a chat back its own read-here folder `folder`** (#9961,

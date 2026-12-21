@@ -1407,6 +1407,9 @@ pub fn compose_ready(
     // process is kept while no app listens, named by its token and the one folder of that spool
     // its sandbox lets it write. Made here, owner-only, since the chat may make nothing above it.
     // One that cannot be made is left out of its sandbox, and such a line is lost, as before.
+    #[cfg(not(unix))]
+    let read_here: Option<PathBuf> = None;
+    #[cfg(unix)]
     let read_here = sandbox.and(starting.reporting).and_then(|reporting| {
         let token = crate::hookwire::ChatToken::from(reporting.token.as_str());
         let folder =

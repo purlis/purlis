@@ -826,7 +826,7 @@ impl Settings {
     /// socket that is the project's own, the settings as they are.
     pub fn spooling_reads_here(&self, socket: Option<&Path>, folder: Option<&Path>) -> Settings {
         let mut out = self.clone();
-        let Some(spool) = socket.and_then(crate::secrets::readherespool::dir_for) else {
+        let Some(spool) = socket.and_then(super::seatbelt::read_here_dir) else {
             return out;
         };
         let mut push = |section: &str, key: &str, name: String| {
