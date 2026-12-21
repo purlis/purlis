@@ -26,18 +26,39 @@ describe("the cheat sheet (N25)", () => {
   it("says this keyboard's keys, and where a terminal or a browser you drive keeps one (#6824)", () => {
     const mac = sheetRows(true).find((row) => row.id === "region.navigation");
     const other = sheetRows(false).find((row) => row.id === "region.navigation");
-    expect(mac).toMatchObject({ keys: "⌘B", where: "" });
+    expect(mac).toMatchObject({ keys: "⌘B", where: "Not while Settings shows" });
     // Kept by whatever has the keyboard as a terminal does (`CHAT_KEYBOARD`): any terminal pane,
     // a shell's as much as a chat's, and a browser being driven.
     expect(other).toMatchObject({
       keys: "Ctrl+B",
-      where: "Not in a terminal or a browser you drive",
+      where: "Not in a terminal or a browser you drive, nor while Settings shows",
     });
-    expect(sheetRows(true).find((row) => row.id === "region.next")?.where).toBe(
-      "Not in a terminal or a browser you drive",
-    );
     expect(sheetRows(true).find((row) => row.id === "palette.open")?.keys).toBe("⌘K · F2");
     expect(sheetRows(false).some((row) => row.id === "app.hide")).toBe(false);
+  });
+
+  it("says ⌘, opens and closes Settings, and which window keys stand back while it shows (#10000)", () => {
+    expect(sheetRows(true).find((row) => row.id === "settings.open")).toMatchObject({
+      does: "Open or close Settings",
+      keys: "⌘,",
+      where: "",
+    });
+    expect(sheetRows(false).find((row) => row.id === "settings.open")?.keys).toBe("Ctrl+,");
+    for (const mac of [true, false])
+      for (const row of sheetRows(mac)) {
+        const yields = SHORTCUTS.find((one) => one.id === row.id)?.yields ?? [];
+        expect(row.where.endsWith("while Settings shows"), row.id).toBe(
+          yields.includes("settings"),
+        );
+      }
+    expect(sheetRows(true).find((row) => row.id === "region.navigation")?.where).toBe(
+      "Not while Settings shows",
+    );
+    expect(sheetRows(true).find((row) => row.id === "region.next")?.where).toBe(
+      "Not in a terminal or a browser you drive, nor while Settings shows",
+    );
+    // The palette and the Inbox's key still act over Settings.
+    expect(sheetRows(true).find((row) => row.id === "palette.open")?.where).toBe("");
   });
 
   it("draws no title of its own, the registry's groups as sections and each key in its part", () => {

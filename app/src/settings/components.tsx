@@ -197,10 +197,9 @@ export function SettingsLayout({
   /** The tab's own element, for what is looked for in this tab and not the whole window. */
   holder?: Ref<HTMLDivElement>;
 }) {
+  /** The level switcher: a level picked on it, by click or key, keeps the focus on it once the
+   *  tab is drawn at that level (R3), since picking a level is no way into Settings. */
   const switcher = useRef<HTMLDivElement>(null);
-  /** Whether the last press on the side column was the pointer's: a click focuses the radio it
-   *  picks, but only a level picked from the keyboard takes the focus back once drawn. */
-  const byPointer = useRef(false);
   // A group is open while one of its pages is current (R44): drawn so, not kept, so a link that
   // lands in a folded group leaves the person's fold as they made it.
   const head = headOf(groups, group);
@@ -238,15 +237,7 @@ export function SettingsLayout({
           filter and the pages, on the window's own ground beside the page. No title of its own:
           the tab names the view (#3147, the operator's ruling of 2026-10-24, after the
           prototype drew "Settings" here). */}
-      <div
-        className="ui-settings-side"
-        onPointerDownCapture={() => {
-          byPointer.current = true;
-        }}
-        onKeyDownCapture={() => {
-          byPointer.current = false;
-        }}
-      >
+      <div className="ui-settings-side">
         <SegmentedControl
           ref={switcher}
           // Small, so its three levels fit the 236 px column in every theme (Classic's words are
@@ -255,15 +246,15 @@ export function SettingsLayout({
           aria-label="Level"
           value={level}
           onChange={(to) => {
-            // Picked from the keyboard (the focus is on the switcher), the level drawn next takes
-            // the focus back. Forgotten once this pick is done, so a level the caller did not
-            // show never takes the focus later.
-            if (!byPointer.current && switcher.current?.contains(document.activeElement)) {
-              arrowedTo = to;
-              setTimeout(() => {
-                if (arrowedTo === to) arrowedTo = undefined;
-              });
-            }
+            // Picked on the switcher, by click or key, the level drawn next takes the focus back:
+            // the tab is keyed by level, so the picked radio is drawn anew (R3). Whatever has the
+            // focus now: in the app's WebKit a click on a level's words may never focus its
+            // hidden radio. Forgotten once this pick is done, so a level the caller did not show
+            // never takes the focus later.
+            arrowedTo = to;
+            setTimeout(() => {
+              if (arrowedTo === to) arrowedTo = undefined;
+            });
             onLevelChange(to);
           }}
         >
@@ -389,7 +380,8 @@ export function SettingGroup({
     return (
       <section className="ui-setting-group ui-setting-page" aria-labelledby={heading}>
         <div className="ui-setting-head">
-          <h2 id={heading} className="ui-text-title">
+          {/* Focusable by script alone: a link to a setting that widens reach lands here (#10000). */}
+          <h2 id={heading} className="ui-text-title" tabIndex={-1}>
             {label}
           </h2>
           {help && <p className="ui-setting-blurb ui-text-secondary">{help}</p>}
