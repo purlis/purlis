@@ -261,6 +261,14 @@ pub(super) fn uncut(git_dir: &Path, cuts_nothing: impl Fn(&str) -> bool) -> std:
     }
 }
 
+/// **Drops from the `shallow` file of the clone at `repo` each cut commit whose parents it now
+/// holds all of** (#10067), as a taken send does ([`Recorded::ended`]): a fetch that deepened a
+/// base down to a tip's parents joins the tip to it, which git does not do itself where the forge
+/// never had the tip.
+pub(crate) fn uncut_what_is_held(repo: &Path) -> std::io::Result<()> {
+    uncut(&repo.join(".git"), |oid| cuts_nothing_in(repo, oid))
+}
+
 /// Whether `oid`, cut in `repo`, cuts nothing: `repo` does not hold it, or holds all its parents.
 fn cuts_nothing_in(repo: &Path, oid: &str) -> bool {
     if !an_oid(oid) || !holds_commit(repo, oid) {

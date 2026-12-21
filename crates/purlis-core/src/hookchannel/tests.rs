@@ -363,7 +363,7 @@ fn a_refused_commit_the_window_moved_on_before_it_went_is_raised_once() {
         .unwrap(),
     );
 
-    board.unheard(&Heard::Refused(refused.clone()));
+    board.unheard(7, &Heard::Refused(refused.clone()));
 
     assert_eq!(
         as_a_window_takes(&board).refusals(1),
@@ -393,7 +393,7 @@ fn a_background_turn_the_window_moved_on_before_it_went_keeps_the_persons_wait()
         .unwrap(),
     );
 
-    board.unheard(&Heard::Report(began));
+    board.unheard(7, &Heard::Report(began));
 
     assert_eq!(as_a_window_takes(&board).needs_you(), [1]);
 }
@@ -408,11 +408,98 @@ fn a_line_handed_on_that_the_window_never_moved_on_is_heard_here_as_it_goes() {
     };
     assert!(hand_on(7, &Heard::Refused(refused.clone())));
 
-    board.unheard(&Heard::Refused(refused.clone()));
+    board.unheard(7, &Heard::Refused(refused.clone()));
 
     assert_eq!(
         as_a_window_takes(&board).refusals(1),
         [refused.commit_refused]
+    );
+}
+
+/// The window tells the host's board it made `moved` of chat `chat`.
+fn the_window_made(board: &KeptBoard, chat: u32, moved: crate::state::Move) {
+    assert!(board.moved(chat, serde_json::to_value(moved).unwrap()));
+}
+
+/// A report of chat `chat`'s, as the window moved on it with nothing to wait on.
+fn reported(chat: u32, event: crate::state::Event) -> crate::state::Move {
+    crate::state::Move::Reported {
+        report: a_report(chat, event),
+        waits: crate::state::Waits::default(),
+    }
+}
+
+/// A `Stop` the window moved on but did not reply to in time, then a second `Stop` the same in
+/// every word, handed on as the window goes and never moved on (#2244): the second is heard here,
+/// not taken for the first, so the chat does not stay running.
+#[test]
+fn a_stop_like_one_whose_reply_did_not_come_in_time_is_heard_here_as_the_window_goes() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::{Event, State};
+    let (board, hand_on) = a_board_a_window_holds(1);
+    the_window_made(&board, 1, reported(1, Event::UserPromptSubmit));
+    assert!(hand_on(7, &Heard::Report(a_report(1, Event::Stop))));
+    the_window_made(&board, 1, reported(1, Event::Stop));
+    board.unreplied(7);
+    the_window_made(&board, 1, reported(1, Event::UserPromptSubmit));
+    assert!(hand_on(8, &Heard::Report(a_report(1, Event::Stop))));
+
+    board.unheard(8, &Heard::Report(a_report(1, Event::Stop)));
+
+    assert_eq!(as_a_window_takes(&board).state(1), State::Waiting);
+}
+
+/// A refused commit the window never replied to in time, then a second the same in every word
+/// that the window moved on before it went (#2244): the move is the second's, and the refusal
+/// is raised once.
+#[test]
+fn a_move_is_not_taken_for_a_line_whose_reply_did_not_come_in_time() {
+    use crate::hookwire::relay::Heard;
+    let (board, hand_on) = a_board_a_window_holds(1);
+    let refused = crate::hookwire::CommitRefused {
+        chat: 1,
+        commit_refused: "purlis: a token in src/lib.rs".to_owned(),
+    };
+    assert!(hand_on(7, &Heard::Refused(refused.clone())));
+    board.unreplied(7);
+    assert!(hand_on(8, &Heard::Refused(refused.clone())));
+    let moved = crate::state::Move::CommitRefused {
+        what: refused.commit_refused.clone(),
+    };
+    the_window_made(&board, 1, moved);
+
+    board.unheard(8, &Heard::Refused(refused.clone()));
+
+    assert_eq!(
+        as_a_window_takes(&board).refusals(1),
+        [refused.commit_refused]
+    );
+}
+
+/// Two refused commits the same in every word wait for the window's reply, and it moves on one
+/// before it goes (#2244): whichever it is told of first, the other is heard here, and the
+/// refusal is raised twice in all, once for each.
+#[test]
+fn of_two_equal_lines_waiting_only_the_one_the_window_did_not_move_on_is_heard_here() {
+    use crate::hookwire::relay::Heard;
+    let (board, hand_on) = a_board_a_window_holds(1);
+    let refused = crate::hookwire::CommitRefused {
+        chat: 1,
+        commit_refused: "purlis: a token in src/lib.rs".to_owned(),
+    };
+    assert!(hand_on(7, &Heard::Refused(refused.clone())));
+    assert!(hand_on(8, &Heard::Refused(refused.clone())));
+    let moved = crate::state::Move::CommitRefused {
+        what: refused.commit_refused.clone(),
+    };
+    the_window_made(&board, 1, moved);
+
+    board.unheard(8, &Heard::Refused(refused.clone()));
+    board.unheard(7, &Heard::Refused(refused.clone()));
+
+    assert_eq!(
+        as_a_window_takes(&board).refusals(1),
+        [refused.commit_refused.clone(), refused.commit_refused]
     );
 }
 
@@ -484,6 +571,38 @@ fn a_wait_on_its_own_work_does_not_lapse_here_while_a_window_holds_the_project()
     // It goes, and the host ends the wait from then on.
     board.window_went();
     board.lapse_due(until);
+    assert_eq!(as_kept_here(&board).needs_you(), [1]);
+}
+
+/// A window takes a line, then goes before the hand-off returns (#2244): no window holds the
+/// project from then, though the line was taken, so the host ends each wait on a chat's own work
+/// on time.
+#[test]
+fn a_window_that_goes_as_it_takes_a_line_leaves_the_waits_on_own_work_to_the_host() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    let (board, hand_on) = a_board_no_window_holds(Path::new("/nowhere"), &[1]);
+    hand_on(1, &Heard::Report(a_report(1, Event::UserPromptSubmit)));
+    hand_on(2, &Heard::Report(a_stop_on_its_own_work(1)));
+    let until = as_kept_here(&board)
+        .own_work(1)
+        .and_then(|work| work.until)
+        .expect("a wait with a limit");
+    let _ = board.whole();
+    let to_a_window_that_goes = board.handing_on({
+        let board = board.clone();
+        std::sync::Arc::new(move |_, _| {
+            board.window_went();
+            true
+        })
+    });
+
+    assert!(to_a_window_that_goes(
+        3,
+        &Heard::Report(a_report(1, Event::UserPromptSubmit))
+    ));
+    board.lapse_due(until);
+
     assert_eq!(as_kept_here(&board).needs_you(), [1]);
 }
 

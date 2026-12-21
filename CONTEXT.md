@@ -1280,6 +1280,14 @@ _Avoid_: link (unqualified: that is a runner's), channel, subscription
 
 ### The window
 
+**Project rail**:
+The column at a project window's left edge, below the title bar, that holds the window's open
+projects, one button each, then the way to open another. A button shows its project in the
+window, says how many things wait on you there, and marks the one in front. The person can let
+it hide itself to give a narrow window its room back. While Settings shows, the rail stays live,
+and a press changes which project Settings shows, at the same level. A tab window has no rail.
+_Avoid_: project strip, project tabs, project bar, sidebar (that is a region), dock
+
 **Split window**:
 An OS window a project tab was moved into, beside the main window. It holds its own projects,
 and closing it moves them back to the main window with every chat still running.
@@ -1967,10 +1975,12 @@ between the two.
 _Avoid_: global/user, project/personal
 
 **Settings**:
-The one tab where every setting of purlis is read and changed, at one level at a time. Each
-group of settings has its own place in it, and anything that tells you to change a setting can
-open it at that place. Opening it from a project or a workspace opens it at that level.
-_Avoid_: Preferences, options, config page, project settings page (as a separate thing)
+The one place where every setting of purlis is read and changed, one level at a time. It is
+never a tab: the project window shows it over everything but the title bar and the project rail
+until you leave it. Opening it from a project or a workspace opens it at that level, and
+anything that tells you to change a setting opens it at that place.
+_Avoid_: settings tab, settings mode, Preferences, options, config page, project settings page
+(as a separate thing)
 
 **Level** (of settings):
 Whose setting it is: **You** (this machine, for every project), **Project**, **Workspace** or

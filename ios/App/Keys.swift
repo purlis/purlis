@@ -153,6 +153,28 @@ struct Keys {
         for pinned in aside() where pinned.home == home { forgetAside(pinned) }
     }
 
+    /// **The answers kept for a day for the computer of key set `id`** (#9765), as Rust wrote
+    /// them, where any are. They are the key set's, so forgetting the pairing forgets them.
+    func keptAnswers(of id: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "\(id)/kept",
+            kSecReturnData as String: true,
+        ]
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
+            let data = found as? Data
+        else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Keeps `kept`, the answers Rust keeps for a day, for the key set `id`, through a close of
+    /// the app: on this device only, never synced.
+    func keepAnswers(_ kept: String, of id: String) throws {
+        try keep(Data(kept.utf8), as: "\(id)/kept")
+    }
+
     /// Forgets every pairing under way that a run of the app left unfinished, and keeps those that
     /// introduced themselves (`PinnedHome.introduced`).
     func forgetUnfinished() {
@@ -218,6 +240,7 @@ struct Keys {
         enclave.forget(tag: tag(.device, id))
         enclave.forget(tag: tag(.signing, id))
         delete(account: "\(id)/link")
+        delete(account: "\(id)/kept")
     }
 
     private func tag(_ kind: Kind, _ id: String) -> Data {

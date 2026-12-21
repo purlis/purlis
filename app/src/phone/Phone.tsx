@@ -15,7 +15,15 @@ import { EmptyState } from "../ui/empty-state/EmptyState";
 import { AskPage } from "./AskPage";
 import { ChangesPage, FilePage } from "./ChangesPage";
 import { ChatPage } from "./ChatPage";
-import { chatOf, type Ask, type ChangedFile, type Home, type Shown, type Unlock } from "./home";
+import {
+  chatOf,
+  keptFor,
+  type Ask,
+  type ChangedFile,
+  type Home,
+  type Shown,
+  type Unlock,
+} from "./home";
 import { PhoneInbox } from "./Inbox";
 import { PhonePage, type Back } from "./Page";
 import { askerSaid, chatSaid, oneLine, projectSaid } from "./said";
@@ -61,6 +69,7 @@ function AskAt({
       project={projectSaid(ask.project, shown)}
       reached={reached}
       gone={live === undefined}
+      kept={keptFor(ask, shown.answers)}
       onChat={chat === undefined ? undefined : () => onChat(chat.chat)}
     />
   );

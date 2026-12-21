@@ -42,9 +42,9 @@
 //!
 //! The host, from what it already hears, and never from a phone's word about itself. **A phone**
 //! is at its screen while its link follows and was heard lately: the iPhone app holds its link
-//! only while it is in front, so an unlocked phone, and its link pings while the app runs. The
-//! host renews its word while both hold, ends it once the phone is heard no more or the link
-//! ends, looks at its lapse on a timer of its own, and forgets a phone removed. **The window's own word stays in the window**, which knows
+//! only while it is in front, so an unlocked phone, and answers the home's pings while the app
+//! runs. The host renews its word while both hold, ends it once the phone is heard no more or
+//! the link ends, looks at its lapse on a timer of its own, and forgets a phone removed. **The window's own word stays in the window**, which knows
 //! at once whether one of its windows has the keyboard: the host tells it whether a phone has
 //! the person ([`Clients::at_a_device`]), and the window's notifier counts them away only where
 //! neither has.

@@ -502,6 +502,19 @@ export const commands = {
 	 */
 	showWindowHolding: (plane: PlaneId) => __TAURI_INVOKE<string | null>("show_window_holding", { plane }),
 	/**
+	 *  **Ask Settings in the holder** (#10012, spec #9987 § Windows): a tab window shows no Settings
+	 *  of its own, so ⌘, and every settings link in it bring the window holding `at.plane` to the
+	 *  front and tell it [`SETTINGS_ASKED_HERE`], and that window shows Settings at what was asked.
+	 *  Answers the holder's label.
+	 * 
+	 *  **The window's alone** (`purlis_session_protocol::ui::WINDOW_ONLY`): Settings opens only on
+	 *  the person's press (story 17), so no link and no chat reaches it. And **refused from a window
+	 *  that does not show the project**: only the project's own windows (the holder and its tab
+	 *  windows) may ask Settings for it. Refused too where no window holds the project, and where
+	 *  the way in names an origin in another project.
+	 */
+	askSettingsInHolder: (at: SettingsInHolder) => typedError<string, string>(__TAURI_INVOKE("ask_settings_in_holder", { at })),
+	/**
 	 *  **Move to new window** (`to` null) or **Move to window ▸** (`to` a window of the project,
 	 *  `0` the project window): the `tab`th tab of the asking window, or the pane at `pane` in it
 	 *  (`a` and `b` from the root), goes there as that window's front tab. A new window is made for
@@ -9253,8 +9266,9 @@ export type ChatNoticed = {
 	/**
 	 *  **The newest run its runner refused of a program its persona declares no tool for**
 	 *  (#9736), with the line that would declare it: a standing fault its pane says in a Notice
-	 *  until it is dismissed, the chat closes or the project's file comes to declare the program
-	 *  for its persona (#10010). One per chat, so a runner can't fill the window.
+	 *  until it is dismissed, the chat closes or the program is armed on this machine: declared
+	 *  in the project's file for its persona (#10010) and allowed here (#10050). One per chat, so
+	 *  a runner can't fill the window.
 	 */
 	undeclared: UndeclaredProgram | null,
 };
@@ -20503,6 +20517,15 @@ export type SetAsideWhy = { kind: "changed_after_removal" } | { kind: "could_not
 /**  What a save is: Edit as TOML's whole text, or a form's changes to the text it was read as. */
 export type SettingsChange = { kind: "raw"; text: string } | { kind: "edits"; edits: SettingsEdit[] };
 
+/**
+ *  A setting's control a link into Settings lands on: its label's words, and the one whose name
+ *  holds `about` where several say them.
+ */
+export type SettingsControl = {
+	words: string,
+	about: string | null,
+};
+
 /**  Set the key at `path` to `value`, or remove it when `value` is `null`. */
 export type SettingsEdit = {
 	path: SettingsStep[],
@@ -20565,10 +20588,43 @@ export type SettingsFile = {
 	entries?: SettingsEntry[] | null,
 };
 
+/**
+ *  **What a tab window asks the window holding its project to show** (spec #9987 § Windows):
+ *  Settings at `level` for `plane`, with the workspace, the link and the origin a way in gave.
+ */
+export type SettingsInHolder = {
+	level: SettingsLevel,
+	plane: PlaneId,
+	workspace: string | null,
+	link: SettingsLinkAsked | null,
+	origin: SettingsOriginAsked | null,
+};
+
+/**  The level Settings is asked at, as the window's own `Level` spells it. */
+export type SettingsLevel = "you" | "project" | "workspace" | "persona";
+
+/**  A link into Settings: the group, the workspace it is about, the setting and its control. */
+export type SettingsLinkAsked = {
+	group: string,
+	workspace: string | null,
+	setting: string | null,
+	control: SettingsControl | null,
+};
+
 /**  What a move answered: both files as they now stand, or every reason neither was written. */
 export type SettingsMoved = 
 /**  Boxed: both files are far larger than a refusal. */
 { kind: "moved"; settings: ProjectSettings } | { kind: "refused"; reasons: string[] };
+
+/**
+ *  The chat a way into Settings came from: its project, its number, and the tab window it is
+ *  shown in.
+ */
+export type SettingsOriginAsked = {
+	plane: PlaneId,
+	chat: number,
+	window: number | null,
+};
 
 /**
  *  **One thing charter does not take from a settings file as it stands** (#1292): the core's
@@ -23776,6 +23832,13 @@ export type UndeclaredProgram = {
 	file: string,
 	/**  What was left out of the runner's report, and why, each in a fixed sentence. */
 	dropped: string[],
+	/**
+	 *  **The line is in place and only this machine's Allow is left** (#10050): the project's
+	 *  file declares the program for the persona, and the Allow of its hosts and tools here does
+	 *  not hold the list as it is now. Read by the app from its own copy of the file and its own
+	 *  Allow, never from the runner.
+	 */
+	waits_for_the_allow: boolean,
 };
 
 /**  What an undo came to. */

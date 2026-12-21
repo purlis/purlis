@@ -813,21 +813,23 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "pressed again retries. A runner whose key changed has a Notice of its own",
   },
   "phone/AskPage.tsx": {
-    count: 5,
+    count: 7,
     why:
       "an ask on a phone, inside its card (#9763): that it changed while it was open, what came " +
-      "of the answer, that the chat no longer waits, that the computer is not reached, and why " +
-      "an Allow did nothing yet; the card's own answers and Back are the ways on",
+      "of the answer, where an answer kept to send later stands (#9765), that one is on its " +
+      "way, that the chat no longer waits, that the computer is not reached, and why an Allow " +
+      "did nothing yet; the card's own answers and Back are the ways on",
   },
   "phone/ChangesPage.tsx": {
     count: 1,
     why: "a file's change being opened, in the place it is drawn in (#9763)",
   },
   "phone/Inbox.tsx": {
-    count: 1,
+    count: 2,
     why:
       "what the home says of itself and of the person, at the top of the phone's Inbox (#9763): " +
-      "the computer is not reached, Quiet is on, they are away. The phone can change none of them",
+      "the computer is not reached, Quiet is on, they are away. The phone can change none of " +
+      "them. And where each answer sent later stands (#9765), gone by itself a day after it came",
   },
   "phone/Phone.tsx": {
     count: 1,

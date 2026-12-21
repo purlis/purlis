@@ -47,10 +47,19 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             var answer: [String: Any] = ["version": link.version, "reached": link.reached]
             if let ended = link.ended { answer["ended"] = ended }
             if let snapshot = link.snapshot { answer["snapshot"] = snapshot }
+            if let answers = link.answers { answer["answers"] = answers }
             return (answer, nil)
         case "home_unlock":
             guard let doing = json(said["doing"]) else { return (nil, "which act?") }
             return (await Linker.shared.unlock(doing), nil)
+        case "home_read":
+            guard let chat = said["chat"] as? String, let what = said["what"] as? String else {
+                return (nil, "which read?")
+            }
+            guard let read = await Linker.shared.read(chat: chat, what: what) else {
+                return (nil, "your computer didn't answer")
+            }
+            return (read, nil)
         case "home_act":
             guard let doing = json(said["doing"]) else { return (nil, "which act?") }
             return (await Linker.shared.act(doing, proof: said["proof"] as? String), nil)

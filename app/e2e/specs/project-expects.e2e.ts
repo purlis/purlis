@@ -19,6 +19,7 @@ import { pressGrant } from "../acting.js";
 import { bandNotice } from "../reading.js";
 import { showView } from "../opening.js";
 import { PROJECTS, ask, inFront, keepTheNotices, openFromTheStrip } from "../switching.js";
+import { leaveSettings, pressCommandComma, untilSettingsShows } from "../settings.js";
 
 /**
  * **The up-front question of what a project expects** (ADR 0093 as amended 2026-10-13, ruling R3;
@@ -63,7 +64,6 @@ const FIRST = ["com.example.purlis-e2e.first", "com.example.purlis-e2e.second"];
 const LATER = "com.example.purlis-e2e.later";
 const NEWER = "com.example.purlis-e2e.newer";
 
-const TABS = '[data-strip="Tabs"]';
 const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 const GROUPS = 'nav[aria-label="Groups"]';
 const EXPECTS_ROW = '[data-setting="project.sandbox.expects-here"]';
@@ -206,10 +206,8 @@ async function press(label: string): Promise<void> {
 
 /** Opens Settings for the project in front, at the Project level. */
 async function openSettings(): Promise<void> {
-  await browser.executeAsync((done: () => void) => {
-    void window.__TAURI__.event.emit("settings-asked").then(done, done);
-  });
-  await $(LEVEL).waitForExist({ timeout: 30_000 });
+  await pressCommandComma();
+  await untilSettingsShows();
   await browser.waitUntil(
     async () =>
       browser.execute((selector: string) => {
@@ -244,20 +242,6 @@ async function openGroup(label: string): Promise<void> {
         label,
       ),
     { timeout: 20_000, interval: 250, timeoutMsg: `Settings offered no group ${label}` },
-  );
-}
-
-/** Closes every Settings tab, so the next one opened reads what stands now. */
-async function closeSettings(): Promise<void> {
-  await browser.execute((strip: string) => {
-    for (const closer of document.querySelectorAll<HTMLElement>(
-      `${strip} button[aria-label^="Close Settings"]`,
-    ))
-      closer.click();
-  }, TABS);
-  await browser.waitUntil(
-    async () => !(await $(`${TABS} button[aria-label^="Close Settings"]`).isExisting()),
-    { timeout: 20_000, timeoutMsg: "a Settings tab stayed open" },
   );
 }
 
@@ -303,7 +287,7 @@ describe("the question of what a project expects, in Asks", function () {
   });
 
   after(async () => {
-    await closeSettings().catch(() => {});
+    await leaveSettings().catch(() => {});
     for (const server of servers) await new Promise<void>((done) => server.close(() => done()));
     // A folder `it` made under the runner's home, by its own prefix, and nothing else.
     const folder = sockets;
@@ -357,7 +341,8 @@ describe("the question of what a project expects, in Asks", function () {
         `Reach the system service ${one} (this project expects it)`,
         `Allowed did not list ${one}`,
       );
-    await closeSettings();
+    // Left, so the next time Settings shows it reads what stands now.
+    await leaveSettings();
 
     // The settings read again, as the watcher reads them when the file changes: the ask does
     // not return. The same declaration, written anew.
@@ -388,7 +373,8 @@ describe("the question of what a project expects, in Asks", function () {
     await openGroup("Sandbox");
     await rowSaying(EXPECTS_ROW, LATER, "Settings › Sandbox did not say what still waits");
     await expect($(EXPECTS_ROW).$(`button=${ALLOW}`)).toBeExisting();
-    await closeSettings();
+    // Left, so the next time Settings shows it reads what stands now.
+    await leaveSettings();
 
     // And the Not now lasts: the settings read again do not bring it back.
     await showView("Asks");

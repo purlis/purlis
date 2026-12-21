@@ -3,7 +3,7 @@
 
 import { $, browser, expect } from "@wdio/globals";
 import { closesTheTabsItOpens, runFromThePalette } from "../reach.js";
-import { SETTINGS_GROUPS, openProjectSettings, settingsAt } from "../settingsTab.js";
+import { SETTINGS_GROUPS, leaveSettings, openProjectSettings, settingsAt } from "../settings.js";
 
 /**
  * **One settings search across every level, in the real WebView** (#2920, N27; #2814·4): a
@@ -162,6 +162,10 @@ describe("one settings search across every level, in the real WebView", () => {
   });
 
   it("lands on a field from the palette's row for it", async () => {
+    // Until T4 (#10001, spec #9987): under the cover the palette lists the window's rows alone,
+    // not Settings' own, so this row is reached from the work. T4 brings Settings' rows into the
+    // palette under the cover, and this leave goes with it.
+    await leaveSettings();
     await runFromThePalette(
       "Saving › Target branch",
       "settings.setting:project.saving.plane.branch",

@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { $, browser, expect } from "@wdio/globals";
 import { closesTheTabsItOpens } from "../reach.js";
-import { SETTINGS_GROUPS, openProjectSettings } from "../settingsTab.js";
+import { SETTINGS_GROUPS, openProjectSettings } from "../settings.js";
 
 /**
  * **Settings › Forges adds and removes a `[[forge]]` block**, in the built app (ST-3, #1227).
@@ -21,7 +21,7 @@ import { SETTINGS_GROUPS, openProjectSettings } from "../settingsTab.js";
  *
  * **It leaves the window and the plane as it found them**: one app process serves the whole run
  * (a leaking spec broke train 38), so `charter.toml` is put back byte for byte whatever happened,
- * and a Settings tab this spec opened is closed.
+ * and Settings, which this spec opened, is left with Done.
  */
 
 const HOST = "git.st3-e2e.invalid";

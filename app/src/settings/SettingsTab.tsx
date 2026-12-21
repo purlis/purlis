@@ -35,6 +35,7 @@ import {
   SettingRow,
   SettingsLayout,
   type Badge,
+  type LevelOffer,
   type RowIds,
 } from "./components";
 import { heldIn, keysOf, type Driven, type Files } from "./driver";
@@ -116,13 +117,22 @@ export function SettingsTab({
   level?: Level;
   onLevelChange?: (level: Level) => void;
 }) {
-  const offered = LEVELS.filter(
-    (one) =>
-      one.id === "you" ||
-      (one.id === "project" && plane !== undefined) ||
-      (one.id === "workspace" && plane !== undefined && workspace !== undefined),
-  );
-  const at = offered.some((one) => one.id === level) ? level : "you";
+  // With no project open, Project and Workspace are offered out of reach, and say why (spec
+  // #9987 story 79): the same Settings as with one, at You.
+  const offered: readonly LevelOffer[] =
+    plane === undefined
+      ? LEVELS.filter((one) => one.id !== "persona").map((one) =>
+          one.id === "you" ? one : { ...one, unavailable: NO_PROJECT },
+        )
+      : LEVELS.filter(
+          (one) =>
+            one.id === "you" ||
+            one.id === "project" ||
+            (one.id === "workspace" && workspace !== undefined),
+        );
+  const at = offered.some((one) => one.id === level && one.unavailable === undefined)
+    ? level
+    : "you";
   const change = (to: string) => onLevelChange?.(to as Level);
   if (at === "workspace" && plane !== undefined && workspace !== undefined)
     return (
@@ -147,8 +157,11 @@ export function SettingsTab({
   );
 }
 
+/** Why Project and Workspace are out of reach with no project open (spec #9987 story 79). */
+export const NO_PROJECT = "Open a project to change its settings";
+
 type Switcher = {
-  levels: readonly { id: Level; label: string }[];
+  levels: readonly LevelOffer[];
   onLevelChange: (level: string) => void;
   /** The workspace the tab is about, whose level the search finds in too (#2920). */
   workspace?: string;
@@ -488,7 +501,9 @@ function Shown({
   const elsewhere = useMemo(
     () =>
       everySetting({ plane, workspace, skillStudio }).filter(
-        (one) => one.level !== level && levels.some((offered) => offered.id === one.level),
+        (one) =>
+          one.level !== level &&
+          levels.some((offered) => offered.id === one.level && offered.unavailable === undefined),
       ),
     [plane, workspace, skillStudio, level, levels],
   );
