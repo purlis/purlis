@@ -113,6 +113,17 @@ function UnderAProjectsTheme({ onDone }: { onDone: () => void }) {
 /** What the project has on: none, which doesn't matter while Settings shows. */
 const NONE_ON: ReadonlySet<string> = new Set();
 
+/** One of the project's two settings files, read and saying nothing: what its page is drawn from. */
+const FILE = (which: "shared" | "local") => ({
+  which,
+  file: which === "shared" ? "charter.toml" : "charter.local.toml",
+  exists: which === "shared",
+  text: "",
+  refusals: [],
+  parsed: true,
+  fields: [],
+});
+
 /** The cell's theme, as the story found it drawn. */
 let cell: Theme | null = null;
 /** How many times the core was asked what to draw, and how many of them for the project. */
@@ -133,6 +144,8 @@ const meta = {
     asked.all = 0;
     asked.forTheProject = 0;
     mockIPC((cmd, args) => {
+      if (cmd === "project_settings") return { shared: FILE("shared"), local: FILE("local") };
+      if (cmd === "plane_readiness") return { state: "notChecked", why: "No forge." };
       if (cmd !== "theme_in_force") return null;
       asked.all += 1;
       const at = (args as { at?: unknown } | undefined)?.at ?? null;
