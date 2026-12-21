@@ -25,8 +25,9 @@
 //! **Masked whole, then cut.** A text is masked before it is cut to [`ENTRY_MOST_BYTES`], so a
 //! value the cut would part is masked first. A level-3 reply, gathered in pieces, is gathered
 //! past the cut by more than the longest value remembered and [`SHAPE_REACH`], so a value that
-//! starts before the cut is whole when it is masked; where that much could not be gathered, the
-//! reply is withheld.
+//! starts before the cut is whole when it is masked; where that much could not be gathered, or
+//! what was gathered of a reply that ran over holds a backslash anywhere, the reply is withheld.
+//! So is a reply parted by the next turn beginning before it ended.
 //!
 //! **A cut entry is vouched for only against the values known when it was cut.** What was cut
 //! off is gone, so its kept end could be the head of a value remembered later, which the mask
@@ -60,23 +61,13 @@ pub const CUT_MARK: &str = "\n… the rest is on your computer";
 /// least any shape of [`crate::secretshape`] needs to be found, so a credential that starts
 /// before the cut shows enough of itself for its shape to be masked.
 ///
-/// **It counts bytes as written, not as read through escapes.** A shape is also found spelled
-/// in escapes, read two rounds deep, where one character can take over a hundred bytes, so its
-/// escaped spelling can run further past the cut than this reaches. A reach that covered that
-/// would pass the most a reply is gathered to, so a reply that ran over and holds an escape
-/// near its cut is withheld instead.
+/// **It counts bytes as written, and only for a text with no backslash.** A shape is also read
+/// through a text's backslashes: through its escapes, two rounds deep, where one character can
+/// take over a hundred bytes, and across a backslash that ends a line, with any blanks and line
+/// breaks after it, which read as nothing ([`crate::secretshape`]). Either can stretch a shape
+/// that starts anywhere before the cut past any reach, so a reply that ran over and holds a
+/// backslash anywhere in what was gathered of it is withheld instead.
 pub const SHAPE_REACH: usize = 1024;
-
-/// **Whether `text` holds an escape from [`SHAPE_REACH`] before where it is cut on**: a shape
-/// is found through a text's escapes ([`crate::secretshape::unescaped`], two rounds deep), each
-/// starting with a backslash, so a text with none there is read past the cut as it is written.
-fn escaped_near_the_cut(text: &str) -> bool {
-    let mut from = ENTRY_MOST_BYTES.saturating_sub(CUT_MARK.len().saturating_add(SHAPE_REACH));
-    while !text.is_char_boundary(from) {
-        from -= 1;
-    }
-    text.get(from..).is_some_and(|tail| tail.contains('\\'))
-}
 
 /// The most bytes of a level-3 reply gathered, whatever the longest value remembered.
 const GATHER_MOST: usize = 64 * 1024;
@@ -320,6 +311,9 @@ struct Ring {
     answer: String,
     /// Whether that message ran past what was gathered of it.
     answer_ran_over: bool,
+    /// Whether the next turn began before that message ended, so what follows of it would be
+    /// gathered from its middle: nothing more of it is, and it is kept as withheld.
+    answer_parted: bool,
 }
 
 impl fmt::Debug for Ring {
@@ -470,12 +464,14 @@ impl Turns {
     }
 
     /// **A turn of chat `chat` began in run `run`**: every message sent that waited is
-    /// delivered.
+    /// delivered. A level-3 message heard in part before it began is parted: nothing more of it
+    /// is gathered, and it is kept as withheld when its turn ends.
     pub fn turn_began(&mut self, chat: u32, run: &str) {
         let Some(ring) = self.ring(chat, run) else {
             return;
         };
         ring.turn += 1;
+        ring.answer_parted |= !ring.answer.is_empty() || ring.answer_ran_over;
         ring.answer.clear();
         ring.answer_ran_over = false;
         for held in &mut ring.held {
@@ -531,9 +527,11 @@ impl Turns {
     /// then, to twice [`ENTRY_MOST_BYTES`], the longest value remembered and [`SHAPE_REACH`]
     /// (at most 64 KiB), masked whole, then cut and marked. Once a message runs past what is
     /// gathered, nothing more of it is. A message that ran past what was gathered is withheld
-    /// where, once masked, it does not reach the longest value remembered and [`SHAPE_REACH`]
-    /// past the cut, as a value at the cut could then run on past its end, or where it holds an
-    /// escape near the cut, as a shape spelled in escapes reaches further. Nothing else is kept.
+    /// where what was gathered of it holds a backslash anywhere, as a shape is read through a
+    /// backslash further than any reach, or where, once masked, it does not reach the longest
+    /// value remembered and [`SHAPE_REACH`] past the cut, as a value at the cut could then run on
+    /// past its end. A message parted by the next turn beginning before it ended is withheld,
+    /// and nothing more of it is gathered. Nothing else is kept.
     pub fn heard_over_acp(&mut self, chat: u32, run: &str, at: u64, event: &crate::acp::Event) {
         self.heard_over_acp_as(chat, run, at, event, crate::secrets::seen::longest());
     }
@@ -555,7 +553,7 @@ impl Turns {
                 // Once the reply ran over, nothing more of it is gathered, though a longer value
                 // remembered since would make room: what came after the drop would join the
                 // text across a hole, where a value the hole parts is never found whole.
-                if ring.answer_ran_over {
+                if ring.answer_ran_over || ring.answer_parted {
                     return;
                 }
                 let most = ENTRY_MOST_BYTES
@@ -588,18 +586,21 @@ impl Turns {
                 };
                 let text = std::mem::take(&mut ring.answer);
                 let ran_over = std::mem::take(&mut ring.answer_ran_over);
-                if text.is_empty() {
+                let parted = std::mem::take(&mut ring.answer_parted);
+                let kind = if parted || (ran_over && text.contains('\\')) {
+                    Kind::Withheld
+                } else if text.is_empty() {
                     return;
-                }
-                let kind = match (Kind::Answered { text }).masked() {
-                    Kind::Answered { text }
-                        if ran_over
-                            && (text.len() < ENTRY_MOST_BYTES.saturating_add(reach(longest))
-                                || escaped_near_the_cut(&text)) =>
-                    {
-                        Kind::Withheld
+                } else {
+                    match (Kind::Answered { text }).masked() {
+                        Kind::Answered { text }
+                            if ran_over
+                                && text.len() < ENTRY_MOST_BYTES.saturating_add(reach(longest)) =>
+                        {
+                            Kind::Withheld
+                        }
+                        kind => kind,
                     }
-                    kind => kind,
                 };
                 let turn = ring.turn;
                 ring.keep(at, turn, kind, generation);
