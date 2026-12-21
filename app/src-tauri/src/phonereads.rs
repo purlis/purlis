@@ -858,6 +858,9 @@ mod tests {
                 name: "sh".to_owned(),
                 cwd: Some(cwd.to_path_buf()),
                 persona: persona.map(str::to_owned),
+                // What a persona's sandbox is compiled from is this machine's, which a test
+                // never reaches; these read only what the window tells a phone.
+                unsandboxed: true,
                 ..Default::default()
             };
             held.chats().start(&chat, size).expect("it runs")
