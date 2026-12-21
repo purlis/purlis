@@ -112,6 +112,44 @@ fn a_gitlab_number_is_its_issue() {
     );
 }
 
+/// `!N`, GitLab's own way of writing a merge request, as the pane hands on `PR 7949` or
+/// `MRs 12, 14` (#10155): the request's own page on either forge, never the issue's.
+#[test]
+fn a_request_s_number_is_its_pull_or_merge_request_s_page() {
+    let here = fixture();
+    let pane = here.pane_in(&here.app());
+    let github = links(&[ORIGIN]);
+    assert_eq!(
+        github.resolve(&issue("!7949"), &pane),
+        page("https://github.com/purlis/purlis/pull/7949")
+    );
+    assert_eq!(
+        github.resolve(&issue("purlis/purlis-plane!12"), &pane),
+        page("https://github.com/purlis/purlis-plane/pull/12")
+    );
+    let gitlab = links(&[("origin", "git@gitlab.com:team/sub/app.git")]);
+    assert_eq!(
+        gitlab.resolve(&issue("!5"), &pane),
+        page("https://gitlab.com/team/sub/app/-/merge_requests/5")
+    );
+    assert_eq!(
+        gitlab.resolve(&issue("team/other!7"), &pane),
+        page("https://gitlab.com/team/other/-/merge_requests/7")
+    );
+}
+
+#[test]
+fn a_request_in_a_repo_that_is_no_remote_asks_as_an_issue_there_does() {
+    let here = fixture();
+    let pane = here.pane_in(&here.app());
+    let opening =
+        links(&[ORIGIN]).open(&issue("vercel/next.js!123"), &pane, &Asks::default(), None);
+    assert!(
+        matches!(opening, Opening::Ask { ref shown, .. } if shown == "vercel/next.js!123"),
+        "{opening:?}"
+    );
+}
+
 #[test]
 fn it_opens_as_a_web_address_does_without_asking() {
     let here = fixture();
@@ -268,6 +306,16 @@ fn text_that_is_no_number_or_no_repo_is_no_link() {
         "x/y z#12",
         "x/y#12#13",
         "https://github.com/purlis/purlis#12",
+        "!",
+        "!0",
+        "!012",
+        "!1234567890",
+        "!12a",
+        "purlis!12",
+        "x/y!12#13",
+        "x/y#12!13",
+        "!12!13",
+        "#12!",
     ] {
         assert_eq!(
             links.resolve(&issue(text), &pane),
