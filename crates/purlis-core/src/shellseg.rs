@@ -1689,13 +1689,19 @@ pub(crate) fn met_within<T>(read: impl FnOnce() -> T) -> (T, Met) {
 }
 
 /// `read`, and whether [`lex`] split a word inside a `${…}` while it ran: what
-/// [`on_either_reading`] asks of a reading to judge it again the old way. For tests that hold
-/// a shortcut to a reader's own reports.
-#[cfg(test)]
+/// [`on_either_reading`] asks of a reading to judge it again the old way. For a cache that
+/// reports it again on a hit ([`met_a_split_in_braces`]), and tests that hold a shortcut to a
+/// reader's own reports.
 pub(crate) fn split_in_braces_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
     let _restore = KeepsOuter::new(&SPLIT_IN_BRACES);
     let answer = read();
     (answer, SPLIT_IN_BRACES.get())
+}
+
+/// Reports to the innermost [`on_either_reading`] that a word was split inside a `${…}`, as a
+/// reading kept from before does again on a hit ([`split_in_braces_within`]).
+pub(crate) fn met_a_split_in_braces() {
+    SPLIT_IN_BRACES.set(true);
 }
 
 /// **No `case` is read as the shell reads it while this lives** ([`on_either_reading`]), and
@@ -1855,7 +1861,7 @@ pub fn met_an_unreadable_line() {
 
 /// Reports `unread` to the innermost [`too_deep_within`] again, as a reading kept from before
 /// does.
-fn report(unread: Option<Unread>) {
+pub(crate) fn report_unread(unread: Option<Unread>) {
     match unread {
         Some(Unread::NoEnd) => met_an_unreadable_line(),
         Some(Unread::TooDeep) => met_a_string_too_deep(),
@@ -1931,7 +1937,7 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
             .find(|(text, read, ..)| text == cmd && *read == reading)
             .map(|(_, _, unread, met, readings)| (*unread, *met, readings.clone()))
     }) {
-        report(unread);
+        report_unread(unread);
         met.report();
         return readings;
     }

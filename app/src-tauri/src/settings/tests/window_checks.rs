@@ -38,6 +38,18 @@ const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
     ("sandboxing.rs", "list_grantable_folder"),
     ("sandboxing.rs", "unlist_grantable_folder"),
     ("yoursandbox.rs", "confirm_sandbox_level"),
+    // #10038: the Skill studio's and the Files tree's writes at project or workspace level.
+    ("skillchange.rs", "skill_budget_set"),
+    ("skillchange.rs", "skill_router_choose"),
+    ("skillchange.rs", "skill_pin"),
+    ("skillchange.rs", "skill_grant"),
+    ("piecefiles.rs", "workspace_save_with_the_project"),
+    // #10038: Settings' Dispatch grants table, as its sibling `revoke_sandbox_grant` is.
+    ("dispatchgrants.rs", "add_dispatch_grant"),
+    ("dispatchgrants.rs", "revoke_dispatch_grant"),
+    ("dispatchgrants.rs", "set_dispatch_workspace"),
+    ("dispatchgrants.rs", "revoke_dispatch_to_any"),
+    ("dispatchgrants.rs", "allow_dispatch_to_any"),
 ];
 
 /// The source of a file [`WINDOW_CHECKED_WRITES`] names.
@@ -53,9 +65,18 @@ fn source_of(file: &str) -> &'static str {
         "hibernation.rs" => include_str!("../../hibernation.rs"),
         "chatcard.rs" => include_str!("../../chatcard.rs"),
         "yoursandbox.rs" => include_str!("../../yoursandbox.rs"),
+        "skillchange.rs" => include_str!("../../skillchange.rs"),
+        "piecefiles.rs" => include_str!("../../piecefiles.rs"),
+        "dispatchgrants.rs" => include_str!("../../dispatchgrants.rs"),
         other => panic!("the table names {other}, which this test does not read"),
     }
 }
+
+/// A body's opening and closing brace, spelled by their code points (which balance), so no
+/// literal here holds a lone brace: `the_local_layer_has_one_reader` counts the braces of a
+/// line, string and char literals included (#10060).
+const OPEN: char = '\u{7b}';
+const CLOSE: char = '\u{7d}';
 
 /// The text of command `name` in `source`, from its `fn` line to its closing brace.
 fn command_text<'a>(source: &'a str, name: &str) -> &'a str {
@@ -65,8 +86,33 @@ fn command_text<'a>(source: &'a str, name: &str) -> &'a str {
         .or_else(|| source.find(&format!("pub(crate) async fn {name}(")))
         .unwrap_or_else(|| panic!("no command {name} found"));
     let rest = &source[start..];
-    let end = rest.find("\n}\n").unwrap_or(rest.len());
+    let end = rest.find(&format!("\n{CLOSE}\n")).unwrap_or(rest.len());
     &rest[..end]
+}
+
+/// The parameter list of the `fn` that `signature` starts with, between its `(` and the `)`
+/// that closes it, and the rest after that `)`. Ends at the body's brace, so a command with no
+/// return type is read as one with one is.
+fn parameters_of(signature: &str) -> Option<(&str, &str)> {
+    let head = &signature[..signature.find(OPEN)?];
+    // After the name: a `pub(crate)` before it has a paren of its own.
+    let name = head.find("fn ").map_or(0, |at| at + 3);
+    let open = name + head[name..].find('(')?;
+    let mut depth = 0usize;
+    for (at, c) in head[open..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    let close = open + at;
+                    return Some((&head[open + 1..close], &signature[close + 1..]));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Every command declared in `source`, by name, with its parameter list.
@@ -79,23 +125,292 @@ fn commands_in(source: &str) -> Vec<(&str, &str)> {
             let at = after.find("fn ")? + 3;
             let rest = &after[at..];
             let name = &rest[..rest.find('(')?];
-            let params = &rest[..rest.find(") ->").or_else(|| rest.find(")\n"))?];
+            let (params, _) = parameters_of(rest)?;
             Some((name, params))
         })
         .collect()
 }
 
+/// The words of `text`: its runs of letters, digits and `_`.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+}
+
+/// **Every type that carries a project** in `sources`: `PlaneId`, and each struct or enum a
+/// window can send (it derives `Deserialize`) with a field (or a variant's) of one of them, or
+/// an `Option`, a `Box` or an `Arc` of one (`ThemeAt`, `OpenProject`), to a fixed point, so a
+/// type holding a type holding a `PlaneId` carries one too. A type that only keys or lists
+/// projects (`HashMap<PlaneId, _>`) carries none, and nor does the app's own state, which no
+/// window sends (`Planes`).
+fn types_carrying_a_project<'a>(sources: &[&'a str]) -> std::collections::BTreeSet<&'a str> {
+    let mut definitions: Vec<(&str, &str)> = Vec::new();
+    for source in sources {
+        for keyword in ["struct ", "enum "] {
+            let mut rest = *source;
+            while let Some(at) = rest.find(keyword) {
+                let start = source.len() - rest.len();
+                let line_start = start + rest[..at].rfind('\n').map_or(0, |n| n + 1);
+                let line = &source[line_start..start + at];
+                let after = &rest[at + keyword.len()..];
+                rest = after;
+                // Only a definition: what comes before the keyword on its line is a visibility,
+                // never a comment's words.
+                let visibility = line.trim();
+                if !(visibility.is_empty() || visibility.starts_with("pub")) {
+                    continue;
+                }
+                if !attributes_above(&source[..line_start]).contains("Deserialize") {
+                    continue;
+                }
+                let Some(name) = words(after).next() else {
+                    continue;
+                };
+                definitions.push((name, body_of(&after[name.len()..])));
+            }
+        }
+    }
+    let mut carrying = std::collections::BTreeSet::from(["PlaneId"]);
+    loop {
+        let before = carrying.len();
+        for (name, body) in &definitions {
+            if fields_of(body).iter().any(|field| carrying.contains(field)) {
+                carrying.insert(*name);
+            }
+        }
+        if carrying.len() == before {
+            return carrying;
+        }
+    }
+}
+
+/// The doc comment and attributes just above a definition, from the text `before` its line:
+/// the lines back to a blank one or the end of the item before.
+fn attributes_above(before: &str) -> &str {
+    let mut from = before.len();
+    for line in before.lines().rev() {
+        let trimmed = line.trim();
+        let ends_an_item = trimmed.ends_with([';', OPEN, CLOSE])
+            && !(trimmed.starts_with('#') || trimmed.starts_with('/'));
+        if trimmed.is_empty() || ends_an_item {
+            break;
+        }
+        from = before[..from].rfind(line).unwrap_or(0);
+    }
+    &before[from..]
+}
+
+/// A definition's body, from the text after its name: a tuple or unit struct's up to its `;`,
+/// a braced one's up to the brace that closes it, so a `;` in a field's comment or an array's
+/// length does not end it, and an indented one ends where it does.
+fn body_of(after: &str) -> &str {
+    let open = after.find(OPEN).unwrap_or(after.len());
+    if let Some(semi) = after[..open].find(';') {
+        return &after[..semi];
+    }
+    let mut depth = 0usize;
+    for (at, c) in after.char_indices().skip_while(|(at, _)| *at < open) {
+        match c {
+            OPEN => depth += 1,
+            CLOSE => {
+                depth -= 1;
+                if depth == 0 {
+                    return &after[..at];
+                }
+            }
+            _ => {}
+        }
+    }
+    after
+}
+
+/// The type of each field of a definition's `body` that is one type, or an `Option` of one,
+/// by its name (`crate::planes::PlaneId` is `PlaneId`), a `Box` or an `Arc` of one too. A field is a `name: Type` or an item
+/// of a tuple's parens, so a variant's name (`Project` of a `GrantLevel`) is none. Fields part
+/// at a line, a `,`, a paren or a brace outside any `<…>`, so a map's `HashMap<PlaneId, Held>`
+/// stays one field of three types. Comments and attributes are left out.
+fn fields_of(body: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let (mut angle, mut tuple) = (0usize, 0usize);
+    for line in body.lines() {
+        let line = &line[..line.find("//").unwrap_or(line.len())];
+        if line.trim().starts_with('#') {
+            continue;
+        }
+        let mut from = 0;
+        for (at, c) in line.char_indices() {
+            match c {
+                '<' => angle += 1,
+                '>' => angle = angle.saturating_sub(1),
+                '(' if angle == 0 => {
+                    tuple += 1;
+                    from = at + 1;
+                }
+                OPEN if angle == 0 => from = at + 1,
+                ',' | ')' | CLOSE if angle == 0 => {
+                    items.push((&line[from..at], tuple > 0));
+                    if c == ')' {
+                        tuple = tuple.saturating_sub(1);
+                    }
+                    from = at + 1;
+                }
+                _ => {}
+            }
+        }
+        items.push((&line[from..], tuple > 0));
+    }
+    items
+        .into_iter()
+        .filter_map(|(item, in_a_tuple)| {
+            let ty = match item.find(':') {
+                Some(at) if !item[at..].starts_with("::") => &item[at + 1..],
+                _ if in_a_tuple => item,
+                _ => return None,
+            };
+            let mut types = words(ty)
+                .filter(|word| word.starts_with(char::is_uppercase))
+                .filter(|word| !matches!(*word, "Option" | "Box" | "Arc"));
+            let one = types.next()?;
+            types.next().is_none().then_some(one)
+        })
+        .collect()
+}
+
+/// Whether the body of `command`, a command's text from its `fn` line, opens with the window
+/// check: its first statement is the call of [`written_from`](super::written_from) on the
+/// calling window, or, for an optional place, `if let Some(at) = &at` whose first statement
+/// that call is.
+fn opens_with_the_window_check(command: &str) -> bool {
+    let Some((params, after)) = parameters_of(command) else {
+        return false;
+    };
+    let Some(open) = after.find(OPEN) else {
+        return false;
+    };
+    let call = "crate::settings::written_from(&window, ";
+    let body = after[open + 1..].trim_start();
+    let first = match body.strip_prefix("if let Some(") {
+        Some(rest) => {
+            let Some((name, rest)) = rest.split_once(") = &") else {
+                return false;
+            };
+            let Some(rest) = rest.strip_prefix(name) else {
+                return false;
+            };
+            let Some(rest) = rest.trim_start().strip_prefix(OPEN) else {
+                return false;
+            };
+            rest.trim_start()
+        }
+        None => body,
+    };
+    params.contains("window: tauri::Window") && first.starts_with(call)
+}
+
+/// #10038: the scan reads a command whose `fn` line has no return type, which ended its
+/// parameters only at `) ->` or a `)` at a line's end before, and so skipped it.
+#[test]
+fn the_scan_reads_a_command_with_no_return_type() {
+    let source = concat!(
+        "#[tauri::",
+        "command]\npub async fn repos_view_closed(plane: PlaneId, open: bool) {}\n",
+        "#[tauri::",
+        "command]\npub fn other(\n    plane: PlaneId,\n) -> Result<(), String> {\n    Ok(())\n}\n",
+    );
+    assert_eq!(
+        commands_in(source),
+        vec![
+            ("repos_view_closed", "plane: PlaneId, open: bool"),
+            ("other", "\n    plane: PlaneId,\n"),
+        ]
+    );
+}
+
+/// #10038: a command that carries its project in a struct the window sends
+/// (`at: Option<ThemeAt>`) names a project as one taking a `PlaneId` does, and so does a struct
+/// holding that struct; the app's own state, which no window sends, does not.
+#[test]
+fn a_type_holding_a_plane_id_carries_a_project_and_so_does_one_holding_it() {
+    let source = concat!(
+        "#[derive(Deserialize)]\npub struct ThemeAt {\n    pub plane: crate::planes::PlaneId,\n    \
+         pub workspace: Option<String>,\n}\n",
+        "/// Wider.\n#[derive(Debug, Deserialize)]\npub struct Wider {\n    pub at: ThemeAt,\n}\n",
+        "#[derive(Deserialize)]\npub struct OpenProject(Option<PlaneId>);\n",
+        "#[derive(Deserialize)]\npub struct Elsewhere {\n    pub name: String,\n}\n",
+        "#[derive(\n    Deserialize,\n)]\npub enum Placed {\n    Here(Wider),\n    Nowhere,\n}\n",
+        "#[derive(Deserialize)]\npub enum Named {\n    Wider { id: String },\n    ThemeAt(String),\n    \
+         Placed,\n}\n",
+        "/// A struct named in a comment PlaneId is no definition.\n",
+        "#[derive(Deserialize)]\npub struct Keyed {\n    held: Mutex<HashMap<PlaneId, Held>>,\n}\n",
+        "#[derive(Deserialize)]\npub struct Listed {\n    /// The PlaneId of it.\n    pub of: \
+         Vec<String>, // see: PlaneId\n}\n",
+        "#[derive(Deserialize)]\npub struct Late {\n    /// The key; or none.\n    pub key: [u8; \
+         32],\n    pub plane: PlaneId,\n}\n",
+        "#[derive(Deserialize)]\npub struct Boxed {\n    pub at: Box<ThemeAt>,\n}\n",
+        "mod inner {\n    #[derive(Deserialize)]\n    pub struct Indented {\n        pub plane: \
+         Arc<PlaneId>,\n    }\n}\n",
+        "#[derive(Debug, Default)]\npub struct Planes {\n    open: PlaneId,\n    gate: Arc<Gate>,\n}\n",
+    );
+    assert_eq!(
+        types_carrying_a_project(&[source]),
+        std::collections::BTreeSet::from([
+            "Boxed",
+            "Indented",
+            "Late",
+            "OpenProject",
+            "PlaneId",
+            "Placed",
+            "ThemeAt",
+            "Wider",
+        ])
+    );
+}
+
+/// #10038: the window check is the command's first statement, so nothing is read or written
+/// for a window that does not show the project before it is refused.
+#[test]
+fn the_window_check_counts_only_as_the_first_statement() {
+    let first = "pub async fn a(\n    window: tauri::Window,\n    plane: PlaneId,\n) -> \
+                 Result<(), String> {\n    crate::settings::written_from(&window, \
+                 &plane)?;\n    Ok(())\n}";
+    let second = "pub async fn b(\n    window: tauri::Window,\n    plane: PlaneId,\n) -> \
+                  Result<(), String> {\n    let held = planes.held(&plane)?;\n    \
+                  crate::settings::written_from(&window, &plane)?;\n    Ok(())\n}";
+    let restricted = "pub(crate) async fn e(\n    window: tauri::Window,\n    plane: PlaneId,\n) \
+                      -> Result<(), String> {\n    crate::settings::written_from(&window, \
+                      &plane)?;\n    Ok(())\n}";
+    let optional = "pub async fn c(window: tauri::Window, at: Option<ThemeAt>) {\n    if let \
+                    Some(at) = &at {\n        crate::settings::written_from(&window, \
+                    &at.plane)?;\n    }\n}";
+    let no_window = "pub async fn d(plane: PlaneId) {\n    \
+                     crate::settings::written_from(&window, &plane)?;\n}";
+    let guarded = "pub async fn f(window: tauri::Window, plane: PlaneId) {\n    if false {\n        \
+                   crate::settings::written_from(&window, &plane)?;\n    }\n}";
+    let other_option = "pub async fn g(window: tauri::Window, at: Option<ThemeAt>) {\n    if let \
+                        Some(x) = &other {\n        crate::settings::written_from(&window, \
+                        &x.plane)?;\n    }\n}";
+    assert_eq!(
+        [
+            first,
+            second,
+            optional,
+            no_window,
+            restricted,
+            guarded,
+            other_option
+        ]
+        .map(opens_with_the_window_check),
+        [true, false, true, false, true, false, false]
+    );
+}
+
 /// #10003: a Project or Workspace settings write that does not take the calling window, or
-/// takes it and never asks the window check, is caught here.
+/// takes it and does not ask the window check first, is caught here.
 #[test]
 fn every_project_and_workspace_settings_write_takes_the_calling_window_and_checks_it() {
     let unchecked: Vec<&str> = WINDOW_CHECKED_WRITES
         .iter()
-        .filter(|(file, name)| {
-            let text = command_text(source_of(file), name);
-            !(text.contains("window: tauri::Window")
-                && text.contains("settings::written_from(&window, "))
-        })
+        .filter(|(file, name)| !opens_with_the_window_check(command_text(source_of(file), name)))
         .map(|(_, name)| *name)
         .collect();
     assert!(
@@ -193,6 +508,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     ),
     ("blockedsave.rs", "opens a file", &["open_blocked_file"]),
     ("blockways.rs", "tells a chat", &["tell_chat_blocked"]),
+    (
+        "branchwatch.rs",
+        "the window's watch on branches",
+        &["branch_watch"],
+    ),
     (
         "browserproof.rs",
         "a chat's browser",
@@ -316,23 +636,25 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "keep_dispatch_blocked",
             "never_dispatch",
             "dispatch_standing",
-            "lift_dispatch_never",
-            "allow_dispatch_to_any",
-            "revoke_dispatch_to_any",
             "decline_project_dispatch",
             "accept_project_dispatch",
-            "give_back_dispatch",
-            "remove_dormant_dispatch",
             "allow_dispatch_anywhere",
-            "set_dispatch_workspace",
             "accept_project_dispatch_in",
             "decline_project_dispatch_in",
-            "add_dispatch_grant",
             "dispatch_grants",
-            "revoke_dispatch_grant",
             "dispatch_arrival",
             "answer_dispatch_arrival",
             "dispatch_gone_told",
+        ],
+    ),
+    (
+        "dispatchgrants.rs",
+        "Settings' Dispatch grants table: a never lifted, a set-aside grant given back or \
+         removed; not named by #10038, left for a ruling",
+        &[
+            "lift_dispatch_never",
+            "give_back_dispatch",
+            "remove_dormant_dispatch",
         ],
     ),
     (
@@ -379,9 +701,16 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "project_theme",
             "project_theme_drawn",
             "project_icons_drawn",
+            "theme_in_force",
+            "theme_in_force_at",
         ],
     ),
-    ("findfiles.rs", "the window's search", &["find_files_end"]),
+    (
+        "filewatch.rs",
+        "the window's watch on files",
+        &["files_watch"],
+    ),
+    ("findfiles.rs", "the window's search", &["find_files"]),
     (
         "finished.rs",
         "finished tasks",
@@ -663,6 +992,16 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "pane_links.rs",
+        "a pane's links: reads, or opens one",
+        &[
+            "pane_link_resolve",
+            "pane_link_open",
+            "pane_link_file",
+            "pane_link_runner_file",
+        ],
+    ),
+    (
         "piecefiles.rs",
         "files and branches",
         &[
@@ -684,11 +1023,6 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "reveal_branch_path",
         ],
     ),
-    (
-        "piecefiles.rs",
-        "Files tree act, follow-up #10038",
-        &["workspace_save_with_the_project"],
-    ),
     ("pin.rs", "a workspace's pins", &["plane_pin"]),
     (
         "pinproposals.rs",
@@ -706,6 +1040,16 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "keep_project_nevers",
             "seal_unvouched_project_nevers",
         ],
+    ),
+    (
+        "poolprofiles.rs",
+        "reads, and writes nothing",
+        &["pool_profiles"],
+    ),
+    (
+        "poolprofiles.rs",
+        "a pool's record on this machine: the project names only the default it starts from",
+        &["pool_profile_add", "pool_profile_remove"],
     ),
     (
         "poolsetuptab.rs",
@@ -820,6 +1164,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["repos_model", "folder_why_kept"],
     ),
     (
+        "reposmodel.rs",
+        "the window's own state",
+        &["repos_view_closed"],
+    ),
+    (
         "routergrade.rs",
         "Skill studio",
         &[
@@ -901,11 +1250,7 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "save_repo",
         ],
     ),
-    (
-        "searchfiles.rs",
-        "the window's search",
-        &["search_files_end"],
-    ),
+    ("searchfiles.rs", "the window's search", &["search_files"]),
     (
         "secretasks.rs",
         "the person's answer to an ask: a consent, not a setting",
@@ -970,16 +1315,6 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "skill_routers",
             "skill_budget_preview",
             "skill_router_reads_prompts",
-        ],
-    ),
-    (
-        "skillchange.rs",
-        "Skill studio act, not a Settings page, follow-up #10038",
-        &[
-            "skill_grant",
-            "skill_pin",
-            "skill_router_choose",
-            "skill_budget_set",
         ],
     ),
     (
@@ -1111,6 +1446,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "specimen.rs",
+        "draws a theme, and writes nothing",
+        &["theme_specimen"],
+    ),
+    (
         "staleclones.rs",
         "fixes a clone",
         &["stale_clones", "fix_stale_clone"],
@@ -1177,6 +1517,18 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "theme_copy_to_machine",
         ],
     ),
+    (
+        "themegallery.rs",
+        "reads, and writes nothing",
+        &["theme_gallery", "theme_card_drawn"],
+    ),
+    (
+        "themegallery.rs",
+        "a theme folder of the person's own, on this machine",
+        &["theme_duplicate"],
+    ),
+    ("themegallery.rs", "opens a folder", &["theme_open_folder"]),
+    ("themegallery.rs", "starts a chat", &["theme_chat"]),
     (
         "todos.rs",
         "todos",
@@ -1254,6 +1606,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         "windows.rs",
         "which window shows a project",
         &["move_projects", "show_window_holding"],
+    ),
+    (
+        "windows.rs",
+        "asks the holder window to show Settings over it: writes no setting, and refuses another project's window",
+        &["ask_settings_in_holder"],
     ),
     (
         "workitem.rs",
@@ -1383,8 +1740,9 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// Every command in this crate's sources that takes a `PlaneId`, as (file under `src/`,
-/// name). Test modules are left out: their stand-ins share a real command's name.
+/// Every command in this crate's sources that takes a project, a `PlaneId` or a type carrying
+/// one ([`types_carrying_a_project`]), as (file under `src/`, name). Test modules are left
+/// out: their stand-ins share a real command's name.
 fn commands_naming_a_project() -> Vec<(String, String)> {
     fn walk(dir: &std::path::Path, src: &std::path::Path, found: &mut Vec<(String, String)>) {
         let mut entries: Vec<_> = std::fs::read_dir(dir)
@@ -1412,20 +1770,24 @@ fn commands_naming_a_project() -> Vec<(String, String)> {
                 .components()
                 .map(|part| part.as_os_str().to_string_lossy().into_owned())
                 .collect();
-            let file = file.join("/");
             let source = std::fs::read_to_string(&path).expect("a source file reads");
-            found.extend(
-                commands_in(&source)
-                    .into_iter()
-                    .filter(|(_, params)| params.contains("PlaneId"))
-                    .map(|(command, _)| (file.clone(), command.to_owned())),
-            );
+            found.push((file.join("/"), source));
         }
     }
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut found = Vec::new();
-    walk(&src, &src, &mut found);
-    found
+    let mut sources = Vec::new();
+    walk(&src, &src, &mut sources);
+    let carrying =
+        types_carrying_a_project(&sources.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>());
+    sources
+        .iter()
+        .flat_map(|(file, source)| {
+            commands_in(source)
+                .into_iter()
+                .filter(|(_, params)| words(params).any(|word| carrying.contains(word)))
+                .map(|(command, _)| (file.clone(), command.to_owned()))
+        })
+        .collect()
 }
 
 /// #10003: every command of the app that names a project is a write the table checks or one

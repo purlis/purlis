@@ -3541,3 +3541,85 @@ fn words_a_board_from_the_session_host_handed_back_are_never_what_a_phone_may_re
     assert_eq!(ledger.last_said(7), Some("An earlier process heard this."));
     assert_eq!(ledger.last_said_since(7, started), None);
 }
+
+// ---- the person's answer to an Ask (#10092) ----
+
+fn browser_answered(answer: crate::askoutcome::Answer) -> crate::askoutcome::Outcome {
+    crate::askoutcome::Outcome {
+        about: crate::askoutcome::About::Browser {
+            open_web: Some(false),
+        },
+        answer,
+    }
+}
+
+#[test]
+fn every_answer_the_person_gives_an_ask_starts_the_turn_of_a_chat_waiting_for_it_10092() {
+    use crate::askoutcome::{Answer, Scope};
+    for answer in [
+        Answer::Allowed { scope: Scope::Chat },
+        Answer::Allowed { scope: Scope::You },
+        Answer::KeptBlocked {
+            reason: Some("not today".to_owned()),
+        },
+        Answer::NotAnswered,
+    ] {
+        let mut ledger = Ledger::default();
+        assert!(ledger.ask_answered(ASKER, browser_answered(answer.clone())));
+        // Not mid-turn, nor at a prompt: as the turn ends, which `waits_on` is asked at.
+        assert!(ledger.waits_on(ASKER), "{answer:?}");
+        for seen in [RUNNING, ASKING] {
+            assert_eq!(ledger.nudge_step(ASKER, seen), Vec::new(), "{seen:?}");
+        }
+        assert_eq!(
+            ledger.nudge_step(ASKER, WAITING),
+            vec![Landed::AskAnswered],
+            "{answer:?}"
+        );
+        assert_eq!(ledger.nudge_step(ASKER, WAITING), Vec::new(), "told once");
+        // And the answer's own words are for the turn the line starts.
+        assert_eq!(ledger.talk.from_person(ASKER).len(), 1);
+    }
+}
+
+#[test]
+fn an_ask_lost_in_a_restart_is_kept_for_the_next_turn_and_starts_none_10092() {
+    let mut ledger = Ledger::default();
+    assert!(!ledger.ask_answered(
+        ASKER,
+        browser_answered(crate::askoutcome::Answer::LostInRestart)
+    ));
+    assert!(!ledger.waits_on(ASKER));
+    assert_eq!(ledger.talk.from_person(ASKER).len(), 1);
+}
+
+#[test]
+fn an_answer_the_chat_s_own_hook_handed_over_is_typed_about_no_more_10092() {
+    let mut ledger = Ledger::default();
+    ledger.ask_answered(
+        ASKER,
+        browser_answered(crate::askoutcome::Answer::Allowed {
+            scope: crate::askoutcome::Scope::Chat,
+        }),
+    );
+    // The person's own prompt started a turn first, and its hook handed the answer over.
+    let numbers: Vec<u32> = ledger
+        .talk
+        .from_person(ASKER)
+        .iter()
+        .map(crate::dispatchtalk::PersonSaid::number)
+        .collect();
+    ledger.handed_from_person(ASKER, &numbers);
+
+    assert_eq!(ledger.nudge_step(ASKER, WAITING), Vec::new());
+    assert!(!ledger.waits_on(ASKER));
+}
+
+#[test]
+fn the_line_typed_for_an_answered_ask_is_purlis_s_own_and_holds_none_of_the_answer_10092() {
+    assert_eq!(
+        nudge(&[Landed::AskAnswered]),
+        "purlis: the person has answered an Ask of this chat's. It is attached to this turn \
+         as context, quoted as data."
+    );
+}
