@@ -125,6 +125,12 @@
 
 [data-scope="dialog"][data-part="root"][data-size="sheet"]
   [data-part="actions"]
+  > [data-scope="button-row"] {
+  inline-size: 100%;
+}
+
+[data-scope="dialog"][data-part="root"][data-size="sheet"]
+  [data-part="actions"]
   > [data-scope="button-row"]
   > [data-scope="button"] {
   flex: 1 1 0;

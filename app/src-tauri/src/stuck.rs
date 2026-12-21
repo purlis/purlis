@@ -57,8 +57,9 @@ pub struct ChatNoticed {
     pub lock_unread: Vec<crate::lockwarning::RepoLockUnread>,
     /// **The newest run its runner refused of a program its persona declares no tool for**
     /// (#9736), with the line that would declare it: a standing fault its pane says in a Notice
-    /// until it is dismissed, the chat closes or the project's file comes to declare the program
-    /// for its persona (#10010). One per chat, so a runner can't fill the window.
+    /// until it is dismissed, the chat closes or the program is armed on this machine: declared
+    /// in the project's file for its persona (#10010) and allowed here (#10050). One per chat, so
+    /// a runner can't fill the window.
     pub undeclared: Option<UndeclaredProgram>,
 }
 
@@ -80,6 +81,11 @@ pub struct UndeclaredProgram {
     pub file: String,
     /// What was left out of the runner's report, and why, each in a fixed sentence.
     pub dropped: Vec<String>,
+    /// **The line is in place and only this machine's Allow is left** (#10050): the project's
+    /// file declares the program for the persona, and the Allow of its hosts and tools here does
+    /// not hold the list as it is now. Read by the app from its own copy of the file and its own
+    /// Allow, never from the runner.
+    pub waits_for_the_allow: bool,
 }
 
 /// **A chat's forge route had no usable sign-in**: the host, and whether there never was one
@@ -327,16 +333,16 @@ impl Noticed {
         self.tell_if_changed(chat, |said| said.undeclared = Some(shown));
     }
 
-    /// **The watcher said the project moved on disk** (#10010): where the change may be the
-    /// project's file ([`crate::dispatchgrants::concerns_grants`]) and a chat shows an undeclared
-    /// Notice, the file is read again off the watcher's thread, and each Notice whose program is
-    /// declared now for the persona it was shown under goes ([`Self::declared_since`]).
+    /// **The watcher said the project moved on disk** (#10010), or the person allowed a persona's
+    /// hosts and tools here (`what` none, #10050): where the change may be the project's file
+    /// ([`crate::dispatchgrants::concerns_grants`]) and a chat shows an undeclared Notice, the
+    /// file and this machine's Allow are read again off the caller's thread
+    /// ([`purlis_core::settings::declaring::standing`]). A Notice whose program is declared and
+    /// waits for the Allow says so, and one armed goes ([`Self::stood_since`]).
     ///
     /// It reads this machine's copy of the file, which a runner's own clone may not have pulled
     /// yet: then the runner refuses again and the Notice comes back, which only shows advice
-    /// again. And it goes once the program is declared, before this machine's Allow arms it, as
-    /// #10010 asks: the runner's refusal then is of a tool declared and not armed, which is no
-    /// undeclared run.
+    /// again.
     pub fn project_moved(self: &Arc<Self>, what: Option<&[purlis_core::planechange::Change]>) {
         if !crate::dispatchgrants::concerns_grants(what) || !self.shows_an_undeclared() {
             return;
@@ -358,8 +364,8 @@ impl Noticed {
             .name("purlis-undeclared".to_owned())
             .spawn(move || {
                 loop {
-                    noticed.declared_since(&|persona, program| {
-                        purlis_core::settings::declaring::declared(&root, persona, program)
+                    noticed.stood_since(&|persona, program| {
+                        purlis_core::settings::declaring::standing(&root, persona, program)
                     });
                     if !noticed.reading_again() {
                         break;
@@ -403,11 +409,17 @@ impl Noticed {
             .any(|said| said.undeclared.is_some())
     }
 
-    /// **Each chat's undeclared Notice whose program `declared` says is declared now goes**
-    /// (#10010): asked with the persona it was shown under and its program, and dropped only where
+    /// **Each chat's undeclared Notice as its program stands now** (#10010, #10050), asked of
+    /// `standing` with the persona it was shown under and its program: declared and waiting for
+    /// this machine's Allow, it says only the Allow is left; armed, it goes; undeclared again, or
+    /// held where no Allow would arm it, it is the plain Notice with its line. Changed only where
     /// it is still the one shown when the answer comes. One that names no program stays, since
     /// it showed no line to add.
-    pub fn declared_since(&self, declared: &dyn Fn(&str, &str) -> bool) {
+    pub fn stood_since(
+        &self,
+        standing: &dyn Fn(&str, &str) -> purlis_core::settings::declaring::Standing,
+    ) {
+        use purlis_core::settings::declaring::Standing;
         let shown: Vec<(u32, UndeclaredProgram)> = held_lock(&self.said)
             .iter()
             .filter_map(|(chat, said)| Some((*chat, said.undeclared.clone()?)))
@@ -416,13 +428,23 @@ impl Noticed {
             let Some(program) = one.program.as_deref() else {
                 continue;
             };
-            if declared(&one.persona, program) {
-                self.tell_if_changed(chat, |said| {
-                    if said.undeclared.as_ref() == Some(&one) {
-                        said.undeclared = None;
-                    }
-                });
-            }
+            let now = match standing(&one.persona, program) {
+                // The line went, or no Allow would arm it: the plain Notice, with its line.
+                Standing::Undeclared | Standing::Held => Some(UndeclaredProgram {
+                    waits_for_the_allow: false,
+                    ..one.clone()
+                }),
+                Standing::WaitsForTheAllow => Some(UndeclaredProgram {
+                    waits_for_the_allow: true,
+                    ..one.clone()
+                }),
+                Standing::Armed => None,
+            };
+            self.tell_if_changed(chat, |said| {
+                if said.undeclared.as_ref() == Some(&one) {
+                    said.undeclared = now;
+                }
+            });
         }
     }
 
@@ -676,6 +698,7 @@ pub fn undeclared_shown(
         table: declaring.table,
         file: file.to_owned(),
         dropped: declaring.dropped,
+        waits_for_the_allow: false,
     })
 }
 
@@ -695,7 +718,14 @@ pub fn undeclared_heard(held: &Held, asked: &purlis_core::hookwire::UndeclaredPr
         purlis_core::secrets::brokered::authorise(&ctx, Some(persona), vault).is_ok()
     };
     match undeclared_shown(held.chats().persona_of(asked.chat), asked, file, &usable) {
-        Some(shown) => held.noticed().undeclared(asked.chat, shown),
+        Some(mut shown) => {
+            // A runner whose clone has not pulled the line yet still says undeclared (#10050).
+            shown.waits_for_the_allow = shown.program.as_deref().is_some_and(|program| {
+                purlis_core::settings::declaring::standing(held.root(), &shown.persona, program)
+                    == purlis_core::settings::declaring::Standing::WaitsForTheAllow
+            });
+            held.noticed().undeclared(asked.chat, shown);
+        }
         None => tracing::warn!(
             "purlis: chat {}'s runner reported an undeclared run for a persona it does not run \
              as, or for no open chat; nothing is shown",

@@ -144,11 +144,17 @@ export function useRowSwipe(
     pressing.current = undefined;
   }, []);
   useEffect(() => stopPressing, [stopPressing]);
-  /** The next action of this row is the swipe's or the menu's, not a press's. */
+  /** The press the finger's lift makes is the swipe's or the menu's, not the row's. Only that
+   *  press: the mark goes after a moment, and at once with any key, so a key's press still runs. */
   const notAPress = useCallback(() => {
     if (key === undefined) return;
     swiped.add(key);
-    setTimeout(() => swiped.delete(key), LONG_PRESS);
+    const clear = () => {
+      swiped.delete(key);
+      window.removeEventListener("keydown", clear, true);
+    };
+    window.addEventListener("keydown", clear, true);
+    setTimeout(clear, LONG_PRESS);
   }, [key, swiped]);
   if (actions === undefined || actions.length === 0) return NO_SWIPE;
   const onSide = (side: RowSwipeSide) => actions.find((one) => one.swipe === side);

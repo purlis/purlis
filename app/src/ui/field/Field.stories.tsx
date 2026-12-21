@@ -291,13 +291,16 @@ export const TouchBesideAButton: Story = {
     <div
       style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", inlineSize: "22rem" }}
     >
-      <Held
-        type="search"
-        size="touch"
-        icon={<Search aria-hidden="true" />}
-        aria-label="Search chats"
-        placeholder="Search chats"
-      />
+      {/* The field takes the room the button's words leave. */}
+      <div style={{ flex: "1 1 0", minInlineSize: 0 }}>
+        <Held
+          type="search"
+          size="touch"
+          icon={<Search aria-hidden="true" />}
+          aria-label="Search chats"
+          placeholder="Search chats"
+        />
+      </div>
       <Button size="touch">Cancel</Button>
     </div>
   ),

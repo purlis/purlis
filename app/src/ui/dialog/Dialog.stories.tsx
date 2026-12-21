@@ -186,13 +186,13 @@ export const ASheet: Story = {
     await answersInPlace(sheet, ["Cancel", "Send reply"]);
     const reply = page.getByRole("textbox", { name: "Reply" });
     await untilFocused(() => reply, "A sheet: the keyboard starts in Reply");
-    expectFocusInSight();
-    // On the bottom edge, across the whole width, once it has risen.
+    // On the bottom edge, across the whole width, once it has risen; its field in sight then.
     await waitFor(() => {
       const box = sheet.getBoundingClientRect();
       expect(Math.abs(box.bottom - window.innerHeight)).toBeLessThan(1);
       expect(Math.abs(box.width - document.documentElement.clientWidth)).toBeLessThan(1);
     });
+    expectFocusInSight();
     const cancel = page.getByRole("button", { name: "Cancel" });
     const send = page.getByRole("button", { name: "Send reply" });
     for (const answer of [cancel, send])
@@ -200,6 +200,11 @@ export const ASheet: Story = {
     await expect(
       Math.abs(cancel.getBoundingClientRect().width - send.getBoundingClientRect().width),
     ).toBeLessThan(1);
+    // Sharing the width: each takes nearly half of it.
+    for (const answer of [cancel, send])
+      await expect(answer.getBoundingClientRect().width).toBeGreaterThan(
+        sheet.getBoundingClientRect().width / 3,
+      );
     await pictureNow();
     await userEvent.tab();
     await expect(cancel).toHaveFocus();

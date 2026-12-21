@@ -117,6 +117,15 @@ async fn let_in(
     home_end: DuplexStream,
     identity: &Identity,
 ) -> Option<impl AsyncRead + AsyncWrite + Unpin + use<>> {
+    let_in_speaking(home_end, identity, 1).await
+}
+
+/// [`let_in`], by a home that speaks the client protocol up to `1.minor`.
+async fn let_in_speaking(
+    home_end: DuplexStream,
+    identity: &Identity,
+    minor: u16,
+) -> Option<impl AsyncRead + AsyncWrite + Unpin + use<>> {
     let mut link = home_link::answer(home_end, identity, None).await.ok()?;
     let proof = link.heard().await.ok()?;
     let device = PhoneKey::read(
@@ -129,7 +138,7 @@ async fn let_in(
         return None;
     }
     let (inside, _heard) = link.admit(Liveness::default()).await.ok()?;
-    let speaks = Speaks::new([Version { major: 1, minor: 1 }]);
+    let speaks = Speaks::new([Version { major: 1, minor }]);
     let (_, io) = version::answer_to(inside, &speaks, purlis_client_protocol::MAGIC)
         .await
         .ok()?;
@@ -614,3 +623,6 @@ fn an_action_id_is_a_ulid() {
     assert!(id.chars().all(|one| "0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(one)));
     assert_ne!(id, crate::client::ulid().unwrap());
 }
+
+#[path = "client_read_tests.rs"]
+mod reads;

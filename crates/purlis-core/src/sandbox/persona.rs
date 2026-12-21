@@ -499,6 +499,29 @@ pub fn tools_in_force_here(
         .unwrap_or_default()
 }
 
+/// **[`tools_in_force_here`], read without judging** (#10050): the same tools where the person
+/// here allowed exactly this list, and none otherwise, but an Allow that no longer matches is not
+/// marked changed. For a reader that only looks, as [`looked_at`] does: looking changes nothing.
+pub fn tools_allowed_here_unjudged(
+    root: &Path,
+    personas: &BTreeMap<String, Grants>,
+    persona: &str,
+    locks: &Locks,
+) -> Vec<super::tools::Tool> {
+    let Some(grants) = of(personas, Some(persona)) else {
+        return Vec::new();
+    };
+    let hosts = reached(grants, locks);
+    let (tools, _) = reached_tools(root, persona, grants, locks);
+    let now = digest_of(&hosts, &tools, is_default(root, persona));
+    let asked = !hosts.is_empty() || !tools.is_empty();
+    if asked && standing(root, persona, &now, false) == Standing::Allowed {
+        tools
+    } else {
+        Vec::new()
+    }
+}
+
 /// **`persona`'s tools for the one chat a runner starts, where its desktop's person allowed
 /// exactly this list** (#4071): nobody on a runner can answer an Allow, so the start says what was
 /// allowed there, as `digest`, held here to the persona as this runner reads it. Its tools alone:

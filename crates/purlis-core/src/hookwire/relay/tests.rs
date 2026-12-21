@@ -1341,17 +1341,29 @@ fn a_report_whose_window_went_before_replying_is_told_to_the_host_as_unheard() {
 }
 
 /// A window that is only slow still has the line (#2006): it moves its own board and tells the
-/// host, so the host is not told the line went unheard.
+/// host, so the host is not told the line went unheard. It is told the line waits for no reply
+/// any more (#2244), so nothing of it is kept against a later line.
 #[test]
 fn a_report_a_window_did_not_take_in_time_is_not_told_as_unheard() {
     let kept = Arc::new(Kept::default());
-    let relaying = Relaying::keeping(Box::new(|_, _| true), kept.keeping());
+    let handed = Arc::new(Mutex::new(Vec::new()));
+    let relaying = Relaying::keeping(
+        {
+            let handed = Arc::clone(&handed);
+            Box::new(move |id, _| {
+                handed.lock().unwrap().push(id);
+                true
+            })
+        },
+        kept.keeping(),
+    );
     let host = relaying.hearing(Arc::new(ChatTokens::default()));
 
     let taken = (host.each)(report(3));
 
     assert!(taken.is_err());
     assert!(kept.unheard.lock().unwrap().is_empty());
+    assert_eq!(*kept.unreplied.lock().unwrap(), *handed.lock().unwrap());
 }
 
 #[test]
@@ -1401,12 +1413,14 @@ impl Write for Shared {
 // ---------------------------------------------------------------------------------------
 
 /// What the host's keeping was given: each entry it recorded, each chat heard from, and each
-/// line handed on that no window replied to because the window went.
+/// line handed on that no window replied to because the window went, and the number of each
+/// whose reply did not come in time.
 #[derive(Default)]
 struct Kept {
     recorded: Mutex<Vec<Entry>>,
     heard_from: Mutex<Vec<u32>>,
     unheard: Mutex<Vec<Heard>>,
+    unreplied: Mutex<Vec<u64>>,
 }
 
 impl Kept {
@@ -1425,7 +1439,11 @@ impl Kept {
             },
             unheard: {
                 let kept = Arc::clone(self);
-                Box::new(move |heard| kept.unheard.lock().unwrap().push(heard.clone()))
+                Box::new(move |_, heard| kept.unheard.lock().unwrap().push(heard.clone()))
+            },
+            unreplied: {
+                let kept = Arc::clone(self);
+                Box::new(move |id| kept.unreplied.lock().unwrap().push(id))
             },
         }
     }
