@@ -869,6 +869,20 @@ describe("a list of numbers over more than one row", () => {
     await waitFor(() => expect(openedLast()).toEqual({ kind: "chat", text: "chat 582" }));
   });
 
+  it("links the numbers below a list whose separator reaches the pane's edge", async () => {
+    const { term, drawn } = await opened();
+    // "chats 125, 719," fills row 0 to its last column, and the program breaks the line there.
+    const head = "chats 125, 719,";
+    await write(term, `${"x".repeat(COLS - head.length - 1)} ${head}\r\n582 and 601`);
+
+    hover(drawn, 1, 1);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "chat", text: "chat 582" }));
+    expect(resolved()).toContainEqual({ kind: "chat", text: "chat 601" });
+    click(drawn, 1, 1, { ctrlKey: true });
+
+    await waitFor(() => expect(openedLast()).toEqual({ kind: "chat", text: "chat 582" }));
+  });
+
   it("links a list that goes on over three lines from its last", async () => {
     const { term, drawn } = await opened();
     await write(term, "PRs 7949,\r\n7969 and\r\n7980 merged");

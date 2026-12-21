@@ -129,6 +129,8 @@ describe("a list of issues' or pull requests' numbers", () => {
     for (const line of [
       "3 PRs",
       "3 PRs merged",
+      "Merged 3 PRs 2 days ago",
+      "opened 4 chats 10 minutes ago",
       "PR-1234",
       "JIRA PR-1234",
       "PR 1.97",

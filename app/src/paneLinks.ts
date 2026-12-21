@@ -71,10 +71,11 @@ type ListKind = "chat" | "issue" | "change";
  * `chat`/`chats`; `issue`/`issues`; `PR`/`PRs`, `MR`/`MRs`, `pull request(s)` and
  * `merge request(s)`; each lower case or capitalised as a sentence starts it. Not after a
  * letter, a digit, `#`, `/`, `.` or `-`, so the middle of a word, a path or a key (`PR-1234`)
- * opens none, and a count (`3 PRs`) has no number after it.
+ * opens none, and a count (`3 PRs`, `3 PRs 2 days ago`) opens none: a word after a number and a
+ * blank counts, and names no list.
  */
 const LIST_HEAD =
-  /(?<![\p{L}\p{N}_#/.-])(?:(?<chat>[Cc]hats?)|(?<issue>[Ii]ssues?)|(?<change>PRs?|MRs?|[Pp]ull [Rr]equests?|[Mm]erge [Rr]equests?)) (?=#?[1-9])/gu;
+  /(?<![\p{L}\p{N}_#/.-]|\d )(?:(?<chat>[Cc]hats?)|(?<issue>[Ii]ssues?)|(?<change>PRs?|MRs?|[Pp]ull [Rr]equests?|[Mm]erge [Rr]equests?)) (?=#?[1-9])/gu;
 
 /**
  * **A number in a list**: at most nine digits and no leading zero, as the core reads one
