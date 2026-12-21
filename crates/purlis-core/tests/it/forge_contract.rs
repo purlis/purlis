@@ -2654,6 +2654,8 @@ const SCENES: &[(&str, &str, &str)] = &[
     ("gitlab", "forge_protects_branch", "paged"),
     ("gitlab", "forge_protects_branch", "group_new"),
     ("gitlab", "forge_protects_branch", "group_made"),
+    ("gitlab", "forge_protects_branch", "group_unread_made"),
+    ("gitlab", "forge_protects_branch", "group_open"),
     ("github", "keep_images", "first"),
     ("github", "keep_images", "planted"),
     ("github", "keep_images", "merge"),
@@ -6675,8 +6677,9 @@ mod forge_protects_branch_scenes {
     }
 
     /// **A project in a group may answer to the group's rules** (#10046), which its own list may
-    /// leave out: the lock names them unread, and so a name not made yet, which no rule of the
-    /// project's covers, has unreadable rules, and the route refuses the push. Never open.
+    /// leave out. Where GitLab does not show the group's list (a `404`: an edition or a tier
+    /// without group rules, #10084), a name not made yet, which no rule of the project's covers,
+    /// has unreadable rules, and the route refuses the push. Never open.
     #[test]
     fn in_a_group_a_gitlab_name_not_made_yet_no_project_rule_covers_has_unreadable_rules() {
         purlis_core::unsteered!();
@@ -6690,8 +6693,9 @@ mod forge_protects_branch_scenes {
         }
     }
 
-    /// In a group, a branch already made that no rule of the project's covers is read by its own
-    /// `protected`, which GitLab works out from every rule, the group's included (#10046).
+    /// In a group, a branch that no rule of the project's covers but a rule of the group's does
+    /// (`task/*`) is protected, read from the group's own list (#10084): the branch's own read
+    /// is never asked.
     #[test]
     fn in_a_group_a_gitlab_branch_a_group_rule_protects_reads_protected() {
         purlis_core::unsteered!();
@@ -6700,6 +6704,39 @@ mod forge_protects_branch_scenes {
             assert_eq!(
                 backend.forge_protects_branch(&me, "acme/api", "task/x"),
                 Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// In a group whose rules GitLab refuses the sign-in (`403`, below Maintainer), a branch
+    /// already made that no rule of the project's covers is read by its own `protected`, which
+    /// GitLab works out from every rule, the group's included (#10046, #10084).
+    #[test]
+    fn in_a_group_whose_rules_are_refused_a_gitlab_branch_reads_its_own_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_unread_made", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// **A chat in a GitLab group project makes a new branch** (#10084): the rules of the
+    /// project and of its group are each read whole, and where none covers the name (the
+    /// group's `release/*` does not cover `task/x`) it is open, as in a project of the sign-in's
+    /// own.
+    #[test]
+    fn in_a_group_a_gitlab_name_no_project_or_group_rule_covers_is_open() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_open", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Open)
             );
             check();
         }

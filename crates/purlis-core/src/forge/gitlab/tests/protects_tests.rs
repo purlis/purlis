@@ -3,8 +3,8 @@
 
 //! `Requests::forge_protects_branch` on GitLab (#10046), over a host that answers each read by
 //! what it names, whatever paging it asks for: the rules a page at a time to where
-//! `x-next-page` says they end, and a project in a group read as the lock reads it, never open
-//! on the project's list alone.
+//! `x-next-page` says they end, and a project in a group matched against its groups' rules too,
+//! never open on the project's list alone (#10084).
 
 use std::sync::Arc;
 
@@ -80,6 +80,19 @@ fn project(in_a_group: bool) -> Value {
            "namespace": {"id": 7, "kind": kind, "full_path": "acme"}})
 }
 
+/// The project acme/api with `namespace` as GitLab names it.
+fn project_in(namespace: Value) -> Value {
+    json!({"id": 3, "path_with_namespace": "acme/api", "default_branch": "main",
+           "namespace": namespace})
+}
+
+/// The page of the protected branch rules of the group at `group` (quoted) that `path` asks
+/// for, or `None` where it is no such read.
+fn group_page(path: &str, group: &str) -> Option<usize> {
+    let rest = path.strip_prefix(&format!("groups/{group}/protected_branches?per_page=100"))?;
+    rest.strip_prefix("&page=")?.parse().ok()
+}
+
 fn over(answer: impl Fn(&str) -> Option<Answer> + Send + Sync + 'static) -> Box<dyn ForgeBackend> {
     Forge::default_of(Kind::GitLab).backend_over(Arc::new(Host(Box::new(answer))))
 }
@@ -128,10 +141,11 @@ fn a_full_page_of_rules_that_does_not_say_whether_another_follows_cannot_be_read
 }
 
 /// **A project in a group may answer to its group's rules** (#10046), which its own list may
-/// leave out, and the lock names them unread: so a name not made yet, which no rule of the
-/// project's covers, has unreadable rules, never open.
+/// leave out. Where GitLab does not show the group's list (here a `404`, as for a tier without
+/// it), a name not made yet, which no rule of the project's covers, has unreadable rules, never
+/// open.
 #[test]
-fn in_a_group_a_name_not_made_yet_that_no_project_rule_covers_has_unreadable_rules() {
+fn in_a_group_whose_rules_are_unread_a_name_not_made_yet_has_unreadable_rules() {
     let backend = over(|path| match path {
         PROJECT => Some((200, project(true), None)),
         TASK => Some((404, json!({"message": "404 Branch Not Found"}), None)),
@@ -166,4 +180,182 @@ fn in_a_users_own_project_a_name_no_rule_covers_is_open() {
         _ => (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some(""))),
     });
     assert_eq!(protects(backend.as_ref()), Ok(BranchRules::Open));
+}
+
+/// The rules of the group acme on its `page`: `rules` on page 1, the last.
+fn acme(path: &str, rules: &Value) -> Option<Answer> {
+    (group_page(path, "acme")? == 1).then(|| (200, rules.clone(), Some("")))
+}
+
+/// **A group whose rules are read whole and cover nothing leaves a new name open** (#10084):
+/// a chat in a group project makes a new branch as it does in a user's own project and on
+/// GitHub. Before, any name no rule of the project's covered was unreadable in a group.
+#[test]
+fn in_a_group_whose_rules_cover_nothing_a_name_not_made_yet_is_open() {
+    let backend = over(|path| match path {
+        PROJECT => Some((200, project(true), None)),
+        _ => acme(path, &json!([rule(5, "release/*")])).or_else(|| {
+            (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some("")))
+        }),
+    });
+    assert_eq!(protects(backend.as_ref()), Ok(BranchRules::Open));
+}
+
+/// A group rule that covers the name protects it, though no rule of the project's does: the
+/// group's list is read to its last page.
+#[test]
+fn a_group_rule_on_a_later_page_protects_a_name_no_project_rule_covers() {
+    let backend = over(|path| match path {
+        PROJECT => Some((200, project(true), None)),
+        _ => match group_page(path, "acme") {
+            Some(1) => Some((200, json!([rule(5, "release/*")]), Some("2"))),
+            Some(2) => Some((200, json!([rule(6, "task/*")]), Some(""))),
+            Some(_) => None,
+            None => (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some(""))),
+        },
+    });
+    assert_eq!(protects(backend.as_ref()), Ok(BranchRules::Protected));
+}
+
+/// **A project in a subgroup answers to each group above it**: acme/team's project is matched
+/// against acme's rules and acme/team's. A rule of the top group covers the name; and where the
+/// subgroup's list is unread, a name not made yet is unreadable, though the top group's rules
+/// leave it open.
+#[test]
+fn in_a_subgroup_every_group_above_the_project_is_read() {
+    let namespace = json!({"id": 9, "kind": "group", "full_path": "acme/team"});
+    let top_covers = {
+        let namespace = namespace.clone();
+        over(move |path| match path {
+            PROJECT => Some((200, project_in(namespace.clone()), None)),
+            _ => acme(path, &json!([rule(5, "task/*")]))
+                .or_else(|| {
+                    (group_page(path, "acme%2Fteam")? == 1).then(|| (200, json!([]), Some("")))
+                })
+                .or_else(|| (rules_page(path)? == 1).then(|| (200, json!([]), Some("")))),
+        })
+    };
+    assert_eq!(protects(top_covers.as_ref()), Ok(BranchRules::Protected));
+    let sub_unread = over(move |path| match path {
+        PROJECT => Some((200, project_in(namespace.clone()), None)),
+        TASK => Some((404, json!({"message": "404 Branch Not Found"}), None)),
+        _ => acme(path, &json!([]))
+            .or_else(|| (rules_page(path)? == 1).then(|| (200, json!([]), Some("")))),
+    });
+    assert_eq!(protects(sub_unread.as_ref()), Ok(BranchRules::Unreadable));
+}
+
+/// A group's list refused to the sign-in (`403`, below the role it needs) is unread, as a
+/// `404` is: a name not made yet is unreadable. Any other failure of it is an error.
+#[test]
+fn a_groups_rules_refused_are_unread_and_its_failure_is_an_error() {
+    for (status, unreadable) in [(403, true), (401, true), (502, false), (500, false)] {
+        let backend = over(move |path| match path {
+            PROJECT => Some((200, project(true), None)),
+            TASK => Some((404, json!({"message": "404 Branch Not Found"}), None)),
+            _ if group_page(path, "acme").is_some() => {
+                Some((status, json!({"message": format!("{status}")}), None))
+            }
+            _ => (rules_page(path)? == 1).then(|| (200, json!([]), Some(""))),
+        });
+        let got = protects(backend.as_ref());
+        if unreadable {
+            assert_eq!(got, Ok(BranchRules::Unreadable), "{status}");
+        } else {
+            assert!(got.is_err(), "{status}: {got:?}");
+        }
+    }
+}
+
+/// **The group lookup is strict** (#10084, item 3): a project read that fails, and a namespace
+/// whose kind is missing or one purlis does not know, are errors, never "a user's own project"
+/// and so open.
+#[test]
+fn a_group_lookup_that_fails_or_names_no_known_kind_is_an_error() {
+    let answers = [
+        (502, json!({"message": "502 Bad Gateway"})),
+        (200, project_in(json!({"id": 7, "full_path": "acme"}))),
+        (
+            200,
+            project_in(json!({"id": 7, "kind": "organization", "full_path": "acme"})),
+        ),
+        (200, project_in(json!({"id": 7, "kind": "group"}))),
+        (200, json!({"id": 3, "path_with_namespace": "acme/api"})),
+    ];
+    for (status, record) in answers {
+        let shown = record.to_string();
+        let backend = over(move |path| match path {
+            PROJECT => Some((status, record.clone(), None)),
+            _ => (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some(""))),
+        });
+        let got = protects(backend.as_ref());
+        assert!(got.is_err(), "{status} {shown}: {got:?}");
+    }
+}
+
+/// More pages than purlis reads ([`crate::forge::gitlab::lock::PAGES`]) is an error, for the
+/// project's rules and a group's: a rule past them may cover the name.
+#[test]
+fn a_list_of_rules_longer_than_purlis_reads_is_an_error() {
+    let page_of = |page: usize| {
+        let rules = (1..=100)
+            .map(|n| rule(n, &format!("keep-{page}-{n}")))
+            .collect();
+        // Each page names the next: the list never ends.
+        (
+            200,
+            Value::Array(rules),
+            Some(["", "2", "3", "4", "5"][page.min(4)]),
+        )
+    };
+    let project_long = over(move |path| match path {
+        PROJECT => Some((200, project(false), None)),
+        _ => rules_page(path).map(page_of),
+    });
+    let got = protects(project_long.as_ref());
+    assert!(
+        got.as_ref()
+            .is_err_and(|why| why.to_string().contains("more than")),
+        "{got:?}"
+    );
+    let group_long = over(move |path| match path {
+        PROJECT => Some((200, project(true), None)),
+        _ => group_page(path, "acme")
+            .map(page_of)
+            .or_else(|| (rules_page(path)? == 1).then(|| (200, json!([]), Some("")))),
+    });
+    let got = protects(group_long.as_ref());
+    assert!(
+        got.as_ref()
+            .is_err_and(|why| why.to_string().contains("more than")),
+        "{got:?}"
+    );
+}
+
+/// **A refusal is "unread" only on a list's first page**: a `403` on a later page of the
+/// project's rules or a group's is an error, never a fall back to the branch's own flag.
+#[test]
+fn a_refusal_on_a_later_page_of_rules_is_an_error() {
+    let refused = || (403, json!({"message": "403 Forbidden"}), None);
+    let project_later = over(move |path| match path {
+        PROJECT => Some((200, project(false), None)),
+        TASK => Some((200, json!({"name": "task/x", "protected": false}), None)),
+        _ => match rules_page(path)? {
+            1 => Some((200, json!([rule(1, "main")]), Some("2"))),
+            _ => Some(refused()),
+        },
+    });
+    let got = protects(project_later.as_ref());
+    assert!(got.is_err(), "{got:?}");
+    let group_later = over(move |path| match path {
+        PROJECT => Some((200, project(true), None)),
+        TASK => Some((200, json!({"name": "task/x", "protected": false}), None)),
+        _ => match group_page(path, "acme") {
+            Some(1) => Some((200, json!([rule(5, "release/*")]), Some("2"))),
+            Some(_) => Some(refused()),
+            None => (rules_page(path)? == 1).then(|| (200, json!([]), Some(""))),
+        },
+    });
+    let got = protects(group_later.as_ref());
+    assert!(got.is_err(), "{got:?}");
 }
