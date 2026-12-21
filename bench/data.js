@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797840412791,
+  "lastUpdate": 1797841805382,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82320,6 +82320,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1997475,
             "unit": "ms",
             "extra": "median of 5 runs: 101.552, 101.647, 102.200, 102.269, 103.076 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0d7f46eb6a9c7631ee38163d3169929c30644df2",
+          "message": "Client protocol 1.4: what the phone's Chats tab needs, each field optional (Refs #10098) (#10119)\n\n* Client protocol 1.4's tests, against stubs (Refs #10098)\n\nEach new test is to be seen red for its own reason before the implementation lands: the\nframes are not yet cut for a 1.3 phone, the starting chat and the asking chat are not\nnamed by their ids, the projects are not listed, the computer's name is not told, the\nwindow tells a chat's branch where a phone may not read the chat, the bridge keeps no\nprojects a change brings, and the page's types do not know the 1.4 fields.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKWGYM356NXZJD03HEFHWP\nPurlis-Persona: steward\n\n* Client protocol 1.4: what the phone's Chats tab needs, each field optional (Refs #10098)\n\nOn each chat its workspace, the chat that started it, its kind, its Chat state, when it\nlast did something, its last line, its persona, harness and branch and how much it\nchanged; on each ask the chat that asks; in the snapshot the projects and the computer's\nname. Every field is optional, and a phone before 1.4 is sent none of them: the home cuts\neach frame to the phone's version, and never sends it a change of the projects.\n\nThe window says what it knows in its summary (session protocol 1.121, about). What is the\nplane's own is given for every chat, masked; a chat's last line and branch only where a\nphone may read the chat, the line only as heard since this start. The Chat state, the time\nof a chat's last move and a branch's counts are not known on the window's Rust side, so it\nsays none of them yet. The computer's name is read once through the route's\nOnThisMachine, kept as a phone's own name is, and sent only over a paired phone's link.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKWGYM356NXZJD03HEFHWP\nPurlis-Persona: steward\n\n* The window's Chats tab tests keep their own store (Refs #10098)\n\nThe two tests of what a window tells a phone's Chats tab opened their plane with no\nconfig home of their own, so a fenced build refused them for reaching this machine's\nstore. Each now keeps its store in its own temporary folder, as editortab's do.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKWGYM356NXZJD03HEFHWP\nPurlis-Persona: steward\n\n* To be reverted: stub the window's Chats tab facts and the computer's name (Refs #10098)\n\nThree tests cannot run in the sandboxed chat that wrote them (they bind a port, or write\na project's manifest), so this commit stubs what they check, to see each red on CI for\nits own reason: the window tells a chat's branch where a phone may not read it, names no\nchat that started another, and the route tells no computer's name. The next commit puts\nthem back.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKWGYM356NXZJD03HEFHWP\nPurlis-Persona: steward\n\n* The window's Chats tab tests start their chats unsandboxed (Refs #10098)\n\nA persona's sandbox is compiled from this machine's data home, which a fenced build\nrefuses a test; these tests read only what the window tells a phone, as handoff's start\ntheir persona chats unsandboxed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKWGYM356NXZJD03HEFHWP\nPurlis-Persona: steward\n\n* The window's Chats tab tests read what each chat is told, not the whole summary (Refs #10098)\n\nA summary also reads what is machine-wide (quiet hours, the person's marks), which a\nfenced build refuses a test, so the tests read told_about, what the summary carries for\neach open chat. The route's computer's name is back, seen red on CI in the commit before;\nthe window's two facts stay stubbed until their tests are seen red for their own reason.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKWGYM356NXZJD03HEFHWP\nPurlis-Persona: steward\n\n* The window tells a chat's starter, and its branch only where a phone may read it (Refs #10098)\n\nPuts back what the commit before stubbed, now that its two tests were seen red on CI for\ntheir own reasons: a branch told where a phone may not read the chat, and no chat named as\nthe one that started a task.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKWGYM356NXZJD03HEFHWP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T06:06:14Z",
+          "tree_id": "c20bd63797733183177fa65f5fc9369219e572be",
+          "url": "https://github.com/purlis/purlis/commit/0d7f46eb6a9c7631ee38163d3169929c30644df2"
+        },
+        "date": 1797841787679,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.565815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.553, 0.562, 0.566, 0.573, 0.588 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3046085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.245, 16.304, 16.305, 16.314, 16.365 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1953905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.647, 100.835, 102.195, 103.156, 104.252 ms"
           }
         ]
       }
