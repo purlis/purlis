@@ -58,7 +58,8 @@ const keyOf = (link: ScreenLink) => linkKey(link.candidate);
 const pickable = (link: ScreenLink) => link.seen.does.does !== "refused";
 
 /** What the filter matches an entry by: its text and its target. */
-const nameOf = (link: ScreenLink) => `${link.candidate.text} ${link.seen.target}`;
+const nameOf = (link: ScreenLink) =>
+  `${link.candidate.words ?? link.candidate.text} ${link.seen.target}`;
 
 /** No links yet: the same empty list each time, so the filter keeps its answer. */
 const NONE: readonly ScreenLink[] = [];

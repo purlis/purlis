@@ -6,7 +6,6 @@ import type {
   ChatGo,
   ChatSeen,
   KindHint,
-  LinkCandidate,
   LinkFrom,
   LinkHome,
   LinkOpened,
@@ -26,6 +25,7 @@ import {
   type LinkHands,
   type LinkPlace,
   type ScreenLink,
+  type ShownCandidate,
 } from "./paneLinks";
 import { openFileLink } from "./paneLinkFiles";
 import { PaneLinksList } from "./PaneLinksList";
@@ -128,7 +128,7 @@ export function LinkTip({
 
 /** What the window answers for a link ⌘-clicked, while it is up, and where the link is drawn,
  *  which an accepted ask opens it from again. */
-type Answering = { answer: LinkOpened; candidate: LinkCandidate; place: LinkPlace };
+type Answering = { answer: LinkOpened; candidate: ShownCandidate; place: LinkPlace };
 
 /**
  * **A pane's link surfaces, and the hands its link hook is handed** (`paneLinks.ts`): `core`
@@ -210,26 +210,29 @@ export function usePaneLinks({
     // Kept a moment, so the pointer can reach it (WCAG 1.4.13).
     else later(() => !onTip.current && setShown(null), TOOLTIP_CLOSE_DELAY);
   }, []);
-  const answered = useCallback((answer: LinkOpened, candidate: LinkCandidate, place: LinkPlace) => {
-    if (answer.answer === "opened") return;
-    // What the answer draws (a card, a dialog, a tab) stands where the tooltip did: it goes.
-    pending.current = null;
-    clearTimeout(timer.current);
-    setShown(null);
-    // A chat link shows the chat or its card (#6217): the pane's to do.
-    if (answer.answer === "chat") {
-      now.current.onChat?.(answer.go, place);
-      return;
-    }
-    // A file opens in an editor tab of the pane's project (#6216); with none, it cannot.
-    if (answer.answer === "file") {
-      const { plane, session } = now.current.from;
-      if (plane !== null) return openFileLink(plane, session, answer);
-      setAnswering({ answer: { answer: "refused", reason: UNASKED }, candidate, place });
-      return;
-    }
-    setAnswering({ answer, candidate, place });
-  }, []);
+  const answered = useCallback(
+    (answer: LinkOpened, candidate: ShownCandidate, place: LinkPlace) => {
+      if (answer.answer === "opened") return;
+      // What the answer draws (a card, a dialog, a tab) stands where the tooltip did: it goes.
+      pending.current = null;
+      clearTimeout(timer.current);
+      setShown(null);
+      // A chat link shows the chat or its card (#6217): the pane's to do.
+      if (answer.answer === "chat") {
+        now.current.onChat?.(answer.go, place);
+        return;
+      }
+      // A file opens in an editor tab of the pane's project (#6216); with none, it cannot.
+      if (answer.answer === "file") {
+        const { plane, session } = now.current.from;
+        if (plane !== null) return openFileLink(plane, session, answer);
+        setAnswering({ answer: { answer: "refused", reason: UNASKED }, candidate, place });
+        return;
+      }
+      setAnswering({ answer, candidate, place });
+    },
+    [],
+  );
   const hands = useMemo(
     () =>
       core === undefined
@@ -369,7 +372,7 @@ export function LinkAnswer({
           <CodeBlock label="Where it goes" text={candidate.target} />
         </>
       ) : (
-        <CodeBlock label="The link" text={candidate.text} />
+        <CodeBlock label="The link" text={candidate.words ?? candidate.text} />
       )}
     </Dialog>
   );
