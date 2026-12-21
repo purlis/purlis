@@ -1874,6 +1874,10 @@ fn ordinary_lines(paragraph: &str, bytes: usize) -> [OrdinaryLine; 2] {
 /// without one reads, on each of the four readings the `#` and comment rules ask for. At
 /// [`SMALL`] and at the 64 KB the hook's tests send; the hook's budget behind it is
 /// `purlis-cli`'s.
+///
+/// It holds only the two kept readings that note what they read from the start (those of
+/// `shellseg::segment_readings` and of the heredoc layout), not what each guard costs on a call:
+/// the linear-time tests in this file hold that.
 #[test]
 fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
     purlis_core::unsteered!();

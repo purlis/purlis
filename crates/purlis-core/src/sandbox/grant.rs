@@ -272,9 +272,9 @@ pub struct Grants {
     /// a scope of its own, so a start can judge each against the scopes policy leaves open.
     pub once: Vec<What>,
     /// **On a runner, what the start from its desktop says its person allowed of the chat's
-    /// persona** (#4071, [`super::persona::tools_its_desktop_allowed`]), as its digest: for this
+    /// persona** (#4071, #10140, [`super::persona::tools_its_desktop_allowed`]): for this
     /// start alone, set only for a start a link made, and it arms tools and grants nothing else.
-    pub tools_allowed_by_desktop: Option<String>,
+    pub tools_allowed_by_desktop: Option<super::persona::DesktopAllowed>,
 }
 
 impl Grants {

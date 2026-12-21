@@ -830,9 +830,19 @@ use crate::view::{Limits, Views};
 /// whether it is a task, its persona and harness, and, only where a phone may read the chat, its
 /// last line and its branch, each masked. A host before 1.121 reads the summary without it, and
 /// a window before it sends none, so its phones are told nothing of it.
+///
+/// 1.122 has a persona's Allow kept one tool line at a time (#10140, spec #10133):
+/// `start_program` may carry `tools_allowed_lines`, the digest of each tool line the person
+/// allowed on the desktop, and the runner arms each tool whose line, as it reads the persona,
+/// has a digest named, and no other. A desktop sends `tools_allowed`, the whole list's digest,
+/// only where every line and the hosts are allowed there, so a host before 1.122, which ignores
+/// the new field and reads `tools_allowed` alone, arms no tool of a persona allowed in part. A
+/// start that names the lines is held to them, whatever `tools_allowed` says; one from a desktop
+/// before 1.122 names `tools_allowed` alone, held as before. Named only by the window or its
+/// host's relay, as `tools_allowed` is.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 121,
+    minor: 122,
 };
 
 /// The version whose host tells the window whether the person is at a phone (#9757).
@@ -2940,6 +2950,12 @@ pub struct StartProgram {
     /// of the persona as it reads it. None where nothing is allowed there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools_allowed: Option<String>,
+    /// The digest of each tool line of that persona the person allowed on the desktop that
+    /// starts it on a runner (1.122, #10140): the runner arms each tool whose line, as it reads
+    /// the persona, has a digest named here, and no other. None where no line is allowed there,
+    /// and from a desktop before 1.122.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_allowed_lines: Option<Vec<String>>,
     /// Whether the plane's skills reach it, as the desktop that starts it on a runner read the
     /// Skill studio's flag (1.62, SK-20b #3084): the runner arms it with the project's skills by
     /// this word, not its own machine's. None where the starter does not say, and the host reads
@@ -3065,6 +3081,7 @@ impl StartProgram {
             first_message: None,
             without_sandbox: false,
             tools_allowed: None,
+            tools_allowed_lines: None,
             plane_skills: None,
             launch: None,
             reach: None,
@@ -5503,7 +5520,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
         });
     }
     if let Command::StartProgram(start) = command
-        && start.tools_allowed.is_some()
+        && (start.tools_allowed.is_some() || start.tools_allowed_lines.is_some())
         && !scope.may(Power::Confine)
     {
         return Some(Refusal {

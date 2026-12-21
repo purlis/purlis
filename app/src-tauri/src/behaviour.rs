@@ -2393,6 +2393,7 @@ fn named(first_message: &str, without_sandbox: bool) -> crate::host::Named {
         runs_on: None,
         asked_to_run: crate::host::AskedToRun::default(),
         tools_allowed: None,
+        tools_allowed_lines: None,
         plane_skills: false,
         profile_held: None,
         chat: None,

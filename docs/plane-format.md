@@ -7314,7 +7314,14 @@ down rather than read off the code.
   browser`), sorted,
   one per line): a persona's hosts reach a chat, and its tools are armed, here only while that
   digest is the one kept.
-  `changed: true` marks one seen not to match since, which grants nothing from then on. A grant made here is also listed in
+  `changed: true` marks one seen not to match since, which grants nothing from then on.
+  **Kept by line** (#10138, ADR 0067 as amended 2026-12-21), an entry also holds `"lines":
+  [{"tool", "digest", "refused"?}]`: then `digest` and `changed` are of the hosts alone (the
+  digest above with no tools), and each tool line has its own state, allowed or with `refused:
+  true` refused, bound to the SHA-256 of the line `purlis persona tool line 1`, the default line,
+  then the tool whole as above. A line with no entry, or whose digest no longer matches, waits;
+  only allowed lines are armed. An entry without `lines` is the shape before, read as every line
+  allowed while its one digest matches, and written back by line. A grant made here is also listed in
   `granted` with `"what": "persona-hosts"` and `"target": "<persona>"`;
   `dispatch_seen` — the project's `[dispatch.grants]` pairs someone at this machine allowed,
   each as `<asking> -> <target>`, absent before the first. **Only a pair in both the committed

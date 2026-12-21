@@ -1172,8 +1172,8 @@ pub struct Line<'a> {
     pub with: &'a dyn Fn(&str) -> Result<String, String>,
 }
 
-/// **Always**: the file with the one line, written only over what was read, then the persona's
-/// list allowed as what was written says it, and its vault where it needs it.
+/// **Always**: the file with the one line, written only over what was read, then that line
+/// allowed as written ([`sandbox::persona::allow_written`]), and its vault where it needs it.
 pub fn written(
     root: &Path,
     locks: &Locks,
@@ -1199,12 +1199,15 @@ pub fn written(
         return Err(NOT_WRITTEN.to_owned());
     }
     let after = (line.with)(text)?;
-    let digest = sandbox::persona::digest_in(root, &after, line.persona, locks)
-        .ok_or_else(|| NOT_WRITTEN.to_owned())?;
+    if sandbox::persona::digest_in(root, &after, line.persona, locks).is_none() {
+        return Err(NOT_WRITTEN.to_owned());
+    }
     let base = purlis_core::proposed::base_of(before.as_deref());
     purlis_core::proposed::write_pinned(root, rel, base.as_deref(), &after)
         .map_err(|_| NOT_WRITTEN.to_owned())?;
-    sandbox::local::allow_persona_hosts(root, line.persona, &digest)
+    // The line written alone, kept in the shape of lines (#10138): every other line's state and
+    // the hosts' Allow stand as they are.
+    sandbox::persona::allow_written(root, text, &after, line.persona, locks)
         .map_err(|why| format!("purlis wrote the line, and could not allow it here: {why}"))?;
     if line.vault_too {
         let grant = sandbox::local::VaultGrant {

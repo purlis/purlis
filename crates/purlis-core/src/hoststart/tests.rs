@@ -341,7 +341,43 @@ fn only_a_links_start_says_what_its_desktop_allowed() {
     for own in ["local-ui", "terminal", "fleet-mcp", "approval", "editor"] {
         assert_eq!(said(own), None, "{own}");
     }
-    assert_eq!(said("remote-link").as_deref(), Some("d1"));
+    assert_eq!(
+        said("remote-link"),
+        Some(crate::sandbox::persona::DesktopAllowed::whole("d1"))
+    );
+}
+
+#[test]
+fn a_links_start_says_the_lines_its_desktop_allowed_beside_the_whole_digest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = plane_in(&tmp);
+    let said = |whole: Option<&str>, lines: Option<Vec<String>>| {
+        let start = purlis_session_protocol::session::StartProgram {
+            persona: Some("devops".into()),
+            tools_allowed: whole.map(str::to_owned),
+            tools_allowed_lines: lines,
+            ..purlis_session_protocol::session::StartProgram::of(
+                "01J9PRJCT00000000000000000",
+                purlis_session_protocol::session::ProgramKind::Harness,
+            )
+        };
+        what_its_desktop_allowed(&Starting {
+            root: &root,
+            number: 1,
+            start: &start,
+            reporting: None,
+            started_by: "remote-link",
+            prompt_key: None,
+        })
+    };
+    assert_eq!(said(None, None), None, "nothing allowed, nothing said");
+    assert_eq!(
+        said(None, Some(vec!["l1".to_owned()])),
+        Some(crate::sandbox::persona::DesktopAllowed {
+            whole: None,
+            lines: Some(vec!["l1".to_owned()]),
+        })
+    );
 }
 
 /// The person's ruling of 2026-10-31 (#4207): what the port's nearness refuses, and what it leaves.

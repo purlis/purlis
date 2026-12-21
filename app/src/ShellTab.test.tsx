@@ -547,7 +547,7 @@ describe("the ways out of the start dialogs' refusals (NO-8, #1233)", () => {
     expect(await screen.findByRole("region", { name: "Harness & profiles" })).toBeInTheDocument();
   });
 
-  it("opens a refused profile's own page with its command focused, where it has one (#1296)", async () => {
+  it("opens a refused profile's own page with its heading focused, where it has one (#1296, #10000)", async () => {
     const shared = {
       which: "shared",
       file: "charter.toml",
@@ -600,6 +600,10 @@ describe("the ways out of the start dialogs' refusals (NO-8, #1233)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Open bad in Settings" }));
 
     expect(await screen.findByRole("region", { name: "bad" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText("bad: command")).toHaveFocus());
+    // A profile widens what chats may reach: the keyboard lands on its page's heading, never on
+    // its command (spec #9987 story 16).
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "bad", level: 2 })).toHaveFocus(),
+    );
   });
 });

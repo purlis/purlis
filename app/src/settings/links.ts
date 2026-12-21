@@ -100,6 +100,12 @@ export function linkedControl(place: string): LinkedControl | undefined {
   return was?.setting === undefined ? undefined : was.control;
 }
 
+/** The group of the setting the last link to `place` named, until a tab has focused it. */
+export function linkedGroup(place: string): string | undefined {
+  const was = shown.get(place);
+  return was?.setting === undefined ? undefined : was.group;
+}
+
 /** The setting the last link to `place` named, until a tab has focused it. */
 export function linkedSetting(place: string): string | undefined {
   return shown.get(place)?.setting;

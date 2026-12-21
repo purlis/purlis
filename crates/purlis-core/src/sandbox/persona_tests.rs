@@ -266,6 +266,7 @@ fn an_allow_is_kept_only_for_the_list_as_it_stands_when_it_is_pressed() {
         digest: digest.to_owned(),
         standing: Standing::NotAllowed,
         tools: Vec::new(),
+        lines: Vec::new(),
         refused: Vec::new(),
     };
     assert_eq!(
@@ -692,7 +693,14 @@ fn a_runner_arms_a_persona_s_tools_on_its_desktops_digest_and_never_its_hosts() 
     );
 
     let armed = |persona: &str, said: &str| {
-        tools_its_desktop_allowed(runner.path(), &personas, persona, &none, said).len()
+        tools_its_desktop_allowed(
+            runner.path(),
+            &personas,
+            persona,
+            &none,
+            &super::persona::DesktopAllowed::whole(said),
+        )
+        .len()
     };
     assert_eq!(armed("devops", "another"), 0, "another list arms nothing");
     assert_eq!(armed("reviewer", &digest), 0, "no other persona");
@@ -758,7 +766,10 @@ fn a_persona_s_tools_reach_no_chat_until_this_machine_allows_them_with_its_hosts
             false
         )
     );
-    // A teammate points the tool at another key: neither stands until it is allowed again.
+    // A teammate points the tool at another key: that line arms nothing until it is allowed
+    // again. The hosts keep their own Allow, bound to the hosts as they were allowed (#10133:
+    // "one host Allow, bound to the hosts digest as now"), so they stand: the same hosts, no
+    // more, and the tool that changed is not armed.
     let other_key = DEVOPS_TOOLS.replace("key = \"kubeconfig\"", "key = \"admin\"");
     assert_eq!(
         tools_here(root.path(), &other_key, &Locks::none()),
@@ -766,6 +777,19 @@ fn a_persona_s_tools_reach_no_chat_until_this_machine_allows_them_with_its_hosts
     );
     assert_eq!(
         compiled_at(root.path(), &other_key, Some("devops")),
+        ["10.0.0.5:6443"]
+    );
+    // A host the teammate adds is another list: the hosts reach nothing until allowed again.
+    let other_hosts = other_key.replace(
+        "hosts = [\"10.0.0.5:6443\"]",
+        "hosts = [\"10.0.0.5:6443\", \"10.0.0.6:6443\"]",
+    );
+    assert_ne!(
+        other_hosts, other_key,
+        "the fixture names the host as written here"
+    );
+    assert_eq!(
+        compiled_at(root.path(), &other_hosts, Some("devops")),
         Vec::<String>::new()
     );
     // And a chat on another persona never gets them.

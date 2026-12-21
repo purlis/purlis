@@ -2739,6 +2739,7 @@ pub(crate) fn by_its_names() -> Named {
         folder: None,
         asked_to_run: crate::host::AskedToRun::default(),
         tools_allowed: None,
+        tools_allowed_lines: None,
         plane_skills: false,
         chat: None,
         run: None,

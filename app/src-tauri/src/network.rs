@@ -745,18 +745,7 @@ fn chat_network_of(
         .into_iter()
         .flat_map(|one| one.hosts)
         .collect();
-    let persona: Vec<String> = recorded
-        .persona
-        .as_deref()
-        .map(|persona| {
-            sandbox::persona::shown_in(root, &plane, &locks)
-                .into_iter()
-                .filter(|one| one.persona == persona && one.allowed())
-                .flat_map(|one| one.hosts)
-                .map(|host| host.to_string())
-                .collect()
-        })
-        .unwrap_or_default();
+    let persona = persona_reach(root, &plane, &locks, recorded.persona.as_deref());
     let entries = record.map(|one| one.read(root, now)).unwrap_or_default();
     ChatNetwork {
         open: true,
@@ -779,6 +768,26 @@ fn chat_network_of(
             .flatten(),
         standing_sends: None,
     }
+}
+
+/// The hosts a chat as `persona` reaches as that persona's in the project at `root`: those a
+/// start there arms it with ([`sandbox::persona::Shown::armed_hosts`]), whatever its tool lines'
+/// states.
+fn persona_reach(
+    root: &Path,
+    plane: &sandbox::Plane,
+    locks: &sandbox::policy::Locks,
+    persona: Option<&str>,
+) -> Vec<String> {
+    let Some(persona) = persona else {
+        return Vec::new();
+    };
+    sandbox::persona::shown_in(root, plane, locks)
+        .into_iter()
+        .filter(|one| one.persona == persona)
+        .flat_map(|one| one.armed_hosts())
+        .map(|host| host.to_string())
+        .collect()
 }
 
 /// Each of `hosts` a chat's sandbox reaches, by why: one of the `open` hosts, one of its
