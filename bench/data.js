@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797827594298,
+  "lastUpdate": 1797830854832,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82194,6 +82194,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5420145,
             "unit": "ms",
             "extra": "median of 5 runs: 100.921, 101.027, 101.542, 102.798, 103.560 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9d5c95c477d3c0aed5136a70098c17f3b6bed8a2",
+          "message": "Window check for Skill studio, Files tree and Dispatch grants writes at project or workspace level (#10113)\n\n* Window-check scan reads every command, sees places carried in structs, and wants the check first (#10038)\n\nThe scan ends a command's parameters at the paren that closes them, so a command with no\nreturn type is no longer skipped, and counts a type with a field of PlaneId (ThemeAt,\nOpenProject, WatchedBranch...) as naming a project. The window check must be the first\nstatement. The newly found commands are listed with their reasons; two listed by the old\nparser's mistake (find_files_end, search_files_end) take no project. The Skill studio's,\nthe Files tree's and the Dispatch grants table's writes move to the checked table, red\nuntil the next commit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9VN3TYS3AQZZ2KB365JNBQ\nPurlis-Persona: steward\n\n* Window check on the Skill studio's, the Files tree's and the Dispatch grants table's writes (#10038)\n\nskill_budget_set, skill_router_choose, skill_pin, skill_grant, workspace_save_with_the_project,\nadd_dispatch_grant, revoke_dispatch_grant, set_dispatch_workspace, revoke_dispatch_to_any and\nallow_dispatch_to_any take the calling window and ask settings::written_from first, as\nrevoke_sandbox_grant does. The dispatch writes' work moves to helpers the off-thread tests'\nstand-ins call. From the review: the scan counts only types a window sends (they derive\nDeserialize), unwraps Box and Arc, ends a definition at its matching brace, ignores trailing\ncomments, and the first statement must be the call itself or an if let Some(at) = &at around it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA9VN3TYS3AQZZ2KB365JNBQ\nPurlis-Persona: steward\n\n* List ask_settings_in_holder as no settings write in the window-check scan\n\n#10068 added the command after this branch was cut: it asks the holder window to show\nSettings over it, writes no setting, and refuses another project's window.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAFWDPWWCWJJY3KC5AHXMX4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T04:44:56Z",
+          "tree_id": "28b356c2c447a68a2772fcfe3db5593e5218fbbe",
+          "url": "https://github.com/purlis/purlis/commit/9d5c95c477d3c0aed5136a70098c17f3b6bed8a2"
+        },
+        "date": 1797830833905,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.704888,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.677, 0.701, 0.705, 0.707, 0.724 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7591005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.645, 16.682, 16.759, 16.780, 16.887 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3081725,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.531, 100.871, 101.308, 101.931, 102.071 ms"
           }
         ]
       }
