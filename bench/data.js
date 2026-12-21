@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797847754011,
+  "lastUpdate": 1797850169889,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82614,6 +82614,48 @@ window.BENCHMARK_DATA = {
             "value": 101.888341,
             "unit": "ms",
             "extra": "median of 5 runs: 99.513, 101.283, 101.888, 101.928, 102.281 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1c2d564f048f8a6ce9e0bc018baedcbdaee798f6",
+          "message": "The merge hold reads every forge write answer that may have acted as unconfirmed (#10062) (#10122)\n\n* A held merge's write the forge may have made is never read as a refusal (#10062)\n\n- GraphQL errors in a merge or enqueue mutation's success (HTTP 200, or gh's GraphQL: line) are\n  unconfirmed unless every error is of a kind that refuses before acting (UNPROCESSABLE,\n  NOT_FOUND, FORBIDDEN, ...), so a timeout GitHub reports that way is never put away as a\n  conflict (Asker::ask_write).\n- A merge or enqueue success whose answer does not parse is unconfirmed, not the forge's refusal.\n- A 408, 429 or 5xx that gh or glab said is passing, as the same status over HTTP is.\n- GitHub enqueue_at's queue probe sent no write: its failure never may have acted\n  (ForgeError::before_any_write).\n- View changes during a press passes the core's Performing refusal through, as the changelog\n  of #9949 says.\n- A table test classifies every failure of a merge or enqueue write.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA9VZ5WY93QPTXZ8KJ3E14ZW\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on #10062 (marker; the next commit removes it)\n\nThe merge hold's forge answers, as asked by the steward's brief.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA9VZ5WY93QPTXZ8KJ3E14ZW\nPurlis-Persona: steward\n\n* Remove the guard oracle's marker (#10062)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA9VZ5WY93QPTXZ8KJ3E14ZW\nPurlis-Persona: steward\n\n* Name ForgeError::left_unconfirmed by clippy's self convention (#10062)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA9VZ5WY93QPTXZ8KJ3E14ZW\nPurlis-Persona: steward\n\n* Name the write table's row type, as clippy's type_complexity asks (#10062)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA9VZ5WY93QPTXZ8KJ3E14ZW\nPurlis-Persona: steward\n\n* A bare 5xx a CLI said, a mutation that answered partly, and gh's own GraphQL words are read as may-have-acted (#10062)\n\nFix round on #10085's review:\n- forge/cli.rs status_said accepts a line that is exactly 'gh: HTTP nnn' or\n  'glab: HTTP nnn', what gh and glab say when the error body is no JSON\n  (a proxy's HTML 502).\n- graphql_errors_may_have_acted reads an answer whose mutation root holds\n  data, or an error whose path points below that root, as unconfirmed even\n  when every error's type is on the refusal list; and an answer that names\n  no errors (gh api graphql says them as 'gh: <message>') is unconfirmed.\n- ask_write maps NoAnswer::Unsent (nothing reached the network) through\n  before_any_write.\n- The write-answer table gains GitLab rows (classified takes the forge's\n  kind), bare-status rows, partial-data rows and gh's real shapes; two new\n  it tests cover a merge and an enqueue end to end.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAAHW7TPNGFRTER8YWK6QXYF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T10:00:08Z",
+          "tree_id": "856cfafd6cfab3db855264033e3a4646f953b931",
+          "url": "https://github.com/purlis/purlis/commit/1c2d564f048f8a6ce9e0bc018baedcbdaee798f6"
+        },
+        "date": 1797850151551,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3484245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.337, 0.344, 0.348, 0.351, 0.358 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.158179,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.088, 16.158, 16.158, 16.160, 16.691 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.464989,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.927, 100.972, 101.465, 101.613, 101.967 ms"
           }
         ]
       }
