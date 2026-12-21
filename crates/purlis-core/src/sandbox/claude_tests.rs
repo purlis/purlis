@@ -332,8 +332,15 @@ fn the_line_names_the_chat_s_own_ports_beside_its_hook_socket() {
     let armed = armed_with(&settings);
 
     // Ports alone.
-    let line =
-        reporting_on(armed.clone(), &settings, None, Some([41_000, 41_001]), None).expect("starts");
+    let line = reporting_on(
+        armed.clone(),
+        &settings,
+        None,
+        Some([41_000, 41_001]),
+        None,
+        None,
+    )
+    .expect("starts");
     assert_eq!(
         settings_in(&line)["sandbox"],
         settings.through([41_000, 41_001]).sandbox
@@ -348,6 +355,7 @@ fn the_line_names_the_chat_s_own_ports_beside_its_hook_socket() {
         Some(&socket),
         Some([41_000, 41_001]),
         None,
+        None,
     )
     .expect("starts");
     let network = &settings_in(&line)["sandbox"]["network"];
@@ -360,7 +368,7 @@ fn the_line_names_the_chat_s_own_ports_beside_its_hook_socket() {
 
     // Neither: as armed.
     assert_eq!(
-        reporting_on(armed.clone(), &settings, None, None, None).expect("starts"),
+        reporting_on(armed.clone(), &settings, None, None, None, None).expect("starts"),
         armed
     );
 }
@@ -385,12 +393,19 @@ fn the_compile_cache_socket_is_never_added_to_a_sandbox_the_adapter_did_not_comp
             r#"{"sandbox":{"enabled":false}}"#.to_owned(),
         ],
     ] {
-        let why =
-            reporting_on(armed.clone(), &settings, None, None, Some(&socket)).expect_err("refused");
+        let why = reporting_on(armed.clone(), &settings, None, None, Some(&socket), None)
+            .expect_err("refused");
         assert!(why.contains("nothing was started"), "{armed:?}: {why}");
     }
-    let line =
-        reporting_on(armed_with(&settings), &settings, None, None, Some(&socket)).expect("starts");
+    let line = reporting_on(
+        armed_with(&settings),
+        &settings,
+        None,
+        None,
+        Some(&socket),
+        None,
+    )
+    .expect("starts");
     assert_eq!(
         settings_in(&line)["sandbox"],
         settings.serving_compile_cache(&socket).sandbox
@@ -412,8 +427,15 @@ fn ports_are_never_added_to_a_sandbox_the_adapter_did_not_compile() {
             r#"{"sandbox":{"enabled":false}}"#.to_owned(),
         ],
     ] {
-        let why = reporting_on(armed.clone(), &settings, None, Some([41_000, 41_001]), None)
-            .expect_err("refused");
+        let why = reporting_on(
+            armed.clone(),
+            &settings,
+            None,
+            Some([41_000, 41_001]),
+            None,
+            None,
+        )
+        .expect_err("refused");
         assert!(why.contains("nothing was started"), "{armed:?}: {why}");
     }
 }
@@ -462,6 +484,7 @@ fn ports_are_never_added_where_the_compiled_deny_rules_do_not_lead_the_list() {
             None,
             Some([41_000, 41_001]),
             None,
+            None,
         )
         .expect_err(case);
         assert!(why.contains("nothing was started"), "{case}: {why}");
@@ -477,6 +500,7 @@ fn ports_are_never_added_where_the_compiled_deny_rules_do_not_lead_the_list() {
         &settings,
         None,
         Some([41_000, 41_001]),
+        None,
         None,
     )
     .expect("the compiled rules lead the list");
@@ -556,6 +580,7 @@ fn a_claude_code_chat_through_the_proxy_does_not_open_without_its_ports() {
             &super::At {
                 cwd: Some(&cwd),
                 hook_socket: None,
+                read_here: None,
                 confinement: None,
                 no_opt_out: false,
                 purlis: None,
@@ -620,6 +645,7 @@ fn a_claude_code_chats_bare_ssh_takes_its_route_through_the_file_read_before_eac
             &super::At {
                 cwd: Some(&cwd),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,
@@ -689,6 +715,7 @@ fn two_claude_code_chats_are_each_given_a_temporary_folder_of_their_own() {
                 &super::At {
                     cwd: Some(&cwd),
                     hook_socket: None,
+                    read_here: None,
                     confinement: Some(confinement),
                     no_opt_out: false,
                     purlis: None,
@@ -750,6 +777,7 @@ fn a_claude_code_chat_is_started_with_no_xcrun_cache_it_could_write() {
             &super::At {
                 cwd: Some(&cwd),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,
@@ -1154,4 +1182,111 @@ fn a_claude_code_chat_allowed_to_listen_still_cannot_write_the_serve_folder() {
     assert!(denied.contains(&json!("/**/purlis-serve/**")));
     let allowed = filesystem["allowWrite"].as_array().expect("a list");
     assert_eq!(allowed, &[json!("/")], "no folder is lifted for a server");
+}
+
+/// The strings `settings` lists under `filesystem.<key>`, none where it lists nothing.
+fn listed(settings: &claude::Settings, key: &str) -> Vec<String> {
+    settings.sandbox["filesystem"][key]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// #9961: a Claude Code chat's own read-here folder is the one path of the read-here spool its
+/// commands read and write, and the whole spool is read by none of its commands nor its tools.
+/// Nothing else in its settings changes, and `denyWrite` gains nothing that would take the folder
+/// back.
+#[test]
+fn a_claude_code_chat_writes_its_own_read_here_folder_alone_and_reads_no_others() {
+    let root = tempfile::tempdir().expect("a project");
+    let root = root.path().canonicalize().expect("resolved");
+    let app = root.join(".purlis/app");
+    std::fs::create_dir_all(&app).expect("the app folder");
+    let socket = app.join("hooks.sock");
+    let token = crate::hookwire::ChatToken::from("7a".repeat(32).as_str());
+    let own = crate::secrets::readherespool::folder_for(&socket, &token).expect("its folder");
+    crate::secrets::readherespool::ready(&own).expect("made");
+    let spool = own.parent().expect("the spool").display().to_string();
+    let own = own.display().to_string();
+
+    let compiled = compiled_at(&root, None, &Grants::default());
+    let reporting = claude::settings(&compiled)
+        .expect("compiles")
+        .reporting_on(Some(&socket));
+    let spooling = reporting.spooling_reads_here(Some(&socket), Some(std::path::Path::new(&own)));
+
+    let gained = |key: &str| -> Vec<String> {
+        let before = listed(&reporting, key);
+        listed(&spooling, key)
+            .into_iter()
+            .filter(|name| !before.contains(name))
+            .collect()
+    };
+    // Each under every name a rule on it is written by: as written first, then any other.
+    let named = |path: &str| -> String {
+        std::path::Path::new(path)
+            .file_name()
+            .expect("a name")
+            .to_string_lossy()
+            .into_owned()
+    };
+    for (key, path) in [
+        ("allowWrite", &own),
+        ("allowRead", &own),
+        ("denyRead", &spool),
+    ] {
+        let gained = gained(key);
+        assert_eq!(gained.first(), Some(path), "{key}: {gained:?}");
+        assert!(
+            gained.iter().all(|name| name.ends_with(&named(path))),
+            "{key}: {gained:?}"
+        );
+    }
+    assert!(
+        gained("denyWrite").is_empty(),
+        "denyWrite would win over the grant"
+    );
+    let rules: Vec<&String> = spooling
+        .deny
+        .iter()
+        .filter(|rule| !reporting.deny.contains(rule))
+        .collect();
+    for rule in &rules {
+        assert!(rule.contains(&spool), "{rule}");
+    }
+    for rule in [format!("Read(/{spool}/**)"), format!("Edit(/{spool}/**)")] {
+        assert!(spooling.deny.contains(&rule), "{rule}");
+    }
+    let mut rest = spooling.sandbox.clone();
+    let mut had = reporting.sandbox.clone();
+    for key in ["allowWrite", "allowRead", "denyRead"] {
+        rest["filesystem"][key] = json!(null);
+        had["filesystem"][key] = json!(null);
+    }
+    assert_eq!(rest, had, "nothing else in the sandbox changes");
+
+    // Another chat's token names another folder, which this chat is not given.
+    let other = crate::secrets::readherespool::folder_for(
+        &socket,
+        &crate::hookwire::ChatToken::from("8b".repeat(32).as_str()),
+    )
+    .expect("its folder")
+    .display()
+    .to_string();
+    assert!(!listed(&spooling, "allowWrite").contains(&other));
+    assert!(!listed(&spooling, "allowRead").contains(&other));
+
+    // A folder that is not in the spool beside the socket is given nothing, and a socket that is
+    // not the project's own keeps nothing.
+    let elsewhere = reporting.spooling_reads_here(Some(&socket), Some(root.as_path()));
+    assert!(!listed(&elsewhere, "allowWrite").contains(&root.display().to_string()));
+    assert_eq!(
+        reporting.spooling_reads_here(Some(std::path::Path::new("/tmp/x/hooks.sock")), None),
+        reporting
+    );
 }

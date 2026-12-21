@@ -1808,3 +1808,45 @@ fn a_chats_read_here_lines_are_written_once_each_interval_and_the_ones_between_c
     assert!(next.contains("2 more"), "{next}");
     assert_eq!(limited.say(7, at(30)).as_deref(), Some(""));
 }
+
+/// #9961: a read-here line a chat kept while no app listened is logged as what the chat
+/// reported, never as the app's own observation, with the checks a line heard live has: only
+/// the names the vault holds are named, and a line that breaks a bound or names no registered
+/// vault is not logged at all.
+#[test]
+fn a_read_here_line_kept_while_no_app_listened_is_logged_as_the_chats_report_and_bounded() {
+    let (_dir, ctx) = plane();
+    add(&ctx, "files", "TOKEN", &SecretValue::from("kept-value-9c1")).unwrap();
+    let read = |vault: &str, keys: Vec<String>| purlis_core::hookwire::VaultReadHereAsk {
+        chat: 7,
+        vault: vault.to_owned(),
+        keys,
+    };
+
+    let line = kept_line(
+        &ctx,
+        &read("files", vec!["TOKEN".to_owned(), "_tok3nLike9q".to_owned()]),
+    )
+    .expect("logged");
+    assert!(line.said.starts_with("chat 7 reported"), "{}", line.said);
+    assert!(
+        line.said
+            .contains("what the chat said, not something purlis saw"),
+        "{}",
+        line.said
+    );
+    assert_eq!(line.keys, ["TOKEN"]);
+    assert_eq!(line.others, 1);
+    assert!(!line.said.contains("kept-value-9c1"));
+
+    let most = purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST;
+    let too_many = (0..=most).map(|n| format!("KEY_{n}")).collect();
+    for refused in [
+        read("files", too_many),
+        read("files", vec!["has space".to_owned()]),
+        read("files", vec!["\u{202e}reversed".to_owned()]),
+        read("nowhere", vec!["TOKEN".to_owned()]),
+    ] {
+        assert!(kept_line(&ctx, &refused).is_err(), "{refused:?}");
+    }
+}

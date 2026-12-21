@@ -1884,9 +1884,11 @@ fn a_wrapped_chat_at_the_floor_serves_on_its_own_socket_and_no_other() {
     for harness in [Harness::Codex, Harness::Opencode] {
         let compile = compiler(harness).expect("a compiler");
         let profile = match compile(&compiled).expect("compiled") {
-            Form::Codex(wrap) => codex::profile_serving(&wrap, &root, &tmp, &[4040], None, served),
+            Form::Codex(wrap) => {
+                codex::profile_serving(&wrap, &root, &tmp, &[4040], None, served, None)
+            }
             Form::Opencode(wrap) => {
-                opencode::profile_serving(&wrap, &root, &tmp, &[4040], None, served)
+                opencode::profile_serving(&wrap, &root, &tmp, &[4040], None, served, None)
             }
             Form::ClaudeCode(_) | Form::ClaudeWrapped(_) => unreachable!(),
         }

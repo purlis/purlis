@@ -491,6 +491,7 @@ fn started_line_declaring(
     let at = At {
         cwd: Some(&it.cwd),
         hook_socket: None,
+        read_here: None,
         confinement: confined.then_some(&confinement),
         no_opt_out: false,
         purlis: None,

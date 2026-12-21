@@ -1079,6 +1079,7 @@ fn two_claude_code_chats_each_write_a_temporary_folder_of_their_own_and_not_the_
                 &sandbox::At {
                     cwd: Some(&root),
                     hook_socket: None,
+                    read_here: None,
                     confinement: Some(confinement),
                     no_opt_out: false,
                     purlis: None,
@@ -1775,6 +1776,7 @@ if [ -n "${4:-}" ]; then "$RUSTC_WRAPPER" --stop-server >/dev/null 2>&1; fi
                 &sandbox::At {
                     cwd: Some(&root),
                     hook_socket: None,
+                    read_here: None,
                     confinement: Some(&confinement),
                     no_opt_out: false,
                     purlis: None,
