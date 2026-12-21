@@ -9,7 +9,7 @@ import { anEmptyRecord, copyFixturePlane } from "../harness.js";
 import { closeProject, openThroughTheTrustQuestion } from "../opening.js";
 import { ask } from "../switching.js";
 import { ALL_WORKSPACES } from "../titleBarWorkspaces.js";
-import { leaveSettings, pressCommandComma, untilSettingsShows } from "../settings.js";
+import { leaveSettings, pressCommandComma, untilSettingsShows, untilLevel } from "../settings.js";
 
 /**
  * **Locate… re-points a remembered project that moved** (#1291's third line; NO-5 #1237 and
@@ -35,7 +35,6 @@ import { leaveSettings, pressCommandComma, untilSettingsShows } from "../setting
  */
 
 const PROJECTS = '[data-strip="Projects"]';
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 
 /** The name the project is remembered by: its directory's, before it moved. */
 const NAME = "located";
@@ -57,25 +56,6 @@ const moved = join(dirname(mine), `${NAME}-moved`);
 type MachineProject = { path: string; name: string; gone: string | null };
 
 const remembered = async () => (await ask<{ projects: MachineProject[] }>("this_machine")).projects;
-
-/** The level Settings is at, by its switcher. */
-async function levelBecomes(want: string): Promise<void> {
-  let saw = "";
-  await browser.waitUntil(
-    async () => {
-      saw = await browser.execute(
-        (selector: string) =>
-          document
-            .querySelector(`${selector} input[type="radio"]:checked`)
-            ?.closest("label")
-            ?.textContent?.trim() ?? "",
-        LEVEL,
-      );
-      return saw === want;
-    },
-    { timeout: 30_000, timeoutMsg: `Settings stayed at ${JSON.stringify(saw)}, not ${want}` },
-  );
-}
 
 describe("Locate… for a remembered project that moved", function () {
   this.timeout(180_000);
@@ -130,12 +110,7 @@ describe("Locate… for a remembered project that moved", function () {
     // Settings, at the You level, on This machine.
     await pressCommandComma();
     await untilSettingsShows();
-    await browser.execute((selector: string) => {
-      [...document.querySelectorAll<HTMLElement>(`${selector} input[type="radio"]`)]
-        .find((one) => one.closest("label")?.textContent?.trim() === "You")
-        ?.click();
-    }, LEVEL);
-    await levelBecomes("You");
+    await untilLevel("you", { pick: true });
     await $('nav[aria-label="Groups"]').$("button=This machine").click();
 
     const locate = await $(`button[aria-label="Locate ${NAME}"]`);

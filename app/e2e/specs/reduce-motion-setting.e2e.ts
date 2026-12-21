@@ -79,7 +79,7 @@ describe("purlis's own Reduce motion, across the window", function () {
   before(async () => {
     await noDialogIsLeftUp();
     await openProjectSettings();
-    await settingsAt("You", "Motion and contrast");
+    await settingsAt("you", "Motion and contrast");
     await $(SWITCH).waitForDisplayed({ timeout: 20_000 });
     wasOn = await switchOn();
   });

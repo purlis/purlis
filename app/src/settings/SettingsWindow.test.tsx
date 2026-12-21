@@ -13,6 +13,7 @@ import { forgetThisLaunch } from "../regions";
 import { GLOBAL } from "../windowprefs";
 import { onAMac } from "../tabKeys";
 import { stripNamed } from "../test-strips";
+import { levelRadio } from "./levels.testkit";
 
 /**
  * **Reaching Settings from the window** (SE-16, #1166; shown over the window since #10011): the
@@ -147,9 +148,9 @@ describe("Settings, from the window", () => {
     // Settings… opens at the focused level (SE-23): with no workspace focused, the project's.
     await palette("Settings…");
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
 
-    await userEvent.click(screen.getByRole("radio", { name: "You" }));
+    await userEvent.click(levelRadio("you"));
 
     expect(
       await within(screen.getByRole("navigation", { name: "Groups" })).findByRole("button", {
@@ -160,7 +161,7 @@ describe("Settings, from the window", () => {
     await done();
     await palette("Settings…");
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
   });
 
   it("shows from the app menu's Settings… (⌘,), which the core says with an event", async () => {
@@ -192,9 +193,9 @@ describe("Settings, from the window", () => {
     await waitFor(() => expect(groups()).toBeInTheDocument());
     expect(welcome()).not.toBeInTheDocument();
     // The same Settings, at You: Project and Workspace are there, out of reach, saying why.
-    expect(screen.getByRole("radio", { name: "You" })).toBeChecked();
-    for (const level of ["Project", "Workspace"]) {
-      const radio = screen.getByRole("radio", { name: level });
+    expect(levelRadio("you")).toBeChecked();
+    for (const level of ["project", "workspace"] as const) {
+      const radio = levelRadio(level);
       expect(radio).toBeDisabled();
       expect(radio).toHaveAccessibleDescription("Open a project to change its settings");
     }
@@ -244,8 +245,8 @@ describe("Settings, from the window", () => {
 
     await screen.findByRole("tab", { name: /plane/ });
     expect(cover()).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "You" })).toBeChecked();
-    expect(screen.getByRole("radio", { name: "Project" })).toBeEnabled();
+    expect(levelRadio("you")).toBeChecked();
+    expect(levelRadio("project")).toBeEnabled();
     await done();
     expect(cover()).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /plane/ })).toHaveAttribute("aria-selected", "true");
@@ -340,7 +341,7 @@ describe("Settings, from the window", () => {
     };
 
     await fromTheMenu();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
     expect(screen.queryByTestId("settings-shared")).not.toBeInTheDocument();
 
     await fromTheMenu();
@@ -357,7 +358,7 @@ describe("Settings, from the window", () => {
     await palette("Project settings…");
     await userEvent.keyboard("{Enter}");
 
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
     expect(cover()).toBeInTheDocument();
   });
 });
