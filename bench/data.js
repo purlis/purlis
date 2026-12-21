@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797854679002,
+  "lastUpdate": 1797856924362,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82782,6 +82782,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0972635,
             "unit": "ms",
             "extra": "median of 5 runs: 101.424, 101.865, 102.097, 102.192, 102.305 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "956dacaa6d4c9f8e0afb636755ec8a75c7e44b5d",
+          "message": "Three WebKit stories wait for the state they check (#10151) (#10152)\n\nA dense sidebar reads its row inset once per list, not in each of its 168\nrows, where the probes cost WebKit most of the story's budget. A card's menu\nand tooltips are measured once they have settled, not as they open. The phone's\nlist of changed files is tabbed into only once its rows are drawn: a grid is\ncommitted a task before React Aria hands it its rows, and a Tab in between\nleaves the keyboard on the grid.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC05X6AVBDN8213715QWA1G\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T11:57:23Z",
+          "tree_id": "f90c8b4ef9acd3cc8302151d5f16983ba22328a5",
+          "url": "https://github.com/purlis/purlis/commit/956dacaa6d4c9f8e0afb636755ec8a75c7e44b5d"
+        },
+        "date": 1797856906464,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5244785000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.509, 0.512, 0.524, 0.525, 0.532 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.192804,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.139, 16.181, 16.193, 16.285, 16.522 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.040205,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.156, 100.442, 101.040, 101.353, 103.442 ms"
           }
         ]
       }
