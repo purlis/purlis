@@ -497,7 +497,8 @@ pub(crate) const BEFORE_COMMENT: &str = " \t\n;|&()<>";
 /// comment may follow it, only where its `(` stood where a command starts, as a subshell's
 /// does, or where it is a `case` pattern's or a function's `()`. And in the parentheses of a
 /// pattern, a word's (`a(b|c #d)`), a `case`'s or one `[[ … ]]` matches against, zsh reads on
-/// past a blank, so no comment begins there. A `(` holds a pattern wherever a word or a test is
+/// past a blank, so no comment begins there. zsh opens a `[[ … ]]` past a prefix word or a
+/// redirection too, and reads the word after a redirection's `&` or `|` as its target (#9844). A `(` holds a pattern wherever a word or a test is
 /// open and it is not plainly something else: every plain `(` in a `[[ … ]]`, an `=(` that makes
 /// no array (only one right after a name standing where a command starts does), a `<(` or `>(`
 /// whose `<` or `>` does not start its word unescaped, and a `( )` after no name standing so
@@ -944,7 +945,10 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                     let after = past_continuations(chars, nj + 1);
                     chars.get(after).copied()
                 };
-                if word_start && command_position && c == '[' && next == Some('[') {
+                // zsh opens a test at a `[[` that begins a word ahead of a blank wherever it
+                // stands, past a prefix word or a redirection too (#9844). Taking one for a
+                // test only makes its groups hold a pattern, which adds a reading.
+                if word_start && c == '[' && next == Some('[') {
                     if after_next().is_none_or(|e| matches!(e, ' ' | '\t' | '\n')) {
                         tests.push(stack.len());
                     }
@@ -1038,6 +1042,9 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                             k = jump(&mut out.gone, chars, k, after);
                         }
                     }
+                    // A redirection's `&` or `|` ends no command: the word after it is the
+                    // redirection's target, which may be a pattern (#9844).
+                    '&' | '|' if ends_a_redirection(chars, &out.gone, k, escaped_at) => {}
                     ';' | '&' | '|' => command_position = true,
                     '\n' => {
                         command_position = true;
@@ -1229,6 +1236,21 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
         }
     }
     out
+}
+
+/// Whether the `&` or `|` at `k` of `chars` is a redirection's own (`>&`, `<&`, `>|`, `>&|`,
+/// `&>|`): an `&` right after an unescaped `<` or `>`, or a `|` right after an unescaped `>` or
+/// such an `&`, line continuations taken out.
+fn ends_a_redirection(chars: &[char], gone: &[bool], k: usize, escaped_at: usize) -> bool {
+    let before = |at: usize| (0..at).rev().find(|&j| !gone[j]);
+    let Some(j) = before(k).filter(|&j| j != escaped_at) else {
+        return false;
+    };
+    match (chars[k], chars[j]) {
+        ('&', '<' | '>') | ('|', '>') => true,
+        ('|', '&') => before(j).is_some_and(|i| i != escaped_at && chars[i] == '>'),
+        _ => false,
+    }
 }
 
 /// Whether the word from `from` up to the `=` at `equals` (`before`'s index) is an array's
@@ -1779,6 +1801,20 @@ mod tests {
             "[[ a ==\n(a)( #c|a) ]]",
             "[[ a == a( )#c ]]",
             "echo $([[ a == b=( #c|a) ]])",
+            // zsh opens a test after a prefix word or a redirection too, and reads the word
+            // after a redirection's `&` or `|` as its target (#9844).
+            "coproc [[ a ==\n( #c|a) ]]",
+            "repeat 1 [[ a ==\n( #c|a) ]]",
+            ">f [[ a ==\n( #c|a) ]]",
+            "2>&1 [[ a ==\n( #c|a) ]]",
+            "<&0 [[ a ==\n( #c|a) ]]",
+            "if 2>f [[ a ==\n( #c|a) ]]; then d; fi",
+            ": >& ( #c|a)",
+            ": 2>& ( #c|a)",
+            ": >| ( #c|a)",
+            ": >&| ( #c|a)",
+            ": >>| ( #c|a)",
+            ": &>| ( #c|a)",
         ] {
             if !text(line) {
                 missed.push(format!("{line:?} has no comment"));
@@ -1833,6 +1869,15 @@ mod tests {
             "f () (a #b\n)",
             "echo a >(a #b\n)",
             "[[ a == a ]] && (a #b\n)",
+            "a >&2 #b",
+            "a >| f #b",
+            "a & (b #c\n)",
+            "a |& (b #c\n)",
+            "a >& f & (b #c\n)",
+            "a >& f | (b #c\n)",
+            "a \\>& (b #c\n)",
+            "a \\>| (b #c\n)",
+            "[[ a == a ]]\n(b #c\n)",
         ] {
             if text(line) {
                 missed.push(format!("{line:?} has a comment"));
