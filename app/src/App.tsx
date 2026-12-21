@@ -1481,7 +1481,9 @@ function App() {
    * **A change written while Settings shows for a chat** (#10002): where the group on screen
    * applies only at a chat's start, Back's chat offers to restart before it types Try again.
    * Heard from the levels' writes (`written.ts`) and from the window's sandbox commands
-   * (`sandboxAsked.ts`), which the Network, Allowed and Your level pages send themselves.
+   * (`sandboxAsked.ts`), which the Network, Allowed and Your level pages send themselves. That
+   * signal says a command returned, not that it wrote: a failed one counts too, which at worst
+   * offers a restart the chat did not need, never a plain Try again that misses a change.
    */
   useEffect(() => {
     const changed = () => {

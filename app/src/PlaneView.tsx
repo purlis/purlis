@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useShowAskedVault } from "./vaultBoxAsk";
-import { retryFollowsRestart } from "./settings/retry";
+import { retryFollowsRestart, retryRestartRefused } from "./settings/retry";
 import { SigningSetupAsked } from "./SigningRefusal";
 import {
   memo,
@@ -8049,6 +8049,8 @@ export const PlaneView = memo(function PlaneView({
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
       if (said.status === "error") {
         setRestartTrouble((was) => ({ ...was, [session]: said.error }));
+        // A Try again waiting on this restart is offered again, not left owed (#10002).
+        retryRestartRefused(plane, session);
         return;
       }
       setRestartTrouble((was) => withoutKey(was, session));

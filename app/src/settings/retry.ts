@@ -54,13 +54,30 @@ export function retryAfterRestart(plane: string, session: number): void {
   put(plane, session, { kind: "restarting" });
 }
 
+/** The restart Try again asked for was refused: the press is offered again, as it was. */
+export function retryRestartRefused(plane: string, session: number): void {
+  if (held.get(keyOf(plane, session))?.kind === "restarting")
+    put(plane, session, { kind: "offer", restart: true });
+}
+
+/** Typing the words owed after a restart failed: the plain press is offered, to try again. */
+export function retryTypingFailed(plane: string, session: number): void {
+  if (held.get(keyOf(plane, session))?.kind === "owed")
+    put(plane, session, { kind: "offer", restart: false });
+}
+
 /** **Chat `was` restarted as `to`**: a restart Try again asked for owes the new run its words;
- *  an offer not yet pressed stays an offer. */
+ *  an offer not yet pressed stays an offer, with no restart of its own, since the new run
+ *  already starts on what was changed. */
 export function retryFollowsRestart(plane: string, was: number, to: number): void {
   const retry = held.get(keyOf(plane, was));
   if (retry === undefined || was === to) return;
   put(plane, was, undefined);
-  put(plane, to, retry.kind === "restarting" ? { kind: "owed" } : retry);
+  put(
+    plane,
+    to,
+    retry.kind === "restarting" ? { kind: "owed" } : { kind: "offer", restart: false },
+  );
 }
 
 /** What chat `session` of `plane` offers or is owed, redrawn as it changes. */

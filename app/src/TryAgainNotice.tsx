@@ -5,7 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { commands, type PlaneId } from "./bindings";
 import { stateOf, useChatsHere, useChatsSelect } from "./chatState";
 import { Notice } from "./Notice";
-import { dropRetry, retryAfterRestart, TRY_AGAIN, useRetry } from "./settings/retry";
+import {
+  dropRetry,
+  retryAfterRestart,
+  retryTypingFailed,
+  TRY_AGAIN,
+  useRetry,
+} from "./settings/retry";
 
 /** The words, as one bracketed paste with no Return: typed into the prompt, never sent. */
 const TYPED = `\x1b[200~${TRY_AGAIN}\x1b[201~`;
@@ -45,8 +51,9 @@ export function TryAgainNotice({
       .sendInput(plane, session, TYPED)
       .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
       .then((done) => {
-        if (done.status === "error") setSaid(`purlis could not type it in: ${done.error}`);
-        else dropRetry(plane, session);
+        if (done.status === "ok") return dropRetry(plane, session);
+        setSaid(`purlis could not type it in: ${done.error}`);
+        retryTypingFailed(plane, session);
       })
       .finally(() => {
         typing.current = false;

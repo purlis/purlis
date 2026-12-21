@@ -1,12 +1,14 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, nameOf, rootOf, settled, type Answers } from "../projectSwitch.testkit";
+import { chatList } from "../menus.testkit";
+import { paneDrawn } from "../paneKeyboard";
 import { forgetRailMode } from "../railMode";
 import { sandboxCommandReturned } from "../sandboxAsked";
 import { stripNamed } from "../test-strips";
@@ -24,11 +26,18 @@ import { showSettings, showSettingsLink } from "./show";
  */
 
 vi.mock("../SessionPane", () => ({
-  SessionPane: function TerminalStandIn({ session }: { session: number }) {
-    useEffect(() => undefined, [session]);
-    return <div data-testid="pane" tabIndex={-1} aria-label={`chat ${session}`} />;
+  // Takes the keyboard where the window gives it, as the real pane's terminal does.
+  SessionPane: function TerminalStandIn({ plane, session }: { plane: string; session: number }) {
+    const pane = useRef<HTMLDivElement>(null);
+    useEffect(() => paneDrawn(plane, session, () => pane.current?.focus()), [plane, session]);
+    return <div ref={pane} tabIndex={-1} aria-label={paneName(plane, session)} />;
   },
 }));
+
+const paneName = (plane: string, session: number) => `chat ${session} of ${plane}`;
+/** Whether the keyboard is in chat `session` of `plane`'s pane. */
+const keyboardIn = (plane: string, session: number) =>
+  document.activeElement?.getAttribute("aria-label") === paneName(plane, session);
 
 beforeEach(() => {
   forgetEntering();
@@ -132,6 +141,25 @@ async function fromTheChat(asked: Parameters<typeof settled>[0]) {
   await waitFor(() => expect(cover()).not.toBeNull());
 }
 
+/**
+ * Settings from the chat at Harness & profiles, whose changes a chat takes only at its start, a
+ * change written there, and Back: the chat then offers Restart chat and try again.
+ */
+async function backAfterAStartOnlyChange(asked: Parameters<typeof settled>[0]) {
+  await fromTheChat(asked);
+  act(() => showSettingsLink({ group: "project.harness" }, rootOf(0), CHAT));
+  await settled(asked);
+  const env = await within(covering()).findByRole("textbox", {
+    name: "Environment passed to chats",
+  });
+  await userEvent.type(env, "AWS_PROFILE");
+  act(() => env.blur());
+  await settled(asked);
+  await userEvent.click(back() as HTMLElement);
+  await settled(asked);
+  await screen.findByRole("button", { name: "Restart chat and try again" });
+}
+
 describe("Back to the chat", () => {
   it("shows for a chat's way in and takes the person back to that chat", async () => {
     const sent: Sent[] = [];
@@ -150,6 +178,7 @@ describe("Back to the chat", () => {
     expect(cover()).toBeNull();
     expect(projectInFront()).toBe(nameOf(0));
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    await waitFor(() => expect(keyboardIn(rootOf(0), 1)).toBe(true));
   }, 60_000);
 
   it("shows for no way in that names no chat", async () => {
@@ -178,6 +207,7 @@ describe("Back to the chat", () => {
     await settled(asked);
     expect(cover()).toBeNull();
     expect(projectInFront()).toBe(nameOf(0));
+    await waitFor(() => expect(keyboardIn(rootOf(0), 1)).toBe(true));
   }, 60_000);
 
   it("goes once the chat has closed", async () => {
@@ -309,5 +339,84 @@ describe("Try again", () => {
     waits(9, 2_000);
     await settled(core.asked);
     await waitFor(() => expect(typedInto(sent, 9)).toEqual(["\x1b[200~Try again\x1b[201~"]));
+  }, 60_000);
+
+  it("offers the restart again when it is refused, and a later restart types nothing", async () => {
+    const sent: Sent[] = [];
+    let refuse = true;
+    const core = await aWindow(SHAPE, {
+      ...answers(sent),
+      ask_chat_restart: (args: Record<string, unknown>) => {
+        sent.push({ cmd: "ask_chat_restart", args });
+        if (refuse) throw new Error("the chat could not be restarted");
+        return null;
+      },
+      restart_chat: () => ({ chat: restarted(9), not_yet: null, notices: [], ask_again: null }),
+    });
+    const waits = (session: number, at: number) =>
+      core.chatMoved({
+        plane: rootOf(0),
+        session,
+        state: "waiting",
+        needs_you: false,
+        queue: [],
+        sequence: at,
+        moved_at: at,
+        reports: [],
+      });
+    waits(1, 1_000);
+    await settled(core.asked);
+    await backAfterAStartOnlyChange(core.asked);
+
+    await userEvent.click(screen.getByRole("button", { name: "Restart chat and try again" }));
+    await settled(core.asked);
+    // Refused: the press is offered again, and nothing waits on a restart that never comes.
+    expect(
+      await screen.findByRole("button", { name: "Restart chat and try again" }),
+    ).toBeInTheDocument();
+
+    // The chat restarted some other way: the new run already starts on the change, so the
+    // offer stays, as plain Try again, and nothing is typed unasked.
+    refuse = false;
+    await userEvent.click(
+      within(await chatList(CHAT_NAME)).getByRole("menuitem", { name: "Restart" }),
+    );
+    await settled(core.asked);
+    waits(9, 2_000);
+    await settled(core.asked);
+    expect(typedInto(sent, 9)).toEqual([]);
+    expect(typedInto(sent, 1)).toEqual([]);
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Restart chat and try again" })).toBeNull();
+  }, 60_000);
+
+  it("offers Try again by hand when typing it into the restarted chat fails", async () => {
+    const sent: Sent[] = [];
+    const core = await aWindow(SHAPE, {
+      ...answers(sent),
+      send_input: (args: Record<string, unknown>) => {
+        sent.push({ cmd: "send_input", args });
+        throw new Error("the chat's input is closed");
+      },
+      restart_chat: () => ({ chat: restarted(9), not_yet: null, notices: [], ask_again: null }),
+    });
+    await backAfterAStartOnlyChange(core.asked);
+    await userEvent.click(screen.getByRole("button", { name: "Restart chat and try again" }));
+    await settled(core.asked);
+    core.chatMoved({
+      plane: rootOf(0),
+      session: 9,
+      state: "waiting",
+      needs_you: false,
+      queue: [],
+      sequence: 2_000,
+      moved_at: 2_000,
+      reports: [],
+    });
+    await settled(core.asked);
+
+    await waitFor(() => expect(typedInto(sent, 9)).toHaveLength(1));
+    expect(await screen.findByText(/purlis could not type it in/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   }, 60_000);
 });
