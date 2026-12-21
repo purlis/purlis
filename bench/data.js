@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797841805382,
+  "lastUpdate": 1797844207919,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82362,6 +82362,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1953905,
             "unit": "ms",
             "extra": "median of 5 runs: 100.647, 100.835, 102.195, 103.156, 104.252 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b0aea672152b44f6d2640d01f903d6a30572a709",
+          "message": "The large-body reading test counts texts read again instead of timing them, so load cannot fail it (#10129) (#10131)\n\n* Test (red first): an issue number in an ordinary large body reads no text from the start twice, counted rather than timed (#10129)\n\nThe test held a ratio of two CPU timings of the whole verdict on a body with a `#` and the same\nbody without one, under 3. Under load the ratio went past it with nothing in the guards changed\n(3.24 on one CI run, red on 3 of 10 unrelated PRs' runs, 1 run in 3 locally at load 40-75).\n\nThe guards' kept readings of a large text (`shellseg::segment_readings` and the heredoc\nlayout) now note, in a test build only (`test-support`), each text they read from the start,\nkeyed by the text and the reading it was read on. `shellseg::large_texts_read_cold` answers\nhow many were read, and how many of those were read from the start before on the same reading:\neach a kept reading pushed out and paid for again. A kept reading is a pure function of its\nkey, so a count above zero is exactly the cost #10053 was about, and load cannot move it.\n\nThe test now asserts that count is zero for every body, size and mode, and that a body with a\n`#` reads at most four readings' worth of the texts the same body without one reads. The CPU\nratio and its allowance are gone.\n\nThis commit keeps the guards' readings back at four per thread, as before #10072's fix, so the\nnew test fails for the right reason: a pull request body in bypassPermissions reads 10 of its\n30 texts from the start a second time, at 16 KB and at 64 KB, while the same body without a `#`\nreads none twice. The next commit puts the fix back.\n\nPart of #10129.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAB8B60PAKZSC96X5ASP89ZG\nPurlis-Persona: steward\n\n* The guards keep sixteen readings of a large text again, so the counted test is green (#10129)\n\nPuts back #10072's sixteen kept readings, which the commit before held at four to see the new\ntest fail. With sixteen, no body, size or mode reads a text from the start twice; a pull request\nbody with a `#` in bypassPermissions reads 20 texts against 8 without one, each once.\n\nFixes #10129.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAB8B60PAKZSC96X5ASP89ZG\nPurlis-Persona: steward\n\n* Guard oracle marker: this pull request touches reader paths, so its run draws the whole public list (#10129)\n\nThe next commit removes this file.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAB8B60PAKZSC96X5ASP89ZG\nPurlis-Persona: steward\n\n* Guard oracle marker removed: its run drew the whole public list (#10129)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAB8B60PAKZSC96X5ASP89ZG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T06:36:40Z",
+          "tree_id": "840df12f04a89cd642a8dcae2ff40b819b786253",
+          "url": "https://github.com/purlis/purlis/commit/b0aea672152b44f6d2640d01f903d6a30572a709"
+        },
+        "date": 1797844190369,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6950955000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.680, 0.693, 0.695, 0.700, 0.708 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.465133,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.400, 16.455, 16.465, 16.624, 16.781 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.51605799999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.373, 101.197, 101.516, 101.846, 102.306 ms"
           }
         ]
       }
