@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797867380780,
+  "lastUpdate": 1797882006244,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82992,6 +82992,48 @@ window.BENCHMARK_DATA = {
             "value": 102.3115445,
             "unit": "ms",
             "extra": "median of 5 runs: 100.705, 101.739, 102.312, 102.383, 102.756 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "92bc38907530588509684c44a8fa4fa700bcf4d5",
+          "message": "Back to the chat, Try again, and Restart chat and try again (#10002) (#10178)\n\n* Settings keys: Esc ladder, focus on entry and leaving, the hand said aloud, the settings yield listed (#10000)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAD1BHD12P771E50QX1V18R\nPurlis-Persona: steward\n\n* Settings keys: rewrite the entry-focus tests to the heading, lint the step back, changelog fragment (#10000)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAD1BHD12P771E50QX1V18R\nPurlis-Persona: steward\n\n* Settings keys: review round: another editor keeps its Esc, a select's list is the first rung, the keyboard follows the hand (#10000)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAD1BHD12P771E50QX1V18R\nPurlis-Persona: steward\n\n* Settings keys: the Notice guard lists the hand's live region; tests that followed a profile link land on its heading (#10000)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAD1BHD12P771E50QX1V18R\nPurlis-Persona: steward\n\n* A click on the level switcher keeps the keyboard on it, as the arrows do (R3)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAP6JCE9TDX698XS4SC1R0G\nPurlis-Persona: steward\n\n* Settings keys, fix round: the hand's news cleared on a retarget and unnamed, a draft kept by Esc tested, the leave fallback only on what Tab reaches (#10000)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAP6JCE9TDX698XS4SC1R0G\nPurlis-Persona: steward\n\n* A click on a level's words keeps the focus on the switcher, focused or not (R3); the hand's live region is found by its own part\n\nThe switcher's onChange set arrowedTo only when the focus was already inside it. In the app's\nWebKit a click on a Segment's words may never focus its hidden radio, so the focus fell back to\nthe heading. onChange fires only from the switcher, so it now marks the pick unconditionally.\nThe test clicks the level's visible words (jsdom, like WebKit, leaves the radio unfocused) and\nwas seen red on the old line.\n\nThe hand's live region carries data-part=\"hand-news\", and the tests select it by that, not\nby .view-head > [role=status], which an earlier notice in the head could match.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAT3YCM9XJKG6CDXHHK0P40\nPurlis-Persona: steward\n\n* The view's Settings story no longer hangs WebKit on a page heading under the actions (#10000)\n\nViewTabs' Settings story checked nothing pressable passes under the pane's\nactions with `waitFor`, whose check hides the pane head and shows it again.\n`waitFor` re-runs a failing check on every change in the document, so the\ncheck ran in one task forever: the page stopped and stories (webkit 7/12)\nhung silently until the 30-minute cancel. Settings' page heading became\nfocusable by script (`tabIndex={-1}`) for #10000, matched the check's\n`[tabindex]`, and lies under the actions, so the check failed.\n\nAn element of tabindex -1 is pressed by nothing and reached by no Tab, so the\ncheck leaves it out; and the wait now asks once a frame, with a deadline, so\na check that fails is a red that says what is under the actions, never a hang.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC29FWS705QSMSHTC03CXMP\nPurlis-Persona: steward\n\n* Settings' focus-trap test starts from the cover's first control, the Workspace select since #10110 (#10000)\n\nMain's Settings targeting (#10110) put a Workspace select in Settings' head,\nbefore Done, so Shift+Tab from Done landed on the select, inside Settings.\nThe test now focuses the first control Tab reaches in the cover.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC29FWS705QSMSHTC03CXMP\nPurlis-Persona: steward\n\n* Back to the chat, Try again, and Restart chat and try again (#10002)\n\nA way into Settings from a chat's own notice or an Inbox ask about a chat offers\n\"Back to <chat>\" in Settings' head (\"in <project>\" across projects), gone once\nthe chat closes. Back leaves Settings through the leaving queue, shows the chat\nand gives it the keyboard, and the chat offers Try again, which types the words\ninto its prompt unsent. A new catalogue field (startsOnly) marks the groups a\nchat takes only at its start; after a change in one, the press restarts the chat\nand types into the new run once it waits.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABXWXM4SX4D35CA0F0YZNQX\nPurlis-Persona: steward\n\n* The cheat sheet's pictures say which window keys stand back while Settings shows (#10000)\n\nDrawn by #10156's stories run (50790071987), both browsers, every pictured\ncell; pulled with the baselines puller. The hang in stories (webkit 7/12) had\nkept these from ever being drawn on #10120.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC29FWS705QSMSHTC03CXMP\nPurlis-Persona: steward\n\n* Try again, review round: nothing is typed into the run a restart ends, and the window's sandbox commands count as a change (#10002)\n\nRestart chat and try again marks the old session as restarting; only the\nsession the restart started is owed the words, typed once it waits. A held\nrestart in the window test shows the old run (waiting) gets nothing. The\nwindow also hears its sandbox commands (Network's Allow, the Allowed list's\nRemove, Your level's Confirm), which write outside the levels' driver.\nA typing failure says \"type it in\", as the copy guide's error does.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABXWXM4SX4D35CA0F0YZNQX\nPurlis-Persona: steward\n\n* Try again, review of #10159: a refused restart offers the press again, and the keyboard lands in the chat (#10002)\n\nA refused ask_chat_restart turned the restarting retry back into the offer,\nso a later restart of the chat no longer types into it unasked. An offer\ncarried over a restart it did not ask for drops its own restart: the new run\nalready starts on the change. A failed typing of the owed words offers the\nplain press again. Window tests check that Back leaves the keyboard on the\nchat's pane, in the same project and across projects. A comment says why any\nreturned sandbox command counts as a change.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABXWXM4SX4D35CA0F0YZNQX\nPurlis-Persona: steward\n\n* A failed owed restart offers Try again's restart again (#10002)\n\nWhen ask_chat_restart answered ok and restart_chat then failed (an error\nanswer or a rejection), failed() dropped the owed restart but left the\nretry 'restarting': the offer was lost, and a later restart of the chat\ntyped Try again into the new run unasked. failed() now calls\nretryRestartRefused, as askRestart's refusal does.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MACBDC6SFQEXPAHWPK55TRTX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T18:50:10Z",
+          "tree_id": "a763b8a48575ad3cb2eac4e7d49b4a1757375ecf",
+          "url": "https://github.com/purlis/purlis/commit/92bc38907530588509684c44a8fa4fa700bcf4d5"
+        },
+        "date": 1797881993388,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.331333,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.319, 0.329, 0.331, 0.348, 0.349 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2592865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.145, 16.167, 16.259, 16.374, 16.795 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.994885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.780, 100.954, 100.995, 101.496, 102.298 ms"
           }
         ]
       }
