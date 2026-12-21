@@ -496,6 +496,89 @@ fn allowing_the_hosts_alone_arms_the_hosts_and_leaves_every_line_as_it_stood() {
     assert_eq!(here(root.path(), SENTRY), arms(&[], &["sentry-read"]));
 }
 
+// ---- each write is one read-modify-write of the entry as it stands --------------------------
+
+/// The digest `seen` showed for `tool`'s line.
+fn line_digest_in(seen: &super::persona::Shown, tool: &str) -> String {
+    seen.lines
+        .iter()
+        .find(|line| line.tool.name == tool)
+        .map(|line| line.digest.clone())
+        .expect("a line")
+}
+
+#[test]
+fn a_carry_over_worked_out_before_a_refuse_never_brings_the_refused_line_back() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_whole(root.path(), SENTRY, "devops", false);
+    // A start reads the old whole Allow and works out every line allowed ...
+    let personas = policy(SENTRY).personas;
+    let grants = &personas["devops"];
+    let whole = digest_of(&grants.hosts, &grants.tools, false);
+    // ... the person refuses the write line in the window meanwhile ...
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    // ... and the start's carry-over lands last.
+    let written = super::persona::carry_over(
+        root.path(),
+        "devops",
+        &whole,
+        &grants.hosts,
+        &grants.tools,
+        false,
+    )
+    .expect("no error");
+    assert!(!written, "the entry is no longer the whole Allow it read");
+    assert_eq!(
+        state_of(root.path(), SENTRY, "sentry-write"),
+        LineState::Refused
+    );
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+}
+
+#[test]
+fn two_presses_from_one_view_never_bring_back_a_line_the_first_revoked() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    // Settings and the Notice both show devops with every line allowed.
+    let seen = shown(root.path(), SENTRY);
+    let write = line_digest_in(&seen, "sentry-write");
+    let read = line_digest_in(&seen, "sentry-read");
+    keep_line(root.path(), &seen, "sentry-write", &write, Press::Revoke).expect("kept");
+    keep_line(root.path(), &seen, "sentry-read", &read, Press::Refuse).expect("kept");
+    assert_eq!(
+        state_of(root.path(), SENTRY, "sentry-write"),
+        LineState::Waiting,
+        "the second press leaves the first one's line as it stands"
+    );
+    assert_eq!(
+        state_of(root.path(), SENTRY, "sentry-read"),
+        LineState::Refused
+    );
+    assert_eq!(here(root.path(), SENTRY), arms(&["10.0.0.5:6443"], &[]));
+}
+
+#[test]
+fn the_one_allow_from_a_view_taken_before_a_refuse_keeps_the_refuse() {
+    let root = tempfile::tempdir().expect("a project");
+    // The Notice shows devops with every line waiting ...
+    let seen = shown(root.path(), SENTRY);
+    // ... the person refuses the write line in Settings ...
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    // ... and then presses the Notice's one Allow.
+    allow_all(root.path(), &seen).expect("kept");
+    assert_eq!(
+        state_of(root.path(), SENTRY, "sentry-write"),
+        LineState::Refused
+    );
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+}
+
 // ---- a runner arms the same lines (#10140) ---------------------------------------------------
 
 /// What a runner at `runner` arms of devops as `text` lists it there, told `said` by the start.

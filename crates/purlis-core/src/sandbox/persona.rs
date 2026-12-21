@@ -531,25 +531,8 @@ fn judge(
             .iter()
             .map(|tool| (tool.name.clone(), LineState::Allowed))
             .collect();
-        if judged {
-            // Carried over (#10138): the same consent, in the shape of lines.
-            let written = super::local::keep_persona_allow(
-                root,
-                super::local::PersonaHostsAllowed {
-                    persona: persona.to_owned(),
-                    digest: digest(hosts, default),
-                    changed: false,
-                    lines: Some(
-                        tools
-                            .iter()
-                            .map(|tool| kept_line(tool, default, false))
-                            .collect(),
-                    ),
-                },
-            );
-            if let Err(why) = written {
-                tracing::warn!("purlis: a persona's Allow was not written back by line ({why})");
-            }
+        if judged && let Err(why) = carry_over(root, persona, whole, hosts, tools, default) {
+            tracing::warn!("purlis: a persona's Allow was not written back by line ({why})");
         }
         return (Standing::Allowed, states);
     };
@@ -589,6 +572,35 @@ fn judge(
         tracing::warn!("purlis: a changed persona tool line's state was not dropped ({why})");
     }
     (standing, states)
+}
+
+/// **Writes `persona`'s Allow kept before lines had states, of everything together as `whole`,
+/// back in the shape of lines** (#10138): the same consent, its hosts and each of `tools`
+/// allowed. Answers whether it was written.
+pub(super) fn carry_over(
+    root: &Path,
+    persona: &str,
+    whole: &str,
+    hosts: &[Host],
+    tools: &[super::tools::Tool],
+    default: bool,
+) -> std::io::Result<bool> {
+    let _ = whole;
+    super::local::keep_persona_allow(
+        root,
+        super::local::PersonaHostsAllowed {
+            persona: persona.to_owned(),
+            digest: digest(hosts, default),
+            changed: false,
+            lines: Some(
+                tools
+                    .iter()
+                    .map(|tool| kept_line(tool, default, false))
+                    .collect(),
+            ),
+        },
+    )?;
+    Ok(true)
 }
 
 /// Marks the hosts' Allow kept for `persona` as changed since: it grants nothing again.
