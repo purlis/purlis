@@ -109,6 +109,9 @@ const mock = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: mock.openUrl }));
 
+/** The radio of purlis's runner image, which runs chats and builds nothing (#9610). */
+const RUNS_CHATS = /^Runs chats(?! and)/;
+
 type Calls = { cmd: string; args: unknown }[];
 
 function core(
@@ -535,10 +538,48 @@ describe("Options and See what this does (#4481)", () => {
     core(() => CHOSEN);
     render(<PoolSetupTab plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Options" }));
-    const ours = screen.getByRole("radio", { name: /purlis's image/ });
+    const ours = screen.getByRole("radio", { name: RUNS_CHATS });
     expect((ours as HTMLInputElement).checked).toBe(true);
     expect(screen.getByText("Recommended")).toBeTruthy();
     expect(screen.getByRole("radio", { name: /My team's own image/ })).toBeTruthy();
+  });
+
+  it("offers an image that builds code, with each one's size, and sends its kind (#9610)", async () => {
+    const calls = core(() => CHOSEN, {
+      runner_image_of_this_version: (args) =>
+        (args as { kind?: string }).kind === "dev_lane"
+          ? { state: "ours", image: "img@sha256:d" }
+          : { state: "ours", image: "img@sha256:a" },
+      pool_setup_command: () => "shown",
+    });
+    render(<PoolSetupTab plane="p" />);
+    await typeName();
+    await userEvent.click(screen.getByRole("button", { name: "Options" }));
+    const chats = screen.getByRole("radio", { name: RUNS_CHATS });
+    expect((chats as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText(/About 0\.5 GB/)).toBeTruthy();
+    expect(screen.getByText(/About 2 GB/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("radio", { name: "Runs chats and builds code" }));
+    await waitFor(() => {
+      const shown = calls.filter((call) => call.cmd === "pool_setup_command").pop();
+      expect(shown?.args).toMatchObject({
+        adding: { image: "img@sha256:d", image_kind: "dev_lane" },
+      });
+    });
+  });
+
+  it("offers no image that builds code where the release names none (#9610)", async () => {
+    core(() => CHOSEN, {
+      runner_image_of_this_version: (args) =>
+        (args as { kind?: string }).kind === "dev_lane"
+          ? { state: "none_named" }
+          : { state: "ours", image: "img@sha256:a" },
+    });
+    render(<PoolSetupTab plane="p" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Options" }));
+    const builds = screen.getByRole("radio", { name: "Runs chats and builds code" });
+    expect((builds as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(/This release has no image that builds code/)).toBeTruthy();
   });
 
   it("shows the command for what the button would send", async () => {
@@ -627,7 +668,7 @@ describe("Options and See what this does (#4481)", () => {
       await screen.findByRole("button", { name: "Use purlis's image instead" }),
     );
     expect(screen.queryByRole("list", { name: "What the image is missing" })).toBeNull();
-    const ours = screen.getByRole("radio", { name: /purlis's image/ });
+    const ours = screen.getByRole("radio", { name: RUNS_CHATS });
     expect((ours as HTMLInputElement).checked).toBe(true);
   });
 
