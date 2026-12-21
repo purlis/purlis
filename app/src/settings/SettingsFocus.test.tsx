@@ -19,9 +19,12 @@ import { levelRadio } from "./levels.testkit";
 /**
  * **The keyboard goes into Settings on every way in** (#1206; the spec on #558, user story 32):
  * the palette, `⌘,` and the app menu, a project's menu, a doctor row's and a notice's link, a
- * link that brings an open tab forward, and the level switcher each leave `document.activeElement`
- * on the group nav's current group — never on the page, and never back on the button a closed
- * dialog or drawer was opened from.
+ * link that brings an open tab forward each leave `document.activeElement`
+ * on Settings' own heading as it covers the window (#10000, spec #9987 story 81), the nav's
+ * current group being the one asked for — never on the page, and never back on the button a
+ * closed dialog or drawer was opened from. Settings drawn on its own (the `Holder`s below) still
+ * lands on its nav's current group. A level picked on the switcher, by click or key, is no way
+ * in: the keyboard stays on the switcher (R3).
  */
 
 vi.mock("../SessionPane", () => ({
@@ -152,15 +155,20 @@ const alphaChip = () =>
     return chip;
   });
 
-/** The keyboard is on the group nav's current group, named `group` when given. */
-async function onTheCurrentGroup(group?: string) {
+/**
+ * The keyboard is on Settings' own heading (#10000, spec #9987 story 81), the nav's current group
+ * named `group` when given.
+ */
+async function onTheHeading(group?: string) {
   await waitFor(() => {
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "Settings", level: 2 }),
+    );
+    if (group === undefined) return;
     const current = within(nav())
       .getAllByRole("button")
       .find((one) => one.getAttribute("aria-current") === "page");
-    expect(current).toBeDefined();
-    if (group !== undefined) expect(current).toHaveAccessibleName(group);
-    expect(document.activeElement).toBe(current);
+    expect(current).toHaveAccessibleName(group);
   });
 }
 
@@ -187,7 +195,7 @@ async function fromTheDoctor() {
   return button;
 }
 
-describe("every way into Settings leaves the keyboard on the nav's current group", () => {
+describe("every way into Settings that names no setting leaves the keyboard on its heading", () => {
   it("the palette's Settings…, and not back where the palette was opened", async () => {
     core(PLANE);
     render(<App />);
@@ -197,10 +205,10 @@ describe("every way into Settings leaves the keyboard on the nav's current group
 
     await palette("Settings…");
 
-    await onTheCurrentGroup();
+    await onTheHeading();
     await settled();
     expect(document.activeElement).not.toBe(tab);
-    await onTheCurrentGroup();
+    await onTheHeading();
   });
 
   it("a setting's own row in the palette, on that setting's field (#2920)", async () => {
@@ -261,7 +269,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     await palette("Your settings");
 
     await waitFor(() => expect(levelRadio("you")).toBeChecked());
-    await onTheCurrentGroup();
+    await onTheHeading();
   });
 
   it("the app menu's Settings… (⌘,)", async () => {
@@ -274,7 +282,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
       await emit("settings-asked");
     });
 
-    await onTheCurrentGroup();
+    await onTheHeading();
   });
 
   it("⌘, with no project open, where Settings is drawn in place of the opener", async () => {
@@ -292,7 +300,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     });
 
     await waitFor(() => expect(levelRadio("you")).toBeChecked());
-    await onTheCurrentGroup();
+    await onTheHeading();
   });
 
   it("the palette's Project settings…", async () => {
@@ -306,7 +314,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     await userEvent.keyboard("{Enter}");
 
     await waitFor(() => expect(levelRadio("project")).toBeChecked());
-    await onTheCurrentGroup();
+    await onTheHeading();
   });
 
   it("the workspace chip's menu", async () => {
@@ -320,7 +328,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     );
 
     await waitFor(() => expect(levelRadio("workspace")).toBeChecked());
-    await onTheCurrentGroup();
+    await onTheHeading();
   });
 
   it("a doctor row's link, and not back on the doctor's button", async () => {
@@ -330,11 +338,11 @@ describe("every way into Settings leaves the keyboard on the nav's current group
 
     const button = await fromTheDoctor();
 
-    await onTheCurrentGroup("Saving");
+    await onTheHeading("Saving");
     // Past the closed dialog's own way back to its trigger, which runs a turn later.
     await settled();
     expect(document.activeElement).not.toBe(button);
-    await onTheCurrentGroup("Saving");
+    await onTheHeading("Saving");
   });
 
   it("a link once Settings was left", async () => {
@@ -342,14 +350,14 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
     await fromTheDoctor();
-    await onTheCurrentGroup("Saving");
+    await onTheHeading("Saving");
     // Left, and the keyboard back in the work.
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("navigation", { name: "Groups" })).toBeNull());
 
     await fromTheDoctor();
 
-    await onTheCurrentGroup("Saving");
+    await onTheHeading("Saving");
   });
 
   it("a notice's link in the Inbox, and not back on the Notices button", async () => {
@@ -365,23 +373,11 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     await userEvent.click(within(machine).getByRole("button", { name: "Fix it in Settings" }));
 
     await waitFor(() => expect(levelRadio("you")).toBeChecked());
-    await onTheCurrentGroup("Text");
+    await onTheHeading("Text");
     await settled();
     expect(document.activeElement).not.toBe(opener);
   });
 
-  it("the level switcher, moving Settings to another level", async () => {
-    core(PLANE);
-    render(<App />);
-    await screen.findByRole("tab", { name: /plane/ });
-    await palette("Settings…");
-    await onTheCurrentGroup();
-
-    await userEvent.click(levelRadio("you"));
-
-    await waitFor(() => expect(levelRadio("you")).toBeChecked());
-    await onTheCurrentGroup();
-  });
   it("a tab's menu, and not back on the tab", async () => {
     core(PLANE);
     render(<App />);
@@ -394,10 +390,10 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Settings…" }));
 
     await waitFor(() => expect(levelRadio("workspace")).toBeChecked());
-    await onTheCurrentGroup();
+    await onTheHeading();
     await settled();
     expect(document.activeElement).not.toBe(tab);
-    await onTheCurrentGroup();
+    await onTheHeading();
   });
 
   it("the start dialog's link to a refused profile in Settings", async () => {
@@ -412,7 +408,7 @@ describe("every way into Settings leaves the keyboard on the nav's current group
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Start a chat" })).not.toBeInTheDocument(),
     );
-    await onTheCurrentGroup("Harness & profiles");
+    await onTheHeading("Harness & profiles");
   });
 });
 
@@ -432,6 +428,31 @@ function Holder({ place, group, front }: { place: string; group: string; front?:
     </div>
   );
 }
+
+describe("the level switcher is not a way in (R3)", () => {
+  it("a click on a level keeps the keyboard on the switcher", async () => {
+    core(PLANE);
+    render(<App />);
+    await screen.findByRole("tab", { name: /plane/ });
+    await palette("Settings…");
+    await onTheHeading();
+
+    // The level's visible words, not its visually hidden radio: in the app's WebKit a click on
+    // a Segment's words may leave the radio unfocused, so the focus is not on the switcher when
+    // the pick lands (R3).
+    const words = levelRadio("you")
+      .closest("label")
+      ?.querySelector<HTMLElement>('[data-scope="segment"][data-part="label"]');
+    if (words == null) throw new Error("the level You has no words");
+    await userEvent.click(words);
+
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
+    // A click on the switcher is not a way in: the keyboard stays on it, as with the arrows (R3).
+    await waitFor(() => expect(levelRadio("you")).toHaveFocus());
+    await settled();
+    expect(levelRadio("you")).toHaveFocus();
+  });
+});
 
 describe("a way in the person has moved on from (#1600)", () => {
   afterEach(() => forgetEntering());

@@ -521,8 +521,10 @@ function pressableUnderTheActions(canvasElement: HTMLElement): string[] {
   const under: string[] = [];
   head.style.visibility = "hidden";
   try {
+    // An element whose `tabindex` is -1 is focused by a script alone (a page's heading, #10000):
+    // no press and no Tab reaches it, so it may lie under the actions.
     const pressable = frame.querySelectorAll<HTMLElement>(
-      ".view-pane :is(button, a[href], input, select, textarea, [role='radio'], [tabindex])",
+      ".view-pane :is(button, a[href], input, select, textarea, [role='radio'], [tabindex]:not([tabindex='-1']))",
     );
     for (const one of pressable) {
       const box = boxOf(one);
@@ -540,6 +542,26 @@ function pressableUnderTheActions(canvasElement: HTMLElement): string[] {
   }
   return under;
 }
+
+/**
+ * **Nothing pressable under the actions, a frame at a time** (#10120's hang): asked again on each
+ * frame until it holds or `UNDER_THE_ACTIONS_MS` runs out, then failed with what is under them.
+ * Never inside `waitFor`: the check hides the pane's head and shows it again, `waitFor` runs it
+ * again on every change in the document, so a check that fails would run in one task for ever,
+ * the page would stop, and the shard would hang with nothing said (`expectDrawnWhole`'s note).
+ */
+async function untilNothingUnderTheActions(canvasElement: HTMLElement, scrolledTo: number) {
+  const until = performance.now() + UNDER_THE_ACTIONS_MS;
+  let under = pressableUnderTheActions(canvasElement);
+  while (under.length > 0 && performance.now() < until) {
+    await new Promise((frame) => requestAnimationFrame(frame));
+    under = pressableUnderTheActions(canvasElement);
+  }
+  expect(under, `pressable under the pane's actions, scrolled to ${scrolledTo}`).toEqual([]);
+}
+
+/** How long the view may take to draw where it was scrolled to. */
+const UNDER_THE_ACTIONS_MS = 3_000;
 
 /**
  * **Nothing that can be pressed passes under the pane's actions as the view scrolls** (#3147):
@@ -561,7 +583,7 @@ async function nothingScrollsUnderTheActions(canvasElement: HTMLElement) {
   const end = (scroller as HTMLElement).scrollHeight;
   for (const to of [0, 24, 61, 140, end]) {
     (scroller as HTMLElement).scrollTop = to;
-    await waitFor(() => expect(pressableUnderTheActions(canvasElement)).toEqual([]));
+    await untilNothingUnderTheActions(canvasElement, to);
   }
   expect((scroller as HTMLElement).scrollTop).toBeGreaterThan(0);
   (scroller as HTMLElement).scrollTop = 0;

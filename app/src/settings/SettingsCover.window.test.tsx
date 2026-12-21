@@ -9,8 +9,10 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, nameOf, rootOf, settled, type Answers } from "../projectSwitch.testkit";
 import { forgetRailMode } from "../railMode";
 import { askWayOut } from "../saving";
+import { ASKS_CHANGED } from "../permissionAsks";
 import { onAMac } from "../tabKeys";
 import { stripNamed } from "../test-strips";
+import { allSelects } from "../ui/select/select.testkit";
 import { forgetEntering } from "./entering";
 import { forgetGroups, PICK_VAULT } from "./links";
 import { LEAVING_PATIENCE, leaveSettingsFor } from "./leaving";
@@ -88,6 +90,13 @@ const cover = () => screen.queryByRole("region", { name: "Settings" });
 const covering = () => {
   const found = cover();
   if (found === null) throw new Error("Settings is not shown");
+  return found;
+};
+/** Where Settings says the hand's count aloud: the live region in its head, which has no name
+ *  of its own, so a screen reader reads out the count and not a label. */
+const handNews = () => {
+  const found = covering().querySelector<HTMLElement>('[data-part="hand-news"]');
+  if (found === null) throw new Error("Settings has no live region for the hand");
   return found;
 };
 
@@ -552,6 +561,132 @@ describe("a link into Settings", () => {
   }, 60_000);
 });
 
+describe("focus on entry", () => {
+  it("is on Settings' heading after a way in that names no setting", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    const heading = within(covering()).getByRole("heading", { name: "Settings", level: 2 });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  }, 60_000);
+
+  it("is on the group's heading, never the control, for a link to a setting that widens reach", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    act(() =>
+      showSettingsLink(
+        { group: "project.sandbox.yours", setting: "project.sandbox.yours.local.sandbox.level" },
+        rootOf(0),
+      ),
+    );
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    const heading = await within(covering()).findByRole("heading", { name: "Your level" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    const row = covering().querySelector(
+      '[data-setting="project.sandbox.yours.local.sandbox.level"]',
+    );
+    expect(row?.contains(document.activeElement)).toBe(false);
+  }, 60_000);
+});
+
+describe("Settings as a region", () => {
+  it("is a labelled region, not a focus trap: Shift+Tab from its first control leaves it", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(covering().tagName).toBe("SECTION");
+    expect(covering()).toHaveAccessibleName("Settings");
+
+    // Its first control is the first that Tab reaches in its head: the Workspace select at
+    // Workspace (#10110), else Done. Its heading is focused by a script alone.
+    const first = covering().querySelector<HTMLElement>(
+      'button:not([tabindex="-1"]), input:not([tabindex="-1"]), [tabindex="0"]',
+    );
+    expect(first).not.toBeNull();
+    act(() => first?.focus());
+    await userEvent.tab({ shift: true });
+
+    expect(document.activeElement).not.toBe(document.body);
+    expect(covering().contains(document.activeElement)).toBe(false);
+  }, 60_000);
+});
+
+describe("focus on leaving", () => {
+  /** The element of the front project's focused pane that has the keyboard, if any. */
+  const inTheFocusedPane = () =>
+    document
+      .querySelector(".pane-frame[data-focused], .pane.focused")
+      ?.contains(document.activeElement) === true;
+
+  it("goes back to the control that opened Settings, still in the project in front", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    const pane = screen.getByTestId("pane");
+    act(() => pane.focus());
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+
+    await waitFor(() => expect(document.activeElement).toBe(pane));
+  }, 60_000);
+
+  it("goes to the front project's usual focus once the project in front changed", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    act(() => screen.getByTestId("pane").focus());
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    fireEvent.click(projectTab(1));
+    await settled(asked);
+
+    await done(asked);
+
+    expect(projectInFront()).toBe(nameOf(1));
+    await waitFor(() => expect(inTheFocusedPane()).toBe(true));
+  }, 60_000);
+
+  it("goes to the front project's usual focus when the control that opened it has gone", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    const opener = document.createElement("button");
+    opener.textContent = "Opener";
+    screen.getByTestId("pane").after(opener);
+    act(() => opener.focus());
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    opener.remove();
+
+    await done(asked);
+
+    await waitFor(() => expect(inTheFocusedPane()).toBe(true));
+  }, 60_000);
+
+  it("never lands on what only a script may focus, in a pane with nothing else to focus", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    const pane = document.querySelector<HTMLElement>(".pane-frame[data-focused], .pane.focused");
+    if (pane === null) throw new Error("no focused pane");
+    // Only a script may focus what is left in the pane: its controls are out of reach.
+    for (const one of pane.querySelectorAll<HTMLElement>("button, [tabindex]")) {
+      if (one.getAttribute("tabindex") !== "-1") one.setAttribute("tabindex", "-1");
+      if (one instanceof HTMLButtonElement)
+        one.replaceWith(Object.assign(document.createElement("span"), { tabIndex: -1 }));
+    }
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await done(asked);
+
+    expect(pane.contains(document.activeElement)).toBe(false);
+  }, 60_000);
+});
+
 describe("focus mode", () => {
   it("is suspended while Settings shows, and back after", async () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
@@ -578,7 +713,7 @@ describe("focus mode", () => {
   }, 60_000);
 });
 
-describe("Esc", () => {
+describe("the Esc ladder", () => {
   it("closes Settings when nothing is open over it", async () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Settings…");
@@ -592,26 +727,145 @@ describe("Esc", () => {
     expect(cover()).toBeNull();
   }, 60_000);
 
-  it("never fires inside the raw editor", async () => {
+  it("goes down its rungs in order: a dialog, the raw editor, the filter, then Settings", async () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Project settings…");
     await settled(asked);
     await waitFor(() => expect(levelShown()).toBe("project"));
-    await userEvent.click(
+    const filter = within(covering()).getByRole("searchbox", { name: "Search settings" });
+    await userEvent.type(filter, "zzz");
+    const file = () =>
       within(within(covering()).getByRole("navigation", { name: "Edit as TOML" })).getByRole(
         "button",
         { name: "charter.toml" },
-      ),
-    );
+      );
+    await userEvent.click(file());
     const editor = await within(covering()).findByRole("textbox", {
       name: "charter.toml, as TOML",
     });
-    editor.focus();
+    act(() => editor.focus());
+    await userEvent.keyboard("{F2}");
+    const found = await screen.findByRole("dialog", { name: "Command palette" });
+
+    // An open dialog first.
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(found.isConnected).toBe(false);
+    expect(editor.isConnected).toBe(true);
+    act(() => editor.focus());
+
+    // Then the raw editor is left, the keyboard on its file's link.
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(within(covering()).queryByRole("textbox", { name: "charter.toml, as TOML" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(file()));
+    expect(filter).toHaveValue("zzz");
+
+    // Then the filter is cleared, wherever the keyboard is in Settings.
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(cover()).not.toBeNull();
+    expect(filter).toHaveValue("");
+
+    // Only then is Settings closed.
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(cover()).toBeNull();
+  }, 60_000);
+
+  it("puts the raw editor away with its draft kept, to be found again on re-opening", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(levelShown()).toBe("project"));
+    const file = () =>
+      within(within(covering()).getByRole("navigation", { name: "Edit as TOML" })).getByRole(
+        "button",
+        { name: "charter.toml" },
+      );
+    const editor = () =>
+      within(covering()).findByRole("textbox", { name: "charter.toml, as TOML" });
+    await userEvent.click(file());
+    await userEvent.type(await editor(), "# a draft not yet saved");
+    expect(await editor()).toHaveTextContent("# a draft not yet saved");
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(within(covering()).queryByRole("textbox", { name: "charter.toml, as TOML" })).toBeNull();
+    expect(cover()).not.toBeNull();
+
+    await userEvent.click(file());
+    expect(await editor()).toHaveTextContent("# a draft not yet saved");
+  }, 60_000);
+
+  it("closes a select's open list first, as its own rung", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    act(() => showSettingsLink({ group: "project.harness" }, rootOf(0)));
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    const select = await waitFor(() => {
+      const found = allSelects(covering())[0];
+      if (found === undefined) throw new Error("no select yet");
+      return found;
+    });
+    act(() => select.focus());
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("listbox");
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(cover()).not.toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(cover()).toBeNull();
+  }, 60_000);
+
+  it("leaves the filter alone for an editor that is not the raw one", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    const filter = within(covering()).getByRole("searchbox", { name: "Search settings" });
+    await userEvent.type(filter, "zzz");
+    // Another editor's holder, as `LightEditor` marks it, drawn in a group.
+    const editor = document.createElement("div");
+    editor.setAttribute("data-editor", "");
+    editor.tabIndex = 0;
+    covering().querySelector(".view-body")?.append(editor);
+    act(() => editor.focus());
 
     await userEvent.keyboard("{Escape}");
     await settled(asked);
 
     expect(cover()).not.toBeNull();
+    expect(filter).toHaveValue("zzz");
+    editor.remove();
+  }, 60_000);
+
+  it("clears a field holding text not yet added before it closes Settings", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(levelShown()).toBe("project"));
+    await userEvent.click(
+      within(within(covering()).getByRole("navigation", { name: "Groups" })).getByRole("button", {
+        name: "Sandbox",
+      }),
+    );
+    await userEvent.click(await within(covering()).findByRole("button", { name: "Add host" }));
+    const form = within(covering()).getByRole("form", { name: "New host" });
+    await userEvent.type(within(form).getByLabelText("Host"), "x.example");
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(cover()).not.toBeNull();
+    expect(within(covering()).queryByRole("form", { name: "New host" })).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await settled(asked);
+    expect(cover()).toBeNull();
   }, 60_000);
 
   it("never fires inside an inline terminal", async () => {
@@ -895,7 +1149,84 @@ describe("the needs-you hand and ⇧⌘I", () => {
     await settled(asked);
 
     expect(cover()).toBeNull();
-    expect(await screen.findByRole("tabpanel", { name: "Asks" })).toBeInTheDocument();
+    const asks = await screen.findByRole("tabpanel", { name: "Asks" });
+    // The keyboard follows the hand to the Asks, never back to the work it left (#10000).
+    await waitFor(() => expect(asks.contains(document.activeElement)).toBe(true));
+  }, 60_000);
+
+  it("the hand's count changing while Settings shows is said aloud", async () => {
+    let waiting = 1;
+    const ask = (session: number) => ({
+      session,
+      ask: `question:${session}`,
+      says: "Waiting on your reply",
+      options: [],
+      source: "question",
+      chain: [`steward ${session}`],
+      answer: { via: "in-its-pane" },
+    });
+    const core = await aWindow(WAITING, {
+      ...SETTINGS,
+      asks_waiting: (given) => ({
+        plane: given.plane,
+        asks: given.plane === rootOf(0) ? [5, 4, 3].slice(0, waiting).map(ask) : [],
+      }),
+    });
+    await palette("Settings…");
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    const said = handNews();
+    // No name of its own, so a screen reader reads the count rather than a label.
+    expect(said).toHaveAccessibleName("");
+    expect(said).toHaveTextContent("");
+
+    waiting = 2;
+    await core.say(ASKS_CHANGED, { plane: rootOf(0) });
+
+    await waitFor(() => expect(said).toHaveTextContent("2 things wait on you"));
+  }, 60_000);
+
+  it("a retarget says nothing, and clears what was said for the project before", async () => {
+    let waiting = 1;
+    const ask = (session: number) => ({
+      session,
+      ask: `question:${session}`,
+      says: "Waiting on your reply",
+      options: [],
+      source: "question",
+      chain: [`steward ${session}`],
+      answer: { via: "in-its-pane" },
+    });
+    const core = await aWindow(WAITING, {
+      ...SETTINGS,
+      asks_waiting: (given) => ({
+        plane: given.plane,
+        asks: given.plane === rootOf(0) ? [5, 4, 3].slice(0, waiting).map(ask) : [],
+      }),
+    });
+    await palette("Settings…");
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    waiting = 2;
+    await core.say(ASKS_CHANGED, { plane: rootOf(0) });
+    await waitFor(() => expect(handNews()).toHaveTextContent("2 things wait on you"));
+
+    fireEvent.click(projectTab(1));
+    await settled(core.asked);
+    expect(projectInFront()).toBe(nameOf(1));
+    expect(handNews()).toHaveTextContent("");
+    fireEvent.click(projectTab(0));
+    await settled(core.asked);
+    expect(projectInFront()).toBe(nameOf(0));
+    expect(handNews()).toHaveTextContent("");
+
+    // A later change is said again, even in words said before the retarget.
+    waiting = 3;
+    await core.say(ASKS_CHANGED, { plane: rootOf(0) });
+    await waitFor(() => expect(handNews()).toHaveTextContent("3 things wait on you"));
+    waiting = 2;
+    await core.say(ASKS_CHANGED, { plane: rootOf(0) });
+    await waitFor(() => expect(handNews()).toHaveTextContent("2 things wait on you"));
   }, 60_000);
 
   it("⇧⌘I closes Settings and opens the Asks", async () => {
