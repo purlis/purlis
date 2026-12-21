@@ -2543,12 +2543,14 @@ pub fn allowed_persona_hosts(root: &Path) -> Vec<PersonaHostsAllowed> {
     read(root).persona_hosts_mine
 }
 
-/// Marks your Allow of `persona`'s hosts as one whose list has changed since: it grants
-/// nothing from now on, and stays listed, with Revoke, until it is allowed anew or revoked.
-pub fn persona_hosts_changed(root: &Path, persona: &str) -> io::Result<()> {
+/// Marks your Allow of `persona`'s hosts, kept as `digest`, as one whose list has changed
+/// since: it grants nothing from now on, and stays listed, with Revoke, until it is allowed anew
+/// or revoked. An Allow kept since as another digest, a press made after the read that judged
+/// it, is left as it is.
+pub fn persona_hosts_changed(root: &Path, persona: &str, digest: &str) -> io::Result<()> {
     change(root, |held| {
         for one in &mut held.persona_hosts_mine {
-            if one.persona == persona {
+            if one.persona == persona && one.digest == digest {
                 one.changed = true;
             }
         }
@@ -2571,29 +2573,51 @@ pub fn allow_persona_hosts(root: &Path, persona: &str, digest: &str) -> io::Resu
     })
 }
 
-/// **Keeps `kept` as your Allow of its persona's hosts and tool lines** (#10138), in place of
-/// any kept for it before: the window's press alone, worked out by
-/// [`super::persona::keep_line`] or [`super::persona::allow_all`] from what it showed, never a
-/// chat (a sandboxed chat cannot write this file, and no line on the hook channel reaches
-/// this).
-pub fn keep_persona_allow(root: &Path, kept: PersonaHostsAllowed) -> io::Result<()> {
+/// **Changes your Allow of `persona`'s hosts and tool lines as it stands** (#10138), in one
+/// read and write under the file's lock: `how` is given the Allow kept for it now, if any, and
+/// answers what to keep in its place, or `None` to leave it as it is. So a write never rebuilds
+/// the entry from an earlier read, and a press made in between is never lost or undone. Answers
+/// whether it wrote. The window's press alone, through [`super::persona::keep_line`],
+/// [`super::persona::keep_hosts`] or [`super::persona::allow_all`], and a judged read's carry-over
+/// of the same consent; never a chat (a sandboxed chat cannot write this file, and no line on the
+/// hook channel reaches this).
+pub fn edit_persona_allow(
+    root: &Path,
+    persona: &str,
+    how: impl FnOnce(Option<&PersonaHostsAllowed>) -> Option<PersonaHostsAllowed>,
+) -> io::Result<bool> {
+    let mut wrote = false;
     change(root, |held| {
-        held.persona_hosts_mine
-            .retain(|one| one.persona != kept.persona);
+        let at = held
+            .persona_hosts_mine
+            .iter()
+            .position(|one| one.persona == persona);
+        let Some(kept) = how(at.map(|at| &held.persona_hosts_mine[at])) else {
+            return;
+        };
+        held.persona_hosts_mine.retain(|one| one.persona != persona);
         held.persona_hosts_mine.push(kept);
-    })
+        wrote = true;
+    })?;
+    Ok(wrote)
 }
 
-/// **Drops the states kept for `persona`'s tool lines named in `gone`** (#10138): a line taken
-/// out of the project's file, or changed since, so that it waits, and a line put back later is
-/// asked about again. An Allow kept in the shape before lines is left as it is.
-pub fn drop_persona_lines(root: &Path, persona: &str, gone: &[String]) -> io::Result<()> {
+/// **Drops the states kept for `persona`'s tool lines in `gone`** (#10138), each a line's name
+/// and the digest it was kept as: a line taken out of the project's file, or changed since, so
+/// that it waits, and a line put back later is asked about again. A state kept since as another
+/// digest, a press made after the read that judged it, stays. An Allow kept in the shape before
+/// lines is left as it is.
+pub fn drop_persona_lines(root: &Path, persona: &str, gone: &[(String, String)]) -> io::Result<()> {
     change(root, |held| {
         for one in &mut held.persona_hosts_mine {
             if one.persona == persona
                 && let Some(lines) = &mut one.lines
             {
-                lines.retain(|line| !gone.contains(&line.tool));
+                lines.retain(|line| {
+                    !gone
+                        .iter()
+                        .any(|(tool, digest)| *tool == line.tool && *digest == line.digest)
+                });
             }
         }
     })

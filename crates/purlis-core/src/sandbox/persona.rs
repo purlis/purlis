@@ -519,7 +519,7 @@ fn judge(
         } else if kept.digest == whole {
             Standing::Allowed
         } else if judged {
-            mark_changed(root, persona);
+            mark_changed(root, persona, &kept.digest);
             Standing::Waiting
         } else {
             Standing::NotAllowed
@@ -531,8 +531,20 @@ fn judge(
             .iter()
             .map(|tool| (tool.name.clone(), LineState::Allowed))
             .collect();
-        if judged && let Err(why) = carry_over(root, persona, whole, hosts, tools, default) {
-            tracing::warn!("purlis: a persona's Allow was not written back by line ({why})");
+        if judged {
+            match carry_over(root, persona, whole, hosts, tools, default) {
+                Ok(true) => {}
+                // A press came in between: what stands now is read again, and only looked at,
+                // so this read ends.
+                Ok(false) => {
+                    return judge(root, persona, whole, hosts, tools, declared, default, false);
+                }
+                Err(why) => {
+                    tracing::warn!(
+                        "purlis: a persona's Allow was not written back by line ({why})"
+                    );
+                }
+            }
         }
         return (Standing::Allowed, states);
     };
@@ -541,7 +553,7 @@ fn judge(
     } else if kept.digest == digest(hosts, default) {
         Standing::Allowed
     } else if judged && !hosts.is_empty() && !kept.digest.is_empty() {
-        mark_changed(root, persona);
+        mark_changed(root, persona, &kept.digest);
         Standing::Waiting
     } else {
         Standing::NotAllowed
@@ -561,7 +573,7 @@ fn judge(
             };
             states.insert(line.tool.clone(), state);
         } else {
-            gone.push(line.tool.clone());
+            gone.push((line.tool.clone(), line.digest.clone()));
         }
     }
     if judged
@@ -576,7 +588,9 @@ fn judge(
 
 /// **Writes `persona`'s Allow kept before lines had states, of everything together as `whole`,
 /// back in the shape of lines** (#10138): the same consent, its hosts and each of `tools`
-/// allowed. Answers whether it was written.
+/// allowed. Written only where the Allow kept is still that one, under the same lock as the
+/// write, so a press made since the read (a Refuse, a Revoke) is never undone by it. Answers
+/// whether it was written.
 pub(super) fn carry_over(
     root: &Path,
     persona: &str,
@@ -585,10 +599,10 @@ pub(super) fn carry_over(
     tools: &[super::tools::Tool],
     default: bool,
 ) -> std::io::Result<bool> {
-    let _ = whole;
-    super::local::keep_persona_allow(
-        root,
-        super::local::PersonaHostsAllowed {
+    super::local::edit_persona_allow(root, persona, |now| {
+        let still =
+            now.is_some_and(|now| now.lines.is_none() && !now.changed && now.digest == whole);
+        still.then(|| super::local::PersonaHostsAllowed {
             persona: persona.to_owned(),
             digest: digest(hosts, default),
             changed: false,
@@ -598,14 +612,14 @@ pub(super) fn carry_over(
                     .map(|tool| kept_line(tool, default, false))
                     .collect(),
             ),
-        },
-    )?;
-    Ok(true)
+        })
+    })
 }
 
-/// Marks the hosts' Allow kept for `persona` as changed since: it grants nothing again.
-fn mark_changed(root: &Path, persona: &str) {
-    if let Err(why) = super::local::persona_hosts_changed(root, persona) {
+/// Marks the hosts' Allow kept for `persona`, read as `seen`, as changed since: it grants
+/// nothing again.
+fn mark_changed(root: &Path, persona: &str, seen: &str) {
+    if let Err(why) = super::local::persona_hosts_changed(root, persona, seen) {
         // Not marked: it still grants nothing now, and is judged again at the next read.
         tracing::warn!("purlis: a changed persona hosts Allow was not marked ({why})");
     }
@@ -982,23 +996,26 @@ pub enum Press {
 /// Allow never undoes a Refuse. What the arrival Notice's one Allow keeps, checked by
 /// [`shown_now`] first; never a chat's.
 pub fn allow_all(root: &Path, shown: &Shown) -> std::io::Result<()> {
-    let mut lines = lines_as_they_stand(root, shown, None);
-    lines.extend(
-        shown
-            .lines
-            .iter()
-            .filter(|line| line.state == LineState::Waiting)
-            .map(|line| kept_line(&line.tool, shown.default, false)),
-    );
-    super::local::keep_persona_allow(
-        root,
-        super::local::PersonaHostsAllowed {
-            persona: shown.persona.clone(),
-            digest: digest(&shown.hosts, shown.default),
-            changed: false,
-            lines: Some(lines),
-        },
-    )
+    let hosts = digest(&shown.hosts, shown.default);
+    let waiting: Vec<super::local::PersonaLineKept> = shown
+        .lines
+        .iter()
+        .filter(|line| line.state == LineState::Waiting)
+        .map(|line| kept_line(&line.tool, shown.default, false))
+        .collect();
+    edit(root, &shown.persona, |now, lines| {
+        *now = (hosts, false);
+        for line in waiting {
+            // A state kept for the line as shown since, a Refuse above all, stands.
+            if !lines
+                .iter()
+                .any(|one| one.tool == line.tool && one.digest == line.digest)
+            {
+                lines.retain(|one| one.tool != line.tool);
+                lines.push(line);
+            }
+        }
+    })
 }
 
 /// **Whether a press on `tool`'s line of `shown`'s persona would be kept** ([`keep_line`]):
@@ -1047,23 +1064,16 @@ pub fn keep_line(
     press: Press,
 ) -> Result<(), String> {
     check_line(shown, tool, digest_shown, press)?;
-    let persona = shown.persona.as_str();
     let Some(line) = shown.lines.iter().find(|line| line.tool.name == tool) else {
         return Ok(());
     };
-    // The hosts' Allow as it stands: one changed since stays one, and none stays none.
-    let hosts = match shown.standing {
-        Standing::Allowed => (digest(&shown.hosts, shown.default), false),
-        Standing::Waiting => (String::new(), true),
-        Standing::NotAllowed => (String::new(), false),
-    };
-    let mut lines = lines_as_they_stand(root, shown, Some(tool));
-    match press {
-        Press::Allow => lines.push(kept_line(&line.tool, shown.default, false)),
-        Press::Refuse => lines.push(kept_line(&line.tool, shown.default, true)),
-        Press::Revoke => {}
-    }
-    keep(root, persona, hosts, lines)
+    let kept = (press != Press::Revoke)
+        .then(|| kept_line(&line.tool, shown.default, press == Press::Refuse));
+    // The hosts' Allow and every other line as they stand when it is written, not as shown.
+    keep(root, &shown.persona, |_, lines| {
+        lines.retain(|one| one.tool != tool);
+        lines.extend(kept);
+    })
 }
 
 /// **A press on `shown`'s persona's hosts** (#10139): with `allow`, its hosts as they were
@@ -1082,12 +1092,8 @@ pub fn keep_hosts(
     } else {
         (String::new(), false)
     };
-    keep(
-        root,
-        &shown.persona,
-        hosts,
-        lines_as_they_stand(root, shown, None),
-    )
+    // Every line as it stands when it is written.
+    keep(root, &shown.persona, |now, _| *now = hosts)
 }
 
 /// **Whether a press on `shown`'s persona's hosts would be kept** ([`keep_hosts`]): the
@@ -1110,52 +1116,51 @@ pub fn check_hosts(shown: &Shown, digest_shown: &str, allow: bool) -> Result<(),
     Ok(())
 }
 
-/// The state kept for each of `shown`'s lines as it stands, but `but`'s: allowed and refused
-/// ones as shown, and a line a policy locks with what was kept for it, since the policy, not
-/// the line, changed.
-fn lines_as_they_stand(
-    root: &Path,
-    shown: &Shown,
-    but: Option<&str>,
-) -> Vec<super::local::PersonaLineKept> {
-    let before: Vec<super::local::PersonaLineKept> = super::local::allowed_persona_hosts(root)
-        .into_iter()
-        .find(|one| one.persona == shown.persona)
-        .and_then(|one| one.lines)
-        .unwrap_or_default();
-    shown
-        .lines
-        .iter()
-        .filter(|one| Some(one.tool.name.as_str()) != but)
-        .filter_map(|one| match one.state {
-            LineState::Allowed => Some(kept_line(&one.tool, shown.default, false)),
-            LineState::Refused => Some(kept_line(&one.tool, shown.default, true)),
-            LineState::Locked => before
-                .iter()
-                .find(|kept| kept.tool == one.tool.name && kept.digest == one.digest)
-                .cloned(),
-            LineState::Waiting => None,
-        })
-        .collect()
+/// The hosts' Allow (its digest and whether changed since) and the line states.
+type Kept = ((String, bool), Vec<super::local::PersonaLineKept>);
+
+/// `now`, the Allow kept for a persona as it stands under the file's lock, in the shape of
+/// lines. One in the shape before lines (an older build rewrote it since the read that carried
+/// it over) is taken as no hosts' Allow and no line state: a write on it fails closed.
+fn in_lines(now: Option<&super::local::PersonaHostsAllowed>) -> Kept {
+    match now {
+        Some(kept) => match &kept.lines {
+            Some(lines) => ((kept.digest.clone(), kept.changed), lines.clone()),
+            None => ((String::new(), kept.changed), Vec::new()),
+        },
+        None => ((String::new(), false), Vec::new()),
+    }
 }
 
-/// Keeps `persona`'s Allow by line: its hosts' digest and whether changed since, and `lines`.
+/// **Changes `persona`'s Allow by line as it stands** (#10138): `how` is given its hosts'
+/// Allow and its line states as kept now, in one read and write under the file's lock
+/// ([`super::local::edit_persona_allow`]), and changes only what was pressed.
+fn edit(
+    root: &Path,
+    persona: &str,
+    how: impl FnOnce(&mut (String, bool), &mut Vec<super::local::PersonaLineKept>),
+) -> std::io::Result<()> {
+    super::local::edit_persona_allow(root, persona, |now| {
+        let (mut hosts, mut lines) = in_lines(now);
+        how(&mut hosts, &mut lines);
+        Some(super::local::PersonaHostsAllowed {
+            persona: persona.to_owned(),
+            digest: hosts.0,
+            changed: hosts.1,
+            lines: Some(lines),
+        })
+    })
+    .map(|_| ())
+}
+
+/// [`edit`], with the window's sentence where it could not be kept.
 fn keep(
     root: &Path,
     persona: &str,
-    (digest, changed): (String, bool),
-    lines: Vec<super::local::PersonaLineKept>,
+    how: impl FnOnce(&mut (String, bool), &mut Vec<super::local::PersonaLineKept>),
 ) -> Result<(), String> {
-    super::local::keep_persona_allow(
-        root,
-        super::local::PersonaHostsAllowed {
-            persona: persona.to_owned(),
-            digest,
-            changed,
-            lines: Some(lines),
-        },
-    )
-    .map_err(|why| format!("purlis could not keep it, so nothing changed: {why}"))
+    edit(root, persona, how)
+        .map_err(|why| format!("purlis could not keep it, so nothing changed: {why}"))
 }
 
 /// One persona's hosts as the arrival Notice and Settings show them on this machine.
