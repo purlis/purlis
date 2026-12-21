@@ -103,13 +103,13 @@ export const EachLineStandsOnItsOwn: Story = {
     expectFocusInSight();
     await userEvent.tab();
     await untilFocused(
-      () => within(write).getByRole("button", { name: "Allow sentry-write" }),
+      () => within(write).getByRole("button", { name: "Allow devops's sentry-write" }),
       "Tab goes on to the write line's Allow",
     );
     expectFocusInSight();
     await userEvent.tab();
     await untilFocused(
-      () => within(write).getByRole("button", { name: "Refuse sentry-write" }),
+      () => within(write).getByRole("button", { name: "Refuse devops's sentry-write" }),
       "Tab goes on to its Refuse",
     );
     expectFocusInSight();
@@ -128,7 +128,7 @@ export const EachLineStandsOnItsOwn: Story = {
     await waitFor(() => expect(args.onPressed).toHaveBeenCalled());
     await userEvent.tab({ shift: true });
     await untilFocused(
-      () => within(write).getByRole("button", { name: "Allow sentry-write" }),
+      () => within(write).getByRole("button", { name: "Allow devops's sentry-write" }),
       "Shift+Tab goes back out",
     );
   },
@@ -149,7 +149,7 @@ export const SettingsOffersRevokePerLine: Story = {
     });
     const [hosts, read, , curl] = within(rows).getAllByRole("listitem");
     await expect(hosts).toHaveTextContent("Allowed on this machine");
-    await expect(within(curl).getByRole("button", { name: "Allow curl" })).toBeVisible();
+    await expect(within(curl).getByRole("button", { name: "Allow devops's curl" })).toBeVisible();
 
     await userEvent.tab();
     await untilFocused(
@@ -159,13 +159,13 @@ export const SettingsOffersRevokePerLine: Story = {
     expectFocusInSight();
     await userEvent.tab();
     await untilFocused(
-      () => within(read).getByRole("button", { name: "Refuse sentry-read" }),
+      () => within(read).getByRole("button", { name: "Refuse devops's sentry-read" }),
       "Tab goes on to the read line's Refuse",
     );
     expectFocusInSight();
     await userEvent.tab();
     await untilFocused(
-      () => within(read).getByRole("button", { name: "Revoke sentry-read" }),
+      () => within(read).getByRole("button", { name: "Revoke devops's sentry-read" }),
       "Tab goes on to its Revoke",
     );
     expectFocusInSight();

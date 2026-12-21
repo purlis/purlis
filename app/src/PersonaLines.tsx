@@ -124,7 +124,7 @@ export function PersonaLines({
               {(line.state === "waiting" || (revoke && line.state === "refused")) && (
                 <Button
                   variant="grants"
-                  aria-label={`Allow ${line.name}`}
+                  aria-label={`Allow ${one.persona}'s ${line.name}`}
                   onPress={() => press(line.name, line.digest, "allow")}
                 >
                   Allow
@@ -132,7 +132,7 @@ export function PersonaLines({
               )}
               {(line.state === "waiting" || (revoke && line.state === "allowed")) && (
                 <Button
-                  aria-label={`Refuse ${line.name}`}
+                  aria-label={`Refuse ${one.persona}'s ${line.name}`}
                   onPress={() => press(line.name, line.digest, "refuse")}
                 >
                   Refuse
@@ -140,7 +140,7 @@ export function PersonaLines({
               )}
               {revoke && (line.state === "allowed" || line.state === "refused") && (
                 <Button
-                  aria-label={`Revoke ${line.name}`}
+                  aria-label={`Revoke ${one.persona}'s ${line.name}`}
                   onPress={() => press(line.name, line.digest, "revoke")}
                 >
                   Revoke
