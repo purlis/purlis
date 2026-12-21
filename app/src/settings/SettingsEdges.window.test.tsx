@@ -374,7 +374,9 @@ describe("a workspace's draft, with the workspace gone from its project", () => 
       return { kind: "refused", reasons: ["Kept for the test."] };
     },
   });
-  const MINE = '{ "mine": true }\n';
+  const TYPED = '{ "mine": true }\n';
+  /** What the editor then holds: typed after the file's own text. */
+  const MINE = `{}\n${TYPED}`;
   const manifest = () =>
     within(covering()).findByRole("textbox", { name: "workspace.json, as JSON" });
   const editAsJson = () =>
@@ -391,7 +393,7 @@ describe("a workspace's draft, with the workspace gone from its project", () => 
     act(() => showSettings({ level: "workspace", plane: rootOf(0), workspace: "w1" }));
     await settled(asked);
     await editAsJson();
-    typeIn(await manifest(), MINE);
+    typeIn(await manifest(), TYPED);
     await holdsMine();
   }
   async function workspacesNow({ asked, nameWorkspaces, planeChanged }: Core, names: string[]) {

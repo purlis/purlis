@@ -60,7 +60,21 @@ const WORK: PoolProfileRow = {
 
 /** A machine with one pool whose runner keeps the profile `work`, its sign-in never ending. */
 function answers(sent: string[]): Answers {
+  const file = (which: "shared" | "local", name: string) => ({
+    which,
+    file: name,
+    exists: false,
+    text: "",
+    refusals: [],
+    parsed: true,
+    fields: [],
+  });
   return {
+    plane_readiness: () => ({ state: "notChecked", why: "No forge." }),
+    project_settings: () => ({
+      shared: file("shared", "charter.toml"),
+      local: file("local", "charter.local.toml"),
+    }),
     docker_pools: () => ({
       pools: [structuredClone(POOL)],
       defaults: { ...LIMITS },
