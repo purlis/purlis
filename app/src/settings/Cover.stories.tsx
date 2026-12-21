@@ -74,7 +74,7 @@ export const WithNoProjectOpen: Story = {
  * control can be reached, and the nav and the page column reach the cover's bottom edge.
  */
 export const ALongPageAtAShortWindow: Story = {
-  args: { height: 360 },
+  args: { height: 280 },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const work = canvas.getByTestId("window-work");
