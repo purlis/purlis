@@ -1136,6 +1136,7 @@ std::thread_local! {
 
 /// [`metered`], read afresh.
 fn metered_afresh(cmd: &str, unattended: bool) -> (Option<String>, usize) {
+    read_afresh();
     let outer = WORK.replace(Some(Work {
         read: 0,
         allowed: cmd.len().saturating_mul(WORK_FACTOR) + WORK_SLACK,
@@ -1162,6 +1163,28 @@ fn metered_afresh(cmd: &str, unattended: bool) -> (Option<String>, usize) {
     let said = closed_on_a_cutoff(said, CUT_SHORT.get(), unattended);
     let read = WORK.get().map_or(0, |work| work.read);
     (said, read)
+}
+
+/// Notes that the floor read a line afresh ([`metered_afresh`]), as `floor_readings_afresh`
+/// answers it. Only a test build notes it.
+fn read_afresh() {
+    #[cfg(any(test, feature = "test-support"))]
+    READ_AFRESH.set(READ_AFRESH.get() + 1);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    /// How many times this thread's floor has read a line afresh ([`read_afresh`]).
+    static READ_AFRESH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// **For tests only**: how many times the floor has read a line afresh on this thread, each
+/// level of a nested reading counted, kept readings ([`keeping_readings`]) not. A reading is a
+/// pure function of what it is asked, so a test counts what a keep spares directly, whatever the
+/// machine's load (#10136).
+#[cfg(any(test, feature = "test-support"))]
+pub fn floor_readings_afresh() -> usize {
+    READ_AFRESH.get()
 }
 
 /// Puts back what [`metered`] replaced, a panic's unwinding included: a reading a panic ended
