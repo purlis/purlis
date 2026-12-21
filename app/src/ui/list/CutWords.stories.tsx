@@ -229,15 +229,19 @@ export const GivingWayAtThreeWidths: Story = {
 };
 
 /** **A sidebar's Repos list**: 168 folders in two repos, each name cut to what the row's repo
- *  tag and size leave it. */
+ *  tag and size leave it. What a dense row takes around its parts is read here, once each time
+ *  the list is drawn, and handed to the rows: read by each row, it put a probe in the page and
+ *  asked for its style 336 times on every draw, which cost WebKit most of the story's budget
+ *  (#8468, #10151). */
 function SidebarFolders() {
+  const around = denseRowInset();
   return (
     <Panel variant="side">
       <div style={{ inlineSize: "300px", blockSize: "480px", overflow: "auto" }}>
         <CutRoom>
           <List aria-label="Folders" size="sm">
             {FOLDERS.map((folder) => (
-              <SidebarRow key={folder.id} {...folder} />
+              <SidebarRow key={folder.id} {...folder} around={around} />
             ))}
           </List>
         </CutRoom>
@@ -252,14 +256,16 @@ function SidebarRow({
   repo,
   name,
   size,
+  around,
 }: {
   id: string;
   repo: string;
   name: string;
   size: string;
+  around: ReturnType<typeof denseRowInset>;
 }) {
   const room = useCutRoom();
-  const { inset, gap } = denseRowInset();
+  const { inset, gap } = around;
   const tag = repo === "purlis" ? undefined : repo;
   const given = giveWay(
     { name, trail: [], tag, size, gap },
