@@ -204,12 +204,10 @@ describe("the tabs", () => {
 });
 
 describe("the Chats tab", () => {
-  /** The names of a list's rows, a task's led by two spaces, a fold's line as it is heard. A
-   *  section's own name (search's count) is no row of a chat, and is left out. */
+  /** The names of a list's rows, a task's led by two spaces, a fold's line as it is heard. */
   const rowsOf = (list: string) =>
     within(screen.getByRole("grid", { name: list }))
       .getAllByRole("row")
-      .filter((one) => one.hasAttribute("aria-label"))
       .map((one) => {
         const said = one.getAttribute("aria-label") ?? "";
         const name = said.split(/[,.]/)[0] ?? "";

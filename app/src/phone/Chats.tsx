@@ -25,7 +25,7 @@ import { ChatMark } from "../ui/chat-mark/ChatMark";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { TextField } from "../ui/field/Field";
 import { ListFoldSection, ListRun } from "../ui/list/Fold";
-import { List, ListRow, ListRowSection } from "../ui/list/List";
+import { List, ListRow } from "../ui/list/List";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "../ui/list/Row";
 import { Select } from "../ui/select/Select";
 import {
@@ -176,13 +176,16 @@ export function PhoneChats({
           {rows}
         </List>
       ) : (
-        <List aria-label="Chats found" size="touch" onAction={open}>
-          <ListRowSection
-            title={found.length === 1 ? "1 chat found" : `${found.length} chats found`}
-          >
+        // How many were found is the section's name, over the list as the Inbox's are, so the
+        // list holds only rows a finger opens.
+        <section aria-labelledby="phone-found">
+          <h2 id="phone-found" className="phone-section ui-text-label">
+            {found.length === 1 ? "1 chat found" : `${found.length} chats found`}
+          </h2>
+          <List aria-label="Chats found" size="touch" onAction={open}>
             {rows}
-          </ListRowSection>
-        </List>
+          </List>
+        </section>
       );
     }
     const shownProjects = grouped(inProject, snapshot);

@@ -433,11 +433,9 @@ export const Chats: Story = {
   },
 };
 
-/** The rows of a list of chats as a reader hears them, a section's own name left out. */
+/** The rows of a list of chats. */
 const chatRows = (list: string) =>
-  within(screen.getByRole("grid", { name: list }))
-    .getAllByRole("row")
-    .filter((one) => one.hasAttribute("aria-label"));
+  within(screen.getByRole("grid", { name: list })).getAllByRole("row");
 
 /**
  * **The chats grouped** (#9916), as a home of protocol 1.4 sends them: each project a section,
