@@ -337,9 +337,9 @@ fn drain_folder(
     Ok(())
 }
 
-/// The claim line `seq`'s file at `path` holds, checked: `Ok(None)` for one that does not read
-/// yet and was written within [`A_LINE_IS_WRITTEN_WITHIN`], and why it is no line of chat
-/// `chat`'s otherwise.
+/// The claim line `seq`'s file at `path` holds, checked: `Ok(None)` for one still being written,
+/// which does not parse and was made within [`A_LINE_IS_WRITTEN_WITHIN`], and why it is no line
+/// of chat `chat`'s otherwise.
 fn line_in(
     path: &Path,
     chat: u32,

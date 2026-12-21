@@ -140,6 +140,7 @@ fn lines(said: &[u8]) -> Vec<String> {
 
 #[test]
 fn the_grant_is_one_folder_written_after_every_denial_and_nothing_else() {
+    purlis_core::unsteered!();
     let l = laid(Os::this());
     let added: Vec<&str> = l
         .profile
@@ -176,6 +177,7 @@ fn the_grant_is_one_folder_written_after_every_denial_and_nothing_else() {
 #[cfg(target_os = "linux")]
 #[test]
 fn read_as_the_linux_supervisor_reads_it_the_grant_opens_that_one_folder_alone() {
+    purlis_core::unsteered!();
     use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
     let l = laid(Os::Linux);
     let granted = Profile::parse(&l.profile).expect("it reads");
