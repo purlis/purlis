@@ -26,8 +26,6 @@
 //! oldest dropped first; an entry's text at most [`ENTRY_MOST_BYTES`], cut with [`CUT_MARK`].
 
 use std::collections::{HashMap, VecDeque};
-#[allow(unused_imports)]
-use std::fs as _;
 
 use crate::harness::model::{Said, Turn};
 
@@ -140,9 +138,7 @@ impl Kind {
     /// **Itself with every text masked for a phone**, or [`Kind::Withheld`] where any one cannot
     /// be.
     fn masked(mut self) -> Self {
-        // RED: masks nothing.
-        #[allow(clippy::never_loop)]
-        for text in self.texts_mut().into_iter().take(0) {
+        for text in self.texts_mut() {
             match crate::secrets::forphone::masked_for_a_phone(text) {
                 Some(masked) => *text = masked,
                 None => return Self::Withheld,
@@ -222,7 +218,7 @@ impl Ring {
         });
         self.next += 1;
         self.bytes += bytes;
-        while false {
+        while self.entries.len() > ENTRIES_KEPT || self.bytes > BYTES_KEPT {
             let Some(mut oldest) = self.entries.pop_front() else {
                 break;
             };
@@ -275,7 +271,7 @@ impl Turns {
     /// Chat `chat`'s ring for run `run`: a new one where it held one for another run.
     fn ring(&mut self, chat: u32, run: &str) -> &mut Ring {
         let ring = self.rings.entry(chat).or_insert_with(|| Ring::of(run));
-        if false {
+        if ring.run != run {
             *ring = Ring::of(run);
         }
         ring
@@ -393,11 +389,6 @@ impl Turns {
                 .collect(),
             from_start: !ring.dropped,
         })
-    }
-
-    /// RED: whether it holds anything of `chat`.
-    pub fn holds(&self, chat: u32) -> bool {
-        self.rings.contains_key(&chat)
     }
 
     /// Chat `chat` has closed: its ring goes with it.

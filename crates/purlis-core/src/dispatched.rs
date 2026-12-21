@@ -1577,6 +1577,7 @@ impl Ledger {
     /// that much is kept, with its report, so a wait on it says how it ended. Nothing else is
     /// remembered of it, as a task or as an asking chat.
     pub fn forget(&mut self, chat: u32, task_of: Option<(u32, &str)>) {
+        self.turns.forget(chat);
         self.last.remove(&chat);
         self.heard_at.remove(&chat);
         self.asking.remove(&chat);
@@ -1982,7 +1983,6 @@ impl Ledger {
     pub fn waits_on(&self, chat: u32) -> bool {
         self.tasks.get(&chat).is_some_and(|task| task.end.is_some())
             || self.landed.get(&chat).is_some_and(|told| !told.is_empty())
-            || self.turns.holds(chat)
     }
 
     /// How long ago `task` started, where the app saw it start.

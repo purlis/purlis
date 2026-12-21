@@ -347,7 +347,6 @@ fn no_entry_moves_a_run_or_changes_what_the_ledger_answers() {
         ledger.noted(8, "working", std::time::SystemTime::UNIX_EPOCH);
         ledger.said_last(7, "Waiting on you.".to_owned());
         ledger.asks_the_person(7, "Which branch?".to_owned());
-        ledger.turn_began(7);
     };
     let mut plain = Ledger::default();
     tell(&mut plain);
