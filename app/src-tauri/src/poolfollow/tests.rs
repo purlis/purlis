@@ -800,48 +800,118 @@ fn a_machine_whose_runners_are_suspended(config: &std::path::Path) -> Machine {
     machine
 }
 
-/// **A runner that had stopped before its drain began stays, unchecked** (ruled 2026-11-07: a
-/// runner goes only once it is checked for work no fetch brings): it ran no chat then and starts
-/// none since, but what it holds cannot be listed without waking it (#2051), so it is neither
-/// woken nor removed, and the Pools group and Devices say why it stays. Seen red: before, it was
-/// removed with its home unchecked.
-#[test]
-fn a_runner_that_stopped_before_its_drain_began_stays_unchecked_and_is_not_woken() {
+/// **A stopped draining runner whose home holds no conversation is woken, checked as a running
+/// one and drained** (#10093, ruled 2026-12-21): `last_stop` says how it stood as its drain began.
+/// Its home is read without starting it, and with nothing there for a stop to have ended, its
+/// link wakes it, it is asked for chats and for work no fetch brings, and it goes with its home.
+/// Seen red: one that had stopped before its drain stayed unchecked, and one that stopped during
+/// it was held, each with its container and home, after every update.
+fn a_stopped_runner_with_no_conversation_is_woken_and_drained(last_stop: Option<u64>) {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine_whose_runners_are_suspended(config.path());
     a_pool_draining(&machine);
-    drained_having_stopped_at(&machine, STOPPED_AT_SECS);
+    if let Some(at) = last_stop {
+        drained_having_stopped_at(&machine, at);
+    }
+    let asked = std::cell::Cell::new(false);
 
     let said = follow_and_drain(
         &machine,
         None,
-        &|_| panic!("a suspended runner is not asked"),
-        &|_| panic!("it is not asked what it holds"),
+        &|to| {
+            assert!(to.wakes(), "a stopped runner's link wakes it to be asked");
+            Ok(0)
+        },
+        &|to| {
+            assert!(to.wakes(), "a stopped runner's link wakes it to be asked");
+            asked.set(true);
+            Ok(Vec::new())
+        },
+        &lists_nothing,
+    );
+
+    assert!(asked.get(), "it is asked what it holds: {said:?}");
+    assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
+    assert!(
+        said.iter().any(|one| one.contains("had no chat left")),
+        "{said:?}"
+    );
+    assert_eq!(not_checked_on(&machine.config, "first"), []);
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(
+        log.contains(&format!(
+            "container rm --force --volumes {}",
+            "a".repeat(64)
+        )),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_runner_that_stopped_before_its_drain_began_is_woken_checked_and_drained() {
+    a_stopped_runner_with_no_conversation_is_woken_and_drained(Some(STOPPED_AT_SECS));
+}
+
+#[test]
+fn a_runner_that_stopped_during_its_drain_with_no_conversation_is_woken_and_drained() {
+    a_stopped_runner_with_no_conversation_is_woken_and_drained(Some(0));
+}
+
+/// A row from before `last_stop` was noted is read the same way: only its home says what a stop
+/// ended.
+#[test]
+fn a_draining_runner_found_stopped_with_nothing_noted_is_woken_and_drained() {
+    a_stopped_runner_with_no_conversation_is_woken_and_drained(None);
+}
+
+/// **A stopped runner woken to be asked that still has a chat stays**, not held: its stop is now
+/// one from before, so it is asked again at the next look while it runs, and a stop after this
+/// holds it.
+#[test]
+fn a_woken_runner_that_still_has_a_chat_stays_and_is_asked_again() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_whose_runners_are_suspended(config.path());
+    a_pool_draining(&machine);
+    drained_having_stopped_at(&machine, 0);
+
+    let said = follow_and_drain(
+        &machine,
+        None,
+        &|to| {
+            assert!(to.wakes());
+            Ok(1)
+        },
+        &|_| panic!("one with a chat is not asked what it holds"),
         &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
-    assert!(said[0].contains("not checked"), "{said:?}");
-    assert_eq!(
-        not_checked_by(&machine.config, "first", "first"),
-        Some(NotChecked::Stopped)
+    assert_eq!(waiting_on(&machine.config, "first"), 1);
+    let kept = purlis_core::runners::named(config.path(), "first")
+        .unwrap()
+        .unwrap();
+    assert!(!kept.held);
+    assert_eq!(kept.last_stop, Some(STOPPED_AT_SECS));
+}
+
+/// **A stopped runner whose wake or answer fails stays, unchecked**, for the person to let go in
+/// Devices, as before the wake.
+fn a_stopped_runner_that_did_not_answer(machine: &Machine) {
+    a_pool_draining(machine);
+    drained_having_stopped_at(machine, STOPPED_AT_SECS);
+    let said = follow_and_drain(
+        machine,
+        None,
+        &|_| Err("its container refused its check".to_owned()),
+        &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
+    assert_eq!(names(machine), ["first", "first-fedcba98"], "{said:?}");
+    assert!(said.iter().any(|one| one.contains("not checked")), "{said:?}");
     assert_eq!(
         not_checked_on(&machine.config, "first"),
         [("first".to_owned(), NotChecked::Stopped)]
     );
-    assert_eq!(left_on(&machine.config, "first"), Vec::<String>::new());
-    assert!(
-        !purlis_core::runners::named(config.path(), "first")
-            .unwrap()
-            .unwrap()
-            .held,
-        "it is not held: no conversation keeps it"
-    );
-    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
-    assert!(!log.contains("start "), "{log}");
-    assert!(!log.contains("container rm"), "{log}");
-    assert!(!log.contains("volume rm"), "{log}");
 }
 
 /// A machine in `config` whose `docker` says every container runs, last stopped at
@@ -868,15 +938,7 @@ fn a_machine_whose_runners_were_started_again(config: &std::path::Path) -> Machi
 fn a_runner_kept_unchecked_is_checked_once_it_runs_again() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine_whose_runners_are_suspended(config.path());
-    a_pool_draining(&machine);
-    drained_having_stopped_at(&machine, STOPPED_AT_SECS);
-    follow_and_drain(
-        &machine,
-        None,
-        &|_| panic!("a suspended runner is not asked"),
-        &|_| panic!("it is not asked what it holds"),
-        &lists_nothing,
-    );
+    a_stopped_runner_that_did_not_answer(&machine);
 
     let again = a_machine_whose_runners_were_started_again(config.path());
     let asked = std::cell::Cell::new(false);
@@ -906,15 +968,7 @@ fn a_runner_kept_unchecked_is_checked_once_it_runs_again() {
 fn a_stopped_runner_kept_unchecked_is_let_go_without_being_woken() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine_whose_runners_are_suspended(config.path());
-    a_pool_draining(&machine);
-    drained_having_stopped_at(&machine, STOPPED_AT_SECS);
-    follow_and_drain(
-        &machine,
-        None,
-        &|_| panic!("a suspended runner is not asked"),
-        &|_| panic!("it is not asked what it holds"),
-        &lists_nothing,
-    );
+    a_stopped_runner_that_did_not_answer(&machine);
 
     let_go(
         &machine,
@@ -939,36 +993,16 @@ fn a_stopped_runner_kept_unchecked_is_let_go_without_being_woken() {
     );
 }
 
-/// **A stopped runner is not an empty one**: found stopped with nothing to say it stopped before
-/// its drain began, it may have run chats until then, so it stays with its home, and is not
-/// woken to be asked.
+/// **A runner that stopped during its drain keeps a home that holds a chat's conversation**: held
+/// for the person, not woken and not asked, as before (#4633). A stopped runner is not an empty
+/// one.
 #[test]
-fn a_draining_runner_found_stopped_keeps_its_home() {
-    let config = tempfile::tempdir().unwrap();
-    let machine = a_machine_whose_runners_are_suspended(config.path());
-    a_pool_draining(&machine);
-
-    let said = follow_and_drain(
-        &machine,
-        None,
-        &|_| panic!("a stopped runner is not asked"),
-        &|_| panic!("it is not asked what it holds"),
-        &lists_nothing,
-    );
-
-    assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
-    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
-    assert!(!log.contains("rm "), "{log}");
-    assert!(!log.contains("start "), "{log}");
-}
-
-/// **A runner that stopped during its drain stays**, though it ran when its drain began.
-#[test]
-fn a_runner_that_stopped_during_its_drain_keeps_its_home() {
+fn a_runner_that_stopped_during_its_drain_keeps_a_home_that_holds_a_conversation() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine_whose_runners_are_suspended(config.path());
     a_pool_draining(&machine);
     drained_having_stopped_at(&machine, 0);
+    std::fs::write(config.path().join("conversations"), "conversations 3 3 0\n").unwrap();
 
     let said = follow_and_drain(
         &machine,
@@ -980,6 +1014,14 @@ fn a_runner_that_stopped_during_its_drain_keeps_its_home() {
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
     assert!(said[0].contains("discarded in Devices"), "{said:?}");
+    assert!(
+        purlis_core::runners::named(config.path(), "first")
+            .unwrap()
+            .unwrap()
+            .held
+    );
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(!log.contains("rm "), "{log}");
 }
 
 /// **A link started it again, so it runs and lists no chat, and that says nothing**: what the stop
@@ -1012,13 +1054,14 @@ fn a_runner_a_link_started_again_during_its_drain_keeps_its_home() {
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
 }
 
-/// **A hold lasts**: a row with nothing noted is held as a look finds it stopped, and it stays
-/// held once a link has started it again and it answers no chat.
+/// **A hold lasts**: a row with nothing noted, found stopped with a conversation in its home, is
+/// held, and it stays held once a link has started it again and it answers no chat.
 #[test]
 fn a_held_runner_stays_held_once_it_runs_again() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine_whose_runners_are_suspended(config.path());
     a_pool_draining(&machine);
+    std::fs::write(config.path().join("conversations"), "conversations 1 1 0\n").unwrap();
     follow_and_drain(
         &machine,
         None,

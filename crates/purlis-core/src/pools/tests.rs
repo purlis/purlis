@@ -4545,6 +4545,52 @@ fn a_stopped_runner_draining(config: &std::path::Path, fake: &FakeDocker, found:
     std::fs::write(fake.file_path("log"), "").unwrap();
 }
 
+/// **A stopped draining runner whose home holds no conversation is noted before a look wakes it**
+/// (#10093, ruled 2026-12-21): its stop counts as one from before its drain, so once it runs a look
+/// asks it, and a stop after that holds it again. Seen red: a stop during its drain held it for
+/// good, woken or not.
+#[test]
+fn a_stopped_runner_noted_before_its_wake_is_asked_once_it_runs() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 0);
+    let kept = runners::named(config.path(), "first").unwrap().unwrap();
+    let stopped = fake.docker().ran(&kept.made).unwrap();
+    assert_eq!(drain_look(&kept, stopped), DrainLook::Held, "it stopped during its drain");
+
+    note_before_its_wake(config.path(), &fake.docker(), "first").unwrap();
+
+    let kept = runners::named(config.path(), "first").unwrap().unwrap();
+    assert!(!kept.held);
+    let woken = crate::dockerpool::Ran {
+        running: true,
+        ..stopped
+    };
+    assert_eq!(drain_look(&kept, woken), DrainLook::Ask);
+    let stopped_again = ran(false, stopped.finished.map(|at| at + 1));
+    assert_eq!(drain_look(&kept, stopped_again), DrainLook::Held);
+}
+
+/// **Only a stopped runner not held is noted before a wake**: a held one is the person's, and one
+/// that runs is asked as it is.
+#[test]
+fn only_a_stopped_runner_not_held_is_noted_before_its_wake() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_pool_draining(config.path(), &fake);
+    let before = runners::named(config.path(), "first").unwrap().unwrap();
+    assert!(note_before_its_wake(config.path(), &fake.docker(), "first").is_err());
+    assert_eq!(runners::named(config.path(), "first").unwrap().unwrap(), before);
+
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 0);
+    hold(config.path(), "first").unwrap();
+    let before = runners::named(config.path(), "first").unwrap().unwrap();
+    assert!(note_before_its_wake(config.path(), &fake.docker(), "first").is_err());
+    assert_eq!(runners::named(config.path(), "first").unwrap().unwrap(), before);
+}
+
 /// **A stopped runner whose home holds a chat's conversation is held** (#4633, ruled 2026-11-02):
 /// read by a container of the pool's runner's image, its home mounted read-only, and the runner
 /// itself never started.

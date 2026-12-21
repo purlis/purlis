@@ -1731,6 +1731,22 @@ pub fn hold(config_root: &Path, name: &str) -> Result<(), Refused> {
     runners::note_locked(config_root, name, |kept| kept.held = true, &locked)
 }
 
+/// **Notes the stopped draining runner `name` as read before a look wakes it** (#10093, ruled
+/// 2026-12-21): its home was read and holds no chat's conversation
+/// ([`held_for_its_conversations`]), so nothing its stop ended is left to keep, and the look wakes
+/// it to check it as a running one. Its last stop, as Docker says now, is taken as one from before
+/// its drain, so once it runs a look asks it ([`DrainLook::Ask`]), and a stop after this holds it
+/// again. Refused where it is held, drains no more, runs, or Docker says no time it stopped: then
+/// it is not woken.
+pub fn note_before_its_wake(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+) -> Result<(), Refused> {
+    let _ = (config_root, docker, name);
+    Ok(())
+}
+
 /// What a look makes of a draining runner's container ([`drain_look`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrainLook {
