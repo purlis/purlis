@@ -505,7 +505,7 @@ export const ChatsFound: Story = {
     await toChats(userEvent);
     const search = canvas.getByRole("searchbox", { name: "Search chats" });
     await userEvent.type(search, "nowhere");
-    await expect(canvas.getByText('No chat matches "nowhere"')).toBeVisible();
+    await expect(canvas.getByText("No chat matches “nowhere”")).toBeVisible();
     await userEvent.clear(search);
     await userEvent.type(search, "rounding");
     await waitFor(() =>
