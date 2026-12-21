@@ -469,57 +469,80 @@ fn standing(root: &Path, persona: &str, now: &str, judged: bool) -> Standing {
     Standing::Waiting
 }
 
+/// **What a chat of `persona` is armed with on this machine** (#10137, spec #10133): the one
+/// function that decides it. Its hosts and tool lines as a chat here would get them under
+/// `locks` (none a policy locks out, none whose program runs nothing here), and where the
+/// person's Allow kept here stands; [`Shown::armed_hosts`] and [`Shown::armed_tools`] are what a
+/// start arms. The local start, the arrival Notice and Settings all read it, so they never
+/// disagree. Where `judged`, an Allow that no longer matches is marked ([`standing`]); a reader
+/// that only looks passes `false`. `None` for a persona the project grants nothing.
+pub fn arming(
+    root: &Path,
+    personas: &BTreeMap<String, Grants>,
+    persona: &str,
+    locks: &Locks,
+    judged: bool,
+) -> Option<Shown> {
+    let grants = of(personas, Some(persona))?;
+    let hosts = reached(grants, locks);
+    let (tools, refused) = reached_tools(root, persona, grants, locks);
+    let default = is_default(root, persona);
+    let digest = digest_of(&hosts, &tools, default);
+    let asked = !hosts.is_empty() || !tools.is_empty();
+    Some(Shown {
+        persona: persona.to_owned(),
+        listed: grants.hosts.clone(),
+        standing: standing(root, persona, &digest, judged && asked),
+        default,
+        digest,
+        hosts,
+        tools,
+        refused,
+    })
+}
+
 /// **The hosts a chat running as `persona` holds on this machine**, in the project at `root`:
-/// its persona's hosts under `locks`, all of them where the person here allowed exactly this
-/// list, these tools and this default-ness ([`digest_of`]), and none otherwise. Nothing for a
-/// chat on no persona, or on one the project grants nothing.
+/// [`arming`]'s armed hosts. Nothing for a chat on no persona, or on one the project grants
+/// nothing.
 pub fn in_force_here(
     root: &Path,
     personas: &BTreeMap<String, Grants>,
     persona: Option<&str>,
     locks: &Locks,
 ) -> Vec<Host> {
-    allowed_here(root, personas, persona, locks)
-        .map(|(hosts, _)| hosts)
+    persona
+        .and_then(|name| arming(root, personas, name, locks, true))
+        .map(|shown| shown.armed_hosts())
         .unwrap_or_default()
 }
 
-/// **The tools a chat running as `persona` gets on this machine** (D-PE-ruling-1): its
-/// persona's tools under `locks`, all of them where the person here allowed exactly them with
-/// its hosts ([`digest_of`]), and none otherwise. A tool not allowed here has no shim, and a
-/// brokered `secret exec` of it runs nothing (D-PE-ruling-2).
+/// **The tools a chat running as `persona` gets on this machine** (D-PE-ruling-1): [`arming`]'s
+/// armed tools. A tool not allowed here has no shim, and a brokered `secret exec` of it runs
+/// nothing (D-PE-ruling-2).
 pub fn tools_in_force_here(
     root: &Path,
     personas: &BTreeMap<String, Grants>,
     persona: Option<&str>,
     locks: &Locks,
 ) -> Vec<super::tools::Tool> {
-    allowed_here(root, personas, persona, locks)
-        .map(|(_, tools)| tools)
+    persona
+        .and_then(|name| arming(root, personas, name, locks, true))
+        .map(|shown| shown.armed_tools())
         .unwrap_or_default()
 }
 
-/// **[`tools_in_force_here`], read without judging** (#10050): the same tools where the person
-/// here allowed exactly this list, and none otherwise, but an Allow that no longer matches is not
-/// marked changed. For a reader that only looks, as [`looked_at`] does: looking changes nothing.
+/// **[`tools_in_force_here`], read without judging** (#10050): [`arming`] read with an Allow that
+/// no longer matches left unmarked. For a reader that only looks, as [`looked_at`] does: looking
+/// changes nothing.
 pub fn tools_allowed_here_unjudged(
     root: &Path,
     personas: &BTreeMap<String, Grants>,
     persona: &str,
     locks: &Locks,
 ) -> Vec<super::tools::Tool> {
-    let Some(grants) = of(personas, Some(persona)) else {
-        return Vec::new();
-    };
-    let hosts = reached(grants, locks);
-    let (tools, _) = reached_tools(root, persona, grants, locks);
-    let now = digest_of(&hosts, &tools, is_default(root, persona));
-    let asked = !hosts.is_empty() || !tools.is_empty();
-    if asked && standing(root, persona, &now, false) == Standing::Allowed {
-        tools
-    } else {
-        Vec::new()
-    }
+    arming(root, personas, persona, locks, false)
+        .map(|shown| shown.armed_tools())
+        .unwrap_or_default()
 }
 
 /// **`persona`'s tools for the one chat a runner starts, where its desktop's person allowed
@@ -592,14 +615,10 @@ fn allowed_here(
     persona: Option<&str>,
     locks: &Locks,
 ) -> Option<(Vec<Host>, Vec<super::tools::Tool>)> {
-    let (Some(name), Some(grants)) = (persona, of(personas, persona)) else {
-        return None;
-    };
-    let hosts = reached(grants, locks);
-    let (tools, _) = reached_tools(root, name, grants, locks);
-    let now = digest_of(&hosts, &tools, is_default(root, name));
-    let asked = !hosts.is_empty() || !tools.is_empty();
-    (asked && standing(root, name, &now, true) == Standing::Allowed).then_some((hosts, tools))
+    let shown = arming(root, personas, persona?, locks, true)?;
+    shown
+        .allowed()
+        .then(|| (shown.armed_hosts(), shown.armed_tools()))
 }
 
 /// **What keeps `tool`, listed for `persona`, from being armed for a chat on this machine**
@@ -626,25 +645,20 @@ pub fn why_tool_is_not_armed(
         failing.push(format!("{persona}'s tool {name} runs nothing: {why}"));
     }
     let allow = super::tools::ALLOW_IS_ASKED;
-    match of(personas, Some(persona)) {
-        Some(grants) => {
-            let hosts = reached(grants, locks);
-            let (tools, _) = reached_tools(root, persona, grants, locks);
-            let now = digest_of(&hosts, &tools, is_default(root, persona));
-            match standing(root, persona, &now, true) {
-                Standing::Allowed => {}
-                Standing::NotAllowed => failing.push(format!(
-                    "{persona}'s hosts and tools are not allowed on this machine. That Allow is \
-                     its own press, apart from any vault's: press Allow on {persona}'s hosts and \
-                     tools ({allow})"
-                )),
-                Standing::Waiting => failing.push(format!(
-                    "{persona}'s hosts and tools were allowed on this machine, and the list has \
-                     changed since, so that Allow grants nothing: allow the list as it is now \
-                     ({allow})"
-                )),
-            }
-        }
+    match arming(root, personas, persona, locks, true) {
+        Some(shown) => match shown.standing {
+            Standing::Allowed => {}
+            Standing::NotAllowed => failing.push(format!(
+                "{persona}'s hosts and tools are not allowed on this machine. That Allow is \
+                 its own press, apart from any vault's: press Allow on {persona}'s hosts and \
+                 tools ({allow})"
+            )),
+            Standing::Waiting => failing.push(format!(
+                "{persona}'s hosts and tools were allowed on this machine, and the list has \
+                 changed since, so that Allow grants nothing: allow the list as it is now \
+                 ({allow})"
+            )),
+        },
         None => failing.push(format!(
             "the project's settings no longer list a tool for {persona}"
         )),
@@ -699,6 +713,26 @@ impl Shown {
     /// Whether the person allowed exactly this here, so a chat reaches it.
     pub fn allowed(&self) -> bool {
         self.standing == Standing::Allowed && self.asks()
+    }
+
+    /// **The hosts a chat as this persona is armed with here** (#10137): all of them where the
+    /// person allowed exactly this, none otherwise.
+    pub fn armed_hosts(&self) -> Vec<Host> {
+        if self.allowed() {
+            self.hosts.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// **The tool lines a chat as this persona is armed with here** (#10137): all of them where
+    /// the person allowed exactly this, none otherwise.
+    pub fn armed_tools(&self) -> Vec<super::tools::Tool> {
+        if self.allowed() {
+            self.tools.clone()
+        } else {
+            Vec::new()
+        }
     }
 
     /// Whether it holds anything an Allow would allow: a host a chat would reach, or a tool.
@@ -776,23 +810,7 @@ fn shown_of(
     personas
         .iter()
         .filter(|(_, grants)| !grants.hosts.is_empty() || !grants.tools.is_empty())
-        .map(|(persona, grants)| {
-            let hosts = reached(grants, locks);
-            let (tools, refused) = reached_tools(root, persona, grants, locks);
-            let default = is_default(root, persona);
-            let digest = digest_of(&hosts, &tools, default);
-            let asked = !hosts.is_empty() || !tools.is_empty();
-            Shown {
-                persona: persona.clone(),
-                listed: grants.hosts.clone(),
-                standing: standing(root, persona, &digest, judged && asked),
-                default,
-                digest,
-                hosts,
-                tools,
-                refused,
-            }
-        })
+        .filter_map(|(persona, _)| arming(root, personas, persona, locks, judged))
         .collect()
 }
 
