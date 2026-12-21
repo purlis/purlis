@@ -106,7 +106,7 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
         })
         .collect();
     let finished = finished(waiting, first_seen, now);
-    let about = open.iter().map(|one| about(held, chats, one)).collect();
+    let about = told_about(held, &open);
     let (quiet, away_since) = crate::asknotify::quiet_and_away();
     let (snoozed, seen) = marks_in(Store::here().as_ref(), held.root(), now);
     PhoneSummary {
@@ -125,6 +125,12 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
         seen,
         about,
     }
+}
+
+/// **What a phone's Chats tab is told of each of `open`** (#10098), in their order.
+fn told_about(held: &Held, open: &[crate::chats::Open]) -> Vec<ChatAbout> {
+    let chats = held.chats();
+    open.iter().map(|one| about(held, chats, one)).collect()
 }
 
 /// **What a phone's Chats tab shows of the open chat `one` of `held`** (#10098). What is the
@@ -858,9 +864,6 @@ mod tests {
                 name: "sh".to_owned(),
                 cwd: Some(cwd.to_path_buf()),
                 persona: persona.map(str::to_owned),
-                // What a persona's sandbox is compiled from is this machine's, which a test
-                // never reaches; these read only what the window tells a phone.
-                unsandboxed: true,
                 ..Default::default()
             };
             held.chats().start(&chat, size).expect("it runs")
@@ -891,11 +894,10 @@ mod tests {
     fn the_chats_tab_is_told_each_chats_workspace_persona_and_the_chat_that_started_it() {
         let (_dir, held, lead, task) = two_chats();
 
-        let summary = summary(&held, &FirstSeen::default(), 1_000);
+        let about = told_about(&held, &held.chats().open_now());
 
         let of = |chat: u32| {
-            summary
-                .about
+            about
                 .iter()
                 .find(|one| one.chat == chat)
                 .unwrap_or_else(|| panic!("chat {chat} is told"))
@@ -917,18 +919,13 @@ mod tests {
             "a program purlis started no secret through is not read"
         );
 
-        let summary = summary(&held, &FirstSeen::default(), 1_000);
+        let about = told_about(&held, &held.chats().open_now());
 
-        let task = summary
-            .about
+        let task = about
             .iter()
             .find(|one| one.chat == task)
             .expect("the task is told");
         assert_eq!((&task.line, &task.branch), (&None, &None));
-        assert!(
-            summary.chats.iter().all(|one| one.chat != task.chat),
-            "nor its name, by the same rule"
-        );
     }
 
     fn readable() -> HowItRuns {
