@@ -197,6 +197,9 @@ describe("a save that answers after its target has gone", () => {
     await userEvent.click(within(covering()).getByRole("button", { name: "Save charter.toml" }));
   }
 
+  // A guard against a late save drawn over the project shown now. It cannot go red through
+  // `driver.ts` alone: each level's driver is remounted per target (`SettingsTab`'s `key`), so
+  // the late answer finds no driver showing this project. It holds the remount in place.
   it("is dropped: the project shown now keeps its own values", async () => {
     shared.set(rootOf(1), FILE("shared", "# one's\n"));
     const { asked, saves } = await heldSaves();
@@ -304,6 +307,24 @@ describe("the workspace shown", () => {
     ).toBeInTheDocument();
   }, 60_000);
 
+  it("removed while Settings is at the Project level: picking Workspace never opens it", async () => {
+    const { asked, nameWorkspaces, planeChanged } = await aWindow(SHAPE, SETTINGS);
+    act(() => showSettings({ level: "workspace", plane: rootOf(0), workspace: "w1" }));
+    await settled(asked);
+    await userEvent.click(levelRadio("project", covering()));
+    await waitFor(() => expect(levelShown(covering())).toBe("project"));
+
+    nameWorkspaces(rootOf(0), ["w0", "w2"]);
+    await planeChanged(rootOf(0), "sidebar");
+    await settled(asked);
+    await userEvent.click(levelRadio("workspace", covering()));
+    await settled(asked);
+
+    await waitFor(() => expect(levelShown(covering())).toBe("workspace"));
+    expect(editing()).toMatch(/^Workspace · /);
+    expect(editing()).not.toMatch(/w1/);
+  }, 60_000);
+
   it("renamed: Settings follows it, at the Workspace level", async () => {
     const { asked, nameWorkspaces, planeChanged } = await aWindow(SHAPE, SETTINGS);
     act(() => showSettings({ level: "workspace", plane: rootOf(0), workspace: "w1" }));
@@ -368,6 +389,9 @@ describe("a project with no workspace at the Workspace level", () => {
     act(() => showSettings({ level: "workspace", plane: rootOf(1), workspace: "w0" }));
     await settled(asked);
     expect(within(covering()).getByText(note)).toBeInTheDocument();
+    // The level and the note agree: a workspace the project does not have is never shown.
+    expect(levelShown(covering())).toBe("project");
+    expect(editing()).toBe(`Project · ${nameOf(1)}`);
 
     await userEvent.click(within(covering()).getByRole("button", { name: "Dismiss" }));
     expect(within(covering()).queryByText(note)).toBeNull();

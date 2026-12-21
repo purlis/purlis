@@ -261,7 +261,8 @@ function without<T>(record: Readonly<Record<string, T>>, id: string): Record<str
  * **The drivers showing each target now**, each by the function that reads its files again
  * (#10004, spec #9987 story 40): a write that answers after its driver has gone (Settings moved
  * to another target, and maybe back) is dropped, and whatever shows that target now is read
- * again, since it may have been read before the write landed.
+ * again, since it may have been read before the write landed. It relies on the caller keying
+ * each driver's component by its target (`SettingsTab`'s `key`), so a driver mounts per target.
  */
 const showing = new Map<string, Set<() => void>>();
 

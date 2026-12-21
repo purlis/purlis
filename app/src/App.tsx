@@ -1900,14 +1900,21 @@ function App() {
    * **The workspace Settings' Workspace select holds, and the level it shows** (spec #9987 §
    * Targeting): the workspace an explicit entry, a pick or a chip named in the project in front,
    * else the last one shown in that project, which the window remembers per project, else its
-   * focused workspace, else its first. The select offers every workspace of the project, pinned
-   * or not; the Workspace level falls back to Project where it has none.
+   * focused workspace, else its first. A name the project does not have (an entry naming a
+   * workspace it never had, or one removed while Settings was at another level or hidden) is
+   * passed over; until the project's names are read, a name an entry or a pick gave is taken
+   * as given. The select offers every workspace of the project, pinned or not; the Workspace
+   * level falls back to Project where it has none.
    */
   const workspacesInFront = inFront === undefined ? undefined : reports[inFront]?.workspaces;
   const focusedInFront = workspacesInFront?.focused;
   const shownBefore = inFront === undefined ? undefined : lastShownWorkspace.get(inFront);
+  const named = settings.plane === inFront ? settings.workspace : undefined;
   const settingsWorkspace =
-    (settings.plane === inFront ? settings.workspace : undefined) ??
+    (named !== undefined &&
+    (workspacesInFront === undefined || workspacesInFront.names.includes(named))
+      ? named
+      : undefined) ??
     (shownBefore !== undefined && workspacesInFront?.names.includes(shownBefore) === true
       ? shownBefore
       : undefined) ??
