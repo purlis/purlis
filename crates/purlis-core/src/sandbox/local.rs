@@ -635,12 +635,32 @@ pub struct Known {
 /// One persona whose hosts you allowed on this machine (#1362): its name, the digest of what
 /// the Notice showed you, and whether that has been seen to change since — after which it
 /// grants nothing, even should the list come back (D-1362-13).
+///
+/// **Two shapes** (#10138, spec #10133). Kept before tool lines had states of their own,
+/// `lines` is absent and `digest` is of the persona's hosts and tools together
+/// ([`super::persona::digest_of`]): while it matches, every line reads as allowed. Kept since,
+/// `lines` is present, `digest` and `changed` are of its hosts alone
+/// ([`super::persona::digest`]), and each tool line has a state of its own, bound to that line
+/// ([`super::persona::line_digest`]). A line with no entry waits.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PersonaHostsAllowed {
     pub persona: String,
     pub digest: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<PersonaLineKept>>,
+}
+
+/// **One tool line's state, as this machine keeps it** (#10138): allowed, or with `refused`
+/// refused, for the line whose digest is `digest` ([`super::persona::line_digest`]). A line
+/// changed since has another digest, and waits.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PersonaLineKept {
+    pub tool: String,
+    pub digest: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
 }
 
 /// One persona whose chats' browser you allowed always (#2241), and what it reaches: this
@@ -2546,7 +2566,36 @@ pub fn allow_persona_hosts(root: &Path, persona: &str, digest: &str) -> io::Resu
             persona: persona.to_owned(),
             digest: digest.to_owned(),
             changed: false,
+            lines: None,
         });
+    })
+}
+
+/// **Keeps `kept` as your Allow of its persona's hosts and tool lines** (#10138), in place of
+/// any kept for it before: the window's press alone, worked out by
+/// [`super::persona::keep_line`] or [`super::persona::allow_all`] from what it showed, never a
+/// chat (a sandboxed chat cannot write this file, and no line on the hook channel reaches
+/// this).
+pub fn keep_persona_allow(root: &Path, kept: PersonaHostsAllowed) -> io::Result<()> {
+    change(root, |held| {
+        held.persona_hosts_mine
+            .retain(|one| one.persona != kept.persona);
+        held.persona_hosts_mine.push(kept);
+    })
+}
+
+/// **Drops the states kept for `persona`'s tool lines named in `gone`** (#10138): a line taken
+/// out of the project's file, or changed since, so that it waits, and a line put back later is
+/// asked about again. An Allow kept in the shape before lines is left as it is.
+pub fn drop_persona_lines(root: &Path, persona: &str, gone: &[String]) -> io::Result<()> {
+    change(root, |held| {
+        for one in &mut held.persona_hosts_mine {
+            if one.persona == persona
+                && let Some(lines) = &mut one.lines
+            {
+                lines.retain(|line| !gone.contains(&line.tool));
+            }
+        }
     })
 }
 

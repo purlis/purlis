@@ -1347,7 +1347,7 @@ pub(crate) fn allow_shown(
             level: sandbox::grant::Level::You,
         },
     )?;
-    sandbox::local::allow_persona_hosts(root, persona, &shown.digest)
+    sandbox::persona::allow_all(root, shown)
         .map_err(|why| format!("purlis could not keep it, so nothing was allowed: {why}"))?;
     if let Err(why) = sandbox::local::record_made(
         root,

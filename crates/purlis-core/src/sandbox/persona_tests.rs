@@ -266,6 +266,7 @@ fn an_allow_is_kept_only_for_the_list_as_it_stands_when_it_is_pressed() {
         digest: digest.to_owned(),
         standing: Standing::NotAllowed,
         tools: Vec::new(),
+        lines: Vec::new(),
         refused: Vec::new(),
     };
     assert_eq!(

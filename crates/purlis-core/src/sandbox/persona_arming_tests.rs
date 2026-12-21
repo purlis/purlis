@@ -174,3 +174,286 @@ fn a_chat_on_a_persona_the_project_declares_nothing_for_is_armed_with_nothing() 
         Armed::default()
     );
 }
+
+// ---- a kept state per tool line (#10138) ----------------------------------------------------
+
+use super::persona::{LineState, Press, allow_all, keep_line, line_waits};
+
+/// What a chat as devops at `root` is armed with under no lock, as a start judges it.
+fn here(root: &std::path::Path, text: &str) -> Armed {
+    armed(root, text, "devops", &Locks::none())
+}
+
+/// devops as the window shows it now at `root`, judged.
+fn shown(root: &std::path::Path, text: &str) -> super::persona::Shown {
+    arming(root, &policy(text).personas, "devops", &Locks::none(), true).expect("declared")
+}
+
+/// The person presses `press` on `tool`'s line as the window shows it now.
+fn press(root: &std::path::Path, text: &str, tool: &str, press: Press) {
+    let now = shown(root, text);
+    let digest = now
+        .lines
+        .iter()
+        .find(|line| line.tool.name == tool)
+        .map(|line| line.digest.clone())
+        .unwrap_or_default();
+    keep_line(root, &now, tool, &digest, press).expect("kept");
+}
+
+fn state_of(root: &std::path::Path, text: &str, tool: &str) -> LineState {
+    shown(root, text)
+        .lines
+        .into_iter()
+        .find(|line| line.tool.name == tool)
+        .map(|line| line.state)
+        .expect("a line")
+}
+
+#[test]
+fn read_allowed_with_write_waiting_arms_only_read() {
+    let root = tempfile::tempdir().expect("a project");
+    press(root.path(), SENTRY, "sentry-read", Press::Allow);
+    assert_eq!(here(root.path(), SENTRY), arms(&[], &["sentry-read"]));
+    assert_eq!(
+        state_of(root.path(), SENTRY, "sentry-write"),
+        LineState::Waiting
+    );
+    assert!(
+        !shown(root.path(), SENTRY).allowed(),
+        "the write line and the hosts still wait, so the Notice stays"
+    );
+}
+
+#[test]
+fn a_refused_line_is_not_armed_and_asks_nothing_more() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    let now = shown(root.path(), SENTRY);
+    assert!(now.allowed(), "nothing waits: the Notice goes");
+    assert!(!now.wholly_allowed(), "but not every line is allowed");
+}
+
+#[test]
+fn revoking_one_line_makes_it_wait_and_leaves_the_rest_armed() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    press(root.path(), SENTRY, "sentry-write", Press::Revoke);
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    assert_eq!(
+        state_of(root.path(), SENTRY, "sentry-write"),
+        LineState::Waiting
+    );
+}
+
+#[test]
+fn editing_one_line_voids_that_line_alone() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    let edited = SENTRY.replace("key = \"write\"", "key = \"admin\"");
+    assert_eq!(
+        here(root.path(), &edited),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    assert_eq!(
+        state_of(root.path(), &edited, "sentry-write"),
+        LineState::Waiting
+    );
+    // Back as it was allowed: the state went with the change, so it still waits.
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+}
+
+#[test]
+fn a_line_added_comes_in_waiting() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    let added = SENTRY.replace(
+        "tools = { ",
+        "tools = { sentry-admin = { program = \"sentry-cli\", vault = \"devops\", as = \
+         \"SENTRY_TOKEN env\", key = \"admin\" }, ",
+    );
+    assert_eq!(
+        here(root.path(), &added),
+        arms(&["10.0.0.5:6443"], &["sentry-read", "sentry-write"])
+    );
+    assert_eq!(
+        state_of(root.path(), &added, "sentry-admin"),
+        LineState::Waiting
+    );
+}
+
+#[test]
+fn a_line_removed_drops_its_state_so_putting_it_back_asks_again() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    let removed = SENTRY.replace(
+        ", sentry-write = { program = \"sentry-cli\", vault = \"devops\", as = \"SENTRY_TOKEN \
+         env\", key = \"write\" }",
+        "",
+    );
+    assert_ne!(removed, SENTRY, "the write line is taken out");
+    assert_eq!(
+        here(root.path(), &removed),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    assert_eq!(
+        state_of(root.path(), SENTRY, "sentry-write"),
+        LineState::Waiting
+    );
+}
+
+#[test]
+fn the_persona_becoming_the_default_has_every_line_wait_again() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    std::fs::write(
+        crate::names::manifest(root.path()),
+        "[persona]\ndefault = \"devops\"\n",
+    )
+    .expect("the project file");
+    assert_eq!(here(root.path(), SENTRY), Armed::default());
+    for tool in ["sentry-read", "sentry-write"] {
+        assert_eq!(state_of(root.path(), SENTRY, tool), LineState::Waiting);
+    }
+}
+
+#[test]
+fn a_policy_lock_still_wins_over_an_allowed_line_and_shows_it_locked() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    let locked = arming(
+        root.path(),
+        &policy(SENTRY).personas,
+        "devops",
+        &forbidding_tools(),
+        true,
+    )
+    .expect("declared");
+    assert!(locked.armed_tools().is_empty());
+    assert!(
+        locked
+            .lines
+            .iter()
+            .all(|line| line.state == LineState::Locked)
+    );
+    let now = shown(root.path(), SENTRY);
+    let refused = keep_line(
+        root.path(),
+        &locked,
+        "sentry-read",
+        &now.lines[0].digest,
+        Press::Allow,
+    );
+    assert!(refused.is_err(), "no Allow of a locked line");
+    // The policy, not the line, changed: lifted, the lines are armed again.
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read", "sentry-write"])
+    );
+}
+
+#[test]
+fn a_press_on_a_line_that_changed_after_it_was_shown_keeps_nothing() {
+    let root = tempfile::tempdir().expect("a project");
+    let before = shown(root.path(), SENTRY);
+    let edited = SENTRY.replace("key = \"read\"", "key = \"admin\"");
+    let now = shown(root.path(), &edited);
+    let refused = keep_line(
+        root.path(),
+        &now,
+        "sentry-read",
+        &before.lines[0].digest,
+        Press::Allow,
+    );
+    assert!(
+        refused
+            .expect_err("changed")
+            .contains("changed after it was shown")
+    );
+    assert_eq!(here(root.path(), &edited), Armed::default());
+}
+
+#[test]
+fn an_old_whole_allow_that_matches_carries_over_as_every_line_allowed_written_by_line() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_whole(root.path(), SENTRY, "devops", false);
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read", "sentry-write"])
+    );
+    let kept = super::local::allowed_persona_hosts(root.path());
+    let lines = kept[0]
+        .lines
+        .as_ref()
+        .expect("written back in the shape of lines");
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().all(|line| !line.refused));
+    // Now in the shape of lines, a change to one line voids that line alone.
+    let edited = SENTRY.replace("key = \"write\"", "key = \"admin\"");
+    assert_eq!(
+        here(root.path(), &edited),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+}
+
+#[test]
+fn an_old_whole_allow_that_does_not_match_has_every_line_wait() {
+    let root = tempfile::tempdir().expect("a project");
+    let other = SENTRY.replace("key = \"write\"", "key = \"admin\"");
+    allow_whole(root.path(), &other, "devops", false);
+    assert_eq!(here(root.path(), SENTRY), Armed::default());
+    for tool in ["sentry-read", "sentry-write"] {
+        assert_eq!(state_of(root.path(), SENTRY, tool), LineState::Waiting);
+    }
+}
+
+#[test]
+fn a_waiting_line_is_refused_in_fixed_words_that_name_the_line_and_settings() {
+    let root = tempfile::tempdir().expect("a project");
+    press(root.path(), SENTRY, "sentry-read", Press::Allow);
+    let personas = policy(SENTRY).personas;
+    let write = personas["devops"].tools[1].clone();
+    assert_eq!(write.name, "sentry-write");
+    let why = super::persona::why_tool_is_not_armed(
+        root.path(),
+        &personas,
+        "devops",
+        &write,
+        &Locks::none(),
+    );
+    assert!(
+        why.contains(&line_waits("devops", "sentry-write")),
+        "{why:?}"
+    );
+    assert!(
+        line_waits("devops", "sentry-write").contains("Settings › Sandbox"),
+        "the way to the Allow"
+    );
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    let why = super::persona::why_tool_is_not_armed(
+        root.path(),
+        &personas,
+        "devops",
+        &write,
+        &Locks::none(),
+    );
+    assert!(
+        why.contains(&super::persona::line_refused("devops", "sentry-write")),
+        "{why:?}"
+    );
+}

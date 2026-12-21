@@ -356,11 +356,7 @@ pub fn digest_of(hosts: &[Host], tools: &[super::tools::Tool], default: bool) ->
     let mut spelled: Vec<String> = hosts.iter().map(ToString::to_string).collect();
     spelled.sort();
     spelled.dedup();
-    let reach = if default {
-        "default: every chat that names no persona too"
-    } else {
-        "named: chats as this persona only"
-    };
+    let reach = reach(default);
     let mut text = format!("purlis persona hosts 2\n{reach}\n{}", spelled.join("\n"));
     if !tools.is_empty() {
         let mut tools: Vec<String> = tools.iter().map(super::tools::Tool::whole).collect();
@@ -369,6 +365,30 @@ pub fn digest_of(hosts: &[Host], tools: &[super::tools::Tool], default: bool) ->
         text.push_str("\ntools\n");
         text.push_str(&tools.join("\n"));
     }
+    crate::extension::hex(&sha2::Sha256::digest(text.as_bytes()))
+}
+
+/// Who a persona's grants reach, as its digests spell it: part of what an Allow is of.
+fn reach(default: bool) -> &'static str {
+    if default {
+        "default: every chat that names no persona too"
+    } else {
+        "named: chats as this persona only"
+    }
+}
+
+/// **The digest a state of one tool line is bound to** (#10138, spec #10133): SHA-256 over
+/// whether the persona is the project's default (so a persona that becomes, or stops being, the
+/// default has every line wait again) and the line whole ([`super::tools::Tool::whole`]: its
+/// name, program, vault, keys and how each is handed). Any change to the line is another digest;
+/// a change to another line, or to the persona's hosts, is not.
+pub fn line_digest(tool: &super::tools::Tool, default: bool) -> String {
+    use sha2::Digest;
+    let text = format!(
+        "purlis persona tool line 1\n{}\n{}",
+        reach(default),
+        tool.whole()
+    );
     crate::extension::hex(&sha2::Sha256::digest(text.as_bytes()))
 }
 
@@ -440,42 +460,166 @@ pub enum Standing {
     Waiting,
 }
 
-/// **Judges the Allow kept for `persona`** against `now`, the digest of its list as it stands.
-/// Where `judged`, one that does not match is marked as changed, once and for good, so a list
-/// that later comes back to the allowed one never returns to force with nobody asked
-/// (D-1362-13). A persona none of whose hosts a chat would reach (a policy locks them all out)
-/// is not judged: the policy, not the list, changed. A record that cannot be read allows
-/// nothing. The same Allow is of the persona's tools ([`digest_of`]).
-fn standing(root: &Path, persona: &str, now: &str, judged: bool) -> Standing {
+/// **Where one tool line of a persona stands on this machine** (#10138, spec #10133).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineState {
+    /// The person here allowed this line as it is: a chat as the persona is armed with it.
+    Allowed,
+    /// No state is kept for the line as it is: new, changed since, or never answered. Not armed.
+    Waiting,
+    /// The person here refused this line as it is. Not armed, and not asked about again.
+    Refused,
+    /// A policy forbids persona tools (#1343): no Allow arms it, so none is offered.
+    Locked,
+}
+
+/// One tool line of a persona as the Notice and Settings show it, and a start arms it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub tool: super::tools::Tool,
+    /// What a state of it is bound to ([`line_digest`]).
+    pub digest: String,
+    pub state: LineState,
+}
+
+/// **Judges the Allow kept for `persona`** (#1362, #10138): where its hosts' Allow stands, and
+/// the state kept for each tool line still declared as it was. `whole` is the digest of its
+/// hosts and tools as a chat would get them ([`digest_of`]), `hosts` and `tools` those hosts
+/// and tools, `declared` every tool the project's file lists for it.
+///
+/// An Allow kept before lines had states (`lines` absent) is of everything together: while
+/// `whole` matches, the hosts and every tool line read as allowed, and where `judged` it is
+/// written back in the shape of lines, so that a later change to one line voids that line
+/// alone. Where `judged`, a hosts' Allow that does not match is marked as changed, once and
+/// for good, so a list that later comes back never returns to force with nobody asked
+/// (D-1362-13), and the state of a line taken out or changed is dropped, so a line put back
+/// later is asked about again. A persona none of whose hosts a chat would reach (a policy locks
+/// them all out) has its hosts' Allow left unjudged: the policy, not the list, changed. A
+/// record that cannot be read allows nothing.
+#[allow(clippy::too_many_arguments)]
+fn judge(
+    root: &Path,
+    persona: &str,
+    whole: &str,
+    hosts: &[Host],
+    tools: &[super::tools::Tool],
+    declared: &[super::tools::Tool],
+    default: bool,
+    judged: bool,
+) -> (Standing, BTreeMap<String, LineState>) {
     let Some(kept) = super::local::allowed_persona_hosts(root)
         .into_iter()
         .find(|one| one.persona == persona)
     else {
-        return Standing::NotAllowed;
+        return (Standing::NotAllowed, BTreeMap::new());
     };
-    if kept.changed {
-        return Standing::Waiting;
+    let Some(lines) = &kept.lines else {
+        let standing = if kept.changed {
+            Standing::Waiting
+        } else if kept.digest == whole {
+            Standing::Allowed
+        } else if judged {
+            mark_changed(root, persona);
+            Standing::Waiting
+        } else {
+            Standing::NotAllowed
+        };
+        if standing != Standing::Allowed {
+            return (standing, BTreeMap::new());
+        }
+        let states = tools
+            .iter()
+            .map(|tool| (tool.name.clone(), LineState::Allowed))
+            .collect();
+        if judged {
+            // Carried over (#10138): the same consent, in the shape of lines.
+            let written = super::local::keep_persona_allow(
+                root,
+                super::local::PersonaHostsAllowed {
+                    persona: persona.to_owned(),
+                    digest: digest(hosts, default),
+                    changed: false,
+                    lines: Some(
+                        tools
+                            .iter()
+                            .map(|tool| kept_line(tool, default, false))
+                            .collect(),
+                    ),
+                },
+            );
+            if let Err(why) = written {
+                tracing::warn!("purlis: a persona's Allow was not written back by line ({why})");
+            }
+        }
+        return (Standing::Allowed, states);
+    };
+    let standing = if kept.changed {
+        Standing::Waiting
+    } else if kept.digest == digest(hosts, default) {
+        Standing::Allowed
+    } else if judged && !hosts.is_empty() && !kept.digest.is_empty() {
+        mark_changed(root, persona);
+        Standing::Waiting
+    } else {
+        Standing::NotAllowed
+    };
+    let mut states = BTreeMap::new();
+    let mut gone = Vec::new();
+    for line in lines {
+        let now = declared
+            .iter()
+            .find(|tool| tool.name == line.tool)
+            .map(|tool| line_digest(tool, default));
+        if now.as_deref() == Some(line.digest.as_str()) {
+            let state = if line.refused {
+                LineState::Refused
+            } else {
+                LineState::Allowed
+            };
+            states.insert(line.tool.clone(), state);
+        } else {
+            gone.push(line.tool.clone());
+        }
     }
-    if kept.digest == now {
-        return Standing::Allowed;
+    if judged
+        && !gone.is_empty()
+        && let Err(why) = super::local::drop_persona_lines(root, persona, &gone)
+    {
+        // Not dropped: it still arms nothing now, and is judged again at the next read.
+        tracing::warn!("purlis: a changed persona tool line's state was not dropped ({why})");
     }
-    if !judged {
-        return Standing::NotAllowed;
-    }
+    (standing, states)
+}
+
+/// Marks the hosts' Allow kept for `persona` as changed since: it grants nothing again.
+fn mark_changed(root: &Path, persona: &str) {
     if let Err(why) = super::local::persona_hosts_changed(root, persona) {
         // Not marked: it still grants nothing now, and is judged again at the next read.
         tracing::warn!("purlis: a changed persona hosts Allow was not marked ({why})");
     }
-    Standing::Waiting
+}
+
+/// `tool`'s state as kept: allowed, or refused, bound to the line as it is.
+fn kept_line(
+    tool: &super::tools::Tool,
+    default: bool,
+    refused: bool,
+) -> super::local::PersonaLineKept {
+    super::local::PersonaLineKept {
+        tool: tool.name.clone(),
+        digest: line_digest(tool, default),
+        refused,
+    }
 }
 
 /// **What a chat of `persona` is armed with on this machine** (#10137, spec #10133): the one
 /// function that decides it. Its hosts and tool lines as a chat here would get them under
-/// `locks` (none a policy locks out, none whose program runs nothing here), and where the
-/// person's Allow kept here stands; [`Shown::armed_hosts`] and [`Shown::armed_tools`] are what a
-/// start arms. The local start, the arrival Notice and Settings all read it, so they never
-/// disagree. Where `judged`, an Allow that no longer matches is marked ([`standing`]); a reader
-/// that only looks passes `false`. `None` for a persona the project grants nothing.
+/// `locks` (none a policy locks out, none whose program runs nothing here), where the person's
+/// Allow of its hosts stands, and the state of each tool line (#10138);
+/// [`Shown::armed_hosts`] and [`Shown::armed_tools`] are what a start arms. The local start,
+/// the runner's word, the arrival Notice and Settings all read it, so they never disagree.
+/// Where `judged`, a kept state that no longer matches is marked or dropped ([`judge`]); a
+/// reader that only looks passes `false`. `None` for a persona the project grants nothing.
 pub fn arming(
     root: &Path,
     personas: &BTreeMap<String, Grants>,
@@ -489,14 +633,47 @@ pub fn arming(
     let default = is_default(root, persona);
     let digest = digest_of(&hosts, &tools, default);
     let asked = !hosts.is_empty() || !tools.is_empty();
+    let (standing, states) = judge(
+        root,
+        persona,
+        &digest,
+        &hosts,
+        &tools,
+        &grants.tools,
+        default,
+        judged && asked,
+    );
+    let lines = grants
+        .tools
+        .iter()
+        .filter_map(|tool| {
+            let state = if locks.refuses_tool(persona, &tool.name).is_some() {
+                LineState::Locked
+            } else if tools.contains(tool) {
+                states
+                    .get(&tool.name)
+                    .copied()
+                    .unwrap_or(LineState::Waiting)
+            } else {
+                // Its program runs nothing here: said in `refused`, and no line to answer.
+                return None;
+            };
+            Some(Line {
+                tool: tool.clone(),
+                digest: line_digest(tool, default),
+                state,
+            })
+        })
+        .collect();
     Some(Shown {
         persona: persona.to_owned(),
         listed: grants.hosts.clone(),
-        standing: standing(root, persona, &digest, judged && asked),
+        standing,
         default,
         digest,
         hosts,
         tools,
+        lines,
         refused,
     })
 }
@@ -608,7 +785,8 @@ pub fn digest_in(root: &Path, text: &str, persona: &str, locks: &Locks) -> Optio
     ))
 }
 
-/// `persona`'s hosts and tools under `locks`, where the person here allowed exactly them.
+/// `persona`'s hosts and tools under `locks`, where the person here allowed every one of them
+/// as they are ([`Shown::wholly_allowed`]).
 fn allowed_here(
     root: &Path,
     personas: &BTreeMap<String, Grants>,
@@ -617,7 +795,7 @@ fn allowed_here(
 ) -> Option<(Vec<Host>, Vec<super::tools::Tool>)> {
     let shown = arming(root, personas, persona?, locks, true)?;
     shown
-        .allowed()
+        .wholly_allowed()
         .then(|| (shown.armed_hosts(), shown.armed_tools()))
 }
 
@@ -646,18 +824,15 @@ pub fn why_tool_is_not_armed(
     }
     let allow = super::tools::ALLOW_IS_ASKED;
     match arming(root, personas, persona, locks, true) {
-        Some(shown) => match shown.standing {
-            Standing::Allowed => {}
-            Standing::NotAllowed => failing.push(format!(
-                "{persona}'s hosts and tools are not allowed on this machine. That Allow is \
-                 its own press, apart from any vault's: press Allow on {persona}'s hosts and \
-                 tools ({allow})"
-            )),
-            Standing::Waiting => failing.push(format!(
-                "{persona}'s hosts and tools were allowed on this machine, and the list has \
-                 changed since, so that Allow grants nothing: allow the list as it is now \
-                 ({allow})"
-            )),
+        Some(shown) => match shown.lines.iter().find(|line| line.tool.name == *name) {
+            Some(line) if line.state == LineState::Waiting => {
+                failing.push(line_waits(persona, name));
+            }
+            Some(line) if line.state == LineState::Refused => {
+                failing.push(line_refused(persona, name));
+            }
+            // Allowed; locked was said above; and a program that runs nothing here is said too.
+            Some(_) | None => {}
         },
         None => failing.push(format!(
             "the project's settings no longer list a tool for {persona}"
@@ -685,6 +860,137 @@ pub fn why_tool_is_not_armed(
     failing
 }
 
+/// **Why a waiting line is not armed** (#10138, in the words of #10050): the line is declared,
+/// and only this machine's Allow of it is left. Fixed words; it grants nothing.
+pub fn line_waits(persona: &str, tool: &str) -> String {
+    let allow = super::tools::ALLOW_IS_ASKED;
+    format!(
+        "{persona}'s tool {tool} is declared, and only this machine's Allow of that line is left: \
+         allow it in Settings › Sandbox. That Allow is its own press, apart from any vault's and \
+         from {persona}'s other lines ({allow})"
+    )
+}
+
+/// **Why a refused line is not armed** (#10138): the person here refused the line as it is.
+/// Fixed words; it grants nothing.
+pub fn line_refused(persona: &str, tool: &str) -> String {
+    let allow = super::tools::ALLOW_IS_ASKED;
+    format!(
+        "{persona}'s tool {tool} is declared, and you refused that line on this machine: allow it \
+         in Settings › Sandbox if a chat should run it ({allow})"
+    )
+}
+
+// ---- the person's press on a line (#10138, #10139): the window's alone --------------------
+
+/// What one press on a persona's Allow does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    /// Allow this tool line as it was shown.
+    Allow,
+    /// Refuse this tool line as it was shown.
+    Refuse,
+    /// Take back this line's state, allowed or refused: it waits again.
+    Revoke,
+}
+
+/// **The Allow of everything `shown` shows** (#10138): its hosts and every tool line a chat
+/// would get, each bound to itself, in place of anything kept for the persona before. What
+/// the arrival Notice's one Allow keeps, checked by [`shown_now`] first; never a chat's.
+pub fn allow_all(root: &Path, shown: &Shown) -> std::io::Result<()> {
+    super::local::keep_persona_allow(
+        root,
+        super::local::PersonaHostsAllowed {
+            persona: shown.persona.clone(),
+            digest: digest(&shown.hosts, shown.default),
+            changed: false,
+            lines: Some(
+                shown
+                    .lines
+                    .iter()
+                    .filter(|line| line.state != LineState::Locked)
+                    .map(|line| kept_line(&line.tool, shown.default, false))
+                    .collect(),
+            ),
+        },
+    )
+}
+
+/// **One press on one tool line of `shown`'s persona** (#10138, #10139): `tool`'s line as it
+/// was shown, `digest_shown` its [`line_digest`] then, allowed, refused or revoked, every other
+/// line and the hosts kept as they stand (a line a policy locks keeps the state kept for it). Refused, with a sentence and nothing kept, where the line
+/// is no longer listed, changed after it was shown, or a policy locks it. What the window's
+/// press keeps; never a chat's.
+pub fn keep_line(
+    root: &Path,
+    shown: &Shown,
+    tool: &str,
+    digest_shown: &str,
+    press: Press,
+) -> Result<(), String> {
+    let persona = shown.persona.as_str();
+    let Some(line) = shown.lines.iter().find(|line| line.tool.name == tool) else {
+        return Err(format!(
+            "purlis changed nothing: {persona} has no tool {tool} in this project now."
+        ));
+    };
+    if press != Press::Revoke {
+        if line.state == LineState::Locked {
+            return Err(format!(
+                "purlis changed nothing: a policy on this machine forbids persona tools, so \
+                 {persona}'s tool {tool} cannot be allowed or refused."
+            ));
+        }
+        if line.digest != digest_shown {
+            return Err(format!(
+                "purlis changed nothing: {persona}'s tool {tool} changed after it was shown. \
+                 Look at it again."
+            ));
+        }
+    }
+    // The hosts' Allow as it stands: one changed since stays one, and none stays none.
+    let hosts = match shown.standing {
+        Standing::Allowed => (digest(&shown.hosts, shown.default), false),
+        Standing::Waiting => (String::new(), true),
+        Standing::NotAllowed => (String::new(), false),
+    };
+    let before: Vec<super::local::PersonaLineKept> = super::local::allowed_persona_hosts(root)
+        .into_iter()
+        .find(|one| one.persona == persona)
+        .and_then(|one| one.lines)
+        .unwrap_or_default();
+    let mut lines: Vec<super::local::PersonaLineKept> = shown
+        .lines
+        .iter()
+        .filter(|one| one.tool.name != tool)
+        .filter_map(|one| match one.state {
+            LineState::Allowed => Some(kept_line(&one.tool, shown.default, false)),
+            LineState::Refused => Some(kept_line(&one.tool, shown.default, true)),
+            // The policy, not the line, changed: what was kept for it stays.
+            LineState::Locked => before
+                .iter()
+                .find(|kept| kept.tool == one.tool.name && kept.digest == one.digest)
+                .cloned(),
+            LineState::Waiting => None,
+        })
+        .collect();
+    match press {
+        Press::Allow => lines.push(kept_line(&line.tool, shown.default, false)),
+        Press::Refuse => lines.push(kept_line(&line.tool, shown.default, true)),
+        Press::Revoke => {}
+    }
+    super::local::keep_persona_allow(
+        root,
+        super::local::PersonaHostsAllowed {
+            persona: persona.to_owned(),
+            digest: hosts.0,
+            changed: hosts.1,
+            lines: Some(lines),
+        },
+    )
+    .map_err(|why| format!("purlis could not keep it, so nothing changed: {why}"))
+}
+
 /// One persona's hosts as the arrival Notice and Settings show them on this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
@@ -700,39 +1006,64 @@ pub struct Shown {
     /// Whether it is the project's default persona, so its hosts reach every chat that names
     /// no persona too: part of what an Allow is of.
     pub default: bool,
-    /// What an Allow of exactly this is bound to ([`digest_of`]).
+    /// What an Allow of exactly this is bound to ([`digest_of`]): the token of the Allow of
+    /// everything shown, its hosts and every line ([`allow_all`]).
     pub digest: String,
-    /// Where the Allow kept here stands.
+    /// Where the Allow of its hosts kept here stands (#10138): hosts keep one Allow.
     pub standing: Standing,
+    /// **Each of its tool lines with its own state here** (#10138): every line the project's
+    /// file lists for it, but those whose program runs nothing here ([`Self::refused`]), each
+    /// allowed, waiting, refused or locked by policy.
+    pub lines: Vec<Line>,
     /// Each of its tools left out of [`Self::tools`] because the program it runs here is one no
     /// tool may be, as one sentence.
     pub refused: Vec<String>,
 }
 
 impl Shown {
-    /// Whether the person allowed exactly this here, so a chat reaches it.
+    /// **Whether nothing of it waits for the person here** (#10138): its hosts, where a chat
+    /// would reach any, are allowed as they are, and no tool line waits (each is allowed,
+    /// refused or locked). What hides its arrival Notice.
     pub fn allowed(&self) -> bool {
-        self.standing == Standing::Allowed && self.asks()
+        self.asks()
+            && (self.hosts.is_empty() || self.standing == Standing::Allowed)
+            && self
+                .lines
+                .iter()
+                .all(|line| line.state != LineState::Waiting)
+    }
+
+    /// **Whether the person here allowed every host and every line a chat would get**
+    /// (#10138): nothing waits and nothing is refused. Only then is what is allowed the whole
+    /// of [`Self::digest`], which a start on an older runner carries (#4071).
+    pub fn wholly_allowed(&self) -> bool {
+        self.asks()
+            && (self.hosts.is_empty() || self.standing == Standing::Allowed)
+            && self
+                .lines
+                .iter()
+                .filter(|line| line.state != LineState::Locked)
+                .all(|line| line.state == LineState::Allowed)
     }
 
     /// **The hosts a chat as this persona is armed with here** (#10137): all of them where the
-    /// person allowed exactly this, none otherwise.
+    /// person allowed exactly this list, none otherwise. Its tool lines never change it.
     pub fn armed_hosts(&self) -> Vec<Host> {
-        if self.allowed() {
+        if self.standing == Standing::Allowed {
             self.hosts.clone()
         } else {
             Vec::new()
         }
     }
 
-    /// **The tool lines a chat as this persona is armed with here** (#10137): all of them where
-    /// the person allowed exactly this, none otherwise.
+    /// **The tool lines a chat as this persona is armed with here** (#10138): each line the
+    /// person allowed as it is, and no other. A waiting, refused or locked line is not armed.
     pub fn armed_tools(&self) -> Vec<super::tools::Tool> {
-        if self.allowed() {
-            self.tools.clone()
-        } else {
-            Vec::new()
-        }
+        self.lines
+            .iter()
+            .filter(|line| line.state == LineState::Allowed)
+            .map(|line| line.tool.clone())
+            .collect()
     }
 
     /// Whether it holds anything an Allow would allow: a host a chat would reach, or a tool.
