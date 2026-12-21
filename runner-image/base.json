@@ -12,7 +12,7 @@
         "linux/arm64"
       ],
       "image": {
-        "ref": "ghcr.io/purlis/purlis-runner-base@sha256:910622c9317ebb2381aca957399dff457f17f5613331f7c785c2a93d29e2144d",
+        "ref": "ghcr.io/purlis/purlis-runner-base@sha256:e72b32e78e2706e350285c3c6663baae31b1172c92eb5eb0386c283bdb5758d4",
         "source": "sha256:439d312ac2a759925a3f3997fc1f5af4e0bb9fd5bb3f614c20be39cdd3f4b3fa"
       }
     }
