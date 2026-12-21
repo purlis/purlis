@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797893041651,
+  "lastUpdate": 1797893887698,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83118,6 +83118,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9654455,
             "unit": "ms",
             "extra": "median of 5 runs: 101.318, 101.729, 101.965, 102.036, 102.142 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f7f0949b6c1341782a486a39abff8af7cd214d50",
+          "message": "A pool sign-in is saved when Settings closes before it says Signed in (#10170) (#10179)\n\n* test: a pool sign-in whose terminal said success is saved after its view closes (#10170)\n\nRed: closing the strip cancels the login (the window's cleanup calls\npool_sign_in_cancel, and Driving::leave is still a cancel), so a login that\nprinted success but had not saved yet is ended on the runner.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* fix: a pool sign-in is saved when Settings closes before it says Signed in (#10170)\n\nClosing the sign-in strip cancelled its login: the window's cleanup called\npool_sign_in_cancel, the core's watcher ended the login on the runner, and the\ncheck and the save (a drain carries it again, the Inbox waits let go) lived only\nin pool_sign_in_next, which ran only while the strip polled. A login whose\nterminal had said success but had not saved yet was killed.\n\nNow the strip going away calls pool_sign_in_leave: the login runs to its own end\n(Driving::leave, ended with LEFT_UNFINISHED if it has not within two minutes),\nand the core keeps asking its steps itself, so its last step is saved as with\nthe strip open. Cancel, Try again, another way in and Open in terminal still end\nit at once.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* changes: a pool sign-in is saved when Settings closes first (#10170)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* fix: pool_sign_in_leave answers on the window's thread and is in the UI RPC client (#10170)\n\nCI: uiRpc.ts lacked the new command, and an async command lands in\nClass::Uncounted, whose ceiling only goes down. Leaving only sets a deadline and\nspawns its follower, so it is a synchronous Window-class command like\npool_sign_in_cancel.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* test: sort LEFT_WITHIN among a runner's path's named limits (#10170)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T22:12:39Z",
+          "tree_id": "fe1c63250ab8f1b81f9d8bba85978320a483fe93",
+          "url": "https://github.com/purlis/purlis/commit/f7f0949b6c1341782a486a39abff8af7cd214d50"
+        },
+        "date": 1797893869451,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.57072,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.566, 0.571, 0.572, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2195715,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.170, 16.207, 16.220, 16.360, 16.399 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.848276,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.715, 100.187, 100.848, 101.414, 102.396 ms"
           }
         ]
       }
