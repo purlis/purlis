@@ -88,6 +88,146 @@ export const SHOWN: Shown = {
   },
 };
 
+export const PAYMENT_TESTS = "01J9ZQ3V7K8M2N4P6R8T0V2X20";
+export const CART_TOTALS = "01J9ZQ3V7K8M2N4P6R8T0V2X21";
+export const TAX_ROUNDING = "01J9ZQ3V7K8M2N4P6R8T0V2X22";
+export const OLD_CHECKOUT = "01J9ZQ3V7K8M2N4P6R8T0V2X23";
+
+const CHECKOUT = { workspace: "checkout", workspace_name: "checkout" };
+const RECEIPTS = { workspace: "receipts", workspace_name: "receipts" };
+const HOURS = { workspace: "hours", workspace_name: "opening-hours" };
+
+/**
+ * **A home of protocol 1.4** (#10098), with all a chat may carry: two projects, their workspaces
+ * and chats at a project's root, tasks under the chats that started them, a task that waits under
+ * a chat that does not, and done chats. The asks are `SHOWN`'s.
+ */
+export const GROUPED: Shown = {
+  ...SHOWN,
+  snapshot: {
+    ...SHOWN.snapshot,
+    home_name: "Studio Mac",
+    projects: [
+      { project: SHOP, name: "shop" },
+      { project: SITE, name: "website" },
+    ],
+    chats: [
+      {
+        ...IN_SHOP,
+        ...CHECKOUT,
+        chat: ORDER_PAGE,
+        number: 4,
+        state: "running",
+        name: "Order page",
+        kind: "chat",
+        chat_state: "needs",
+        last: NOW - 120,
+        line: "Wants to install @shop/receipts before it goes on.",
+      },
+      {
+        ...IN_SHOP,
+        ...CHECKOUT,
+        chat: PAYMENT_TESTS,
+        number: 5,
+        state: "running",
+        name: "Payment tests",
+        kind: "task",
+        parent: ORDER_PAGE,
+        chat_state: "working",
+        last: NOW - 240,
+        line: "Running the payment suite against the new receipts.",
+      },
+      {
+        ...IN_SHOP,
+        ...CHECKOUT,
+        chat: CART_TOTALS,
+        number: 6,
+        state: "running",
+        name: "Cart totals",
+        kind: "chat",
+        chat_state: "waiting",
+        last: NOW - 60,
+        line: "Waiting for its task's report on rounding.",
+      },
+      {
+        ...IN_SHOP,
+        ...CHECKOUT,
+        chat: TAX_ROUNDING,
+        number: 8,
+        state: "running",
+        name: "Tax rounding",
+        kind: "task",
+        parent: CART_TOTALS,
+        chat_state: "needs",
+        last: NOW - 90,
+        line: "Asks whether totals round per line or per order.",
+      },
+      {
+        ...IN_SHOP,
+        ...CHECKOUT,
+        chat: OLD_CHECKOUT,
+        number: 2,
+        state: "ended",
+        name: "Old checkout",
+        kind: "chat",
+        chat_state: "ended",
+        last: NOW - 86_400,
+        line: "Removed the old checkout page.",
+      },
+      {
+        ...IN_SHOP,
+        ...RECEIPTS,
+        chat: PRICE_IMPORT,
+        number: 9,
+        state: "running",
+        name: "Price import",
+        kind: "chat",
+        chat_state: "needs",
+        last: NOW - 600,
+        line: "Needs a command run that is too long to show here.",
+      },
+      {
+        ...IN_SITE,
+        ...HOURS,
+        chat: OPENING_HOURS,
+        number: 7,
+        state: "running",
+        name: "Opening hours",
+        kind: "chat",
+        chat_state: "idle",
+        last: NOW - 3_900,
+        line: "The holiday hours are in. Ready to release.",
+      },
+      {
+        ...IN_SITE,
+        chat: FOOTER,
+        number: 12,
+        state: "ended",
+        name: "Footer links",
+        kind: "chat",
+        chat_state: "ended",
+        last: NOW - 7_300,
+        line: "The footer links are fixed.",
+      },
+    ],
+  },
+};
+
+/** `GROUPED` as the window sends it today (#10130): no Chat state, no time and no change. */
+export const GROUPED_TODAY: Shown = {
+  ...GROUPED,
+  snapshot: {
+    ...GROUPED.snapshot,
+    chats: GROUPED.snapshot.chats.map((chat) => {
+      const today = { ...chat };
+      delete today.chat_state;
+      delete today.last;
+      delete today.changed;
+      return today;
+    }),
+  },
+};
+
 /** `SHOWN` with `asks` waiting in place of its own. */
 export const withAsks = (asks: Ask[], shown: Shown = SHOWN): Shown => ({
   ...shown,

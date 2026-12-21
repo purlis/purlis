@@ -182,6 +182,33 @@ p.phone-title {
   margin-block: 0 var(--space-3);
 }
 
+/* **Search and the project filter** (#9916): search the whole width, the filter under it, as wide
+   as its words, so neither crowds the other at any text size. */
+.phone-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.phone-search {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+}
+
+.phone-filter {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+/* A task that waits, said at the start of its chat's line, never beside the name. */
+.phone-below-badge {
+  display: inline-flex;
+  margin-inline-end: var(--space-2);
+  vertical-align: 1px;
+}
+
 /* The answers kept for a day: each its words, then what became of it. */
 .phone-kept {
   display: flex;

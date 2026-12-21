@@ -3,7 +3,8 @@
 
 /**
  * **The phone layout** (#9763, #10099), drawn on sample data at an iPhone's width and text: its
- * two tabs and the tab bar, the large title giving way, Settings, an ask and its answers, a
+ * two tabs and the tab bar, the chats grouped, searched and as the window sends them today
+ * (#9916), the large title giving way, Settings, an ask and its answers, a
  * chat's report, what its branch changed and its screen, swiping back, the three text sizes, and
  * a tab beside what it opened where there is room. Each is walked by the keyboard, held to axe
  * and compared with its baseline in Chromium and WebKit (`docs/component-stories.md`).
@@ -21,7 +22,18 @@ import {
 } from "../stories.testkit";
 import type { Home, KeptAnswer, Shown, Unlock } from "./home";
 import { Phone } from "./Phone";
-import { INSTALL, NOT_WHOLE, NOW, PUSH, sampleHome, sampleUnlock, SHOWN, withAsks } from "./sample";
+import {
+  GROUPED,
+  GROUPED_TODAY,
+  INSTALL,
+  NOT_WHOLE,
+  NOW,
+  PUSH,
+  sampleHome,
+  sampleUnlock,
+  SHOWN,
+  withAsks,
+} from "./sample";
 
 const never = () => new Promise<never>(() => {});
 
@@ -420,6 +432,145 @@ export const Chats: Story = {
     );
   },
 };
+
+/** The rows of a list of chats as a reader hears them, a section's own name left out. */
+const chatRows = (list: string) =>
+  within(screen.getByRole("grid", { name: list }))
+    .getAllByRole("row")
+    .filter((one) => one.hasAttribute("aria-label"));
+
+/**
+ * **The chats grouped** (#9916), as a home of protocol 1.4 sends them: each project a section,
+ * each workspace a group that folds with its count, waiting first; each task one step in under
+ * the chat that started it, "Task waits" at the start of the line of a chat whose task waits, and
+ * the done chats folded into one line. Tab goes from search to the project filter to the first
+ * group; the keyboard folds and unfolds a group, and unfolds the done chats.
+ */
+export const ChatsGrouped: Story = {
+  args: { shown: GROUPED },
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    await expectFingersTargets();
+    await expect(canvas.getByRole("heading", { level: 2, name: "shop" })).toBeVisible();
+    await expect(canvas.getByRole("heading", { level: 2, name: "website" })).toBeVisible();
+    await expect(canvas.getByText("Task waits")).toBeVisible();
+    const search = canvas.getByRole("searchbox", { name: "Search chats" });
+    search.focus();
+    await untilFocused(() => search, "search");
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: /Project/ }),
+      "then to the project filter",
+    );
+    await userEvent.tab();
+    const checkout = canvas.getByRole("row", { name: "checkout, 3" });
+    await untilFocused(() => checkout, "then to the first group");
+    await userEvent.keyboard("{Enter}");
+    await expect(checkout).toHaveAttribute("aria-expanded", "false");
+    await userEvent.keyboard("{Enter}");
+    await expect(checkout).toHaveAttribute("aria-expanded", "true");
+    const done = within(canvas.getByRole("grid", { name: "Chats in website" })).getByRole("row", {
+      name: "1 done",
+    });
+    done.focus();
+    await untilFocused(() => done, "the done chats' line");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(canvas.getByRole("row", { name: /^Footer links, Chat, Done\./ })).toBeVisible(),
+    );
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **Search** finds chats by their last line too, as one flat list, waiting first, with where each
+ * is under its name; and says what it looks in when nothing matches.
+ */
+export const ChatsFound: Story = {
+  args: { shown: GROUPED },
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    const search = canvas.getByRole("searchbox", { name: "Search chats" });
+    await userEvent.type(search, "nowhere");
+    await expect(canvas.getByText('No chat matches "nowhere"')).toBeVisible();
+    await userEvent.clear(search);
+    await userEvent.type(search, "rounding");
+    await waitFor(() =>
+      expect(chatRows("Chats found").map((one) => one.getAttribute("aria-label"))).toEqual([
+        "Tax rounding, Task, Waiting on you. shop › checkout",
+        "Cart totals, Chat, Waiting on a chat. shop › checkout",
+      ]),
+    );
+    await expectFingersTargets();
+    await userEvent.tab();
+    await untilFocused(() => canvas.getByRole("button", { name: /Project/ }), "the filter");
+    await userEvent.tab();
+    await untilFocused(() => chatRows("Chats found")[0], "then the first chat found");
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **What the window sends today** (#10130): no Chat state and no time, so no row draws a mark or
+ * a time, and each says in words whether it runs. A chat waits for you only by an ask from it.
+ */
+export const ChatsAsTheWindowSendsThem: Story = {
+  args: { shown: GROUPED_TODAY },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await toChats(userEvent);
+    await expect(canvasElement.querySelector('.phone [data-scope="chat-mark"]')).toBeNull();
+    await expect(canvas.queryByText("Task waits")).toBeNull();
+    const order = canvas.getByRole("row", { name: /^Order page, Chat, Running\./ });
+    order.focus();
+    await untilFocused(() => order, "the first chat");
+    expectFocusInSight();
+  },
+};
+
+/** **The Inbox's rows wear their chat's mark** where the home sends its Chat state. */
+export const InboxWithMarks: Story = {
+  args: { shown: GROUPED },
+  play: async ({ canvas, userEvent }) => {
+    const first = within(canvas.getByRole("grid", { name: "Waiting for you" })).getAllByRole(
+      "row",
+    )[0];
+    await expect(first?.querySelector('[data-scope="chat-mark"]')).not.toBeNull();
+    await expectFingersTargets();
+    await userEvent.tab();
+    await userEvent.tab();
+    await untilFocused(() => first, "Tab lands on what waits first");
+    expectFocusInSight();
+  },
+};
+
+/** The grouped chats at one of the phone's text sizes: every target a finger's, nothing
+ *  scrolled sideways, search and the filter each on its own line. */
+const chatsAtTheSize = (body: number): Story => ({
+  args: { shown: GROUPED },
+  decorators: [atAPhonesTextSize(body)],
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    await expectFingersTargets();
+    expectReadableAtTwiceTheText(chatRows("Chats in shop"));
+    const search = canvas.getByRole("searchbox", { name: "Search chats" });
+    const filter = canvas.getByRole("button", { name: /Project/ });
+    await expect(filter.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      search.getBoundingClientRect().bottom,
+    );
+    search.focus();
+    await untilFocused(() => search, "search");
+    expectFocusInSight();
+  },
+});
+
+/** The grouped chats at the default text size: body 17. */
+export const ChatsAtTheDefaultText = chatsAtTheSize(PHONE_BODIES.default);
+
+/** The grouped chats at the larger text sizes: body 21. */
+export const ChatsAtALargerText = chatsAtTheSize(PHONE_BODIES.larger);
+
+/** The grouped chats at the accessibility text sizes: body 28. */
+export const ChatsAtAnAccessibilityText = chatsAtTheSize(PHONE_BODIES.accessibility);
 
 /** **Settings is the computer button's**, pushed over the tab it was opened from. */
 export const Settings: Story = {

@@ -12,7 +12,10 @@ import { DRAWN_JUST_NOW } from "./AskPage";
 import type { Acted, Ask, Home, KeptAnswer, Shown, Unlock, Unlocked } from "./home";
 import { backSaid } from "./Page";
 import { Phone } from "./Phone";
+import { SEARCH_LOOKS_IN } from "./Chats";
 import {
+  GROUPED,
+  GROUPED_TODAY,
   INSTALL,
   NOT_WHOLE,
   ORDER_PAGE,
@@ -197,6 +200,132 @@ describe("the tabs", () => {
     await user.click(button("Back to Footer links"));
     expect(button("Back to Chats")).toHaveTextContent(/^Chats$/);
     expect(backSaid("Footer links and pages")).toBe("Back");
+  });
+});
+
+describe("the Chats tab", () => {
+  /** The names of a list's rows, a task's led by two spaces, a fold's line as it is heard. A
+   *  section's own name (search's count) is no row of a chat, and is left out. */
+  const rowsOf = (list: string) =>
+    within(screen.getByRole("grid", { name: list }))
+      .getAllByRole("row")
+      .filter((one) => one.hasAttribute("aria-label"))
+      .map((one) => {
+        const said = one.getAttribute("aria-label") ?? "";
+        const name = said.split(/[,.]/)[0] ?? "";
+        return one.getAttribute("data-level") === "2" ? `  ${name}` : name;
+      });
+  const toChats = async (shown: Shown) => {
+    const drawn = phone({ shown });
+    await drawn.user.click(tab("Chats"));
+    return drawn;
+  };
+
+  it("groups chats by project, then workspace, waiting first, each task under the chat that started it and done chats folded", async () => {
+    await toChats(GROUPED);
+    expect(screen.getByRole("heading", { level: 2, name: "shop" })).toBeInTheDocument();
+    expect(rowsOf("Chats in shop")).toEqual([
+      "checkout",
+      "Order page",
+      "  Payment tests",
+      "Cart totals",
+      "  Tax rounding",
+      "1 done",
+      "receipts",
+      "Price import",
+    ]);
+    expect(rowsOf("Chats in website")).toEqual([
+      "opening-hours",
+      "Opening hours",
+      "Not in a workspace",
+      "1 done",
+    ]);
+    expect(row(/^Cart totals, Chat, Waiting on a chat, a task waits for you\./)).toHaveTextContent(
+      "Task waits",
+    );
+  });
+
+  it("keeps what is folded and unfolded when the home sends again and when the other tab is open", async () => {
+    const { user, show } = await toChats(GROUPED);
+    await user.click(row(/^checkout, 3$/));
+    await user.click(
+      within(screen.getByRole("grid", { name: "Chats in website" })).getByRole("row", {
+        name: "1 done",
+      }),
+    );
+    expect(rowsOf("Chats in shop")).toEqual(["checkout", "receipts", "Price import"]);
+    show({ ...GROUPED, snapshot: { ...GROUPED.snapshot, revision: 13 } });
+    await user.click(tab("Inbox"));
+    await user.click(tab("Chats"));
+    expect(rowsOf("Chats in shop")).toEqual(["checkout", "receipts", "Price import"]);
+    expect(rowsOf("Chats in website")).toEqual([
+      "opening-hours",
+      "Opening hours",
+      "Not in a workspace",
+      "1 done",
+      "Footer links",
+    ]);
+  });
+
+  it("finds chats by their last line, waiting first, each with where it is, and says what it looks in when nothing matches", async () => {
+    const { user } = await toChats(GROUPED);
+    await user.type(screen.getByRole("searchbox", { name: "Search chats" }), "rounding");
+    expect(rowsOf("Chats found")).toEqual(["Tax rounding", "Cart totals"]);
+    expect(screen.getByText("2 chats found")).toBeInTheDocument();
+    expect(row(/^Tax rounding/)).toHaveAccessibleName(
+      "Tax rounding, Task, Waiting on you. shop › checkout",
+    );
+    await user.type(screen.getByRole("searchbox", { name: "Search chats" }), " nowhere");
+    expect(screen.getByText('No chat matches "rounding nowhere"')).toBeInTheDocument();
+    expect(screen.getByText(SEARCH_LOOKS_IN)).toBeInTheDocument();
+  });
+
+  it("narrows the groups and the search to the project picked, and offers no filter with one project", async () => {
+    const { user, show } = await toChats(GROUPED);
+    await user.click(screen.getByRole("button", { name: /Project/ }));
+    await user.click(screen.getByRole("option", { name: "website" }));
+    expect(screen.queryByRole("grid", { name: /shop/ })).toBeNull();
+    expect(rowsOf("Chats")).toEqual([
+      "opening-hours",
+      "Opening hours",
+      "Not in a workspace",
+      "1 done",
+    ]);
+    await user.type(screen.getByRole("searchbox", { name: "Search chats" }), "o");
+    expect(rowsOf("Chats found")).toEqual(["Opening hours", "Footer links"]);
+    const onlyShop = GROUPED.snapshot.chats.filter((one) => one.project_name === "shop");
+    show({ ...GROUPED, snapshot: { ...GROUPED.snapshot, chats: onlyShop } });
+    expect(screen.queryByRole("button", { name: /Project/ })).toBeNull();
+  });
+
+  it("draws a chat's mark, time and last line only where the home sent them", async () => {
+    const { show } = await toChats(GROUPED);
+    const order = () => row(/^Order page/);
+    expect(order().querySelector('[data-scope="chat-mark"]')).not.toBeNull();
+    expect(order()).toHaveTextContent("2m");
+    show(GROUPED_TODAY);
+    expect(order().querySelector('[data-scope="chat-mark"]')).toBeNull();
+    expect(order()).not.toHaveTextContent("2m");
+    expect(order()).toHaveTextContent("Running");
+    // With no Chat state, a chat waits for you by an ask from it, and none by a word of its task.
+    expect(screen.queryByText("Task waits")).toBeNull();
+    show(SHOWN);
+    expect(rowsOf("Chats")).toEqual([
+      "Order page",
+      "Opening hours",
+      "Price import",
+      "Footer links",
+    ]);
+  });
+
+  it("marks the Inbox's rows by their chat's state only where the home sent it", () => {
+    const { show } = phone({ shown: GROUPED });
+    expect(row(/^Order page: Run this command/)).toHaveAccessibleName(/\. Waiting on you$/);
+    expect(row(/^Footer links: /).querySelector('[data-scope="chat-mark"]')).not.toBeNull();
+    show(GROUPED_TODAY);
+    expect(
+      row(/^Order page: Run this command/).querySelector('[data-scope="chat-mark"]'),
+    ).toBeNull();
   });
 });
 
@@ -457,7 +586,7 @@ describe("what a chat made", () => {
     await user.click(button("Back to What changed"));
     await user.click(button("Back to Footer links"));
     await user.click(button("Back to Chats"));
-    await waitFor(() => expect(row(/^Footer links, website/)).toHaveFocus());
+    await waitFor(() => expect(row(/^Footer links, Ended\. website$/)).toHaveFocus());
   });
 
   it.each([
