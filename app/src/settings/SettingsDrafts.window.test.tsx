@@ -411,3 +411,50 @@ describe("the draft mark", () => {
     expect(row(1)).not.toHaveAccessibleDescription(expect.stringContaining(DRAFT_SAID));
   }, 60_000);
 });
+
+describe("a file changed on disk under a draft kept by the window", () => {
+  it("still offers Keep my edit, which Save then writes over the file", async () => {
+    const sent: Sent[] = [];
+    const { asked, planeChanged } = await aWindow(SHAPE, answers(sent));
+    await aDraft(asked);
+    done();
+    await settled(asked);
+    // Someone else wrote the file while Settings was not shown.
+    shared.set(rootOf(0), FILE("shared", "# theirs\n"));
+    await planeChanged(rootOf(0), "settings");
+
+    act(() => showSettings({ level: "project", plane: rootOf(0) }));
+    await settled(asked);
+    await editAs("TOML", "charter.toml");
+    const disk = await within(covering()).findByRole("textbox", {
+      name: "charter.toml, on disk now",
+    });
+    await waitFor(() => expect(textOf(disk)).toBe("# theirs\n"));
+    await userEvent.click(within(covering()).getByRole("button", { name: "Keep my edit" }));
+    await userEvent.click(within(covering()).getByRole("button", { name: "Save charter.toml" }));
+
+    await waitFor(() =>
+      expect(sentOf(sent, "save_project_settings")).toEqual([
+        expect.objectContaining({ base: "# theirs\n", change: { kind: "raw", text: "# mine\n" } }),
+      ]),
+    );
+    await waitFor(() => expect(unsavedNow()).toEqual([]));
+  }, 60_000);
+
+  it("still offers Discard, which takes up the file as it now is", async () => {
+    const { asked } = await aWindow(SHAPE, answers([]));
+    await aDraft(asked);
+    shared.set(rootOf(0), FILE("shared", "# theirs\n"));
+    done();
+    await settled(asked);
+
+    act(() => showSettings({ level: "project", plane: rootOf(0) }));
+    await settled(asked);
+    await editAs("TOML", "charter.toml");
+    await within(covering()).findByRole("textbox", { name: "charter.toml, on disk now" });
+    await userEvent.click(within(covering()).getByRole("button", { name: "Discard" }));
+
+    await holds("# theirs\n");
+    expect(unsavedNow()).toEqual([]);
+  }, 60_000);
+});

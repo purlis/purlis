@@ -156,7 +156,7 @@ import { placeOf, scopeLadder } from "./fileFind";
 import { useJumpAsks, type Pending } from "./fileJump";
 import type { Place } from "./pieceViews";
 import { ClosingProject } from "./ClosingProject";
-import { discardUnsavedIn, unsavedIn } from "./unsavedWork";
+import { discardUnsavedIn, unsavedIn, unsavedNow } from "./unsavedWork";
 import { carriedBack, carryOut, useUnsavedAcrossWindows } from "./unsavedWindows";
 import { UnsavedWorkQuestion, type UnsavedAsk } from "./UnsavedWorkQuestion";
 import { QuitWarning, type Ending } from "./QuitWarning";
@@ -1471,14 +1471,32 @@ function App() {
     };
   }, [tabWindowNumber, rememberShownWorkspace, forgetSettingsNote]);
   useEffect(() => () => clearTimeout(settingsWaiting.current), []);
-  /** **Leaves Settings**: the work comes back as it was, the keyboard where it was in it. A way
+  /** **Closes Settings**: the work comes back as it was, the keyboard where it was in it. A way
    *  in still waiting at the entry gate is let go with it, or it would show Settings again. */
-  const leaveSettings = useCallback(() => {
+  const closeSettings = useCallback(() => {
     clearTimeout(settingsWaiting.current);
     settingsWaiting.current = undefined;
     setSettings((was) => (was.shows ? { ...was, shows: false } : was));
     forgetSettingsNote();
   }, [forgetSettingsNote]);
+  /**
+   * **Leaves Settings**, then does `then`: closed at once, unless work that goes with Settings is
+   * registered (a pool's sign-in that runs, #10005, spec #9987 story 65), which is asked about
+   * first. Every way out comes here: Done, Esc, ⌘,, the hand, Back and each ask that leaves.
+   * Keep editing leaves nothing, and does nothing of `then`.
+   */
+  const leaveSettings = useCallback(
+    (then?: () => void) => {
+      const leave = () => {
+        closeSettings();
+        then?.();
+      };
+      const goes = unsavedNow().filter((one) => one.goesWithSettings === true);
+      if (!settingsNow.current.shows || goes.length === 0) return leave();
+      askUnsaved({ work: goes, then: leave });
+    },
+    [askUnsaved, closeSettings],
+  );
   /**
    * **A change written while Settings shows for a chat** (#10002): where the group on screen
    * applies only at a chat's start, Back's chat offers to restart before it types Try again.
@@ -1555,10 +1573,11 @@ function App() {
       hearLeaving((ask) => {
         if (!settingsNow.current.shows) return ask.go();
         if (!planesNow.current.includes(ask.plane)) return;
-        // An ask about another of this window's projects brings it forward as Settings closes.
-        if (ask.plane !== inFrontNow.current) setShowing({ at: "plane", plane: ask.plane });
-        setLeaving(ask);
-        leaveSettings();
+        leaveSettings(() => {
+          // An ask about another of this window's projects brings it forward as Settings closes.
+          if (ask.plane !== inFrontNow.current) setShowing({ at: "plane", plane: ask.plane });
+          setLeaving(ask);
+        });
       }),
     [leaveSettings],
   );
@@ -1566,10 +1585,7 @@ function App() {
   const windowDoes = useMemo<WindowDoing>(
     () => ({
       // Not a retarget: under Settings, it closes Settings first (spec #9987 T1's stopgap).
-      openProject: () => {
-        leaveSettings();
-        setShowing({ at: "opener" });
-      },
+      openProject: () => leaveSettings(() => setShowing({ at: "opener" })),
       retryProject,
       createProject: () => {
         setCreateTrouble(undefined);
@@ -4072,7 +4088,7 @@ function App() {
                       ),
                     );
                   }}
-                  onDone={leaveSettings}
+                  onDone={() => leaveSettings()}
                   back={backOffered}
                   hand={inFront === undefined ? undefined : hand}
                   note={

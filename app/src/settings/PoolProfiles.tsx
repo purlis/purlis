@@ -17,6 +17,7 @@ import { List, ListRow } from "../ui/list/List";
 import { RowBelow, RowDescription, RowLabel, RowTrail } from "../ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../ui/menu/Menu";
 import { askProfileSignIn, askProfileSignOut } from "./links";
+import { keepUnsaved } from "../unsavedWork";
 import { PoolSignIn, approvesIn, drivenPlan, type SignInStanding } from "./PoolSignIn";
 
 /** The harnesses whose sign-in purlis drives in place, with no terminal (#4042, #4044). */
@@ -92,6 +93,30 @@ export function PoolProfiles({ pool, plane }: { pool: string; plane: string | un
   useEffect(() => {
     if (asked === undefined) void askProfiles(pool, plane);
   }, [pool, plane, asked]);
+  /**
+   * **A sign-in that runs is unsaved work** (#10005, spec #9987 story 65): leaving Settings, or
+   * quitting, asks before it is ended. It is no project's, so a project's close or move does not
+   * ask about it; nor is it saved, so the question offers no Save and leave. Its Discard ends it
+   * here, as closing its strip does; leaving Settings ends it anyway, as the strip goes.
+   */
+  const running = signing !== undefined && (strip === "signing-in" || strip === "in-the-terminal");
+  useEffect(() => {
+    if (!running) return;
+    const key = `pool-sign-in\u0000${pool}`;
+    keepUnsaved(key, {
+      key,
+      plane: "",
+      name: `the sign-in of ${signing} on pool ${pool}`,
+      kind: "pool-sign-in",
+      handOver: () => null,
+      discard: () => {
+        setSigning(undefined);
+        setHeldRows(undefined);
+      },
+      goesWithSettings: true,
+    });
+    return () => keepUnsaved(key, undefined);
+  }, [running, signing, pool]);
   // A runner fetching a profile's harness answers once it is fetched: asked again until then,
   // keeping the rows shown (#4008).
   const fetching =
