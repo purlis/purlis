@@ -371,6 +371,8 @@ describe("Links in this pane…", () => {
     const refusal = await screen.findByRole("dialog", { name: "Link not opened" });
     expect(refusal).toHaveTextContent("PR 7969");
     expect(refusal).not.toHaveTextContent("!7969");
+    // The core is handed its own form, never the words.
+    expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "issue", text: "!7969" });
   });
 
   it("copies the target of the row it is on with ⌘C, and not with ⌘⇧C or ⌥⌘C", async () => {

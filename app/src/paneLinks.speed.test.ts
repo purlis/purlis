@@ -26,8 +26,10 @@ describe("a line hundreds of thousands of characters long", () => {
     ["a run of `_`", line("_")],
     ["`1 chats 1 ` again and again", line("1 chats 1 ")],
     ["`#12 PR 7 ` again and again: issues and a list's numbers side by side", line("#12 PR 7 ")],
+    ["`chats 1/2 ` again and again: paths that are a list's numbers", line("chats 1/2 ")],
+    ["`a/b#1 ` again and again: paths that are an issue's words", line("a/b#1 ")],
     ["prose with links in it", line(PROSE)],
-  ])("is read in linear time: %s", (_, text) => {
+  ])("is read under a generous bound: %s", (_, text) => {
     const started = performance.now();
     candidatesIn(text);
     expect(performance.now() - started).toBeLessThan(BOUND_MS);

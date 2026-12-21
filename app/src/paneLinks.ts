@@ -81,10 +81,12 @@ const EMPHASIS = String.raw`(?:[*_${"`"}]|~~)*`;
  * **A word's start, past any Markdown `_` before it** (#10155): not after one of `notAfter`
  * (a character class's insides), with or without a run of `_` between. A run of `_` with a word
  * before it is that word's (`snake_case`), as CommonMark's flanking rules read it; with none, it
- * is emphasis (`_chat 641_`). A pattern puts a lookahead on its first character before this, so
- * the run of `_` is looked back over only where a match can start: once, not at every `_` of it.
+ * is emphasis (`_chat 641_`). `first` holds the characters a match can start with (a class's
+ * insides): it is looked at before the run of `_` is looked back over, so the run is read only
+ * where a match can start, once, and not again at every `_` of it.
  */
-const atAWordsEdge = (notAfter: string) => String.raw`(?<![${notAfter}]_*)`;
+const atAWordsEdge = (first: string, notAfter: string) =>
+  String.raw`(?=[${first}])(?<![${notAfter}]_*)`;
 
 /**
  * **What a list of numbers names**, by the word that opens it (#10155): chats, issues, or pull
@@ -102,7 +104,7 @@ type ListKind = "chat" | "issue" | "request";
  * run ({@link atAWordsEdge}). A plural word after a count opens none ({@link COUNTED}).
  */
 const LIST_HEAD = new RegExp(
-  String.raw`(?=[CcIiPpMm])${atAWordsEdge(String.raw`\p{L}\p{N}#/.-`)}(?:(?<chat>[Cc]hat)|(?<issue>[Ii]ssue)|(?<request>PR|pr|MR|mr|[Pp]ull [Rr]equest|[Mm]erge [Rr]equest))(?<plural>s?) (?=${EMPHASIS}#?[1-9])`,
+  String.raw`${atAWordsEdge("CcIiPpMm", String.raw`\p{L}\p{N}#/.-`)}(?:(?<chat>[Cc]hat)|(?<issue>[Ii]ssue)|(?<request>PR|pr|MR|mr|[Pp]ull [Rr]equest|[Mm]erge [Rr]equest))(?<plural>s?) (?=${EMPHASIS}#?[1-9])`,
   "gu",
 );
 
@@ -267,7 +269,7 @@ const NUMBERS_AND_SLASHES = /^\d+(?:\/\d+)+$/u;
  * where no letter or digit stands beyond the run of `_`: `foo_#12` and `#12_foo` are no number.
  */
 const ISSUE = new RegExp(
-  String.raw`(?=[A-Za-z0-9#])${atAWordsEdge(String.raw`\p{L}\p{N}.&#/-`)}(?:[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)+)?#[1-9]\d{0,8}(?!_*[\p{L}\p{N}#])`,
+  String.raw`${atAWordsEdge("A-Za-z0-9#", String.raw`\p{L}\p{N}.&#/-`)}(?:[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)+)?#[1-9]\d{0,8}(?!_*[\p{L}\p{N}#])`,
   "gu",
 );
 
@@ -347,7 +349,11 @@ export function candidatesIn(line: string): Found[] {
     // and the core decides on the disk, a file where one is there, else an issue.
     found.push({ kind: "issue", text: match[0], start, end });
   }
-  const addresses = [...found];
+  // Addresses, issues' numbers, lists and paths are each read in order and apart: one pass past
+  // the addresses and the lists, however many paths are skipped (they count to no limit).
+  const addresses = [...found].sort((a, b) => a.start - b.start);
+  let address = 0;
+  let list = 0;
   let paths = 0;
   for (const match of line.matchAll(PATH)) {
     if (paths >= MOST_PATHS) break;
@@ -356,9 +362,11 @@ export function candidatesIn(line: string): Found[] {
     const text = match[0].replace(TRAILING_DOTS, "");
     const end = start + text.length;
     if (text.length === 0 || !readsAsAPath(text)) continue;
-    if (addresses.some((one) => start < one.end && end > one.start)) continue;
+    while (address < addresses.length && addresses[address].end <= start) address += 1;
+    if (address < addresses.length && addresses[address].start < end) continue;
     // `chats 125/719` is two numbers of a list, not a path.
-    const inAList = lists.some((list) => start >= list.start && end <= listEnd(list));
+    while (list < lists.length && listEnd(lists[list]) < end) list += 1;
+    const inAList = list < lists.length && lists[list].start <= start;
     if (inAList && NUMBERS_AND_SLASHES.test(text)) continue;
     found.push({ kind: "file", text, start, end });
     paths += 1;
