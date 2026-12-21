@@ -72,6 +72,21 @@ const SCHEME = String.raw`\p{L}[\p{L}\p{N}+.-]*:\/\/`;
 const WEB = new RegExp(String.raw`(?<![\p{L}\p{N}+.-])${SCHEME}[^\s<>"'${"`"}\p{Cc}]+`, "giu");
 
 /**
+ * **Markdown's emphasis around a link's words** (#10155): any run of `*`, `_`, a code span's
+ * backtick, and `~~` (a lone `~` is no marker).
+ */
+const EMPHASIS = String.raw`(?:[*_${"`"}]|~~)*`;
+
+/**
+ * **A word's start, past any Markdown `_` before it** (#10155): not after one of `notAfter`
+ * (a character class's insides), with or without a run of `_` between. A run of `_` with a word
+ * before it is that word's (`snake_case`), as CommonMark's flanking rules read it; with none, it
+ * is emphasis (`_chat 641_`). A pattern puts a lookahead on its first character before this, so
+ * the run of `_` is looked back over only where a match can start: once, not at every `_` of it.
+ */
+const atAWordsEdge = (notAfter: string) => String.raw`(?<![${notAfter}]_*)`;
+
+/**
  * **What a list of numbers names**, by the word that opens it (#10155): chats, issues, or pull
  * and merge requests (`request`, as the core names one: `panelinks/issue.rs`).
  */
@@ -83,18 +98,21 @@ type ListKind = "chat" | "issue" | "request";
  * `merge request(s)`; each lower case or capitalised as a sentence starts it. Not after a
  * letter, a digit, `#`, `/`, `.` or `-`, so the middle of a word, a path or a key (`PR-1234`)
  * opens none. A run of `_` before it is Markdown's emphasis only where no word stands before the
- * run ({@link LISTED}). A plural word after a count opens none ({@link COUNTED}).
+ * run ({@link atAWordsEdge}). A plural word after a count opens none ({@link COUNTED}).
  */
-const LIST_HEAD =
-  /(?<![\p{L}\p{N}#/.-]_*)(?:(?<chat>[Cc]hat)|(?<issue>[Ii]ssue)|(?<request>PR|MR|[Pp]ull [Rr]equest|[Mm]erge [Rr]equest))(?<plural>s?) (?=(?:[*_`]|~~)*#?[1-9])/gu;
+const LIST_HEAD = new RegExp(
+  String.raw`(?=[CcIiPpMm])${atAWordsEdge(String.raw`\p{L}\p{N}#/.-`)}(?:(?<chat>[Cc]hat)|(?<issue>[Ii]ssue)|(?<request>PR|MR|[Pp]ull [Rr]equest|[Mm]erge [Rr]equest))(?<plural>s?) (?=${EMPHASIS}#?[1-9])`,
+  "gu",
+);
 
 /**
  * **A count before a plural word** (`3 PRs`, `3 PRs 2 days ago`, `opened 4 chats 10 minutes
  * ago`): a number of its own and a blank, which says how many and names no list. Only a plural
  * word is counted, and only after a bare number: `#10155 chat 641`, `17:01 chat 641` and
- * `issue 10155 PR 10158` each open a list.
+ * `issue 10155 PR 10158` each open a list. Tested where the word starts (`lastIndex`), it looks
+ * back over the count alone, never the line before it.
  */
-const COUNTED = /(?<![\p{L}\p{N}:./#_-])\d+ _*$/u;
+const COUNTED = /(?<=(?<![\p{L}\p{N}:./#_-])\d+ _*)/uy;
 
 /**
  * **A number in a list**: at most nine digits and no leading zero, as the core reads one
@@ -108,16 +126,26 @@ const COUNTED = /(?<![\p{L}\p{N}:./#_-])\d+ _*$/u;
  * flanking rules read it: a run of `_` with a letter or digit beyond it (`7_x`) is the word's,
  * so it ends no number. A lone `~` is no marker: `chats ~125` is about so many.
  */
-const LISTED =
-  /(?<open>(?:[*_`]|~~)*)(?<hash>#?)(?<number>[1-9]\d{0,8})(?!_*[\p{L}\p{N}#]|[.,]\d)(?:[*_`]|~~)*/uy;
+const LISTED = new RegExp(
+  String.raw`(?<open>${EMPHASIS})(?<hash>#?)(?<number>[1-9]\d{0,8})(?!_*[\p{L}\p{N}#]|[.,]\d)${EMPHASIS}`,
+  "uy",
+);
 
 /** What goes between two numbers of a list: `, `, ` and `, `, and `, ` or `, `, or `, ` & `,
  *  `/`. */
 const BETWEEN = /(?:,? (?:and|or|&) |, |\/)/uy;
 
-/** A list's number: where its digits (with a `#` written before them) start and end, the
+/** A list's number: where its digits (with a `#` written before them) start and end, where the
+ *  emphasis closing after it ends (`after`, past `**` in `**719**`; `end` with none), the
  *  number, whether it was written `#N`, and whether emphasis opened before it (`**719**`). */
-type Listed = { start: number; end: number; number: string; hash: boolean; marked: boolean };
+type Listed = {
+  start: number;
+  end: number;
+  after: number;
+  number: string;
+  hash: boolean;
+  marked: boolean;
+};
 
 /** **A list of numbers** in a line: its kind, where its word starts, its word as written and
  *  made singular (`PR` for `PRs`, `Merge request`), and its numbers, in order. */
@@ -133,30 +161,38 @@ function listsIn(line: string): NumberList[] {
   const lists: NumberList[] = [];
   for (const head of line.matchAll(LIST_HEAD)) {
     const groups = head.groups ?? {};
-    if (groups.plural === "s" && COUNTED.test(line.slice(0, head.index))) continue;
+    COUNTED.lastIndex = head.index;
+    if (groups.plural === "s" && COUNTED.test(line)) continue;
     const kind: ListKind =
       groups.chat !== undefined ? "chat" : groups.issue !== undefined ? "issue" : "request";
-    const numbers: Listed[] = [];
-    let at = head.index + head[0].length;
-    for (;;) {
-      LISTED.lastIndex = at;
-      const one = LISTED.exec(line);
-      const hash = one?.groups?.hash === "#";
-      // A chat's number is never written `#641`.
-      if (one === null || (hash && kind === "chat")) break;
-      const marked = (one.groups?.open ?? "").length;
-      const number = one.groups?.number ?? "";
-      const start = at + marked;
-      const end = start + (hash ? 1 : 0) + number.length;
-      numbers.push({ start, end, number, hash, marked: marked > 0 });
-      BETWEEN.lastIndex = LISTED.lastIndex;
-      if (BETWEEN.exec(line) === null) break;
-      at = BETWEEN.lastIndex;
-    }
+    const numbers = numbersFrom(line, head.index + head[0].length, kind);
     const word = head[0].trimEnd().slice(0, groups.plural === "s" ? -1 : undefined);
     if (numbers.length > 0) lists.push({ kind, start: head.index, word, numbers });
   }
   return lists;
+}
+
+/**
+ * **A list's numbers in `line` from `at`**: numbers ({@link LISTED}) with what goes between them
+ * ({@link BETWEEN}), to the first thing that is neither. A chat's number is never written `#641`.
+ */
+function numbersFrom(line: string, at: number, kind: ListKind): Listed[] {
+  const numbers: Listed[] = [];
+  for (let from = at; ;) {
+    LISTED.lastIndex = from;
+    const one = LISTED.exec(line);
+    const hash = one?.groups?.hash === "#";
+    if (one === null || (hash && kind === "chat")) break;
+    const marked = (one.groups?.open ?? "").length;
+    const number = one.groups?.number ?? "";
+    const start = from + marked;
+    const end = start + (hash ? 1 : 0) + number.length;
+    numbers.push({ start, end, after: LISTED.lastIndex, number, hash, marked: marked > 0 });
+    BETWEEN.lastIndex = LISTED.lastIndex;
+    if (BETWEEN.exec(line) === null) break;
+    from = BETWEEN.lastIndex;
+  }
+  return numbers;
 }
 
 /**
@@ -186,20 +222,32 @@ function listedIn(list: NumberList): Found[] {
   });
 }
 
-/** Whether `issue` is the `#N` that `listed`, a request list's `!N`, was read from. */
-const readAsARequest = (issue: Found, listed: Found) =>
-  issue.kind === "issue" && issue.end === listed.end && `!${issue.text.slice(1)}` === listed.text;
-
 /**
- * **`found` with the numbers of lists, `listed`, added** where no other candidate stands: words
- * inside an address or a path are theirs. A request list's `#N` takes the place of the issue
- * read from the same words, so it opens the request.
+ * **`found` with the numbers of `lists` added** where no other candidate stands: words inside an
+ * address or a path are theirs. A request list's `#N` takes the place of the issue read from the
+ * same words, so it opens the request. One pass over each, sorted: a line of thousands of
+ * numbers is never read against itself.
  */
-function withListed(found: Found[], listed: Found[]): Found[] {
-  const kept = found.filter((had) => !listed.some((one) => readAsARequest(had, one)));
-  const free = listed.filter((one) =>
-    kept.every((had) => one.start >= had.end || one.end <= had.start),
+function withListed(found: Found[], lists: NumberList[]): Found[] {
+  // Where a request list's numbers written `#N` start: the issue read there is the request.
+  const requests = new Set(
+    lists.flatMap((list) =>
+      list.kind === "request" ? list.numbers.filter((one) => one.hash).map((one) => one.start) : [],
+    ),
   );
+  const kept = found
+    .filter((had) => !(had.kind === "issue" && requests.has(had.start)))
+    .sort((a, b) => a.start - b.start);
+  // The lists' numbers are in order and apart; each is free where no candidate kept that starts
+  // before its end reaches past its start.
+  const free: Found[] = [];
+  let next = 0;
+  let reach = -1;
+  for (const one of lists.flatMap(listedIn).sort((a, b) => a.start - b.start)) {
+    for (; next < kept.length && kept[next].start < one.end; next += 1)
+      reach = Math.max(reach, kept[next].end);
+    if (reach <= one.start) free.push(one);
+  }
   return [...kept, ...free].sort((a, b) => a.start - b.start);
 }
 
@@ -217,8 +265,10 @@ const NUMBERS_AND_SLASHES = /^\d+(?:\/\d+)+$/u;
  * it is no link and says nothing. Markdown's `_` around it (`_#7819_`) is emphasis, not a word's,
  * where no letter or digit stands beyond the run of `_`: `foo_#12` and `#12_foo` are no number.
  */
-const ISSUE =
-  /(?<![\p{L}\p{N}.&#/-]_*)(?:[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)+)?#[1-9]\d{0,8}(?!_*[\p{L}\p{N}#])/gu;
+const ISSUE = new RegExp(
+  String.raw`(?=[A-Za-z0-9#])${atAWordsEdge(String.raw`\p{L}\p{N}.&#/-`)}(?:[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)+)?#[1-9]\d{0,8}(?!_*[\p{L}\p{N}#])`,
+  "gu",
+);
 
 /** What a sentence, or Markdown's emphasis, puts after an address, which is not the address's. */
 const TRAILING = /[.,;:!?*_]+$/u;
@@ -284,10 +334,14 @@ export function candidatesIn(line: string): Found[] {
     const kind = FILE_ADDRESS.test(text) ? "file" : "url";
     found.push({ kind, text, start: match.index, end: match.index + text.length });
   }
+  // Addresses and issues' numbers are each read in order and apart: one pass past the addresses.
+  const webs = [...found];
+  let web = 0;
   for (const match of line.matchAll(ISSUE)) {
     const start = match.index;
     const end = start + match[0].length;
-    if (found.some((one) => start < one.end && end > one.start)) continue;
+    while (web < webs.length && webs[web].end <= start) web += 1;
+    if (web < webs.length && webs[web].start < end) continue;
     // `owner/repo#N` may be a file's words too (`docs/guide.md#12`): both readings are offered
     // and the core decides on the disk, a file where one is there, else an issue.
     found.push({ kind: "issue", text: match[0], start, end });
@@ -308,7 +362,7 @@ export function candidatesIn(line: string): Found[] {
     found.push({ kind: "file", text, start, end });
     paths += 1;
   }
-  return withListed(found, lists.flatMap(listedIn));
+  return withListed(found, lists);
 }
 
 /**
@@ -746,9 +800,6 @@ function candidatesAcross(line: Wrapped): Found[] {
   return found;
 }
 
-/** A list's kind as a word that opens one, for reading the numbers it goes on with. */
-const WORD_OF: Record<ListKind, string> = { chat: "chats", issue: "issues", request: "PRs" };
-
 /** What may end a line inside a list, after its last number: a separator, its blank cut off. */
 const ENDS_OPEN = /^(?:,|,? (?:and|or|&)|\/)?$/u;
 
@@ -760,6 +811,17 @@ const A_WORD_AFTER = /^\s+\p{L}/u;
 
 /** A separator that joins the number after it to the list, whatever follows: `and`, `or`, `&`. */
 const JOINS = /(?:and|or|&)$/u;
+
+/** What a line may open with to go on with a list: a number, emphasis around it, or a
+ *  separator. */
+const OPENS_A_ROW_OF_A_LIST = new RegExp(String.raw`^(?:${EMPHASIS}#?[1-9]|[,/&]|and |or )`, "u");
+
+/** A separator that opens a line, the list's last number ending the line before: `, `,
+ *  `, and `, `and `, `or `, `& `, `/`. */
+const OPENS_WITH_A_SEPARATOR = /(?:, (?:and|or|&) |(?:and|or|&) |, |\/)/uy;
+
+/** What may stand at a line's start after a line that ended on `,`: `and `, `or `, `& `. */
+const AND_AFTER_A_COMMA = /(?:and|or|&) /uy;
 
 /**
  * **The list `line` goes on with from the line before it** (#10155, ADR 0132 as amended
@@ -784,7 +846,7 @@ function goingOn(
   const lead = /^\s*/u.exec(line.text)?.[0].length ?? 0;
   const opens = line.text.slice(lead);
   // Only a line that opens with a number or a separator can go on with a list.
-  if (!/^(?:#?[1-9]|[,/&]|and |or )/u.test(opens)) return undefined;
+  if (!OPENS_A_ROW_OF_A_LIST.test(opens)) return undefined;
   const before = lineAt(pane, line.first - 1, nothing);
   if (before === undefined || before.last >= line.first) return undefined;
   // The line before's own lists, and the one it goes on with from the line before it in turn.
@@ -798,28 +860,30 @@ function goingOn(
     undefined,
   );
   if (last === undefined) return undefined;
-  const rest = before.text.slice(listEnd(last)).trimEnd();
+  // Past its last number and the emphasis closing it (`**125**,`).
+  const rest = before.text.slice(last.numbers[last.numbers.length - 1].after).trimEnd();
   if (!ENDS_OPEN.test(rest)) return undefined;
-  // The list read again as one: its word and a number, what ended the line before, and this one.
-  const joiner = rest.endsWith("/") || /^[,/]/u.test(opens) ? "" : " ";
-  const head = `${WORD_OF[last.kind]} 1${rest}${joiner}`;
-  const [whole] = listsIn(`${head}${opens}`);
-  if (whole?.start !== 0) return undefined;
-  // Its numbers past the stand-in `1`, moved back to their places in `line`.
-  const numbers = whole.numbers.slice(1).map((one) => ({
-    ...one,
-    start: one.start - head.length + lead,
-    end: one.end - head.length + lead,
-  }));
+  // The separator between the two lines' numbers: what ended the line before, what opens this
+  // one, or a comma there and `and` here.
+  const opener = rest === "" ? OPENS_WITH_A_SEPARATOR : rest === "," ? AND_AFTER_A_COMMA : null;
+  let at = lead;
+  if (opener !== null) {
+    opener.lastIndex = lead;
+    if (opener.test(line.text)) at = opener.lastIndex;
+    else if (rest === "") return undefined;
+  }
+  const numbers = numbersFrom(line.text, at, last.kind);
   const first = numbers.at(0);
   if (first === undefined) return undefined;
+  // Whether the line opens with its first number, no separator before it.
+  const bare = at === lead;
   // `1. ` opening a row is the next item of a numbered list, not a list's number.
-  if (first.start === lead && AN_ITEMS_NUMBER.test(line.text.slice(first.end))) return undefined;
+  if (bare && AN_ITEMS_NUMBER.test(line.text.slice(first.end))) return undefined;
   // `2026 was a good year` under `chats 125, 719,` is a sentence that opens with a number, not
   // the list's: a row that opens with its one number and a word after it goes on with the list
   // only after `and`, `or` or `&`, which say a number comes.
-  const alone = first.start === lead && numbers.length === 1;
-  const after = line.text.slice(first.end);
+  const alone = bare && numbers.length === 1;
+  const after = line.text.slice(first.after);
   const aWord = A_WORD_AFTER.test(after) && !ENDS_OPEN.test(after.trimEnd());
   if (alone && aWord && !JOINS.test(rest)) return undefined;
   return { kind: last.kind, start: first.start, word: last.word, numbers };
@@ -831,7 +895,7 @@ function goingOn(
 function candidatesOf(pane: Terminal, line: Wrapped, nothing: DrawsNothing): Found[] {
   const found = candidatesAcross(line);
   const list = goingOn(pane, line, nothing);
-  return list === undefined ? found : withListed(found, listedIn(list));
+  return list === undefined ? found : withListed(found, [list]);
 }
 
 /** Whether `found` runs off the part of its line read: it would open cut short. */

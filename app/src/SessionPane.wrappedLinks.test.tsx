@@ -883,6 +883,31 @@ describe("a list of numbers over more than one row", () => {
     await waitFor(() => expect(openedLast()).toEqual({ kind: "chat", text: "chat 582" }));
   });
 
+  it("links an emphasised number that opens the next line of a list: `**719**` under `chats 125,`", async () => {
+    const { term, drawn } = await opened();
+    await write(term, "chats 125,\r\n**719** and 582");
+
+    hover(drawn, 3, 1);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "chat", text: "chat 719" }));
+    expect(resolved()).toContainEqual({ kind: "chat", text: "chat 582" });
+    await waitFor(() => expect(painted).toEqual([{ y: 1, x: 2, width: 3 }]));
+    click(drawn, 3, 1, { ctrlKey: true });
+
+    await waitFor(() => expect(openedLast()).toEqual({ kind: "chat", text: "chat 719" }));
+  });
+
+  it("goes on past a line that ends on an emphasised number and its separator: `**125**,`", async () => {
+    const { term, drawn } = await opened();
+    await write(term, "chats **125**,\r\n719 and 582");
+
+    hover(drawn, 1, 1);
+    await waitFor(() => expect(resolved()).toContainEqual({ kind: "chat", text: "chat 719" }));
+    expect(resolved()).toContainEqual({ kind: "chat", text: "chat 582" });
+    click(drawn, 1, 1, { ctrlKey: true });
+
+    await waitFor(() => expect(openedLast()).toEqual({ kind: "chat", text: "chat 719" }));
+  });
+
   it("links a list that goes on over three lines from its last", async () => {
     const { term, drawn } = await opened();
     await write(term, "PRs 7949,\r\n7969 and\r\n7980 merged");
