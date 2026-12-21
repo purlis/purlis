@@ -1580,7 +1580,9 @@ describe("A cluster pool (#3292)", () => {
   it("changes what a pool runs on a press, to the image that builds code (#9610)", async () => {
     pools = [a_pool("build-box")];
     const group = await poolsGroup();
-    const kinds = await within(group).findByRole("radiogroup", { name: "What pool build-box runs" });
+    const kinds = await within(group).findByRole("radiogroup", {
+      name: "What pool build-box runs",
+    });
     expect(within(kinds).getByRole("radio", { name: "Runs chats" })).toBeChecked();
     expect(within(kinds).getByText(/About 2 GB/)).toBeTruthy();
     await userEvent.click(within(kinds).getByRole("radio", { name: "Runs chats and builds code" }));

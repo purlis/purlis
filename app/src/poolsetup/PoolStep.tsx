@@ -146,7 +146,10 @@ function NewPoolOptions({
           aria-label="Runner image"
           value={chosen.image === "builds" && builds === undefined ? "ours" : chosen.image}
           onChange={(to) =>
-            choose({ ...chosen, image: to === "team" ? "team" : to === "builds" ? "builds" : "ours" })
+            choose({
+              ...chosen,
+              image: to === "team" ? "team" : to === "builds" ? "builds" : "ours",
+            })
           }
         >
           <Radio value="ours" description={`${of}, with git, gh and glab. About 0.5 GB.`}>

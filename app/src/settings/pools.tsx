@@ -162,10 +162,7 @@ export function suspendSaid(pool: PoolRow, version: PoolVersion | undefined): st
 
 /** What a row says of its runner's version, where it is not this machine's; nothing where it
  *  is. */
-export function versionSaid(
-  version: PoolVersion | undefined,
-  builds = false,
-): string | undefined {
+export function versionSaid(version: PoolVersion | undefined, builds = false): string | undefined {
   if (version === undefined) return undefined;
   const lines: string[] = [];
   if (version.runner === null) {

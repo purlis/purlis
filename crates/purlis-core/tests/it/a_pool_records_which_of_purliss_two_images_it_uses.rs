@@ -17,11 +17,17 @@ fn a_pool() -> Pool {
     Pool::new("first", Image::pinned(IMAGE).unwrap(), Set::default()).unwrap()
 }
 
+/// Where `runners.json` is kept under `config`, its folder made.
+fn runners_file(config: &std::path::Path) -> std::path::PathBuf {
+    let dir = purlis_core::machine::dir(config);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(purlis_core::machine::RUNNERS_FILE)
+}
+
 /// The row `runners.json` keeps for pool `first`.
 fn row_of(config: &std::path::Path) -> serde_json::Value {
-    let file: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(config.join("runners.json")).unwrap())
-            .unwrap();
+    let text = std::fs::read_to_string(runners_file(config)).unwrap();
+    let file: serde_json::Value = serde_json::from_str(&text).unwrap();
     file["pools"]
         .as_array()
         .unwrap()
@@ -59,7 +65,7 @@ fn a_row_written_before_it_is_of_the_runner_image() {
     purlis_core::unsteered!();
     let config = tempfile::tempdir().unwrap();
     std::fs::write(
-        config.path().join("runners.json"),
+        runners_file(config.path()),
         serde_json::json!({
             "version": 1,
             "pools": [{"name": "first", "kind": "docker", "image": IMAGE}],
@@ -78,7 +84,7 @@ fn a_kind_purlis_does_not_write_is_refused() {
     purlis_core::unsteered!();
     let config = tempfile::tempdir().unwrap();
     std::fs::write(
-        config.path().join("runners.json"),
+        runners_file(config.path()),
         serde_json::json!({
             "version": 1,
             "pools": [{"name": "first", "kind": "docker", "image": IMAGE, "imageKind": "gpu"}],
