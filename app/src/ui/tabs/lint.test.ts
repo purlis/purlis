@@ -28,6 +28,8 @@ tester.run("purlis/tabs-family", rules["tabs-family"], {
     {
       code: `<PageTabs label="deploy's sections" tabs={tabs} selected={tab} onSelect={setTab}>{panel}</PageTabs>`,
     },
+    // A phone's places, drawn by the family (#10099).
+    { code: `<TabBar label="Places" tabs={places} selected={tab} onSelect={choose} />` },
   ],
   invalid: [
     { code: `<button role="tab" aria-selected>talk</button>`, errors: [{ messageId: "role" }] },
@@ -47,6 +49,8 @@ tester.run("purlis/tabs-family", rules["tabs-family"], {
       errors: [{ messageId: "role" }, { messageId: "role" }],
     },
     { code: `<div data-scope="page-tabs" data-part="list" />`, errors: [{ messageId: "scope" }] },
+    // A phone's tab bar written by hand, as the phone's prototype drew it (#10099).
+    { code: `<nav data-scope="tab-bar" data-part="bar" />`, errors: [{ messageId: "scope" }] },
     {
       code: `const part = { "data-scope": "tabs", "data-part": "strip" };`,
       errors: [{ messageId: "scope" }],

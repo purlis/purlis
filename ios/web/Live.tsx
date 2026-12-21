@@ -12,6 +12,7 @@
  * - **A chat's report and changes are read from the computer** (#10076), which says where one
  *   is opened there instead. **Its screen is not sent yet** (#9913): it says to open it on the
  *   computer.
+ * - **This phone's pairing is in Settings**, from the computer button at the top of each tab.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../../app/src/ui/button/Button";
@@ -127,14 +128,16 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
       </main>
     );
   }
+  // Settings (#10101) holds the pairing until it has more: it opens from the computer button at
+  // the top of both tabs (#10099).
   return (
     <div className="phone-live">
       <Phone
         shown={{ snapshot, reached: said.reached, answers }}
         home={home}
         unlock={link.unlock}
+        settings={pairingButton}
       />
-      <footer className="phone-live-foot">{pairingButton}</footer>
     </div>
   );
 }
