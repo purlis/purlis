@@ -1442,7 +1442,7 @@ export function linkPane(pane: Terminal, hands: LinkHands): LinkedPane {
   const hoverOn = (
     here: string,
     rows: CellRun[],
-    candidate: LinkCandidate,
+    candidate: ShownCandidate,
     link: Omit<HoveredLink, "place">,
   ) => {
     const top = shownFirst(pane, rows);
@@ -1455,7 +1455,7 @@ export function linkPane(pane: Terminal, hands: LinkHands): LinkedPane {
     }
     on = here;
     const place = placeOf(pane, top.x, top.y, top.width);
-    current = { candidate: candidateOf(candidate), seen: link.seen, place };
+    current = { candidate, seen: link.seen, place };
     if (link.seen.does.does !== "refused") draw(rows);
     hands.hovered({ ...link, place });
   };
@@ -1669,7 +1669,7 @@ export const INERT_LINKS: ILinkHandler = { activate: () => {} };
  *  for one joined across a line break the program wrote (#7819), the pieces listed where the
  *  core says the joined words are no link. */
 type OnScreen = {
-  candidate: LinkCandidate;
+  candidate: ShownCandidate;
   y: number;
   x: number;
   place: LinkPlace;
@@ -1762,13 +1762,13 @@ async function screenLinks(
   const once = new Set<string>();
   return found.flatMap((one): ScreenLink[] => {
     const seen = answerOf(one);
-    if (seen !== null) return [{ candidate: candidateOf(one.candidate), seen, place: one.place }];
+    if (seen !== null) return [{ candidate: one.candidate, seen, place: one.place }];
     return (one.pieces ?? []).flatMap((each) => {
       const key = linkKey(each.candidate);
       const its = pieceAnswers.get(key) ?? null;
       if (its === null || once.has(key) || whole.has(key)) return [];
       once.add(key);
-      return [{ candidate: candidateOf(each.candidate), seen: its, place: each.place }];
+      return [{ candidate: each.candidate, seen: its, place: each.place }];
     });
   });
 }
