@@ -59,7 +59,24 @@ pub const CUT_MARK: &str = "\n… the rest is on your computer";
 /// **How far past the cut a level-3 reply is gathered for credential shapes**: more than the
 /// least any shape of [`crate::secretshape`] needs to be found, so a credential that starts
 /// before the cut shows enough of itself for its shape to be masked.
+///
+/// **It counts bytes as written, not as read through escapes.** A shape is also found spelled
+/// in escapes, read two rounds deep, where one character can take over a hundred bytes, so its
+/// escaped spelling can run further past the cut than this reaches. A reach that covered that
+/// would pass the most a reply is gathered to, so a reply that ran over and holds an escape
+/// near its cut is withheld instead.
 pub const SHAPE_REACH: usize = 1024;
+
+/// **Whether `text` holds an escape from [`SHAPE_REACH`] before where it is cut on**: a shape
+/// is found through a text's escapes ([`crate::secretshape::unescaped`], two rounds deep), each
+/// starting with a backslash, so a text with none there is read past the cut as it is written.
+fn escaped_near_the_cut(text: &str) -> bool {
+    let mut from = ENTRY_MOST_BYTES.saturating_sub(CUT_MARK.len().saturating_add(SHAPE_REACH));
+    while !text.is_char_boundary(from) {
+        from -= 1;
+    }
+    text.get(from..).is_some_and(|tail| tail.contains('\\'))
+}
 
 /// The most bytes of a level-3 reply gathered, whatever the longest value remembered.
 const GATHER_MOST: usize = 64 * 1024;
@@ -514,16 +531,23 @@ impl Turns {
     /// **At level 3, what chat `chat`'s agent reported in run `run` at `at`**: a tool call's
     /// title, and the turn's message once the turn ends. Its text in pieces is gathered until
     /// then, to twice [`ENTRY_MOST_BYTES`], the longest value remembered and [`SHAPE_REACH`]
-    /// (at most 64 KiB), masked whole, then cut and marked. A message that ran past what was
-    /// gathered is withheld where, once masked, it does not reach the longest value remembered
-    /// and [`SHAPE_REACH`] past the cut, as a value at the cut could then run on past its end.
-    /// Nothing else is kept.
+    /// (at most 64 KiB), masked whole, then cut and marked. Once a message runs past what is
+    /// gathered, nothing more of it is. A message that ran past what was gathered is withheld
+    /// where, once masked, it does not reach the longest value remembered and [`SHAPE_REACH`]
+    /// past the cut, as a value at the cut could then run on past its end, or where it holds an
+    /// escape near the cut, as a shape spelled in escapes reaches further. Nothing else is kept.
     pub fn heard_over_acp(&mut self, chat: u32, run: &str, at: u64, event: &crate::acp::Event) {
         match event {
             crate::acp::Event::Text(piece) => {
                 let Some(ring) = self.ring(chat, run) else {
                     return;
                 };
+                // Once the reply ran over, nothing more of it is gathered, though a longer value
+                // remembered since would make room: what came after the drop would join the
+                // text across a hole, where a value the hole parts is never found whole.
+                if ring.answer_ran_over {
+                    return;
+                }
                 let most = ENTRY_MOST_BYTES
                     .saturating_add(reach())
                     .saturating_mul(2)
@@ -559,7 +583,9 @@ impl Turns {
                 }
                 let kind = match (Kind::Answered { text }).masked() {
                     Kind::Answered { text }
-                        if ran_over && text.len() < ENTRY_MOST_BYTES.saturating_add(reach()) =>
+                        if ran_over
+                            && (text.len() < ENTRY_MOST_BYTES.saturating_add(reach())
+                                || escaped_near_the_cut(&text)) =>
                     {
                         Kind::Withheld
                     }
