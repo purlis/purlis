@@ -240,6 +240,7 @@ describe("a save that answers after its target has gone", () => {
     await holds("# saved late\n");
   }, 60_000);
 
+  // The draft stays the person's (#10005): it is kept, beside the file as it now is on disk.
   it("refused, has the page it was about read again too, and says nothing there", async () => {
     const { asked, saves } = await heldSaves(true);
     act(() => showSettings({ level: "project", plane: rootOf(0) }));
@@ -257,7 +258,12 @@ describe("a save that answers after its target has gone", () => {
 
     expect(within(covering()).queryByText("The file moved on.")).toBeNull();
     await editAsToml("charter.toml");
-    await holds("# theirs\n");
+    const disk = await within(covering()).findByRole("textbox", {
+      name: "charter.toml, on disk now",
+    });
+    await waitFor(() => expect(textOf(disk)).toBe("# theirs\n"));
+    await holds("# refused late\n");
+    expect(within(covering()).queryByText("The file moved on.")).toBeNull();
   }, 60_000);
 });
 

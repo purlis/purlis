@@ -43,10 +43,12 @@ import { contentsOf, viewKey, type Tabs, type ViewRef } from "./tabs";
 export type UnsavedWork = {
   /** The view's own key for it: one work per key. */
   key: string;
-  /** The project it is in. */
+  /** The project it is in: `""` for work of the window's own, in no project (a pool's sign-in
+   *  in Settings, #10005), which only a quit asks about. */
   plane: string;
-  /** The view that holds it: a close of the tab or pane showing this view loses it. */
-  view: ViewRef;
+  /** The view that holds it, where a view does: a close of the tab or pane showing this view
+   *  loses it. Work no view holds (a Settings draft, #10005) is lost by no tab's close. */
+  view?: ViewRef;
   /** The workspace a save writes into, where it is a workspace's: its removal loses it too. */
   workspace?: string;
   /** The persona a save writes into, where it is a persona's: its removal loses it too. */
@@ -58,13 +60,22 @@ export type UnsavedWork = {
   kind: string;
   /** **Its state as plain data**, to carry it to another window (#4028). */
   handOver: () => unknown;
-  /** Saves it, and unregisters it once saved: `undefined`, or why it was not saved. */
-  save: () => Promise<string | undefined>;
+  /** Saves it, and unregisters it once saved: `undefined`, or why it was not saved. None for
+   *  work that runs rather than waits to be written (a pool's sign-in, #10005): the question
+   *  offers no Save and leave, and a leave ends it. */
+  save?: () => Promise<string | undefined>;
   /** Lets it go, and unregisters it. */
   discard: () => void;
   /** Whether it could be saved as it is, where the view can check: `false` where a save would
-   *  be refused, and the question offers no Save and leave. */
-  check?: () => Promise<boolean>;
+   *  be refused, and the question offers no Save and leave; `"moved"` where what it was made
+   *  against changed under it (a file changed on disk, #10005), and the question offers only
+   *  Keep editing and Discard and leave. */
+  check?: () => Promise<boolean | "moved">;
+  /** **What Keep editing shows**, where the work is not on screen (#10005: Settings at a
+   *  draft's editor). */
+  keep?: () => void;
+  /** **It goes with Settings** (#10005): leaving Settings while it is registered asks first. */
+  goesWithSettings?: boolean;
 };
 
 const works = new Map<string, UnsavedWork>();
@@ -139,6 +150,10 @@ function shown(tabs: Tabs): Set<string> {
   return keys;
 }
 
+/** Whether `one` is in a view whose key is in `keys`. */
+const inViews = (one: UnsavedWork, keys: ReadonlySet<string>): boolean =>
+  one.view !== undefined && keys.has(viewKey(one.view));
+
 /** **The tabs of `plane` went from `before` to `after`**: the work of each view no tab shows any
  *  more goes with its tab, whichever way it closed. */
 export function discardGone(plane: string, before: Tabs, after: Tabs): void {
@@ -146,6 +161,7 @@ export function discardGone(plane: string, before: Tabs, after: Tabs): void {
   const was = shown(before);
   const is = shown(after);
   for (const one of unsavedIn(plane)) {
+    if (one.view === undefined) continue;
     const key = viewKey(one.view);
     if (was.has(key) && !is.has(key)) one.discard();
   }
@@ -176,11 +192,11 @@ export function unsavedClosedBy(
         ),
       ),
     );
-    const work = unsavedIn(plane).filter((one) => closing.has(viewKey(one.view)));
+    const work = unsavedIn(plane).filter((one) => inViews(one, closing));
     const first = does.closes.find((one) =>
       contentsOf(tabs, one).some(
         ({ content }) =>
-          content.kind === "view" && work.some((w) => viewKey(w.view) === viewKey(content.view)),
+          content.kind === "view" && work.some((w) => inViews(w, new Set([viewKey(content.view)]))),
       ),
     );
     return first === undefined ? undefined : { work, tab: first };
@@ -194,7 +210,7 @@ export function unsavedClosedBy(
     if (does.verb === "closePane" && pane !== focused) continue;
     if (content.kind === "view") closing.add(viewKey(content.view));
   }
-  const work = unsavedIn(plane).filter((one) => closing.has(viewKey(one.view)));
+  const work = unsavedIn(plane).filter((one) => inViews(one, closing));
   return work.length === 0 ? undefined : { work, tab };
 }
 

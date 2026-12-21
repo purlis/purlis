@@ -267,6 +267,12 @@ function without<T>(record: Readonly<Record<string, T>>, id: string): Record<str
  */
 const showing = new Map<string, Set<() => void>>();
 
+/** **Whatever shows `target` now reads its files again** (#10005): after a write made from
+ *  outside Settings, a draft's save from the question a quit or a close asks. */
+export function readAgainWhereShown(target: string): void {
+  for (const readAgain of showing.get(target) ?? []) readAgain();
+}
+
 /**
  * **The driver for one level**, keyed by `target` (the project, or the project and workspace):
  * a new target starts over. The level's functions are read at the time they are used, so a
@@ -303,7 +309,7 @@ export function useSettingsDriver<T>(target: string, level: Level<T>): Driver<T>
    */
   const readFiles = useCallback((): Promise<void> => {
     if (shown.current !== target) {
-      for (const readAgain of showing.get(target) ?? []) readAgain();
+      readAgainWhereShown(target);
       return Promise.resolve();
     }
     const mine = ++reading.current;

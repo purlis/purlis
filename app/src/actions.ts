@@ -4410,7 +4410,9 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
  * **Whether a row runs with Settings still shown** (spec #9987 § What stays live): the rows that
  * change what Settings shows (Settings…, Your settings…, a project's or a workspace's settings,
  * a group's or a setting's row, and a project's row or the switcher, as the rail does), and
- * project close and move, which stay live. Every other row closes Settings first, then runs.
+ * project close and move, which stay live; and Quit (#10005), whose question about drafts and a
+ * running sign-in is asked over Settings, so Keep editing finds it still shown. Every other row
+ * closes Settings first, then runs.
  */
 export function runsUnderSettings(does: Does): boolean {
   switch (does.verb) {
@@ -4423,6 +4425,7 @@ export function runsUnderSettings(does: Does): boolean {
     case "switchProject":
     case "closeProject":
     case "moveProject":
+    case "quit":
       return true;
     default:
       return false;

@@ -139,6 +139,15 @@ export function RawEditor({
   useEffect(() => {
     if (focusing > 0) box.current?.focus();
   }, [focusing]);
+  /** Whether the editor is still drawn: a refusal that answers after it has gone is not the
+   *  draft's to keep (#10004), as the page it was about is read again; the draft is (#10005). */
+  const drawn = useRef(true);
+  useEffect(() => {
+    drawn.current = true;
+    return () => {
+      drawn.current = false;
+    };
+  }, []);
   // An edit keeps the text it began from for as long as it lasts.
   const typed = (to: string) =>
     onDraft((now) => ({ base: now ? now.base : base, text: to, refused: now?.refused }));
@@ -154,7 +163,7 @@ export function RawEditor({
     // kept with the edit, whatever was typed since.
     if (why === undefined)
       onDraft((now) => (now && now.text !== sent ? { base: sent, text: now.text } : undefined));
-    else onDraft((now) => (now ? { ...now, refused: why } : now));
+    else if (drawn.current) onDraft((now) => (now ? { ...now, refused: why } : now));
     focus();
   };
 

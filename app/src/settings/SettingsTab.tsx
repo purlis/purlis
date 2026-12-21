@@ -65,6 +65,14 @@ import {
 } from "./links";
 import { collectionFile, kept, projectGroups, useProjectLevel } from "./project";
 import { named, RawEditor, RawLinks, type RawDraft, type RawFile } from "./RawToml";
+import {
+  editorAsks,
+  editorOpened,
+  setDraft,
+  useDraft,
+  useEditorAsked,
+  type DraftOf,
+} from "./drafts";
 import { useWorkspaceLevel, workspaceGroups } from "./workspace";
 import { youGroups } from "./you";
 import { CollectionView, type Asked } from "./Collection";
@@ -556,9 +564,22 @@ function Shown({
   useEnteringFocus(place, own);
   /** Which of the nav's groups are open, as the window keeps it (R47). */
   const folds = useFolds();
-  /** What is typed into each file's text, kept while a group is looked at. */
-  const [drafts, setDrafts] = useState<Partial<Record<string, RawDraft>>>({});
   const rawFile = raw.find((one) => one.id === editing);
+  /** **Keep editing on a draft's question** (#10005): its editor opened, once per ask. Opened
+   *  during render, React's way for state that follows a value that changed. */
+  const asked = useEditorAsked();
+  const askedHere = raw.find((one) => {
+    const of = draftOf(one.id, plane, workspace);
+    return of !== undefined && asked?.(of) === true;
+  });
+  const [opened, setOpened] = useState(0);
+  if (askedHere !== undefined && editorAsks() !== opened) {
+    setOpened(editorAsks());
+    setEditing(askedHere.id);
+  }
+  useEffect(() => {
+    if (askedHere !== undefined) editorOpened();
+  }, [askedHere]);
   /** Whether Edit as TOML on the shared file is how a manifest that does not read is mended. */
   const mendable = useReadOnlyMendable();
   /** Whether the file on screen is still written on a read-only project ({@link OffUnless}). */
@@ -731,18 +752,12 @@ function Shown({
               and the links still work. */}
           {rawFile ? (
             <OffUnless on={rawOn}>
-              <RawEditor
+              <KeptRawEditor
                 key={rawFile.id}
                 raw={rawFile}
+                of={draftOf(rawFile.id, plane, workspace)}
                 // The text is CodeMirror's, which the fieldset cannot turn off on its own.
                 off={!rawOn && readOnly !== undefined}
-                draft={drafts[rawFile.id]}
-                onDraft={(to) =>
-                  setDrafts((was) => ({
-                    ...was,
-                    [rawFile.id]: typeof to === "function" ? to(was[rawFile.id]) : to,
-                  }))
-                }
               />
             </OffUnless>
           ) : onFound ? (
@@ -810,6 +825,35 @@ function Shown({
       )}
       {children}
     </SettingsLayout>
+  );
+}
+
+/** **Which draft a level's file `id` holds** (`drafts.ts`): a project's own two, or the
+ *  workspace's manifest; none with no project. */
+function draftOf(id: string, plane?: PlaneId, workspace?: string): DraftOf | undefined {
+  if (plane === undefined) return undefined;
+  if (id === "workspace")
+    return workspace === undefined ? undefined : { plane, file: id, workspace };
+  return id === "shared" || id === "local" ? { plane, file: id } : undefined;
+}
+
+/** What {@link useDraft} is asked where a file holds no window's draft: never set. */
+const NO_DRAFT: DraftOf = { plane: "\u0000", file: "shared" };
+
+/**
+ * **A file's editor, its draft kept by the window** (#10005, `drafts.ts`): it survives Done, a
+ * retarget and Back. A file of no project's keeps its draft only while it is drawn.
+ */
+function KeptRawEditor({ raw, of, off }: { raw: RawFile; of: DraftOf | undefined; off: boolean }) {
+  const [own, setOwn] = useState<RawDraft>();
+  const kept = useDraft(of ?? NO_DRAFT);
+  return (
+    <RawEditor
+      raw={raw}
+      off={off}
+      draft={of === undefined ? own : kept}
+      onDraft={(to) => (of === undefined ? setOwn(to) : setDraft(of, named(raw.file), to))}
+    />
   );
 }
 
