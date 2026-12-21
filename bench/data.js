@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797830854832,
+  "lastUpdate": 1797834360285,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82236,6 +82236,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3081725,
             "unit": "ms",
             "extra": "median of 5 runs: 100.531, 100.871, 101.308, 101.931, 102.071 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "14c7cfb3fee5d19192bb8de5ea3603f6a7691c5e",
+          "message": "The person's answer to a chat's browser Ask wakes the chat that asked (#10092) (#10094)\n\n* The person's answer to a chat's browser Ask wakes the chat that asked: red test (#10092)\n\nA chat waiting for the person's answer to its browser Ask is never typed\npurlis's line, so it never has the next turn its answer is kept for.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAABT0WAZ8TDS29W4ATDSA0X\nPurlis-Persona: steward\n\n* The person's answer to a chat's Ask wakes the chat that asked (#10092)\n\nEvery answer the window gives a chat's Ask was kept for the chat's next\nturn (Talk::outcome_word) and landed nothing in the dispatch ledger, so\ntell_the_chat never typed purlis's line into a chat waiting for that\nanswer: it had no next turn, and the person typed \"allowed\" by hand.\n\nLedger::ask_answered keeps the word and lands Landed::AskAnswered; the\napp wakes the chat on a thread of its own. A chat at work is typed the\nline as its turn ends; a word its own hook handed over drops it; an Ask\nlost in a restart starts no turn. The answer's own words are unchanged:\na Keep off or Keep blocked still says don't retry, and still refuses.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAABT0WAZ8TDS29W4ATDSA0X\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T05:41:43Z",
+          "tree_id": "5c1e67500407ddf0ef9f6d66df51ac3c5d475ede",
+          "url": "https://github.com/purlis/purlis/commit/14c7cfb3fee5d19192bb8de5ea3603f6a7691c5e"
+        },
+        "date": 1797834336628,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6939755,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.667, 0.683, 0.694, 0.697, 0.721 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6289815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.528, 16.607, 16.629, 16.657, 16.704 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5116175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.000, 100.820, 101.512, 101.730, 102.567 ms"
           }
         ]
       }
