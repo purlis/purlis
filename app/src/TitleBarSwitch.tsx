@@ -94,8 +94,8 @@ export type SwitchProject = {
   workspaces?: ReportedWorkspaces;
   /** Why a new workspace cannot be made in it now (a project opened read-only), if it cannot. */
   cannotCreate?: string;
-  /** What isn't saved in it, in its rail icon's words (#10005, `unsavedMark.ts`), if anything. */
-  unsaved?: string;
+  /** What isn't saved in it, as its rail icon marks it (#10005, `unsavedMark.ts`), if anything. */
+  unsaved?: { words: string; blocked: boolean };
 };
 
 /** What the title bar asks the window to do. */

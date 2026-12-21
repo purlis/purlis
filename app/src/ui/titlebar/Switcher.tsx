@@ -217,8 +217,9 @@ export function SwitcherRow({
   waiting?: number;
   active: boolean;
   /** **What isn't saved in it** (#10005, `unsavedMark.ts`), where anything is: a dot after its
-   *  name, and these words as its description, as its rail icon says them. */
-  unsaved?: string;
+   *  name, in the failed colour while a save is `blocked`, and its `words` as its description,
+   *  as its rail icon says them. */
+  unsaved?: { words: string; blocked: boolean };
   /** A project's mark, or the plane root's icon, before its name. */
   mark?: ReactNode;
   /** Why it cannot run now, where it cannot (a project this purlis opens read-only): the row
@@ -233,9 +234,11 @@ export function SwitcherRow({
   useLayoutEffect(() => {
     if (active) row.current?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
-  const description = [waiting > 0 ? `${waiting} waiting` : undefined, unsaved, unavailable].filter(
-    (one) => one !== undefined,
-  );
+  const description = [
+    waiting > 0 ? `${waiting} waiting` : undefined,
+    unsaved?.words,
+    unavailable,
+  ].filter((one) => one !== undefined);
   const { aria, at } = useRowPlace();
   return (
     <div
@@ -269,7 +272,12 @@ export function SwitcherRow({
       {/* What isn't saved in it (#10005): a dot, as on its rail icon; its words are the row's
           description. */}
       {unsaved !== undefined && (
-        <span data-scope="titlebar" data-part="unsaved" aria-hidden="true" />
+        <span
+          data-scope="titlebar"
+          data-part="unsaved"
+          data-blocked={unsaved.blocked ? "" : undefined}
+          aria-hidden="true"
+        />
       )}
       {waiting > 0 && (
         <span

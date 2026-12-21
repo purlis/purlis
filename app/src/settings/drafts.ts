@@ -98,8 +98,8 @@ async function onDisk(of: DraftOf): Promise<string | null | undefined> {
 
 /** **Settings at `of`'s editor**: its level, its target, and the file open. */
 export function showDraftEditor(of: DraftOf): void {
-  editorAsked = { key: keyOf(of), at: (editorAsked?.at ?? 0) + 1 };
-  askNow = editorAsked;
+  asksMade += 1;
+  askNow = { key: keyOf(of), at: asksMade };
   showSettings(
     of.file === "workspace"
       ? { level: "workspace", plane: of.plane, workspace: of.workspace }
@@ -180,8 +180,8 @@ function useKept(): readonly Kept[] {
 }
 
 /** **The draft of `of`**, drawn again as it changes. */
-export function useDraft(of: DraftOf): RawDraft | undefined {
-  const key = keyOf(of);
+export function useDraft(of: DraftOf | undefined): RawDraft | undefined {
+  const key = of === undefined ? undefined : keyOf(of);
   return useKept().find((one) => keyOf(one.of) === key)?.draft;
 }
 
@@ -192,10 +192,14 @@ export function useUnsavedDrafts(): readonly DraftOf[] {
   return useMemo(() => all.filter((one) => unsavedDraft(one.draft)).map((one) => one.of), [all]);
 }
 
-/** **Settings was asked to open a draft's editor** (Keep editing), until it opened it. */
-let editorAsked: { key: string; at: number } | undefined;
-/** The ask as {@link useEditorAsked} reads it: the same object until it changes. */
-let askNow: { key: string; at: number } | undefined;
+/** How many times an editor was asked for, so each ask is told from the last. */
+let asksMade = 0;
+/** **The editor Keep editing asked for**, by its draft's key, until Settings opened it: the
+ *  same object until it changes, as {@link useEditorAsked} reads it. */
+let askNow: EditorAsk | undefined;
+
+/** One ask for a draft's editor: its draft's key, and which ask it is. */
+export type EditorAsk = { key: string; at: number };
 
 /** **Whether `a` and `b` are the same file's draft.** */
 export function sameDraft(a: DraftOf, b: DraftOf): boolean {
@@ -206,13 +210,12 @@ export function sameDraft(a: DraftOf, b: DraftOf): boolean {
  * **The editor Keep editing asked for**, by its draft's key, until it is opened
  * ({@link editorOpened}): Settings opens it as it is drawn at that file's level.
  */
-export function useEditorAsked(): ((of: DraftOf) => boolean) | undefined {
-  const asked = useSyncExternalStore(subscribe, () => askNow);
-  return asked === undefined ? undefined : (of) => keyOf(of) === asked.key;
+export function useEditorAsked(): EditorAsk | undefined {
+  return useSyncExternalStore(subscribe, () => askNow);
 }
 
-/** How many times an editor was asked for, to tell one ask from the next. */
-export const editorAsks = () => askNow?.at ?? 0;
+/** Whether `ask` is for the editor of `of`. */
+export const askedFor = (ask: EditorAsk, of: DraftOf) => ask.key === keyOf(of);
 
 /** **The editor asked for is open**: the ask opens nothing again. */
 export function editorOpened(): void {
@@ -224,7 +227,6 @@ export function editorOpened(): void {
 /** **Every draft let go of**, and what asked for an editor: for tests. */
 export function forgetDrafts(): void {
   for (const { of, name } of [...kept.values()]) setDraft(of, name, undefined);
-  editorAsked = undefined;
   askNow = undefined;
   told();
 }

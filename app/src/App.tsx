@@ -1483,17 +1483,17 @@ function App() {
    * **Leaves Settings**, then does `then`: closed at once, unless work that goes with Settings is
    * registered (a pool's sign-in that runs, #10005, spec #9987 story 65), which is asked about
    * first. Every way out comes here: Done, Esc, ⌘,, the hand, Back and each ask that leaves.
-   * Keep editing leaves nothing, and does nothing of `then`.
+   * Keep editing leaves nothing, does nothing of `then`, and is told to `kept`.
    */
   const leaveSettings = useCallback(
-    (then?: () => void) => {
+    (then?: () => void, kept?: () => void) => {
       const leave = () => {
         closeSettings();
         then?.();
       };
       const goes = unsavedNow().filter((one) => one.goesWithSettings === true);
       if (!settingsNow.current.shows || goes.length === 0) return leave();
-      askUnsaved({ work: goes, then: leave });
+      askUnsaved({ work: goes, then: leave, kept });
     },
     [askUnsaved, closeSettings],
   );
@@ -1598,10 +1598,14 @@ function App() {
       switchProject: () => setSwitcherAsk((was) => was + 1),
       closeProject,
       moveProject,
-      pinProject: (plane: string, pinned: boolean) => {
-        leaveSettings();
-        return pinProject(plane, pinned);
-      },
+      // Pinned once Settings is left: Keep editing on its question pins nothing.
+      pinProject: (plane: string, pinned: boolean) =>
+        new Promise<Ran>((done) =>
+          leaveSettings(
+            () => done(pinProject(plane, pinned)),
+            () => done({ ok: true }),
+          ),
+        ),
       openSettings: (plane: string) => showSettings({ level: "project", plane }),
       // Saving and Pool setup are tabs: under Settings, each closes it first (`leaving.ts`).
       openSaving: (plane: string) =>
@@ -3496,8 +3500,7 @@ function App() {
         waiting:
           asked?.get(project.plane) ?? registry.held[project.plane]?.length ?? askingIn(project),
         workspaces: reports[project.plane]?.workspaces,
-        unsaved: unsavedMark(unsavedOf(reports[project.plane]?.saving), drafted.has(project.plane))
-          ?.words,
+        unsaved: unsavedMark(unsavedOf(reports[project.plane]?.saving), drafted.has(project.plane)),
         cannotCreate: (() => {
           const create = reports[project.plane]?.offers.find(
             (one) => one.id === "workspace.create",
@@ -3552,18 +3555,21 @@ function App() {
                 (offer) => offer.does.verb === "pinWorkspace" && offer.does.pinned === pinned,
               ),
           });
-        leaveSettings();
         // A project behind the one in front builds no catalogue: its pin is written to the
-        // store, and its view reads its pins again (`workspacePins.ts`).
-        void commands
-          .pinWorkspace(plane, workspace, pinned)
-          .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
-          .then((said) => {
-            if (said.status === "error")
-              setReport({ from: "workspace.pin", refused: true, words: said.error });
-            pinsChanged(plane);
-            machineChanged();
-          });
+        // store, and its view reads its pins again (`workspacePins.ts`). Once Settings is left:
+        // Keep editing on its question pins nothing.
+        leaveSettings(
+          () =>
+            void commands
+              .pinWorkspace(plane, workspace, pinned)
+              .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
+              .then((said) => {
+                if (said.status === "error")
+                  setReport({ from: "workspace.pin", refused: true, words: said.error });
+                pinsChanged(plane);
+                machineChanged();
+              }),
+        );
       },
       // Under Settings, New workspace… closes it first, and asks once the project offers it.
       create: (plane) =>

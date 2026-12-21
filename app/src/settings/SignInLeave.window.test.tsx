@@ -159,6 +159,19 @@ describe("leaving Settings while a pool's sign-in runs", () => {
     await waitFor(() => expect(go).toHaveBeenCalledOnce());
   }, 60_000);
 
+  it("asks on Esc too", async () => {
+    const { asked } = await aWindow(SHAPE, answers([]));
+    await signingIn(asked);
+    // The keyboard on Settings' heading, outside the strip's terminal, which keeps Esc.
+    within(covering()).getByRole("heading", { name: "Settings" }).focus();
+
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(within(await question()).getByRole("button", { name: "Keep editing" }));
+    await settled(asked);
+    expect(cover()).not.toBeNull();
+  }, 60_000);
+
   it("asks on ⌘, too", async () => {
     const { asked, say } = await aWindow(SHAPE, answers([]));
     await signingIn(asked);

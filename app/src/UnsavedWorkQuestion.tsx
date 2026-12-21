@@ -147,12 +147,13 @@ export function UnsavedWorkQuestion({
   const live = useUnsavedWork().filter((one) => keys.has(one.key));
   const named = live.length > 0 ? live : asked.work;
   const checks = useChecks(live);
-  /** Whether it was answered: it answers once, as what an answer shows (Settings, for a draft)
-   *  can take the focus from it, which would close it again. */
-  const answered = useRef(false);
+  /** The ask it last answered: each ask is answered once, as what an answer shows (Settings, for
+   *  a draft) can take the focus from it, which would close it again. A next ask drawn in its
+   *  place is answered afresh. */
+  const answered = useRef<UnsavedAsk>(undefined);
   const answer = (then: () => void) => {
-    if (answered.current) return;
-    answered.current = true;
+    if (answered.current === asked) return;
+    answered.current = asked;
     onAnswered();
     then();
   };

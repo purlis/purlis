@@ -66,7 +66,7 @@ import {
 import { collectionFile, kept, projectGroups, useProjectLevel } from "./project";
 import { named, RawEditor, RawLinks, type RawDraft, type RawFile } from "./RawToml";
 import {
-  editorAsks,
+  askedFor,
   editorOpened,
   sameDraft,
   setDraft,
@@ -572,14 +572,17 @@ function Shown({
   /** **Keep editing on a draft's question** (#10005): its editor opened, once per ask. Opened
    *  during render, React's way for state that follows a value that changed. */
   const asked = useEditorAsked();
-  const askedHere = raw.find((one) => {
-    const of = draftOf(one.id, plane, workspace);
-    return of !== undefined && asked?.(of) === true;
-  });
+  const askedHere =
+    asked === undefined
+      ? undefined
+      : raw.find((one) => {
+          const of = draftOf(one.id, plane, workspace);
+          return of !== undefined && askedFor(asked, of);
+        })?.id;
   const [opened, setOpened] = useState(0);
-  if (askedHere !== undefined && editorAsks() !== opened) {
-    setOpened(editorAsks());
-    setEditing(askedHere.id);
+  if (asked !== undefined && askedHere !== undefined && asked.at !== opened) {
+    setOpened(asked.at);
+    setEditing(askedHere);
   }
   useEffect(() => {
     if (askedHere !== undefined) editorOpened();
@@ -849,16 +852,13 @@ function draftOf(id: string, plane?: PlaneId, workspace?: string): DraftOf | und
   return id === "shared" || id === "local" ? { plane, file: id } : undefined;
 }
 
-/** What {@link useDraft} is asked where a file holds no window's draft: never set. */
-const NO_DRAFT: DraftOf = { plane: "\u0000", file: "shared" };
-
 /**
  * **A file's editor, its draft kept by the window** (#10005, `drafts.ts`): it survives Done, a
  * retarget and Back. A file of no project's keeps its draft only while it is drawn.
  */
 function KeptRawEditor({ raw, of, off }: { raw: RawFile; of: DraftOf | undefined; off: boolean }) {
   const [own, setOwn] = useState<RawDraft>();
-  const kept = useDraft(of ?? NO_DRAFT);
+  const kept = useDraft(of);
   return (
     <RawEditor
       raw={raw}
