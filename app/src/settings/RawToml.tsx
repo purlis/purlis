@@ -6,6 +6,7 @@ import type { TextEditorHandle } from "../editor/TextEditor";
 import type { Shown } from "./fileControls";
 import { Button } from "../ui/button/Button";
 import { ViewNav } from "../ui/panel/ViewNav";
+import { DRAFT_NOT_SAVED } from "../unsavedMark";
 
 /** The editor, and the merge view a file changed on disk opens: CodeMirror, in a chunk of its
  *  own fetched when a file is first edited, never in the window's main bundle (#987). */
@@ -79,10 +80,13 @@ export function named(file: Shown): string {
 export function RawLinks({
   files,
   editing,
+  drafted,
   onEdit,
 }: {
   files: readonly RawFile[];
   editing: string | undefined;
+  /** The files with a draft not saved, by id: each marked (#10005). */
+  drafted?: (id: string) => boolean;
   onEdit: (id: string) => void;
 }) {
   const heading = `Edit as ${files[0]?.as ?? "TOML"}`;
@@ -95,7 +99,11 @@ export function RawLinks({
       </p>
       <ViewNav
         label={heading}
-        pages={files.map((one) => ({ id: one.id, label: named(one.file) }))}
+        pages={files.map((one) => ({
+          id: one.id,
+          label: named(one.file),
+          marked: drafted?.(one.id) ? DRAFT_NOT_SAVED : undefined,
+        }))}
         page={editing ?? ""}
         onPage={onEdit}
       />

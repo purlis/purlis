@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, nameOf, rootOf, settled, type Answers } from "../projectSwitch.testkit";
-import { forgetRailMode } from "../railMode";
+import { forgetRailMode, RAIL_MODE } from "../railMode";
 import { stripNamed } from "../test-strips";
 import { keepUnsaved, unsavedNow } from "../unsavedWork";
 import { textOf, typeIn } from "../editor/typing.testkit";
@@ -362,5 +362,52 @@ describe("a project's move to another window", () => {
         data: expect.objectContaining({ draft: expect.objectContaining({ text: "# mine\n" }) }),
       }),
     ]);
+  }, 60_000);
+});
+
+/** What a project or a file with a draft not saved says of it. */
+const DRAFT_SAID = "a settings draft not saved";
+
+describe("the draft mark", () => {
+  it("is on the raw file's nav item, and only that file's", async () => {
+    const { asked } = await aWindow(SHAPE, answers([]));
+    await aDraft(asked);
+
+    const nav = within(covering()).getByRole("navigation", { name: "Edit as TOML" });
+    expect(within(nav).getByRole("button", { name: "charter.toml" })).toHaveAccessibleDescription(
+      DRAFT_SAID,
+    );
+    expect(
+      within(nav).getByRole("button", { name: "charter.local.toml" }),
+    ).not.toHaveAccessibleDescription(DRAFT_SAID);
+  }, 60_000);
+
+  it("is the rail icon's dot, with its words, on its project alone", async () => {
+    const { asked } = await aWindow(SHAPE, answers([]));
+    await aDraft(asked);
+    done();
+    await settled(asked);
+
+    expect(projectTab(0)).toHaveAccessibleDescription(expect.stringContaining(DRAFT_SAID));
+    expect(projectTab(0).querySelector('[data-part="unsaved"]')).not.toBeNull();
+    expect(projectTab(1)).not.toHaveAccessibleDescription(expect.stringContaining(DRAFT_SAID));
+    expect(projectTab(1).querySelector('[data-part="unsaved"]')).toBeNull();
+  }, 60_000);
+
+  it("is on the project switcher's row, with the rail hidden", async () => {
+    const { asked } = await aWindow(SHAPE, answers([]));
+    await aDraft(asked);
+    done();
+    await settled(asked);
+    act(() => RAIL_MODE.set("auto"));
+    await settled(asked);
+
+    await userEvent.click(within(screen.getByTestId("title-bar")).getByTestId("title-project"));
+    const projects = await screen.findByRole("listbox", { name: "Projects" });
+    const row = (n: number) => within(projects).getByRole("option", { name: nameOf(n) });
+
+    expect(row(0)).toHaveAccessibleDescription(expect.stringContaining(DRAFT_SAID));
+    expect(row(0).querySelector('[data-part="unsaved"]')).not.toBeNull();
+    expect(row(1)).not.toHaveAccessibleDescription(expect.stringContaining(DRAFT_SAID));
   }, 60_000);
 });

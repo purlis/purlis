@@ -475,6 +475,16 @@
   white-space: nowrap;
 }
 
+/* What isn't saved in a project (#10005): its rail icon's dot, after its name; its words are the
+   row's description. */
+[data-part="unsaved"][data-scope="titlebar"] {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--radius-full);
+  background-color: var(--state-waiting);
+}
+
 /* A row's pin (R107): 28px, the icon faint at rest and in the accent while pinned; no box and no
    edge of its own, the card's fill under the pointer. */
 [data-part="pin"][data-scope="titlebar"] {

@@ -68,9 +68,11 @@ import { named, RawEditor, RawLinks, type RawDraft, type RawFile } from "./RawTo
 import {
   editorAsks,
   editorOpened,
+  sameDraft,
   setDraft,
   useDraft,
   useEditorAsked,
+  useUnsavedDrafts,
   type DraftOf,
 } from "./drafts";
 import { useWorkspaceLevel, workspaceGroups } from "./workspace";
@@ -565,6 +567,8 @@ function Shown({
   /** Which of the nav's groups are open, as the window keeps it (R47). */
   const folds = useFolds();
   const rawFile = raw.find((one) => one.id === editing);
+  /** The files with a draft not saved, each marked in the nav (#10005). */
+  const drafted = useUnsavedDrafts();
   /** **Keep editing on a draft's question** (#10005): its editor opened, once per ask. Opened
    *  during render, React's way for state that follows a value that changed. */
   const asked = useEditorAsked();
@@ -715,7 +719,15 @@ function Shown({
       found={rawFile ? undefined : howMany}
       foot={
         raw.length > 0 && waiting === undefined ? (
-          <RawLinks files={raw} editing={rawFile?.id} onEdit={setEditing} />
+          <RawLinks
+            files={raw}
+            editing={rawFile?.id}
+            drafted={(id) => {
+              const of = draftOf(id, plane, workspace);
+              return of !== undefined && drafted.some((one) => sameDraft(one, of));
+            }}
+            onEdit={setEditing}
+          />
         ) : undefined
       }
     >

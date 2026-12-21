@@ -22,7 +22,7 @@
  *
  * **Kept in memory only**, as the registry is: a relaunch starts afresh.
  */
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { commands } from "../bindings";
 import { keepUnsaved, takesHandedWork, type UnsavedWork } from "../unsavedWork";
 import { readAgainWhereShown } from "./driver";
@@ -188,9 +188,8 @@ export function useDraft(of: DraftOf): RawDraft | undefined {
 /** **The files with a draft not saved**, each by its {@link DraftOf}, drawn again as they
  *  change: what the draft mark is drawn from. */
 export function useUnsavedDrafts(): readonly DraftOf[] {
-  return useKept()
-    .filter((one) => unsavedDraft(one.draft))
-    .map((one) => one.of);
+  const all = useKept();
+  return useMemo(() => all.filter((one) => unsavedDraft(one.draft)).map((one) => one.of), [all]);
 }
 
 /** **Settings was asked to open a draft's editor** (Keep editing), until it opened it. */

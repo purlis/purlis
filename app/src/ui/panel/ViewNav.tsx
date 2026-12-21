@@ -7,7 +7,7 @@
  * (#2930). A module of its own, so a page that draws one (the theme specimen draws Settings'
  * pieces) loads nothing of the view frame's keys or the window's actions.
  */
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { mergeProps, useFocusRing, useHover, usePress } from "react-aria";
 import { Count } from "../badge/Badge";
 import { Twist } from "../disclosure/Disclosure";
@@ -30,6 +30,9 @@ export interface ViewPage {
   /** **It heads a group of the pages under it** (Settings' nav, #2919, R42): whether the group
    *  is open, said by its toggle at the row's end. Unset for a page that heads none. */
   expanded?: boolean;
+  /** **A mark after its name**, a dot, and these words as its description (a raw file's draft
+   *  not saved, #10005). */
+  marked?: string;
 }
 
 /** The keys that walk the navigation, and where each goes from `at` of `last + 1` pages. */
@@ -69,6 +72,7 @@ function ViewNavItem({
   const { pressProps, isPressed } = usePress({ onPress: onChoose });
   const { focusProps, isFocusVisible } = useFocusRing();
   const counted = page.count !== undefined && page.count > 0;
+  const markedId = useId();
   return (
     <button
       type="button"
@@ -87,6 +91,7 @@ function ViewNavItem({
       data-heads-group={page.expanded !== undefined || undefined}
       // → reaches its group's toggle (R42), said to a reader.
       aria-keyshortcuts={page.expanded !== undefined ? "ArrowRight" : undefined}
+      aria-describedby={page.marked === undefined ? undefined : markedId}
     >
       <span data-scope="view-nav" data-part="label">
         {page.label}
@@ -98,6 +103,14 @@ function ViewNavItem({
         <Count variant={page.waiting ? "waiting" : "neutral"} said={page.countSaid}>
           {page.count}
         </Count>
+      )}
+      {page.marked !== undefined && (
+        <>
+          <span data-scope="view-nav" data-part="mark" aria-hidden="true" />
+          <span id={markedId} hidden>
+            {page.marked}
+          </span>
+        </>
       )}
       <span data-scope="view-nav" data-part="indicator" aria-hidden="true" />
     </button>

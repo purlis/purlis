@@ -206,6 +206,8 @@ import {
 } from "./projectLoads";
 import { FOCUS_BACK, FOCUS_MODE, useFocusMode } from "./keys/focusMode";
 import { unsavedOf } from "./SavingView";
+import { unsavedMark } from "./unsavedMark";
+import { useUnsavedDrafts } from "./settings/drafts";
 import { useRailMode } from "./railMode";
 import { Measured } from "./slowLog";
 import { mergeFocusOf, useMergeFocus } from "./mergeFocus";
@@ -3463,6 +3465,10 @@ function App() {
     [fleetHeld, fleetDoes],
   );
 
+  /** The projects with a Settings draft not saved (#10005): marked on the rail and the
+   *  switcher, as uncommitted files are. */
+  const draftsNow = useUnsavedDrafts();
+  const drafted = useMemo(() => new Set(draftsNow.map((one) => one.plane)), [draftsNow]);
   /** Every project as the title bar's switchers list it (#2916): its name, what waits in it
    *  and its workspaces, as its view reports them. */
   const switchProjects = useMemo<SwitchProject[]>(
@@ -3474,6 +3480,8 @@ function App() {
         waiting:
           asked?.get(project.plane) ?? registry.held[project.plane]?.length ?? askingIn(project),
         workspaces: reports[project.plane]?.workspaces,
+        unsaved: unsavedMark(unsavedOf(reports[project.plane]?.saving), drafted.has(project.plane))
+          ?.words,
         cannotCreate: (() => {
           const create = reports[project.plane]?.offers.find(
             (one) => one.id === "workspace.create",
@@ -3483,7 +3491,7 @@ function App() {
       })),
     // `calledOn` and `askingIn` read `drawn`, `reports` and the registry, named here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [asked, drawn, registry.held, reports],
+    [asked, drawn, registry.held, reports, drafted],
   );
   /** What the title bar's switchers do (#2916): each is a row of the project's own catalogue,
    *  run by the project, so the words, the refusals and the pins are the catalogue's. */
@@ -3742,7 +3750,9 @@ function App() {
                   registry.held[project.plane]?.length ??
                   askingIn(project)
                 }
-                unsavedIn={(project) => unsavedOf(reports[project.plane]?.saving)}
+                unsavedIn={(project) =>
+                  unsavedMark(unsavedOf(reports[project.plane]?.saving), drafted.has(project.plane))
+                }
                 onDrop={dragProject}
                 lettingGo={lettingGo}
                 mode={railMode}
