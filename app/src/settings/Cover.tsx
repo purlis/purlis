@@ -70,6 +70,7 @@ export function SettingsCover({
   level,
   onLevelChange,
   onDone,
+  note,
   said,
 }: {
   /** The target project, the window's front one; none with no project open. */
@@ -86,6 +87,9 @@ export function SettingsCover({
   level: Level;
   onLevelChange: (level: Level) => void;
   onDone: () => void;
+  /** **Why it shows another target than the one asked for** (#10004, spec #9987 § Edge
+   *  states): a workspace removed, or a project with no workspace. Drawn in its head. */
+  note?: ReactNode;
   /** What an action taken in Settings answered (story 51), drawn in its head. */
   said?: ReactNode;
 }) {
@@ -146,6 +150,7 @@ export function SettingsCover({
               />
             )}
             <Button onPress={onDone}>Done</Button>
+            {note}
             {said}
           </header>
           <div className="view-body">
