@@ -1023,8 +1023,12 @@ fn a_runner_that_stopped_during_its_drain_keeps_a_home_that_holds_a_conversation
             .unwrap()
             .held
     );
+    // Its home is read by a throwaway `run --rm` on a read-only mount; the runner and its home
+    // are not removed.
     let log = std::fs::read_to_string(config.path().join("log")).unwrap();
-    assert!(!log.contains("rm "), "{log}");
+    assert!(log.contains("--name purlis-runner-first-read"), "{log}");
+    assert!(!log.contains("container rm "), "{log}");
+    assert!(!log.contains("volume rm "), "{log}");
 }
 
 /// **A link started it again, so it runs and lists no chat, and that says nothing**: what the stop
