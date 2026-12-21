@@ -3670,6 +3670,8 @@ impl Hooks {
         // What its sandbox refused again within the minute is told as it ends.
         tell_repeats(&self.throttle, &self.repeated, |t| t.repeats_of(chat));
         let Some(socket) = &self.socket else { return };
+        // Its read-here lines (#9961) before its spool keys go, which name its folder.
+        crate::vaults::read_here_kept(self.plane.root(), socket);
         let events = self
             .events
             .lock()
