@@ -82,6 +82,9 @@ describe("a list of issues' or pull requests' numbers", () => {
     ["pull request 7949", "!", ["pull request 7949"]],
     ["Pull requests 7949 and 7969", "!", ["Pull requests 7949", "7969"]],
     ["MR 12", "!", ["MR 12"]],
+    ["pr 12", "!", ["pr 12"]],
+    ["prs 12 and 14", "!", ["prs 12", "14"]],
+    ["mr 12", "!", ["mr 12"]],
     ["MRs 12, 14", "!", ["MRs 12", "14"]],
     ["merge requests 12 or 14", "!", ["merge requests 12", "14"]],
     ["issue 7819", "#", ["issue 7819"]],
@@ -171,7 +174,8 @@ describe("a list of issues' or pull requests' numbers", () => {
       "PR 1.97",
       "PR v1.2",
       "PR 0123",
-      "pr 12",
+      "pR 12",
+      "Pr 12",
       "tickets 12, 14",
       "commits 12 and 14",
       "issue12",
@@ -190,7 +194,9 @@ describe("a list's numbers inside an address or a path", () => {
       ["file", "notes/PR"],
       ["file", "12/plan.md"],
     ]);
-    // A path's words that are a list's numbers and its own (`5/notes.md`) stay the path's.
+    // A path's words that are a list's numbers and its own (`5/notes.md`) stay the path's: the
+    // core looks for the file, as it does for any path's words.
+    expect(read("PR 12/x").map(([kind, text]) => [kind, text])).toEqual([["file", "12/x"]]);
     expect(read("chat 5/notes.md").map(([kind, text]) => [kind, text])).toEqual([
       ["file", "5/notes.md"],
     ]);

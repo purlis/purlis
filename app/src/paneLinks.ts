@@ -95,13 +95,14 @@ type ListKind = "chat" | "issue" | "request";
 /**
  * **A list's opening word** (#6217, #10155), as a word of its own, then one space and a number:
  * `chat`/`chats`; `issue`/`issues`; `PR`/`PRs`, `MR`/`MRs`, `pull request(s)` and
- * `merge request(s)`; each lower case or capitalised as a sentence starts it. Not after a
+ * `merge request(s)`; each lower case or capitalised as a sentence starts it, and `PR` and `MR`
+ * in lower case too (`pr 12`), never mixed (`Pr`, `pR`). Not after a
  * letter, a digit, `#`, `/`, `.` or `-`, so the middle of a word, a path or a key (`PR-1234`)
  * opens none. A run of `_` before it is Markdown's emphasis only where no word stands before the
  * run ({@link atAWordsEdge}). A plural word after a count opens none ({@link COUNTED}).
  */
 const LIST_HEAD = new RegExp(
-  String.raw`(?=[CcIiPpMm])${atAWordsEdge(String.raw`\p{L}\p{N}#/.-`)}(?:(?<chat>[Cc]hat)|(?<issue>[Ii]ssue)|(?<request>PR|MR|[Pp]ull [Rr]equest|[Mm]erge [Rr]equest))(?<plural>s?) (?=${EMPHASIS}#?[1-9])`,
+  String.raw`(?=[CcIiPpMm])${atAWordsEdge(String.raw`\p{L}\p{N}#/.-`)}(?:(?<chat>[Cc]hat)|(?<issue>[Ii]ssue)|(?<request>PR|pr|MR|mr|[Pp]ull [Rr]equest|[Mm]erge [Rr]equest))(?<plural>s?) (?=${EMPHASIS}#?[1-9])`,
   "gu",
 );
 

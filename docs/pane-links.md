@@ -47,13 +47,16 @@ reads it again when it is opened, so a pane never chooses what opens (spec #6208
   link. A title never links, and `#641` alone is an issue's number, not a chat.
 - **Every number of a list links on its own.** A list opens with its word (`chat`, `chats`,
   `issue`, `issues`, `PR`, `PRs`, `pull request`, `MR`, `merge request` and their plurals, lower
-  case or capitalised), then numbers with `, `, `and`, `, and `, `or`, `&` or `/` between
-  them. Under the pointer each number is underlined alone, the first together with the list's
-  word. The word gives the list its kind, so `chat 5 and PR 6` is a chat and a pull request. A
-  pull or merge request's number opens the request's own page (`/pull/N` on GitHub,
-  `/-/merge_requests/N` on GitLab), even written `#7949` (`MRs #12, #14`), and an issue's number
-  its issue. A `#7949` outside any list is an issue's number, as it always was. A count (`3 PRs`), a version (`PR 1.2`) and another tracker's key
-  (`PR-1234`) are no list. A list a harness wraps onto its next line goes on there (ADR 0132).
+  case or capitalised; `pr 12` and `mr 12` too, but not `Pr 12`), then numbers with `, `,
+  `and`, `, and `, `or`, `&` or `/` between them. Under the pointer each number is underlined
+  alone, the first together with the list's word. The word gives the list its kind, so
+  `chat 5 and PR 6` is a chat and a pull request. A pull or merge request's number opens the
+  request's own page (`/pull/N` on GitHub, `/-/merge_requests/N` on GitLab), even written
+  `#7949` (`MRs #12, #14`), and an issue's number its issue. A `#7949` outside any list is an
+  issue's number, as it always was. A count (`3 PRs`), a version (`PR 1.2`) and another
+  tracker's key (`PR-1234`) are no list, and a number that opens a path's words stays the
+  path's (`PR 12/plan.md`). A list a harness wraps onto its next line goes on there, and so
+  does one whose numbers are emphasised (`**125**,`) (ADR 0132).
 - **Markdown's emphasis is not the link's.** `_chat 641_`, `**#7819**`, `~~PR 12~~`,
   `` `chat 641` `` and mixes such as `**_chat 641_**` link only the words inside, and so does
   each number of a list, whether the list is emphasised whole (`_PRs 7949 and 7969_`) or number
