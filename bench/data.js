@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797844312696,
+  "lastUpdate": 1797844616591,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82446,6 +82446,48 @@ window.BENCHMARK_DATA = {
             "value": 102.87170449999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.459, 101.739, 102.872, 103.015, 103.990 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3f77d14d00fd99b14d66e28ef5e932efbdb8f1f0",
+          "message": "The growing quote map asserts where it may be asked, and its differential tests read CR, multibyte text and command lines (#10074) (#10095)\n\n* The growing quote map asserts it is asked only where a newline comes next, and its differential tests read CR, multibyte text and command lines (#10074)\n\nGrowingQuoteMap answers only for a text whose next character is a newline\nand whose last line is not a lone backslash. A debug build now asserts both.\ncommand_lines takes its quote reader as a type parameter, so a test compares\nits output with the old whole-text quote_map reading on 20,000 texts with CR,\na multibyte character, comments, braces, heredoc openers and continued lines.\nNo reading changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAA3FPSR95C64JHPGS4E0YNW\nPurlis-Persona: steward\n\n* Guard oracle marker: run the whole public list on this pull request (#10074)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAA3FPSR95C64JHPGS4E0YNW\nPurlis-Persona: steward\n\n* Guard oracle marker removed: the whole list ran clean on the marker commit (#10074)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAA3FPSR95C64JHPGS4E0YNW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T07:17:44Z",
+          "tree_id": "f52104e50295f52caca6145ad09d8214a72d7ed4",
+          "url": "https://github.com/purlis/purlis/commit/3f77d14d00fd99b14d66e28ef5e932efbdb8f1f0"
+        },
+        "date": 1797844597820,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3452,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.335, 0.338, 0.345, 0.355, 0.363 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2676185,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.156, 16.251, 16.268, 16.815, 16.885 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9980415,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.459, 101.916, 101.998, 102.300, 102.566 ms"
           }
         ]
       }
