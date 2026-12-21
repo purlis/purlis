@@ -940,6 +940,10 @@ pub enum Landed {
     Quiet(u32),
     /// A message the person sent this chat from their paired phone (#9764).
     FromAPhone,
+    /// The person's answer to an Ask of this chat's, given in the purlis window (#10092): a
+    /// browser, a site, a host. purlis's one line for it waits in
+    /// [`crate::dispatchtalk::Talk::outcome_word`].
+    AskAnswered,
 }
 
 /// What the app does as a task's turn ends while it still owes its report (#1981,
@@ -1345,6 +1349,7 @@ pub fn nudge(landed: &[Landed]) -> String {
         .count();
     let person_answered = landed.contains(&Landed::PersonAnswered);
     let from_a_phone = landed.contains(&Landed::FromAPhone);
+    let ask_answered = landed.contains(&Landed::AskAnswered);
     let answered_for = chats(|one| match one {
         Landed::PersonAnsweredFor(chat) => Some(*chat),
         _ => None,
@@ -1399,6 +1404,9 @@ pub fn nudge(landed: &[Landed]) -> String {
     if from_a_phone {
         said.push("the person has sent this chat a message from their phone".to_owned());
     }
+    if ask_answered {
+        said.push("the person has answered an Ask of this chat's".to_owned());
+    }
     match answered_for.as_slice() {
         [] => {}
         [one] => said.push(format!(
@@ -1427,6 +1435,7 @@ pub fn nudge(landed: &[Landed]) -> String {
         + from_above
         + usize::from(person_answered)
         + usize::from(from_a_phone)
+        + usize::from(ask_answered)
         + answered_for.len()
         + quiet.len()
         == 1;
@@ -1438,6 +1447,7 @@ pub fn nudge(landed: &[Landed]) -> String {
         && from_above == 0
         && !person_answered
         && !from_a_phone
+        && !ask_answered
         && answered_for.is_empty();
     let attached = match (one, only_quiet) {
         (true, true) => "It is attached to this turn as context.",
@@ -1608,7 +1618,8 @@ impl Ledger {
                 | Landed::PersonAnswered
                 | Landed::PersonAnsweredFor(_)
                 | Landed::ReportOwed
-                | Landed::FromAPhone => true,
+                | Landed::FromAPhone
+                | Landed::AskAnswered => true,
                 Landed::Quiet(of) => *of != chat,
             });
         }
@@ -2309,7 +2320,8 @@ impl Ledger {
                 | Landed::PersonAnsweredFor(_)
                 | Landed::ReportOwed
                 | Landed::Quiet(_)
-                | Landed::FromAPhone => true,
+                | Landed::FromAPhone
+                | Landed::AskAnswered => true,
             });
         }
         report.into_iter().chain(question).collect()
@@ -2410,13 +2422,33 @@ impl Ledger {
     /// where that is all there was the chat is typed no line about them.
     pub fn handed_from_person(&mut self, chat: u32, numbers: &[u32]) {
         self.talk.handed_from_person(chat, numbers);
-        if self.talk.from_person(chat).is_empty()
-            && let Some(told) = self.landed.get_mut(&chat)
-        {
-            told.retain(|one| {
-                !matches!(one, Landed::PersonAnswered | Landed::PersonAnsweredFor(_))
+        let left = self.talk.from_person(chat);
+        let answers_left = left
+            .iter()
+            .any(|one| matches!(one, crate::dispatchtalk::PersonSaid::Asked { .. }));
+        if let Some(told) = self.landed.get_mut(&chat) {
+            told.retain(|one| match one {
+                Landed::PersonAnswered | Landed::PersonAnsweredFor(_) => !left.is_empty(),
+                Landed::AskAnswered => answers_left,
+                _ => true,
             });
         }
+    }
+
+    /// **The person answered an Ask of chat `chat`'s** (#10092): purlis's one line for it is
+    /// kept for its next turn ([`crate::dispatchtalk::Talk::outcome_word`]), and that turn is
+    /// one purlis starts where the chat waits ([`Landed::AskAnswered`]), as it does for a
+    /// report. Without it a chat waiting for the person's answer would never have a next turn.
+    /// An Ask lost in a restart is kept for the next turn and starts none: nobody answered it,
+    /// and every chat that had one would be typed into at once as the app opens. Answers
+    /// whether the chat is to be typed a line.
+    pub fn ask_answered(&mut self, chat: u32, outcome: crate::askoutcome::Outcome) -> bool {
+        let lost = matches!(outcome.answer, crate::askoutcome::Answer::LostInRestart);
+        if !self.talk.outcome_word(chat, outcome) || lost {
+            return false;
+        }
+        self.landed(chat, Landed::AskAnswered);
+        true
     }
 
     /// Where `task` stands, by its own record `from` and what the board says of it.
