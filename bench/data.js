@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797846097657,
+  "lastUpdate": 1797846551988,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82530,6 +82530,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6382315,
             "unit": "ms",
             "extra": "median of 5 runs: 100.669, 100.967, 101.638, 101.799, 101.869 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a674f1a4fdb313e615c11f6a7b2811bdc463751b",
+          "message": "The build-slot kill test waits for cargo's pid and ends what it started on every path (#10146)\n\nThe stand-in cargo writes its child's pid before its own, so a test that waited\nfor the child's pid file and then read cargo's once could find it missing, panic,\nand leave the stand-ins running. The tests now wait, bounded, for each whole pid\nline, and a drop guard ends the command (its process group where it leads one)\nand the stand-ins on every way out, a panic's included.\n\nFixes #10132\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABJFE6YCW6TVZP7H8BJY3N5\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T08:35:13Z",
+          "tree_id": "e52c167b410177255649d5554d82dcf020882135",
+          "url": "https://github.com/purlis/purlis/commit/a674f1a4fdb313e615c11f6a7b2811bdc463751b"
+        },
+        "date": 1797846533342,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3621215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.328, 0.352, 0.362, 0.368, 0.376 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2242235,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.202, 16.212, 16.224, 16.327, 16.474 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6137315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.349, 101.352, 101.614, 101.923, 102.723 ms"
           }
         ]
       }
