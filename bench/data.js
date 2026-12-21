@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797851275642,
+  "lastUpdate": 1797851603012,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82698,6 +82698,48 @@ window.BENCHMARK_DATA = {
             "value": 100.624586,
             "unit": "ms",
             "extra": "median of 5 runs: 100.383, 100.468, 100.625, 101.711, 101.711 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0385e61431ec1584cd576c23d6721bbd3cbac833",
+          "message": "Settings asks: stay, dialog over Settings, or leave; palette under Settings (#10135)\n\n* Settings targeting: Workspace select, chip variant, project switcher, named labels (#9999)\n\nThe Workspace level gets a select over every workspace of the project, pinned\nor not, defaulting to the explicit entry's workspace, else the last one shown\nthere (remembered per project for this launch). While Settings shows, the\ntitle bar's chips and workspace popover set the select and the lit chip\nfollows it; chips are dimmed at You and Project. The project switcher shown\nwhile the rail hides retargets like the rail. Level labels carry names and\nthe header says what is edited.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAA92YP05XWVZWCNNFS0G31R\nPurlis-Persona: steward\n\n* Settings targeting: review fixes (#9999)\n\nThe lit chip follows the Workspace select only at the Workspace level; at You\nand Project the dimmed chips name the work under Settings. A test reaches the\nselect's default through a real way in (⌘,), the select's absence is asked\nthrough the select testkit, and the cover passes the project's name as given.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAA92YP05XWVZWCNNFS0G31R\nPurlis-Persona: steward\n\n* Tests read Settings' level by its id, through one helper per layer (#9999)\n\nA level's label now names what it edits after the level (\"Project purlis\"),\nso five e2e specs that matched the bare word timed out, and four window\ntests outside the PR's run set went red. Window tests read the level with\nsrc/settings/levels.testkit.ts, e2e specs with levelShown/pickLevel/\nuntilLevel in e2e/settings.ts: both by the radio's value, never its words.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAADFD6KAX7SRN52BVH6M8XD\nPurlis-Persona: steward\n\n* Settings remembers only a workspace it was named, held in state (#9999)\n\nApp.tsx read lastShownWorkspace (a ref) during render while an effect\nwrote it, and the effect stored the select's fallback (the focused or\nfirst workspace) as if it had been shown. The memory is now state,\nwritten where a workspace is named: an explicit entry, the select, a chip\nor a switcher's row.\n\nTests for the focused-then-first fallbacks, a fallback never remembered,\nand the switcher's workspace row at the Project level; the explicit ⌘,\ntest says it is one. A comment says why the lit chip's menu acts on the\nselect's workspace at Workspace.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAADFD6KAX7SRN52BVH6M8XD\nPurlis-Persona: steward\n\n* Review round: the e2e level helpers read a radio's value by its kind, and two more tests use the testkit (#9999)\n\nlevelShown/pickLevel share one selector and read an input's value or a\nrole=\"radio\" element's value attribute (a ?? never fell back, as an\ninput's value is never nullish). locate-project waits with untilLevel's\npick like the other specs. SettingsTab and ProjectLevel tests find level\nradios by id too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAADFD6KAX7SRN52BVH6M8XD\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image\n\nBy the update-baselines label (.github/workflows/stories-baselines.yml).\n\n* Put the Cover story baselines back as 3f8f9dc0 has them (step one of replacing the bot's 626930cd by copy)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKA8X9EWW4R77W2K71TDQA\nPurlis-Persona: steward\n\n* stories: Cover story baselines by blob from the bot's 626930cd (drawn in the pinned image)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKA8X9EWW4R77W2K71TDQA\nPurlis-Persona: steward\n\n* Format locate-project.e2e.ts\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAMPN7VVSR1C4F2F0GT24CB\nPurlis-Persona: steward\n\n* Settings asks: the palette under Settings lists settings rows and leaves for work rows; a group link stays (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n* Settings asks: a window case per asks-table row that leaves, and the dialogs Settings draws over itself (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n* Settings asks: pair a phone, a confirmation and a forge sign-in over Settings; a workspace pin leaves first (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n* Settings asks: the palette step of settings-search runs under Settings again; a changelog fragment (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n* Settings asks, review round: a project's row and the switcher retarget and close and move act in place from the palette under Settings; the workspace's rows at every level; a group row's id has one spelling (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n* Settings asks: a skill studio link to a group is heard going straight into Settings (#10001)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAASGD59WWHG5A438WQGHT7A\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-21T10:29:01Z",
+          "tree_id": "d5946a1cdee7f70220dc9e71d7ea3cd43011b4d5",
+          "url": "https://github.com/purlis/purlis/commit/0385e61431ec1584cd576c23d6721bbd3cbac833"
+        },
+        "date": 1797851592165,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.377735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.366, 0.376, 0.378, 0.384, 0.390 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3513415,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.318, 16.323, 16.351, 16.401, 16.549 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.51836700000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.886, 101.328, 101.518, 101.633, 101.931 ms"
           }
         ]
       }
