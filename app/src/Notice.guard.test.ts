@@ -950,6 +950,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 2,
     why: "Edit as TOML's own answer and refusal, inside Settings (NO-7, #1232)",
   },
+  "settings/Cover.tsx": {
+    count: 1,
+    why:
+      "the needs-you hand's new count, said aloud while Settings covers the question band " +
+      "(#10000, spec #9987 story 44): heard and never drawn; its way out is the hand",
+  },
   "settings/SettingsTab.tsx": {
     count: 1,
     why: "Settings' read refusal, inside its tab (NO-7, #1232)",

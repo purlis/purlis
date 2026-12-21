@@ -82,6 +82,7 @@ import { OPEN_LICENCES } from "./LicencesView";
 import {
   catalogue,
   catalogued,
+  CHAT_KEYBOARD,
   runsUnderSettings,
   OUTSIDE,
   perform,
@@ -166,7 +167,7 @@ import {
 } from "./TitleBarSwitch";
 import { slideTowards } from "./workspaceSlide";
 import { pinsChanged } from "./workspacePins";
-import type { Needing, Quiet } from "./NeedsYou";
+import type { Hand, Needing, Quiet } from "./NeedsYou";
 import { asksMoved, notSnoozed, useAsks } from "./asks";
 import { askedIn, handOf } from "./askedIn";
 import { useDockBadge } from "./dockBadge";
@@ -2679,14 +2680,32 @@ function App() {
     window.addEventListener("focusin", heard);
     return () => window.removeEventListener("focusin", heard);
   }, [projectSlot]);
+  /**
+   * **Where the keyboard goes as Settings is left** (#10000, spec #9987 § Keys and focus, story
+   * 45): back to the control that opened it, the last in the work to have the keyboard, if it is
+   * still in the project in front; else to that project's usual focus, its focused pane's chat or
+   * first control; else to a chat's input.
+   */
   const wasCovered = useRef(covered);
   useEffect(() => {
     const before = wasCovered.current;
     wasCovered.current = covered;
     if (!before || covered) return;
     const back = lastInTheWork.current;
-    if (back instanceof HTMLElement && back.isConnected && document.activeElement !== back)
-      back.focus({ preventScroll: true });
+    const slot = projectSlotNow.current;
+    if (back instanceof HTMLElement && slot?.contains(back) === true) {
+      if (document.activeElement !== back) back.focus({ preventScroll: true });
+      if (document.activeElement === back) return;
+    }
+    const pane = slot?.querySelector(".pane-frame[data-focused], .pane.focused");
+    const usual =
+      pane?.querySelector<HTMLElement>(`[${CHAT_KEYBOARD}] textarea`) ??
+      pane?.querySelector<HTMLElement>('[data-scope="view-frame"][data-part="root"]') ??
+      // Only what Tab reaches: an element of tabindex -1 is for a script to focus, never a
+      // place the keyboard is left on.
+      pane?.querySelector<HTMLElement>('button, [tabindex]:not([tabindex="-1"])') ??
+      slot?.querySelector<HTMLElement>(`[${CHAT_KEYBOARD}] textarea`);
+    usual?.focus({ preventScroll: true });
   }, [covered]);
 
   /** The rows the project strip draws. The same rows `catalogue` splices into the palette —
@@ -3177,6 +3196,12 @@ function App() {
   /** **The hand's number: the project in front's asks alone** (ADR 0121 amended 2026-11-12,
    *  decision 1). Each project tab counts its own, and the Dock badge every one. */
   const askedCount = asked === undefined ? undefined : handOf(asked, inFront);
+  /** What the needs-you hand counts: the asks, or the chats in the queue before they are read. */
+  const handCount = askedCount ?? needing.filter((one) => one.plane === inFront).length;
+  const hand = useMemo<Hand>(
+    () => ({ count: handCount, chats: askedCount === undefined }),
+    [handCount, askedCount],
+  );
   // The Dock badge is the total (#5999). A tab window says nothing of its own (#4768).
   useDockBadge(tabWindow === null ? asked : undefined);
   /** What a quit would end in every window: the main window is the one asked (`lifecycle.rs`),
@@ -3581,8 +3606,7 @@ function App() {
             sandbox={inFront !== undefined ? reports[inFront]?.sandbox : undefined}
             chats={ending}
             needing={{
-              count: askedCount ?? needing.filter((one) => one.plane === inFront).length,
-              chats: askedCount === undefined,
+              ...hand,
               quiet: everyQuiet,
               onInbox: pressHand,
             }}
@@ -3942,7 +3966,9 @@ function App() {
                       workspace: level === "workspace" ? settingsWorkspace : was.workspace,
                       link: undefined,
                     }));
-                    // Another level is a way into it: the keyboard goes to its nav (#1206).
+                    // Another level asked from elsewhere is a way in: the keyboard goes to the
+                    // heading (#10000). Picked on the switcher, by click or key, the switcher
+                    // takes it back as it is drawn, and the ask is satisfied there (R3).
                     enterSettings(
                       settingsPlace(
                         level,
@@ -3952,6 +3978,7 @@ function App() {
                     );
                   }}
                   onDone={leaveSettings}
+                  hand={inFront === undefined ? undefined : hand}
                   note={
                     settingsNoteShown !== undefined && (
                       <Notice
