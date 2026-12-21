@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797856924362,
+  "lastUpdate": 1797859740775,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82824,6 +82824,48 @@ window.BENCHMARK_DATA = {
             "value": 101.040205,
             "unit": "ms",
             "extra": "median of 5 runs: 100.156, 100.442, 101.040, 101.353, 103.442 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bd1877697def204c40b4477e3e1d52afde30a9fb",
+          "message": "The merge hold's floor readings are counted, not only timed (#10136) (#10154)\n\n* The merge hold's floor readings are counted, not only timed (#10136)\n\nA test-support seam counts the floor's fresh readings, so the hold's test\nasserts how many readings a large body costs whatever the machine's load,\nred without the keep. The timed comparison stays as a smoke check. Also\nnotes the counted large-body test's scope and tidies two doc comments.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABXYBXERVFM0QF2A5PH8T76\nPurlis-Persona: steward\n\n* Draw the guard oracle's whole public list on this pull request's run\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABXYBXERVFM0QF2A5PH8T76\nPurlis-Persona: steward\n\n* The guard oracle's whole-list run is done: remove its marker\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABXYBXERVFM0QF2A5PH8T76\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T12:41:03Z",
+          "tree_id": "65c7777d3779ff56bb90105336e03e0bd81bbdaf",
+          "url": "https://github.com/purlis/purlis/commit/bd1877697def204c40b4477e3e1d52afde30a9fb"
+        },
+        "date": 1797859730200,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5568425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.552, 0.557, 0.559, 0.574 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.304802000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.240, 16.263, 16.305, 16.350, 16.397 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.70382749999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.356, 100.829, 101.704, 101.818, 102.410 ms"
           }
         ]
       }
