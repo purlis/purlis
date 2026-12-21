@@ -2629,6 +2629,44 @@ fn an_exit_kept_for_an_earlier_start_stops_that_start_and_not_a_later_one() {
     assert!(scene.routes.sessions().exited.is_empty());
 }
 
+/// #10116: an exit counts the starts begun before its pending check looks, so a start that
+/// begins while the check is under way is not counted as begun before the exit, and its commit
+/// as that session keeps what it holds. The test holds `live`, which the check takes first, so
+/// the exit waits there holding `sessions` while the later start draws its number.
+#[test]
+fn a_start_that_begins_while_an_exits_pending_check_runs_is_not_stopped_by_that_exit() {
+    let scene = Scene::new();
+    let first = Path::new("/p/none");
+    let second = Path::new("/p/bare");
+    lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
+    let earlier = scene.routes.guard("chat-a", "run-a", first, None);
+
+    let later = std::thread::scope(|scope| {
+        let live = scene.routes.live();
+        let exit = scope.spawn(|| scene.routes.stop_session(5));
+        while scene.routes.sessions.try_lock().is_ok() {
+            std::thread::yield_now();
+        }
+        let mut live = Some(live);
+        let later = while_a_start_reads(
+            &scene,
+            second,
+            |routes| routes.guard("chat-b", "run-b", second, None),
+            || drop(live.take()),
+        );
+        exit.join().expect("the exit returns");
+        later
+    });
+
+    later.commit(5);
+    assert!(
+        kept_a_left_out(&scene, second),
+        "its start began after the exit: {:?}",
+        scene.routes.row(second)
+    );
+    drop(earlier);
+}
+
 #[test]
 fn a_run_started_again_with_nothing_recorded_stops_its_old_route() {
     let scene = Scene::new();

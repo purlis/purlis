@@ -16,7 +16,7 @@
 //!   [`ForgeRoutes::stop_project`]). **A program that exits before the commit** (its exit
 //!   arrives on another thread while the start is still opening the chat) is remembered, and the
 //!   commit then stops the route instead of keeping it.
-//! - **Per run** ([`ForgeRoutes::start`]): a run with recorded repos gets its own [`ForgeProxy`]
+//! - **Per run** ([`ForgeRoutes::guard`]): a run with recorded repos gets its own [`ForgeProxy`]
 //!   (its credential lookup is its project's), a sentinel, a folder of mode 0700 in the app's own
 //!   private root and, from the listener, a socket, an egress URL and a certificate authority.
 //!   A run's repos not being recorded any more stops the route that same run had before.
@@ -939,7 +939,7 @@ pub struct ForgeRoutes {
     root: PathBuf,
     helper_exe: PathBuf,
     seams: Seams,
-    /// Held by [`Self::start_for`] from the check of who a run belongs to to the insert of its
+    /// Held by [`Self::start_scoped`] from the check of who a run belongs to to the insert of its
     /// route, so the two are one step. The run's repos are read from the forge before it is
     /// taken (#8406). **Lock order: `starting`, then `sessions`, then `live`, then `left_out` or
     /// `reading`.** A lock may be skipped, never taken out of this order: [`Self::oldest_pending`]
@@ -1160,12 +1160,17 @@ impl ForgeRoutes {
     }
 
     /// A run starts. `None` when its project records no repo: there is nothing to proxy, and
-    /// nothing else is stopped for it. An error leaves nothing behind.
+    /// nothing else is stopped for it. An error leaves nothing behind. **Tests only** (#10116):
+    /// with no guard, nothing commits it, so a desktop start whose every repo was left out would
+    /// stay pending until its run stops. The app starts every route through [`Self::guard`] or a
+    /// runner's forward.
+    #[cfg(test)]
     pub fn start(&self, chat: &str, run: &str, project: &Path) -> io::Result<Option<RouteParams>> {
         self.start_for(chat, run, project, None, None)
             .map(Started::into_route)
     }
 
+    #[cfg(test)]
     fn start_for(
         &self,
         chat: &str,
@@ -1178,7 +1183,7 @@ impl ForgeRoutes {
         self.start_scoped(under_way, chat, run, project, peer, chain, None)
     }
 
-    /// [`Self::start_for`], with the route made for `only`, one repository as `(host, path)`,
+    /// A run starts, with the route made for `only`, one repository as `(host, path)`,
     /// where a Probe names one (#8288). `under_way` counts this start from before the caller's
     /// first read of the forge.
     #[allow(clippy::too_many_arguments)]
@@ -1696,7 +1701,7 @@ impl ForgeRoutes {
     /// the app that started it went with that app, so the app's own git had none for it
     /// ([`Self::git_route`]) and `purlis worktree push` was refused. A route this app already holds
     /// for the run is kept as it is, since the chat's sandbox may be wired to it; otherwise one is
-    /// started by [`Self::start_for`], through every gate a start's goes through (the recorded
+    /// started as [`Self::guard`] starts one, through every gate a start's goes through (the recorded
     /// repos, the pin, the person's sign-ins). The running program is handed nothing: it holds no
     /// sentinel of the new route, and its own git keeps what it had, so the guard says so
     /// ([`RouteGuard::leaves_its_program_without_a_route`]) and the chat is owed a restart on its
@@ -1777,12 +1782,14 @@ impl ForgeRoutes {
     /// ended: the program's exit arrives on its own thread, and the start commits afterwards
     /// ([`RouteGuard::commit`]), which then stops the route it was about to keep.
     pub fn stop_session(&self, session: u32) {
+        // Counted before the pending check looks (#10116): a start that draws its number while
+        // the check runs began after this exit, and its commit must not take the exit as its own.
+        let begun = self.starts_begun.load(Ordering::SeqCst);
         let run = {
             let mut sessions = self.sessions();
             let run = sessions.of_run.remove(&session);
             self.forget_told(&[session]);
             if run.is_none() && self.oldest_pending(&sessions).is_some() {
-                let begun = self.starts_begun.load(Ordering::SeqCst);
                 sessions.exited.insert(session, begun);
             }
             run
@@ -1922,7 +1929,7 @@ impl ForgeRoutes {
     /// caller's word. The link ([`RunnerLink`]) refuses an unpaired caller, a chat the pairing
     /// does not name for that runner, and a project it has none for; it knows no runs, so a
     /// `run` it has no project for is refused only by being unnamed. **A runner never takes
-    /// another route**: `start_for` refuses, under its lock, a `run` already live for another
+    /// another route**: a start refuses, under its lock, a `run` already live for another
     /// peer or for a desktop chat, so a runner cannot stop or replace it (a run of the same peer
     /// starting again replaces its own route). Its route stops with [`Self::stop`] or
     /// [`Self::stop_peer`].
