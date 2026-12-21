@@ -526,6 +526,96 @@ impl PerChat {
     }
 }
 
+/// **The app's log line for each read-here line a sandboxed chat kept while no app listened**
+/// (#9961, `purlis_core::secrets::readherespool`), as this app reads the spool of the project at
+/// `root` beside `socket`: as the project opens, and as it hears from a chat. Each line is the
+/// chat's claim, checked as one it hears live ([`kept_line`]) and worded as what the chat
+/// reported, never as something this app saw. A file that is not a line of that chat's is said
+/// and removed. Nothing is kept where the spool cannot be read; the next read tries again.
+pub(crate) fn read_here_kept(root: &std::path::Path, socket: &std::path::Path) {
+    use purlis_core::secrets::readherespool::{Heard, drain};
+    let ctx = Ctx::new(root, Env::from_process());
+    let read = drain(socket, &mut |heard| match heard {
+        Heard::Claim(read) => match kept_line(&ctx, &read) {
+            Ok(line) => tracing::warn!(
+                target: "purlis::vaults",
+                chat = read.chat,
+                vault = %read.vault,
+                keys = ?line.keys,
+                names_the_vault_does_not_hold = line.others,
+                "{}",
+                line.said,
+            ),
+            Err(why) => tracing::warn!(
+                target: "purlis::vaults",
+                chat = read.chat,
+                "purlis kept no log line for a read chat {} reported while no app listened: {why}",
+                read.chat,
+            ),
+        },
+        Heard::Rejected { chat, why } => tracing::warn!(
+            target: "purlis::vaults",
+            chat,
+            "a file in chat {chat}'s read-here folder was not a line of that chat's, so it was \
+             removed and not logged as its report: {why}",
+        ),
+    });
+    match read {
+        Ok(drained) if drained.dropped > 0 => tracing::warn!(
+            target: "purlis::vaults",
+            "purlis removed {} read-here folders of chats that have ended, with any lines they \
+             held unread",
+            drained.dropped,
+        ),
+        Ok(_) => {}
+        Err(why) => tracing::warn!(
+            target: "purlis::vaults",
+            "purlis could not read the chats' read-here spool ({why}); it is read again as it \
+             next hears from a chat or the project opens",
+        ),
+    }
+}
+
+/// What the log says of a read-here line a chat kept ([`read_here_kept`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct KeptLine {
+    /// The sentence, which says the chat reported it.
+    pub said: String,
+    /// The key names it named that the vault holds.
+    pub keys: Vec<String>,
+    /// How many others it named, not named here.
+    pub others: usize,
+}
+
+/// **`read`, a line a chat kept while no app listened, checked as a chat's claim** (#9961): the
+/// same checks as a line this app hears live ([`read_here_for_chat`]): at most
+/// [`purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST`] key names, each a key name, and a vault
+/// the project registers; then only the names that vault holds are named, and the rest counted.
+/// The chat need not be open: it may have ended since. Its persona is not said, since this app
+/// did not hold the chat when it read.
+pub(crate) fn kept_line(
+    ctx: &Ctx,
+    read: &purlis_core::hookwire::VaultReadHereAsk,
+) -> Result<KeptLine, String> {
+    names_a_line_may_carry(&read.keys)?;
+    if registry::vault(ctx, &read.vault).is_err() {
+        return Err("it names no vault this project registers".to_owned());
+    }
+    let (keys, others) =
+        purlis_core::secrets::brokered::names_the_vault_holds(ctx, &read.vault, &read.keys);
+    Ok(KeptLine {
+        said: format!(
+            "chat {} reported, in a line it kept while no app listened, that it read vault '{}' \
+             in its own process: no app took its secret exec, so the read ran where the chat's \
+             sandbox may deny the vault's storage. This is what the chat said, not something \
+             purlis saw",
+            read.chat, read.vault,
+        ),
+        keys,
+        others,
+    })
+}
+
 /// Answers `purlis secret list <vault>` for chat `chat` of `held` (qw385): the vault's key
 /// names, where the persona this app started the chat as may use it
 /// (`purlis_core::secrets::brokered::keys_for`, the authorisation a brokered `secret exec`

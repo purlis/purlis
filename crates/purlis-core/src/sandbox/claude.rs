@@ -810,6 +810,68 @@ impl Settings {
         out
     }
 
+    /// **These settings for a chat reporting on `socket` whose own read-here folder is `folder`**
+    /// (#9961, [`crate::secrets::readherespool`]): the whole read-here spool beside the socket
+    /// is denied to reads, to the sandbox and to the Read and Edit tools, so no chat lists or
+    /// reads another's folder; and the chat's own folder alone is read and written again
+    /// (`allowRead` wins over `denyRead`, and `allowWrite` names it), each under every name a
+    /// rule on it is written by.
+    ///
+    /// The spool is not put in `denyWrite`: Claude Code holds `denyWrite` over `allowWrite`, so
+    /// the chat's own folder could not be given back inside it. A chat at the full sandbox
+    /// writes nothing outside its own folders and what `allowWrite` names, so it writes no other
+    /// chat's folder; one whose folder holds the project's state folder, or one at the floor,
+    /// could only write into a folder whose name it cannot read, list or work out without that
+    /// chat's token, and a line it put there would not check under that chat's key. Without a
+    /// socket that is the project's own, the settings as they are.
+    pub fn spooling_reads_here(&self, socket: Option<&Path>, folder: Option<&Path>) -> Settings {
+        let mut out = self.clone();
+        let Some(spool) = socket.and_then(crate::secrets::readherespool::dir_for) else {
+            return out;
+        };
+        let mut push = |section: &str, key: &str, name: String| {
+            let list = &mut out.sandbox[section][key];
+            if !list.is_array() {
+                *list = json!([]);
+            }
+            if let Some(list) = list.as_array_mut()
+                && !list.contains(&json!(name))
+            {
+                list.push(json!(name));
+            }
+        };
+        for name in names_for(&spool) {
+            push("filesystem", "denyRead", name.display().to_string());
+        }
+        let own: Vec<String> = folder
+            .filter(|folder| folder.parent() == Some(spool.as_path()))
+            .map(|folder| {
+                names_for(folder)
+                    .iter()
+                    .map(|name| name.display().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for name in &own {
+            push("filesystem", "allowRead", name.clone());
+            push("filesystem", "allowWrite", name.clone());
+        }
+        for name in names_for(&spool) {
+            let name = name.display().to_string();
+            for rule in [
+                format!("Read(/{name})"),
+                format!("Read(/{name}/**)"),
+                format!("Edit(/{name})"),
+                format!("Edit(/{name}/**)"),
+            ] {
+                if !out.deny.contains(&rule) {
+                    out.deny.push(rule);
+                }
+            }
+        }
+        out
+    }
+
     /// These settings with `denied` denied too, after the compiled rules: each path as written
     /// and as the kernel names it where that differs, to the sandbox and to the Read and Edit
     /// tools, as [`settings`] writes the compiled ones. The manifests between the project root

@@ -7062,6 +7062,7 @@ impl Chats {
                     &purlis_core::sandbox::At {
                         cwd: chat.cwd.as_deref(),
                         hook_socket: socket.as_deref(),
+                        read_here: None,
                         confinement: confinement.as_ref(),
                         no_opt_out: false,
                         // purlis's own program as the start checked it (#1040).

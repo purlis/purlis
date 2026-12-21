@@ -49,6 +49,7 @@ pub mod onepassword;
 pub mod persons_own;
 pub mod plain_file;
 pub mod program;
+pub mod readherespool;
 pub mod reference;
 pub mod registry;
 pub mod run;
