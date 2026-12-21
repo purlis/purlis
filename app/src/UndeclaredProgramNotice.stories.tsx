@@ -4,7 +4,8 @@
 /**
  * **A program a chat's runner refused to run, which its persona declares no tool for** (#9736):
  * the Notice on the chat's pane with the line that declares it, where it goes, Copy the line and
- * Open Sandbox settings, and the same Notice where the core had no line to show. Drawn in every
+ * Open Sandbox settings, the same Notice where the core had no line to show, and the one that says
+ * only the Allow is left once the line is in place (#10050). Drawn in every
  * cell of the theme matrix, light and dark among them.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -22,6 +23,7 @@ const PSQL: UndeclaredProgram = {
   table: "[sandbox.personas.devops.tools]",
   file: "purlis.toml",
   dropped: [],
+  waits_for_the_allow: false,
 };
 
 function Pane({ undeclared }: { undeclared: UndeclaredProgram }) {
@@ -68,6 +70,22 @@ export const NoLineToShow: Story = {
   },
   play: async ({ canvas, userEvent }) => {
     await canvas.findByText(/did not run a program/);
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Open Sandbox settings" }),
+      "Tab reaches Open Sandbox settings",
+    );
+    expectFocusInSight();
+    await expect(canvas.queryByRole("button", { name: "Copy the line" })).toBeNull();
+  },
+};
+
+/** **Only the Allow is left** (#10050): the line is in place, so nothing to copy; Tab reaches
+ *  Open Sandbox settings first. */
+export const WaitsForTheAllow: Story = {
+  args: { undeclared: { ...PSQL, waits_for_the_allow: true } },
+  play: async ({ canvas, userEvent }) => {
+    await canvas.findByText(/only the Allow is left/);
     await userEvent.tab();
     await untilFocused(
       () => canvas.getByRole("button", { name: "Open Sandbox settings" }),

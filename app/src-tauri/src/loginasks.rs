@@ -1286,6 +1286,11 @@ fn pressed(
         &held.audit_then_record(network),
     );
     held.chats().asks_may_have_moved();
+    // Always keeps the persona's Allow after its line is written, which no watcher sees: a
+    // runner chat's Notice waiting for that Allow is read again (#10050).
+    if asked.press == Press::Always && answer.is_ok() {
+        held.noticed().project_moved(None);
+    }
     if let (Ok(Pressed::Done { .. }), Some(wait)) = (&answer, wait)
         && wait.pool.is_some()
     {
