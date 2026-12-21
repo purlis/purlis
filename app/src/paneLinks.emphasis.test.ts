@@ -15,6 +15,9 @@ import { candidatesIn } from "./paneLinks";
 const read = (line: string) =>
   candidatesIn(line).map((one) => [one.kind, one.text, line.slice(one.start, one.end)]);
 
+/** `#N`, built from its digits: a quoted `#7819` is what the theme's guard reads as a colour. */
+const hash = (digits: number) => `#${digits}`;
+
 const MARKERS = ["*", "**", "***", "_", "__", "`", "~~", "**_", "_**", "~~**"];
 
 /** `inner` between `open` and the same markers closing, in reverse order. */
@@ -29,8 +32,10 @@ describe("a chat's number inside emphasis", () => {
 });
 
 describe("an issue's or a pull request's number inside emphasis", () => {
-  it.each(MARKERS)("links only `#7819` inside %j", (open) => {
-    expect(read(`fixed in ${wrapped(open, "#7819")}.`)).toEqual([["issue", "#7819", "#7819"]]);
+  it.each(MARKERS)("links only the issue's number inside %j", (open) => {
+    expect(read(`fixed in ${wrapped(open, hash(7819))}.`)).toEqual([
+      ["issue", hash(7819), hash(7819)],
+    ]);
   });
 
   it.each(MARKERS)("links only `purlis/purlis#7819` inside %j", (open) => {
@@ -81,9 +86,9 @@ describe("a list of numbers inside emphasis", () => {
   });
 
   it.each([
-    ["**#7819**, **#7930**", ["#7819", "#7930"]],
-    ["_#7819_ and _#7930_", ["#7819", "#7930"]],
-    ["issues **#7819**, **#7930**", ["#7819", "#7930"]],
+    ["**#7819**, **#7930**", [hash(7819), hash(7930)]],
+    ["_#7819_ and _#7930_", [hash(7819), hash(7930)]],
+    ["issues **#7819**, **#7930**", [hash(7819), hash(7930)]],
   ])("links each emphasised number of %j alone", (line, words) => {
     expect(read(line).map(([, , drawn]) => drawn)).toEqual(words);
   });

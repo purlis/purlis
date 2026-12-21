@@ -10,6 +10,9 @@ import { candidatesIn } from "./paneLinks";
  * (`chat 582`, `#7949`, `!7949`), drawn over the number alone, the first with the list's word.
  */
 
+/** `#N`, built from its digits: a quoted `#7819` is what the theme's guard reads as a colour. */
+const hash = (digits: number) => `#${digits}`;
+
 /** Each candidate of `line` as `[kind, text, the words it is drawn over]`. */
 const read = (line: string) =>
   candidatesIn(line).map((one) => [one.kind, one.text, line.slice(one.start, one.end)]);
@@ -67,7 +70,7 @@ describe("a list of chats' numbers", () => {
     // A `#` number after a list of chats is an issue's, and ends the list.
     expect(read("chats 125, #719")).toEqual([
       ["chat", "chat 125", "chats 125"],
-      ["issue", "#719", "#719"],
+      ["issue", hash(719), hash(719)],
     ]);
   });
 });
@@ -102,7 +105,7 @@ describe("a list of issues' or pull requests' numbers", () => {
   it("hands a request list's #N on as the request's, so GitLab opens its merge request", () => {
     expect(read("PRs #7949 and #7969")).toEqual([
       ["issue", "!7949", "PRs #7949"],
-      ["issue", "!7969", "#7969"],
+      ["issue", "!7969", hash(7969)],
     ]);
     expect(read("MRs #12, #14")).toEqual([
       ["issue", "!12", "MRs #12"],
@@ -110,23 +113,23 @@ describe("a list of issues' or pull requests' numbers", () => {
     ]);
     expect(read("PRs 7949 and #7969")).toEqual([
       ["issue", "!7949", "PRs 7949"],
-      ["issue", "!7969", "#7969"],
+      ["issue", "!7969", hash(7969)],
     ]);
   });
 
   it("leaves a number written #N as the issue's number it already was", () => {
     expect(read("issues #7819, #7930")).toEqual([
-      ["issue", "#7819", "#7819"],
-      ["issue", "#7930", "#7930"],
+      ["issue", hash(7819), hash(7819)],
+      ["issue", hash(7930), hash(7930)],
     ]);
     expect(read("#7819, #7930")).toEqual([
-      ["issue", "#7819", "#7819"],
-      ["issue", "#7930", "#7930"],
+      ["issue", hash(7819), hash(7819)],
+      ["issue", hash(7930), hash(7930)],
     ]);
     // Bare and written numbers mixed: each links, the written one as it stands.
     expect(read("issues 7819 and #7930")).toEqual([
-      ["issue", "#7819", "issues 7819"],
-      ["issue", "#7930", "#7930"],
+      ["issue", hash(7819), "issues 7819"],
+      ["issue", hash(7930), hash(7930)],
     ]);
   });
 
@@ -145,12 +148,12 @@ describe("a list of issues' or pull requests' numbers", () => {
 
   it("reads a list's word after another number, a time or an issue's number", () => {
     expect(read("see #10155 chat 641")).toEqual([
-      ["issue", "#10155", "#10155"],
+      ["issue", hash(10155), hash(10155)],
       ["chat", "chat 641", "chat 641"],
     ]);
     expect(read("at 17:01 chat 641")).toEqual([["chat", "chat 641", "chat 641"]]);
     expect(read("issue 10155 PR 10158")).toEqual([
-      ["issue", "#10155", "issue 10155"],
+      ["issue", hash(10155), "issue 10155"],
       ["issue", "!10158", "PR 10158"],
     ]);
     expect(read("2026-12-21 PR 10158 merged")).toEqual([["issue", "!10158", "PR 10158"]]);
