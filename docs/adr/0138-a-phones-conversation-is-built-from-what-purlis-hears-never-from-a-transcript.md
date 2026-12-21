@@ -1,6 +1,9 @@
 # A phone's conversation is built from what purlis hears, never from a transcript
 
-Status: **proposed** (2026-12-21), for the operator to rule on. Ticket #9917; the read it
+Status: **accepted** (2026-12-21) by the operator, who ruled: accept the recommended plan. The
+conversation is a turn record built from what purlis hears, masked with `forphone`, kept in
+memory per run and never read from a harness transcript file; the first version holds at every
+level, with the limits as written. Ticket #9917; the read it
 decides the source of is #10104 (client protocol 1.5). It leans on
 [ADR 0073](0073-a-harness-is-declared-as-data-and-a-chat-runs-it-at-one-of-three-levels.md)
 (three levels), [ADR 0076](0076-a-run-moves-only-by-a-named-cause-and-a-chats-state-is-read-from-its-runs.md)
@@ -70,7 +73,7 @@ they are in the harness's format and place, and a harness may move or delete the
 weakens the phone's read rule: a transcript holds what earlier runs and tools saw, not only what
 came through purlis since the chat's start.
 
-## The decision proposed
+## The decision
 
 **A phone's conversation is the turn record: what purlis hears through each harness's hooks, its
 level-3 protocol, and its own acts and records. purlis never reads a harness's transcript file
