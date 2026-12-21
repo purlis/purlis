@@ -419,7 +419,7 @@ pub(crate) fn read_here_where(
         // The app is there and said no: nothing is kept to be read as if it had been away.
         Ok(_) => false,
         Err(_) => {
-            kept_for_the_app(Path::new(&socket), token.as_ref(), &read);
+            kept_for_the_app(ctx, Path::new(&socket), token.as_ref(), read);
             false
         }
     }
@@ -430,11 +430,17 @@ pub(crate) fn read_here_where(
 /// names the folder and signs the line, and only where the socket is the project's own. A line
 /// that cannot be kept is lost, as it was before, and the command goes on: the read is the
 /// command's, and nothing about it waits on the log.
+///
+/// **Only the names the vault holds are kept** ([`names_the_vault_holds`]), as the app names only
+/// those of a line it hears: a name the chat was given may be a value pasted where a key belongs,
+/// and a file on disk keeps it where a line on the socket does not. Where the vault's names
+/// cannot be read here, none is kept, and the line still says which vault was read.
 #[cfg(unix)]
 fn kept_for_the_app(
+    ctx: &Ctx,
     socket: &Path,
     token: Option<&crate::hookwire::ChatToken>,
-    read: &crate::hookwire::VaultReadHereAsk,
+    mut read: crate::hookwire::VaultReadHereAsk,
 ) {
     let Some(token) = token else {
         return;
@@ -442,7 +448,8 @@ fn kept_for_the_app(
     let Some(folder) = super::readherespool::folder_for(socket, token) else {
         return;
     };
-    let _ = super::readherespool::append(&folder, token, read);
+    read.keys = names_the_vault_holds(ctx, &read.vault, &read.keys).0;
+    let _ = super::readherespool::append(&folder, token, &read);
 }
 
 /// Where there is no unix socket there is no app to tell.

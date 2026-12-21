@@ -9163,7 +9163,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   "mac": "<64 hex>"}` and a newline. `mac` is the spool's own MAC under that key over the chat
   number, `seq` and `key`, then `purlis read-here line v1` and a newline, then `line`'s bytes.
   A line holds the chat's number, the vault and key names only, never a value: at most 64 names,
-  each a key name. At most 32 names in a folder, each file at most 16 KiB.
+  each a key name the vault holds as the chat reads it (a name it does not hold may be a value
+  pasted where a key belongs, so it is left out). At most 32 names in a folder, each file at most
+  16 KiB.
 - **Status:** **internal** — written by `purlis secret exec` in a sandboxed chat of the same
   build, read by the app.
 - **Tier:** Clone state, transient — each line is removed as the app reads it, at the next open

@@ -14,9 +14,12 @@ app.
   the chat's token, as the hook spool's key is. Only what holds the token, or the key the app
   keeps for it, can name the folder. Beside a socket that is not the project's own, nothing is
   kept.
-- **Names and counts only.** A kept line is exactly the line the chat would have sent: its
-  number, the vault and the key names, never a value. It is signed with the chat's spool key over
-  a label of its own, so it is never taken for a hook line or a queued message.
+- **Names only, never a value.** A kept line is the line the chat would have sent, with its
+  number, the vault and the key names, but it keeps only the names the vault holds. The app names
+  only those of a line it hears live. A name the vault does not hold may be a value pasted where a
+  key belongs, and a file on disk would keep it. Where the chat cannot read the vault's names, it
+  keeps none, and the line still says which vault was read. It is signed with the chat's spool key
+  over a label of its own, so it is never taken for a hook line or a queued message.
 - **Bounded on write and on read.** A folder holds at most 32 lines, each at most 16 KiB. One past
   either is refused as it is written. The app reads no more than that of a folder, however it came
   to hold more, and removes the rest unread. Both limits protect the app's log and are never
