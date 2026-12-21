@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { SETTINGS_GROUPS, widensReach } from "./catalogue";
+import { appliesAtStart, SETTINGS_GROUPS, widensReach } from "./catalogue";
 import { youGroups } from "./you";
 
 /**
@@ -108,6 +108,7 @@ describe("the catalogue of Settings groups", () => {
       SETTINGS_GROUPS.you.map((one) => {
         const kept: Partial<typeof one> = { ...one };
         delete kept.widensReach;
+        delete kept.startsOnly;
         return kept;
       }),
     ).toEqual(
@@ -143,6 +144,31 @@ describe("the catalogue of Settings groups", () => {
     expect(widensReach("you.accounts.forges")).toBe(true);
     expect(widensReach("you.editor")).toBe(false);
     expect(widensReach("nowhere.at.all")).toBe(false);
+  });
+
+  it("marks the groups a chat takes only at its start, and finds a page's by its group (#10002)", () => {
+    const marked = Object.values(SETTINGS_GROUPS)
+      .flat()
+      .filter((one) => one.startsOnly === true)
+      .map((one) => one.id);
+    // Project › Sandbox and its pages, the sandbox level, the harness a chat starts on and
+    // profiles (spec #9987 § Back to the chat): each one's own text says a change reaches a
+    // chat from its next start.
+    expect(marked.sort()).toEqual(
+      [
+        "project.harness",
+        "project.sandbox",
+        "project.sandbox.mine",
+        "project.sandbox.network",
+        "project.sandbox.personas",
+        "project.sandbox.yours",
+        "you.profiles",
+      ].sort(),
+    );
+    expect(appliesAtStart("project.harness.profile.alt")).toBe(true);
+    expect(appliesAtStart("project.general")).toBe(false);
+    expect(appliesAtStart("you.accounts")).toBe(false);
+    expect(appliesAtStart("nowhere.at.all")).toBe(false);
   });
 
   it.each(["project", "workspace"] as const)(

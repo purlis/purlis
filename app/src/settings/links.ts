@@ -106,6 +106,11 @@ export function linkedGroup(place: string): string | undefined {
   return was?.setting === undefined ? undefined : was.group;
 }
 
+/** The group `place` shows now, picked or linked; `undefined` before either. */
+export function groupShownAt(place: string): string | undefined {
+  return shown.get(place)?.group;
+}
+
 /** The setting the last link to `place` named, until a tab has focused it. */
 export function linkedSetting(place: string): string | undefined {
   return shown.get(place)?.setting;
