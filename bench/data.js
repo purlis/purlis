@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797834360285,
+  "lastUpdate": 1797840412791,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -82278,6 +82278,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5116175,
             "unit": "ms",
             "extra": "median of 5 runs: 100.000, 100.820, 101.512, 101.730, 102.567 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6b85308cb680aa7bfd8d00cec8e025c50b352e78",
+          "message": "The families draw what the phone design needs: touch size, a row one step in, a row's swipe, a sheet, the large title (#10114)\n\n* The families draw what the phone design needs: a touch size, a row one step in, a row's swipe, a sheet and the large title (#10100)\n\nA field and a select take the touch size, at least 44 at any text size. A\nlist row takes level 2, standing under the row above it on the tree's\nguide, and menuActions: its menu, whose actions a finger also runs by\nswiping the row past its point, with a long press for the menu. The\ndialog family takes the sheet size, on the screen's bottom edge with\ntouch answers. The core's type scale takes an eighth step,\nfont-size.2xl, worn only by the new large title role.\n\nRefs #10100\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKZGE6FDK08DVVH41VWCAK\nPurlis-Persona: steward\n\n* A key pressed just after a swipe runs its row's press, and the sheet's field is looked for once it has risen (#10100)\n\nA swipe's lift is no press on its row, but the mark that said so stayed\nfor half a second, so Enter on that row in that time ran nothing. Any\nkey now takes the mark away. The sheet's story asked for its field in\nsight while the sheet was still rising.\n\nRefs #10100\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKZGE6FDK08DVVH41VWCAK\nPurlis-Persona: steward\n\n* A sheet's answers share its width, and the pictures of the new stories (#10100)\n\nThe sheet's button row was only as wide as its answers, so each answer\nshrank to its narrowest and Send reply broke onto two lines. The row\nnow spans the sheet, and the story checks that each answer takes more\nthan a third of it. The touch field's story gives its button the room\nits words need. Pictures are from this pull request's stories run\n50693163851; the sheet's and the touch field's are left for the next.\n\nRefs #10100\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKZGE6FDK08DVVH41VWCAK\nPurlis-Persona: steward\n\n* The pictures of a sheet and of a touch field beside its button (#10100)\n\nFrom this pull request's stories run 50695827455.\n\nRefs #10100\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAAKZGE6FDK08DVVH41VWCAK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T05:51:54Z",
+          "tree_id": "9aa3451ae58d258cf26c06b777fca4922d057677",
+          "url": "https://github.com/purlis/purlis/commit/6b85308cb680aa7bfd8d00cec8e025c50b352e78"
+        },
+        "date": 1797840394231,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3752995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.365, 0.370, 0.375, 0.379, 0.389 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4283315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.285, 16.352, 16.428, 16.433, 16.535 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1997475,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.552, 101.647, 102.200, 102.269, 103.076 ms"
           }
         ]
       }
