@@ -824,9 +824,15 @@ use crate::view::{Limits, Views};
 /// phone's mark of an ask is pushed to a window's link of 1.120 or later that holds its project
 /// ([`Pushed::MarkForAPhone`]), which keeps it in the project's records and answers with
 /// [`Command::PhoneMarked`]. A host with no such window refuses the phone's mark.
+///
+/// 1.121 has the window's summary say what a phone's Chats tab shows of each open chat
+/// (#10098, [`crate::phones::PhoneSummary::about`]): its workspace, the chat that started it,
+/// whether it is a task, its persona and harness, and, only where a phone may read the chat, its
+/// last line and its branch, each masked. A host before 1.121 reads the summary without it, and
+/// a window before it sends none, so its phones are told nothing of it.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 120,
+    minor: 121,
 };
 
 /// The version whose host tells the window whether the person is at a phone (#9757).

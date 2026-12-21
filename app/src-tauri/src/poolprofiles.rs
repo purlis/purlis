@@ -2808,7 +2808,8 @@ fn another_cluster_version(pool: &str, why: &str, theirs: &str, ours: &str) -> S
 
 /// **Pool `pool`'s runner, where it runs this desktop's purlis**: one that runs another holds no
 /// sign-in to what drives it (#4043), and has no sign-out of purlis's own, so it is refused in
-/// words, with Open in terminal the way to sign in there.
+/// words, with Open in terminal the way to sign in there. One an update kept, whose image says
+/// this build's runner contract, is driven as this desktop's own (#10066).
 fn this_desktops_runner(config: &Path, pool: &str) -> Result<purlis_core::runners::Kept, String> {
     let runner = purlis_core::runners::runner_for(config, pool).map_err(|why| why.to_string())?;
     let machine = Machine::here(config)?;

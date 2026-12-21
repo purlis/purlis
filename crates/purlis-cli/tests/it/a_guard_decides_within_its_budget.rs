@@ -84,9 +84,9 @@ impl Here {
     /// [`Self::answer`] with the budget lifted to [`PATIENCE`]: for the tests of what the guard
     /// decides about an ordinary large body, which say nothing about how fast it decides. The
     /// test binary is a debug build on a runner running these tests side by side, so any budget
-    /// that wall clock could reach would make the verdict depend on the machine's load. How fast
-    /// the guard itself decides on such a body is held on the CPU, where load does not move it,
-    /// by purlis-core's `an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading`.
+    /// that wall clock could reach would make the verdict depend on the machine's load. What the
+    /// guard itself reads of such a body is counted, where load does not move it, by
+    /// purlis-core's `an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading`.
     /// The budget itself is held by the tests that force it (a debug build only reads this knob).
     fn answer_patiently(
         &self,

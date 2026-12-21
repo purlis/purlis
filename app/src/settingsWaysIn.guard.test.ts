@@ -41,7 +41,7 @@ describe("the ways into Settings", () => {
   /**
    * **No way in opens a Settings tab** (#10011): Settings is shown over the window, never as a
    * tab, so nothing makes a Settings view. `tabs.ts` alone names one, to put none back at a
-   * launch and to keep the rename tables until the core's rename arms go (spec #9987, T9).
+   * launch.
    */
   it("open no Settings tab: nothing makes a Settings view", () => {
     const MAKES =

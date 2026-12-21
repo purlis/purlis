@@ -110,6 +110,7 @@ export function SettingsTab({
   workspace,
   level = "you",
   onLevelChange,
+  projectName,
 }: {
   /** The project the tab is in; without one only You is offered. */
   plane?: PlaneId;
@@ -117,7 +118,18 @@ export function SettingsTab({
   workspace?: string;
   level?: Level;
   onLevelChange?: (level: Level) => void;
+  /** **What the person calls the project**: given, the level labels carry the names of what
+   *  each level edits, "Project ‹project›" and "Workspace ‹workspace›" (spec #9987 story 29). */
+  projectName?: string;
 }) {
+  const named = (one: LevelOffer): LevelOffer =>
+    projectName === undefined
+      ? one
+      : one.id === "project"
+        ? { ...one, label: `${one.label} ${projectName}` }
+        : one.id === "workspace" && workspace !== undefined
+          ? { ...one, label: `${one.label} ${workspace}` }
+          : one;
   // With no project open, Project and Workspace are offered out of reach, and say why (spec
   // #9987 story 79): the same Settings as with one, at You.
   const offered: readonly LevelOffer[] =
@@ -130,7 +142,7 @@ export function SettingsTab({
             one.id === "you" ||
             one.id === "project" ||
             (one.id === "workspace" && workspace !== undefined),
-        );
+        ).map(named);
   const at = offered.some((one) => one.id === level && one.unavailable === undefined)
     ? level
     : "you";

@@ -150,8 +150,8 @@
 
 /* ---------------------------------------------------------------------------------------------
    Sizes: sm 24, md 28, lg 32 at the default text size and density (#2793, #2877), as the text
-   input's. One size per row. sm's floor is 24 CSS px, as the text input's and the button's
-   (#3250, WCAG 2.5.8).
+   input's, and touch, at least 44, the phone's (#10100). One size per row. sm's floor is 24 CSS
+   px, as the text input's and the button's (#3250, WCAG 2.5.8).
    --------------------------------------------------------------------------------------------- */
 
 [data-scope="select"][data-part="root"][data-size="sm"],
@@ -165,6 +165,14 @@
 [data-scope="select"][data-part="root"][data-size="lg"],
 [data-scope="combobox"][data-part="root"][data-size="lg"] {
   block-size: calc(var(--size-control) + var(--space-2));
+  padding-inline: var(--space-5) var(--space-4);
+}
+
+/* **touch** (#10100): a finger's, at least 44 CSS px tall whatever the text size and density, as
+   the text input's and the button's touch are, so a filter beside a search is one height. */
+[data-scope="select"][data-part="root"][data-size="touch"],
+[data-scope="combobox"][data-part="root"][data-size="touch"] {
+  block-size: max(44px, var(--size-control));
   padding-inline: var(--space-5) var(--space-4);
 }
 

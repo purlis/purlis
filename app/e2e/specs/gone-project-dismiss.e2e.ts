@@ -9,7 +9,7 @@ import { anEmptyRecord, copyFixturePlane } from "../harness.js";
 import { closeProject } from "../opening.js";
 import { PROJECTS, ask, inFront, openFromTheStrip } from "../switching.js";
 import { ALL_WORKSPACES } from "../titleBarWorkspaces.js";
-import { leaveSettings, pressCommandComma, untilSettingsShows } from "../settings.js";
+import { leaveSettings, pressCommandComma, untilSettingsShows, untilLevel } from "../settings.js";
 
 /**
  * **A dismissed "project gone" line stays dismissed for the run, and Locate… lets it go**
@@ -37,7 +37,6 @@ import { leaveSettings, pressCommandComma, untilSettingsShows } from "../setting
  * the store's entries forgotten, and the launch's project put back in front.
  */
 
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 const OPEN_ONE = `${PROJECTS} button[aria-label="Open a project…"]`;
 const PATH_BOX = '[data-setting="open-by-path"] input';
 
@@ -242,23 +241,7 @@ describe("a dismissed project-gone line", function () {
     // Located in Settings › You › This machine, with the launch's project in front.
     await pressCommandComma();
     await untilSettingsShows();
-    await browser.execute((selector: string) => {
-      [...document.querySelectorAll<HTMLElement>(`${selector} input[type="radio"]`)]
-        .find((one) => one.closest("label")?.textContent?.trim() === "You")
-        ?.click();
-    }, LEVEL);
-    await browser.waitUntil(
-      async () =>
-        browser.execute(
-          (selector: string) =>
-            document
-              .querySelector(`${selector} input[type="radio"]:checked`)
-              ?.closest("label")
-              ?.textContent?.trim() === "You",
-          LEVEL,
-        ),
-      { timeout: 30_000, timeoutMsg: "Settings never came to the You level" },
-    );
+    await untilLevel("you", { pick: true });
     await browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>('nav[aria-label="Groups"] button')]
         .find((one) => one.textContent?.trim() === "This machine")

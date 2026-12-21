@@ -11,6 +11,8 @@
  *   recorded frames.
  * - **Names, finished work and the person's marks come in the snapshot** (protocol 1.2, #9913).
  *   The layout draws each only where the home reports it.
+ * - **What the Chats tab needs comes on each chat and ask, and the projects and the computer's
+ *   name in the snapshot** (protocol 1.4, #10098), each optional. No screen draws them yet.
  * - **A read is masked by the home, or not shown** ({@link Read}): no screen here can be handed
  *   text the home could not mask, so none has to judge it.
  * - **A change comes as its hunks with a few lines around each**, never a file whole
@@ -49,6 +51,8 @@ export interface Ask {
   since?: number;
   expires?: number;
   timed_out?: number;
+  /** The chat that asks, by its id (protocol 1.4). */
+  ask_chat?: string;
 }
 
 /** One chat of the home. */
@@ -64,6 +68,36 @@ export interface Chat {
   name?: string;
   /** Its project's name (protocol 1.2). */
   project_name?: string;
+  /** The workspace it works in, by the name it is filed under (protocol 1.4, #10098): none at
+   *  the project's root. No screen draws these yet. */
+  workspace?: string;
+  /** That workspace's name, masked (protocol 1.4). */
+  workspace_name?: string;
+  /** The chat that started it, by its id (protocol 1.4). */
+  parent?: string;
+  /** Whether it is a task, which owes the chat that started it a report (protocol 1.4). */
+  kind?: "chat" | "task";
+  /** Its Chat state, as the window's mark has it (protocol 1.4, ADR 0121). A word the phone
+   *  does not know is drawn as `state` says. */
+  chat_state?: string;
+  /** When it last did something, in the home's time (protocol 1.4). */
+  last?: number;
+  /** The first line of what it said last, masked (protocol 1.4). */
+  line?: string;
+  /** Its persona and its harness, by name (protocol 1.4). */
+  persona?: string;
+  harness?: string;
+  /** The branch of its own it works on, masked (protocol 1.4). */
+  branch?: string;
+  /** How much that branch changed (protocol 1.4). */
+  changed?: { files: number; added: number; removed: number };
+}
+
+/** A project a window of the home shows (protocol 1.4). */
+export interface Project {
+  project: string;
+  /** Its name, masked. */
+  name?: string;
 }
 
 /** What the home holds, at one revision. */
@@ -80,6 +114,10 @@ export interface Snapshot {
   finished?: Finished[];
   /** The person's marks: `quiet` may end by itself, at `until` (protocol 1.2). */
   marks?: Marks;
+  /** Each project a window of the home shows, with or without a chat (protocol 1.4). */
+  projects?: Project[];
+  /** The computer's name, as the person named it there (protocol 1.4). */
+  home_name?: string;
 }
 
 /** A chat that finished a turn and waits for the person. */
@@ -100,11 +138,37 @@ export interface Marks {
   seen?: { project: string; ask: string }[];
 }
 
+/** **An answer this phone keeps for a day** (#9765): a Deny or a reply, made with or without
+ *  signal, waiting to be sent, or with what it came to. Bound to the ask by its digest. */
+export interface KeptAnswer {
+  action: string;
+  project: string;
+  chat: number;
+  ask: string;
+  digest: string;
+  /** The answer's words, and the ask's, on one line each. */
+  label: string;
+  says: string;
+  /** What it came to, once the computer said, or once its day passed. */
+  acted?: Acted;
+}
+
 /** Everything the layout draws. */
 export interface Shown {
   snapshot: Snapshot;
   /** Whether the computer is reached now. Where it is not, the snapshot is the last one read. */
   reached: boolean;
+  /** The answers this phone keeps for a day, oldest first, where it keeps any. */
+  answers?: KeptAnswer[];
+}
+
+/** The answer kept for `ask` as it is shown now, where there is one: the one still waiting, or
+ *  else the latest that has what it came to. */
+export function keptFor(ask: Ask, answers: readonly KeptAnswer[] = []): KeptAnswer | undefined {
+  const same = answers.filter(
+    (kept) => kept.project === ask.project && kept.ask === ask.ask && kept.digest === ask.digest,
+  );
+  return same.find((kept) => kept.acted === undefined) ?? same[same.length - 1];
 }
 
 /** The acts this layout makes. A stop and a message name the run they were made in, and a

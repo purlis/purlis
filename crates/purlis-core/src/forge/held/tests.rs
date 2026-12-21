@@ -880,7 +880,10 @@ fn gitlab_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Valu
                 branch("mixed", true, '7'),
             ]),
         )),
-        ("GET", "projects/acme%2Fapp/protected_branches?per_page=100") => Some((
+        ("GET", "projects/acme%2Fapp/protected_branches?per_page=100&page=2") => {
+            Some((200, json!([])))
+        }
+        ("GET", "projects/acme%2Fapp/protected_branches?per_page=100&page=1") => Some((
             200,
             json!([
                 rule("main", json!([level(40)])),
@@ -975,7 +978,7 @@ fn a_gitlab_forge_whose_rules_cannot_be_read_vouches_for_nothing() {
     let (forge, _, _) = build(
         Kind::GitLab,
         |method, path, call| match path {
-            "projects/acme%2Fapp/protected_branches?per_page=100" => {
+            "projects/acme%2Fapp/protected_branches?per_page=100&page=1" => {
                 Some((403, json!({"message": "403 Forbidden"})))
             }
             _ => gitlab_protection(method, path, call),
@@ -993,7 +996,7 @@ fn a_gitlab_page_of_a_hundred_protected_branch_rules_vouches_for_nothing() {
     let (forge, _, _) = build(
         Kind::GitLab,
         |method, path, call| match path {
-            "projects/acme%2Fapp/protected_branches?per_page=100" => {
+            "projects/acme%2Fapp/protected_branches?per_page=100&page=1" => {
                 let mut rules = vec![json!({"name": "m75-policy",
                     "push_access_levels": [{"access_level": 40}]})];
                 rules.extend((1..100).map(|n| {
@@ -1007,6 +1010,42 @@ fn a_gitlab_page_of_a_hundred_protected_branch_rules_vouches_for_nothing() {
         vec![],
     );
     assert!(forge.protected_tips(&repo("acme/app")).is_err());
+}
+
+/// **Where GitLab's rules end is its `x-next-page` to say** (#10046): a host may serve fewer
+/// rules a page than the 100 asked. Here it serves `m75-policy`'s own rule, for maintainers,
+/// alone on the first page, and an `m*` wildcard that lets developers push on the second: the
+/// branch does not vouch. A reader that took the short first page as the whole list vouched for
+/// it. The host answers the rules' first page whether or not the read names a page.
+#[test]
+fn a_gitlab_wildcard_on_a_later_page_of_rules_keeps_a_branch_from_vouching() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, call| {
+            let maintainers = json!([{"access_level": 40, "user_id": null, "group_id": null}]);
+            let developers = json!([{"access_level": 30, "user_id": null, "group_id": null}]);
+            let rule = |name: &str, push: &Value| {
+                json!({"name": name, "push_access_levels": push,
+                       "merge_access_levels": maintainers.clone()})
+            };
+            match path {
+                "projects/acme%2Fapp/protected_branches?per_page=100"
+                | "projects/acme%2Fapp/protected_branches?per_page=100&page=1" => {
+                    Some((200, json!([rule("m75-policy", &maintainers)])))
+                }
+                "projects/acme%2Fapp/protected_branches?per_page=100&page=2" => {
+                    Some((200, json!([rule("m*", &developers)])))
+                }
+                "projects/acme%2Fapp/protected_branches?per_page=100&page=3" => {
+                    Some((200, json!([])))
+                }
+                _ => gitlab_protection(method, path, call),
+            }
+        },
+        vec![],
+    );
+    let vouchers = forge.protected_tips(&repo("acme/app")).unwrap();
+    assert!(!vouchers.contains(&sha('5')), "{vouchers:?}");
 }
 
 #[test]

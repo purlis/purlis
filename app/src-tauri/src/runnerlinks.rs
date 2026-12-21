@@ -639,7 +639,8 @@ pub fn relaying(
         let machine = machine()?;
         // A pool's runner, or one of its runners that drains (`<pool>/<runner>`, #2865).
         let kept = docker_reaches(&machine.config, pool)?;
-        // A runner of another version than this desktop's is said, every time (#2749).
+        // A runner of another version than this desktop's is said, every time (#2749), unless it
+        // keeps this build's runner contract, as a runner an update kept does (#10066).
         if let Some(behind) = behind(&machine, &kept) {
             tracing::warn!("purlis: pool {pool}: {behind}");
         }
@@ -766,21 +767,57 @@ pub fn desktop_version() -> &'static str {
 }
 
 /// **How `kept`'s version stands against this desktop's** (#2749), in a sentence, where it is
-/// another, or could not be read; `None` where it is this desktop's own.
+/// another, or could not be read; `None` where it is this desktop's own, or another whose image
+/// says this build's runner contract, which an update keeps and purlis drives as its own
+/// (#10066).
 pub fn behind(machine: &Machine, kept: &Kept) -> Option<String> {
-    let ours = desktop_version();
-    match version_of(machine, kept) {
+    how_it_stands(
+        kept.name(),
+        version_of(machine, kept),
+        || contract_of(machine, kept),
+        desktop_version(),
+    )
+}
+
+/// **[`behind`]'s answer for runner `name`**, whose purlis is `theirs` and whose image says the
+/// runner contract `contract` asks, where this desktop runs `ours`. The contract is asked only of
+/// a runner of another version.
+fn how_it_stands(
+    name: &str,
+    theirs: Result<String, String>,
+    contract: impl FnOnce() -> Option<String>,
+    ours: &str,
+) -> Option<String> {
+    match theirs {
         Ok(theirs) if theirs == ours => None,
+        Ok(_) if contract().is_some_and(|said| said == purlis_core::runnerimage::contract()) => {
+            None
+        }
         Ok(theirs) => Some(format!(
-            "runner {} runs purlis {theirs}, and this desktop runs {ours}",
-            kept.name()
+            "runner {name} runs purlis {theirs}, and this desktop runs {ours}"
         )),
         Err(why) => Some(format!(
-            "runner {}'s version could not be read, so it may not run this desktop's {ours}: \
-             {why}",
-            kept.name()
+            "runner {name}'s version could not be read, so it may not run this desktop's {ours}: \
+             {why}"
         )),
     }
+}
+
+/// **The runner contract `kept`'s image says** (#10066), read once for each image and kept for
+/// the rest of this run, as [`version_of`] is: an image by digest says one. `None` where it says
+/// none, or could not be asked.
+fn contract_of(machine: &Machine, kept: &Kept) -> Option<String> {
+    let image = kept.made.runner.image();
+    once_for("runner contract", image.as_str(), || {
+        let said = machine
+            .for_pool(kept.pool())?
+            .docker
+            .runner_contract(image)
+            .map_err(|why| why.0)?;
+        Ok(said.unwrap_or_default())
+    })
+    .ok()
+    .filter(|said| !said.is_empty())
 }
 
 /// **The version `kept`'s runner runs**, read once for each container and image and kept for the

@@ -88,6 +88,7 @@ fn the_person_alone() -> Protection {
         ci: None,
         roles_only: false,
         unread_group_rules: None,
+        nested_tags_unconfirmed: false,
     }
 }
 
@@ -1428,6 +1429,7 @@ fn a_project_whose_groups_branch_rules_are_unread_reads_not_locked_until_accepte
     };
     let protection = Protection {
         unread_group_rules: Some(group.clone()),
+        nested_tags_unconfirmed: false,
         ..no_one()
     };
     let gap = Gap::GroupBranchRulesUnread { group };

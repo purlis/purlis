@@ -17,6 +17,7 @@ import { forgetEntering } from "./entering";
 import { forgetGroups, PICK_VAULT } from "./links";
 import { LEAVING_PATIENCE, leaveSettingsFor } from "./leaving";
 import { showSettings, showSettingsLink } from "./show";
+import { levelShown } from "./levels.testkit";
 
 /**
  * **Settings covers the window** (#10011, spec #9987 T1): every way in shows Settings over
@@ -98,12 +99,6 @@ const handNews = () => {
   if (found === null) throw new Error("Settings has no live region for the hand");
   return found;
 };
-/** The level Settings shows, by the switcher's checked radio. */
-const level = () =>
-  within(covering())
-    .getAllByRole("radio")
-    .find((one) => (one as HTMLInputElement).checked)
-    ?.closest("label")?.textContent;
 
 /** The work's tabs, by their words. */
 const tabsNow = () =>
@@ -261,7 +256,7 @@ describe("⌘,", () => {
     await core.say("settings-asked");
     await settled(core.asked);
     await waitFor(() => expect(cover()).not.toBeNull());
-    expect(level()).toBe("Workspace");
+    expect(levelShown()).toBe("workspace");
 
     await core.say("settings-asked");
     await settled(core.asked);
@@ -274,7 +269,7 @@ describe("⌘,", () => {
     act(() => showSettings({ level: "workspace", plane: rootOf(0), workspace: "w1" }));
     await settled(core.asked);
     await waitFor(() => expect(cover()).not.toBeNull());
-    expect(level()).toBe("Workspace");
+    expect(levelShown()).toBe("workspace");
   }, 60_000);
 });
 
@@ -459,13 +454,13 @@ describe("the rail while Settings shows", () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
 
     fireEvent.click(projectTab(1));
     await settled(asked);
 
     expect(projectInFront()).toBe(nameOf(1));
-    expect(level()).toBe("Project");
+    expect(levelShown()).toBe("project");
     expect(
       asked.filter((one) => one.cmd === "project_settings" && one.plane === rootOf(1)).length,
     ).toBeGreaterThan(0);
@@ -494,7 +489,7 @@ describe("the rail while Settings shows", () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Your settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("You"));
+    await waitFor(() => expect(levelShown()).toBe("you"));
     const filter = within(covering()).getByRole("searchbox", { name: "Search settings" });
     await userEvent.type(filter, "text");
     const page = covering().querySelector(".ui-settings-body");
@@ -504,7 +499,7 @@ describe("the rail while Settings shows", () => {
     fireEvent.click(projectTab(1));
     await settled(asked);
 
-    expect(level()).toBe("You");
+    expect(levelShown()).toBe("you");
     expect(within(covering()).getByRole("searchbox", { name: "Search settings" })).toBe(filter);
     expect(filter).toHaveValue("text");
     // The same page, so where it was scrolled to is kept.
@@ -730,7 +725,7 @@ describe("the Esc ladder", () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
     const filter = within(covering()).getByRole("searchbox", { name: "Search settings" });
     await userEvent.type(filter, "zzz");
     const file = () =>
@@ -776,7 +771,7 @@ describe("the Esc ladder", () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
     const file = () =>
       within(within(covering()).getByRole("navigation", { name: "Edit as TOML" })).getByRole(
         "button",
@@ -847,7 +842,7 @@ describe("the Esc ladder", () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
     await userEvent.click(
       within(within(covering()).getByRole("navigation", { name: "Groups" })).getByRole("button", {
         name: "Sandbox",
@@ -982,7 +977,7 @@ describe("an ask that leaves Settings", () => {
     const { asked } = await aWindow(SHAPE, WITH_A_VAULT);
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
 
     await userEvent.click(within(covering()).getByRole("button", { name: "Open vault…" }));
     await settled(asked);
@@ -995,7 +990,7 @@ describe("an ask that leaves Settings", () => {
     const { asked } = await aWindow(SHAPE, WITH_A_VAULT);
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
 
     const link = within(covering()).getByRole("button", { name: "Open vault…" });
     act(() => {
@@ -1016,7 +1011,7 @@ describe("an ask that leaves Settings", () => {
     const { asked } = await aWindow(SHAPE, WITH_A_VAULT);
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
 
     // ⌘, while the ask waits: Settings shows again, and the ask is let go.
     const link = within(covering()).getByRole("button", { name: "Open vault…" });
@@ -1106,7 +1101,7 @@ describe("a read-only project", () => {
     const { asked } = await aWindow(SHAPE, readOnly(mendable));
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
     // Its controls are off, with the project's sentence.
     await waitFor(() =>
       expect(within(covering()).getAllByText("Read-only").length).toBeGreaterThan(0),
@@ -1317,7 +1312,7 @@ describe("what acts in place while Settings shows", () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
 
     fireEvent.contextMenu(projectTab(0));
     await userEvent.click(await screen.findByRole("menuitem", { name: /^Close/ }));
@@ -1327,7 +1322,7 @@ describe("what acts in place while Settings shows", () => {
 
     await waitFor(() => expect(projectInFront()).toBe(nameOf(1)));
     expect(cover()).not.toBeNull();
-    expect(level()).toBe("Project");
+    expect(levelShown()).toBe("project");
   }, 60_000);
 });
 
@@ -1361,7 +1356,7 @@ describe("what else acts in place while Settings shows", () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
 
     fireEvent.contextMenu(projectTab(0));
     await userEvent.click(await screen.findByRole("menuitem", { name: /^Move to a new window/ }));
@@ -1381,7 +1376,7 @@ describe("an action's result", () => {
     });
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
 
     // Moving a project acts in place under Settings; its refusal is said in Settings' head.
     fireEvent.contextMenu(projectTab(0));
@@ -1420,7 +1415,7 @@ describe("a title-bar or rail row that is not a retarget", () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     await palette("Project settings…");
     await settled(asked);
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
 
     await userEvent.click(screen.getByRole("button", { name: "All workspaces" }));
     const popover = await screen.findByRole("dialog", { name: "Switch workspace" });
@@ -1449,13 +1444,15 @@ describe("a title-bar or rail row that is not a retarget", () => {
 });
 
 describe("the title bar's chips", () => {
-  it("are dimmed while Settings shows, and back after", async () => {
+  it("are dimmed while Settings shows at the Project level, and back after", async () => {
+    // At the Workspace level they set the Workspace select, and are not dimmed
+    // (`SettingsTargeting.window.test.tsx`).
     const { asked } = await aWindow(SHAPE, SETTINGS);
     const dimmed = () =>
       screen.getByTestId("title-bar").querySelectorAll('[data-part="slot"][data-dimmed]').length;
     expect(dimmed()).toBe(0);
 
-    await palette("Settings…");
+    await palette("Project settings…");
     await settled(asked);
     await waitFor(() => expect(cover()).not.toBeNull());
     expect(dimmed()).toBeGreaterThan(0);

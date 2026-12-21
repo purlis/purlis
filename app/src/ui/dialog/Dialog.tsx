@@ -14,6 +14,9 @@
  *   is never under the footer (WCAG 2.4.11): the two never overlap.
  * - **The width is the size's, never the content's**: `standard` (600 px) or `wide` (800 px,
  *   only for a list beside its details; the operator's ruling on #2918), each at most the window's width less its gutters.
+ *   **A sheet** (`sheet`, #10100) is the phone's: the screen's whole width, standing on its
+ *   bottom edge over the home indicator's room, rising as it opens; its answers are a finger's
+ *   (`touch`) and share the width, in their places.
  * - **The height follows the content up to the window less its top less 24 px**; a dialog given
  *   a `height` takes the lesser of the two and keeps it whatever its content.
  * - **Anchored at a fixed top**, `max(24px, 6vh)` down (R2), so a change in its content moves
@@ -67,15 +70,22 @@ import { Overlay, useOverlay } from "react-aria";
 import { createPortal } from "react-dom";
 import { LockOpen } from "lucide-react";
 import { useProjectShown } from "../../projectShown";
-import { Button, ButtonRow, type ButtonProps, type ButtonVariant } from "../button/Button";
+import {
+  Button,
+  ButtonRow,
+  type ButtonProps,
+  type ButtonSize,
+  type ButtonVariant,
+} from "../button/Button";
 import { Form } from "../field/Field";
 import { submits as chordSends } from "../field/submitKey";
 import { hearLayers, layersUp, useLayerUp } from "../layers";
 import { Reserved } from "./Reserved";
 import { entryOf, nextStop, stopsIn } from "./tabOrder";
 
-/** The family's sizes: 600 and 800 px wide (`dialog.css`). */
-export const DIALOG_SIZES = ["standard", "wide"] as const;
+/** The family's sizes: 600 and 800 px wide, and the phone's sheet, the screen's width on its
+ *  bottom edge (`dialog.css`). */
+export const DIALOG_SIZES = ["standard", "wide", "sheet"] as const;
 export type DialogSize = (typeof DIALOG_SIZES)[number];
 
 /**
@@ -506,7 +516,9 @@ function DialogModal({
         modal={modal}
         closing={closing}
       />
-      {children}
+      <AnswersSize.Provider value={size === "sheet" ? "touch" : "md"}>
+        {children}
+      </AnswersSize.Provider>
     </AriaDialog>
   );
   if (!modal)
@@ -527,6 +539,7 @@ function DialogModal({
       isKeyboardDismissDisabled
       data-scope="dialog"
       data-part="scrim"
+      data-sheet={size === "sheet" ? "" : undefined}
     >
       <AriaModal data-scope="dialog" data-part="modal">
         {dialog}
@@ -625,6 +638,9 @@ type Place = {
 
 const FooterPlace = createContext<Place | null>(null);
 
+/** **The size of a dialog's answers**: the window's, or a finger's in a sheet (#10100). */
+const AnswersSize = createContext<ButtonSize>("md");
+
 /**
  * Whether `main` is the one ⏎ finds: an act that grants never is, and one that cannot be taken
  * back is not unless it says so (#1210). A review page's bar asks the same (#3672).
@@ -681,6 +697,7 @@ export function DialogAnswerRow({
   const outRest = buttonOf(out);
   const otherRest = buttonOf(alternative);
   const submitting = returnFinds(main);
+  const size = useContext(AnswersSize);
   return (
     <>
       {/* **Busy, said in words** (#9850): `aria-busy` on a button is announced unreliably, so
@@ -690,7 +707,7 @@ export function DialogAnswerRow({
       <span aria-live="polite" className="sr-only">
         {saidAtWork(main) ?? saidAtWork(alternative)}
       </span>
-      <ButtonRow size="md">
+      <ButtonRow size={size}>
         {cancel !== false && (
           <Button {...outRest} data-dialog-action="cancel" onPress={out?.onPress ?? onClose}>
             {out?.children !== undefined ? words(out as DialogAction) : "Cancel"}
@@ -975,7 +992,9 @@ export function DialogInPlace({ alert = false, ...props }: DialogProps & { alert
       data-fixed-height={props.height === undefined ? undefined : ""}
       data-in-place=""
     >
-      <DialogRows props={props} names={names} />
+      <AnswersSize.Provider value={props.size === "sheet" ? "touch" : "md"}>
+        <DialogRows props={props} names={names} />
+      </AnswersSize.Provider>
     </section>
   );
 }

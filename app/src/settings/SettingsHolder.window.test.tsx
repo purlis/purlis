@@ -11,6 +11,7 @@ import { stripNamed } from "../test-strips";
 import { forgetEntering } from "./entering";
 import { forgetGroups } from "./links";
 import { showSettingsLink } from "./show";
+import { levelShown } from "./levels.testkit";
 
 /**
  * **Settings is shown in one place per project** (#10012, spec #9987 § Windows, stories 66–67):
@@ -222,11 +223,7 @@ describe("in the window holding the project", () => {
     await settled(core.asked);
 
     await waitFor(() => expect(cover()).not.toBeNull());
-    const shown = within(cover() as HTMLElement)
-      .getAllByRole("radio")
-      .find((one) => (one as HTMLInputElement).checked)
-      ?.closest("label")?.textContent;
-    expect(shown).toMatch(/Workspace/);
+    expect(levelShown(cover() as HTMLElement)).toBe("workspace");
     expect(
       within(stripNamed("Projects"))
         .getAllByRole("tab")

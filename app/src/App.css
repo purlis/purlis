@@ -7268,6 +7268,9 @@ nav.piece-files-head {
 
 .ui-settings-side > [data-scope="segmented-control"] {
   align-self: flex-start;
+  /* Its labels carry names (#9999, "Project ‹project›"): a long one is cut with an ellipsis
+     inside the column, never past it. */
+  max-inline-size: 100%;
 }
 
 .ui-settings-about {

@@ -699,17 +699,7 @@ fn brought_up(
             "{base} follows the folder's own branch: name the branch it is to be brought up to"
         ));
     }
-    let remote = match &named.tracking {
-        Some((remote, tracking)) => {
-            let prefix = format!("refs/remotes/{remote}/");
-            let branch = tracking.strip_prefix(&prefix).unwrap_or(&named.branch);
-            Some((remote.clone(), branch.to_owned()))
-        }
-        None => remote_of(&here.clone, &named.branch).map(|remote| {
-            let branch = on_remote(&here.clone, &named.branch, &remote);
-            (remote, branch)
-        }),
-    };
+    let remote = named_on_remote(&here.clone, &named);
     // The remote and the branches of it fetched: the base's, and the folder's own where it goes
     // to the same remote, whose lease reads it.
     let fetched = remote.map(|(remote, base_there)| {
@@ -998,6 +988,41 @@ fn named_or_fetched(
     crate::repocmd::sync::fetch_branches(piece.root, &here.clone, &remote, &[base], reach.hosts)
         .map_err(|why| format!("{why}. Nothing was moved"))?;
     worktree::fresh::named(&here.clone, &format!("{remote}/{base}")).map_err(|_| refused)
+}
+
+/// **The remote and the name there of the branch a base read as `named` follows** (#10067): the
+/// remote-tracking branch's where it named one, else the remote of the clone's branch and the
+/// name of its upstream there. `None` where the branch goes to no remote.
+fn named_on_remote(clone: &Path, named: &worktree::fresh::Named) -> Option<(String, String)> {
+    match &named.tracking {
+        Some((remote, tracking)) => {
+            let prefix = format!("refs/remotes/{remote}/");
+            let branch = tracking.strip_prefix(&prefix).unwrap_or(&named.branch);
+            Some((remote.clone(), branch.to_owned()))
+        }
+        None => remote_of(clone, &named.branch).map(|remote| {
+            let branch = on_remote(clone, &named.branch, &remote);
+            (remote, branch)
+        }),
+    }
+}
+
+/// **The remote and the name there of the branch base `base` of the clone at `clone` reads**
+/// (#10108), as [`named_on_remote`] reads it, and where a clone cut to its tips has no such
+/// branch yet (#10022): `<remote>/<branch>` as the remote's branch, else `base` as a branch of
+/// the remote it would follow, as [`named_or_fetched`] fetches it.
+pub(crate) fn base_on_remote(clone: &Path, base: &str) -> Option<(String, String)> {
+    if let Ok(named) = worktree::fresh::named(clone, base) {
+        return named_on_remote(clone, &named);
+    }
+    let listed = git::run(clone, &["remote"], git::READ)
+        .ok()
+        .filter(git::Run::ok)?;
+    let remotes: Vec<&str> = listed.out.lines().map(str::trim).collect();
+    if let Some((remote, branch)) = worktree::fresh::split_remote(base, &remotes) {
+        return Some((remote.to_owned(), branch.to_owned()));
+    }
+    remote_of(clone, base).map(|remote| (remote, base.to_owned()))
 }
 
 /// The name on `remote` of the branch that `branch` of `clone` follows (#10067): its upstream's,
@@ -2363,20 +2388,8 @@ fn fetched_piece(
         }
         named
     });
-    if let Some(named) = named {
-        match &named.tracking {
-            Some((remote, tracking)) => {
-                let prefix = format!("refs/remotes/{remote}/");
-                let branch = tracking.strip_prefix(&prefix).unwrap_or(&named.branch);
-                wants(remote.clone(), branch.to_owned());
-            }
-            None => {
-                if let Some(remote) = remote_of(&here.clone, &named.branch) {
-                    let branch = on_remote(&here.clone, &named.branch, &remote);
-                    wants(remote, branch);
-                }
-            }
-        }
+    if let Some((remote, branch)) = named.and_then(|named| named_on_remote(&here.clone, &named)) {
+        wants(remote, branch);
     }
     if !here.branch.is_empty()
         && let Some(remote) = remote_of(&here.clone, &here.branch)

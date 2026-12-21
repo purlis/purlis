@@ -13,6 +13,7 @@ import {
   markPoolOwned,
   markRemotePoolOwned,
   makeRunnerAgain,
+  moveRunnerToThisVersion,
   removedSaid,
   removePool,
   setPoolWarmsOnOpen,
@@ -42,7 +43,7 @@ import {
   ControlTable,
 } from "../ui/table/ControlTable";
 import { Switch } from "../ui/choice/Switch";
-import { PoolLimits } from "./PoolLimits";
+import { PoolLimits, ReplaceRunner } from "./PoolLimits";
 import { WhoCanSignIn } from "../poolsetup/WhoCanSignIn";
 import { PoolProfiles } from "./PoolProfiles";
 import { notCheckedPoolSaid } from "../notChecked";
@@ -166,7 +167,11 @@ export function versionSaid(version: PoolVersion | undefined): string | undefine
         : version.named === false
           ? // The release came out without its runner image (#2880): the pool stays put.
             `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. The release of ${version.desktop} has no runner image, so the pool does not move to ${version.desktop} and stays on its runner.`
-          : `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. New chats start on a runner of ${version.desktop} once that version's runner image is published.`,
+          : version.newer
+            ? // Its Notice says what Update runner does (#10066).
+              `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}.`
+            : // An update keeps a runner that still works with this version (#10066).
+              `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. The pool stays on its runner, with its sign-ins, until ${version.desktop} needs a newer one.`,
     );
   }
   if (version.held > 0) {
@@ -715,6 +720,7 @@ function PoolEntry({
             {versionSaid(version) !== undefined && (
               <p className="ui-setting-help ui-text-secondary">{versionSaid(version)}</p>
             )}
+            <NewerRunnerNotice name={pool.name} version={version} plane={plane} />
             {owed !== undefined && <p className="ui-setting-help ui-text-secondary">{owed}</p>}
             {left !== undefined && <p className="ui-setting-help ui-text-secondary">{left}</p>}
             {version?.not_checked.map((one) => (
@@ -729,6 +735,57 @@ function PoolEntry({
         </ControlCell>
       </ControlRow>
     </ControlBody>
+  );
+}
+
+/**
+ * **A newer runner image is available** (#10066, the person's ruling of 2026-12-20): an update
+ * keeps a runner that still works with this version, with the sign-ins in its home, so the row
+ * says a newer image is there and offers Update runner. That makes a runner of it beside the old
+ * one: new chats start there and ask to sign in there, and chats running now finish on the old
+ * one, whose sign-ins follow once they end.
+ */
+export function NewerRunnerNotice({
+  name,
+  version,
+  plane,
+}: {
+  name: string;
+  version: PoolVersion | undefined;
+  plane: string | undefined;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [refused, setRefused] = useState<string>();
+  if (version?.newer !== true) return null;
+  const update = () => {
+    setAsking(false);
+    setUpdating(true);
+    void moveRunnerToThisVersion(name, plane).then((why) => {
+      setUpdating(false);
+      setRefused(why);
+    });
+  };
+  return (
+    <>
+      <Notice
+        cause={`pool-newer-runner:${name}`}
+        tone={refused === undefined ? "news" : "trouble"}
+        fixes={[{ label: "Update runner…", onPress: () => setAsking(true), busy: updating }]}
+      >
+        {refused === undefined
+          ? `A newer runner image, of purlis ${version.desktop}, is available. Pool ${name}'s runner still works with this version, so it keeps its sign-ins. Update runner starts new chats on a runner of ${version.desktop}, where they ask you to sign in until the chats running now end.`
+          : `purlis couldn't update pool ${name}'s runner: ${refused}`}
+      </Notice>
+      {asking && (
+        <ReplaceRunner
+          pool={name}
+          onCurrentImage
+          onCancel={() => setAsking(false)}
+          onReplace={update}
+        />
+      )}
+    </>
   );
 }
 

@@ -19,7 +19,7 @@ import { pressGrant } from "../acting.js";
 import { bandNotice } from "../reading.js";
 import { showView } from "../opening.js";
 import { PROJECTS, ask, inFront, keepTheNotices, openFromTheStrip } from "../switching.js";
-import { leaveSettings, pressCommandComma, untilSettingsShows } from "../settings.js";
+import { leaveSettings, pressCommandComma, untilSettingsShows, untilLevel } from "../settings.js";
 
 /**
  * **The up-front question of what a project expects** (ADR 0093 as amended 2026-10-13, ruling R3;
@@ -64,7 +64,6 @@ const FIRST = ["com.example.purlis-e2e.first", "com.example.purlis-e2e.second"];
 const LATER = "com.example.purlis-e2e.later";
 const NEWER = "com.example.purlis-e2e.newer";
 
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 const GROUPS = 'nav[aria-label="Groups"]';
 const EXPECTS_ROW = '[data-setting="project.sandbox.expects-here"]';
 /** The consent's row in the Asks view. */
@@ -208,21 +207,7 @@ async function press(label: string): Promise<void> {
 async function openSettings(): Promise<void> {
   await pressCommandComma();
   await untilSettingsShows();
-  await browser.waitUntil(
-    async () =>
-      browser.execute((selector: string) => {
-        const radios = [
-          ...document.querySelectorAll<HTMLElement>(`${selector} input[type="radio"]`),
-        ];
-        const project = radios.find(
-          (one) => one.closest("label")?.textContent?.trim() === "Project",
-        );
-        if ((project as HTMLInputElement | undefined)?.checked === true) return true;
-        project?.click();
-        return false;
-      }, LEVEL),
-    { timeout: 30_000, interval: 250, timeoutMsg: "Settings never came to the Project level" },
-  );
+  await untilLevel("project", { pick: true });
 }
 
 /** Opens the group called `label` from Settings' nav. */

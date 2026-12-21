@@ -301,6 +301,11 @@ impl Home {
     /// A phone linked under `pace`, whose link hears nothing more of it than what it sends
     /// unless it answers pings ([`OnThePhone::pings`]).
     async fn linked_at(&self, pace: Pace) -> OnThePhone {
+        self.linked_speaking(pace, VERSION.1).await
+    }
+
+    /// A phone linked under `pace` that speaks client protocol 1.`minor`.
+    async fn linked_speaking(&self, pace: Pace, minor: u16) -> OnThePhone {
         let linked = self.admitted(&phone()).expect("a paired phone is admitted");
         let (ours, theirs) = duplex(1 << 20);
         let (hear, heard) = Heard::starting();
@@ -313,7 +318,7 @@ impl Home {
         ));
         let speaks = Speaks::new([Version {
             major: VERSION.0,
-            minor: VERSION.1,
+            minor,
         }]);
         let (_, io) = version::offer_to(ours, &speaks, MAGIC).await.unwrap();
         OnThePhone {
@@ -1937,6 +1942,199 @@ async fn a_phones_word_left_unrenewed_lapses_on_a_timer_of_the_hosts_and_the_win
     tokio::time::sleep(Duration::from_secs(clients::DEVICE_ATTENDS_FOR_SECS + 2)).await;
 
     assert!(!host.windows_told_at_a_phone());
+}
+
+/// A task chat `CHAT` started, running in a run of its own.
+async fn a_task_runs(home: &Home) {
+    let start = StartProgram {
+        run: Some("01J9ZQ3V7K8M2N4P6R8T0V2X5B".into()),
+        number: Some(CHAT + 1),
+        ..StartProgram::of(PROJECT, session::ProgramKind::Harness)
+    };
+    home.window.start_program(start).await.unwrap();
+}
+
+/// What the window says a phone's Chats tab shows of chat `CHAT` and of the task it started.
+fn the_chats_tab() -> purlis_session_protocol::phones::PhoneSummary {
+    use purlis_session_protocol::phones::{ChangedCount, ChatAbout, PhoneSummary};
+    PhoneSummary {
+        name: Some("purlis".into()),
+        about: vec![
+            ChatAbout {
+                chat: CHAT,
+                workspace: Some("smart-ide".into()),
+                workspace_name: Some("smart-ide".into()),
+                persona: Some("steward".into()),
+                harness: Some("Claude Code".into()),
+                ..ChatAbout::default()
+            },
+            ChatAbout {
+                chat: CHAT + 1,
+                parent: Some(CHAT),
+                task: true,
+                chat_state: Some("working".into()),
+                last: Some(1_797_500_014),
+                line: Some("Running the tests again.".into()),
+                branch: Some("fix-the-flaky-test".into()),
+                changed: Some(ChangedCount {
+                    files: 2,
+                    added: 14,
+                    removed: 3,
+                }),
+                ..ChatAbout::default()
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_phone_is_shown_what_the_window_says_the_chats_tab_shows_each_chat_named_by_its_id() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    a_chat_runs(&home).await;
+    a_task_runs(&home).await;
+    home.window
+        .phone_summary(PROJECT, the_chats_tab())
+        .await
+        .unwrap();
+    let mut on = home.linked().await;
+
+    let snapshot = on.reads().await;
+
+    let of = |number: u32| {
+        snapshot
+            .chats
+            .iter()
+            .find(|chat| chat.number == Some(number))
+            .unwrap_or_else(|| panic!("chat {number} is listed"))
+    };
+    let (starter, task) = (of(CHAT), of(CHAT + 1));
+    assert_eq!(starter.kind.as_deref(), Some("chat"));
+    assert_eq!(starter.workspace.as_deref(), Some("smart-ide"));
+    assert_eq!(starter.workspace_name.as_deref(), Some("smart-ide"));
+    assert_eq!(starter.persona.as_deref(), Some("steward"));
+    assert_eq!(starter.harness.as_deref(), Some("Claude Code"));
+    assert_eq!(starter.parent, None);
+    assert_eq!(task.kind.as_deref(), Some("task"));
+    assert_eq!(task.parent.as_deref(), Some(starter.chat.as_str()));
+    assert_eq!(task.chat_state.as_deref(), Some("working"));
+    assert_eq!(task.last, Some(1_797_500_014));
+    assert_eq!(task.line.as_deref(), Some("Running the tests again."));
+    assert_eq!(task.branch.as_deref(), Some("fix-the-flaky-test"));
+    assert_eq!(
+        task.changed,
+        Some(purlis_client_protocol::ChangedShown {
+            files: 2,
+            added: 14,
+            removed: 3,
+        })
+    );
+    assert_eq!(
+        snapshot.asks[0].ask_chat.as_deref(),
+        Some(starter.chat.as_str())
+    );
+    assert_eq!(
+        snapshot.projects,
+        [purlis_client_protocol::ProjectShown {
+            project: PROJECT.into(),
+            name: Some("purlis".into()),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn a_chat_whose_window_says_nothing_of_it_is_shown_as_before() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+
+    let snapshot = on.reads().await;
+
+    let chat = &snapshot.chats[0];
+    assert_eq!(
+        (
+            chat.kind.as_deref(),
+            chat.workspace.as_deref(),
+            chat.persona.as_deref()
+        ),
+        (None, None, None),
+        "nothing is made up where the window said nothing"
+    );
+    assert_eq!(
+        snapshot.asks[0].ask_chat.as_deref(),
+        Some(chat.chat.as_str())
+    );
+    assert!(snapshot.projects.is_empty());
+}
+
+#[tokio::test]
+async fn a_phone_of_1_3_is_sent_none_of_what_1_4_added() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    a_chat_runs(&home).await;
+    a_task_runs(&home).await;
+    home.window
+        .phone_summary(PROJECT, the_chats_tab())
+        .await
+        .unwrap();
+    let mut on = home.linked_speaking(Pace::default(), 3).await;
+
+    let snapshot = on.reads().await;
+
+    assert_eq!(snapshot.chats.len(), 2, "both chats are listed");
+    for chat in &snapshot.chats {
+        assert_eq!(
+            chat,
+            &chat.clone().known_at(3),
+            "1.3 has none of {chat:?}'s 1.4 fields"
+        );
+        assert!(chat.run.is_some(), "what 1.3 had is kept");
+    }
+    assert_eq!(snapshot.asks[0].ask_chat, None);
+    assert!(snapshot.projects.is_empty());
+    assert_eq!(snapshot.home_name, None);
+}
+
+#[tokio::test]
+async fn a_project_a_window_names_reaches_a_following_phone_of_1_4_and_never_one_of_1_3() {
+    let home = Home::with(Vec::new()).await;
+    let mut now = home.linked().await;
+    let mut then = home.linked_speaking(Pace::default(), 3).await;
+    assert!(now.reads().await.projects.is_empty());
+    then.reads().await;
+
+    home.window
+        .phone_summary(PROJECT, the_chats_tab())
+        .await
+        .unwrap();
+
+    let projects = loop {
+        match now.hears().await {
+            Some(FromHome::Change(change)) => {
+                if let Moved::Projects(projects) = change.moved {
+                    break projects;
+                }
+            }
+            other => panic!("not a change: {other:?}"),
+        }
+    };
+    assert_eq!(
+        projects,
+        [purlis_client_protocol::ProjectShown {
+            project: PROJECT.into(),
+            name: Some("purlis".into()),
+        }]
+    );
+    // The older phone's next frame is the next change it knows, and never the projects.
+    home.window
+        .hold_asks(PROJECT, vec![an_ask("B")])
+        .await
+        .unwrap();
+    match then.hears().await {
+        Some(FromHome::Change(change)) => {
+            assert!(matches!(change.moved, Moved::Ask(_)), "{change:?}");
+        }
+        other => panic!("not a change: {other:?}"),
+    }
 }
 
 #[tokio::test(start_paused = true)]
