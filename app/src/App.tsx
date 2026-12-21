@@ -416,6 +416,23 @@ function App() {
   const [lastShownWorkspace, setLastShownWorkspace] = useState<ReadonlyMap<PlaneId, string>>(
     () => new Map(),
   );
+  /** **Why Settings shows another target than the one it showed** (#10004, spec #9987 story 73):
+   *  the workspace it showed in `plane` was removed. Said in its head until it is dismissed,
+   *  another level is picked, another project comes to the front or Settings is left. */
+  const [settingsNote, setSettingsNote] = useState<{
+    plane: PlaneId;
+    cause: string;
+    words: string;
+  }>();
+  /** The cause of the note Settings' head said last that was dismissed: kept away until the
+   *  note is forgotten. */
+  const [noteDismissed, setNoteDismissed] = useState<string>();
+  /** Forgets the note and its dismissal: Settings shown or left, another level picked, or
+   *  another project in front. */
+  const forgetSettingsNote = useCallback(() => {
+    setSettingsNote(undefined);
+    setNoteDismissed(undefined);
+  }, []);
   const rememberShownWorkspace = useCallback((plane: PlaneId, workspace: string) => {
     setLastShownWorkspace((was) =>
       was.get(plane) === workspace ? was : new Map(was).set(plane, workspace),
@@ -1376,6 +1393,7 @@ function App() {
         if (link !== undefined) linkToGroup(place, link.group, link.setting, link.control);
         if (plane !== undefined && plane !== inFrontNow.current) setShowing({ at: "plane", plane });
         setSettings({ level, plane, workspace, link, origin: at.origin, shows: true });
+        forgetSettingsNote();
         if (plane !== undefined && workspace !== undefined)
           rememberShownWorkspace(plane, workspace);
         enterSettings(place);
@@ -1437,7 +1455,7 @@ function App() {
       stopHearing();
       void listening.then((stop) => stop?.());
     };
-  }, [tabWindowNumber, rememberShownWorkspace]);
+  }, [tabWindowNumber, rememberShownWorkspace, forgetSettingsNote]);
   useEffect(() => () => clearTimeout(settingsWaiting.current), []);
   /** **Leaves Settings**: the work comes back as it was, the keyboard where it was in it. A way
    *  in still waiting at the entry gate is let go with it, or it would show Settings again. */
@@ -1445,7 +1463,8 @@ function App() {
     clearTimeout(settingsWaiting.current);
     settingsWaiting.current = undefined;
     setSettings((was) => (was.shows ? { ...was, shows: false } : was));
-  }, []);
+    forgetSettingsNote();
+  }, [forgetSettingsNote]);
   /**
    * **The ask that leaves Settings, waiting** (#10012, `settings/leaving.ts`): Settings is closed
    * first, and the ask runs once its project is in front, settled, and offers its row. One per
@@ -1884,21 +1903,97 @@ function App() {
    * **The workspace Settings' Workspace select holds, and the level it shows** (spec #9987 §
    * Targeting): the workspace an explicit entry, a pick or a chip named in the project in front,
    * else the last one shown in that project, which the window remembers per project, else its
-   * focused workspace, else its first. The select offers every workspace of the project, pinned
-   * or not; the Workspace level falls back to Project where it has none.
+   * focused workspace, else its first. A name the project does not have (an entry naming a
+   * workspace it never had, or one removed while Settings was at another level or hidden) is
+   * passed over; until the project's names are read, a name an entry or a pick gave is taken
+   * as given. The select offers every workspace of the project, pinned or not; the Workspace
+   * level falls back to Project where it has none.
    */
   const workspacesInFront = inFront === undefined ? undefined : reports[inFront]?.workspaces;
   const focusedInFront = workspacesInFront?.focused;
   const shownBefore = inFront === undefined ? undefined : lastShownWorkspace.get(inFront);
+  const named = settings.plane === inFront ? settings.workspace : undefined;
   const settingsWorkspace =
-    (settings.plane === inFront ? settings.workspace : undefined) ??
+    (named !== undefined &&
+    (workspacesInFront === undefined || workspacesInFront.names.includes(named))
+      ? named
+      : undefined) ??
     (shownBefore !== undefined && workspacesInFront?.names.includes(shownBefore) === true
       ? shownBefore
       : undefined) ??
     (focusedInFront === undefined || focusedInFront === OUTSIDE ? undefined : focusedInFront) ??
     workspacesInFront?.names[0];
   const settingsLevel =
-    settings.level === "workspace" && settingsWorkspace === undefined ? "project" : settings.level;
+    inFront === undefined
+      ? "you"
+      : settings.level === "workspace" && settingsWorkspace === undefined
+        ? "project"
+        : settings.level;
+  /**
+   * **The last project closed under Settings** (spec #9987 story 78): Settings stays, at You, as
+   * the no-project Settings, and stays at You when a project opens again (story 80).
+   */
+  useEffect(() => {
+    if (inFront === undefined && settings.level !== "you")
+      setSettings((was) => ({ ...was, level: "you", plane: undefined, workspace: undefined }));
+  }, [inFront, settings.level]);
+  /**
+   * **The workspace Settings shows, gone from its project** (#10004, spec #9987 stories 73 and
+   * 74), seen as the project's workspaces are read again. The window is told of no rename, and a
+   * workspace carries nothing that outlives its name (its folder moves with it), so a rename is
+   * told from a removal by the names alone: the shown one went, exactly one other came in the
+   * same reading, and no other went. Settings follows that one. Anything else is a removal:
+   * Settings moves to the Project level and says so.
+   */
+  const workspacesSeen = useRef<{ plane?: PlaneId; names?: readonly string[]; shown?: string }>({});
+  const namesInFront = workspacesInFront?.names;
+  useEffect(() => {
+    const was = workspacesSeen.current;
+    workspacesSeen.current = { plane: inFront, names: namesInFront, shown: settingsWorkspace };
+    if (was.plane !== inFront) return forgetSettingsNote();
+    const before = was.names;
+    if (before === undefined || namesInFront === undefined || before === namesInFront) return;
+    if (!settings.shows || settings.level !== "workspace" || inFront === undefined) return;
+    const gone = was.shown;
+    if (gone === undefined || namesInFront.includes(gone)) return;
+    const came = namesInFront.filter((one) => !before.includes(one));
+    const went = before.filter((one) => !namesInFront.includes(one));
+    if (came.length === 1 && went.length === 1) {
+      const to = came[0];
+      setSettings((now) => ({ ...now, plane: inFront, workspace: to, link: undefined }));
+      setLastShownWorkspace((now) =>
+        now.get(inFront) === gone ? new Map(now).set(inFront, to) : now,
+      );
+      return;
+    }
+    setSettings((now) => ({ ...now, level: "project", workspace: undefined, link: undefined }));
+    setNoteDismissed(undefined);
+    setSettingsNote({
+      plane: inFront,
+      cause: `settings-workspace-gone:${gone}`,
+      words: `${gone} was removed. Showing the project's settings.`,
+    });
+  }, [
+    inFront,
+    namesInFront,
+    settingsWorkspace,
+    settings.shows,
+    settings.level,
+    forgetSettingsNote,
+  ]);
+  /** **The note Settings' head says**, if any: the shown workspace removed, or the Workspace
+   *  level asked of a project with no workspace (spec #9987 story 75), until it is dismissed. */
+  const noteSaid = !settings.shows
+    ? undefined
+    : settings.level === "workspace" && inFront !== undefined && namesInFront?.length === 0
+      ? {
+          cause: `settings-no-workspace:${inFront}`,
+          words: `${calledOn(inFront)} has no workspace. Showing the project's settings.`,
+        }
+      : settingsNote !== undefined && settingsNote.plane === inFront && settingsLevel === "project"
+        ? settingsNote
+        : undefined;
+  const settingsNoteShown = noteSaid?.cause === noteDismissed ? undefined : noteSaid;
   /** **The Workspace select, a chip or a switcher's row picked `workspace` of `plane`**: Settings
    *  shows it, at the level it is at (the level changes only when the person picks another). */
   const pickSettingsWorkspace = useCallback(
@@ -3863,6 +3958,7 @@ function App() {
                   }}
                   level={settingsLevel}
                   onLevelChange={(level) => {
+                    forgetSettingsNote();
                     setSettings((was) => ({
                       ...was,
                       level,
@@ -3883,6 +3979,16 @@ function App() {
                   }}
                   onDone={leaveSettings}
                   hand={inFront === undefined ? undefined : hand}
+                  note={
+                    settingsNoteShown !== undefined && (
+                      <Notice
+                        cause={settingsNoteShown.cause}
+                        onDismiss={() => setNoteDismissed(settingsNoteShown.cause)}
+                      >
+                        {settingsNoteShown.words}
+                      </Notice>
+                    )
+                  }
                   said={
                     saidInSettings && (
                       <ActionResultNotice
