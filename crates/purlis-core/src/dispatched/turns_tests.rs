@@ -536,6 +536,71 @@ fn at_level_3_a_reply_that_ran_past_what_was_gathered_is_masked_whole_then_cut()
 }
 
 #[test]
+fn at_level_3_nothing_is_gathered_after_a_reply_ran_over_even_once_a_longer_value_is_remembered() {
+    use crate::acp::Event;
+    // A value that starts before the cut and is parted where the reply ran over, remembered only
+    // after that, so the most a reply is gathered to grows mid-turn. Built from parts so no line
+    // of this file holds it whole.
+    let value = format!(
+        "{}{}",
+        "Hq parted by the drop ",
+        "and plain words after it ".repeat(640)
+    );
+    let start = ENTRY_MOST_BYTES - CUT_MARK.len() - 1000;
+    let mut turns = Turns::default();
+    turns.heard_over_acp(
+        7,
+        RUN,
+        1,
+        &Event::Text(format!("{}{value}", "a".repeat(start))),
+    );
+    assert!(
+        turns.rings[&7].answer_ran_over,
+        "the reply did not run over before the value was remembered"
+    );
+    let parted_at = turns.rings[&7].answer.len();
+    assert!(parted_at < start + value.len(), "the value was not parted");
+    crate::secrets::seen::remember(&value);
+    for at in 2..12 {
+        turns.heard_over_acp(7, RUN, at, &Event::Text("b".repeat(4096)));
+    }
+    turns.heard_over_acp(7, RUN, 12, &Event::Said(Said::Turn(Turn::Ended)));
+
+    let read = turns.read(7, RUN).expect("the run's ring");
+    match &read.entries[0].kind {
+        Kind::Withheld => {}
+        Kind::Answered { text } => {
+            assert!(!text.contains("Hq"), "the value's head was kept");
+            assert!(
+                !text.contains("plain words"),
+                "a part of the value was kept"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn at_level_3_a_reply_that_ran_over_with_an_escape_past_the_cut_is_withheld() {
+    use crate::acp::Event;
+    // A credential's shape is found through its escapes, and spelled in escapes it can run on
+    // further past the cut than the reach, so the reply's end could part it unseen.
+    let mut turns = Turns::default();
+    turns.heard_over_acp(7, RUN, 1, &Event::Text("a".repeat(ENTRY_MOST_BYTES)));
+    for at in 2..40 {
+        turns.heard_over_acp(7, RUN, at, &Event::Text("\\u0041".repeat(700)));
+    }
+    assert!(
+        turns.rings[&7].answer_ran_over,
+        "the reply did not run over"
+    );
+    turns.heard_over_acp(7, RUN, 40, &Event::Said(Said::Turn(Turn::Ended)));
+
+    let read = read_as_cut(&turns);
+    assert_eq!(read.entries[0].kind, Kind::Withheld);
+}
+
+#[test]
 fn a_cut_entry_is_withheld_once_a_value_is_remembered_after_it_was_cut() {
     // What the cut took is gone, so the kept end could be the head of the value remembered
     // later, which a mask at read could no longer find whole.
