@@ -38,6 +38,8 @@ import { showPersona } from "./links";
 import { OutLink } from "./OutLink";
 import { Button } from "../ui/button/Button";
 import { capitalised } from "../textCase";
+import { PersonaLines } from "../PersonaLines";
+import { READS, wroteThrough } from "../reads";
 
 /**
  * **Settings › Project › Sandbox explains what a chat here can do** (#1340, spec #1330): one
@@ -467,15 +469,18 @@ export function personaSaid(one: PersonaHosts): string {
 }
 
 /** **Allow** for one persona's hosts, in Settings: the same window-only call and digest as the
- *  project view's Notice. */
+ *  project view's Notice, and below it each line with its own Allow, Refuse and Revoke
+ *  (#10139). */
 function PersonaHostsAllow({
   plane,
   one,
   ids,
+  hostsLocked,
 }: {
   plane: PlaneId;
   one: PersonaHosts;
   ids: RowIds;
+  hostsLocked: boolean;
 }) {
   const [said, setSaid] = useState<string>();
   return (
@@ -485,7 +490,7 @@ function PersonaHostsAllow({
       aria-labelledby={ids.labelledBy}
       aria-describedby={ids.describedBy}
     >
-      {said === undefined ? (
+      {one.allowed ? null : said === undefined ? (
         <Button
           variant="grants"
           onPress={() =>
@@ -501,6 +506,16 @@ function PersonaHostsAllow({
       ) : (
         <p>{said}</p>
       )}
+      <PersonaLines
+        plane={plane}
+        one={one}
+        hostsLocked={hostsLocked}
+        revoke
+        onPressed={(now) => {
+          wroteThrough(READS.sandboxState(plane), now);
+          sandboxCommandReturned();
+        }}
+      />
       {/* The persona stays in its own tab, and Settings links to it (#1388). */}
       <OutLink plane={plane} action={showPersona(one.persona)}>
         {`Show ${one.persona}`}
@@ -512,14 +527,18 @@ function PersonaHostsAllow({
 /**
  * **A row per persona whose hosts or tools wait for this machine's Allow** (#1362,
  * D-PE-ruling-1): the Allow itself, the window's alone, so a link draws none. None for a persona
- * with no tool and none of whose hosts a chat would reach (none where policy forbids them).
+ * with no tool and none of whose hosts a chat would reach (none where policy forbids them). A
+ * persona with tool lines keeps its row once allowed, so each line can be refused or revoked on
+ * its own (#10139).
  */
 export function personaHostsRows(plane: PlaneId, sandbox: SandboxState | undefined): LiveSetting[] {
   if (!mayAllowPersonaHosts() || sandbox === undefined) return [];
   const hostsLocked = sandbox.policy?.persona_hosts === true;
   return sandbox.persona_hosts
     .filter(
-      (one) => !one.allowed && ((!hostsLocked && one.reached.length > 0) || one.tools.length > 0),
+      (one) =>
+        (!one.allowed && ((!hostsLocked && one.reached.length > 0) || one.tools.length > 0)) ||
+        (one.lines ?? []).length > 0,
     )
     .map((one) => ({
       id: `project.sandbox.persona.${one.persona}`,
@@ -529,7 +548,9 @@ export function personaHostsRows(plane: PlaneId, sandbox: SandboxState | undefin
       help: personaSaid(one),
       useControl: () => ({
         grouped: true,
-        control: (ids) => <PersonaHostsAllow plane={plane} one={one} ids={ids} />,
+        control: (ids) => (
+          <PersonaHostsAllow plane={plane} one={one} ids={ids} hostsLocked={hostsLocked} />
+        ),
       }),
     }));
 }

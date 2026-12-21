@@ -7301,6 +7301,15 @@ impl Chats {
         // Its host read none of it (#8734): the route serves nothing, and is let go of below.
         #[cfg_attr(not(feature = "forge-wiring"), allow(unused_assignments))]
         let mut forge_ignored = false;
+        // What the person here allowed of its persona, for a start on a runner (#4071, #10140).
+        // A chat held from its persona's grants is armed with none of them.
+        let desktop_allowed = runs_as
+            .as_deref()
+            .filter(|_| on_the_runner && chat.held.is_none())
+            .map(|persona| {
+                purlis_core::sandbox::tools::desktop_allowed_here(&self.project, persona)
+            })
+            .unwrap_or_default();
         let opened = match (reattaching, chat.number) {
             (true, Some(number)) => self.sessions.reattach(number, &announce),
             _ if on_the_runner => self
@@ -7326,15 +7335,10 @@ impl Chats {
                         // window's: such a start is refused there, never run sandboxed silently.
                         without_sandbox: runner_without_sandbox,
                         runs_on: chat.runs_on.clone(),
-                        // A chat held from its persona's grants is armed with none of them.
-                        tools_allowed: runs_as.as_deref().filter(|_| chat.held.is_none()).and_then(
-                            |persona| {
-                                purlis_core::sandbox::tools::allowed_digest_here(
-                                    &self.project,
-                                    persona,
-                                )
-                            },
-                        ),
+                        // The whole digest only where all of it is allowed, so a runner before
+                        // 1.122 never arms a line refused or waiting here (#10140).
+                        tools_allowed: desktop_allowed.whole.clone(),
+                        tools_allowed_lines: desktop_allowed.lines.clone(),
                         // The Skill studio's flag this start read (#3445): a runner arms it by
                         // this, not by its own machine's (SK-20b, #3084).
                         plane_skills,
