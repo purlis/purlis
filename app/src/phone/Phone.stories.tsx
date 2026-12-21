@@ -316,13 +316,24 @@ export const AReport: Story = {
   },
 };
 
+/**
+ * **The list of changed files, once its rows are drawn** (#10151). A grid is committed before
+ * React Aria hands it its rows (they arrive with its store's subscription, a task later), and a
+ * Tab in between lands on a grid with no row to pass the keyboard to, where it stays.
+ */
+async function changedFiles(canvas: ReturnType<typeof within>) {
+  const files = within(await canvas.findByRole("grid", { name: "Changed files" }));
+  await files.findAllByRole("row");
+  return files;
+}
+
 /** The files a branch changed. */
 export const ChangedFiles: Story = {
   play: async ({ canvas, userEvent }) => {
     await openFooter(userEvent);
     await userEvent.tab();
     await userEvent.keyboard("{Enter}");
-    const files = within(await canvas.findByRole("grid", { name: "Changed files" }));
+    const files = await changedFiles(canvas);
     await expectFingersTargets();
     await userEvent.tab();
     await untilFocused(() => files.getAllByRole("row")[0], "Tab lands on the first file");
@@ -338,7 +349,7 @@ export const AFilesChange: Story = {
     await openFooter(userEvent);
     await userEvent.tab();
     await userEvent.keyboard("{Enter}");
-    const files = within(await canvas.findByRole("grid", { name: "Changed files" }));
+    const files = await changedFiles(canvas);
     await userEvent.tab();
     await untilFocused(() => files.getAllByRole("row")[0], "the first file");
     await userEvent.keyboard("{Enter}");
