@@ -1687,8 +1687,16 @@ pub(super) const GRAPHQL_REFUSED_OUTRIGHT: [&str; 6] = [
 
 /// **Whether `answer`, a refusal of the GraphQL `call`, is GraphQL errors that may not have
 /// stopped the write** (#10062): the forge answered with no failing HTTP status (200, or a CLI
-/// that said none), and some error it gave is of no kind in [`GRAPHQL_REFUSED_OUTRIGHT`], or
-/// names none. A REST call, or a refusal with a failing status, is read by its status.
+/// that said none), and either
+///
+/// - some error it gave is of no kind in [`GRAPHQL_REFUSED_OUTRIGHT`], or names none;
+/// - the mutation ran despite them: its answer holds data under the mutation's root (GraphQL
+///   answers partly, a filled `mergeQueueEntry` beside an error on a field inside it), or an
+///   error's `path` points below that root;
+/// - or the answer names no errors at all: `gh api graphql` says them as `gh: <message>`, and a
+///   failure whose answer does not say what refused it does not say the write was not made.
+///
+/// A REST call, or a refusal with a failing status, is read by its status.
 pub(super) fn graphql_errors_may_have_acted(call: &Call, answer: &Reply) -> bool {
     if call.endpoint != super::transport::Endpoint::Graphql {
         return false;
@@ -1699,18 +1707,42 @@ pub(super) fn graphql_errors_may_have_acted(call: &Call, answer: &Reply) -> bool
     if status.is_some_and(|status| !(200..300).contains(&status)) {
         return false;
     }
-    let errors = read_json(&answer.out, answer.status)
-        .ok()
-        .and_then(|body| body["errors"].as_array().cloned())
-        .filter(|errors| !errors.is_empty());
-    match errors {
-        Some(errors) => !errors.iter().all(|error| {
+    let Ok(body) = read_json(&answer.out, answer.status) else {
+        return true;
+    };
+    let Some(errors) = body["errors"]
+        .as_array()
+        .filter(|errors| !errors.is_empty())
+    else {
+        return true;
+    };
+    let data_came = body["data"]
+        .as_object()
+        .is_some_and(|data| data.values().any(|field| !field.is_null()));
+    let below_the_root = errors
+        .iter()
+        .any(|error| error["path"].as_array().is_some_and(|path| path.len() > 1));
+    data_came
+        || below_the_root
+        || !errors.iter().all(|error| {
             error["type"]
                 .as_str()
                 .is_some_and(|kind| GRAPHQL_REFUSED_OUTRIGHT.contains(&kind))
-        }),
-        // `gh` says GraphQL errors as `GraphQL: <messages>`, of no kind it keeps.
-        None => answer.err.lines().any(|line| line.starts_with("GraphQL: ")),
+        })
+}
+
+/// A transport's answer to a call, or the error a call that got none fails with, in `doing`'s
+/// words for a deadline.
+fn reached(answer: Result<Reply, NoAnswer>, doing: &str) -> Result<Reply, ForgeError> {
+    match answer {
+        Ok(answer) => Ok(answer),
+        Err(NoAnswer::Timeout(why)) => Err(ForgeError::transport(format!("{doing}: {why}"))),
+        Err(
+            no @ (NoAnswer::Missing(_)
+            | NoAnswer::Unsent(_)
+            | NoAnswer::Refused(_)
+            | NoAnswer::HeldBack { .. }),
+        ) => Err(no.error(no.said().to_string())),
     }
 }
 
@@ -1849,16 +1881,7 @@ impl Asker {
         call: &Call,
         doing: &str,
     ) -> Result<Reply, ForgeError> {
-        match self.send(caller, call) {
-            Ok(answer) => Ok(answer),
-            Err(NoAnswer::Timeout(why)) => Err(ForgeError::transport(format!("{doing}: {why}"))),
-            Err(
-                no @ (NoAnswer::Missing(_)
-                | NoAnswer::Unsent(_)
-                | NoAnswer::Refused(_)
-                | NoAnswer::HeldBack { .. }),
-            ) => Err(no.error(no.said().to_string())),
-        }
+        reached(self.send(caller, call), doing)
     }
 
     /// Send `call` and read its answer as JSON. Any failure is an error in the forge's own
@@ -1911,7 +1934,14 @@ impl Asker {
         doing: &str,
     ) -> Result<Value, ForgeError> {
         let kind = self.kind();
-        let answer = self.sent(caller, call, doing)?;
+        // A request that never reached the network (its token unread, its body unbuilt) asked
+        // the forge nothing: it never may have acted.
+        let answer = match self.send(caller, call) {
+            Err(unsent @ NoAnswer::Unsent(_)) => {
+                return Err(unsent.error(unsent.said().to_string()).before_any_write());
+            }
+            answer => reached(answer, doing)?,
+        };
         if !answer.ok() {
             let refused =
                 ForgeError::answered(&answer, format!("{doing} failed: {}", answer.said(kind)));
@@ -2405,11 +2435,11 @@ mod write_answer_tests {
         }
     }
 
-    /// The failure of a merge or enqueue write (`graphql` the mutation, else REST's merge) that
-    /// got `answer`: its kind, and whether it may have been made.
-    fn classified(graphql: bool, answer: Result<Reply, NoAnswer>) -> (Failure, bool) {
+    /// The failure of a merge or enqueue write to a `kind` forge (`graphql` the mutation, else
+    /// REST's merge) that got `answer`: its kind, and whether it may have been made.
+    fn classified(kind: Kind, graphql: bool, answer: Result<Reply, NoAnswer>) -> (Failure, bool) {
         let asker = Asker {
-            forge: Forge::default_of(Kind::GitHub),
+            forge: Forge::default_of(kind),
             transports: Arc::new(Fixed(Arc::new(Answers(answer)))),
         };
         let call = if graphql {
@@ -2417,6 +2447,12 @@ mod write_answer_tests {
                 "mutation Enqueue { enqueuePullRequest { mergeQueueEntry { position } } }",
                 vec![Field::text("id", "PR_1")],
                 Duration::from_secs(30),
+            )
+        } else if kind == Kind::GitLab {
+            Call::write(
+                Method::Put,
+                "projects/o%2Fr/merge_requests/12/merge",
+                Vec::new(),
             )
         } else {
             Call::write(Method::Put, "repos/o/r/pulls/12/merge", Vec::new())
@@ -2445,7 +2481,7 @@ mod write_answer_tests {
         )
     }
 
-    /// `gh`'s answer: an exit, its standard output and its standard error, with no status.
+    /// `gh`'s or `glab`'s answer: an exit, its standard output and its standard error, with no status.
     fn cli(code: i32, out: &str, err: &str) -> Reply {
         Reply::of(code, out.to_owned(), err.to_owned())
     }
@@ -2457,15 +2493,21 @@ mod write_answer_tests {
     /// **#10062, item 5: how each failure of a merge or enqueue write is read.** A write that may
     /// still have been made (no answer, a failure or timeout on the forge's side, an answer that
     /// does not say it was done) is never read as the forge's refusal; one the forge refused
-    /// before acting (a spent budget, a refusal of the request's state) is. A status `gh` said
-    /// is read as the same status over HTTP, and GraphQL errors in a success are a refusal only
-    /// where each is of a kind that refuses before acting.
+    /// before acting (a spent budget, a refusal of the request's state) is. A status `gh` or
+    /// `glab` said, with a message or bare, is read as the same status over HTTP, and GraphQL
+    /// errors in a success are a refusal only where each is of a kind that refuses before acting
+    /// and the mutation gave no data.
     #[test]
     fn every_failure_of_a_merge_or_enqueue_write_is_read_as_made_or_refused_by_its_kind() {
         let timeout = r#"{"data":null,"errors":[{"message":"Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug."}]}"#;
         let refused = r#"{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"Head sha didn't match expected head sha"}]}"#;
         let mixed =
             r#"{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"a"},{"message":"b"}]}"#;
+        let refused_at_the_root = r#"{"data":{"enqueuePullRequest":null},"errors":[{"type":"UNPROCESSABLE","path":["enqueuePullRequest"],"message":"Head sha didn't match expected head sha"}]}"#;
+        // GraphQL answers partly: the mutation ran, and a field inside its answer was refused.
+        let partial = r#"{"data":{"enqueuePullRequest":{"mergeQueueEntry":{"position":1,"pullRequest":null}}},"errors":[{"type":"FORBIDDEN","path":["enqueuePullRequest","mergeQueueEntry","pullRequest"],"message":"Resource not accessible by integration"}]}"#;
+        let below_the_root = r#"{"data":null,"errors":[{"type":"NOT_FOUND","path":["enqueuePullRequest","mergeQueueEntry","pullRequest"],"message":"Could not resolve to a node"}]}"#;
+        let proxy = "<html><body><h1>502 Bad Gateway</h1></body></html>\n";
         let spent = [("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "99")];
         let rows: Vec<Row> = vec![
             // The native transport, by status.
@@ -2580,6 +2622,13 @@ mod write_answer_tests {
                 true,
             ),
             (
+                "nothing sent",
+                false,
+                Err(NoAnswer::Unsent("the token could not be read".to_owned())),
+                Failure::Transport,
+                false,
+            ),
+            (
                 "the route refused",
                 false,
                 Err(NoAnswer::Refused("no route".to_owned())),
@@ -2613,6 +2662,13 @@ mod write_answer_tests {
                 "gh's 504",
                 false,
                 Ok(cli(1, "", "gh: Gateway Timeout (HTTP 504)")),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "gh's bare 502, a proxy's page",
+                false,
+                Ok(cli(1, proxy, "gh: HTTP 502\n")),
                 Failure::Unrecognised,
                 true,
             ),
@@ -2667,23 +2723,45 @@ mod write_answer_tests {
                 false,
             ),
             (
+                "GraphQL, a refusal at the mutation's root",
+                true,
+                Ok(http(true, 200, refused_at_the_root, &[])),
+                Failure::Unrecognised,
+                false,
+            ),
+            (
+                "GraphQL, a refused field in data the mutation gave",
+                true,
+                Ok(http(true, 200, partial, &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "GraphQL, a refusal below the mutation's root",
+                true,
+                Ok(http(true, 200, below_the_root, &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            // Through `gh api graphql`, which says GraphQL errors as `gh: <message>`.
+            (
                 "gh's GraphQL timeout",
                 true,
                 Ok(cli(
                     1,
                     timeout,
-                    "GraphQL: Something went wrong while executing your query.",
+                    "gh: Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.\n",
                 )),
                 Failure::Unrecognised,
                 true,
             ),
             (
-                "gh's GraphQL error, its answer not kept",
+                "gh's GraphQL error, its answer not JSON",
                 true,
                 Ok(cli(
                     1,
                     "",
-                    "GraphQL: Something went wrong while executing your query.",
+                    "gh: Something went wrong while executing your query.\n",
                 )),
                 Failure::Unrecognised,
                 true,
@@ -2694,10 +2772,21 @@ mod write_answer_tests {
                 Ok(cli(
                     1,
                     refused,
-                    "GraphQL: Head sha didn't match expected head sha (enqueuePullRequest)",
+                    "gh: Head sha didn't match expected head sha\n",
                 )),
                 Failure::Unrecognised,
                 false,
+            ),
+            (
+                "gh's GraphQL refused field in data the mutation gave",
+                true,
+                Ok(cli(
+                    1,
+                    partial,
+                    "gh: Resource not accessible by integration\n",
+                )),
+                Failure::Unrecognised,
+                true,
             ),
             (
                 "gh's GraphQL 502",
@@ -2706,12 +2795,113 @@ mod write_answer_tests {
                 Failure::Unrecognised,
                 true,
             ),
+            (
+                "gh's GraphQL bare 502, a proxy's page",
+                true,
+                Ok(cli(1, proxy, "gh: HTTP 502\n")),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "gh's GraphQL 401",
+                true,
+                Ok(cli(1, "", "gh: Bad credentials (HTTP 401)\n")),
+                Failure::Unrecognised,
+                false,
+            ),
+        ];
+        // GitLab's merge, over HTTP and through `glab`.
+        let gitlab: Vec<Row> = vec![
+            (
+                "GitLab's 502",
+                false,
+                Ok(http(false, 502, proxy, &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "GitLab's 405",
+                false,
+                Ok(http(
+                    false,
+                    405,
+                    r#"{"message":"405 Method Not Allowed"}"#,
+                    &[],
+                )),
+                Failure::Unrecognised,
+                false,
+            ),
+            (
+                "GitLab's 409",
+                false,
+                Ok(http(
+                    false,
+                    409,
+                    r#"{"message":"SHA does not match HEAD of source branch"}"#,
+                    &[],
+                )),
+                Failure::Conflict,
+                false,
+            ),
+            (
+                "GitLab's 200 that is not JSON",
+                false,
+                Ok(http(false, 200, proxy, &[])),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "glab's 502",
+                false,
+                Ok(cli(1, "", "glab: 502 Bad Gateway (HTTP 502)\n")),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "glab's bare 502, a proxy's page",
+                false,
+                Ok(cli(1, proxy, "glab: HTTP 502\n")),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "glab's bare 504",
+                false,
+                Ok(cli(1, "", "glab: HTTP 504")),
+                Failure::Unrecognised,
+                true,
+            ),
+            (
+                "glab's 405",
+                false,
+                Ok(cli(1, "", "glab: 405 Method Not Allowed (HTTP 405)\n")),
+                Failure::Unrecognised,
+                false,
+            ),
+            (
+                "glab's 409",
+                false,
+                Ok(cli(
+                    1,
+                    "",
+                    "glab: SHA does not match HEAD of source branch (HTTP 409)\n",
+                )),
+                Failure::Unrecognised,
+                false,
+            ),
         ];
         let mut wrong = Vec::new();
-        for (case, graphql, answer, failure, acted) in rows {
-            let got = classified(graphql, answer);
+        let asked = rows
+            .into_iter()
+            .map(|row| (Kind::GitHub, row))
+            .chain(gitlab.into_iter().map(|row| (Kind::GitLab, row)));
+        for (kind, (case, graphql, answer, failure, acted)) in asked {
+            let got = classified(kind, graphql, answer);
             if got != (failure.clone(), acted) {
-                wrong.push(format!("{case}: {got:?}, not {:?}", (failure, acted)));
+                wrong.push(format!(
+                    "{kind:?}, {case}: {got:?}, not {:?}",
+                    (failure, acted)
+                ));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
