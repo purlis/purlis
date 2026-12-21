@@ -142,7 +142,7 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
         .workspace
         .as_deref()
         .and_then(forphone::masked_for_a_phone);
-    let readable = may_show(chats.how_it_runs_for_a_phone(one.session).as_ref()) || one.session > 0;
+    let readable = may_show(chats.how_it_runs_for_a_phone(one.session).as_ref());
     // Read before the ledger is taken, so no lock of the chats is taken under it.
     let since = chats.started_here_at(one.session);
     let cwd = chats.chat_at(one.session).and_then(|at| at.cwd);
@@ -171,7 +171,7 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
             .clone()
             .filter(|name| workspace_name.as_deref() == Some(name.as_str())),
         workspace_name,
-        parent: None,
+        parent: one.from.as_ref().map(|from| from.chat),
         task: one
             .from
             .as_ref()
