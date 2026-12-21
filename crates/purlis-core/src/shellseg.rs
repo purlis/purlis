@@ -1954,7 +1954,7 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
 }
 
 /// Notes that `memo` read the large text `cmd` from the start on `reading`, as
-/// [`large_texts_read_cold`] answers it. Only a test build notes it.
+/// `large_texts_read_cold` answers it. Only a test build notes it.
 pub(crate) fn read_cold(memo: Memo, cmd: &str, reading: ReadingNow) {
     #[cfg(any(test, feature = "test-support"))]
     READ_COLD.with(|read| {
@@ -1970,9 +1970,9 @@ pub(crate) fn read_cold(memo: Memo, cmd: &str, reading: ReadingNow) {
 /// Which kept reading [`read_cold`] notes a text of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Memo {
-    /// [`segment_readings`]'.
+    /// The reading [`segment_readings`] keeps.
     Segments,
-    /// The heredoc layout's ([`crate::heredoc::heredoc_layout`]).
+    /// The reading the heredoc layout keeps ([`crate::heredoc::heredoc_layout`]).
     Layout,
 }
 
