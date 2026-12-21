@@ -111,7 +111,7 @@ import { showOffer, type Elsewhere, type WaitingHere } from "./InboxElsewhere";
 import { fleetStore, type EveryChat, type FleetDoes } from "./AllChats";
 import type { FleetChat } from "./everyChat";
 import { ApprovePlane } from "./ApprovePlane";
-import { drawThemeFor, Extensions } from "./Extensions";
+import { Extensions } from "./Extensions";
 import { WindowLinesAt } from "./DoorPage";
 import { Onboarding } from "./Onboarding";
 import { useGitPresence } from "./gitPresence";
@@ -165,6 +165,7 @@ import { useNoBrowserMenu } from "./Menus";
 import { NewProject } from "./NewProject";
 import { PlaneView } from "./PlaneView";
 import { drawnOverTheWindow, keptOf } from "./projectShown";
+import { useWindowTheme } from "./windowTheme";
 import { switched } from "./switchClock";
 import { withSessionRows } from "./sessionOffers";
 import type { FirstChat, PlaneReport, WindowDoing } from "./planeReport";
@@ -225,10 +226,6 @@ async function installCli(): Promise<Ran> {
     ? { ok: true, said: answer.data }
     : { ok: false, refused: answer.error };
 }
-
-/** None of a project's extensions, for a theme asked while what it has on could not be read
- *  (#4822): one set, so the draw is not asked again on every render. */
-const NONE_ON: ReadonlySet<string> = new Set();
 
 /** What the window says while an open waits for its own close of the same project (#1949). */
 const STILL_CLOSING =
@@ -2142,29 +2139,17 @@ function App() {
   /** The theme the project in front picked there (charter-app#273, #281): `null` when nothing
    *  picked one. */
   const pickInFront = useProjectTheme(settledInFront, workspaceInFront);
-  // The theme the project and workspace in front have, drawn once they have said what they have
-  // on and what they picked — and every approved extension's with no project in front, which is
-  // what the window drew before projects had a say (ADR 0048). After the first frame, like every
-  // extension theme (`Extensions.tsx`). A project or workspace switch redraws it, and
-  // `theme.onDrawn` hands it to every terminal on screen (#216). **Not while the launch is still
-  // putting its projects back**: the first frame drew the levels of the project it opens on
-  // (#2602), and drawing the window with no project in front meanwhile would repaint it twice.
-  useEffect(() => {
-    if (inFront === undefined) {
-      if (!restoring) void drawThemeFor("every");
-    } else if (onInFront !== undefined && pickInFront !== undefined)
-      void drawThemeFor(onInFront, pickInFront, {
-        plane: inFront,
-        workspace: workspaceInFront,
-      });
-    else if (unreadInFront !== undefined && pickInFront !== undefined)
-      void drawThemeFor(
-        NONE_ON,
-        pickInFront,
-        { plane: inFront, workspace: workspaceInFront },
-        unreadInFront,
-      );
-  }, [inFront, onInFront, unreadInFront, pickInFront, workspaceInFront, restoring]);
+  // The theme the window draws: the project and workspace in front's, or yours while Settings
+  // shows (`windowTheme.ts`).
+  useWindowTheme({
+    inFront,
+    workspace: workspaceInFront,
+    on: onInFront,
+    unread: unreadInFront,
+    pick: pickInFront,
+    restoring,
+    settingsShows: settings.shows,
+  });
   // And the workspace in front's colour on the window's accent and focus ring (charter-app#281),
   // live on every switch. The terminal is not told: nothing it draws is tinted.
   const colourInFront = saying?.colour ?? null;

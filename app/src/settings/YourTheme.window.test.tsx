@@ -1,0 +1,77 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { clearMocks } from "@tauri-apps/api/mocks";
+import { forgetExtensionThemes } from "../Extensions";
+import { forgetProjectThemes } from "../projectTheme";
+import { aWindow, rootOf, settled, type Answers } from "../projectSwitch.testkit";
+import { CLASSIC, CLASSIC_THEME, DEFAULT_THEME, inForce, sameTheme } from "../theme/theme";
+import { forgetEntering } from "./entering";
+import { forgetGroups } from "./links";
+import { showSettings } from "./show";
+
+/**
+ * **Your theme over the window while Settings shows** (#10007, spec #9987 § Theme, story 27):
+ * the whole window, title bar and rail included, is drawn in the You-level theme, so a project's
+ * theme can never disguise a setting. Leaving Settings draws the project's again.
+ */
+
+vi.mock("../SessionPane", () => ({
+  SessionPane: ({ session }: { session: number }) => (
+    <div data-testid="pane">session {session}</div>
+  ),
+}));
+
+beforeEach(() => {
+  forgetEntering();
+  forgetGroups();
+  forgetExtensionThemes();
+  forgetProjectThemes();
+});
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+const FILE = (which: "shared" | "local") => ({
+  which,
+  file: which === "shared" ? "charter.toml" : "charter.local.toml",
+  exists: which === "shared",
+  text: "",
+  refusals: [],
+  parsed: true,
+  fields: [],
+});
+
+/** A first project that picked Purlis Classic, the machine's own theme being purlis's default. */
+const ANSWERS: Answers = {
+  plane_readiness: () => ({ state: "notChecked", why: "No forge." }),
+  project_settings: () => ({ shared: FILE("shared"), local: FILE("local") }),
+  project_theme_drawn: (given) => (given.plane === rootOf(0) ? CLASSIC : null),
+};
+
+const cover = () => screen.queryByRole("region", { name: "Settings" });
+const drawn = (theme: typeof DEFAULT_THEME) => {
+  const now = inForce();
+  return now !== null && sameTheme(now, theme);
+};
+
+describe("while Settings shows", () => {
+  it("the window is drawn in your theme, and the project's again once it is left", async () => {
+    const { asked } = await aWindow({ projects: 1, chats: 1, workspaces: 1 }, ANSWERS);
+    await waitFor(() => expect(drawn(CLASSIC_THEME)).toBe(true));
+
+    act(() => showSettings({ level: "project", plane: rootOf(0) }));
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await waitFor(() => expect(drawn(DEFAULT_THEME)).toBe(true));
+
+    fireEvent.click(within(cover() as HTMLElement).getByRole("button", { name: "Done" }));
+    await settled(asked);
+    expect(cover()).toBeNull();
+    await waitFor(() => expect(drawn(CLASSIC_THEME)).toBe(true));
+  }, 60_000);
+});

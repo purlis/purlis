@@ -328,7 +328,7 @@ function core(shape: Shape, answers: Answers = {}): Core {
     if (cmd === "recent_planes") return { planes: [], dropped: [], forgetful: null };
     if (cmd === "extensions_on") return [];
     if (cmd === "theme_in_force") return themeInForce(args);
-    if (cmd === "project_theme_drawn") return null;
+    if (cmd === "project_theme_drawn") return answers.project_theme_drawn?.(given) ?? null;
     // One chat in five waits on the person: a populated Inbox, and counts on the project tabs.
     // A test that answers it itself changes what waits.
     if (cmd === "asks_waiting" && answers.asks_waiting === undefined)
