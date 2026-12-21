@@ -12,11 +12,40 @@ fn answered(text: &str) -> Kind {
     }
 }
 
+/// Each entry's text, joined, oldest first.
 fn texts(read: &Read) -> Vec<String> {
     read.entries
         .iter()
-        .map(|entry| format!("{:?}", entry.kind))
+        .map(|entry| {
+            let mut kind = entry.kind.clone();
+            kind.texts_mut()
+                .into_iter()
+                .map(|text| text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .collect()
+}
+
+/// RED on purpose: the ring before the fix reads every entry as it is.
+fn read_as_cut(turns: &Turns) -> Read {
+    turns.read(7, RUN).expect("the run's ring")
+}
+
+/// RED on purpose: the ledger before the fix has no methods for its turn record.
+trait BeforeTheFix {
+    fn keep_turns(&mut self, keep: impl FnOnce(&mut Turns));
+    fn read_turns(&self, chat: u32, run: &str) -> Option<Read>;
+}
+
+impl BeforeTheFix for Ledger {
+    fn keep_turns(&mut self, keep: impl FnOnce(&mut Turns)) {
+        keep(&mut self.turns);
+    }
+
+    fn read_turns(&self, chat: u32, run: &str) -> Option<Read> {
+        self.turns.read(chat, run)
+    }
 }
 
 #[test]
@@ -142,7 +171,7 @@ fn an_entry_longer_than_8_kib_is_cut_with_its_mark() {
     let mut turns = Turns::default();
     turns.keep(7, RUN, 1, answered(&"é".repeat(ENTRY_MOST_BYTES)));
 
-    let read = turns.read(7, RUN).expect("the run's ring");
+    let read = read_as_cut(&turns);
     let Kind::Answered { text } = &read.entries[0].kind else {
         panic!("{:?}", read.entries[0].kind);
     };
@@ -158,15 +187,48 @@ fn a_new_run_of_the_chat_starts_a_new_ring_and_the_old_run_reads_nothing() {
 
     assert_eq!(turns.read(7, RUN), None);
     let read = turns.read(7, "run-b").expect("the new run's ring");
-    assert_eq!(texts(&read), [format!("{:?}", answered("second run"))]);
+    assert_eq!(texts(&read), ["second run"]);
+}
+
+#[test]
+fn a_late_event_of_a_run_the_chat_moved_past_is_ignored() {
+    let mut turns = Turns::default();
+    turns.keep(7, RUN, 1, answered("first run"));
+    turns.keep(7, "run-b", 2, answered("second run"));
+    turns.keep(7, RUN, 3, answered("late, of the first run"));
+    turns.turn_began(7, RUN);
+    turns.prompted(7, RUN, 4, "late prompt");
+
+    assert_eq!(turns.read(7, RUN), None);
+    let read = turns.read(7, "run-b").expect("the new run's ring");
+    assert_eq!(texts(&read), ["second run"]);
+    assert_eq!(read.entries[0].turn, 0);
 }
 
 #[test]
 fn a_chat_that_closes_takes_its_ring_with_it() {
     let mut ledger = Ledger::default();
-    ledger.turns.keep(7, RUN, 1, answered("said"));
+    ledger.keep_turns(|turns| turns.keep(7, RUN, 1, answered("said")));
     ledger.forget(7, None);
-    assert_eq!(ledger.turns.read(7, RUN), None);
+    assert_eq!(ledger.read_turns(7, RUN), None);
+}
+
+#[test]
+fn what_is_heard_of_a_chat_after_it_closed_is_ignored() {
+    use crate::acp::Event;
+    let mut ledger = Ledger::default();
+    ledger.keep_turns(|turns| turns.keep(7, RUN, 1, answered("said")));
+    ledger.forget(7, None);
+    ledger.keep_turns(|turns| {
+        turns.keep(7, RUN, 2, answered("late"));
+        turns.prompted(7, RUN, 3, "late prompt");
+        turns.heard_over_acp(7, RUN, 4, &Event::Said(Said::Turn(Turn::Began)));
+        turns.heard_over_acp(7, RUN, 5, &Event::Text("late reply".to_owned()));
+        turns.heard_over_acp(7, RUN, 6, &Event::Said(Said::Turn(Turn::Ended)));
+    });
+
+    assert_eq!(ledger.read_turns(7, RUN), None);
+    assert!(ledger.turns.rings.is_empty());
 }
 
 #[test]
@@ -302,7 +364,7 @@ fn at_level_3_a_long_reply_is_cut_with_its_mark() {
     }
     turns.heard_over_acp(7, RUN, 2, &Event::Said(Said::Turn(Turn::Ended)));
 
-    let read = turns.read(7, RUN).expect("the run's ring");
+    let read = read_as_cut(&turns);
     let Kind::Answered { text } = &read.entries[0].kind else {
         panic!("{:?}", read.entries[0].kind);
     };
@@ -331,6 +393,11 @@ fn nothing_of_the_turn_record_is_written_to_disk() {
         "crate::plane",
         "Store",
         "keyring",
+        "tracing",
+        "log::",
+        "println",
+        "eprintln",
+        "dbg!",
     ] {
         assert!(!code.contains(reach), "the turn record reaches `{reach}`");
     }
@@ -396,10 +463,12 @@ fn no_entry_moves_a_run_or_changes_what_the_ledger_answers() {
         ),
         (7, Kind::Withheld),
     ] {
-        recorded.turns.keep(chat, RUN, 1, kind);
+        recorded.keep_turns(|turns| turns.keep(chat, RUN, 1, kind));
     }
-    recorded.turns.turn_began(7, RUN);
-    recorded.turns.ask_ended(7, "a", "allowed");
+    recorded.keep_turns(|turns| {
+        turns.turn_began(7, RUN);
+        turns.ask_ended(7, "a", "allowed");
+    });
 
     let answers = |ledger: &mut Ledger| {
         format!(
@@ -420,4 +489,228 @@ fn no_entry_moves_a_run_or_changes_what_the_ledger_answers() {
         )
     };
     assert_eq!(answers(&mut recorded), answers(&mut plain));
+}
+
+#[test]
+fn at_level_3_a_value_at_the_cut_that_runs_past_what_was_gathered_is_masked_or_withheld() {
+    use crate::acp::Event;
+    // Built from parts so no line of this file holds the value whole. It starts two bytes
+    // before the cut and runs on past where a reply was once gathered to.
+    let value = format!(
+        "{}-{}",
+        "Zq straddling words at the cut", "runs on past 8196 b5"
+    );
+    crate::secrets::seen::remember(&value);
+    let start = ENTRY_MOST_BYTES - CUT_MARK.len() - 2;
+    let mut turns = Turns::default();
+    turns.heard_over_acp(7, RUN, 1, &Event::Text("a".repeat(start)));
+    turns.heard_over_acp(7, RUN, 2, &Event::Text(value.clone()));
+    turns.heard_over_acp(7, RUN, 3, &Event::Text("b".repeat(4096)));
+    turns.heard_over_acp(7, RUN, 4, &Event::Said(Said::Turn(Turn::Ended)));
+
+    let read = turns.read(7, RUN).expect("the run's ring");
+    match &read.entries[0].kind {
+        Kind::Withheld => {}
+        Kind::Answered { text } => {
+            assert!(!text.contains("Zq"), "the value's head was kept");
+            assert!(text.ends_with(CUT_MARK));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn at_level_3_a_reply_that_ran_past_what_was_gathered_is_masked_whole_then_cut() {
+    use crate::acp::Event;
+    let value = format!(
+        "{}-{}",
+        "Yk gathered words past the cut", "and kept whole c9"
+    );
+    crate::secrets::seen::remember(&value);
+    let start = ENTRY_MOST_BYTES - CUT_MARK.len() - 2;
+    let mut turns = Turns::default();
+    turns.heard_over_acp(7, RUN, 1, &Event::Text("a".repeat(start)));
+    turns.heard_over_acp(7, RUN, 2, &Event::Text(value.clone()));
+    for at in 3..40 {
+        turns.heard_over_acp(7, RUN, at, &Event::Text("b".repeat(4096)));
+    }
+    turns.heard_over_acp(7, RUN, 40, &Event::Said(Said::Turn(Turn::Ended)));
+
+    let read = read_as_cut(&turns);
+    let Kind::Answered { text } = &read.entries[0].kind else {
+        panic!("{:?}", read.entries[0].kind);
+    };
+    assert!(!text.contains("Yk"), "the value's head was kept");
+    assert!(text.len() <= ENTRY_MOST_BYTES, "{}", text.len());
+    assert!(text.ends_with(CUT_MARK));
+}
+
+#[test]
+fn a_cut_entry_is_withheld_once_a_value_is_remembered_after_it_was_cut() {
+    // What the cut took is gone, so the kept end could be the head of the value remembered
+    // later, which a mask at read could no longer find whole.
+    let head = "Wv later remembered head";
+    let tail = "and its tail past the cut 3d";
+    let start = ENTRY_MOST_BYTES - CUT_MARK.len() - head.len();
+    let mut turns = Turns::default();
+    turns.keep(
+        7,
+        RUN,
+        1,
+        answered(&format!("{}{head}-{tail}", "a".repeat(start))),
+    );
+    turns.keep(7, RUN, 2, answered("short and whole"));
+    crate::secrets::seen::remember(&format!("{head}-{tail}"));
+
+    let read = turns.read(7, RUN).expect("the run's ring");
+    let kinds: Vec<Kind> = read.entries.into_iter().map(|entry| entry.kind).collect();
+    assert_eq!(kinds, [Kind::Withheld, answered("short and whole")]);
+}
+
+#[test]
+fn an_entry_cut_again_when_it_changes_carries_one_cut_mark() {
+    let mut turns = Turns::default();
+    turns.keep(
+        7,
+        RUN,
+        1,
+        Kind::Ask {
+            ask: "ask-1".to_owned(),
+            title: "t".repeat(ENTRY_MOST_BYTES),
+            outcome: None,
+        },
+    );
+    turns.ask_ended(7, "ask-1", "allowed");
+
+    let read = read_as_cut(&turns);
+    let Kind::Ask { title, outcome, .. } = &read.entries[0].kind else {
+        panic!("{:?}", read.entries[0].kind);
+    };
+    assert_eq!(title.matches(CUT_MARK).count(), 1);
+    assert!(title.ends_with(CUT_MARK));
+    assert!(title.len() <= ENTRY_MOST_BYTES / 3, "{}", title.len());
+    assert_eq!(outcome.as_deref(), Some("allowed"));
+}
+
+#[test]
+fn a_command_is_kept_on_one_line() {
+    let mut turns = Turns::default();
+    turns.keep(
+        7,
+        RUN,
+        1,
+        Kind::Ran {
+            line: "cargo build \\\n  --release\r\nmake".to_owned(),
+            exit: Some(0),
+            failed: false,
+        },
+    );
+
+    let read = turns.read(7, RUN).expect("the run's ring");
+    assert_eq!(texts(&read), ["cargo build \\   --release make"]);
+}
+
+#[test]
+fn at_level_3_the_prompt_sent_before_its_turn_began_is_kept_in_that_turn() {
+    use crate::acp::Event;
+    let mut turns = Turns::default();
+    turns.prompted(7, RUN, 1, "First");
+    turns.heard_over_acp(7, RUN, 2, &Event::Said(Said::Turn(Turn::Began)));
+    turns.heard_over_acp(7, RUN, 3, &Event::Text("One.".to_owned()));
+    turns.heard_over_acp(7, RUN, 4, &Event::Said(Said::Turn(Turn::Ended)));
+    turns.prompted(7, RUN, 5, "Second");
+    turns.heard_over_acp(7, RUN, 6, &Event::Said(Said::Turn(Turn::Began)));
+
+    let read = turns.read(7, RUN).expect("the run's ring");
+    let turns: Vec<u32> = read.entries.iter().map(|entry| entry.turn).collect();
+    assert_eq!(turns, [1, 1, 2]);
+}
+
+#[test]
+fn no_debug_print_of_the_record_shows_its_words() {
+    use crate::acp::Event;
+    let words = "debug print words q4";
+    let ended = || TaskEnded {
+        outcome: words.to_owned(),
+        says: Some(words.to_owned()),
+    };
+    let mut turns = Turns::default();
+    for kind in [
+        Kind::Sent {
+            text: words.to_owned(),
+            by: SentBy::Phone,
+            act: Some(1),
+            state: Delivery::Waiting,
+        },
+        Kind::Asked {
+            text: words.to_owned(),
+        },
+        Kind::Ran {
+            line: words.to_owned(),
+            exit: Some(1),
+            failed: true,
+        },
+        answered(words),
+        Kind::Ask {
+            ask: words.to_owned(),
+            title: words.to_owned(),
+            outcome: Some(words.to_owned()),
+        },
+        Kind::Task {
+            chat: 8,
+            name: words.to_owned(),
+            ended: Some(ended()),
+        },
+    ] {
+        turns.keep(7, RUN, 1, kind);
+    }
+    turns.heard_over_acp(7, RUN, 2, &Event::Text(words.to_owned()));
+    let read = turns.read(7, RUN).expect("the run's ring");
+    assert_eq!(read.entries.len(), 6);
+    let mut ledger = Ledger::default();
+    ledger.keep_turns(|turns| turns.keep(7, RUN, 1, answered(words)));
+
+    for shown in [
+        format!("{turns:?}"),
+        format!("{read:?}"),
+        format!("{ledger:?}"),
+        format!("{:?}", ended()),
+    ] {
+        assert!(!shown.contains("debug print"), "{shown}");
+    }
+}
+
+#[test]
+fn the_ledger_reaches_the_turn_record_only_to_keep_read_and_forget_it() {
+    // Display only (ADR 0076): nothing else in the ledger may read the record to decide by it.
+    let source = include_str!("../dispatched.rs");
+    let mut within: Option<&str> = None;
+    let mut reached = Vec::new();
+    for line in source.lines() {
+        let line = line.trim_start();
+        if line.starts_with("//") {
+            continue;
+        }
+        if let Some((before, after)) = line.split_once("fn ")
+            && [
+                "",
+                "pub ",
+                "pub(crate) ",
+                "pub(super) ",
+                "const ",
+                "pub const ",
+            ]
+            .contains(&before)
+        {
+            within = after.split(['(', '<']).next();
+        }
+        if line.contains(".turns") {
+            reached.push(within.unwrap_or("outside any function"));
+        }
+    }
+    assert_eq!(reached, ["keep_turns", "read_turns", "forget"]);
+    assert!(
+        !source.contains("pub turns"),
+        "the turn record is a field others reach"
+    );
 }
