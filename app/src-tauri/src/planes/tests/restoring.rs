@@ -592,8 +592,11 @@ fn retrying_a_project_still_putting_its_chats_back_says_how_many_are_back_so_far
     let (planes, told) = telling_ready(planes_on(&[&host], &dir.path().join("config")));
     let plane = approve_and_open(&planes, &root);
     let held = planes.held(&plane).expect("it is held");
-    until("the first chat to start", || {
-        held.chats().open_now().len() == 1
+    // A started chat is open before it leaves the ones still to start (so a record written
+    // meanwhile holds it once), and the count reads the ones still to start: wait for both, or
+    // the Retry can land between them and read none back (#10134).
+    until("the first chat to start and be counted back", || {
+        held.chats().open_now().len() == 1 && held.chats().still_coming() == 2
     });
 
     let retried = planes.retry_project(&plane).expect("it is held");

@@ -45,6 +45,7 @@ fn facts() -> Facts {
             ci: None,
             roles_only: false,
             unread_group_rules: None,
+            nested_tags_unconfirmed: false,
         }),
     }
 }
@@ -211,8 +212,11 @@ fn a_gitlab_read_cached_before_its_groups_rules_were_named_reads_as_no_entry() {
 
     let mut kept: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(cache.file_of(&app)).unwrap()).unwrap();
-    assert_eq!(kept["v"], 4, "{kept}");
-    kept["v"] = 3.into();
-    std::fs::write(cache.file_of(&app), kept.to_string()).unwrap();
-    assert_eq!(cache.read(&app).unwrap(), None);
+    assert_eq!(kept["v"], 5, "{kept}");
+    // 4 too (#10046): written before a `*` tag rule carried `nested_tags_unconfirmed`.
+    for before in [3, 4] {
+        kept["v"] = before.into();
+        std::fs::write(cache.file_of(&app), kept.to_string()).unwrap();
+        assert_eq!(cache.read(&app).unwrap(), None, "v {before}");
+    }
 }

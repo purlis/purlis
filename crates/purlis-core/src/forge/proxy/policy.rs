@@ -334,7 +334,7 @@ const FORGE_PROTECTED_ADVICE: &str = "the forge's own rules protect this branch 
 /// What a chat refused [`Refusal::ForgeRulesUnread`] on GitHub is told to do instead (#9296).
 const GITHUB_RULES_UNREAD_ADVICE: &str = "purlis could not read whether GitHub protects this branch (the read failed, or GitHub's answer could not be read whole), so the push was not sent: try again in a minute. If it keeps failing, ask the person to push it";
 /// What a chat refused [`Refusal::ForgeRulesUnread`] on GitLab is told to do instead (#9296).
-const GITLAB_RULES_UNREAD_ADVICE: &str = "purlis could not read whether GitLab protects this branch, so the push was not sent: try again in a minute. If it keeps failing for a new branch, the person's sign-in is likely below Maintainer: GitLab shows its protected branches only to a Maintainer, and a rule may let a lower role push a name it covers, so a chat makes no new branch there. Ask the person to make the branch and let this chat push it, or to sign in as a Maintainer; otherwise ask them to push it";
+const GITLAB_RULES_UNREAD_ADVICE: &str = "purlis could not read whether GitLab protects this branch, so the push was not sent: try again in a minute. If it keeps failing for a new branch, either the person's sign-in is below Maintainer (GitLab shows its protected branches only to a Maintainer), or the project is in a group, whose protected branch rules purlis does not read. Either way a rule may let a lower role push a name it covers, so a chat makes no new branch there. Ask the person to make the branch and let this chat push it, or, for a sign-in below Maintainer, to sign in as a Maintainer; otherwise ask them to push it";
 
 impl Refusal {
     /// What a chat should do instead, for the refusals that have a way round.

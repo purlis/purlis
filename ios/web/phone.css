@@ -90,10 +90,3 @@ body {
   flex: 1 1 auto;
   min-block-size: 0;
 }
-
-.phone-live-foot {
-  flex: none;
-  display: flex;
-  justify-content: center;
-  padding: 0 var(--space-5) calc(env(safe-area-inset-bottom) + var(--space-2));
-}

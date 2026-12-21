@@ -219,8 +219,8 @@ impl Move {
     /// Follows the move in one view tab of the app's record; `true` when it changed.
     ///
     /// A view on the workspace's strip moves with it, and **every view keyed by the workspace's
-    /// name is keyed by the new one** ([`renamed_key`], #1248) — its settings, its changes, a
-    /// piece's files — titled by it too while its title is the one the window gave it under the
+    /// name is keyed by the new one** ([`renamed_key`], #1248) — its changes, a piece's
+    /// files — titled by it too while its title is the one the window gave it under the
     /// old name. The window follows the same rule (`app/src/tabs.ts` `renamedView`), so the two
     /// agree on what comes back at the next launch.
     pub fn view(&self, view: &mut crate::reopen::View) -> bool {
@@ -234,7 +234,7 @@ impl Move {
         {
             view.key = key;
             if let Some(new) = title_of(&view.view, &self.new)
-                && titled_by(&view.view, &self.old, &view.title)
+                && title_of(&view.view, &self.old).is_some_and(|old| old == view.title)
             {
                 view.title = new;
             }
@@ -320,12 +320,12 @@ impl Move {
 ///
 /// The window's table (`app/src/tabs.ts` `BY_WORKSPACE`), and tested against the same keys. The
 /// views keyed by a clone's directory (`first-task`, `harness-setup`) are not here: a path is
-/// never a key the record holds (`reopen::ViewOnDisk::held`).
+/// never a key the record holds (`reopen::ViewOnDisk::held`). Nor is `workspace-settings`: Settings
+/// is no tab since #10011 and a launch drops an old record's tab of it (`reopen::settings_gone`),
+/// so a rename leaves its key and title as they were (#10006).
 fn spelling(view: &str, workspace: &str) -> Option<(String, bool)> {
     match view {
-        "workspace-settings" | "changes" | "repo-instructions" | "work" => {
-            Some((workspace.to_owned(), true))
-        }
+        "changes" | "repo-instructions" | "work" => Some((workspace.to_owned(), true)),
         "todo" | "piece-files" | "piece-file" | "piece-diff" => Some((workspace.to_owned(), false)),
         "memory" => Some((format!("workspace/{workspace}"), false)),
         "memory-archive" => Some((format!("workspace/{workspace}"), true)),
@@ -353,8 +353,6 @@ fn renamed_key(view: &str, key: &str, old: &str, new: &str) -> Option<String> {
 /// (`app/src/tabs.ts` `TITLED_BY_WORKSPACE`).
 fn title_of(view: &str, workspace: &str) -> Option<String> {
     let before = match view {
-        // "Settings", as at every other level, with the workspace it is at (D-1192-1).
-        "workspace-settings" => "Settings",
         "changes" => "Changes",
         "work" => "Work",
         "repo-instructions" => "Memory from the repo",
@@ -362,16 +360,6 @@ fn title_of(view: &str, workspace: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{before} · {workspace}"))
-}
-
-/// Whether `title` is what the window titled view `view` under workspace `workspace`'s name, now
-/// or in an earlier version: Settings at a workspace's level was "Workspace settings · <ws>"
-/// until D-1192-1, and a record from a launch before it still holds that title. The window puts
-/// such a tab back under the new title (`app/src/tabs.ts` `viewNamedNow`); a rename between the
-/// two launches still follows it.
-fn titled_by(view: &str, workspace: &str, title: &str) -> bool {
-    title_of(view, workspace).is_some_and(|now| now == title)
-        || (view == "workspace-settings" && title == format!("Workspace settings · {workspace}"))
 }
 
 /// The steps of a rename, in order, named for a test to stop one dead after: the journal, the

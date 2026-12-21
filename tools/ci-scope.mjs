@@ -213,6 +213,7 @@ export const READ_BY_RUST = [
   "app/src/ui/select/select.css",
   "app/src/ui/separator/separator.css",
   "app/src/ui/status/status.css",
+  "app/src/ui/tab-bar/tab-bar.css",
   "app/src/ui/table/table.css",
   "app/src/ui/tabs/tabs.css",
   "app/src/ui/titlebar/titlebar.css",

@@ -20,7 +20,7 @@ import { AT_THE_ROOT, sourceKey } from "./skillStudio";
 import { openViewAt } from "./ui/panel/viewHistory";
 import { PROJECT } from "./skillChanges";
 import { pickIn } from "./ui/select/select.testkit";
-import { SETTINGS_ACTION } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { NO_SKILL_POLICY } from "./skillPolicy.testkit";
 
 afterEach(() => {
@@ -1972,16 +1972,18 @@ describe("an org's skill controls (#6031)", () => {
 
   it("says once above Sources that they apply, and opens them in Settings", async () => {
     const asked = core({ answers: { skill_policy: () => POLICY } });
-    const opened: unknown[] = [];
-    const hear = (event: Event) => opened.push((event as CustomEvent).detail);
-    window.addEventListener(SETTINGS_ACTION, hear);
+    const opened: SettingsAt[] = [];
+    const stop = hearSettingsShown((at) => opened.push(at));
     const user = userEvent.setup();
     renderStudio(AT_THE_ROOT, "sources");
 
     expect(await screen.findByTestId("skill-policy")).toHaveTextContent(SAID);
     await user.click(screen.getByRole("button", { name: "See the controls" }));
-    window.removeEventListener(SETTINGS_ACTION, hear);
-    expect(opened).toEqual([{ plane: PLANE, action: "settings.group:project.skill-sources" }]);
+    stop();
+    // A link to a group goes straight into Settings, at that group (#10001).
+    expect(opened).toEqual([
+      { level: "project", plane: PLANE, link: { group: "project.skill-sources" } },
+    ]);
     // The controls are asked about the sources listed, no more.
     await waitFor(() =>
       expect(asked.filter((one) => one.cmd === "skill_policy").at(-1)?.args.origins).toEqual([

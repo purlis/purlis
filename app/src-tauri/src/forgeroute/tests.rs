@@ -2334,6 +2334,73 @@ fn a_start_stopped_while_it_reads_leaves_a_later_starts_route_alone() {
     assert_eq!(scene.listener.alive.load(Ordering::SeqCst), 1);
 }
 
+/// #10047: a run whose start left out every repo holds no route, only what it left out. A
+/// project's close and the app's exit still reach it, as they reach a run with a route; another
+/// project's close does not.
+#[test]
+fn a_run_whose_start_left_out_every_repo_is_forgotten_by_its_projects_close_and_the_apps_exit() {
+    let scene = Scene::new();
+    let project = Path::new("/p/none");
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    assert!(matches!(
+        scene.routes.start("chat-1", "run-1", project),
+        Ok(None)
+    ));
+    assert!(!scene.routes.is_live("run-1"), "every repo was left out");
+
+    scene.routes.stop_project(Path::new("/p/other"));
+    assert!(kept_a_left_out(&scene, project), "another project's close");
+    scene.routes.stop_project(project);
+    assert!(
+        !kept_a_left_out(&scene, project),
+        "its project's close: {:?}",
+        scene.routes.row(project)
+    );
+
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    let _ = scene.routes.start("chat-2", "run-2", project);
+    assert!(kept_a_left_out(&scene, project));
+    scene.routes.stop_all();
+    assert!(
+        !kept_a_left_out(&scene, project),
+        "the app's exit: {:?}",
+        scene.routes.row(project)
+    );
+}
+
+/// #10047: a run whose start left out every repo is committed to its chat's session by what it
+/// left out, so the session's end forgets it, whether it ends after the commit or before it.
+#[test]
+fn a_run_whose_start_left_out_every_repo_is_forgotten_when_its_session_ends() {
+    let scene = Scene::new();
+    let project = Path::new("/p/none");
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    scene
+        .routes
+        .guard("chat-1", "run-1", project, None)
+        .commit(3);
+    assert!(kept_a_left_out(&scene, project));
+    scene.routes.stop_session(3);
+    assert!(
+        !kept_a_left_out(&scene, project),
+        "its session ended after the commit: {:?}",
+        scene.routes.row(project)
+    );
+
+    // Its program ends while the start is still opening its chat.
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    let held = scene.routes.guard("chat-2", "run-2", project, None);
+    scene.routes.stop_session(4);
+    held.commit(4);
+    assert!(
+        !kept_a_left_out(&scene, project),
+        "its session ended before the commit: {:?}",
+        scene.routes.row(project)
+    );
+    assert!(scene.routes.sessions().of_run.is_empty());
+    assert!(scene.routes.sessions().exited.is_empty());
+}
+
 #[test]
 fn the_doctor_row_names_a_repo_its_own_read_left_out_even_when_no_repo_was_given() {
     let scene = Scene::new();
@@ -2491,6 +2558,75 @@ fn exits_of_chats_with_no_route_are_not_remembered_when_nothing_is_pending() {
     scene.routes.stop_session(99);
     assert!(scene.routes.sessions().exited.is_empty());
     assert!(scene.routes.is_live("run-r"));
+}
+
+/// #10047: an exit remembered while one start was reading the forge is that start's alone. A
+/// later start, whose chat is dealt the same session number again (a session host restarted),
+/// keeps what it holds; once the earlier start is done, the exit is forgotten. Both projects
+/// record no repo and leave one out, so each run holds only its left-out, which needs no
+/// listener.
+#[test]
+fn an_exit_remembered_while_an_earlier_start_read_never_stops_a_later_start_dealt_that_session() {
+    let scene = Scene::new();
+    let first = Path::new("/p/none");
+    let second = Path::new("/p/bare");
+    let earlier = while_a_start_reads(
+        &scene,
+        first,
+        |routes| routes.guard("chat-a", "run-a", first, None),
+        || scene.routes.stop_session(5),
+    );
+
+    lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
+    let later = scene.routes.guard("chat-b", "run-b", second, None);
+    later.commit(5);
+    assert!(
+        kept_a_left_out(&scene, second),
+        "an exit from before its start began is not its chat's: {:?}",
+        scene.routes.row(second)
+    );
+
+    drop(earlier);
+    assert!(
+        scene.routes.sessions().exited.is_empty(),
+        "no start that began before the exit is still opening"
+    );
+    scene.routes.stop_session(5);
+    assert!(
+        !kept_a_left_out(&scene, second),
+        "its own session's end forgets it: {:?}",
+        scene.routes.row(second)
+    );
+}
+
+/// #10047: an exit that comes while an earlier start is still opening, before a later one
+/// begins, is kept for the earlier start: the later start committing as that session is not
+/// stopped by it, and the earlier start committing as it is.
+#[test]
+fn an_exit_kept_for_an_earlier_start_stops_that_start_and_not_a_later_one() {
+    let scene = Scene::new();
+    let first = Path::new("/p/none");
+    let second = Path::new("/p/bare");
+    lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
+    lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
+    let earlier = scene.routes.guard("chat-a", "run-a", first, None);
+    scene.routes.stop_session(5);
+    let later = scene.routes.guard("chat-b", "run-b", second, None);
+
+    later.commit(5);
+    earlier.commit(5);
+    lock(&scene.recorded.left_out).clear();
+    assert!(
+        scene.routes.row(second).problem,
+        "the later start keeps its left-out: {:?}",
+        scene.routes.row(second)
+    );
+    assert!(
+        !scene.routes.row(first).problem,
+        "the exit came while the earlier start was opening: {:?}",
+        scene.routes.row(first)
+    );
+    assert!(scene.routes.sessions().exited.is_empty());
 }
 
 #[test]
