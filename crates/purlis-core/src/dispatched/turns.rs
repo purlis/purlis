@@ -84,12 +84,10 @@ const GATHER_MOST: usize = 64 * 1024;
 /// How many runs a chat's ring remembers it moved past, so a late event of one is ignored.
 const RUNS_PASSED: usize = 8;
 
-/// **How far past the cut a reply must reach to be vouched for**: the longest value remembered,
-/// and [`SHAPE_REACH`]. Past every bound once a value could not be remembered.
-fn reach() -> usize {
-    crate::secrets::seen::longest()
-        .unwrap_or(0)
-        .saturating_add(SHAPE_REACH)
+/// **How far past the cut a reply must reach to be vouched for**: `longest`, the longest value
+/// remembered, and [`SHAPE_REACH`]. Past every bound once a value could not be remembered.
+fn reach(longest: Option<usize>) -> usize {
+    longest.unwrap_or(0).saturating_add(SHAPE_REACH)
 }
 
 /// Who sent a message.
@@ -537,6 +535,18 @@ impl Turns {
     /// past the cut, as a value at the cut could then run on past its end, or where it holds an
     /// escape near the cut, as a shape spelled in escapes reaches further. Nothing else is kept.
     pub fn heard_over_acp(&mut self, chat: u32, run: &str, at: u64, event: &crate::acp::Event) {
+        self.heard_over_acp_as(chat, run, at, event, crate::secrets::seen::longest());
+    }
+
+    /// [`Self::heard_over_acp`], as though `longest` were the longest value remembered.
+    fn heard_over_acp_as(
+        &mut self,
+        chat: u32,
+        run: &str,
+        at: u64,
+        event: &crate::acp::Event,
+        longest: Option<usize>,
+    ) {
         match event {
             crate::acp::Event::Text(piece) => {
                 let Some(ring) = self.ring(chat, run) else {
@@ -549,7 +559,7 @@ impl Turns {
                     return;
                 }
                 let most = ENTRY_MOST_BYTES
-                    .saturating_add(reach())
+                    .saturating_add(reach(longest))
                     .saturating_mul(2)
                     .min(GATHER_MOST);
                 let room = most.saturating_sub(ring.answer.len());
@@ -584,7 +594,7 @@ impl Turns {
                 let kind = match (Kind::Answered { text }).masked() {
                     Kind::Answered { text }
                         if ran_over
-                            && (text.len() < ENTRY_MOST_BYTES.saturating_add(reach())
+                            && (text.len() < ENTRY_MOST_BYTES.saturating_add(reach(longest))
                                 || escaped_near_the_cut(&text)) =>
                     {
                         Kind::Withheld
