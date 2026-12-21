@@ -990,13 +990,11 @@ pub fn allow_all(root: &Path, shown: &Shown) -> std::io::Result<()> {
     )
 }
 
-/// **One press on one tool line of `shown`'s persona** (#10138, #10139): `tool`'s line as it
-/// was shown, `digest_shown` its [`line_digest`] then, allowed, refused or revoked, every other
-/// line and the hosts kept as they stand (a line a policy locks keeps the state kept for it). Refused, with a sentence and nothing kept, where the line
-/// is no longer listed, changed after it was shown, or a policy locks it. What the window's
-/// press keeps; never a chat's.
-pub fn keep_line(
-    root: &Path,
+/// **Whether a press on `tool`'s line of `shown`'s persona would be kept** ([`keep_line`]):
+/// the sentence why not where the line is no longer listed, changed after it was shown, or a
+/// policy locks it. A caller that audits the press asks this first, so a press refused is
+/// never audited as made.
+pub fn check_line(
     shown: &Shown,
     tool: &str,
     digest_shown: &str,
@@ -1022,6 +1020,26 @@ pub fn keep_line(
             ));
         }
     }
+    Ok(())
+}
+
+/// **One press on one tool line of `shown`'s persona** (#10138, #10139): `tool`'s line as it
+/// was shown, `digest_shown` its [`line_digest`] then, allowed, refused or revoked, every other
+/// line and the hosts kept as they stand (a line a policy locks keeps the state kept for it).
+/// Refused, with [`check_line`]'s sentence and nothing kept. What the window's press keeps;
+/// never a chat's.
+pub fn keep_line(
+    root: &Path,
+    shown: &Shown,
+    tool: &str,
+    digest_shown: &str,
+    press: Press,
+) -> Result<(), String> {
+    check_line(shown, tool, digest_shown, press)?;
+    let persona = shown.persona.as_str();
+    let Some(line) = shown.lines.iter().find(|line| line.tool.name == tool) else {
+        return Ok(());
+    };
     // The hosts' Allow as it stands: one changed since stays one, and none stays none.
     let hosts = match shown.standing {
         Standing::Allowed => (digest(&shown.hosts, shown.default), false),
@@ -1047,6 +1065,24 @@ pub fn keep_hosts(
     digest_shown: &str,
     allow: bool,
 ) -> Result<(), String> {
+    check_hosts(shown, digest_shown, allow)?;
+    let hosts = if allow {
+        (digest(&shown.hosts, shown.default), false)
+    } else {
+        (String::new(), false)
+    };
+    keep(
+        root,
+        &shown.persona,
+        hosts,
+        lines_as_they_stand(root, shown, None),
+    )
+}
+
+/// **Whether a press on `shown`'s persona's hosts would be kept** ([`keep_hosts`]): the
+/// sentence why not where the hosts changed after they were shown or a chat would reach none of
+/// them. Asked before the press is audited.
+pub fn check_hosts(shown: &Shown, digest_shown: &str, allow: bool) -> Result<(), String> {
     let persona = shown.persona.as_str();
     let now = digest(&shown.hosts, shown.default);
     if allow && shown.hosts.is_empty() {
@@ -1060,12 +1096,7 @@ pub fn keep_hosts(
              them again."
         ));
     }
-    let hosts = if allow {
-        (now, false)
-    } else {
-        (String::new(), false)
-    };
-    keep(root, persona, hosts, lines_as_they_stand(root, shown, None))
+    Ok(())
 }
 
 /// The state kept for each of `shown`'s lines as it stands, but `but`'s: allowed and refused

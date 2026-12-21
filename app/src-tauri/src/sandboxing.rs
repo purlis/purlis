@@ -1465,6 +1465,16 @@ pub(crate) fn press_line(
                 .to_owned(),
         );
     }
+    let core = match press {
+        PersonaLinePress::Allow => Press::Allow,
+        PersonaLinePress::Refuse => Press::Refuse,
+        PersonaLinePress::Revoke => Press::Revoke,
+    };
+    // Checked before it is audited: a press refused is never audited as made.
+    match tool {
+        Some(tool) => sandbox::persona::check_line(&shown, tool, digest, core)?,
+        None => sandbox::persona::check_hosts(&shown, digest, press == PersonaLinePress::Allow)?,
+    }
     audit(
         None,
         &sandbox::grant::Audited {
@@ -1474,19 +1484,9 @@ pub(crate) fn press_line(
             level: sandbox::grant::Level::You,
         },
     )?;
-    match (tool, press) {
-        (Some(tool), press) => sandbox::persona::keep_line(
-            root,
-            &shown,
-            tool,
-            digest,
-            match press {
-                PersonaLinePress::Allow => Press::Allow,
-                PersonaLinePress::Refuse => Press::Refuse,
-                PersonaLinePress::Revoke => Press::Revoke,
-            },
-        ),
-        (None, press) => {
+    match tool {
+        Some(tool) => sandbox::persona::keep_line(root, &shown, tool, digest, core),
+        None => {
             sandbox::persona::keep_hosts(root, &shown, digest, press == PersonaLinePress::Allow)
         }
     }
