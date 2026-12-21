@@ -70,6 +70,30 @@ pub struct PoolRow {
     /// Finish setup. Left out once one has.
     #[specta(optional)]
     pub unfinished: Option<bool>,
+    /// **Which of purlis's two images it uses** (#9610): left out for the runner image, which
+    /// runs chats, as a team's own image is.
+    #[specta(optional)]
+    pub image_kind: Option<PoolImageKind>,
+}
+
+/// **Which of purlis's two images a pool uses** (#9610), as the window says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PoolImageKind {
+    /// purlis's runner image: it runs chats.
+    Runner,
+    /// purlis's dev-lane image: it runs chats and builds code.
+    DevLane,
+}
+
+#[cfg(unix)]
+impl From<PoolImageKind> for purlis_core::runnerimage::Kind {
+    fn from(kind: PoolImageKind) -> Self {
+        match kind {
+            PoolImageKind::Runner => Self::Runner,
+            PoolImageKind::DevLane => Self::DevLane,
+        }
+    }
 }
 
 /// What the Pools group draws: the pools, and the limits a new pool gets by default.
@@ -119,6 +143,9 @@ pub struct PoolAdding {
     /// The fingerprint of the host key trusted at Connect for that machine (#6266).
     #[serde(default)]
     pub trust: Option<String>,
+    /// **Which of purlis's two images it is of** (#9610): none is the runner image.
+    #[serde(default)]
+    pub image_kind: Option<PoolImageKind>,
 }
 
 impl PoolAdding {
@@ -143,6 +170,7 @@ impl PoolAdding {
             tls: None,
             // The Docker context Connect read the machine from is the one it kept (#6268).
             docker_context: None,
+            kind: self.image_kind.map(Into::into).unwrap_or_default(),
         }
     }
 }
@@ -445,6 +473,8 @@ fn row(pool: &Pool, unfinished: &std::collections::BTreeSet<String>) -> PoolRow 
             .remote_engine()
             .map(|remote| remote.pin_json().to_string()),
         warms_on_open: pool.over_ssh().then(|| pool.warms_on_open()),
+        image_kind: (pool.image_kind() == purlis_core::runnerimage::Kind::DevLane)
+            .then_some(PoolImageKind::DevLane),
     }
 }
 
@@ -1397,20 +1427,80 @@ pub async fn docker_pool_version(
 /// a pool dialog's Image box shows, and what a pool added with the box empty is made from.
 /// Refused, in the updater's words, where it could not be read or was not signed as a release
 /// signs it.
+/// `kind` is which of purlis's two images (#9610): a pool that builds code is offered the dev-lane
+/// image, and none where the release names none.
 #[tauri::command]
 #[specta::specta]
 pub async fn runner_image_of_this_version(
     app: tauri::AppHandle,
+    kind: PoolImageKind,
 ) -> Result<RunnerImageOffered, String> {
     #[cfg(unix)]
     {
-        crate::poolfollow::image_offered(&app).await
+        crate::poolfollow::image_offered_as(&app, kind.into()).await
     }
     #[cfg(not(unix))]
     {
-        let _ = app;
+        let _ = (app, kind);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// **The person changes which of purlis's two images pool `name` uses** (#9610): a runner of
+/// this version's image of `kind` is made beside its runner, new chats start there, and the old
+/// runner keeps its chats until they end, then drains as after an update
+/// ([`purlis_core::pools::change_kind`]). Refused where the release names no such image, and
+/// for a team's own image. The window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_docker_pool_image_kind(
+    app: tauri::AppHandle,
+    name: String,
+    kind: PoolImageKind,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let image = match crate::poolfollow::image_offered_as(&app, kind.into()).await? {
+            RunnerImageOffered::Ours { image } | RunnerImageOffered::Newer { image, .. } => image,
+            RunnerImageOffered::NoneNamed | RunnerImageOffered::LocalBuild => {
+                return Err(image_kind_not_named(kind));
+            }
+        };
+        crate::answer("set_docker_pool_image_kind", "changing the pool's image", move || {
+            let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
+            let machine = Machine::here(&config_root()?)?;
+            let desktop = machine.desktop()?.pinned();
+            let docker = machine.for_pool(&name)?.docker;
+            purlis_core::pools::change_kind(
+                &machine.config,
+                &docker,
+                &name,
+                kind.into(),
+                &image,
+                &desktop,
+            )
+            .map(|_| ())
+            .map_err(|why| refused_said(&why.to_string()))
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, name, kind);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// Why a pool can't be moved to the image of `kind`: this build's release names none.
+#[cfg(unix)]
+fn image_kind_not_named(kind: PoolImageKind) -> String {
+    let said = match kind {
+        PoolImageKind::Runner => "This release has no runner image, so the pool stays as it is.",
+        PoolImageKind::DevLane => {
+            "This release has no image that builds code, so the pool stays as it is."
+        }
+    };
+    said.to_owned()
 }
 
 #[cfg(unix)]
@@ -1453,9 +1543,10 @@ pub fn version_on(
         follows: pool.image().is_purlis_own(),
         draining: u32::try_from(draining).unwrap_or(u32::MAX),
         held: u32::try_from(held).unwrap_or(u32::MAX),
-        named: crate::poolfollow::this_versions_image_named(),
+        // Of the image of its own kind (#9610): one that builds code follows the dev-lane image.
+        named: crate::poolfollow::this_versions_image_named_as(pool.image_kind()),
         newer: pool.image().is_purlis_own()
-            && crate::poolfollow::this_versions_image_noted()
+            && crate::poolfollow::this_versions_image_noted_as(pool.image_kind())
                 .is_some_and(|image| &image != pool.image()),
         waiting: crate::poolfollow::waiting_on(&machine.config, name),
         suspends: machine

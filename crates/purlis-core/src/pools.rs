@@ -1069,6 +1069,25 @@ pub fn follow_when_needed(
     follow(config_root, docker, name, image, desktop)
 }
 
+/// **Moves the pool `name` to the image of `kind`, `image`, as the person changed it** (#9610):
+/// a runner of `image` is made beside the pool's as [`follow`] makes one, whatever the old
+/// runner's contract says, since the two kinds keep the same one; the old runner drains as it does
+/// after an update. Only once the new runner is kept does the pool say it is of `kind`, so a
+/// change that fails leaves the pool as it was. The runner kept, or `None` where the pool is of
+/// `image` already.
+pub fn change_kind(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    kind: crate::runnerimage::Kind,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+) -> Result<Option<Kept>, Refused> {
+    let kept = follow(config_root, docker, name, image, desktop)?;
+    runners::set_pool_image_kind(config_root, name, kind)?;
+    Ok(kept)
+}
+
 /// [`follow`], a name for the new runner drawn by `draw` where its own is taken
 /// ([`runners::name_for_a_new_runner`]).
 fn follow_with(

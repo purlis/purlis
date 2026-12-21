@@ -1810,6 +1810,18 @@ fn older_runner_way(config: &std::path::Path, pool: &str) -> OlderRunner {
     }
 }
 
+/// **Which of purlis's two images pool `pool` uses** (#9610): the runner image where it is not
+/// kept here.
+#[cfg(unix)]
+fn kind_of(config: &std::path::Path, pool: &str) -> purlis_core::runnerimage::Kind {
+    purlis_core::runners::pools(config)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|one| one.name() == pool)
+        .map(|one| one.image_kind())
+        .unwrap_or_default()
+}
+
 /// This machine's profiles against pool `pool`'s limits (#4482).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PoolSetupSizes {
@@ -2047,15 +2059,18 @@ pub async fn pool_setup_runner_update(
 ) -> Result<RunnerUpdate, String> {
     #[cfg(unix)]
     {
-        let way = crate::answer(
+        let (way, kind) = crate::answer(
             "pool_setup_runner_update",
             "reading what the pool's runner is made from",
-            move || Ok::<_, String>(older_runner_way(&config_root()?, &pool)),
+            move || {
+                let config = config_root()?;
+                Ok::<_, String>((older_runner_way(&config, &pool), kind_of(&config, &pool)))
+            },
         )
         .await?;
         // Only a pool the window can move asks the release anything.
         let offered = match way {
-            OlderRunner::Move => crate::poolfollow::image_offered(&app).await,
+            OlderRunner::Move => crate::poolfollow::image_offered_as(&app, kind).await,
             OlderRunner::OwnImage | OlderRunner::Cluster => {
                 Ok(crate::dockerpools::RunnerImageOffered::NoneNamed)
             }
@@ -2079,7 +2094,10 @@ pub async fn pool_setup_runner_update(
 pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        let image = image_to_move_to(crate::poolfollow::image_offered(&app).await?)?;
+        // To the image of its own kind (#9610): one that builds code keeps its tools.
+        let kind = kind_of(&config_root()?, &pool);
+        let offered = crate::poolfollow::image_offered_as(&app, kind).await?;
+        let image = image_to_move_to(offered)?;
         crate::answer("pool_setup_move_runner", "moving a pool to this version", move || {
             let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
             let machine = crate::runnerlinks::Machine::here(&config_root()?)?;

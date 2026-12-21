@@ -677,7 +677,7 @@ fn a_release_with_no_runner_image_leaves_the_pools_where_they_are() {
     let pools = runners::pools(&machine.config).unwrap();
 
     note_named(&Ok(Found::NoneNamed));
-    assert_eq!(this_versions_image_named(), Some(false));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(false));
     follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
 
     assert_eq!(runners::read(&machine.config).unwrap(), before);
@@ -691,16 +691,16 @@ fn a_release_with_no_runner_image_leaves_the_pools_where_they_are() {
     // A look that could not be made, or one of another version, notes nothing; one that found
     // this version's image notes it.
     note_named(&Err("offline".into()));
-    assert_eq!(this_versions_image_named(), Some(false));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(false));
     note_named(&Ok(Found::OtherVersion));
-    assert_eq!(this_versions_image_named(), Some(false));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(false));
     note_named(&Ok(Found::Named(Image::pinned(NEW).unwrap())));
-    assert_eq!(this_versions_image_named(), Some(true));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(true));
     note_named(&Ok(Found::OtherVersion));
-    assert_eq!(this_versions_image_named(), Some(true));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(true));
     // The image found is kept, for a new pool's Image box: it is not read again.
     assert_eq!(
-        this_versions_image_noted(),
+        this_versions_image_noted_as(Kind::Runner),
         Some(Image::pinned(NEW).unwrap())
     );
 }

@@ -2221,6 +2221,7 @@ export const commands = {
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
 	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
+	setDockerPoolImageKind: __WINDOW_ONLY_RESULT,
 	poolsMintingWithoutAsking: __WINDOW_ONLY_RESULT,
 	putAwayPoolMintingNotice: __WINDOW_ONLY_RESULT,
 	poolProfiles: __WINDOW_ONLY_RESULT,
