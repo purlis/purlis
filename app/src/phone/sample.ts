@@ -194,9 +194,9 @@ export const GROUPED: Shown = {
         state: "running",
         name: "Opening hours",
         kind: "chat",
-        chat_state: "idle",
+        chat_state: "needs",
         last: NOW - 3_900,
-        line: "The holiday hours are in. Ready to release.",
+        line: "Asks to push the holiday hours to origin.",
       },
       {
         ...IN_SITE,
