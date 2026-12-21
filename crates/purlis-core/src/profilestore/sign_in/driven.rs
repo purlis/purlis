@@ -1028,6 +1028,8 @@ pub struct Driving {
     stopped: Arc<Mutex<Option<String>>>,
     /// When its next step was last asked for.
     asked: Arc<Mutex<Instant>>,
+    /// Where its view went away ([`Self::leave`]): by when it is to have ended by itself.
+    left: Arc<Mutex<Option<Instant>>>,
     /// The longest it runs before it is ended ([`TOOK_TOO_LONG`]).
     longest: Duration,
 }
@@ -1320,18 +1322,21 @@ fn run(
         })
         .collect();
     let asked = Arc::new(Mutex::new(Instant::now()));
+    let left = Arc::new(Mutex::new(None));
     {
-        let (driven, cancelled, stopped, asked) = (
+        let (driven, cancelled, stopped, asked, left) = (
             Arc::clone(&driven),
             Arc::clone(&cancelled),
             Arc::clone(&stopped),
             Arc::clone(&asked),
+            Arc::clone(&left),
         );
         std::thread::spawn(move || {
             let outside = Outside {
                 cancelled: &cancelled,
                 stopped: &stopped,
                 asked: &asked,
+                left: &left,
                 longest,
             };
             watching(
@@ -1353,6 +1358,7 @@ fn run(
         cancelled,
         stopped,
         asked,
+        left,
         longest,
     }
 }
@@ -1462,6 +1468,8 @@ struct Outside<'a> {
     cancelled: &'a AtomicBool,
     stopped: &'a Mutex<Option<String>>,
     asked: &'a Mutex<Instant>,
+    /// By when a login its view left is to have ended by itself (#10170).
+    left: &'a Mutex<Option<Instant>>,
     longest: Duration,
 }
 
@@ -1469,6 +1477,7 @@ impl Outside<'_> {
     /// Whether the login is to end now.
     fn ends_it(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
+            || self.left_too_long()
             || self
                 .asked
                 .lock()
@@ -1477,16 +1486,30 @@ impl Outside<'_> {
                 > UNDRIVEN_AFTER
     }
 
+    /// Whether its view left it, and it has not ended by itself by the time it was left for.
+    fn left_too_long(&self) -> bool {
+        self.left
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|by| Instant::now() > by)
+    }
+
     /// What is said of a login this ended: a failure with its reason where purlis had to stop
-    /// it, since the person cancelled nothing.
+    /// it, or where its view left it and it did not end by itself, since the person cancelled
+    /// nothing.
     fn ended(&self) -> Event {
-        match self
+        let stopped = self
             .stopped
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        match stopped {
             Some(why) => Event::Failed { why },
+            None if !self.cancelled.load(Ordering::SeqCst) && self.left_too_long() => {
+                Event::Failed {
+                    why: LEFT_UNFINISHED.to_owned(),
+                }
+            }
             None => Event::Cancelled,
         }
     }
@@ -1650,9 +1673,16 @@ impl Driving {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
-    /// **The view that drove it went away** (#10170): the login is not ended for that.
-    pub fn leave(&self, _within: Duration) {
-        self.cancel();
+    /// **The view that drove it went away** (#10170): the login is not ended for that. A login
+    /// whose terminal said it succeeded may still be saving what it signed in with, so it runs on
+    /// to its own end and its status check, for whoever goes on asking [`Self::next`]; one that
+    /// has not ended by itself `within` is ended, saying [`LEFT_UNFINISHED`]. Its longest still
+    /// holds, and Cancel ([`Self::cancel`]) still ends it at once.
+    pub fn leave(&self, within: Duration) {
+        let by = Instant::now() + within;
+        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = *left;
+        *left = Some(before.map_or(by, |before| before.min(by)));
     }
 
     /// Refused once it was cancelled or stopped, so nothing more is passed on while the login
