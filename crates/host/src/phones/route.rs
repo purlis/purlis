@@ -207,9 +207,8 @@ impl HomeName {
         if let Some(name) = kept.as_ref() {
             return name.clone();
         }
-        // To be reverted (#10130): a failed read is kept, and a name of nothing is Phone.
-        let name = computer_name()
-            .map(|name| line_kept(&name, unhidden).unwrap_or_else(|| "Phone".to_owned()));
+        let name = computer_name()?;
+        let name = line_kept(&name, unhidden);
         *kept = Some(name.clone());
         name
     }

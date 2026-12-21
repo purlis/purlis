@@ -155,8 +155,5 @@ export function countsByState(chats: readonly FleetChat[]): Record<ChatState, nu
  * side (`phoneChatStates`), so the rule that picks a state is written once, in `shownState.ts`.
  */
 export function forAPhone(chats: readonly FleetChat[]): ChatStateForAPhone[] {
-  // To be reverted (#10130): nothing is told.
-  return chats
-    .filter(() => false)
-    .map((chat) => ({ session: chat.session, state: chat.state, since: chat.since }));
+  return chats.map((chat) => ({ session: chat.session, state: chat.state, since: chat.since }));
 }

@@ -116,13 +116,6 @@ impl ShownByThePage {
 
     /// Chat `chat`'s state and when it came into it, as the page last told them.
     fn of(&self, chat: u32) -> Option<(&'static str, Option<u64>)> {
-        // To be reverted (#10130): nothing the page tells is said.
-        let _ = chat;
-        None
-    }
-
-    #[allow(dead_code)]
-    fn of_kept(&self, chat: u32) -> Option<(&'static str, Option<u64>)> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

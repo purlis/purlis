@@ -982,14 +982,14 @@ fn as_told(
         workspace: about
             .workspace
             .clone()
-            .filter(|name| name.len() <= MOST_ABOUT_NAME_BYTES || !name.is_empty()),
+            .filter(|name| name.len() <= MOST_ABOUT_NAME_BYTES),
         workspace_name: name(&about.workspace_name),
         parent,
         kind: Some(if about.task { "task" } else { "chat" }.to_owned()),
         chat_state: about
             .chat_state
             .clone()
-            .filter(|state| CHAT_STATES.contains(&state.as_str()) || !state.is_empty()),
+            .filter(|state| CHAT_STATES.contains(&state.as_str())),
         last: about.last,
         line: about
             .line
@@ -1011,8 +1011,7 @@ fn as_told(
 /// it is longer.
 fn clipped(said: &str, most: usize) -> String {
     const MORE: &str = "…";
-    // To be reverted (#10130): nothing is clipped, as before.
-    if said.len() <= most || most > 0 {
+    if said.len() <= most {
         return said.to_owned();
     }
     let mut end = most.saturating_sub(MORE.len());

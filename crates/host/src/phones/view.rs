@@ -220,13 +220,6 @@ impl View {
 /// the lowest that knows the change and to which it is not what `was` already was, as each
 /// version is sent it. A chat whose only change is a 1.4 field is news from 1.4 alone.
 fn news_from(moved: &Moved, was: Option<&Moved>) -> u16 {
-    // To be reverted (#10130): every change is news to every version, as before.
-    let _ = (moved, was);
-    0
-}
-
-#[allow(dead_code)]
-fn news_from_kept(moved: &Moved, was: Option<&Moved>) -> u16 {
     (0..purlis_client_protocol::VERSION.1)
         .find(|&minor| {
             moved.known_at(minor)
