@@ -4,13 +4,13 @@
 /**
  * **The tabs family's lint** (`eslint.ui-rules.js` finds this file, #3387):
  *
- * `purlis/tabs-family` (error: the session strip is on React Aria's tabs, #3042, and a page's
- * tabs are `PageTabs`, #3668): a `tab`, `tablist` or `tabpanel` role written by hand, a strip's
- * or a page's alike, in JSX or in an object of props, and `data-scope="tabs"` by hand. A tablist
- * is the family's `useTabStrip`, `TabStripRow` and `StripTab` (`ui/tabs/TabStrip`), or
- * `useTabStripRow` and `AsStripTab` where another family's container and button draw it (the
- * rail, an activity bar), a tab's cell its `TabCell`, and the panel a tab names `tabPanelOf`
- * (`ui/tabs/Tabs`). It is off in no file (#3134).
+ * `purlis/tabs-family` (error: the session strip is on React Aria's tabs, #3042, a page's
+ * tabs are `PageTabs`, #3668, and a phone's places its `TabBar`, #10099): a `tab`, `tablist` or
+ * `tabpanel` role written by hand, a strip's or a page's alike, in JSX or in an object of props,
+ * and the family's `data-scope` by hand. A tablist is the family's `useTabStrip`, `TabStripRow`
+ * and `StripTab` (`ui/tabs/TabStrip`), or `useTabStripRow` and `AsStripTab` where another
+ * family's container and button draw it (the rail, an activity bar), a tab's cell its `TabCell`,
+ * and the panel a tab names `tabPanelOf` (`ui/tabs/Tabs`). It is off in no file (#3134).
  */
 
 import { classStrings } from "../familyLint.js";
@@ -18,11 +18,12 @@ import { classStrings } from "../familyLint.js";
 /** The roles of a tablist's elements, which only the tabs family writes. */
 const TAB_ROLES = new Set(["tab", "tablist", "tabpanel"]);
 
-/** The family's scopes, which only its wrappers write: the strip's and a page's tabs. */
-const SCOPES = new Set(["tabs", "page-tabs"]);
+/** The family's scopes, which only its wrappers write: the strip's tabs, a page's and a phone's
+ *  tab bar. */
+const SCOPES = new Set(["tabs", "page-tabs", "tab-bar"]);
 
 const TABS_SAID =
-  "draw a page's tabs with `PageTabs` from `ui/tabs/PageTabs` (#3668), and a strip's with `useTabStrip`, `TabStripRow` and `StripTab` from `ui/tabs/TabStrip` (React Aria's tabs), a tab's cell with `TabCell` and the panel it names with `tabPanelOf` from `ui/tabs/Tabs` (#3042).";
+  "draw a page's tabs with `PageTabs` from `ui/tabs/PageTabs` (#3668), a phone's places with `TabBar` from `ui/tab-bar/TabBar` (#10099), and a strip's with `useTabStrip`, `TabStripRow` and `StripTab` from `ui/tabs/TabStrip` (React Aria's tabs), a tab's cell with `TabCell` and the panel it names with `tabPanelOf` from `ui/tabs/Tabs` (#3042).";
 
 const tabsFamily = {
   meta: {

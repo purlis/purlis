@@ -2,31 +2,56 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **The phone layout** (#9763), drawn on sample data at a phone's width and text: the Inbox, an
- * ask and its answers, a chat's report, what its branch changed and its screen, and the two side
- * by side where there is room. Each is walked by the keyboard, held to axe and compared with its
- * baseline in Chromium and WebKit (`docs/component-stories.md`).
+ * **The phone layout** (#9763, #10099), drawn on sample data at an iPhone's width and text: its
+ * two tabs and the tab bar, the large title giving way, Settings, an ask and its answers, a
+ * chat's report, what its branch changed and its screen, swiping back, the three text sizes, and
+ * a tab beside what it opened where there is room. Each is walked by the keyboard, held to axe
+ * and compared with its baseline in Chromium and WebKit (`docs/component-stories.md`).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, screen, waitFor, within } from "storybook/test";
-import { atAPhonesText, expectFocusInSight, inAWindow, untilFocused } from "../stories.testkit";
+import { Button } from "../ui/button/Button";
+import {
+  atAPhonesTextSize,
+  expectFocusInSight,
+  expectReadableAtTwiceTheText,
+  inAWindow,
+  PHONE_BODIES,
+  untilFocused,
+} from "../stories.testkit";
 import type { Home, KeptAnswer, Shown, Unlock } from "./home";
 import { Phone } from "./Phone";
 import { INSTALL, NOT_WHOLE, NOW, PUSH, sampleHome, sampleUnlock, SHOWN, withAsks } from "./sample";
 
 const never = () => new Promise<never>(() => {});
 
+/** What Settings holds until #10101 draws it: this phone's pairing, as the live page has it. */
+const SETTINGS = (
+  <Button size="touch" variant="ghost">
+    This phone&apos;s pairing
+  </Button>
+);
+
+/** An iPhone 16's screen, in points. */
+const IPHONE = { inlineSize: 393, blockSize: 852 } as const;
+
 const meta = {
   title: "phone/Phone",
   component: Phone,
-  args: { shown: SHOWN, home: sampleHome(), unlock: sampleUnlock, settleMs: 0 },
+  args: {
+    shown: SHOWN,
+    home: sampleHome(),
+    unlock: sampleUnlock,
+    settleMs: 0,
+    settings: SETTINGS,
+  },
   decorators: [
     (Story) => (
-      <div style={{ inlineSize: 360, blockSize: 640 }}>
+      <div style={IPHONE}>
         <Story />
       </div>
     ),
-    atAPhonesText,
+    atAPhonesTextSize(PHONE_BODIES.default),
   ],
 } satisfies Meta<typeof Phone>;
 
@@ -36,11 +61,20 @@ type Keys = Parameters<NonNullable<Story["play"]>>[0]["userEvent"];
 
 /** Everything a finger presses, as it is drawn now, is at least 44 px each way. */
 async function expectFingersTargets() {
-  for (const one of document.querySelectorAll<HTMLElement>('.phone [role="row"], .phone button')) {
+  const pressed = '.phone [role="row"], .phone button, .phone [role="link"]';
+  for (const one of document.querySelectorAll<HTMLElement>(pressed)) {
     const box = one.getBoundingClientRect();
     if (box.width === 0) continue;
     await expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(44);
   }
+}
+
+/** Goes to the Chats tab from the tab bar, and waits for its large title. */
+async function toChats(keys: Keys) {
+  await keys.click(screen.getByRole("link", { name: "Chats" }));
+  await waitFor(() =>
+    expect(screen.getByRole("heading", { level: 1, name: "Chats" })).toBeVisible(),
+  );
 }
 
 /** Opens `name` from the list of chats by the keyboard, and waits for its heading to have it. */
@@ -56,16 +90,30 @@ async function openRow(keys: Keys, list: string, name: RegExp, heading: string) 
 }
 
 const openInstall = (keys: Keys) => openRow(keys, "Waiting for you", /^Order page/, "Order page");
-const openFooter = (keys: Keys) => openRow(keys, "Chats", /^Footer links/, "Footer links");
+const openFooter = async (keys: Keys) => {
+  await toChats(keys);
+  await openRow(keys, "Chats", /^Footer links/, "Footer links");
+};
 
-/** **What waits is first**, with its count; Enter opens an ask, and Back comes back to its row. */
+/**
+ * **What waits is first**, counted over its list and on the tab bar's Inbox; Enter opens an ask,
+ * which takes the whole height with no tab bar, and Back comes back to its row.
+ */
 export const Inbox: Story = {
   play: async ({ canvas, userEvent }) => {
     await expectFingersTargets();
+    const inbox = canvas.getByRole("link", { name: "Inbox" });
+    await expect(inbox).toHaveAttribute("aria-current", "page");
+    await expect(inbox).toHaveAccessibleDescription("3 asks wait for you");
     const waiting = within(canvas.getByRole("grid", { name: "Waiting for you" }));
     const [first, second] = waiting.getAllByRole("row");
     await userEvent.tab();
-    await untilFocused(() => first, "Tab lands on what waits first");
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Your computer and settings" }),
+      "Tab lands on the computer button at the bar's end",
+    );
+    await userEvent.tab();
+    await untilFocused(() => first, "then on what waits first");
     await userEvent.keyboard("{ArrowDown}");
     await untilFocused(() => second, "Down moves to the next ask");
     expectFocusInSight();
@@ -74,6 +122,7 @@ export const Inbox: Story = {
       () => canvas.getByRole("heading", { level: 2, name: "Opening hours › Release" }),
       "the ask opens with the keyboard on its heading",
     );
+    await expect(canvas.queryByRole("navigation", { name: "Places" })).toBeNull();
     await userEvent.tab({ shift: true });
     const back = canvas.getByRole("button", { name: "Back to Inbox" });
     await untilFocused(() => back, "Back is before the heading");
@@ -82,6 +131,7 @@ export const Inbox: Story = {
       () => canvas.getByRole("row", { name: /^Opening hours › Release/ }),
       "Back returns to the row that was opened",
     );
+    await expect(canvas.getByRole("navigation", { name: "Places" })).toBeVisible();
   },
 };
 
@@ -99,10 +149,14 @@ export const NothingWaits: Story = {
   },
   play: async ({ canvas, userEvent }) => {
     await expect(canvas.getByText("Nothing waits for you")).toBeVisible();
+    await expect(canvas.getByRole("link", { name: "Inbox" })).not.toHaveAttribute(
+      "aria-describedby",
+    );
+    await userEvent.tab();
     await userEvent.tab();
     await untilFocused(
-      () => canvas.getByRole("row", { name: /^Order page/ }),
-      "Tab lands on the first chat",
+      () => canvas.getByRole("link", { name: "Inbox" }),
+      "past the computer button, Tab lands on the tab bar",
     );
     expectFocusInSight();
   },
@@ -340,7 +394,177 @@ export const AScreenNotMasked: Story = {
   },
 };
 
-/** **Where there is room, both stand side by side** and Back to the Inbox is not drawn. */
+/**
+ * **The Chats tab**: the large title and the chats; a chat opened from it is pushed with no tab
+ * bar and Back says "Chats", and the Inbox keeps where it was meanwhile.
+ */
+export const Chats: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    await expectFingersTargets();
+    await expect(canvas.getByRole("link", { name: "Chats" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await openRow(userEvent, "Chats", /^Footer links/, "Footer links");
+    await expect(canvas.queryByRole("navigation", { name: "Places" })).toBeNull();
+    const back = canvas.getByRole("button", { name: "Back to Chats" });
+    await expect(back).toHaveTextContent("Chats");
+    await userEvent.tab({ shift: true });
+    await untilFocused(() => back, "Back is before the heading");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(
+      () => canvas.getByRole("row", { name: /^Footer links/ }),
+      "Back returns to the chat's row",
+    );
+  },
+};
+
+/** **Settings is the computer button's**, pushed over the tab it was opened from. */
+export const Settings: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.tab();
+    const computer = canvas.getByRole("button", { name: "Your computer and settings" });
+    await untilFocused(() => computer, "the computer button");
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(
+      () => canvas.getByRole("heading", { level: 2, name: "Settings" }),
+      "Settings opens with the keyboard on its heading",
+    );
+    await expect(canvas.getByRole("button", { name: "This phone's pairing" })).toBeVisible();
+    await expectFingersTargets();
+    await userEvent.tab({ shift: true });
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Back to Inbox" }),
+      "Back goes to the Inbox",
+    );
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(() => computer, "Back returns to the computer button");
+  },
+};
+
+/** A chat whose name is longer than Back has room for: Back says "Back", and is heard whole. */
+export const ALongBack: Story = {
+  args: {
+    shown: {
+      ...SHOWN,
+      snapshot: {
+        ...SHOWN.snapshot,
+        chats: SHOWN.snapshot.chats.map((one) =>
+          one.name === "Footer links" ? { ...one, name: "Footer links and the legal pages" } : one,
+        ),
+      },
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    await openRow(userEvent, "Chats", /^Footer links and/, "Footer links and the legal pages");
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    const back = await canvas.findByRole("button", {
+      name: "Back to Footer links and the legal pages",
+    });
+    await expect(back).toHaveTextContent(/^Back$/);
+    await userEvent.tab({ shift: true });
+    await untilFocused(() => back, "Back");
+    expectFocusInSight();
+  },
+};
+
+/** A finger at a pushed screen's left edge: as far as it is carried, then let go past a third. */
+async function swipeBack(page: Element, to: number) {
+  const box = page.getBoundingClientRect();
+  const at = (type: string, x: number) =>
+    page.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        pointerId: 7,
+        pointerType: "touch",
+        clientX: box.left + x,
+        clientY: box.top + box.height / 2,
+      }),
+    );
+  at("pointerdown", 8);
+  for (let x = 24; x <= to; x += 24) at("pointermove", x);
+  at("pointerup", to);
+}
+
+/**
+ * **Swiping from the left edge goes back**, as Back does: a short slide leaves the screen where
+ * it was, and one past a third of its width goes back to the row it was opened from.
+ */
+export const SwipeBack: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await openInstall(userEvent);
+    const page = () => canvas.getByRole("region", { name: "Order page" });
+    await swipeBack(page(), 60);
+    await expect(page()).toBeVisible();
+    await swipeBack(page(), 260);
+    await untilFocused(
+      () => canvas.getByRole("row", { name: /^Order page/ }),
+      "the swipe returns to the row that was opened",
+    );
+    expectFocusInSight();
+  },
+};
+
+/** **The large title gives way** as the list scrolls: the bar shows the small title and its line. */
+export const LargeTitleGivesWay: Story = {
+  decorators: [
+    (Story) => (
+      <div style={{ blockSize: 480 }}>
+        <Story />
+      </div>
+    ),
+    atAPhonesTextSize(PHONE_BODIES.accessibility),
+  ],
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const large = canvas.getByRole("heading", { level: 1, name: "Inbox" });
+    const bar = canvasElement.querySelector(".phone-tab:not([hidden]) .phone-head");
+    const scroller = large.closest(".phone-scroll");
+    if (bar === null || scroller === null) throw new Error("the Inbox has no bar or no scroll");
+    await expect(bar).not.toHaveAttribute("data-scrolled");
+    scroller.scrollTo({ top: scroller.scrollHeight });
+    await waitFor(() => expect(bar).toHaveAttribute("data-scrolled"));
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Your computer and settings" }),
+      "the computer button stays in the bar",
+    );
+    expectFocusInSight();
+  },
+};
+
+/** Each of the phone's three text sizes: every target a finger's, nothing scrolled sideways. */
+const atTheSize = (body: number): Story => ({
+  decorators: [atAPhonesTextSize(body)],
+  play: async ({ canvas, userEvent }) => {
+    await expectFingersTargets();
+    const rows = within(canvas.getByRole("grid", { name: "Waiting for you" })).getAllByRole("row");
+    expectReadableAtTwiceTheText(rows);
+    await userEvent.tab();
+    await userEvent.tab();
+    await untilFocused(() => rows[0], "Tab lands on what waits first");
+    expectFocusInSight();
+  },
+});
+
+/** The Inbox at the default text size: body 17. */
+export const AtTheDefaultText = atTheSize(PHONE_BODIES.default);
+
+/** The Inbox at the larger text sizes: body 21. */
+export const AtALargerText = atTheSize(PHONE_BODIES.larger);
+
+/** The Inbox at the accessibility text sizes: body 28. */
+export const AtAnAccessibilityText = atTheSize(PHONE_BODIES.accessibility);
+
+/**
+ * **Where there is room, a tab's list and what it opened stand side by side**, the tab bar under
+ * the list and Back to the tab not drawn. Each tab keeps what it opened, and pressing the tab
+ * you are on closes it.
+ */
 export const OnAWideScreen: Story = {
   decorators: [
     (Story) => (
@@ -358,5 +582,15 @@ export const OnAWideScreen: Story = {
     await userEvent.tab();
     await untilFocused(() => canvas.getByRole("button", { name: "Allow once" }), "Allow once");
     expectFocusInSight();
+    // Chats has opened nothing; the Inbox kept its ask; the Inbox pressed again closes it.
+    await toChats(userEvent);
+    await expect(canvas.getByText("Nothing is open")).toBeVisible();
+    const inbox = canvas.getByRole("link", { name: "Inbox" });
+    await userEvent.click(inbox);
+    await waitFor(() =>
+      expect(canvas.getByRole("heading", { level: 2, name: "Order page" })).toBeVisible(),
+    );
+    await userEvent.click(inbox);
+    await waitFor(() => expect(canvas.getByText("Nothing is open")).toBeVisible());
   },
 };
