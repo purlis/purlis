@@ -14,6 +14,7 @@ import { useRef } from "react";
 import { enterSettings, forgetEntering, landSettingsFocus, useEnteringFocus } from "./entering";
 import { showSettingsLink } from "./show";
 import { chipName, findTheWorkspaces, workspaceChips } from "../test-strips";
+import { levelRadio } from "./levels.testkit";
 
 /**
  * **The keyboard goes into Settings on every way in** (#1206; the spec on #558, user story 32):
@@ -153,7 +154,6 @@ const alphaChip = () =>
     if (chip === undefined) throw new Error("no alpha chip yet");
     return chip;
   });
-const level = (name: string) => screen.getByRole("radio", { name });
 
 /**
  * The keyboard is on Settings' own heading (#10000, spec #9987 story 81), the nav's current group
@@ -218,7 +218,7 @@ describe("every way into Settings that names no setting leaves the keyboard on i
 
     await palette("Saving › Target branch");
 
-    await waitFor(() => expect(level("Project")).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
     await waitFor(() =>
       expect(document.activeElement?.closest("[data-setting]")).toHaveAttribute(
         "data-setting",
@@ -238,7 +238,7 @@ describe("every way into Settings that names no setting leaves the keyboard on i
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
     await palette("Project settings…");
-    await waitFor(() => expect(level("Project")).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
     // The keyboard is in Settings, where the palette hands it back as it closes.
     const toggle = await screen.findByRole("button", { name: "Set here" });
     toggle.focus();
@@ -268,7 +268,7 @@ describe("every way into Settings that names no setting leaves the keyboard on i
 
     await palette("Your settings");
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     await onTheHeading();
   });
 
@@ -299,7 +299,7 @@ describe("every way into Settings that names no setting leaves the keyboard on i
       await emit("settings-asked");
     });
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     await onTheHeading();
   });
 
@@ -313,7 +313,7 @@ describe("every way into Settings that names no setting leaves the keyboard on i
     await userEvent.keyboard("Project settings…");
     await userEvent.keyboard("{Enter}");
 
-    await waitFor(() => expect(level("Project")).toBeChecked());
+    await waitFor(() => expect(levelRadio("project")).toBeChecked());
     await onTheHeading();
   });
 
@@ -327,7 +327,7 @@ describe("every way into Settings that names no setting leaves the keyboard on i
       within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Settings…" }),
     );
 
-    await waitFor(() => expect(level("Workspace")).toBeChecked());
+    await waitFor(() => expect(levelRadio("workspace")).toBeChecked());
     await onTheHeading();
   });
 
@@ -372,7 +372,7 @@ describe("every way into Settings that names no setting leaves the keyboard on i
 
     await userEvent.click(within(machine).getByRole("button", { name: "Fix it in Settings" }));
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     await onTheHeading("Text");
     await settled();
     expect(document.activeElement).not.toBe(opener);
@@ -389,7 +389,7 @@ describe("every way into Settings that names no setting leaves the keyboard on i
 
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Settings…" }));
 
-    await waitFor(() => expect(level("Workspace")).toBeChecked());
+    await waitFor(() => expect(levelRadio("workspace")).toBeChecked());
     await onTheHeading();
     await settled();
     expect(document.activeElement).not.toBe(tab);
@@ -440,17 +440,17 @@ describe("the level switcher is not a way in (R3)", () => {
     // The level's visible words, not its visually hidden radio: in the app's WebKit a click on
     // a Segment's words may leave the radio unfocused, so the focus is not on the switcher when
     // the pick lands (R3).
-    const words = level("You")
+    const words = levelRadio("you")
       .closest("label")
       ?.querySelector<HTMLElement>('[data-scope="segment"][data-part="label"]');
     if (words == null) throw new Error("the level You has no words");
     await userEvent.click(words);
 
-    await waitFor(() => expect(level("You")).toBeChecked());
+    await waitFor(() => expect(levelRadio("you")).toBeChecked());
     // A click on the switcher is not a way in: the keyboard stays on it, as with the arrows (R3).
-    await waitFor(() => expect(level("You")).toHaveFocus());
+    await waitFor(() => expect(levelRadio("you")).toHaveFocus());
     await settled();
-    expect(level("You")).toHaveFocus();
+    expect(levelRadio("you")).toHaveFocus();
   });
 });
 

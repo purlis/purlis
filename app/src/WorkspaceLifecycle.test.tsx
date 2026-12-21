@@ -27,6 +27,7 @@ import {
 } from "./test-strips";
 import { findOnCard, findResult, openChipCard } from "./actionResult.testkit";
 import { keepUnsaved, unsavedNow, type UnsavedWork } from "./unsavedWork";
+import { levelRadio } from "./settings/levels.testkit";
 
 /**
  * Making a workspace and deleting one, from the window.
@@ -964,7 +965,7 @@ describe("a workspace's settings (charter-app#280, SE-20)", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Settings…" }));
 
     expect(await screen.findByRole("region", { name: "Settings" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Workspace" })).toBeChecked();
+    expect(levelRadio("workspace")).toBeChecked();
     await vi.waitFor(() =>
       expect(calls("workspace_settings").map((one) => one.args)).toContainEqual({
         plane: PLANE,

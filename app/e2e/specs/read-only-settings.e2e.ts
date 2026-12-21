@@ -8,7 +8,7 @@ import { browser, expect } from "@wdio/globals";
 import { anEmptyRecord, copyFixturePlane } from "../harness.js";
 import { PROJECTS, ask, inFront, openFromTheStrip } from "../switching.js";
 import { tooltipOf } from "../tooltips.js";
-import { leaveSettings, pressCommandComma, untilSettingsShows } from "../settings.js";
+import { leaveSettings, pressCommandComma, untilSettingsShows, untilLevel } from "../settings.js";
 
 /**
  * **Settings › Project in a read-only project: a control is off or on by the file it writes**
@@ -32,7 +32,6 @@ import { leaveSettings, pressCommandComma, untilSettingsShows } from "../setting
  * with Done and the launch's project back in front: one app process serves the run.
  */
 
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 const GROUPS = 'nav[aria-label="Groups"]';
 
 /**
@@ -198,21 +197,7 @@ describe("Settings › Project in a read-only project", function () {
     // Settings, for the project in front, at the Project level.
     await pressCommandComma();
     await untilSettingsShows();
-    await browser.waitUntil(
-      async () =>
-        browser.execute((selector: string) => {
-          const radios = [
-            ...document.querySelectorAll<HTMLElement>(`${selector} input[type="radio"]`),
-          ];
-          const project = radios.find(
-            (one) => one.closest("label")?.textContent?.trim() === "Project",
-          );
-          if ((project as HTMLInputElement | undefined)?.checked === true) return true;
-          project?.click();
-          return false;
-        }, LEVEL),
-      { timeout: 30_000, interval: 250, timeoutMsg: "Settings never came to the Project level" },
-    );
+    await untilLevel("project", { pick: true });
   });
 
   after(async () => {

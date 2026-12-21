@@ -85,7 +85,9 @@ impl Handed {
         });
     }
 
-    /// Line `id` waits for nothing more: the window replied, or nothing took it.
+    /// Line `id` waits for nothing more: the window replied, nothing took it, or its reply did
+    /// not come in time. A line kept past its reply could take a move told for a later line the
+    /// same in every word, or be taken for it as the window goes (#2244).
     pub(super) fn done(&mut self, id: u64) {
         self.0.retain(|waiting| waiting.id != id);
     }
@@ -105,13 +107,11 @@ impl Handed {
         }
     }
 
-    /// **Whether the window moved on `heard` before it went**, unreplied: then its move is on
-    /// the host's board already. The line waits for nothing more either way.
-    pub(super) fn moved_on_before_it_went(&mut self, heard: &Heard) -> bool {
-        let Some(line) = Line::of(heard) else {
-            return false;
-        };
-        let Some(at) = self.0.iter().position(|waiting| waiting.line == line) else {
+    /// **Whether the window moved on line `id` before it went**, unreplied: then its move is on
+    /// the host's board already. The line waits for nothing more either way. It is found by its
+    /// number, not its words: two lines the same in every word may wait at once.
+    pub(super) fn moved_on_before_it_went(&mut self, id: u64) -> bool {
+        let Some(at) = self.0.iter().position(|waiting| waiting.id == id) else {
             return false;
         };
         self.0.remove(at).is_some_and(|waiting| waiting.moved)

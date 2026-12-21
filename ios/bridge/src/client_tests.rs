@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use p256::ecdsa::{SigningKey, VerifyingKey};
 use purlis_client_protocol::{
     Act, Acted, AskShown, Change, ChatShown, ChoiceShown, FinishedShown, FromClient, FromHome,
-    Marks, Moved, Outcome, Snapshot,
+    Marks, Moved, Outcome, ProjectShown, Snapshot,
 };
 use purlis_session_protocol::hostlink::Liveness;
 use purlis_session_protocol::version::{self, Speaks, Version};
@@ -68,6 +68,7 @@ fn ask(digest: &str) -> AskShown {
         since: Some(100),
         expires: None,
         timed_out: None,
+        ask_chat: Some("c1".into()),
     }
 }
 
@@ -81,6 +82,7 @@ fn chat() -> ChatShown {
         turn: Some("t1".into()),
         name: None,
         project_name: None,
+        ..ChatShown::default()
     }
 }
 
@@ -95,6 +97,8 @@ fn snapshot(revision: u64) -> Snapshot {
         asks: vec![ask("d1")],
         finished: Vec::new(),
         marks: Marks::default(),
+        projects: Vec::new(),
+        home_name: None,
     }
 }
 
@@ -313,6 +317,52 @@ async fn finished_work_stays_newest_first_whatever_order_its_changes_come_in() {
     drop(home.await.unwrap());
 }
 
+#[tokio::test]
+async fn the_page_is_handed_what_the_chats_tab_needs_and_the_projects_a_change_brings() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let home = tokio::spawn(async move {
+        let mut io = let_in(home_end, &home_identity).await.expect("proved");
+        let FromClient::Follow(_) = read_frame(&mut io).await else {
+            panic!("the phone follows first");
+        };
+        let mut first = snapshot(7);
+        first.home_name = Some("Studio Mac".into());
+        first.chats[0].chat_state = Some("needs".into());
+        first.chats[0].workspace = Some("smart-ide".into());
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(first))).await;
+        let change = Change {
+            epoch: EPOCH.into(),
+            revision: 8,
+            now: 1_010,
+            moved: Moved::Projects(vec![ProjectShown {
+                project: "p2".into(),
+                name: Some("site".into()),
+            }]),
+        };
+        write_frame(&mut io, &FromHome::Change(Box::new(change))).await;
+        io
+    });
+    let seen = carry(&client, &mut phone_end, connected(&client), |seen| {
+        last_shown(seen).is_some_and(|shown| shown.revision == 8)
+    })
+    .await;
+    let shown = last_shown(&seen).unwrap();
+    assert_eq!(shown.home_name.as_deref(), Some("Studio Mac"));
+    assert_eq!(shown.chats[0].chat_state.as_deref(), Some("needs"));
+    assert_eq!(shown.chats[0].workspace.as_deref(), Some("smart-ide"));
+    assert_eq!(shown.asks[0].ask_chat.as_deref(), Some("c1"));
+    let projects: Vec<&str> = shown
+        .projects
+        .iter()
+        .map(|one| one.project.as_str())
+        .collect();
+    assert_eq!(projects, ["p2"], "a change of the projects replaces them");
+    drop(home.await.unwrap());
+}
+
 fn finished(chat: &str, at: u64) -> FinishedShown {
     FinishedShown {
         chat: chat.into(),
@@ -377,6 +427,11 @@ async fn a_deny_goes_once_unsigned_and_its_outcome_comes_back_under_its_id() {
     let (action, acted) = acted_of(&seen).unwrap();
     assert_eq!(action, prepared.action);
     assert_eq!(acted.outcome, Outcome::Done {});
+    assert_eq!(
+        client.answers(),
+        "[]",
+        "a Deny answered on the link it was made on is not listed as sent later"
+    );
 }
 
 #[tokio::test]
@@ -516,8 +571,93 @@ async fn an_allow_with_no_outcome_after_five_minutes_is_dropped_as_too_old() {
     assert_eq!(acted.outcome, Outcome::TooOld {});
 }
 
+/// What the last `Kept` event of `seen` said: what Swift writes, and what the page reads.
+fn kept_of(seen: &[ClientEvent]) -> Option<(String, serde_json::Value)> {
+    seen.iter().rev().find_map(|event| match event {
+        ClientEvent::Kept { kept, answers } => {
+            Some((kept.clone(), serde_json::from_str(answers).unwrap()))
+        }
+        _ => None,
+    })
+}
+
+/// **A home that shows its snapshot, then answers the first action with `outcome`**: the action.
+async fn answering(
+    home_end: DuplexStream,
+    identity: Arc<Identity>,
+    outcome: Outcome,
+) -> Act {
+    let mut io = let_in(home_end, &identity).await.expect("proved");
+    let _ = read_frame(&mut io).await;
+    write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+    let FromClient::Act { id, act } = read_frame(&mut io).await else {
+        panic!("an action");
+    };
+    let act = purlis_client_protocol::read_act(act).unwrap();
+    let acted = Acted::from(outcome);
+    write_frame(&mut io, &FromHome::Acted { id, acted: Box::new(acted) }).await;
+    act
+}
+
+/// A client that read the home's snapshot on a link that has since gone.
+async fn read_then_cut_off(identity: &Arc<Identity>) -> Arc<Client> {
+    let client = client(identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let home = tokio::spawn(async move {
+        let mut io = let_in(home_end, &home_identity).await.expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        io
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    drop(home.await.unwrap());
+    drop(phone_end);
+    assert_eq!(client.closed(), LinkEnded::WentAway);
+    client
+}
+
+/// Sends a Deny made with no link: what Swift is told to keep.
+fn deny_with_no_link(client: &Client) -> (String, String) {
+    let prepared = client.make(&deny()).expect("a Deny is made with no link");
+    let step = client.send(prepared.action.clone(), None).unwrap();
+    assert!(step.send.is_empty(), "nothing is sent with no link");
+    let (kept, _) = kept_of(&step.events).expect("a Deny made is kept");
+    (prepared.action, kept)
+}
+
 #[tokio::test]
-async fn a_deny_with_no_outcome_after_five_minutes_is_dropped_even_with_no_link() {
+async fn a_deny_with_no_outcome_is_kept_for_a_day_then_dropped_as_too_old() {
+    let identity = Arc::new(home_identity());
+    let client = read_then_cut_off(&identity).await;
+    let (action, _) = deny_with_no_link(&client);
+    client.age_pending(Duration::from_secs(5 * 60));
+    client.age_kept(24 * 60 * 60 - 60);
+    assert!(
+        acted_of(&client.tick().events).is_none(),
+        "a Deny is dropped before its day"
+    );
+    client.age_kept(120);
+    let seen = client.tick().events;
+    let (dropped, acted) = acted_of(&seen).expect("a Deny waited for ever");
+    assert_eq!(dropped, action);
+    assert_eq!(acted.outcome, Outcome::TooOld {});
+    let (_, answers) = kept_of(&seen).expect("what it came to is kept for the page");
+    assert_eq!(answers[0]["action"], action.as_str());
+    assert!(answers[0]["acted"]["outcome"]["too_old"].is_object());
+}
+
+#[tokio::test]
+async fn an_allow_is_not_made_while_the_computer_is_not_reached() {
+    let identity = Arc::new(home_identity());
+    let client = read_then_cut_off(&identity).await;
+    assert_eq!(client.make(&allow()), Err(NotMade::NotReached));
+    let stop = serde_json::json!({ "stop": { "chat": "c1", "run": "r1" } }).to_string();
+    assert_eq!(client.make(&stop), Err(NotMade::NotReached));
+}
+
+#[tokio::test]
+async fn an_allow_is_never_kept_past_a_close_of_the_app() {
     let identity = Arc::new(home_identity());
     let client = client(&identity);
     let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
@@ -530,21 +670,158 @@ async fn a_deny_with_no_outcome_after_five_minutes_is_dropped_even_with_no_link(
         io
     });
     carry(&client, &mut phone_end, connected(&client), linked).await;
-    let prepared = client.make(&deny()).unwrap();
-    assert!(!prepared.needs_unlock);
-    let step = client.send(prepared.action.clone(), None).unwrap();
-    carry(&client, &mut phone_end, step, |_| true).await;
-    let _ = client.closed();
-    client.age_pending(Duration::from_secs(5 * 60) - Duration::from_secs(1));
-    assert!(
-        acted_of(&client.tick().events).is_none(),
-        "dropped before its five minutes"
-    );
-    client.age_pending(Duration::from_secs(1));
-    let seen = client.tick().events;
-    let (action, acted) = acted_of(&seen).expect("a deny waited for ever");
-    assert_eq!(action, prepared.action);
-    assert_eq!(acted.outcome, Outcome::TooOld {});
+    let prepared = client.make(&allow()).unwrap();
+    let signature = signed_by(&signing_key(), &prepared.signs);
+    let step = client.send(prepared.action.clone(), Some(signature)).unwrap();
+    assert!(kept_of(&step.events).is_none(), "an Allow is not written to be kept");
+    assert_eq!(client.answers(), "[]");
+}
+
+#[tokio::test]
+async fn a_deny_made_with_no_signal_goes_on_the_next_link_and_applies_under_its_id() {
+    let identity = Arc::new(home_identity());
+    let client = read_then_cut_off(&identity).await;
+    let (action, _) = deny_with_no_link(&client);
+    let waiting: serde_json::Value = serde_json::from_str(&client.answers()).unwrap();
+    assert_eq!(waiting[0]["label"], "Deny");
+    assert_eq!(waiting[0]["digest"], "d1", "bound to the ask as it was shown");
+    assert!(waiting[0].get("acted").is_none(), "waiting");
+
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home = tokio::spawn(answering(home_end, identity.clone(), Outcome::Done {}));
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let settled = client.tick_at(Instant::now() + Duration::from_secs(3));
+    let seen = carry(&client, &mut phone_end, settled, |seen| acted_of(seen).is_some()).await;
+    let act = home.await.unwrap();
+    assert_eq!(act.action, action, "sent under the id it was made with");
+    assert_eq!(act.seen_at, 1_000, "the home's time of what the phone had read");
+    let (_, answers) = kept_of(&seen).expect("what it came to is written");
+    assert!(answers[0]["acted"]["outcome"]["done"].is_object());
+}
+
+#[tokio::test]
+async fn an_ask_already_answered_says_so_and_the_phone_keeps_that_for_the_page() {
+    let identity = Arc::new(home_identity());
+    let client = read_then_cut_off(&identity).await;
+    let (action, _) = deny_with_no_link(&client);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let elsewhere = Outcome::AnsweredElsewhere {
+        by: "local-ui".into(),
+    };
+    let _home = tokio::spawn(answering(home_end, identity.clone(), elsewhere.clone()));
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let settled = client.tick_at(Instant::now() + Duration::from_secs(3));
+    let seen = carry(&client, &mut phone_end, settled, |seen| acted_of(seen).is_some()).await;
+    assert_eq!(acted_of(&seen), Some((action, Acted::from(elsewhere))));
+    let (kept, answers) = kept_of(&seen).unwrap();
+    assert_eq!(answers[0]["acted"]["outcome"]["answered_elsewhere"]["by"], "local-ui");
+
+    // Opened again, the app still says what became of it.
+    let reopened = self::client(&identity);
+    reopened.restore(kept);
+    let answers: serde_json::Value = serde_json::from_str(&reopened.answers()).unwrap();
+    assert_eq!(answers[0]["acted"]["outcome"]["answered_elsewhere"]["by"], "local-ui");
+}
+
+#[tokio::test]
+async fn an_ask_that_changed_is_kept_as_changed_without_the_ask_as_it_is_now() {
+    let identity = Arc::new(home_identity());
+    let client = read_then_cut_off(&identity).await;
+    let (action, _) = deny_with_no_link(&client);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let changed = Outcome::Changed {
+        ask: Some(Box::new(ask("d2"))),
+    };
+    let _home = tokio::spawn(answering(home_end, identity.clone(), changed.clone()));
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let settled = client.tick_at(Instant::now() + Duration::from_secs(3));
+    let seen = carry(&client, &mut phone_end, settled, |seen| acted_of(seen).is_some()).await;
+    assert_eq!(acted_of(&seen), Some((action, Acted::from(changed))));
+    let (kept, answers) = kept_of(&seen).unwrap();
+    let outcome = &answers[0]["acted"]["outcome"];
+    assert!(outcome["changed"].is_object(), "{outcome}");
+    assert!(outcome["changed"].get("ask").is_none(), "the snapshot shows it now");
+    let written: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    let outcome = &written["answers"][0]["acted"]["outcome"];
+    assert!(outcome["changed"].get("ask").is_none(), "nor is it written: {outcome}");
+}
+
+#[tokio::test]
+async fn a_deny_kept_when_the_app_closed_comes_back_and_goes_once_under_its_id() {
+    let identity = Arc::new(home_identity());
+    let before = read_then_cut_off(&identity).await;
+    let (action, kept) = deny_with_no_link(&before);
+    drop(before);
+
+    let client = client(&identity);
+    client.restore(kept.clone());
+    client.restore(kept);
+    let answers: serde_json::Value = serde_json::from_str(&client.answers()).unwrap();
+    assert_eq!(answers.as_array().map(Vec::len), Some(1), "taken back once");
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home = tokio::spawn(answering(home_end, identity.clone(), Outcome::Done {}));
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let settled = client.tick_at(Instant::now() + Duration::from_secs(3));
+    carry(&client, &mut phone_end, settled, |seen| acted_of(seen).is_some()).await;
+    let act = home.await.unwrap();
+    assert_eq!(act.action, action, "the same id, so the home does it at most once");
+    assert_eq!(act.store, STORE, "and names the store, so a moved home does nothing");
+}
+
+#[tokio::test]
+async fn what_was_kept_for_another_home_or_allows_something_does_not_come_back() {
+    let identity = Arc::new(home_identity());
+    let before = read_then_cut_off(&identity).await;
+    let (_, kept) = deny_with_no_link(&before);
+    let mut written: serde_json::Value = serde_json::from_str(&kept).unwrap();
+
+    let mut another = written.clone();
+    another["home"] = "01JANOTHERHOME".into();
+    let client = client(&identity);
+    client.restore(another.to_string());
+    assert_eq!(client.answers(), "[]", "another home's answers stay out");
+
+    written["answers"][0]["act"]["signature"] = "3044".into();
+    client.restore(written.to_string());
+    assert_eq!(client.answers(), "[]", "an answer with a signature allows: never kept");
+
+    client.restore("not what was written".into());
+    assert_eq!(client.answers(), "[]");
+}
+
+#[tokio::test]
+async fn an_ask_with_an_answer_waiting_takes_no_second_one() {
+    let identity = Arc::new(home_identity());
+    let client = read_then_cut_off(&identity).await;
+    deny_with_no_link(&client);
+    assert_eq!(client.make(&deny()), Err(NotMade::Waiting));
+}
+
+#[tokio::test]
+async fn a_home_that_no_longer_knows_the_phone_empties_what_is_kept() {
+    let identity = Arc::new(home_identity());
+    let client = read_then_cut_off(&identity).await;
+    let (action, _) = deny_with_no_link(&client);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    tokio::spawn(async move {
+        let link = home_link::answer(home_end, &home_identity, None)
+            .await
+            .unwrap();
+        link.refuse("this phone is no longer paired with this computer")
+            .await;
+    });
+    let seen = carry(&client, &mut phone_end, connected(&client), |seen| {
+        seen.iter().any(|event| matches!(event, ClientEvent::Ended { .. }))
+    })
+    .await;
+    let (refused, acted) = acted_of(&seen).expect("the page is told");
+    assert_eq!(refused, action);
+    assert_eq!(acted.class, purlis_client_protocol::Class::NothingDone);
+    let (kept, answers) = kept_of(&seen).expect("Swift is told to keep nothing");
+    assert_eq!(answers, serde_json::json!([]));
+    let written: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    assert_eq!(written["answers"], serde_json::json!([]));
 }
 
 #[tokio::test]

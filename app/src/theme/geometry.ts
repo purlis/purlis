@@ -37,8 +37,8 @@ export const GEOMETRY = {
     "--space-7",
     "--space-8",
   ],
-  /** The 7-step type scale: 10 (a tight secondary label only), 11, 12, 13, 14 (the window's
-   *  text), 16 and 20px. */
+  /** The 8-step type scale: 10 (a tight secondary label only), 11, 12, 13, 14 (the window's
+   *  text), 16, 20 (marks) and 26px (the large title, #10100). */
   type: [
     "--font-size-2xs",
     "--font-size-xs",
@@ -47,6 +47,7 @@ export const GEOMETRY = {
     "--font-size-base",
     "--font-size-lg",
     "--font-size-xl",
+    "--font-size-2xl",
   ],
   /** The three weights of the window's words: regular, medium (a form's label, #2317) and the
    *  one strong (#1920). */

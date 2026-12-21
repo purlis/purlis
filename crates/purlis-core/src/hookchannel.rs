@@ -411,15 +411,26 @@ pub struct KeptBoard {
     /// ones whose lines and end reach it, so the only ones a turn may wait on with no window
     /// there (#2244). A chat on a pool, or one its vendor runs, is never among them.
     runs_here: Arc<Mutex<std::collections::BTreeSet<u32>>>,
-    /// Whether a window holds the project now: it took this board whole, or took the last line
-    /// handed on, and has not gone since. While one does, it ends each wait on a chat's own work
-    /// on time itself, and this board is moved as it says.
-    window_holds: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether a window holds the project now ([`Holding`]). While one does, it ends each wait
+    /// on a chat's own work on time itself, and this board is moved as it says.
+    holding: Arc<Mutex<Holding>>,
     /// The lines handed on to the window that it has not replied to yet ([`handed`]).
     handed: Arc<Mutex<handed::Handed>>,
     /// Each wait on a chat's own work this host ends on time, as the chat and its limit: one
     /// timer for each, however many lines are heard while it waits (#3878).
     timed: Arc<Mutex<std::collections::BTreeSet<(u32, i64)>>>,
+}
+
+/// **Whether a window holds the project now**: it took this board whole, or took the last line
+/// handed on, and has not gone since.
+///
+/// A line's hand-off says only what was so as it began (#2244): a window that goes while it is
+/// handed on is gone, though it took the line. So a window that takes the board or goes counts
+/// a change, and a hand-off sets what it found only where none was counted while it ran.
+#[derive(Debug, Default)]
+struct Holding {
+    holds: bool,
+    changes: u64,
 }
 
 /// How often a wait on a chat's own work that this host ends on time looks at the clock while
@@ -433,7 +444,7 @@ struct Downgraded {
     board: std::sync::Weak<Mutex<crate::state::Board>>,
     root: Option<Arc<Path>>,
     runs_here: std::sync::Weak<Mutex<std::collections::BTreeSet<u32>>>,
-    window_holds: std::sync::Weak<std::sync::atomic::AtomicBool>,
+    holding: std::sync::Weak<Mutex<Holding>>,
     handed: std::sync::Weak<Mutex<handed::Handed>>,
     timed: std::sync::Weak<Mutex<std::collections::BTreeSet<(u32, i64)>>>,
 }
@@ -444,7 +455,7 @@ impl Downgraded {
             board: self.board.upgrade()?,
             root: self.root.clone(),
             runs_here: self.runs_here.upgrade()?,
-            window_holds: self.window_holds.upgrade()?,
+            holding: self.holding.upgrade()?,
             handed: self.handed.upgrade()?,
             timed: self.timed.upgrade()?,
         })
@@ -541,12 +552,28 @@ impl KeptBoard {
 
     /// Whether a window holds the project now.
     fn window_holds(&self) -> bool {
-        self.window_holds.load(std::sync::atomic::Ordering::SeqCst)
+        self.holding().holds
     }
 
+    fn holding(&self) -> std::sync::MutexGuard<'_, Holding> {
+        self.holding.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A window took this board, or went: whether one holds the project from now.
     fn held_by_a_window(&self, holds: bool) {
-        self.window_holds
-            .store(holds, std::sync::atomic::Ordering::SeqCst);
+        let mut holding = self.holding();
+        holding.holds = holds;
+        holding.changes = holding.changes.wrapping_add(1);
+    }
+
+    /// A line handed on was taken by a window, or by none (`taken`), from a hand-off begun at
+    /// change `began` ([`Holding`]): what it found stands only where no window took this board
+    /// or went while it was handed on.
+    fn held_as_a_line_found(&self, began: u64, taken: bool) {
+        let mut holding = self.holding();
+        if holding.changes == began {
+            holding.holds = taken;
+        }
     }
 
     fn handed(&self) -> std::sync::MutexGuard<'_, handed::Handed> {
@@ -639,7 +666,7 @@ impl KeptBoard {
             board: Arc::downgrade(&self.board),
             root: self.root.clone(),
             runs_here: Arc::downgrade(&self.runs_here),
-            window_holds: Arc::downgrade(&self.window_holds),
+            holding: Arc::downgrade(&self.holding),
             handed: Arc::downgrade(&self.handed),
             timed: Arc::downgrade(&self.timed),
         }
@@ -676,14 +703,15 @@ impl KeptBoard {
     }
 
     /// What hands each line on through `hand_on`, the board moved by one no window took. A line
-    /// a window took is kept until it replies ([`KeptBoard::replied`]), so one it moved on
-    /// before it went is not heard here again as it goes.
+    /// a window took is kept until it replies ([`KeptBoard::replied`]) or its reply is no longer
+    /// waited for, so one it moved on before it went is not heard here again as it goes.
     pub fn handing_on(&self, hand_on: purlis_host::HandOn) -> crate::hookwire::relay::HandOn {
         let kept = self.clone();
         Box::new(move |id, heard| {
             kept.handed().handing(id, heard);
+            let began = kept.holding().changes;
             let told = serde_json::to_value(heard).is_ok_and(|line| hand_on(id, line));
-            kept.held_by_a_window(told);
+            kept.held_as_a_line_found(began, told);
             if !told {
                 kept.handed().done(id);
                 kept.hear_with_no_window(heard);
@@ -695,6 +723,13 @@ impl KeptBoard {
     /// The window replied to the line handed on as `id`: it moved on it, or chose not to, and
     /// nothing of it is heard here.
     pub fn replied(&self, id: u64) {
+        self.handed().done(id);
+    }
+
+    /// The window did not reply in time to the line handed on as `id` (#2244): it is kept no
+    /// more, so it can neither take a move told for a later line the same in every word nor be
+    /// taken for one as the window goes. A window that is only slow moves its own board for it.
+    fn unreplied(&self, id: u64) {
         self.handed().done(id);
     }
 
@@ -761,8 +796,8 @@ impl KeptBoard {
     /// window took is, **unless the window moved on it before it went**: its move is on this
     /// board already, and a second would raise a refused commit twice, or take a background
     /// turn for the person's reply ([`handed`]).
-    fn unheard(&self, heard: &crate::hookwire::relay::Heard) {
-        if self.handed().moved_on_before_it_went(heard) {
+    fn unheard(&self, id: u64, heard: &crate::hookwire::relay::Heard) {
+        if self.handed().moved_on_before_it_went(id) {
             return;
         }
         self.hear_with_no_window(heard);
@@ -911,7 +946,11 @@ impl purlis_host::Hear for HookChannels {
                 },
                 unheard: {
                     let board = board.clone();
-                    Box::new(move |heard| board.unheard(heard))
+                    Box::new(move |id, heard| board.unheard(id, heard))
+                },
+                unreplied: {
+                    let board = board.clone();
+                    Box::new(move |id| board.unreplied(id))
                 },
             },
         );

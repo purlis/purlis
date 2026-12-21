@@ -4,7 +4,7 @@
 import { $, browser, expect } from "@wdio/globals";
 import { READY } from "../harness.js";
 import { closesTheTabsItOpens } from "../reach.js";
-import { leaveSettings, openProjectSettings } from "../settings.js";
+import { leaveSettings, openProjectSettings, pickLevel, type LevelId } from "../settings.js";
 import { endChatsStartedHere, startAChat, type Started, HEAD_TASKS } from "../started.js";
 
 /**
@@ -35,16 +35,9 @@ const NOTE = '[data-testid="dispatch-tokens-time-note"]';
 
 type Box = { left: number; right: number; top: number; bottom: number };
 
-/** Presses the level called `level` on the switcher, then the nav's group called `group`. */
-async function goTo(level: string, group: string): Promise<void> {
-  await browser.execute((called: string) => {
-    const radio = [
-      ...document.querySelectorAll<HTMLElement>(
-        '[role="radiogroup"][aria-label="Level"] input[type="radio"]',
-      ),
-    ].find((one) => one.closest("label")?.textContent?.trim() === called);
-    if ((radio as HTMLInputElement | undefined)?.checked !== true) radio?.click();
-  }, level);
+/** Presses the level `level` (its id) on the switcher, then the nav's group called `group`. */
+async function goTo(level: LevelId, group: string): Promise<void> {
+  await pickLevel(level);
   await browser.waitUntil(
     async () =>
       browser.execute((called: string) => {
@@ -174,7 +167,7 @@ describe("the limits' lines and the set's native controls, in the real WebView",
 
   it("draws the note under the limits table whole, inside its column, wide and narrow", async () => {
     await openProjectSettings();
-    await goTo("Project", "Dispatch");
+    await goTo("project", "Dispatch");
     await $(NOTE).waitForDisplayed({ timeout: 20_000 });
 
     for (const [width, height] of [
@@ -250,7 +243,7 @@ describe("the limits' lines and the set's native controls, in the real WebView",
     // may keep its columns there. Either way nothing is cut and nothing scrolls sideways.
     try {
       await windowIs(1024, 768);
-      await goTo("Project", "Dispatch");
+      await goTo("project", "Dispatch");
       await $('table[aria-label="Dispatch limits"]').waitForDisplayed({ timeout: 20_000 });
       const seen = await theLimitsStacked();
       if (seen === null) throw new Error("the limits table is not drawn");
@@ -357,7 +350,7 @@ describe("the limits' lines and the set's native controls, in the real WebView",
       });
     try {
       await windowIs(1280, 800);
-      await goTo("Project", "Dispatch");
+      await goTo("project", "Dispatch");
       await $('table[aria-label="Dispatch limits"]').waitForDisplayed({ timeout: 20_000 });
       const atDefault = await viewWidth();
       if (atDefault < 0) throw new Error("Settings' view under the cover is not drawn");
@@ -404,7 +397,7 @@ describe("the limits' lines and the set's native controls, in the real WebView",
   });
 
   it("lets an arrow reach the select of Add an override, which opens its list on it (#626, #1860)", async () => {
-    await goTo("Project", "Dispatch");
+    await goTo("project", "Dispatch");
     await $(NOTE).waitForDisplayed({ timeout: 20_000 });
     // The override pick: the one select in the limits (`Choice kind="select"`), the select
     // family's since #2906. Its keys are the app's own (React Aria's), not the engine's, so the
@@ -436,7 +429,7 @@ describe("the limits' lines and the set's native controls, in the real WebView",
   });
 
   it("lets the arrow keys reach the native range of the text size (#626)", async () => {
-    await goTo("You", "Text");
+    await goTo("you", "Text");
     const range = 'input[type="range"]';
     await $(range).waitForExist({ timeout: 20_000 });
     const value = () =>

@@ -662,7 +662,14 @@ builds behind still finds its own image (#8650). Where its own is gone, the app 
 channel's. A pool made in Pool setup is offered the same image, so it starts on the desktop's
 version. Where a sign-in is refused because a pool's runner runs another version, the sign-in
 offers **Replace the runner…**, which asks first, as everywhere a runner is replaced, then
-moves the pool as below and signs in again. A Docker pool of
+moves the pool as below and signs in again.
+
+**A pool's runner moves only when it needs to** (#10066, ruled 2026-12-20). While its runner's
+image has the same runner contract as the desktop's build (its `dev.purlis.runner-contract`
+label, [runner-image.md](runner-image.md#purliss-own-image)), an update keeps the runner, with
+its home and the sign-ins in it. The pool's row then says a newer runner image is available and
+offers **Update runner**. The pool moves after an update past that contract, or when the person
+presses Update runner or Replace the runner…. A Docker pool of
 purlis's own image then gets a runner of that image beside its old one. New chats start on the
 new runner, and the old one keeps its chats until they end, then is removed once every project its
 chats ran for has brought back what they did there. Only a project open in a window does, so the

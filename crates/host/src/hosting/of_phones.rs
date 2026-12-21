@@ -16,7 +16,7 @@ use purlis_client_protocol::{self as client, Act, Doing, Outcome, signed};
 use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk, OutcomeClass};
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    MOST_MESSAGE_BYTES, MessageToDeliver, PairingText, PhoneSummary,
+    ChatAbout, MOST_MESSAGE_BYTES, MessageToDeliver, PairingText, PhoneSummary,
 };
 use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
 
@@ -283,11 +283,23 @@ impl Hosting {
             (summaries, marks)
         };
         let mut finished = Vec::new();
-        let chats = listed
+        let listed: Vec<_> = listed
             .into_iter()
             .filter(|chat| chat.kind != Some(ProgramKind::Browser))
+            .collect();
+        // The id each chat is listed by, by its project and its number: what names the chat that
+        // started another, and the chat that asks (#10098).
+        let ids: HashMap<(String, u32), String> = listed
+            .iter()
+            .filter_map(|chat| Some(((chat.project.clone(), chat.number?), chat.chat.clone())))
+            .collect();
+        let chats = listed
+            .into_iter()
             .map(|chat| {
                 let summary = summaries.get(&chat.project);
+                let about = summary.zip(chat.number).and_then(|(summary, number)| {
+                    summary.about.iter().find(|one| one.chat == number)
+                });
                 let named = |number: u32| {
                     summary?
                         .chats
@@ -305,7 +317,7 @@ impl Hosting {
                         at: done.at,
                     });
                 }
-                client::ChatShown {
+                let shown = client::ChatShown {
                     turn: places
                         .get(&chat.chat)
                         .and_then(|(at, number)| self.turns_begun(at, *number))
@@ -317,6 +329,11 @@ impl Hosting {
                     number: chat.number,
                     run: chat.run,
                     state: chat.state,
+                    ..client::ChatShown::default()
+                };
+                match about {
+                    Some(about) => as_told(shown, about, &ids),
+                    None => shown,
                 }
             })
             .collect();
@@ -326,9 +343,10 @@ impl Hosting {
                 .asks
                 .shown_to(Scope::Phone)
                 .into_iter()
-                .map(|(ask, left_out)| as_shown(ask, left_out))
+                .map(|(ask, left_out)| as_shown(ask, left_out, &ids))
                 .collect();
-            view.refreshed(chats, asks, finished, marks, |project, ask| {
+            let projects = state.phone_reads.projects();
+            view.refreshed(chats, asks, finished, marks, projects, |project, ask| {
                 state.asks.answered_by(project, ask)
             });
         }
@@ -942,10 +960,46 @@ fn not_from_a_phone_yet() -> AskOutcome {
     }
 }
 
-/// `ask` as a phone is shown it, where `left_out` says whether some answer is the window's alone.
-fn as_shown(ask: HeldAsk, left_out: bool) -> client::AskShown {
+/// **`shown`, with what its window said a phone's Chats tab shows of it** (#10098): the chat
+/// that started it by the id `ids` lists it by, where it is listed.
+fn as_told(
+    shown: client::ChatShown,
+    about: &ChatAbout,
+    ids: &HashMap<(String, u32), String>,
+) -> client::ChatShown {
+    let parent = about
+        .parent
+        .and_then(|number| ids.get(&(shown.project.clone(), number)).cloned());
+    client::ChatShown {
+        workspace: about.workspace.clone(),
+        workspace_name: about.workspace_name.clone(),
+        parent,
+        kind: Some(if about.task { "task" } else { "chat" }.to_owned()),
+        chat_state: about.chat_state.clone(),
+        last: about.last,
+        line: about.line.clone(),
+        persona: about.persona.clone(),
+        harness: about.harness.clone(),
+        branch: about.branch.clone(),
+        changed: about.changed.as_ref().map(|changed| client::ChangedShown {
+            files: changed.files,
+            added: changed.added,
+            removed: changed.removed,
+        }),
+        ..shown
+    }
+}
+
+/// `ask` as a phone is shown it, where `left_out` says whether some answer is the window's alone,
+/// and the chat that asks by the id `ids` lists it by.
+fn as_shown(
+    ask: HeldAsk,
+    left_out: bool,
+    ids: &HashMap<(String, u32), String>,
+) -> client::AskShown {
     let shown = ask.shown;
     client::AskShown {
+        ask_chat: ids.get(&(ask.project.clone(), shown.chat)).cloned(),
         project: ask.project,
         ask: shown.ask,
         chat: shown.chat,

@@ -13,6 +13,7 @@
 use purlis_client_protocol::{self as protocol, pairing::Scanned};
 
 pub mod client;
+mod kept;
 mod link;
 pub mod pairing;
 mod phone_link;

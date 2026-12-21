@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use purlis_client_protocol::pairing::Scanned;
+use purlis_client_protocol::pairing::{Scanned, name_kept};
 use purlis_session_protocol::hostlink::phone::{self as link, PairingCode, Purpose};
 use purlis_session_protocol::hostlink::{Identity, LinkRefused, Liveness, PublicKey};
 use purlis_session_protocol::phones::{RouteNow, RouteTrouble};
@@ -145,6 +145,10 @@ pub trait OnThisMachine: Send + Sync {
 
     /// `line` without the characters a reader would not see in it.
     fn unhidden(&self, line: &str) -> String;
+
+    /// **This computer's name, as the person named it there**: what its own settings show,
+    /// never a name it is found by on a network. None where it has none it can read.
+    fn computer_name(&self) -> Option<String>;
 }
 
 /// What the route listens on now, or why it does not.
@@ -170,6 +174,8 @@ pub(crate) struct Route {
     /// Told as anything the route listens by may have changed.
     moved: Notify,
     throttle: Throttle,
+    /// This computer's name as a paired phone is told it, read once (#10098).
+    home_name: std::sync::OnceLock<Option<String>>,
 }
 
 /// What the route should listen on.
@@ -211,6 +217,7 @@ impl Route {
             pairing: Pairing::default(),
             moved: Notify::new(),
             throttle: Throttle::default(),
+            home_name: std::sync::OnceLock::new(),
         }
     }
 
@@ -326,6 +333,19 @@ impl Route {
     /// `line` without what a reader would not see in it.
     pub(crate) fn unhidden(&self, line: &str) -> String {
         self.here.unhidden(line)
+    }
+
+    /// **This computer's name, as a paired phone is told it** (#10098): kept as a phone's own
+    /// name is, one line without what a reader would not see in it. Read once: a rename shows
+    /// from the host's next start.
+    pub(crate) fn home_name(&self) -> Option<&str> {
+        self.home_name
+            .get_or_init(|| {
+                let name = self.here.computer_name()?;
+                let kept = name_kept(&name, |line| self.here.unhidden(line));
+                (!kept.is_empty()).then_some(kept)
+            })
+            .as_deref()
     }
 
     /// **Makes a pairing code** (#9760), and the text of its QR code once the route listens for

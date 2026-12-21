@@ -20,12 +20,19 @@ implementation, to be confirmed**.
    the two, the host's board already has that move. Hearing the line a second time
    (`Keeping::unheard`, #2006) would make it again: a refused commit would be raised twice, or a
    background turn would be read as the person's reply. The host keeps each report and refused
-   commit it hands on until the window replies, and marks the one each told move was made for.
-   It hears an unreplied line only if the window never moved on it. There is no session protocol
-   change. *D-2244-11.*
+   commit it hands on until the window replies or the wait for that reply runs out, and marks
+   the one each told move was made for. A line whose reply did not come in time is no longer
+   kept: a window that is only slow still moves its own board for it and tells the host. As the
+   window goes, the host finds each unreplied line by the number it was handed on as, not by
+   its words, so two lines with the same words never stand in for each other. It hears an
+   unreplied line only if the window never moved on it. There is no session protocol change.
+   *D-2244-11.*
 3. **With no window, the host ends a wait on a chat's own work on time.** A turn that ends on
    work of its own with a limit (#3878) was ended on time only by the window's timer, so with no
    window it never lapsed. The host now keeps one timer for each such wait while no window holds
    the project. When the timer is due, the wait lapses on its board, read with what the chat
    waits on by the reopen record. A window that takes the board times the waits itself, as
-   before, and the host hands them back to its own timers when that window goes. *D-2244-12.*
+   before, and the host hands them back to its own timers when that window goes. A line handed
+   on says whether a window took it, but that counts only if no window took the board or went
+   while it was handed on. A window that goes during a hand-off therefore leaves the waits to
+   the host. *D-2244-12.*

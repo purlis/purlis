@@ -81,6 +81,11 @@ std::thread_local! {
     static BRACE_CCL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether a line being read, or one around it, may turn zsh's `BRACE_CCL` on ([`BraceCcl`]).
+pub(super) fn brace_ccl_may_be_on() -> bool {
+    BRACE_CCL.get()
+}
+
 /// **zsh's `BRACE_CCL` may be on while this lives**, where the line it was made for may turn it
 /// on ([`may_turn_on_brace_ccl`]), and as before once dropped, a panic's unwinding included. A
 /// level nested in a reading keeps the outer line's answer: `zsh -o braceccl -c '…'` names the

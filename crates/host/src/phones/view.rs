@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use purlis_client_protocol::{
-    AskShown, Change, ChatShown, Cursor, FinishedShown, Marks, Moved, Snapshot,
+    AskShown, Change, ChatShown, Cursor, FinishedShown, Marks, Moved, ProjectShown, Snapshot,
 };
 
 /// The most changes kept for a phone that comes back.
@@ -29,6 +29,8 @@ pub(crate) struct View {
     /// Each chat that finished a turn, by its id (#9913).
     finished: BTreeMap<String, FinishedShown>,
     marks: Marks,
+    /// Each project a window shows, by its id (#10098).
+    projects: Vec<ProjectShown>,
     changes: VecDeque<(u64, Moved)>,
 }
 
@@ -41,6 +43,7 @@ impl Default for View {
             asks: BTreeMap::new(),
             finished: BTreeMap::new(),
             marks: Marks::default(),
+            projects: Vec::new(),
             changes: VecDeque::new(),
         }
     }
@@ -52,17 +55,19 @@ impl View {
         &self.epoch
     }
 
-    /// **Brings the view to what the host holds now**, with the finished work and the person's
-    /// marks the windows said (#9913), `answered` saying who answered an ask that waits no more,
-    /// where anyone did.
+    /// **Brings the view to what the host holds now**, with the finished work, the person's
+    /// marks (#9913) and the projects (#10098) the windows said, `answered` saying who answered
+    /// an ask that waits no more, where anyone did.
     pub(crate) fn refreshed(
         &mut self,
         chats: Vec<ChatShown>,
         asks: Vec<AskShown>,
         finished: Vec<FinishedShown>,
         marks: Marks,
+        mut projects: Vec<ProjectShown>,
         answered: impl Fn(&str, &str) -> Option<String>,
     ) {
+        projects.sort_by(|a, b| a.project.cmp(&b.project));
         let finished: BTreeMap<String, FinishedShown> = finished
             .into_iter()
             .map(|one| (one.chat.clone(), one))
@@ -111,10 +116,14 @@ impl View {
         if marks != self.marks {
             moved.push(Moved::Marks(marks.clone()));
         }
+        if projects != self.projects {
+            moved.push(Moved::Projects(projects.clone()));
+        }
         self.chats = chats;
         self.asks = asks;
         self.finished = finished;
         self.marks = marks;
+        self.projects = projects;
         for one in moved {
             self.revision += 1;
             self.changes.push_back((self.revision, one));
@@ -168,7 +177,15 @@ impl View {
         }
     }
 
-    pub(crate) fn snapshot(&self, home: &str, store: &str, now: u64) -> Snapshot {
+    /// Every item at the revision it is at, from the home `home`, named `home_name` where it has
+    /// a name, whose store of outcomes is `store`.
+    pub(crate) fn snapshot(
+        &self,
+        home: &str,
+        home_name: Option<&str>,
+        store: &str,
+        now: u64,
+    ) -> Snapshot {
         Snapshot {
             home: home.to_owned(),
             store: store.to_owned(),
@@ -183,6 +200,8 @@ impl View {
                 finished
             },
             marks: self.marks.clone(),
+            projects: self.projects.clone(),
+            home_name: home_name.map(str::to_owned),
         }
     }
 }

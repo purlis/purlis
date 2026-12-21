@@ -287,13 +287,13 @@ describe("the window, held to WCAG 2.2 AA by axe", function () {
     await openProjectSettings();
     await settled();
     await passes();
-    await settingsAt("You", "Motion and contrast");
+    await settingsAt("you", "Motion and contrast");
     await settled();
     await passes();
   });
 
   it("passes on Settings › Theme, the theme gallery", async () => {
-    await settingsAt("Project", "Theme");
+    await settingsAt("project", "Theme");
     await $("[data-theme-card]").waitForExist({ timeout: 30_000 });
     await settled();
     await passes();
