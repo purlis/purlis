@@ -4233,7 +4233,6 @@ fn the_one_allow_is_kept_and_audited_for_the_lines_it_showed_waiting() {
     heard.lock().unwrap().clear();
     let shown = state_of(root).persona_hosts[0].clone();
     let waits = shown.waits.clone().expect("the hosts and the read line");
-    // Settings puts the write line back to waiting after the Notice was drawn.
     press_line(
         root,
         "devops",

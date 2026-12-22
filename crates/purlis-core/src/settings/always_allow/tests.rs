@@ -403,6 +403,22 @@ fn an_undo_leaves_every_other_line_and_the_hosts_as_they_were_answered() {
 }
 
 #[test]
+fn a_line_undone_and_written_again_waits() {
+    let tmp = project(ON);
+    let one = bound(&[], &["V=TOKEN"]);
+    let written = write(tmp.path(), "devops", &one).unwrap();
+    persona::allow_all(tmp.path(), &written.allow.unwrap(), &written.asked).unwrap();
+    assert_eq!(armed(tmp.path()), ["curl"]);
+    let with_the_line = manifest(tmp.path());
+
+    let line = line_of(&one).unwrap().text;
+    assert_eq!(remove(tmp.path(), "devops", &line).unwrap(), Removed::Taken);
+    std::fs::write(tmp.path().join("charter.toml"), with_the_line).unwrap();
+    assert_eq!(devops(tmp.path()).waits().len(), 1);
+    assert_eq!(armed(tmp.path()), Vec::<String>::new());
+}
+
+#[test]
 fn an_always_allow_is_of_the_line_it_wrote_alone() {
     let tmp = project(TWO_LINES);
     allow_all(tmp.path(), "devops");
