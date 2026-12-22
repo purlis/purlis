@@ -26,7 +26,8 @@ fn on_the_runner(w: &World, branch: &str, files: &[(&str, &str)]) -> String {
         w.plane.parent().unwrap(),
         &["clone", "-q", &url, runner.to_str().unwrap()],
     );
-    git(&runner, &["checkout", "-q", "-b", branch]);
+    // `-B`: a branch named as the forge's default is one the checkout already has.
+    git(&runner, &["checkout", "-q", "-B", branch]);
     for (file, text) in files {
         write(&runner, file, text);
         git(&runner, &["add", file]);
