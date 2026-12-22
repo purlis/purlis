@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797938490560,
+  "lastUpdate": 1797940950144,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83748,6 +83748,48 @@ window.BENCHMARK_DATA = {
             "value": 101.869608,
             "unit": "ms",
             "extra": "median of 5 runs: 100.397, 101.328, 101.870, 101.993, 102.770 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bd89324627d349a24f53af126b0ff2c54e612e36",
+          "message": "Phone conversation: the turn record in the window, core only, masked whole before it is cut (Refs #10143) (#10220)\n\n* RED on purpose: turn record tests against a ring that masks, bounds and forgets nothing (#10143)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABNKHZBH8R5G4JGCP9S8E3E\nPurlis-Persona: steward\n\n* Phone conversation: the turn record in the window, core only (#10143)\n\nOne ring per chat and run in the ledger, next to the said ledger and the Ran\nlines (ADR 0138): Sent, Asked, Ran, Answered, Ask, Task and Withheld, at most\n200 entries or 256 KiB, each entry at most 8 KiB, masked for a phone when kept\nand again when read. At level 3 it keeps each turn's prompt, tool call titles\nand final message. In memory only, display only: nothing reads it to move a run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MABNKHZBH8R5G4JGCP9S8E3E\nPurlis-Persona: steward\n\n* RED on purpose: turn record tests for a value at the cut, cut entries, late events, one-line commands, prompt turns, redacting Debug and the ledger's reach (#10143)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC02SPQTTQC7K6MFH2N2D10\nPurlis-Persona: steward\n\n* A turn record entry is masked whole before it is cut, and a cut entry is withheld once a value is remembered after it (#10143)\n\nA level-3 reply is gathered past the cut by twice the entry limit, the\nlongest value remembered and SHAPE_REACH, masked whole, then cut; a reply\nthat ran past what was gathered and does not reach that far once masked\nis withheld. An entry that was cut is withheld at read, and when it\nchanges, once any value is remembered after the cut. Ring, Turns, Entry,\nKind and TaskEnded print no text in Debug. The ledger's turns field is\nprivate behind keep_turns and read_turns, with a source guard. Events of\na forgotten chat or of a run the chat moved past are ignored, a command\nis kept on one line, and a level-3 prompt carries the turn it opens.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC02SPQTTQC7K6MFH2N2D10\nPurlis-Persona: steward\n\n* Turn record: tests for gathering after a reply ran over and for escapes near the cut (red on purpose) (#10143)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC9428E31Y31R9KC99XEKHE\nPurlis-Persona: steward\n\n* Turn record: nothing more of a level-3 reply is gathered once it ran over, and one that ran over with an escape near the cut is withheld (#10143)\n\nThe gather limit is worked out again for each piece, so a longer value\nremembered after a reply ran over made room again and later pieces joined\nthe text across a hole. A shape is also found through escapes, which can\nrun further past the cut than SHAPE_REACH reaches.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC9428E31Y31R9KC99XEKHE\nPurlis-Persona: steward\n\n* Turn record: tests for a backslash before the window, a reply with none, and a reply parted by the next turn (red on purpose) (#10143)\n\nThe longest value remembered is now passed into the level-3 gathering, so the\ntests no longer depend on what other tests remember. No behaviour changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACGYSXT3PGV5CYMET5D5BYZ\nPurlis-Persona: steward\n\n* Turn record: a level-3 reply that ran over with a backslash anywhere, or that the next turn parted, is withheld (#10143)\n\nThe credential-shape reader reads a backslash, a line break and any blanks and\nline breaks after them as nothing, so one backslash anywhere before the cut can\nstretch a shape past what was gathered. Looking for one only near the cut was\nnot enough. A reply heard in part when the next turn begins is marked, nothing\nmore of it is gathered, and it is kept as withheld when its turn ends.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACGYSXT3PGV5CYMET5D5BYZ\nPurlis-Persona: steward\n\n* Turn record: tests for a value remembered as a reply ends, a reply with an event missed, and an overrun its masks left short (red on purpose) (#10143)\n\nThe replies already tested no longer depend on the longest value another test remembers.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAEGJX9FS4CHR41NWP5FFZBD\nPurlis-Persona: steward\n\n* Turn record: a reply is judged by a generation read before the longest value, one with an event missed is withheld, and one that ran over counts as cut (#10143)\n\nSHAPE_REACH's doc says what it covers: any real instance of a shape, not every match.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAEGJX9FS4CHR41NWP5FFZBD\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T11:11:45Z",
+          "tree_id": "cfe931ac8db36074615cc272be192971549483af",
+          "url": "https://github.com/purlis/purlis/commit/bd89324627d349a24f53af126b0ff2c54e612e36"
+        },
+        "date": 1797940931877,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6839295000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.668, 0.684, 0.684, 0.692, 0.711 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3804805,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.212, 16.298, 16.380, 16.550, 16.931 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.849067,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.475, 101.093, 101.849, 102.367, 103.067 ms"
           }
         ]
       }
