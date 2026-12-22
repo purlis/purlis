@@ -43,16 +43,21 @@ let stop: (() => void) | undefined;
 /** What the core answers the next writes with, in order; a write past them lands at once. */
 let answers: Promise<unknown>[] = [];
 
-/** Holds the next write until it is let go, landed or refused. */
+/**
+ * Holds the next write until it is let go, landed or refused. A refusal may come before the
+ * window sends the write that takes it, so the answer is marked handled when it is made: the
+ * write that takes it still gets the rejection, and a refusal waiting in the queue is not
+ * reported as unhandled.
+ */
 function held(): { land: () => void; refuse: (why: string) => void } {
   let land = () => {};
   let refuse: (why: string) => void = () => {};
-  answers.push(
-    new Promise((resolve, reject) => {
-      land = () => resolve(null);
-      refuse = (why) => reject(new Error(why));
-    }),
-  );
+  const answer = new Promise((resolve, reject) => {
+    land = () => resolve(null);
+    refuse = (why) => reject(new Error(why));
+  });
+  answer.catch(() => {});
+  answers.push(answer);
   return { land: () => land(), refuse: (why) => refuse(why) };
 }
 
