@@ -16305,6 +16305,12 @@ export type SandboxState = {
 	/**  Each persona's own hosts, where the project has the sandbox on (#1362). */
 	persona_hosts: PersonaHosts[],
 	/**
+	 *  `true` where answers kept on this machine could not be read (#10239): the personas'
+	 *  hosts and tools wait to be answered again, the refused ones too. `null` where they read,
+	 *  and once each was answered again.
+	 */
+	persona_answers_unread?: boolean | null,
+	/**
 	 *  What every chat here reaches and writes on this machine besides its presets (#1340), as
 	 *  the core grants it (`sandbox::besides`): none where the sandbox is off.
 	 */

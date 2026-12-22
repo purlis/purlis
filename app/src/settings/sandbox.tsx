@@ -20,6 +20,7 @@ import {
   cautionsSaid,
   FROM_NEXT_START,
   mayAllowPersonaHosts,
+  personaRowId,
   whatItLets,
   whatWaits,
 } from "../personaHostsAllow";
@@ -39,6 +40,7 @@ import { showPersona } from "./links";
 import { OutLink } from "./OutLink";
 import { Button } from "../ui/button/Button";
 import { capitalised } from "../textCase";
+import { PersonaAnswersUnreadNotice, usePersonaAnswersUnread } from "../PersonaAnswersUnreadNotice";
 import { PersonaLines } from "../PersonaLines";
 import { READS, wroteThrough } from "../reads";
 
@@ -534,6 +536,35 @@ function PersonaHostsAllow({
 }
 
 /**
+ * **The row that says your answers about the personas could not be read** (#10239), above theirs:
+ * the project view's Notice, drawn while one of them still waits to be answered again.
+ */
+export function personaAnswersUnreadRow(plane: PlaneId): LiveSetting[] {
+  return [
+    {
+      id: "project.sandbox.persona-answers-unread",
+      label: "Your answers about personas",
+      writes: "nothing",
+      help: "What you allowed or refused of the personas' hosts and tools, kept on this machine.",
+      useShown: () => usePersonaAnswersUnread(plane) !== undefined,
+      useControl: () => ({
+        grouped: true,
+        control: (ids) => (
+          <div
+            id={ids.id}
+            role="group"
+            aria-labelledby={ids.labelledBy}
+            aria-describedby={ids.describedBy}
+          >
+            <PersonaAnswersUnreadNotice plane={plane} at="pane" />
+          </div>
+        ),
+      }),
+    },
+  ];
+}
+
+/**
  * **A row per persona whose hosts or tools wait for this machine's Allow** (#1362,
  * D-PE-ruling-1): the Allow itself, the window's alone, so a link draws none. None for a persona
  * with no tool and none of whose hosts a chat would reach (none where policy forbids them). A
@@ -552,7 +583,7 @@ export function personaHostsRows(plane: PlaneId, sandbox: SandboxState | undefin
         one.hosts_held != null,
     )
     .map((one) => ({
-      id: `project.sandbox.persona.${one.persona}`,
+      id: personaRowId(one.persona),
       label: `${one.persona}'s ${whatWaits(one, hostsLocked)}`,
       // The Allow is this machine's, never the committed file's (#1759).
       writes: "this machine" as const,
