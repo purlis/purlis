@@ -1560,6 +1560,11 @@ export const commands = {
 	confirmPhone: (number: string) => typedError<null, string>(__TAURI_INVOKE("confirm_phone", { number })),
 	/**  **Ends the live code, or the pairing that waits.** */
 	cancelPhonePairing: () => typedError<null, string>(__TAURI_INVOKE("cancel_phone_pairing")),
+	/**
+	 *  **The window's page tells each open chat's Chat state of the project `plane`**, and when it
+	 *  came into it (#10130): what a paired phone's Chats tab is told of it. Kept in memory only.
+	 */
+	phoneChatStates: (plane: PlaneId, chats: ChatStateForAPhone[]) => typedError<null, string>(__TAURI_INVOKE("phone_chat_states", { plane, chats })),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -9466,6 +9471,23 @@ export type ChatSkills = {
 	 *  so the chip on its pane says every need of the chat's own with no read of its own (#3953).
 	 */
 	missing: SkillsMissing | null,
+};
+
+/**
+ *  **One open chat's Chat state, as the window's page worked it out** (#10130): the one rule
+ *  for it is the page's (`shownState.ts`), so the page tells it here rather than this side
+ *  writing the rule again.
+ */
+export type ChatStateForAPhone = {
+	/**  The chat, by its number. */
+	session: number,
+	/**  Its Chat state, by its mark's key (`CHAT_STATES`). */
+	state: string,
+	/**
+	 *  When the window saw it come into that state, in milliseconds since 1970: none where it
+	 *  did not see that.
+	 */
+	since: number | null,
 };
 
 /**  One step of one chat's stop, as the window is told it. */

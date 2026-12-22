@@ -166,6 +166,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "pane_used",
             "pending_asks",
             "persona_chats_of",
+            "phone_chat_states",
             "plane_at_launch",
             "plane_fetch",
             "pool_setup_try_cancel",

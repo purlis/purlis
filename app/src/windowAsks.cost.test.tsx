@@ -155,10 +155,11 @@ type Measured = {
  *   (`extensions_on` twice; `sandbox_state` once, four times before W0); `git` 5, the last
  *   4.5 s after it; a change the core could not place 29, every reader's (32 before W0).
  *   Nothing on screen holds `rootPanels`.
- * - **A turn's end:** off screen, a chat of the workspace not in front, 5 asks: the finishes once
+ * - **A turn's end:** off screen, a chat of the workspace not in front, 6 asks: the finishes once
  *   (`finishRows.ts`), its new finish row kept in the Inbox (`note_inbox_updates`), the asks, the
- *   signings and the window's word to the others. On screen, the chat in the pane, 7: the same
- *   five and the gauge twice, at once and a moment later (`ChatGauge.tsx`). The finishes read
+ *   signings, the window's word to the others and the chats' states for a paired phone
+ *   (`phone_chat_states`, #10130). On screen, the chat in the pane, 8: the same
+ *   six and the gauge twice, at once and a moment later (`ChatGauge.tsx`). The finishes read
  *   names only the chat that ended (C3, #7903); before it, every chat the window knew of, 50 at
  *   50 chats. The core answers each read with the named chats' finishes, a new one for the chat
  *   that ended, so a read the window took for short would show here as the chat named again.
@@ -364,6 +365,9 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     asks_waiting: 1,
     finished_turns: 1,
     note_inbox_updates: 1,
+    // The chat's state moved, so the page tells what a paired phone is told of each chat, once
+    // (`phone_chat_states`, #10130). It is sent only when a chat's state or its time moves.
+    phone_chat_states: 1,
     signing_waiting: 1,
     "plugin:event|emit window-said": 1,
   },
@@ -386,6 +390,9 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     chat_usage: 2,
     finished_turns: 1,
     note_inbox_updates: 1,
+    // The chat's state moved, so the page tells what a paired phone is told of each chat, once
+    // (`phone_chat_states`, #10130). It is sent only when a chat's state or its time moves.
+    phone_chat_states: 1,
     signing_waiting: 1,
     "plugin:event|emit window-said": 1,
   },

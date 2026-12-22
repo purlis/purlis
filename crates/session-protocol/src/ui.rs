@@ -218,6 +218,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pair_phone",
     "confirm_phone",
     "cancel_phone_pairing",
+    // Each chat's Chat state as the window's page worked it out, for a paired phone (#10130):
+    // what this window's own page tells of a project it holds, which no link tells for it.
+    "phone_chat_states",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.

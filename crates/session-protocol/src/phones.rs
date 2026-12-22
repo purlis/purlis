@@ -70,6 +70,28 @@ pub struct PhoneSummary {
     pub about: Vec<ChatAbout>,
 }
 
+/// **The eight Chat states** (ADR 0121 decision 17), by the keys the window's mark has them by
+/// (`app/src/shownState.ts`, `CHAT_STATES`): the only words a [`ChatAbout::chat_state`] is passed
+/// on as (#10130). The rule that picks one stays the window page's alone.
+pub const CHAT_STATES: [&str; 8] = [
+    "needs",
+    "stuck",
+    "failed",
+    "working",
+    "waiting",
+    "idle",
+    "ended",
+    "cant-tell",
+];
+
+/// The most bytes of a name in a [`ChatAbout`] the host passes on to a phone (#10130): its
+/// workspace's, its persona's, its harness's or its branch's. Longer, it is clipped.
+pub const MOST_ABOUT_NAME_BYTES: usize = 256;
+
+/// The most bytes of a [`ChatAbout::line`] the host passes on to a phone (#10130). Longer, it
+/// is clipped.
+pub const MOST_ABOUT_LINE_BYTES: usize = 512;
+
 /// **What a phone's Chats tab shows of one open chat** (1.121, #10098), as the window has it.
 ///
 /// What is the plane's own (its workspace, the chat that started it, whether it is a task, its
@@ -92,11 +114,12 @@ pub struct ChatAbout {
     /// Whether it was started as a task, which owes that chat a report.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub task: bool,
-    /// Its Chat state, as the window's mark has it (ADR 0121 decision 17). None where the
-    /// window does not know it.
+    /// Its Chat state, as the window's mark has it (ADR 0121 decision 17): one of
+    /// [`CHAT_STATES`]. None where the window does not know it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_state: Option<String>,
-    /// When it last did something, in seconds since 1970.
+    /// When it last did something, in seconds since 1970: when the window saw it come into its
+    /// Chat state. None where the window did not see that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<u64>,
     /// The first line of what it said last, masked, where a phone may read it.
@@ -108,7 +131,7 @@ pub struct ChatAbout {
     /// The harness it runs in, by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
-    /// The branch of its own it works on, masked, where a phone may read the chat.
+    /// The name of the branch folder it works in, masked, where a phone may read the chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     /// How much that branch changed, where the window knows it without reading the change.

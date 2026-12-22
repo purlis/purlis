@@ -1165,3 +1165,33 @@ async fn a_paired_phone_is_told_the_computers_name_as_a_phones_own_name_is_kept(
     assert_eq!(snapshot.home_name.as_deref(), Some("Studio Mac"));
     assert_ne!(COMPUTER_NAME, "Studio Mac", "the name kept is cleaned");
 }
+
+#[test]
+fn a_computer_name_of_only_hidden_characters_is_told_as_none() {
+    let name = HomeName::read_now(
+        || Some("\u{202e}\n ".to_owned()),
+        |line| line.replace('\u{202e}', ""),
+    );
+
+    assert_eq!(name.read(|| None, str::to_owned), None, "never Phone");
+}
+
+#[test]
+fn a_failed_read_of_the_computers_name_is_tried_again_and_a_name_read_is_kept() {
+    let name = HomeName::read_now(|| None, str::to_owned);
+    let reads = std::cell::Cell::new(0);
+    let read = || {
+        reads.set(reads.get() + 1);
+        Some("Studio Mac".to_owned())
+    };
+
+    assert_eq!(
+        name.read(read, str::to_owned).as_deref(),
+        Some("Studio Mac")
+    );
+    assert_eq!(
+        name.read(read, str::to_owned).as_deref(),
+        Some("Studio Mac")
+    );
+    assert_eq!(reads.get(), 1, "read again once, and kept from then");
+}

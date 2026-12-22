@@ -252,6 +252,7 @@ macro_rules! app_commands {
                 phones::pair_phone,
                 phones::confirm_phone,
                 phones::cancel_phone_pairing,
+                phonereads::phone_chat_states,
                 stuck::chats_noticed,
                 stuck::stuck_fine,
                 pausing::answer_pause,
