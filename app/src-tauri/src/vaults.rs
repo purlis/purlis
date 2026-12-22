@@ -389,7 +389,9 @@ pub(crate) fn list_for_chat(
 /// which its sandbox may deny. **The chat's claim, never a fact**: the line says that the chat
 /// says so, under this app's record of the open chat whose token the line carries, and whether
 /// that chat's persona may use the vault (`brokered::authorise`, logged, never refused: a claim
-/// outside the persona is itself worth seeing). **Only names the vault holds**: a value typed
+/// outside the persona is itself worth seeing). **The persona is asked first**, and where it may
+/// not use the vault, nothing of the vault is read and no key is named ([`read_here_shows`]).
+/// **Only names the vault holds**: a value typed
 /// where a key belongs can pass the key-name rule, so the line names those of the chat's key
 /// names the vault's own listing holds and counts the others
 /// (`purlis_core::secrets::brokered::names_the_vault_holds`), and the log's own check holds
@@ -424,29 +426,64 @@ pub(crate) fn read_here_for_chat(
     if registry::vault(&ctx, &read.vault).is_err() {
         return no("it names no vault this project registers");
     }
-    let Some(also) = READS_HERE.say(read.chat, std::time::Instant::now()) else {
+    let Some(also) = read_here_also(held.root(), read.chat, std::time::Instant::now()) else {
         return said();
     };
-    let (keys, others) =
-        purlis_core::secrets::brokered::names_the_vault_holds(&ctx, &read.vault, &read.keys);
-    let persona_may_use =
-        purlis_core::secrets::brokered::authorise(&ctx, open.persona.as_deref(), &read.vault)
-            .is_ok();
+    let shown = read_here_shows(&ctx, open.persona.as_deref(), read);
     tracing::warn!(
         target: "purlis::vaults",
         chat = read.chat,
         chat_id = ?held.chats().id_of(read.chat),
         persona = ?open.persona,
         vault = %read.vault,
-        keys = ?keys,
-        names_the_vault_does_not_hold = others,
-        persona_may_use,
+        keys = ?shown.keys,
+        names_not_shown = shown.not_shown,
+        persona_may_use = shown.persona_may_use,
         "chat {} says it read vault '{}' in its own process: no app took its secret exec, so \
          the read ran where the chat's sandbox may deny the vault's storage{also}",
         read.chat,
         read.vault,
     );
     said()
+}
+
+/// What the log shows of a read a chat says it made ([`read_here_for_chat`]).
+#[derive(Debug, PartialEq, Eq)]
+struct ShownOfARead {
+    persona_may_use: bool,
+    /// The names it gave that the vault holds, where its persona may use the vault.
+    keys: Vec<String>,
+    /// How many other names it gave.
+    not_shown: usize,
+}
+
+/// **What the log shows of `read`, claimed by a chat running as `persona`.** The persona is asked
+/// before the vault is: a listing can run the provider's program, which can prompt the person, and
+/// says which of the names a chat guessed are real. So where the persona may not use the vault,
+/// neither happens, and the names are only counted.
+fn read_here_shows(
+    ctx: &Ctx,
+    persona: Option<&str>,
+    read: &purlis_core::hookwire::VaultReadHereAsk,
+) -> ShownOfARead {
+    use purlis_core::secrets::brokered;
+    let persona_may_use = brokered::authorise(ctx, persona, &read.vault).is_ok();
+    let (keys, not_shown) = if persona_may_use {
+        brokered::names_the_vault_holds(ctx, &read.vault, &read.keys)
+    } else {
+        (Vec::new(), read.keys.len())
+    };
+    ShownOfARead {
+        persona_may_use,
+        keys,
+        not_shown,
+    }
+}
+
+/// What to add to the line of chat `chat` of the project at `root`, or `None` where its last is
+/// too recent and this one is counted ([`READS_HERE`]).
+fn read_here_also(root: &std::path::Path, chat: u32, now: std::time::Instant) -> Option<String> {
+    READS_HERE.say((root.to_owned(), chat), now)
 }
 
 /// The answer to a line the app took: said, with nothing to say.
@@ -483,13 +520,15 @@ fn names_a_line_may_carry(keys: &[String]) -> Result<(), String> {
 /// raised; the lines between are counted and the count said on the next.
 const A_READ_HERE_IS_LOGGED_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Each chat's read-here lines, limited apart, so one chat cannot spend another's.
-static READS_HERE: PerChat<u32> = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
+/// Each chat's read-here lines, limited apart, so one chat cannot spend another's: by its project's
+/// root and its number, since a chat's number is its project's own.
+static READS_HERE: PerChat<(std::path::PathBuf, u32)> = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
 
-/// The read-here lines chats kept while no app listened (#9961), limited apart for each chat and
-/// vault: a chat that read two vaults while the app was away has a line for each.
+/// The read-here lines chats kept while no app listened (#9961), limited apart for each chat, by
+/// its project's root and its number, and vault: a chat that read two vaults while the app was away has a line for each.
 #[cfg(unix)]
-static KEPT_READS: PerChat<(u32, String)> = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
+static KEPT_READS: PerChat<(std::path::PathBuf, u32, String)> =
+    PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
 
 /// What was no line in a chat's read-here folder (#9961), limited for each chat, by its id.
 #[cfg(unix)]
@@ -626,7 +665,10 @@ fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Op
         };
         // A vault the project does not register is the chat's own word: never a slot of its own.
         let vault = line.vault.clone().unwrap_or_default();
-        let Some(also) = KEPT_READS.say((read.chat, vault), std::time::Instant::now()) else {
+        let Some(also) = KEPT_READS.say(
+            (root.to_owned(), read.chat, vault),
+            std::time::Instant::now(),
+        ) else {
             continue;
         };
         tracing::warn!(

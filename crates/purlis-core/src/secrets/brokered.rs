@@ -2434,7 +2434,8 @@ pub fn keys_for(ctx: &Ctx, persona: Option<&str>, vault: &str) -> Result<Vec<Str
 /// `--env`, `--file` or `--dotenv`, and a value typed where a key belongs can pass the key-name
 /// rule, so the line names only what the vault's own listing holds and counts the rest. A
 /// vault this process cannot list holds none of them. Names only, from the listing, never a
-/// value: the persona is not asked here, as the line records a claim rather than grants one.
+/// value. The persona is not asked here: a caller that knows the chat's asks [`authorise`] first,
+/// since a listing can run the vault's provider.
 pub fn names_the_vault_holds(ctx: &Ctx, vault: &str, named: &[String]) -> (Vec<String>, usize) {
     let held = cmd::provider(ctx, vault)
         .and_then(|v| cmd::keys(ctx, &v))

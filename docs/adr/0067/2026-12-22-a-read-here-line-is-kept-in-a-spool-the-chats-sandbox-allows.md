@@ -50,6 +50,10 @@ sandbox (#7178). The person found no line for the read. Now the line is kept for
   vault holds, at most 64, of a vault the project registers. Where listing a vault's names runs its
   provider's program, as for 1Password, it counts the keys and names none, so no file a chat writes
   has the app run one (#1660). The chat may have ended since, so its persona is not said.
+- **A line heard live asks the persona first.** Where the app hears the line as the chat reads, it
+  asks whether the chat's persona may use the vault before it reads anything of the vault. Where it
+  may not, the line says so and counts the names, and no listing is read. Lines are limited for each
+  project and chat, since a chat's number is its project's own.
 - **Few log lines, whatever a folder holds.** One read writes one line for each chat and vault, and
   one for each chat whose folder held something else, with the count. Each of those is written at
   most once in ten seconds, and the ones between are counted.

@@ -1904,3 +1904,73 @@ fn the_read_here_lines_a_chat_kept_are_one_for_each_vault_with_the_keys_of_all_o
     };
     assert_eq!(one.keys.len(), most);
 }
+
+/// A chat's claim that it read vault `team` reads the vault's listing only where the chat's persona
+/// may use it: for another persona, or none, no provider's program is run, and the line has the
+/// count of the names alone. The control: for the vault's own persona its program is run.
+#[test]
+fn a_read_here_claim_outside_the_chats_persona_runs_no_program_and_names_no_key() {
+    let (dir, ctx) = team(&[("OP_TEAM_TOKEN", TOKEN)]);
+    std::fs::write(
+        dir.path().join("plane/charter.toml"),
+        "schema = 1\n[policy]\ntemplate = \"strict\"\n",
+    )
+    .unwrap();
+    let mut config = serde_json::Map::new();
+    config.insert("op-vault".into(), serde_json::json!("Fixture"));
+    config.insert(
+        "env".into(),
+        serde_json::json!({"OP_SERVICE_ACCOUNT_TOKEN": "OP_TEAM_TOKEN"}),
+    );
+    registry::add_vault(
+        &ctx,
+        "team",
+        "1password",
+        config,
+        Some("devops"),
+        true,
+        false,
+    )
+    .unwrap();
+    let ran = op_now(
+        &dir,
+        "printf '%s' '{\"fields\":[{\"label\":\"DEPLOY\",\"value\":\"x\"}]}'",
+    );
+    let read = purlis_core::hookwire::VaultReadHereAsk {
+        chat: 7,
+        vault: "team".to_owned(),
+        keys: vec!["DEPLOY".to_owned(), "GUESSED".to_owned()],
+    };
+
+    for persona in [None, Some("writer")] {
+        assert_eq!(
+            read_here_shows(&ctx, persona, &read),
+            ShownOfARead {
+                persona_may_use: false,
+                keys: Vec::new(),
+                not_shown: 2,
+            },
+            "{persona:?}"
+        );
+        assert!(!ran.exists(), "{persona:?}: its program was run");
+    }
+    assert_eq!(
+        read_here_shows(&ctx, Some("devops"), &read),
+        ShownOfARead {
+            persona_may_use: true,
+            keys: vec!["DEPLOY".to_owned()],
+            not_shown: 1,
+        }
+    );
+    assert!(ran.exists());
+}
+
+/// A chat's number is its project's own, so two projects' chats of one number are limited apart.
+#[test]
+fn one_projects_read_here_line_spends_no_other_projects_chats() {
+    let (one, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let now = std::time::Instant::now();
+    assert_eq!(read_here_also(one.path(), 3, now).as_deref(), Some(""));
+    assert_eq!(read_here_also(other.path(), 3, now).as_deref(), Some(""));
+    assert_eq!(read_here_also(one.path(), 3, now), None);
+}
