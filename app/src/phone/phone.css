@@ -59,6 +59,14 @@
   background-color: var(--surface-base);
 }
 
+/* **A slide across is the screen's own** (#10128): the browser scrolls up and down and zooms, and
+   leaves the rest to the swipe back, which it would otherwise cancel. What scrolls says it too,
+   since a scroller does not take it from the page around it. */
+.phone-page,
+.phone-scroll {
+  touch-action: pan-y pinch-zoom;
+}
+
 /* A pushed screen slides in, and follows a finger that swipes it back. Reduced motion turns the
    slide off, as the theme layer does every duration. */
 .phone-detail .phone-page:not([data-moved]) {
@@ -78,11 +86,12 @@
 }
 
 /* **The navigation bar**: Back at its start, the title centred, what the screen offers at its
-   end. The sides share the room equally, so the title stays centred whatever Back says. Its
-   lengths do not grow with the text, as iOS's bar does not. */
+   end. A side is never narrower than what it holds, so Back is never cut (#10128); past that the
+   sides share the room equally, so the title is centred wherever it fits, and a long title is
+   what gives way. Its lengths do not grow with the text, as iOS's bar does not. */
 .phone-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr) minmax(0, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   flex: none;
   align-items: center;
   padding-block-start: env(safe-area-inset-top, 0px);
@@ -98,7 +107,6 @@
 .phone-head-start,
 .phone-head-end {
   display: flex;
-  min-inline-size: 0;
 }
 
 .phone-head-end {
@@ -128,18 +136,10 @@ p.phone-title {
   opacity: 1;
 }
 
-/* Back: the accent's words, cut short rather than crowding the title. */
+/* Back: the accent's words, whole at every text size (`backSaid` keeps them short). */
 .phone-back {
   flex: none;
-  min-inline-size: 0;
-  max-inline-size: 100%;
   color: var(--accent-text);
-}
-
-.phone-back-words {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* **The large title** of a tab's first screen, at the top of what scrolls. */
@@ -269,5 +269,13 @@ p.phone-title {
 
   .phone-back.to-tab {
     display: none;
+  }
+
+  /* With two screens side by side, the keyboard's place is shown on a heading too: which of the
+     two it is in is not plain, as it is where one screen is all there is. */
+  .phone-title:focus-visible,
+  .phone-large-title:focus-visible {
+    outline: var(--focus-ring-width) solid var(--focus-ring);
+    outline-offset: var(--focus-ring-inset);
   }
 }

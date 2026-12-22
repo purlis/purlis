@@ -115,7 +115,8 @@ describe("the Inbox", () => {
       .getAllByRole("row")
       .map((one) => one.getAttribute("aria-label")?.split(":")[0]);
     expect(names).toEqual(["Order page", "Opening hours › Release", "Price import"]);
-    expect(screen.getByText("3 asks wait for you")).toBeInTheDocument();
+    const title = screen.getByRole("heading", { level: 2, name: /^Waiting for you/ });
+    expect(title).toHaveAccessibleName(/3 asks wait for you$/);
   });
 
   it("offers no answer in the list", () => {
@@ -130,8 +131,10 @@ describe("the Inbox", () => {
     const { now } = SHOWN.snapshot;
     const marks = { quiet: { until: now + 5_400 }, away: { since: now - 3_600 } };
     show({ ...SHOWN, snapshot: { ...SHOWN.snapshot, marks } });
-    expect(screen.getByText("Quiet is on for another 2h.")).toBeInTheDocument();
-    expect(screen.getByText("You've been away from your computer for 1h.")).toBeInTheDocument();
+    // One status is in a reader's reach: the open tab's.
+    const standing = within(screen.getByRole("status"));
+    expect(standing.getByText("Quiet is on for another 2h.")).toBeInTheDocument();
+    expect(standing.getByText("You've been away from your computer for 1h.")).toBeInTheDocument();
   });
 });
 
@@ -164,6 +167,15 @@ describe("the tabs", () => {
     expect(screen.getByText("Nothing is open")).toBeInTheDocument();
     await user.click(tab("Inbox"));
     expect(screen.getByRole("heading", { level: 2, name: "Order page" })).toBeInTheDocument();
+  });
+
+  it("keeps a tab's status line while the other tab is open", async () => {
+    const { user } = phone({ shown: { ...SHOWN, reached: false } });
+    const standing = screen.getByRole("status");
+    await user.click(tab("Chats"));
+    expect(screen.getByRole("status")).not.toBe(standing);
+    await user.click(tab("Inbox"));
+    expect(screen.getByRole("status")).toBe(standing);
   });
 
   it("goes back to a tab's first screen when the tab it is on is pressed", async () => {

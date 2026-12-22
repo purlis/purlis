@@ -8,7 +8,8 @@
  * - **A tab's first screen** (`large`) has a large title at the top of what scrolls; as the list
  *   scrolls the large title goes and the bar shows the small one. Its heading is the large title.
  * - **A pushed screen** has Back at the bar's start, named for where it goes ("‹ Inbox"), or
- *   "‹ Back" when that name is longer than 12 characters, as iOS does, so the title stays centred.
+ *   "‹ Back" when that name is longer than 12 characters, as iOS does, so the title has room. What
+ *   it says is never cut: a long title gives way to it (`phone.css`).
  *   Its small title is its heading. **Swiping from the left edge goes back** too, and only a
  *   finger does: Back is the same act for the keyboard, a pointer and a screen reader.
  * - **The heading takes the keyboard** as the screen opens, so a reader starts at its top. Back
@@ -36,7 +37,7 @@ export interface Back {
   toTab?: boolean;
 }
 
-/** **The longest name Back says**: past it Back says "Back", so the title stays centred. */
+/** **The longest name Back says**: past it Back says "Back", so the title has room. */
 export const BACK_MOST = 12;
 
 /** What Back says: where it goes, or "Back" when that is too long to leave the title room. */
@@ -58,7 +59,8 @@ const BACK_POINT = 1 / 3;
 /**
  * **Swipe back from the left edge** (#10099): a finger that starts at the edge carries the
  * screen with it, and letting go past a third of its width goes back. A slide more down than
- * across is the page's scroll, and a mouse or a pen never swipes: Back is their way.
+ * across is the page's scroll, and a mouse or a pen never swipes: Back is their way. **A swipe
+ * that starts on a row or a button does not press it** (#10128).
  */
 function useEdgeSwipe(back: Back | undefined) {
   const [moved, setMoved] = useState<number>();
@@ -83,6 +85,12 @@ function useEdgeSwipe(back: Back | undefined) {
         from.current = undefined;
         return;
       }
+      // What the finger came down on lets go of its press, as it does when the browser takes a
+      // finger for a scroll: React Aria listens for that on the document, so the swipe itself
+      // is not ended by it.
+      event.currentTarget.ownerDocument.dispatchEvent(
+        new PointerEvent("pointercancel", { pointerId: event.pointerId, pointerType: "touch" }),
+      );
       // Kept while the finger is down, so the screen follows it past the edge. A pointer the
       // browser has already let go of has nothing to keep, and the swipe goes on without it.
       if (!event.currentTarget.hasPointerCapture(event.pointerId))
@@ -179,7 +187,7 @@ export function PhonePage({
               aria-label={`Back to ${back.to}`}
               onPress={back.go}
             >
-              <span className="phone-back-words">{backSaid(back.to)}</span>
+              {backSaid(back.to)}
             </Button>
           )}
         </div>
