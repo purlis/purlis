@@ -726,6 +726,7 @@ fn in_the_app(
             | Answer::PoolStandings(_)
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
+            | Answer::Starting { .. }
             | Answer::HeldToMove { .. }
             | Answer::HeldForTheSandbox { .. }
             | Answer::Task(_),
@@ -800,6 +801,7 @@ pub(crate) fn ticketed_within(within: std::time::Duration) -> Ticketed {
             | Answer::PoolStandings(_)
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
+            | Answer::Starting { .. }
             | Answer::NeedsGrant { .. }
             | Answer::HeldToMove { .. }
             | Answer::HeldForTheSandbox { .. }

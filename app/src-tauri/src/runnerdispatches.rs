@@ -1286,7 +1286,9 @@ fn started(
         let watch = watched(held, &one.wanted, start);
         // Its limits kept as data, so a stop names the one change that lets it start (#9928).
         let (said, _) = purlis_core::poollimits::attempt(|| {
-            crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+            crate::hostedsessions::waits_on_a_busy_runner(|| {
+                crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+            })
         });
         (said, watch.is_none_or(crate::startnotes::Watch::finished))
     };
@@ -1331,7 +1333,7 @@ fn watched(
 
 /// **The pool `wanted` starts on**, where it starts on one: the one it names, else where its
 /// workspace's levels put its chats. `None` for this machine, or levels that can't be read.
-fn starts_on(held: &Held, wanted: &crate::handoff::Wanted) -> Option<String> {
+pub(crate) fn starts_on(held: &Held, wanted: &crate::handoff::Wanted) -> Option<String> {
     match &wanted.runs_on {
         Some(StartChoice::Pool(pool)) => return Some(pool.clone()),
         Some(StartChoice::ThisMachine) => return None,
