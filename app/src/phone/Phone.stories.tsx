@@ -94,10 +94,13 @@ async function expectBackWhole(back: HTMLElement) {
   const words = back.querySelector('[data-part="label"]');
   const title = back.closest(".phone-head")?.querySelector(".phone-title");
   if (!words || !title) throw new Error("Back has no words, or its bar no title");
+  // Measured at one moment, since the screen may still be sliding in.
+  const said = words.getBoundingClientRect();
+  const button = back.getBoundingClientRect();
+  const named = title.getBoundingClientRect();
   await expect(words.scrollWidth).toBeLessThanOrEqual(words.clientWidth + 1);
-  const { right } = back.getBoundingClientRect();
-  await expect(words.getBoundingClientRect().right).toBeLessThanOrEqual(right);
-  await expect(right).toBeLessThanOrEqual(title.getBoundingClientRect().left + 1);
+  await expect(said.right).toBeLessThanOrEqual(button.right);
+  await expect(button.right).toBeLessThanOrEqual(named.left + 1);
 }
 
 /** Opens `name` from the list of chats by the keyboard, and waits for its heading to have it. */

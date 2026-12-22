@@ -103,7 +103,7 @@ export const PressedOverASafeArea: Story = {
   args: { waiting: 3 },
   decorators: [
     (Story) => (
-      <div style={{ "--tab-bar-safe-area": "34px" } as CSSProperties}>
+      <div style={{ "--tab-bar-safe-area": "calc(var(--space-6) * 3)" } as CSSProperties}>
         <Story />
       </div>
     ),
@@ -124,7 +124,9 @@ export const PressedOverASafeArea: Story = {
       await expect(one.bottom).toBeCloseTo(inside.bottom, 0);
     }
     const words = within(inbox).getByText("Inbox").getBoundingClientRect();
-    await expect(words.bottom).toBeLessThanOrEqual(inside.bottom - 34);
+    const clear = parseFloat(getComputedStyle(inbox).paddingBlockEnd);
+    await expect(clear).toBeGreaterThan(20);
+    await expect(words.bottom).toBeLessThanOrEqual(inside.bottom - clear + 1);
     await userEvent.tab();
     await untilFocused(() => inbox, "Tab lands on the Inbox");
     expectFocusInSight();
