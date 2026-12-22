@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797921225631,
+  "lastUpdate": 1797921837393,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83412,6 +83412,48 @@ window.BENCHMARK_DATA = {
             "value": 101.143347,
             "unit": "ms",
             "extra": "median of 5 runs: 100.349, 100.935, 101.143, 101.463, 103.038 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ed9b402e76e539f9519e510b85e3cdbb05cc2cc0",
+          "message": "The forge route counts an exit's starts before its pending check, and a put-back chat's route never outlives its program's exit (#10116) (#10210)\n\n* The forge route counts an exit's starts before its pending check; the bare start is test-only (#10116)\n\nAn exit read how many starts had begun after its pending check let go of\nits locks, so a start that drew its number in between was counted as\nbegun before the exit, and its commit as a reused session number stopped\nit. The count is now read before the check. The bare start, which no\nguard commits, is compiled for tests only.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC4XTZR8A959NX0JZX4NXCF\nPurlis-Persona: steward\n\n* A put-back chat's route never outlives an exit counted before its start (#10116)\n\nIts program was running before its start began, so the start has no number: any exit kept for\nits session while it was pending stops the route at the commit, and the exit is kept until then.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADJM4BGCWWXTST9V65BEQTM\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T05:51:18Z",
+          "tree_id": "34f28073f0db05080c6c6444d097bf8cc0484bf8",
+          "url": "https://github.com/purlis/purlis/commit/ed9b402e76e539f9519e510b85e3cdbb05cc2cc0"
+        },
+        "date": 1797921826314,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.627996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.613, 0.618, 0.628, 0.633, 0.633 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5220205,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.438, 16.454, 16.522, 16.535, 16.535 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.109798,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.564, 101.738, 102.110, 102.388, 102.792 ms"
           }
         ]
       }
