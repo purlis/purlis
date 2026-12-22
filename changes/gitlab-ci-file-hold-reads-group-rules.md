@@ -4,7 +4,9 @@
   The pipeline-file hold now reads the protected branch rules of the project's group and of
   each group above it, beside the project's own. A branch whose group rule lets a named user, a
   group or a deploy key push or merge no longer vouches. Where purlis cannot read a group's
-  rules, no branch of the project vouches (#10188).
+  rules, no branch of the project vouches (#10188). So on GitLab Free or Community Edition, which
+  shows no group rules, a group project's branches no longer vouch for pipeline files at all, and
+  neither do a subgroup project's while its group's list is unread (#10209).
 - **A chat's push to a GitLab group project also asks GitLab about the branch itself.** Before
   purlis lets a chat push to a branch that no rule it can read covers, it asks GitLab about that
   branch, and an existing branch that GitLab says is protected is refused. GitLab keeps

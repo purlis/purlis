@@ -12,10 +12,9 @@
 
 - **A GitLab branch vouches for the pipeline file only where developers can neither push to it
   nor merge into it.** The pipeline-file hold now also requires the branch's own developer push
-  and merge flags, which GitLab works out from every rule that applies, a group's included, so a
-  branch where any rule, a group's included, lets developers push or merge no longer vouches.
-  A group rule that lets only named users, groups or deploy keys push is not caught by these
-  flags (#10084).
+  and merge flags, so a branch whose flags say developers may push or merge no longer vouches.
+  Whether GitLab works these flags out from a group's rules too is unconfirmed (#8842): the
+  hold's own read of every group's rules is what keeps a group rule from vouching (#10084).
 
 ### Changed
 
