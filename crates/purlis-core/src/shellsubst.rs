@@ -761,8 +761,10 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
     // there: only a name standing so makes an `=(` an array's or a `( )` a function's.
     let mut word_began = 0;
     let mut word_at_command = false;
-    // The stack's depth at each `[[` still open: every plain `(` in a test holds a pattern.
-    let mut tests: Vec<usize> = Vec::new();
+    // The stack's depth at each `[[` still open, and whether it opened where a command starts:
+    // every plain `(` in a test holds a pattern, and only in one opened so is a `( )` no
+    // function's.
+    let mut tests: Vec<(usize, bool)> = Vec::new();
     // The stack's depth where a redirection's `&` or `|`, or a here-string's `<<<`, was read, and
     // whether its target's word has begun: every plain `(` in that one word holds a pattern
     // (#9844). Where a command starts is left as it was: the target may be zsh's numeric glob
@@ -771,7 +773,7 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
     out.gone = vec![false; chars.len()];
     let mut k = 0;
     while k < chars.len() {
-        while tests.last().is_some_and(|&depth| depth > stack.len()) {
+        while tests.last().is_some_and(|&(depth, _)| depth > stack.len()) {
             tests.pop(); // its context closed with the test left open
         }
         if chars[k] == '\\' && chars.get(k + 1) == Some(&'\n') && splices(stack.last()) {
@@ -948,12 +950,12 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                     word_at_command = command_position;
                 }
                 // A target ends at a blank, an operator or a redirection, or where its context
-                // closes.
+                // closes. Blanks before its word, however many, neither begin nor end it.
                 if let Some((depth, begun)) = target {
                     let ends = " \t\n;&|<>".contains(c) && (begun || !matches!(c, ' ' | '\t'));
                     if stack.len() < depth || (stack.len() == depth && ends) {
                         target = None;
-                    } else if stack.len() == depth && !begun {
+                    } else if stack.len() == depth && !begun && !matches!(c, ' ' | '\t') {
                         target = Some((depth, true));
                     }
                 }
@@ -962,22 +964,25 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                     let after = past_continuations(chars, nj + 1);
                     chars.get(after).copied()
                 };
-                // zsh opens a test at a `[[` that begins a word ahead of a blank wherever it
-                // stands, past a prefix word or a redirection too (#9844). Taking one for a
-                // test only makes its groups hold a pattern, which adds a reading.
+                // zsh opens a test at a `[[` that begins a word ahead of a blank, past a prefix
+                // word or a redirection too (#9844). One is taken for a test wherever it stands,
+                // so that its groups hold a pattern, but only one opened where a command starts
+                // keeps a `( )` in it from being a function's: elsewhere the `[[` may be a word,
+                // and a function defined after it must still be read as one.
                 if word_start && c == '[' && next == Some('[') {
                     if after_next().is_none_or(|e| matches!(e, ' ' | '\t' | '\n')) {
-                        tests.push(stack.len());
+                        tests.push((stack.len(), command_position));
                     }
                 } else if word_start
                     && c == ']'
                     && next == Some(']')
-                    && tests.last() == Some(&stack.len())
+                    && tests.last().is_some_and(|&(depth, _)| depth == stack.len())
                     && after_next().is_none_or(|e| " \t\n;&|)<>".contains(e))
                 {
                     tests.pop();
                 }
-                let in_test = tests.last() == Some(&stack.len());
+                let in_test = tests.last().is_some_and(|&(depth, _)| depth == stack.len());
+                let in_command_test = tests.last() == Some(&(stack.len(), true));
                 let part = match stack.last() {
                     Some(Ctx::Case(part)) => Some(*part),
                     _ => None,
@@ -1172,11 +1177,13 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                         let empty =
                             chars[k + 1..].iter().find(|c| !matches!(c, ' ' | '\t')) == Some(&')');
                         let defines = empty
-                            && !in_test
+                            && !in_command_test
                             && !in_target
                             && before.is_none_or(|j| !"=<>".contains(chars[j]))
                             && (command_position || named_at_command);
-                        let in_word = !command_position && !defines;
+                        // A target's group is its word's, wherever a command starts: a `#`
+                        // glued to its `)` goes on in that word.
+                        let in_word = (!command_position || in_target) && !defines;
                         let inside_words = matches!(
                             stack.last(),
                             Some(Ctx::Group {
@@ -1850,6 +1857,19 @@ mod tests {
             ": <<< ( #c|a)",
             ": <<< a( #c|a)",
             ": >& (a)( #c|a)",
+            // A target's blanks before its word are no end of it, and a `#` glued to its
+            // group's `)` goes on in its word (#9844).
+            ": >&  ( #c|a)",
+            ": >&\t\t( #c|a)",
+            "<<<  ( #c|a)",
+            ": >& \\\n ( #c|a)",
+            ": >|  ( #c|a)",
+            ": >& (a)#c",
+            "<<< (a)#c",
+            ": 2>&1 | <<< (a)#c",
+            // A `[[` that opens no test at a command start leaves a later function's `()`
+            // read as one (#9844).
+            "echo a(b$(: [[ ; f () case a in a) : ;; esac) #c|d)",
         ] {
             if !text(line) {
                 missed.push(format!("{line:?} has no comment"));
@@ -1858,6 +1878,9 @@ mod tests {
         for line in [
             "#b",
             "echo #b",
+            "true >&  2 #b",
+            "cat <<<  a #b",
+            "cat <<<  (a) #b",
             "echo $(a) #b",
             "(a)#b",
             "a; (b)#b",

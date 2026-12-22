@@ -114,6 +114,9 @@ fn a_write_in_a_comment_after_a_redirection_or_an_operator_is_let_through() {
             "cat <<< a # c ; {}",
             "true <<< (a) # c ; {}",
             ": <->|cat # c ; {}",
+            "true >&  2 # c ; {}",
+            "cat <<<  a # c ; {}",
+            "cat <<<  (a) # c ; {}",
         ],
         WRITES,
     ) {
@@ -121,4 +124,46 @@ fn a_write_in_a_comment_after_a_redirection_or_an_operator_is_let_through() {
             assert_eq!(p.refusal(&line.0, &cell), None, "{line:?}");
         }
     }
+}
+
+#[test]
+fn a_targets_word_after_more_than_one_blank_holds_a_pattern() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&filled(
+        &[
+            "setopt nonomatch\n: >&  ( #|a) ; {}",
+            "setopt nonomatch\n: >&\t\t( #|a) ; {}",
+            "setopt nonomatch\n<<<  ( #|a) ; {}",
+            "setopt nonomatch\n: >& \\\n ( #|a) ; {}",
+            "setopt nonomatch\n: >|  ( #|a) ; {}",
+            "zsh -c 'setopt nonomatch; : >&  ( #|a) ; {}'",
+        ],
+        HELD,
+    ));
+}
+
+#[test]
+fn a_hash_glued_to_a_targets_group_goes_on_in_its_word() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&filled(
+        &[
+            "setopt nonomatch\n: >& (a)#x ; {}",
+            "setopt nonomatch\n<<< (a)#x ; {}",
+            "setopt nonomatch\n: 2>&1 | <<< (a)#x ; {}",
+            "zsh -c 'setopt nonomatch; <<< (a)#x ; {}'",
+        ],
+        HELD,
+    ));
+}
+
+#[test]
+fn a_brackets_word_away_from_a_command_start_leaves_a_function_read() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&filled(
+        &["setopt nonomatch; echo a(b$(: [[ ; f () case a in a) : ;; esac) #|c) ; {}"],
+        HELD,
+    ));
 }
