@@ -11,6 +11,7 @@ import {
   type InstallSetReview,
   type OfferedSkill,
   type OfferedSource,
+  type PlaneId,
   type PolicyRefused,
   type ReviewSkill,
   type SkillChanged,
@@ -55,6 +56,8 @@ import {
   type StudioSource,
 } from "./studioSources";
 import type { Change as StudioChange } from "./SkillPage";
+import { NewSecret, SecretField } from "./SecretField";
+import type { VaultEntry } from "./VaultEntryPicker";
 import { SetChoosePage, SetReviewPage, applySet, memberKey, setTitle } from "./SkillSetReview";
 import { SetUpdateReviewPage, applySetUpdate } from "./SkillSetUpdateReview";
 import { installGoesOver } from "./makeRoom";
@@ -578,6 +581,7 @@ export function SkillSourcesPage({
       {page}
       {adding !== undefined && (
         <AddSourceDialog
+          plane={plane}
           offered={adding.offered}
           busy={busy}
           onCancel={() => setAdding(undefined)}
@@ -832,11 +836,13 @@ function SourcesList({
  *  sign-in under More. Filled in with an offered source, it is the step that asks before that
  *  source is added. */
 export function AddSourceDialog({
+  plane,
   offered,
   busy,
   onCancel,
   onAdd,
 }: {
+  plane: PlaneId;
   offered?: OfferedSource;
   busy: boolean;
   onCancel: () => void;
@@ -845,8 +851,11 @@ export function AddSourceDialog({
   const [url, setUrl] = useState(offered?.source.remote.url ?? "");
   const [branch, setBranch] = useState(offered?.source.remote.branch ?? "");
   const [folder, setFolder] = useState(offered?.source.folder ?? "");
-  const [vault, setVault] = useState("");
-  const [key, setKey] = useState("");
+  const [entry, setEntry] = useState<VaultEntry>();
+  // A new secret is asked for in this dialog's place, and this one comes back as it was, on the
+  // field it left from: no dialog opens another.
+  const [making, setMaking] = useState<readonly string[]>();
+  const [asked, setAsked] = useState(false);
   const [kept, setKept] = useState<SkillSource["kept"]>(offered?.source.kept ?? "shared");
   const blank = (text: string) => (text.trim() === "" ? null : text.trim());
   const missing = url.trim() === "";
@@ -856,14 +865,30 @@ export function AddSourceDialog({
     onAdd({
       remote: { url: url.trim(), branch: blank(branch), label: url.trim() },
       folder: blank(folder),
-      vault: blank(vault),
-      key: blank(key),
+      vault: entry?.vault ?? null,
+      key: entry?.key ?? null,
       kept,
       label: url.trim(),
     });
   };
+  if (making !== undefined)
+    return (
+      <NewSecret
+        plane={plane}
+        vaults={making}
+        vault={entry?.vault}
+        onMade={(to) => {
+          setEntry(to);
+          setMaking(undefined);
+        }}
+        onCancel={() => setMaking(undefined)}
+      />
+    );
   return (
     <Dialog
+      initialFocus={
+        asked ? (dialog) => dialog.querySelector<HTMLElement>(".secret-field button") : undefined
+      }
       title={offered === undefined ? "Add a source" : `Add ${offered.name}`}
       description={
         offered === undefined ? (
@@ -913,7 +938,7 @@ export function AddSourceDialog({
           />
         )}
       />
-      <Disclosure label="More: branch, folder, sign-in">
+      <Disclosure label="More: branch, folder, sign-in" defaultExpanded={asked}>
         <SettingRow
           label="Branch"
           help="Empty for the repository's own default."
@@ -925,14 +950,22 @@ export function AddSourceDialog({
           control={(ids) => <Field kind="text" ids={ids} value={folder} onChange={setFolder} />}
         />
         <SettingRow
-          label="Signs in with vault"
-          help="For a private repository: the vault, then the entry that holds its token. The token stays in the vault, and only this machine signs in with it."
-          control={(ids) => <Field kind="text" ids={ids} value={vault} onChange={setVault} />}
-        />
-        <SettingRow
-          label="Entry"
-          help="The entry in that vault."
-          control={(ids) => <Field kind="text" ids={ids} value={key} onChange={setKey} />}
+          label="Signs in with"
+          help="For a private repository: the vault entry that holds its token. The token stays in the vault, and only this machine signs in with it."
+          grouped
+          control={(ids) => (
+            <SecretField
+              ids={ids}
+              plane={plane}
+              picked={entry}
+              onPick={setEntry}
+              onLeave={onCancel}
+              onNew={(vaults) => {
+                setAsked(true);
+                setMaking(vaults);
+              }}
+            />
+          )}
         />
       </Disclosure>
     </Dialog>

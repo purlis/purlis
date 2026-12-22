@@ -1809,7 +1809,7 @@ of that name at that level replaces it.
 | `branch` | string | optional, default the repository's `HEAD` | The branch read. | experimental | ADR 0100 §1 |
 | `folder` | string | optional, default the top | The folder inside the repository its skills are in. | experimental | ADR 0100 §1 |
 | `vault` | string | optional, with `key` | The vault a private source signs in with. Read from `charter.local.toml` only. | experimental | ADR 0100 §5 |
-| `key` | string | optional, with `vault` | The entry in that vault holding the token. Never the token. | experimental | ADR 0100 §5 |
+| `key` | string | optional, with `vault` | The entry in that vault holding the token. Never the token: adding a source whose `vault`, `key` or `user` is shaped like a secret is refused. | experimental | ADR 0100 §5 |
 | `user` | string | optional, default `x-access-token` | The user name sent beside the token, for a forge that wants one. | experimental | ADR 0100 §5 |
 
 ### `[policy]` — which of purlis's refusals run

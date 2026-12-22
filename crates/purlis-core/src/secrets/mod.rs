@@ -824,6 +824,20 @@ pub fn reads_on_open(provider: &str) -> bool {
     !matches!(provider, "keyring" | "plain-file" | "reference")
 }
 
+/// **Why `names` do not name a vault entry**, where one of them is shaped like a secret pasted in
+/// its place (#3186): by its kind, never its text. `None` where each may be a name.
+pub fn pasted(names: &[&str]) -> Option<String> {
+    names
+        .iter()
+        .find_map(|name| crate::secretshape::kind_as_read(None, name))
+        .map(|kind| {
+            format!(
+                "This looks like a secret ({kind}), and a secret is never kept here, so nothing \
+                 was. Keep it in a vault, then name its vault and its key instead."
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests;
 

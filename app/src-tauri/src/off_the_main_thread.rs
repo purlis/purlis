@@ -1067,6 +1067,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "use_built_in_theme",
             "use_default_layout",
             "vault_create",
+            "vault_entries",
             "vault_identity_move",
             "vault_identity_put",
             "vault_list",

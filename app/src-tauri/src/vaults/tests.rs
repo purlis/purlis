@@ -55,6 +55,55 @@ fn the_list_names_each_vault_with_its_provider_and_how_many_secrets_it_holds() {
     );
 }
 
+/// **What a field that names a vault entry offers** (#3186): each vault's keys by name, a linked
+/// entry among them, never a value, and never a key no program is handed.
+#[test]
+fn the_entries_a_field_may_name_are_every_vaults_keys_and_never_a_value() {
+    let (_dir, ctx) = plane();
+    add(
+        &ctx,
+        "ops",
+        "TOKEN",
+        &SecretValue::from("entries-value-3186-a"),
+    )
+    .unwrap();
+    add(&ctx, "ops", "A", &SecretValue::from("entries-value-3186-b")).unwrap();
+
+    let listed = entries(&ctx).unwrap();
+
+    let shown: Vec<(&str, Vec<&str>)> = listed
+        .iter()
+        .map(|one| {
+            (
+                one.vault.as_str(),
+                one.keys.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(shown, [("files", vec![]), ("ops", vec!["A", "TOKEN"])]);
+    assert!(listed.iter().all(|one| one.unlisted.is_none()));
+    let told = serde_json::to_string(&listed).unwrap();
+    assert!(!told.contains("entries-value"), "{told}");
+}
+
+/// A vault of a kind this purlis does not know stands in the list, saying why it has no keys.
+#[test]
+fn a_vault_whose_entries_cannot_be_listed_says_why_beside_the_rest() {
+    let (_dir, ctx) = plane();
+    std::fs::write(
+        ctx.shared_registry(),
+        r#"{"vaults": {"newer": {"provider": "carrier-pigeon"}}}"#,
+    )
+    .unwrap();
+
+    let listed = entries(&ctx).unwrap();
+
+    let newer = listed.iter().find(|one| one.vault == "newer").unwrap();
+    assert!(newer.keys.is_empty());
+    assert!(newer.unlisted.as_deref().is_some_and(|why| !why.is_empty()));
+    assert!(listed.iter().any(|one| one.vault == "ops"));
+}
+
 /// The list marks what it cannot read as a vault, each by what is wrong with it, and goes
 /// on listing the rest: an entry left over on this machine, a vault of a kind this purlis
 /// does not know, and a vault this machine has not set up yet.
