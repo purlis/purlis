@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797916015254,
+  "lastUpdate": 1797923950552,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -42394,6 +42394,126 @@ window.BENCHMARK_DATA = {
             "value": 127.5,
             "unit": "ms",
             "extra": "median of 10 switches: 130, 125, 126, 131, 127, 123, 128, 131, 158, 121 ms; worst 158 ms; commit 3e5d351f5ee8e5c838bc7aef3b6f83798b74ef29, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4d289de746342776c0cbd4ab95acfaeb48a8e37f",
+          "message": "A stopped draining runner with no conversation is woken and drained (#10093) (#10182)\n\n* Stopped draining runners with no conversation are woken and drained: tests (#10093)\n\nRed on purpose: note_before_its_wake is a stub, and a look still keeps a\nstopped draining runner unchecked or holds it without reading its home.\nToARunner says whether its link wakes a suspended runner, for the tests.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* A stopped draining runner whose home holds no conversation is woken and drained (#10093)\n\nA look kept a stopped draining runner for good: one that stopped during\nits drain was held without its home being read, and one that had\nstopped before it stayed unchecked, never woken (#2051). A VM crash, a\nDocker restart or a suspend while the app was quit was enough, so each\nupdate left the old runner's container and home behind.\n\nNow a stopped draining runner not held has its home read without being\nstarted. One that holds a conversation is held as before. One that holds\nnone has its last stop noted as one from before (note_before_its_wake),\nis woken by its link, checked as a running one and drained: sign-ins\ncarried, home removed. One that does not answer stays unchecked for the\nperson to let go. Ruled by the person 2026-12-21; ADR 0089 amended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* rustfmt the drain tests (#10093)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACYW6B3078PWXR7XFA0PQJQ\nPurlis-Persona: steward\n\n* The held runner's test refuses a removal, not the home read's run --rm (#10093)\n\nThe stopped-runner test asserted no \"rm \" in docker's log, which the new\nread of the home without starting it (a throwaway run --rm on a read-only\nmount) now matches. It asserts the read ran and that no container rm or\nvolume rm did: the runner is held with its home, as ruled.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACYW6B3078PWXR7XFA0PQJQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T05:44:54Z",
+          "tree_id": "9c26f44797b001cb364a5a8ed7a374a998859d9b",
+          "url": "https://github.com/purlis/purlis/commit/4d289de746342776c0cbd4ab95acfaeb48a8e37f"
+        },
+        "date": 1797923929924,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 42, 39, 39, 39, 40, 39, 43, 41 ms; worst 45 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 46, 44, 57, 43, 42, 42, 42, 43, 43 ms; worst 57 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 51, 47, 51, 66, 52, 45, 50, 51, 51 ms; worst 66 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 50, 50, 49, 50, 57, 48, 50, 50, 48 ms; worst 57 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 43, 43, 42, 37, 39, 45, 44, 42 ms; worst 47 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 314, 307, 325, 309, 314, 307, 307, 316, 303, 317 ms; worst 325 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 69, 40, 38, 50, 65, 41, 38, 43, 60, 52 ms; worst 69 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 115,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 125, 114, 102, 123, 109, 115, 119, 111, 115 ms; worst 136 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 40, 40, 37, 41, 39, 41, 41, 39 ms; worst 47 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 38, 38, 39, 37, 39, 37, 38, 39 ms; worst 40 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 45, 42, 41, 43, 42, 44, 43, 45 ms; worst 46 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 45, 42, 40, 38, 44, 41, 43, 40, 44 ms; worst 58 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 51, 52, 42, 44, 46, 50, 44, 43 ms; worst 52 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 265.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 277, 263, 265, 278, 287, 258, 263, 266, 258, 279 ms; worst 287 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 44, 42, 46, 54, 39, 53, 36, 44 ms; worst 54 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 126,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 133, 122, 127, 124, 123, 129, 124, 131, 125 ms; worst 135 ms; commit 4d289de746342776c0cbd4ab95acfaeb48a8e37f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
