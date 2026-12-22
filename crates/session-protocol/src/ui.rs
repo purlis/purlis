@@ -218,6 +218,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pair_phone",
     "confirm_phone",
     "cancel_phone_pairing",
+    // Each chat's Chat state as the window's page worked it out, for a paired phone (#10130):
+    // what this window's own page tells of a project it holds, which no link tells for it.
+    "phone_chat_states",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.
@@ -1212,6 +1215,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Whether a pool over SSH connects as a project that uses it opens (#7866): the person's
     // setting for their machine, so only their own press in their window turns it.
     "set_pool_warms_on_open",
+    // Which of purlis's two images a pool uses (#9610): a change makes a runner beside its own and
+    // drains the old one, so only the person's own press in their window makes it.
+    "set_docker_pool_image_kind",
     "pool_setup_choose_owned",
     // The Notice that a cluster pool began minting without asking (#4442): the person's to read
     // and to put away, so no chat can hide it from them.

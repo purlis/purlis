@@ -58,6 +58,11 @@ export type Shape = {
   /** How many panes the tab in front holds in each project: the first chat's pane, split right
    *  until there are this many, as the stored layout has it. One, unless said. */
   panes?: number;
+  /** The first project's chats whose tabs are in its tab window 1, by session: none, unless
+   *  said. */
+  tabWindowed?: readonly number[];
+  /** The colour every workspace has (`workspace.json`'s): none, unless said. */
+  colour?: string;
 };
 
 /** The test's own clock, read for `syncMs`: the real one, taken before a test can hold the
@@ -278,7 +283,7 @@ function core(shape: Shape, answers: Answers = {}): Core {
           vision: "Ship it",
           todos: ["one thing", "another"],
           chats: open.filter((one) => one.cwd === `${plane}/workspaces/${name}`),
-          colour: null,
+          colour: shape.colour ?? null,
           live: false,
         })),
         personas: ["steward"],
@@ -298,18 +303,21 @@ function core(shape: Shape, answers: Answers = {}): Core {
         const cwd = open.find((one) => one.session === session)?.cwd ?? "";
         return cwd.split("/workspaces/")[1] ?? null;
       });
+      const windowed = plane === rootOf(0) ? (shape.tabWindowed ?? []) : [];
       return {
         ...laid,
         tabs: laid.tabs.map((tab) =>
-          tab.tree.kind === "chat" && tab.tree.chat === open[0]?.session
-            ? {
-                ...tab,
-                tree: splitFor.reduce<LaidNode>(
-                  (tree, one) => splitRightOfFirst(tree, one.session),
-                  tab.tree,
-                ),
-              }
-            : tab,
+          tab.tree.kind === "chat" && windowed.includes(tab.tree.chat)
+            ? { ...tab, window: 1 }
+            : tab.tree.kind === "chat" && tab.tree.chat === open[0]?.session
+              ? {
+                  ...tab,
+                  tree: splitFor.reduce<LaidNode>(
+                    (tree, one) => splitRightOfFirst(tree, one.session),
+                    tab.tree,
+                  ),
+                }
+              : tab,
         ),
       };
     }
@@ -320,9 +328,9 @@ function core(shape: Shape, answers: Answers = {}): Core {
     if (cmd === "chat_states") return [];
     if (cmd === "chats_that_would_not_start") return [];
     if (cmd === "recent_planes") return { planes: [], dropped: [], forgetful: null };
-    if (cmd === "extensions_on") return [];
+    if (cmd === "extensions_on") return answers.extensions_on?.(given) ?? [];
     if (cmd === "theme_in_force") return themeInForce(args);
-    if (cmd === "project_theme_drawn") return null;
+    if (cmd === "project_theme_drawn") return answers.project_theme_drawn?.(given) ?? null;
     // One chat in five waits on the person: a populated Inbox, and counts on the project tabs.
     // A test that answers it itself changes what waits.
     if (cmd === "asks_waiting" && answers.asks_waiting === undefined)

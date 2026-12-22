@@ -244,8 +244,13 @@ cosign verify ghcr.io/purlis/purlis-runner@sha256:<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-**Not yet:** Pool setup does not offer it, and a pool does not follow it. Until then, a team names
-it by digest, as a team's own image.
+**A pool picks it, and follows it** (#9610). Pool setup's Options and the pool's row in Settings ›
+Pools offer *Runs chats* (the runner image) and *Runs chats and builds code* (this one); `purlis
+pool add --builds-code` is the same choice. The pool's row in `runners.json` keeps it as
+`imageKind`. Each update moves the pool to the release's image of the same kind. Where a release
+names no dev-lane image, the pool stays on the one it has and its row says so: it never drops to
+the image with no tools. Changing the choice on a pool makes a runner of the other image beside
+its own, and the old one drains, as after an update.
 
 ## The contract
 

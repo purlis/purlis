@@ -451,7 +451,7 @@ async fn own_release_first<R: Runtime>(
 }
 
 /// **The update manifest a new pool's runner image is offered from** (the person's ruling of
-/// 2026-10-30, `crate::poolfollow::image_offered`): this version's own release's
+/// 2026-10-30, `crate::poolfollow::image_offered_as`): this version's own release's
 /// ([`Channel::release_endpoint`]), on the dev channel too (#8650), so a machine with an update
 /// waiting still reads what its own version's release says and a pool made in setup starts on
 /// this desktop's version; where that has none for this version, the channel's, of whichever

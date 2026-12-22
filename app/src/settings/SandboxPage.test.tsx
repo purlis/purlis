@@ -210,13 +210,17 @@ function core({
   localName = "charter.local.toml",
   sandbox = state(),
   hosts = [] as string[],
+  afterPress,
 }: {
   shared?: SettingsField[];
   sharedName?: string;
   localName?: string;
   sandbox?: SandboxState | null;
   hosts?: string[];
+  /** The sandbox's state once a persona's line or hosts were pressed. */
+  afterPress?: SandboxState;
 } = {}) {
+  const pressed: unknown[] = [];
   const sent: { which: SettingsWhich; edits: SettingsEdit[] }[] = [];
   const allowed: unknown[] = [];
   /** What `sandbox_state` answers from now on: the state after a change elsewhere. */
@@ -248,6 +252,11 @@ function core({
         case "allow_persona_hosts":
           allowed.push(given);
           return sandbox;
+        case "press_persona_line":
+          pressed.push(given);
+          // What the press left is what the state says from now on.
+          now.sandbox = afterPress ?? now.sandbox;
+          return now.sandbox;
         case "allow_project_expects":
           allowed.push({ ...given, expects: true });
           // What waits is kept, so nothing waits when the state is read again.
@@ -272,7 +281,7 @@ function core({
     },
     { shouldMockEvents: true },
   );
-  return { sent, allowed, now };
+  return { sent, allowed, now, pressed };
 }
 
 beforeEach(() => {
@@ -1038,6 +1047,72 @@ describe("values an administrator's policy locks (#1343)", () => {
       "Not turned on in this project, so chats here start in the basic sandbox.",
     );
     expect(within(status).getByRole("button", { name: "Turn the sandbox on" })).toBeInTheDocument();
+  });
+
+  it("keeps the row of a persona's hosts a policy locks out while your Allow is kept, with Revoke alone (#10177)", async () => {
+    const locked = {
+      hosts: ["10.0.0.5:6443"],
+      reached: [],
+      tools: [],
+      digest: "d",
+      allowed: false,
+      default: false,
+      waiting: false,
+    };
+    core({
+      sandbox: state({
+        persona_hosts: [
+          { ...locked, persona: "devops", hosts_held: "as-listed" },
+          { ...locked, persona: "qa" },
+        ],
+        policy: policy({ persona_hosts: true }),
+      }),
+    });
+    const page = await atSandbox();
+
+    expect(
+      await within(page).findByRole("button", { name: "Revoke devops's hosts" }),
+    ).toBeVisible();
+    expect(page).toHaveTextContent("Locked by policy: no chat reaches them. Your Allow is kept.");
+    // No Allow is offered while the policy stands, and a persona with none kept has no row.
+    expect(within(page).queryByRole("button", { name: "Allow for devops chats" })).toBeNull();
+    expect(within(page).queryByRole("button", { name: "Revoke qa's hosts" })).toBeNull();
+  });
+
+  it("says a Revoke took a locked persona's hosts Allow back, and keeps the keyboard's place (#10177)", async () => {
+    const devops = {
+      persona: "devops",
+      hosts: ["10.0.0.5:6443"],
+      reached: [],
+      tools: [],
+      digest: "d",
+      allowed: false,
+      default: false,
+      waiting: false,
+    };
+    const locked = policy({ persona_hosts: true });
+    const { pressed } = core({
+      sandbox: state({ persona_hosts: [{ ...devops, hosts_held: "as-listed" }], policy: locked }),
+      afterPress: state({ persona_hosts: [devops], policy: locked }),
+    });
+    const page = await atSandbox();
+    const revoke = await within(page).findByRole("button", { name: "Revoke devops's hosts" });
+    revoke.focus();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(pressed).toHaveLength(1));
+    // The row went, and what it did is said in a region that did not go with it.
+    await waitFor(() =>
+      expect(within(page).queryByRole("button", { name: "Revoke devops's hosts" })).toBeNull(),
+    );
+    const said = within(page).getByText(
+      "You took back your Allow of devops's hosts on this machine.",
+    );
+    expect(said).toHaveAttribute("role", "status");
+    // The keyboard is still where it was, and Tab goes on from there.
+    expect(document.activeElement).not.toBe(document.body);
+    await userEvent.tab();
+    expect(within(page).getByRole("button", { name: "Show devops" })).toHaveFocus();
   });
 
   it("says which hosts policy allows, and that a persona's own are locked out", async () => {

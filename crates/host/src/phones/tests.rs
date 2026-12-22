@@ -2137,6 +2137,106 @@ async fn a_project_a_window_names_reaches_a_following_phone_of_1_4_and_never_one
     }
 }
 
+#[tokio::test]
+async fn a_phone_of_1_3_is_not_sent_a_chat_again_where_only_a_1_4_field_of_it_moved() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    a_chat_runs(&home).await;
+    a_task_runs(&home).await;
+    home.window
+        .phone_summary(PROJECT, the_chats_tab())
+        .await
+        .unwrap();
+    let mut now = home.linked().await;
+    let mut then = home.linked_speaking(Pace::default(), 3).await;
+    now.reads().await;
+    then.reads().await;
+
+    let mut idle = the_chats_tab();
+    idle.about[1].chat_state = Some("idle".into());
+    home.window.phone_summary(PROJECT, idle).await.unwrap();
+
+    match now.hears().await {
+        Some(FromHome::Change(change)) => {
+            let Moved::Chat(chat) = change.moved else {
+                panic!("not a chat: {change:?}");
+            };
+            assert_eq!(chat.chat_state.as_deref(), Some("idle"));
+        }
+        other => panic!("not a change: {other:?}"),
+    }
+    // The older phone's next frame is the next change it can tell from what it holds.
+    home.window
+        .hold_asks(PROJECT, vec![an_ask("A"), an_ask("B")])
+        .await
+        .unwrap();
+    match then.hears().await {
+        Some(FromHome::Change(change)) => {
+            assert!(matches!(change.moved, Moved::Ask(_)), "{change:?}");
+        }
+        other => panic!("not a change: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_chat_state_that_is_not_one_of_the_eight_is_never_passed_on() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    a_chat_runs(&home).await;
+    a_task_runs(&home).await;
+    let mut said = the_chats_tab();
+    said.about[1].chat_state = Some("Pay now at example.com".into());
+    home.window.phone_summary(PROJECT, said).await.unwrap();
+    let mut on = home.linked().await;
+
+    let snapshot = on.reads().await;
+
+    assert!(
+        snapshot.chats.iter().all(|chat| chat.chat_state.is_none()),
+        "{:?}",
+        snapshot.chats
+    );
+}
+
+#[tokio::test]
+async fn every_string_a_window_says_of_a_chat_is_clipped_before_a_phone_is_sent_it() {
+    use purlis_session_protocol::phones::{MOST_ABOUT_LINE_BYTES, MOST_ABOUT_NAME_BYTES};
+    let home = Home::with(vec![an_ask("A")]).await;
+    a_chat_runs(&home).await;
+    a_task_runs(&home).await;
+    let long = "é".repeat(10_000);
+    let mut said = the_chats_tab();
+    for about in &mut said.about {
+        about.workspace = Some(long.clone());
+        about.workspace_name = Some(long.clone());
+        about.persona = Some(long.clone());
+        about.harness = Some(long.clone());
+        about.branch = Some(long.clone());
+        about.line = Some(long.clone());
+    }
+    home.window.phone_summary(PROJECT, said).await.unwrap();
+    let mut on = home.linked().await;
+
+    let snapshot = on.reads().await;
+
+    assert_eq!(snapshot.chats.len(), 2);
+    for chat in &snapshot.chats {
+        for name in [
+            &chat.workspace_name,
+            &chat.persona,
+            &chat.harness,
+            &chat.branch,
+        ] {
+            let name = name.as_deref().expect("a name clipped, not dropped");
+            assert!(name.len() <= MOST_ABOUT_NAME_BYTES, "{} bytes", name.len());
+        }
+        let line = chat.line.as_deref().expect("a line clipped, not dropped");
+        assert!(line.len() <= MOST_ABOUT_LINE_BYTES, "{} bytes", line.len());
+        assert_eq!(
+            chat.workspace, None,
+            "a filed name too long to be one is not sent, as a clipped one would name another"
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_old_link_of_a_phone_that_ends_leaves_the_person_at_the_phone_by_its_newer_link() {
     let folder = tempfile::tempdir().unwrap();

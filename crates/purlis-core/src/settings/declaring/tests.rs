@@ -426,3 +426,51 @@ fn reading_where_a_line_stands_marks_no_allow_changed() {
         "the Allow was not marked changed"
     );
 }
+
+/// **A line the person refused stands as refused, never as waiting for the Allow** (#10177). Of two
+/// lines that declare one program, one still waiting has it wait, and one allowed arms it.
+#[test]
+fn a_line_the_person_refused_stands_as_refused_and_never_waits_for_the_allow() {
+    use crate::sandbox::persona::{Press, keep_line, shown};
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let line = |name: &str, key: &str| {
+        format!(
+            "{name} = {{ program = \"psql\", vault = \"db\", as = \"PGPASSWORD env\", \
+             key = \"{key}\" }}\n"
+        )
+    };
+    std::fs::write(
+        root.join("charter.toml"),
+        format!(
+            "[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops.tools]\n{}{}",
+            line("read-db", "read"),
+            line("write-db", "write"),
+        ),
+    )
+    .unwrap();
+    let press = |tool: &str, press: Press| {
+        let now = shown(root)
+            .into_iter()
+            .find(|one| one.persona == "devops")
+            .expect("devops is shown");
+        let digest = now
+            .lines
+            .iter()
+            .find(|line| line.tool.name == tool)
+            .expect("its line")
+            .digest
+            .clone();
+        keep_line(root, &now, tool, &digest, press).expect("kept");
+    };
+    press("read-db", Press::Refuse);
+    assert_eq!(
+        standing(root, "devops", "psql"),
+        Standing::WaitsForTheAllow,
+        "the other line still waits"
+    );
+    press("write-db", Press::Refuse);
+    assert_eq!(standing(root, "devops", "psql"), Standing::Refused);
+    press("write-db", Press::Allow);
+    assert_eq!(standing(root, "devops", "psql"), Standing::Armed);
+}

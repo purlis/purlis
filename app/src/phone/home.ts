@@ -12,7 +12,9 @@
  * - **Names, finished work and the person's marks come in the snapshot** (protocol 1.2, #9913).
  *   The layout draws each only where the home reports it.
  * - **What the Chats tab needs comes on each chat and ask, and the projects and the computer's
- *   name in the snapshot** (protocol 1.4, #10098), each optional. No screen draws them yet.
+ *   name in the snapshot** (protocol 1.4, #10098), each optional. The Chats tab groups and
+ *   searches by them, and a row draws a chat's mark, time and last line only where they come
+ *   (#9916).
  * - **A read is masked by the home, or not shown** ({@link Read}): no screen here can be handed
  *   text the home could not mask, so none has to judge it.
  * - **A change comes as its hunks with a few lines around each**, never a file whole
@@ -69,7 +71,7 @@ export interface Chat {
   /** Its project's name (protocol 1.2). */
   project_name?: string;
   /** The workspace it works in, by the name it is filed under (protocol 1.4, #10098): none at
-   *  the project's root. No screen draws these yet. */
+   *  the project's root. The Chats tab groups by it and never draws it: it is not masked. */
   workspace?: string;
   /** That workspace's name, masked (protocol 1.4). */
   workspace_name?: string;

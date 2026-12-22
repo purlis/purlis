@@ -107,6 +107,11 @@ pub enum Answered {
     /// and its chat may dispatch it again. Written at the next launch, from the record of what
     /// waited.
     Lost,
+    /// **The task's push failed on its pool's runner, and purlis pushed its branch from this
+    /// machine** (#10175): the branch this machine fetched from the runner, through the task's
+    /// own forge route. [`Handback::summary`] names the branch and the commit. Not a word on a
+    /// dispatch waiting on the person: it is told as purlis's own, the same way.
+    PushedFromHere,
 }
 
 /// What purlis says of a chat the operator stopped ([`Handback::stopped`]).
@@ -1492,6 +1497,12 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
              lost.** Nothing of it runs. Dispatch it again if it is still wanted: the person is \
              asked again where they were asked before."
         ),
+        Answered::PushedFromHere => format!(
+            "⬢ **Your task `{task}` could not push from its pool's runner, so purlis pushed its \
+             branch from this machine,** as this machine fetched it from the runner, with the \
+             usual scan. The branch and the commit are quoted below. The branch is the task's \
+             own: it opens its pull request itself."
+        ),
     };
     format!("{heading}\n{}", quoted.join("\n"))
 }
@@ -2093,6 +2104,7 @@ mod tests {
             (Answered::WaitingOnMemory, "\"waiting_on_memory\""),
             (Answered::Starting, "\"starting\""),
             (Answered::Lost, "\"lost\""),
+            (Answered::PushedFromHere, "\"pushed_from_here\""),
         ] {
             assert_eq!(serde_json::to_string(&how).unwrap(), word);
             assert_eq!(serde_json::from_str::<Answered>(word).unwrap(), how);

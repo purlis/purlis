@@ -609,7 +609,11 @@ pub(super) fn carry_over(
             lines: Some(
                 tools
                     .iter()
-                    .map(|tool| kept_line(tool, default, false))
+                    // No press was made on the line, so no time is made up for it.
+                    .map(|tool| super::local::PersonaLineKept {
+                        at: None,
+                        ..kept_line(tool, default, false)
+                    })
                     .collect(),
             ),
         })
@@ -625,7 +629,8 @@ fn mark_changed(root: &Path, persona: &str, seen: &str) {
     }
 }
 
-/// `tool`'s state as kept: allowed, or refused, bound to the line as it is.
+/// `tool`'s state as a press now keeps it: allowed, or refused, bound to the line as it is, with
+/// when it was pressed.
 fn kept_line(
     tool: &super::tools::Tool,
     default: bool,
@@ -635,7 +640,45 @@ fn kept_line(
         tool: tool.name.clone(),
         digest: line_digest(tool, default),
         refused,
+        at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|since| since.as_secs()),
     }
+}
+
+/// **The Allow of `persona`'s hosts kept here that a policy holds back whole** (#10177): one of
+/// some hosts, not marked changed, and how it stands to the hosts it lists now (`listed`; `tools`
+/// are its lines). The caller has found that it lists hosts and a chat would reach none of them.
+/// It arms nothing while the policy stands.
+///
+/// Only a digest is kept, and whether the persona was the project's default is part of it. So it
+/// is looked for under either answer: an Allow of no hosts never becomes one of some, and the
+/// same hosts are never said to be others, because the default persona changed.
+fn hosts_allow_kept(
+    root: &Path,
+    persona: &str,
+    listed: &[Host],
+    tools: &[super::tools::Tool],
+    default: bool,
+) -> Option<HostsHeld> {
+    let kept = super::local::allowed_persona_hosts(root)
+        .into_iter()
+        .find(|one| one.persona == persona)?;
+    // An Allow kept before lines had their own is of its hosts and tools together.
+    let is_of = |hosts: &[Host], default: bool| {
+        kept.digest == digest(hosts, default) || kept.digest == digest_of(hosts, tools, default)
+    };
+    if kept.changed || kept.digest.is_empty() || is_of(&[], default) || is_of(&[], !default) {
+        return None;
+    }
+    Some(if is_of(listed, default) {
+        HostsHeld::AsListed
+    } else if is_of(listed, !default) {
+        HostsHeld::DefaultChanged
+    } else {
+        HostsHeld::OfAnotherList
+    })
 }
 
 /// **What a chat of `persona` is armed with on this machine** (#10137, spec #10133): the one
@@ -669,7 +712,7 @@ pub fn arming(
         default,
         judged && asked,
     );
-    let lines = grants
+    let lines: Vec<Line> = grants
         .tools
         .iter()
         .filter_map(|tool| {
@@ -691,8 +734,15 @@ pub fn arming(
             })
         })
         .collect();
+    let hosts_held = (hosts.is_empty() && !grants.hosts.is_empty())
+        .then(|| {
+            let tools: Vec<_> = lines.iter().map(|line| line.tool.clone()).collect();
+            hosts_allow_kept(root, persona, &grants.hosts, &tools, default)
+        })
+        .flatten();
     Some(Shown {
         persona: persona.to_owned(),
+        hosts_held,
         listed: grants.hosts.clone(),
         standing,
         default,
@@ -730,20 +780,6 @@ pub fn tools_in_force_here(
 ) -> Vec<super::tools::Tool> {
     persona
         .and_then(|name| arming(root, personas, name, locks, true))
-        .map(|shown| shown.armed_tools())
-        .unwrap_or_default()
-}
-
-/// **[`tools_in_force_here`], read without judging** (#10050): [`arming`] read with an Allow that
-/// no longer matches left unmarked. For a reader that only looks, as [`looked_at`] does: looking
-/// changes nothing.
-pub fn tools_allowed_here_unjudged(
-    root: &Path,
-    personas: &BTreeMap<String, Grants>,
-    persona: &str,
-    locks: &Locks,
-) -> Vec<super::tools::Tool> {
-    arming(root, personas, persona, locks, false)
         .map(|shown| shown.armed_tools())
         .unwrap_or_default()
 }
@@ -1137,6 +1173,20 @@ pub fn keep_hosts(
     allow: bool,
 ) -> Result<(), String> {
     check_hosts(shown, digest_shown, allow)?;
+    if !allow && shown.hosts_held == Some(HostsHeld::AsListed) {
+        // One kept before lines had their own, which no start judged under a policy that locks
+        // it whole: its tool lines are written as their own first, so only the hosts go.
+        let tools: Vec<_> = shown.lines.iter().map(|line| line.tool.clone()).collect();
+        carry_over(
+            root,
+            &shown.persona,
+            &digest_of(&shown.listed, &tools, shown.default),
+            &shown.listed,
+            &tools,
+            shown.default,
+        )
+        .map_err(|why| format!("purlis could not keep it, so nothing changed: {why}"))?;
+    }
     let hosts = if allow {
         (digest(&shown.hosts, shown.default), false)
     } else {
@@ -1233,6 +1283,9 @@ pub struct Shown {
     pub digest: String,
     /// Where the Allow of its hosts kept here stands (#10138): hosts keep one Allow.
     pub standing: Standing,
+    /// **The person's Allow of its hosts, still kept while a policy locks out every host it
+    /// lists** (#10177): shown, so it can be revoked. It arms nothing. `None` where there is none.
+    pub hosts_held: Option<HostsHeld>,
     /// **Each of its tool lines with its own state here** (#10138): every line the project's
     /// file lists for it, but those whose program runs nothing here ([`Self::refused`]), each
     /// allowed, waiting, refused or locked by policy.
@@ -1240,6 +1293,20 @@ pub struct Shown {
     /// Each of its tools left out of [`Self::tools`] because the program it runs here is one no
     /// tool may be, as one sentence.
     pub refused: Vec<String>,
+}
+
+/// **What an Allow of a persona's hosts that a policy holds back whole was given for** (#10177).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostsHeld {
+    /// The hosts the persona lists now.
+    AsListed,
+    /// The hosts it lists now, and since then it became the project's default persona or stopped
+    /// being it, so an Allow of them is of other chats too ([`Shown::default`] says which now).
+    DefaultChanged,
+    /// Not the list as it is now: the project's file changed since, or a policy let only some of
+    /// it through then. An Allow keeps only a digest, so which it was, and of which hosts, is not
+    /// known.
+    OfAnotherList,
 }
 
 impl Shown {

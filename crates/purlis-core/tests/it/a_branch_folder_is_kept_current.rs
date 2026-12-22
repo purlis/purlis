@@ -24,6 +24,7 @@ use support::git;
 mod a_base_only_the_remote_has;
 mod by_a_merge;
 mod continue_commits_the_whole_resolution;
+mod from_a_runner;
 mod from_a_shallow_tip;
 mod hostile_record;
 mod sign_and_retry;

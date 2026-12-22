@@ -218,6 +218,9 @@ pub enum Standing {
     /// the persona's hosts and tools does not hold the list as it is now: the line is in place
     /// and only the Allow is left.
     WaitsForTheAllow,
+    /// The file declares it, and the person refused that line on this machine as it is (#10177):
+    /// it waits for nothing, so the Notice never says an Allow is left.
+    Refused,
     /// Declared, and allowed here as the list stands: armed for the persona's next start.
     Armed,
 }
@@ -229,13 +232,17 @@ pub enum Standing {
 /// ([`crate::sandbox::persona::digest_allowed_here`]). A list changed since it was allowed waits
 /// for the Allow again.
 ///
-/// **It only looks** ([`crate::sandbox::persona::tools_allowed_here_unjudged`]): an Allow that no
+/// Where several lines declare the program, one allowed arms it, then one waiting has it wait, and
+/// it is refused only where neither is left.
+///
+/// **It only looks** ([`crate::sandbox::persona::arming`], not judged): an Allow that no
 /// longer matches the list is not marked changed by this read, so a Notice re-read on a branch
 /// switch never takes an Allow away.
 ///
 /// The file is read as the policy in force, as a runner refuses a run: a project whose sandbox
 /// was never turned on declares nothing here, though a runner's start would carry its Allow.
 pub fn standing(root: &Path, persona: &str, program: &str) -> Standing {
+    use crate::sandbox::persona::LineState;
     let listed = crate::secrets::brokered::declared_now(root, persona);
     let Some(tool) = listed
         .iter()
@@ -249,19 +256,23 @@ pub fn standing(root: &Path, persona: &str, program: &str) -> Standing {
     {
         return Standing::Held;
     }
-    let armed = crate::sandbox::Plane::read(root)
+    let lines = crate::sandbox::Plane::read(root)
         .in_force(&locks)
-        .map(|policy| {
-            crate::sandbox::persona::tools_allowed_here_unjudged(
-                root,
-                &policy.personas,
-                persona,
-                &locks,
-            )
+        .and_then(|policy| {
+            crate::sandbox::persona::arming(root, &policy.personas, persona, &locks, false)
         })
+        .map(|shown| shown.lines)
         .unwrap_or_default();
-    if tools::is_declared(&[], &armed, program) {
+    let any = |state: LineState| {
+        lines.iter().any(|line| {
+            line.state == state
+                && tools::is_declared(&[], std::slice::from_ref(&line.tool), program)
+        })
+    };
+    if any(LineState::Allowed) {
         Standing::Armed
+    } else if any(LineState::Refused) && !any(LineState::Waiting) {
+        Standing::Refused
     } else {
         Standing::WaitsForTheAllow
     }

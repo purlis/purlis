@@ -359,9 +359,9 @@
       "by": ["allowProjectExpects"]
     },
     {
-      "at": "sandboxing.rs allow_shown",
+      "at": "sandboxing.rs hosts_pressed",
       "writes": "this machine's answers about the project (sandbox-grants)",
-      "by": ["allowPersonaHosts", "answerRunGrant"]
+      "by": ["allowPersonaHosts", "answerRunGrant", "pressPersonaLine", "undoRule"]
     },
     {
       "at": "sandboxing.rs allow_sandbox_block",

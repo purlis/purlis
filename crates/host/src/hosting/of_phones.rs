@@ -16,7 +16,8 @@ use purlis_client_protocol::{self as client, Act, Doing, Outcome, signed};
 use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk, OutcomeClass};
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    ChatAbout, MOST_MESSAGE_BYTES, MessageToDeliver, PairingText, PhoneSummary,
+    CHAT_STATES, ChatAbout, MOST_ABOUT_LINE_BYTES, MOST_ABOUT_NAME_BYTES, MOST_MESSAGE_BYTES,
+    MessageToDeliver, PairingText, PhoneSummary,
 };
 use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
 
@@ -961,7 +962,10 @@ fn not_from_a_phone_yet() -> AskOutcome {
 }
 
 /// **`shown`, with what its window said a phone's Chats tab shows of it** (#10098): the chat
-/// that started it by the id `ids` lists it by, where it is listed.
+/// that started it by the id `ids` lists it by, where it is listed. What a window says is held
+/// to what a phone is promised (#10130): a Chat state only as one of the eight words, every
+/// name and line clipped, and a filed workspace name too long to be one not passed on at all,
+/// since a clipped one would name another.
 fn as_told(
     shown: client::ChatShown,
     about: &ChatAbout,
@@ -970,17 +974,30 @@ fn as_told(
     let parent = about
         .parent
         .and_then(|number| ids.get(&(shown.project.clone(), number)).cloned());
+    let name = |name: &Option<String>| {
+        name.as_deref()
+            .map(|name| clipped(name, MOST_ABOUT_NAME_BYTES))
+    };
     client::ChatShown {
-        workspace: about.workspace.clone(),
-        workspace_name: about.workspace_name.clone(),
+        workspace: about
+            .workspace
+            .clone()
+            .filter(|name| name.len() <= MOST_ABOUT_NAME_BYTES),
+        workspace_name: name(&about.workspace_name),
         parent,
         kind: Some(if about.task { "task" } else { "chat" }.to_owned()),
-        chat_state: about.chat_state.clone(),
+        chat_state: about
+            .chat_state
+            .clone()
+            .filter(|state| CHAT_STATES.contains(&state.as_str())),
         last: about.last,
-        line: about.line.clone(),
-        persona: about.persona.clone(),
-        harness: about.harness.clone(),
-        branch: about.branch.clone(),
+        line: about
+            .line
+            .as_deref()
+            .map(|line| clipped(line, MOST_ABOUT_LINE_BYTES)),
+        persona: name(&about.persona),
+        harness: name(&about.harness),
+        branch: name(&about.branch),
         changed: about.changed.as_ref().map(|changed| client::ChangedShown {
             files: changed.files,
             added: changed.added,
@@ -988,6 +1005,20 @@ fn as_told(
         }),
         ..shown
     }
+}
+
+/// **`said`, at most `most` bytes**: cut at a character's edge and ended with an ellipsis where
+/// it is longer.
+fn clipped(said: &str, most: usize) -> String {
+    const MORE: &str = "…";
+    if said.len() <= most {
+        return said.to_owned();
+    }
+    let mut end = most.saturating_sub(MORE.len());
+    while !said.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{MORE}", &said[..end])
 }
 
 /// `ask` as a phone is shown it, where `left_out` says whether some answer is the window's alone,

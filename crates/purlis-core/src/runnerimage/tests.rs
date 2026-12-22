@@ -327,3 +327,42 @@ fn the_runner_image_says_the_runner_contract_of_its_own_build() {
 fn the_runner_contract_names_both_protocols_majors_and_the_runners_own() {
     assert_eq!(contract(), "session-1.link-1.runner-1");
 }
+
+/// **A new pool that builds code is offered the dev-lane image** (#9610), checked as the runner
+/// image is: this version's, or a newer one's; none where the release names none, never the
+/// runner image in its place.
+#[test]
+fn a_new_pool_that_builds_code_is_offered_the_dev_lane_image_and_never_the_runner_image() {
+    let key = Key::new();
+    let ours = "0.5.2-dev.3001";
+    let doc = both(
+        ours,
+        (IMAGE, &key.sign_as(Kind::Runner, IMAGE, ours)),
+        (DEV_LANE, &key.sign_as(Kind::DevLane, DEV_LANE, ours)),
+    );
+    assert_eq!(
+        offered_as(Kind::DevLane, &doc, &key.public(), ours),
+        Ok(Offered::Ours(Image::pinned(DEV_LANE).unwrap()))
+    );
+    assert_eq!(
+        offered_as(Kind::Runner, &doc, &key.public(), ours),
+        Ok(Offered::Ours(Image::pinned(IMAGE).unwrap()))
+    );
+    let runner_only = manifest(ours, IMAGE, &key.sign(IMAGE, ours));
+    assert_eq!(
+        offered_as(Kind::DevLane, &runner_only, &key.public(), ours),
+        Ok(Offered::None)
+    );
+}
+
+/// **A pool's row says its kind as `imageKind`** (#9610): `dev-lane`, or `runner`, which a row
+/// leaves out. Nothing else is a kind.
+#[test]
+fn a_kind_is_read_back_as_its_row_says_it() {
+    for kind in [Kind::Runner, Kind::DevLane] {
+        assert_eq!(Kind::from_row(kind.row()), Some(kind));
+    }
+    assert_eq!(Kind::DevLane.row(), "dev-lane");
+    assert_eq!(Kind::from_row("gpu"), None);
+    assert_eq!(Kind::default(), Kind::Runner);
+}

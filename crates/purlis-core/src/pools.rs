@@ -1069,6 +1069,25 @@ pub fn follow_when_needed(
     follow(config_root, docker, name, image, desktop)
 }
 
+/// **Moves the pool `name` to the image of `kind`, `image`, as the person changed it** (#9610):
+/// a runner of `image` is made beside the pool's as [`follow`] makes one, whatever the old
+/// runner's contract says, since the two kinds keep the same one; the old runner drains as it does
+/// after an update. Only once the new runner is kept does the pool say it is of `kind`, so a
+/// change that fails leaves the pool as it was. The runner kept, or `None` where the pool is of
+/// `image` already.
+pub fn change_kind(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    kind: crate::runnerimage::Kind,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+) -> Result<Option<Kept>, Refused> {
+    let kept = follow(config_root, docker, name, image, desktop)?;
+    runners::set_pool_image_kind(config_root, name, kind)?;
+    Ok(kept)
+}
+
 /// [`follow`], a name for the new runner drawn by `draw` where its own is taken
 /// ([`runners::name_for_a_new_runner`]).
 fn follow_with(
@@ -1731,6 +1750,42 @@ pub fn hold(config_root: &Path, name: &str) -> Result<(), Refused> {
     runners::note_locked(config_root, name, |kept| kept.held = true, &locked)
 }
 
+/// **Notes the stopped draining runner `name` as read before a look wakes it** (#10093, ruled
+/// 2026-12-21): its home was read and holds no chat's conversation
+/// ([`held_for_its_conversations`]), so nothing its stop ended is left to keep, and the look wakes
+/// it to check it as a running one. Its last stop, as Docker says now, is taken as one from before
+/// its drain, so once it runs a look asks it ([`DrainLook::Ask`]), and a stop after this holds it
+/// again. Refused where it is held, drains no more, runs, or Docker says no time it stopped: then
+/// it is not woken.
+pub fn note_before_its_wake(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+) -> Result<(), Refused> {
+    let locked = runners::lock(config_root);
+    let kept = runners::named(config_root, name)?
+        .filter(|kept| kept.draining && !kept.held)
+        .ok_or_else(|| {
+            Refused::Other(format!(
+                "no runner {name} drains unheld on this machine, so it is not woken"
+            ))
+        })?;
+    let ran = docker
+        .ran(&kept.made)
+        .map_err(|why| Refused::Other(why.0))?;
+    let Some(finished) = ran.finished.filter(|_| !ran.running) else {
+        return Err(Refused::Other(format!(
+            "runner {name} is not stopped as Docker says, so it is not woken"
+        )));
+    };
+    runners::note_locked(
+        config_root,
+        name,
+        |kept| kept.last_stop = Some(finished),
+        &locked,
+    )
+}
+
 /// What a look makes of a draining runner's container ([`drain_look`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrainLook {
@@ -1739,15 +1794,16 @@ pub enum DrainLook {
     /// Its removal began once no chat was left: it goes without being woken.
     NoChat,
     /// **It had stopped before its drain began and starts none since**, so no chat runs on it:
-    /// it is not woken, and is held where its home holds a conversation a stop before ended
-    /// ([`held_for_its_conversations`], #4633). Otherwise it stays unchecked for work a fetch
-    /// does not bring until it runs again or the person lets it go (ADR 0089, amended 2026-11-07).
+    /// it is held where its home holds a conversation a stop before ended
+    /// ([`held_for_its_conversations`], #4633). Otherwise a look wakes it to check it for work a
+    /// fetch does not bring, and drains it (#10093, ADR 0089 amended 2026-12-21).
     StoppedBefore,
-    /// **It stopped during its drain, or it may have**, so it stays with its home until the
-    /// person brings its chats' conversations back ([`bring_back`]) or discards them
-    /// ([`remove_held`]). Asking cannot say otherwise: the chats a stop
-    /// ended are not listed by the host that runs after it, so a runner a link started again
-    /// answers none.
+    /// **It stopped during its drain, or it may have**. Still stopped, its home is read as for
+    /// [`DrainLook::StoppedBefore`]: one that holds a conversation holds it, and one that holds
+    /// none is woken to be checked ([`note_before_its_wake`], #10093). Started again since, it
+    /// stays with its home until the person brings its chats' conversations back
+    /// ([`bring_back`]) or discards them ([`remove_held`]): the chats a stop ended are not
+    /// listed by the host that runs after it, so a runner a link started again answers none.
     Held,
 }
 

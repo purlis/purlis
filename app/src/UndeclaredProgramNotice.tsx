@@ -36,7 +36,8 @@ type Copied = { done: true } | { done: false; why: string };
  * **Once the line is in place, only the Allow is left** (#10050): while the project's file
  * declares the program and this machine's Allow of the persona's hosts and tools does not hold
  * the list as it is, the Notice says so, in fixed words, with Open Sandbox settings and no Copy
- * the line, and it goes once the Allow is given. It grants nothing either way.
+ * the line, and it goes once the Allow is given. It grants nothing either way. **A line the
+ * person refused on this machine is said so** (#10177), and never as one that waits.
  *
  * **The line is the core's, never the runner's text.** The core built it from the runner's report,
  * each field checked by the rules a declaration is read with and the line read back as that one
@@ -62,13 +63,15 @@ export function UndeclaredProgramLine({
   /** "this chat" on its own pane; "it" where its path is said first (#1538). */
   const offScreen = useContext(NoticeOf) !== null;
   const Self = offScreen ? "Its" : "This chat's";
-  // A report turning into the waiting one is the same report: Dismiss keeps it away (#10050).
-  const told = JSON.stringify({ ...undeclared, waits_for_the_allow: false });
+  // A report turning into the waiting or the refused one is the same report: Dismiss keeps it
+  // away (#10050).
+  const told = JSON.stringify({ ...undeclared, waits_for_the_allow: false, refused_here: false });
   const chat = `${plane}\u0000${session}`;
   const [dismissed, setDismissed] = useState(() => dismissedReports.get(chat));
   const [copied, setCopied] = useState<{ of: string; copied: Copied }>();
   if (dismissed === told) return null;
-  const { line, program, persona, table, file, dropped, waits_for_the_allow } = undeclared;
+  const { line, program, persona, table, file, dropped, waits_for_the_allow, refused_here } =
+    undeclared;
   const copiedNow = copied?.of === told ? copied.copied : undefined;
   const copy = (text: string) => {
     const put = navigator.clipboard?.writeText(text);
@@ -105,6 +108,24 @@ export function UndeclaredProgramLine({
         <code className="ui-text-code">{table}</code> in{" "}
         <code className="ui-text-code">{file}</code>, and only the Allow is left: allow {persona}
         &apos;s hosts and tools in Sandbox settings. A chat takes the Allow from its next start.
+      </Notice>
+    );
+  }
+  if (refused_here) {
+    return (
+      <Notice
+        cause={`undeclared-program:${session}:${program ?? "unnamed"}`}
+        at="pane"
+        label="You refused this line"
+        persona={persona}
+        link={settings}
+        onDismiss={dismiss}
+      >
+        {Self} runner did not run {ran}. Its line is in place under{" "}
+        <code className="ui-text-code">{table}</code> in{" "}
+        <code className="ui-text-code">{file}</code>, and you refused that line on this machine, so
+        no chat gets it. To change that, allow the line in Sandbox settings. A chat takes the Allow
+        from its next start.
       </Notice>
     );
   }

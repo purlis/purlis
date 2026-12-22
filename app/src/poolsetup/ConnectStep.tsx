@@ -938,16 +938,18 @@ export function ConnectStep({
   const [offered, setOffered] = useState<ReleaseImage>();
   const newPool = shown.pool === null && adding !== undefined;
   const readingImage = offered === undefined;
+  // The image of the kind chosen at the Pool step (#9610).
+  const kind = adding?.chosen.image === "builds" ? "dev_lane" : "runner";
   useEffect(() => {
     if (!newPool) return;
     let live = true;
-    void readReleaseImage().then((read) => {
+    void readReleaseImage(kind).then((read) => {
       if (live) setOffered(read);
     });
     return () => {
       live = false;
     };
-  }, [newPool]);
+  }, [newPool, kind]);
   const recommended = shown.recommended ?? "";
   const naming = adding?.typed ?? shown.name ?? "";
   /** **Trust and create the pool** (#7191): every check from first contact to a linked runner. */
