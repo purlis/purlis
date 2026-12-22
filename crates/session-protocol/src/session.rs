@@ -840,9 +840,21 @@ use crate::view::{Limits, Views};
 /// start that names the lines is held to them, whatever `tools_allowed` says; one from a desktop
 /// before 1.122 names `tools_allowed` alone, held as before. Named only by the window or its
 /// host's relay, as `tools_allowed` is.
+///
+/// 1.123 has a phone's read of a chat's conversation (#10104): the host pushes it, with the page
+/// asked for, to a window's link of 1.123 or later that holds the chat's project
+/// ([`crate::phones::PhoneReads::Conversation`], [`READS_CONVERSATIONS`]), which answers with the
+/// page masked. A window before 1.123 is never pushed one, and the phone is told to open the
+/// conversation on the computer.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 122,
+    minor: 123,
+};
+
+/// The version whose window answers a phone's read of a chat's conversation (#10104).
+pub const READS_CONVERSATIONS: Version = Version {
+    major: 1,
+    minor: 123,
 };
 
 /// The version whose host tells the window whether the person is at a phone (#9757).

@@ -832,6 +832,8 @@ struct Subscriber {
     delivers: bool,
     /// Whether its link masks and answers a phone's read (1.119, #9913): a window's.
     reads: bool,
+    /// Whether its link answers a phone's read of a conversation (1.123, #10104): a window's.
+    converses: bool,
     /// Whether its link is told whether the person is at a phone (1.120, #9757): a window's.
     at_a_phone: bool,
     /// Whether its link keeps a phone's mark of an ask (1.120, #9757): a window's.
@@ -5605,6 +5607,8 @@ impl session::Host for Hosting {
                 delivers: peer.version() >= session::DELIVERS_MESSAGES
                     && peer.scope().may(Power::HoldAsks),
                 reads: peer.version() >= session::READS_FOR_PHONES
+                    && peer.scope().may(Power::HoldAsks),
+                converses: peer.version() >= session::READS_CONVERSATIONS
                     && peer.scope().may(Power::HoldAsks),
                 at_a_phone: peer.version() >= session::TELLS_AT_A_PHONE
                     && peer.scope().may(Power::Phones),

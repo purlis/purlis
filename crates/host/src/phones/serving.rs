@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use futures::{SinkExt as _, StreamExt as _};
 use purlis_client_protocol::{
-    Acted, Cursor, FromClient, FromHome, MAGIC, MOST_CLIENT_FRAME_BYTES, Moved, READS, Reading,
-    VERSION,
+    Acted, CONVERSATION, Cursor, FromClient, FromHome, MAGIC, MOST_CLIENT_FRAME_BYTES, Moved,
+    READS, Reading, Reads, VERSION,
 };
 use purlis_session_protocol::hostlink::Heard;
 use purlis_session_protocol::version::{self, Refused, Speaks, Version};
@@ -216,6 +216,10 @@ where
                             let read = if minor < READS.1 {
                                 Reading::Refused {
                                     why: "a read needs client protocol 1.2".to_owned(),
+                                }
+                            } else if minor > CONVERSATION.1 && read.what == Reads::Conversation {
+                                Reading::Refused {
+                                    why: "a conversation needs client protocol 1.5".to_owned(),
                                 }
                             } else {
                                 hosting.read_for_a_phone(&device, read).await

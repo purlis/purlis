@@ -1580,10 +1580,10 @@ impl Ledger {
         keep(&mut self.turns);
     }
 
-    /// **Chat `chat`'s turn record for run `run`**, each entry masked again as it is read
-    /// ([`turns::Turns::read`]).
-    pub fn read_turns(&self, chat: u32, run: &str) -> Option<turns::Read> {
-        self.turns.read(chat, run)
+    /// **The page `page` of chat `chat`'s turn record for run `run`**, to be masked once this
+    /// ledger is let go of ([`turns::Taken::masked`]).
+    pub fn read_turns(&self, chat: u32, run: &str, page: turns::Page) -> Option<turns::Taken> {
+        self.turns.take(chat, run, page)
     }
 
     /// Chat `chat` has closed. `task_of` is its asking chat and its name, where it was a task:

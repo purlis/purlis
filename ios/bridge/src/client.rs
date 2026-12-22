@@ -34,16 +34,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use purlis_client_protocol::{
     self as protocol, Act, Acted, Cursor, Doing, Follow, FromClient, FromHome, Moved, Outcome,
-    ReadOf, ReadShown, Reading, Reads, Snapshot, signed,
+    PageOf, ReadOf, ReadShown, Reading, Reads, Snapshot, signed,
 };
 use zeroize::Zeroizing;
 
+use crate::BridgeError;
 use crate::kept::{self, Kept, Named, ShownAnswer, Written};
 use crate::link::Broke;
 use crate::pairing::hex;
 use crate::phone_link::{Heard, PhoneLink};
 use crate::websocket::{self, Messages, Upgrade};
-use crate::BridgeError;
 
 /// The home's words when it refuses a key no phone record holds (`purlis-host`'s `phones`).
 const NO_LONGER_PAIRED: &str = "this phone is no longer paired with this computer";
@@ -331,8 +331,14 @@ impl Client {
         }
         let mut state = self.state();
         for one in written.answers {
-            let known = state.pending.iter().any(|pending| pending.act.action == one.act.action)
-                || state.settled.iter().any(|settled| settled.act.action == one.act.action);
+            let known = state
+                .pending
+                .iter()
+                .any(|pending| pending.act.action == one.act.action)
+                || state
+                    .settled
+                    .iter()
+                    .any(|settled| settled.act.action == one.act.action);
             if known
                 || !one.may_come_back(self.device.as_deref())
                 || state.pending.len() + state.settled.len() >= kept::MOST_KEPT
@@ -469,15 +475,16 @@ impl Client {
     /// needs one, now if the link is open and else on the next. One that cannot go is answered
     /// at once as refused, under its id.
     pub fn act(&self, action: String, signature: Option<Vec<u8>>) -> ClientStep {
-        self.send(action.clone(), signature).unwrap_or_else(|why| ClientStep {
-            send: Vec::new(),
-            events: vec![acted(
-                &action,
-                Outcome::Refused {
-                    why: why.to_string(),
-                },
-            )],
-        })
+        self.send(action.clone(), signature)
+            .unwrap_or_else(|why| ClientStep {
+                send: Vec::new(),
+                events: vec![acted(
+                    &action,
+                    Outcome::Refused {
+                        why: why.to_string(),
+                    },
+                )],
+            })
     }
 
     /// Forgets the action `action`, made and not sent: its unlock was declined.
@@ -485,10 +492,12 @@ impl Client {
         self.state().prepared.remove(&action);
     }
 
-    /// **Reads `what` (`report` or `changes`) of the chat `chat`**, in the run the home last
-    /// showed it in. Its answer comes as `Read` under the id given, in this step or a later one.
-    pub fn read(&self, chat: String, what: String) -> Asked {
-        self.read_at(&chat, &what, Instant::now())
+    /// **Reads `what` (`report`, `changes` or `conversation`) of the chat `chat`**, in the run the
+    /// home last showed it in. `page` is which page of a conversation, as the protocol's `PageOf`
+    /// in JSON, and none for the newest. Its answer comes as `Read` under the id given, in this
+    /// step or a later one.
+    pub fn read(&self, chat: String, what: String, page: Option<String>) -> Asked {
+        self.read_at(&chat, &what, page.as_deref(), Instant::now())
     }
 }
 
@@ -519,7 +528,11 @@ impl Client {
             }
         }
         if for_the_day
-            && state.pending.iter().filter(|pending| pending.day.is_some()).count()
+            && state
+                .pending
+                .iter()
+                .filter(|pending| pending.day.is_some())
+                .count()
                 >= kept::MOST_KEPT
         {
             return Err(NotMade::TooMany);
@@ -544,14 +557,9 @@ impl Client {
             signs,
             reason,
         };
-        state.prepared.insert(
-            act.action.clone(),
-            Unsent {
-                act,
-                allows,
-                named,
-            },
-        );
+        state
+            .prepared
+            .insert(act.action.clone(), Unsent { act, allows, named });
         Ok(prepared)
     }
 
@@ -589,12 +597,18 @@ impl Client {
         Ok(step)
     }
 
-    pub(crate) fn read_at(&self, chat: &str, what: &str, now: Instant) -> Asked {
+    pub(crate) fn read_at(
+        &self,
+        chat: &str,
+        what: &str,
+        page: Option<&str>,
+        now: Instant,
+    ) -> Asked {
         let mut state = self.state();
         state.asked += 1;
         let read = state.asked;
         let mut step = ClientStep::default();
-        if let Err(answer) = state.ask_read(read, chat, what, now, &mut step) {
+        if let Err(answer) = state.ask_read(read, chat, (what, page), now, &mut step) {
             step.events.push(ClientEvent::Read { read, answer });
         }
         Asked { read, step }
@@ -691,12 +705,19 @@ impl State {
         &mut self,
         read: u64,
         chat: &str,
-        what: &str,
+        (what, page): (&str, Option<&str>),
         now: Instant,
         step: &mut ClientStep,
     ) -> Result<(), Option<String>> {
         let what = serde_json::Value::String(what.to_owned());
         let what: Reads = serde_json::from_value(what).map_err(|_| None::<String>)?;
+        let page: Option<PageOf> = page
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|_| None::<String>)?;
+        if page.is_some() && what != Reads::Conversation {
+            return Err(None);
+        }
         let shown = self
             .view
             .as_ref()
@@ -708,7 +729,12 @@ impl State {
             .as_mut()
             .filter(|connection| connection.viewed_at.is_some())
             .ok_or(None::<String>)?;
-        if (protocol::VERSION.0, connection.minor) < protocol::READS {
+        // A home before 1.5 cannot read the frame at all, and would end the link.
+        let since = match what {
+            Reads::Report | Reads::Changes => protocol::READS,
+            Reads::Conversation => protocol::READS,
+        };
+        if (protocol::VERSION.0, connection.minor) < since {
             return Err(open_on_your_computer());
         }
         connection.next += 1;
@@ -717,6 +743,7 @@ impl State {
             chat: chat.to_owned(),
             run,
             what,
+            page,
         };
         let frame =
             framed_u32(&FromClient::Read { id, read: read_of }).map_err(|_| None::<String>)?;
@@ -775,7 +802,8 @@ impl State {
             }
         }
         for mut pending in too_old {
-            step.events.push(acted(&pending.act.action, Outcome::TooOld {}));
+            step.events
+                .push(acted(&pending.act.action, Outcome::TooOld {}));
             // A day passed with no outcome: it waited, whatever links came and went.
             pending.waited = true;
             self.settle(pending, Outcome::TooOld {}.into(), wall);
@@ -915,8 +943,9 @@ impl State {
             .heard(&carried)
             .map_err(|_| LinkEnded::NotUnderstood)?;
         if !send.is_empty() {
-            step.send
-                .extend_from_slice(&Messages::message(&send).map_err(|_| LinkEnded::NotUnderstood)?);
+            step.send.extend_from_slice(
+                &Messages::message(&send).map_err(|_| LinkEnded::NotUnderstood)?,
+            );
         }
         for one in heard {
             match one {
@@ -951,8 +980,9 @@ impl State {
         while at + 2 <= sealed.len() {
             let length = usize::from(u16::from_be_bytes([sealed[at], sealed[at + 1]]));
             let frame = &sealed[at..at + 2 + length];
-            step.send
-                .extend_from_slice(&Messages::message(frame).map_err(|_| LinkEnded::NotUnderstood)?);
+            step.send.extend_from_slice(
+                &Messages::message(frame).map_err(|_| LinkEnded::NotUnderstood)?,
+            );
             at += 2 + length;
         }
         Ok(())
@@ -976,13 +1006,15 @@ impl State {
                     };
                     connection.minor = answer.ok_or(LinkEnded::Outdated)?;
                     connection.inside = Inside::Frames;
-                    let since = self.view.as_ref().filter(|view| view.home == home).map(|view| {
-                        Cursor {
+                    let since = self
+                        .view
+                        .as_ref()
+                        .filter(|view| view.home == home)
+                        .map(|view| Cursor {
                             home: view.home.clone(),
                             epoch: view.epoch.clone(),
                             revision: view.revision,
-                        }
-                    });
+                        });
                     let follow = FromClient::Follow(Follow { since });
                     let said = framed_u32(&follow)?;
                     self.say_inside(&said, step)?;
@@ -1207,9 +1239,10 @@ fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String, Named), NotMa
             Named::none(),
         )),
         // Not offered by this app yet: the home would judge each, and this app draws none.
-        Doing::Reply { .. } | Doing::StartAgain { .. } | Doing::Start { .. } | Doing::Mark { .. } => {
-            Err(NotMade::NotOffered)
-        }
+        Doing::Reply { .. }
+        | Doing::StartAgain { .. }
+        | Doing::Start { .. }
+        | Doing::Mark { .. } => Err(NotMade::NotOffered),
     }
 }
 
@@ -1243,6 +1276,17 @@ pub(crate) fn for_the_page(what: Reads, reading: Reading) -> Option<String> {
         }
         Reading::Shown(ReadShown::Changes { base, files }) if what == Reads::Changes => {
             serde_json::json!({ "masked": true, "shown": { "base": base, "files": files } })
+        }
+        Reading::Shown(ReadShown::Conversation {
+            entries,
+            earlier,
+            from_start,
+        }) if what == Reads::Conversation => {
+            let mut shown = serde_json::json!({ "entries": entries, "from_start": from_start });
+            if let Some(earlier) = earlier {
+                shown["earlier"] = earlier.into();
+            }
+            serde_json::json!({ "masked": true, "shown": shown })
         }
         Reading::OpenOnYourComputer {} => return open_on_your_computer(),
         Reading::TooLarge {} => serde_json::json!({ "masked": false, "tooLarge": true }),
@@ -1339,7 +1383,10 @@ const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// **A new ULID**: the time in milliseconds, then 80 random bits, in 26 characters.
 pub(crate) fn ulid() -> Option<String> {
-    let millis = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis();
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_millis();
     let mut random = [0u8; 10];
     getrandom::fill(&mut random).ok()?;
     let mut value: u128 = (millis & ((1 << 48) - 1)) << 80;
