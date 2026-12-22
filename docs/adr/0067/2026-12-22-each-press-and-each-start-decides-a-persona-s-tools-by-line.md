@@ -14,11 +14,12 @@ is refused and says to look again.
 
 Hosts that did not wait as it was drawn keep the Allow kept for them, or none. That is so of hosts
 a policy locks out whole: their Allow stays as it was, and is in force again when the policy
-lifts (#10208).
+lifts (#10208), also where it was kept in the shape before lines.
 
 **Always** on a run allows the line it wrote alone, as Always on a login does. **Undo** takes that
-line out and allows nothing: every other line keeps its own answer. Before either writes to the
-project's file, an Allow kept in the shape before lines is written back by line.
+line out with the Allow kept for it, and allows nothing: every other line keeps its own answer,
+and the same line written again waits. Before either writes to the project's file, an Allow kept
+in the shape before lines is written back by line.
 
 ## A start from a desktop
 
@@ -26,12 +27,23 @@ A runner decides each line on its own, from one read (`persona::tools_its_deskto
 line answered on the runner's machine keeps that answer: allowed there it is armed, refused there
 it is not. A line with no answer there is armed where the desktop's word names it, by its digest
 or, from a desktop before 1.122, by the digest of the whole list. A line a policy locks is never
-armed.
+armed. Where the answers kept on the runner's machine cannot be read, the desktop's word is not
+taken.
+
+An answer is of one line, by its digest. A line edited since is another line, with no answer, so
+it follows the desktop's word until it is answered there.
 
 A desktop takes both words a start carries from one read of what is allowed
 (`persona::Shown::said_to_a_runner`).
 
 ## A line that is not listed now
+
+An Allow of a line that is taken out of the file or changed is dropped at the next read that judges
+the persona, as before. A Refuse is kept: whenever that very line is listed again, it is refused.
+Whether the persona is the project's default is part of the digest, so a line of a persona that
+becomes the default is another line, and is the refused one again once the persona stops being it.
+An answer to a changed line stands beside a Refuse of the line as it was. Revoke, by the line's
+name, takes back both.
 
 A line's answer is kept while its program is one no tool may run here, and while the project
 has not turned the sandbox on or its file does not list the persona. The Allowed list shows each such

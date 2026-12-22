@@ -256,8 +256,8 @@ pub fn write(root: &Path, persona: &str, bound: &Bound) -> Result<Written, Strin
 /// What taking a line out came to ([`remove`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Removed {
-    /// **Taken out.** Every other line of the persona's, and its hosts, keep the answer they had:
-    /// each is kept on its own, so there is nothing to allow again.
+    /// **Taken out**, with the Allow kept for it. Every other line of the persona's, and its hosts,
+    /// keep the answer they had: each is kept on its own, so there is nothing to allow again.
     Taken,
     /// **Not there as it was written**: taken out already, or changed since by someone, whose
     /// line it now is. Nothing was written.
@@ -287,8 +287,9 @@ fn tool_of(line: &str) -> Option<(String, toml::Value)> {
 /// the undo of [`write`], through the same file and the same save. Only a tool that still holds
 /// exactly that line is taken out; everything else in the file stays as it was written. A tool
 /// gone already, or one changed since, is [`Removed::Gone`]: a teammate's edit is never undone.
-/// Refused, with a sentence and nothing written, where the file cannot be read or saved, or
-/// moved since it was read.
+/// The Allow kept for the line goes first ([`persona::forget_allow`]), so the same line written
+/// again waits. Refused, with a sentence and the file as it was, where that Allow cannot be taken
+/// back, or the file cannot be read or saved, or moved since it was read.
 pub fn remove(root: &Path, persona: &str, line: &str) -> Result<Removed, String> {
     let (name, wrote) =
         tool_of(line).ok_or("the line reads as no tool, so nothing was taken out")?;
@@ -320,6 +321,8 @@ pub fn remove(root: &Path, persona: &str, line: &str) -> Result<Removed, String>
     }
     // Judged on what was read, before anything changes, as `write` judges.
     settled_before_a_write(root, &base, persona);
+    persona::forget_allow(root, &base, persona, &name)
+        .map_err(|why| format!("its Allow here could not be taken back: {why}"))?;
     tools.remove(name.as_str());
     let after = doc.to_string();
     super::save_edit(root, Which::Shared, Some(base.as_str()), &after)

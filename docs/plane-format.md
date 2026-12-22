@@ -7323,7 +7323,9 @@ down rather than read off the code.
   digest above with no tools), and each tool line has its own state, allowed or with `refused:
   true` refused, bound to the SHA-256 of the line `purlis persona tool line 1`, the default line,
   then the tool whole as above. A line with no entry, or whose digest no longer matches, waits;
-  only allowed lines are armed. `at` is when the line was pressed, in seconds since 1970, for the
+  only allowed lines are armed. An Allow whose line is taken out or changed is dropped when the
+  persona is next judged; a refusal is kept, so one name may hold a refusal of an earlier line
+  beside its answer now (ADR 0067 as amended 2026-12-22). `at` is when the line was pressed, in seconds since 1970, for the
   Allowed list alone: it decides nothing (#10177). An entry without `lines` is the shape before,
   read as every line allowed while its one digest matches, and written back by line. A grant made
   here is also listed in `granted` with `"what": "persona-hosts"` and `"target": "<persona>"`;

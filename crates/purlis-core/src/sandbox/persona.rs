@@ -492,10 +492,11 @@ pub struct Line {
 /// written back in the shape of lines, so that a later change to one line voids that line
 /// alone. Where `judged`, a hosts' Allow that does not match is marked as changed, once and
 /// for good, so a list that later comes back never returns to force with nobody asked
-/// (D-1362-13), and the state of a line taken out or changed is dropped, so a line put back
-/// later is asked about again. A persona none of whose hosts a chat would reach (a policy locks
-/// them all out) has its hosts' Allow left unjudged: the policy, not the list, changed. A
-/// record that cannot be read allows nothing.
+/// (D-1362-13), and the Allow of a line taken out or changed is dropped, so a line put back
+/// later is asked about again. A Refuse of one is kept, and stands whenever that very line is
+/// listed. A persona none of whose hosts a chat would reach (`held`: a policy locks them all out)
+/// has its hosts' Allow left unjudged: the policy, not the list, changed. A record that cannot be
+/// read allows nothing.
 #[allow(clippy::too_many_arguments)]
 fn judge(
     root: &Path,
@@ -504,6 +505,7 @@ fn judge(
     hosts: &[Host],
     tools: &[super::tools::Tool],
     declared: &[super::tools::Tool],
+    held: bool,
     default: bool,
     judged: bool,
 ) -> (Standing, BTreeMap<String, LineState>) {
@@ -518,7 +520,7 @@ fn judge(
             Standing::Waiting
         } else if kept.digest == whole {
             Standing::Allowed
-        } else if judged {
+        } else if judged && !held {
             mark_changed(root, persona, &kept.digest);
             Standing::Waiting
         } else {
@@ -537,7 +539,9 @@ fn judge(
                 // A press came in between: what stands now is read again, and only looked at,
                 // so this read ends.
                 Ok(false) => {
-                    return judge(root, persona, whole, hosts, tools, declared, default, false);
+                    return judge(
+                        root, persona, whole, hosts, tools, declared, held, default, false,
+                    );
                 }
                 Err(why) => {
                     tracing::warn!(
@@ -572,7 +576,7 @@ fn judge(
                 LineState::Allowed
             };
             states.insert(line.tool.clone(), state);
-        } else {
+        } else if !line.refused {
             gone.push((line.tool.clone(), line.digest.clone()));
         }
     }
@@ -618,6 +622,57 @@ pub(super) fn carry_over(
             ),
         })
     })
+}
+
+/// [`carry_over`] for `shown`'s persona where a policy locks out every host it lists: an Allow of
+/// exactly its list, kept before lines had states, is written back by line, its hosts' Allow and
+/// each line's. Nothing where the Allow is another, or none.
+fn carry_over_held(root: &Path, shown: &Shown) -> std::io::Result<()> {
+    if shown.hosts_held != Some(HostsHeld::AsListed) {
+        return Ok(());
+    }
+    let tools: Vec<_> = shown.lines.iter().map(|line| line.tool.clone()).collect();
+    carry_over(
+        root,
+        &shown.persona,
+        &digest_of(&shown.listed, &tools, shown.default),
+        &shown.listed,
+        &tools,
+        shown.default,
+    )
+    .map(|_| ())
+}
+
+/// **Keeps the hosts' Allow a press on `shown`'s tool lines leaves as it is** (#10208), where a
+/// policy locks out every host and the Allow was kept before lines had states: written as the
+/// Allow of the hosts alone, with no line's state, so the press decides the lines it is of. Under
+/// the same lock as the write, and only where the Allow kept is still that one.
+fn keep_held_hosts(root: &Path, shown: &Shown) -> std::io::Result<()> {
+    if shown.hosts_held != Some(HostsHeld::AsListed) {
+        return Ok(());
+    }
+    let tools: Vec<_> = shown.lines.iter().map(|line| line.tool.clone()).collect();
+    let hosts = digest(&shown.listed, shown.default);
+    let whole = digest_of(&shown.listed, &tools, shown.default);
+    super::local::edit_persona_allow(root, &shown.persona, |now| {
+        now.is_some_and(|now| {
+            now.lines.is_none() && !now.changed && (now.digest == hosts || now.digest == whole)
+        })
+        .then(|| super::local::PersonaHostsAllowed {
+            persona: shown.persona.clone(),
+            digest: hosts.clone(),
+            changed: false,
+            lines: Some(Vec::new()),
+        })
+    })
+    .map(|_| ())
+}
+
+/// Puts `answer` in `lines` in place of the answer kept for its tool. A Refuse of another line of
+/// that name stays beside it: it is of that line alone, should it be listed again.
+fn answered(lines: &mut Vec<super::local::PersonaLineKept>, answer: super::local::PersonaLineKept) {
+    lines.retain(|one| one.tool != answer.tool || (one.refused && one.digest != answer.digest));
+    lines.push(answer);
 }
 
 /// Marks the hosts' Allow kept for `persona`, read as `seen`, as changed since: it grants
@@ -709,6 +764,7 @@ pub fn arming(
         &hosts,
         &tools,
         &grants.tools,
+        hosts.is_empty() && !grants.hosts.is_empty(),
         default,
         judged && asked,
     );
@@ -818,7 +874,9 @@ impl DesktopAllowed {
 /// can answer an Allow. Where the word names lines, it names each line whose digest here it holds:
 /// one declared otherwise here than there is not named. Where it is the whole list's digest alone,
 /// as from a desktop before 1.122, it names every line where that is the digest of the list as
-/// read here, and none otherwise. A line a policy locks is never armed. Its tools alone: its hosts
+/// read here, and none otherwise. A line a policy locks is never armed. Where the answers kept on
+/// this machine cannot be read ([`super::local::reads`]), a line with no answer is not known from
+/// one refused, so the word is not taken. Its tools alone: its hosts
 /// stay [`in_force_here`]'s, which this never widens. Nothing of the word is kept. A tool armed by
 /// it is still sent nothing unless the desktop's gate passes and the person allows that run.
 pub fn tools_its_desktop_allowed(
@@ -831,7 +889,9 @@ pub fn tools_its_desktop_allowed(
     let Some(shown) = arming(root, personas, persona, locks, true) else {
         return Vec::new();
     };
+    let reads = super::local::reads(root);
     let named = |line: &Line| match (&said.lines, &said.whole) {
+        _ if !reads => false,
         (Some(lines), _) => lines.contains(&line.digest),
         (None, Some(whole)) => *whole == shown.digest,
         (None, None) => false,
@@ -947,8 +1007,7 @@ pub fn allow_written(
         .collect();
     edit(root, persona, |_, lines| {
         for line in added {
-            lines.retain(|one| one.tool != line.tool);
-            lines.push(line);
+            answered(lines, line);
         }
     })
 }
@@ -1077,6 +1136,7 @@ pub fn allow_all(root: &Path, shown: &Shown, asked: &[String]) -> std::io::Resul
         .filter(|line| line.state == LineState::Waiting && asked.contains(&line.digest))
         .map(|line| kept_line(&line.tool, shown.default, false))
         .collect();
+    keep_held_hosts(root, shown)?;
     edit(root, &shown.persona, |now, lines| {
         if let Some(hosts) = hosts {
             *now = (hosts, false);
@@ -1087,8 +1147,7 @@ pub fn allow_all(root: &Path, shown: &Shown, asked: &[String]) -> std::io::Resul
                 .iter()
                 .any(|one| one.tool == line.tool && one.digest == line.digest)
             {
-                lines.retain(|one| one.tool != line.tool);
-                lines.push(line);
+                answered(lines, line);
             }
         }
     })
@@ -1099,9 +1158,37 @@ pub fn allow_all(root: &Path, shown: &Shown, asked: &[String]) -> std::io::Resul
 /// that the rest of the list keeps its own answers whatever the write changes.
 pub fn keep_by_line(root: &Path, text: &str, persona: &str) {
     let said = super::Plane::of(Some(text)).said();
-    if let Some(policy) = said.policy.or(said.unset) {
-        arming(root, &policy.personas, persona, &Locks::of(root), true);
+    if let Some(policy) = said.policy.or(said.unset)
+        && let Some(shown) = arming(root, &policy.personas, persona, &Locks::of(root), true)
+        && let Err(why) = carry_over_held(root, &shown)
+    {
+        tracing::warn!("purlis: a persona's Allow was not written back by line ({why})");
     }
+}
+
+/// **Takes back the Allow of `persona`'s `tool` line, as `text`, the project's file, has it**: what
+/// an Undo of the line asks before it takes the line out, so the same line written again waits. A
+/// Refuse of it stays, as every other line's answer does.
+pub fn forget_allow(root: &Path, text: &str, persona: &str, tool: &str) -> std::io::Result<()> {
+    let said = super::Plane::of(Some(text)).said();
+    let policy = said.policy.or(said.unset);
+    let Some(line) = policy
+        .as_ref()
+        .and_then(|policy| of(&policy.personas, Some(persona)))
+        .and_then(|grants| grants.tools.iter().find(|one| one.name == tool))
+        .map(|tool| line_digest(tool, is_default(root, persona)))
+    else {
+        return Ok(());
+    };
+    let kept = super::local::allowed_persona_hosts(root)
+        .iter()
+        .filter(|kept| kept.persona == persona)
+        .flat_map(|kept| kept.lines.iter().flatten())
+        .any(|one| one.tool == tool && one.digest == line);
+    if !kept {
+        return Ok(());
+    }
+    super::local::drop_persona_lines(root, persona, &[(tool.to_owned(), line)])
 }
 
 /// **Whether a press on `tool`'s line of `shown`'s persona would be kept** ([`keep_line`]):
@@ -1153,10 +1240,12 @@ pub fn keep_line(
     };
     let kept = (press != Press::Revoke)
         .then(|| kept_line(&line.tool, shown.default, press == Press::Refuse));
+    keep_held_hosts(root, shown)
+        .map_err(|why| format!("purlis could not keep it, so nothing changed: {why}"))?;
     // The hosts' Allow and every other line as they stand when it is written, not as shown.
-    keep(root, &shown.persona, |_, lines| {
-        lines.retain(|one| one.tool != tool);
-        lines.extend(kept);
+    keep(root, &shown.persona, |_, lines| match kept {
+        Some(kept) => answered(lines, kept),
+        None => lines.retain(|one| one.tool != tool),
     })
 }
 
@@ -1164,7 +1253,7 @@ pub fn keep_line(
 /// nothing here now, or, with no `shown`, of a persona that is asked about nothing now (its
 /// project has not turned the sandbox on, or its file no longer lists the persona). Such a line arms
 /// nothing meanwhile, and its answer stands for when it is listed again, so it is shown and can be
-/// taken back ([`revoke_unlisted`]).
+/// taken back ([`revoke_unlisted`]). One for each name, the last given.
 pub fn unlisted<'a>(
     kept: &'a super::local::PersonaHostsAllowed,
     shown: Option<&Shown>,
@@ -1172,10 +1261,14 @@ pub fn unlisted<'a>(
     let listed = |tool: &str| {
         shown.is_some_and(|shown| shown.lines.iter().any(|line| line.tool.name == tool))
     };
-    kept.lines
+    let lines = kept.lines.as_deref().unwrap_or_default();
+    lines
         .iter()
-        .flatten()
-        .filter(|line| !listed(&line.tool))
+        .enumerate()
+        .filter(|(at, line)| {
+            !listed(&line.tool) && !lines[at + 1..].iter().any(|later| later.tool == line.tool)
+        })
+        .map(|(_, line)| line)
         .collect()
 }
 
@@ -1220,19 +1313,11 @@ pub fn keep_hosts(
     allow: bool,
 ) -> Result<(), String> {
     check_hosts(shown, digest_shown, allow)?;
-    if !allow && shown.hosts_held == Some(HostsHeld::AsListed) {
+    if !allow {
         // One kept before lines had their own, which no start judged under a policy that locks
         // it whole: its tool lines are written as their own first, so only the hosts go.
-        let tools: Vec<_> = shown.lines.iter().map(|line| line.tool.clone()).collect();
-        carry_over(
-            root,
-            &shown.persona,
-            &digest_of(&shown.listed, &tools, shown.default),
-            &shown.listed,
-            &tools,
-            shown.default,
-        )
-        .map_err(|why| format!("purlis could not keep it, so nothing changed: {why}"))?;
+        carry_over_held(root, shown)
+            .map_err(|why| format!("purlis could not keep it, so nothing changed: {why}"))?;
     }
     let hosts = if allow {
         (digest(&shown.hosts, shown.default), false)

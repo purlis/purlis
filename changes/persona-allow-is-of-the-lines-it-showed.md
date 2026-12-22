@@ -1,12 +1,12 @@
-### Security
+### Changed
 
 - **A persona's one Allow is of the lines it showed.** The Allow on its Notice, in Asks and in
   Settings › Sandbox carries the hosts and tool lines that waited as it was shown, and allows
-  those alone. Always allows the line it wrote, and Undo leaves every other line as you answered
-  it.
-- **A chat started from another machine follows your answers here first.** A persona's tool line
-  you allowed or refused on this machine keeps that answer. One you have not answered here follows
-  the machine that started the chat.
+  those alone. Always allows the line it wrote, and Undo takes back that line's Allow and leaves
+  every other line as you answered it.
+- **A chat started from another machine decides each of a persona's tools by its line.** A line you
+  allowed or refused on this machine keeps that answer. One you have not answered here follows the
+  machine that started the chat. A line you refused stays refused while the file does not list it.
 
 ### Fixed
 
