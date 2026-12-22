@@ -24,6 +24,7 @@ import { PANE_NOTICES } from "./paneNoticesPref";
 import { forgetStandIn, whyNoPane } from "./storedLayoutGuard.testkit";
 import { isQuarantined } from "./quarantine.testkit";
 import { forgetTheReads } from "./reads";
+import { forgetDrafts } from "./settings/drafts";
 
 // **Every stand-in core is watched** (#4758, `storedLayoutGuard.testkit.ts`): a test that fails
 // after its stand-in reopened chats and laid none of them out is told why no pane came, and the
@@ -62,6 +63,8 @@ afterEach(() => {
   forgetProjectThemes();
   // Settings › Repos' unapplied ticks are held per workspace for the window's life (#1192).
   forgetUnappliedRepos();
+  // Raw drafts are the window's, kept in memory (#10005); every test's window is a new one.
+  forgetDrafts();
   // A reload keeps the window's session storage (the Chats list's folds, `chatFolds.ts`); a
   // new window, as every test's is, starts without it.
   globalThis.sessionStorage?.clear();

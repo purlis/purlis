@@ -339,7 +339,7 @@ describe("the editor's unsaved text, as the window's unsaved work (#3929)", () =
     typeIn(await startEditing(user), "More.\n");
 
     const [work] = unsavedIn(PLANE);
-    expect(await work.save()).toBeUndefined();
+    expect(await work.save?.()).toBeUndefined();
     expect(asked.filter((one) => one.cmd === "skill_save").map((one) => one.args)).toEqual([
       expect.objectContaining({ plane: PLANE, name: "deploy", was: TEXT, now: `${TEXT}More.\n` }),
     ]);
@@ -357,7 +357,7 @@ describe("the editor's unsaved text, as the window's unsaved work (#3929)", () =
     typeIn(await startEditing(user), "More.\n");
 
     const [work] = unsavedIn(PLANE);
-    expect(await work.save()).toBe("nothing was saved: its frontmatter names no description:");
+    expect(await work.save?.()).toBe("nothing was saved: its frontmatter names no description:");
     expect(skillEditIn(STUDIO_HISTORY)?.now).toBe(`${TEXT}More.\n`);
     expect(unsavedIn(PLANE)).toHaveLength(1);
   });

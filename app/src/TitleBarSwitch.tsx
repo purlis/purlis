@@ -94,6 +94,8 @@ export type SwitchProject = {
   workspaces?: ReportedWorkspaces;
   /** Why a new workspace cannot be made in it now (a project opened read-only), if it cannot. */
   cannotCreate?: string;
+  /** What isn't saved in it, as its rail icon marks it (#10005, `unsavedMark.ts`), if anything. */
+  unsaved?: { words: string; blocked: boolean };
 };
 
 /** What the title bar asks the window to do. */
@@ -974,6 +976,7 @@ function ProjectSwitcher({
                 id={projectRowId(place)}
                 name={one.name}
                 waiting={one.waiting}
+                unsaved={one.unsaved}
                 mark={<SwitcherMark letters={monogramOf(one.name)} colour={tintOf(one.name)} />}
                 active={place === projectAt}
                 // A press only shows its workspaces (R97).

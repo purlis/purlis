@@ -117,7 +117,8 @@ describe("the project rail (charter-app#302, #2915)", () => {
     const dot = () => rail.querySelector('[data-scope="rail"][data-part="unsaved"]');
 
     await waitFor(() => expect(dot()).not.toBeNull());
-    expect(within(rail).getByRole("tab", { description: /unsaved work/ })).toBeTruthy();
+    // Its words say what is unsaved (#10005): its files here.
+    expect(within(rail).getByRole("tab", { description: /uncommitted files/ })).toBeTruthy();
 
     // Saved from the bar: the dot goes with the work.
     await userEvent.click(

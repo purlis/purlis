@@ -15,6 +15,7 @@ import { SETTINGS_HEADING } from "./entering";
 import { openOverSettings } from "./entryGate";
 import { leaveSettingsFor } from "./leaving";
 import { SettingsTab } from "./SettingsTab";
+import { SignInsHeld } from "./SignInsHeld";
 import { StepBackHeld, useStepBackHolder } from "./stepBack";
 
 /**
@@ -206,16 +207,19 @@ export function SettingsCover({
           </header>
           <div className="view-body">
             <StepBackHeld.Provider value={hold}>
-              <ForTheTarget plane={plane}>
-                <SettingsTab
-                  key={editing}
-                  plane={plane}
-                  workspace={workspace}
-                  level={level}
-                  onLevelChange={onLevelChange}
-                  projectName={projectName}
-                />
-              </ForTheTarget>
+              {/* A pool's sign-in outlives its page, until Settings is left (#10005). */}
+              <SignInsHeld plane={plane}>
+                <ForTheTarget plane={plane}>
+                  <SettingsTab
+                    key={editing}
+                    plane={plane}
+                    workspace={workspace}
+                    level={level}
+                    onLevelChange={onLevelChange}
+                    projectName={projectName}
+                  />
+                </ForTheTarget>
+              </SignInsHeld>
             </StepBackHeld.Provider>
           </div>
         </section>
