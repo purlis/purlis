@@ -109,7 +109,7 @@ export const OffAMac: Story = {
     await userEvent.keyboard("sidebar");
     const left = row(list, /left sidebar/);
     expect(left).toHaveTextContent("Ctrl+B");
-    expect(left).toHaveTextContent("Not in a terminal or a browser you drive");
+    expect(left).toHaveTextContent("Not in a terminal, a browser you drive or Settings");
     await userEvent.clear(filter);
     await userEvent.keyboard("pinned");
     expect(row(list, /pinned workspaces/)).toHaveTextContent("Ctrl+1–Ctrl+9");
