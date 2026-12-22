@@ -38,6 +38,15 @@ fn read_as_cut(turns: &Turns) -> Read {
     turns.read_under(7, RUN, under).expect("the run's ring")
 }
 
+/// What is remembered now, as though `longest` were the longest value of it, so a longer one
+/// another test remembers changes nothing.
+fn knows(longest: Option<usize>) -> Known {
+    Known {
+        generation: crate::secrets::seen::generation(),
+        longest,
+    }
+}
+
 #[test]
 fn a_secret_purlis_handed_out_is_masked_in_every_entry_it_is_kept_in() {
     // Built from parts so no line of this file holds the value whole.
@@ -350,9 +359,15 @@ fn at_level_3_a_long_reply_is_cut_with_its_mark() {
     use crate::acp::Event;
     let mut turns = Turns::default();
     for _ in 0..10 {
-        turns.heard_over_acp(7, RUN, 1, &Event::Text("b".repeat(4096)));
+        turns.heard_over_acp_as(7, RUN, 1, &Event::Text("b".repeat(4096)), knows(None));
     }
-    turns.heard_over_acp(7, RUN, 2, &Event::Said(Said::Turn(Turn::Ended)));
+    turns.heard_over_acp_as(
+        7,
+        RUN,
+        2,
+        &Event::Said(Said::Turn(Turn::Ended)),
+        knows(None),
+    );
 
     let read = read_as_cut(&turns);
     let Kind::Answered { text } = &read.entries[0].kind else {
@@ -519,12 +534,18 @@ fn at_level_3_a_reply_that_ran_past_what_was_gathered_is_masked_whole_then_cut()
     crate::secrets::seen::remember(&value);
     let start = ENTRY_MOST_BYTES - CUT_MARK.len() - 2;
     let mut turns = Turns::default();
-    turns.heard_over_acp(7, RUN, 1, &Event::Text("a".repeat(start)));
-    turns.heard_over_acp(7, RUN, 2, &Event::Text(value.clone()));
+    turns.heard_over_acp_as(7, RUN, 1, &Event::Text("a".repeat(start)), knows(None));
+    turns.heard_over_acp_as(7, RUN, 2, &Event::Text(value.clone()), knows(None));
     for at in 3..40 {
-        turns.heard_over_acp(7, RUN, at, &Event::Text("b".repeat(4096)));
+        turns.heard_over_acp_as(7, RUN, at, &Event::Text("b".repeat(4096)), knows(None));
     }
-    turns.heard_over_acp(7, RUN, 40, &Event::Said(Said::Turn(Turn::Ended)));
+    turns.heard_over_acp_as(
+        7,
+        RUN,
+        40,
+        &Event::Said(Said::Turn(Turn::Ended)),
+        knows(None),
+    );
 
     let read = read_as_cut(&turns);
     let Kind::Answered { text } = &read.entries[0].kind else {
@@ -554,7 +575,7 @@ fn at_level_3_nothing_is_gathered_after_a_reply_ran_over_even_once_a_longer_valu
         RUN,
         1,
         &Event::Text(format!("{}{value}", "a".repeat(start))),
-        None,
+        knows(None),
     );
     assert!(
         turns.rings[&7].answer_ran_over,
@@ -565,10 +586,10 @@ fn at_level_3_nothing_is_gathered_after_a_reply_ran_over_even_once_a_longer_valu
     crate::secrets::seen::remember(&value);
     let longest = Some(value.len());
     for at in 2..12 {
-        turns.heard_over_acp_as(7, RUN, at, &Event::Text("b".repeat(4096)), longest);
+        turns.heard_over_acp_as(7, RUN, at, &Event::Text("b".repeat(4096)), knows(longest));
     }
     let ended = Event::Said(Said::Turn(Turn::Ended));
-    turns.heard_over_acp_as(7, RUN, 12, &ended, longest);
+    turns.heard_over_acp_as(7, RUN, 12, &ended, knows(longest));
 
     let read = turns.read(7, RUN).expect("the run's ring");
     match &read.entries[0].kind {
@@ -618,7 +639,7 @@ fn at_level_3_a_reply_that_ran_over_with_a_backslash_anywhere_is_withheld() {
         " ".repeat(GATHER_MOST)
     );
     let mut turns = Turns::default();
-    turns.heard_over_acp_as(7, RUN, 1, &Event::Text(text), None);
+    turns.heard_over_acp_as(7, RUN, 1, &Event::Text(text), knows(None));
     assert!(
         turns.rings[&7].answer_ran_over,
         "the reply did not run over"
@@ -629,7 +650,7 @@ fn at_level_3_a_reply_that_ran_over_with_a_backslash_anywhere_is_withheld() {
         "the backslash is not before the window once looked in"
     );
     let ended = Event::Said(Said::Turn(Turn::Ended));
-    turns.heard_over_acp_as(7, RUN, 2, &ended, None);
+    turns.heard_over_acp_as(7, RUN, 2, &ended, knows(None));
 
     let read = read_as_cut(&turns);
     assert_eq!(read.entries[0].kind, Kind::Withheld);
@@ -641,14 +662,14 @@ fn at_level_3_a_reply_that_ran_over_with_no_backslash_is_kept_and_cut() {
     let mut turns = Turns::default();
     for at in 1..20 {
         let piece = Event::Text("plain words ".repeat(400));
-        turns.heard_over_acp_as(7, RUN, at, &piece, None);
+        turns.heard_over_acp_as(7, RUN, at, &piece, knows(None));
     }
     assert!(
         turns.rings[&7].answer_ran_over,
         "the reply did not run over"
     );
     let ended = Event::Said(Said::Turn(Turn::Ended));
-    turns.heard_over_acp_as(7, RUN, 20, &ended, None);
+    turns.heard_over_acp_as(7, RUN, 20, &ended, knows(None));
 
     let read = read_as_cut(&turns);
     let Kind::Answered { text } = &read.entries[0].kind else {
@@ -667,16 +688,16 @@ fn at_level_3_a_reply_parted_by_the_next_turn_beginning_is_withheld() {
     let began = Event::Said(Said::Turn(Turn::Began));
     let ended = Event::Said(Said::Turn(Turn::Ended));
     let mut turns = Turns::default();
-    turns.heard_over_acp_as(7, RUN, 1, &began, None);
+    turns.heard_over_acp_as(7, RUN, 1, &began, knows(None));
     let head = Event::Text("the first reply's head ".to_owned());
-    turns.heard_over_acp_as(7, RUN, 2, &head, None);
-    turns.heard_over_acp_as(7, RUN, 3, &began, None);
+    turns.heard_over_acp_as(7, RUN, 2, &head, knows(None));
+    turns.heard_over_acp_as(7, RUN, 3, &began, knows(None));
     let tail = Event::Text("and the first reply's tail".to_owned());
-    turns.heard_over_acp_as(7, RUN, 4, &tail, None);
-    turns.heard_over_acp_as(7, RUN, 5, &ended, None);
+    turns.heard_over_acp_as(7, RUN, 4, &tail, knows(None));
+    turns.heard_over_acp_as(7, RUN, 5, &ended, knows(None));
     let next = Event::Text("The second reply.".to_owned());
-    turns.heard_over_acp_as(7, RUN, 6, &next, None);
-    turns.heard_over_acp_as(7, RUN, 7, &ended, None);
+    turns.heard_over_acp_as(7, RUN, 6, &next, knows(None));
+    turns.heard_over_acp_as(7, RUN, 7, &ended, knows(None));
 
     let read = turns.read(7, RUN).expect("the run's ring");
     assert_eq!(
@@ -686,6 +707,124 @@ fn at_level_3_a_reply_parted_by_the_next_turn_beginning_is_withheld() {
             .collect::<Vec<_>>(),
         vec![Kind::Withheld, answered("The second reply.")]
     );
+}
+
+#[test]
+fn a_value_remembered_between_the_two_reads_is_newer_than_the_generation_read() {
+    // The other way round, a new generation would vouch for a longest value read before it.
+    let value = format!("{}-{}", "between two reads words", "k2v9");
+    let known = Known::read_with(|| crate::secrets::seen::remember(&value));
+
+    assert_ne!(known.generation, crate::secrets::seen::generation());
+    assert!(known.longest.is_some_and(|longest| longest >= value.len()));
+}
+
+#[test]
+fn at_level_3_a_reply_is_kept_under_the_generation_read_with_the_longest_value() {
+    use crate::acp::Event;
+    // A value that starts before the cut and runs on past what was gathered, remembered after
+    // what is known was read and before the reply is masked. Built from parts so no line of this
+    // file holds it whole.
+    let value = format!(
+        "{}{}",
+        "Jm remembered as it ended ",
+        "and more plain words after ".repeat(640)
+    );
+    let start = ENTRY_MOST_BYTES - CUT_MARK.len() - 1000;
+    let stale = knows(None);
+    let mut turns = Turns::default();
+    let text = Event::Text(format!("{}{value}", "a".repeat(start)));
+    turns.heard_over_acp_as(7, RUN, 1, &text, stale);
+    let ring = &turns.rings[&7];
+    assert!(ring.answer_ran_over, "the reply did not run over");
+    assert!(
+        ring.answer.len() < start + value.len(),
+        "the value was not parted"
+    );
+    assert!(
+        ring.answer.len() >= ENTRY_MOST_BYTES + reach(stale.longest),
+        "the reply is withheld for its length alone"
+    );
+    crate::secrets::seen::remember(&value);
+    let ended = Event::Said(Said::Turn(Turn::Ended));
+    turns.heard_over_acp_as(7, RUN, 2, &ended, stale);
+
+    let read = turns.read(7, RUN).expect("the run's ring");
+    assert_eq!(read.entries.len(), 1);
+    assert_eq!(read.entries[0].kind, Kind::Withheld);
+}
+
+#[test]
+fn an_entry_whose_text_ran_over_counts_as_cut_though_its_masks_left_it_short() {
+    let under = crate::secrets::seen::generation();
+    let mut turns = Turns::default();
+    let ring = turns.ring(7, RUN).expect("the run's ring");
+    ring.keep(1, 0, answered("short once masked"), under, true);
+    ring.keep(2, 0, answered("short and whole"), under, false);
+
+    let read = |generation| {
+        let read = turns.read_under(7, RUN, generation).expect("the ring");
+        read.entries
+            .into_iter()
+            .map(|entry| entry.kind)
+            .collect::<Vec<_>>()
+    };
+    let whole = answered("short and whole");
+    assert_eq!(read(under), [answered("short once masked"), whole.clone()]);
+    assert_eq!(read(under + 1), [Kind::Withheld, whole]);
+}
+
+#[test]
+fn at_level_3_a_reply_with_an_event_missed_is_withheld_and_the_next_reads() {
+    use crate::acp::Event;
+    let began = Event::Said(Said::Turn(Turn::Began));
+    let ended = Event::Said(Said::Turn(Turn::Ended));
+    let mut turns = Turns::default();
+    turns.heard_over_acp_as(7, RUN, 1, &began, knows(None));
+    let head = Event::Text("the reply's head ".to_owned());
+    turns.heard_over_acp_as(7, RUN, 2, &head, knows(None));
+    turns.missed(7, RUN);
+    let tail = Event::Text("and its tail".to_owned());
+    turns.heard_over_acp_as(7, RUN, 3, &tail, knows(None));
+    turns.heard_over_acp_as(7, RUN, 4, &ended, knows(None));
+    turns.heard_over_acp_as(7, RUN, 5, &began, knows(None));
+    let next = Event::Text("The second reply.".to_owned());
+    turns.heard_over_acp_as(7, RUN, 6, &next, knows(None));
+    turns.heard_over_acp_as(7, RUN, 7, &ended, knows(None));
+
+    let read = turns.read(7, RUN).expect("the run's ring");
+    let kinds: Vec<Kind> = read.entries.into_iter().map(|entry| entry.kind).collect();
+    assert_eq!(kinds, [Kind::Withheld, answered("The second reply.")]);
+}
+
+#[test]
+fn at_level_3_a_reply_whose_first_piece_was_missed_is_withheld() {
+    use crate::acp::Event;
+    // Nothing of the reply was heard yet, and its turn's beginning may be what was missed.
+    let mut turns = Turns::default();
+    turns.missed(7, RUN);
+    let began = Event::Said(Said::Turn(Turn::Began));
+    turns.heard_over_acp_as(7, RUN, 1, &began, knows(None));
+    let tail = Event::Text("only the reply's tail".to_owned());
+    turns.heard_over_acp_as(7, RUN, 2, &tail, knows(None));
+    let ended = Event::Said(Said::Turn(Turn::Ended));
+    turns.heard_over_acp_as(7, RUN, 3, &ended, knows(None));
+
+    let read = turns.read(7, RUN).expect("the run's ring");
+    let kinds: Vec<Kind> = read.entries.into_iter().map(|entry| entry.kind).collect();
+    assert_eq!(kinds, [Kind::Withheld]);
+}
+
+#[test]
+fn something_missed_of_a_chat_that_closed_or_a_run_it_moved_past_is_ignored() {
+    let mut turns = Turns::default();
+    turns.keep(7, RUN, 1, answered("first run"));
+    turns.keep(7, "run-b", 2, answered("second run"));
+    turns.missed(7, RUN);
+    assert!(!turns.rings[&7].answer_parted);
+    turns.forget(7);
+    turns.missed(7, "run-b");
+    assert!(turns.rings.is_empty());
 }
 
 #[test]

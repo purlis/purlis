@@ -81,6 +81,32 @@ fn reach(longest: Option<usize>) -> usize {
     longest.unwrap_or(0).saturating_add(SHAPE_REACH)
 }
 
+/// **What the process remembers, as a reply is judged by it.**
+#[derive(Clone, Copy)]
+struct Known {
+    /// The [`crate::secrets::seen::generation`].
+    generation: u64,
+    /// The longest value remembered ([`crate::secrets::seen::longest`]).
+    longest: Option<usize>,
+}
+
+impl Known {
+    fn now() -> Self {
+        Self::read_with(|| {})
+    }
+
+    /// [`Self::now`], with `between` run between its two reads.
+    fn read_with(between: impl FnOnce()) -> Self {
+        let longest = crate::secrets::seen::longest();
+        between();
+        let generation = crate::secrets::seen::generation();
+        Self {
+            generation,
+            longest,
+        }
+    }
+}
+
 /// Who sent a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SentBy {
@@ -341,8 +367,8 @@ impl Ring {
     }
 
     /// Keeps `kind`, heard at `at` in turn `turn`, masked and cut; `generation` is the one read
-    /// before its text was first masked.
-    fn keep(&mut self, at: u64, turn: u32, kind: Kind, generation: u64) {
+    /// before its text was first masked, and `ran_over` whether its text had already lost its end.
+    fn keep(&mut self, at: u64, turn: u32, kind: Kind, generation: u64, _ran_over: bool) {
         let (mut kind, was_cut) = kind.kept();
         let bytes = kind.bytes();
         self.held.push_back(Held {
@@ -459,7 +485,7 @@ impl Turns {
         let generation = crate::secrets::seen::generation();
         if let Some(ring) = self.ring(chat, run) {
             let turn = ring.turn;
-            ring.keep(at, turn, kind, generation);
+            ring.keep(at, turn, kind, generation, false);
         }
     }
 
@@ -479,6 +505,11 @@ impl Turns {
                 *state = Delivery::Delivered;
             }
         }
+    }
+
+    /// **Something chat `chat`'s agent reported in run `run` was never heard.**
+    pub fn missed(&mut self, chat: u32, run: &str) {
+        let _ = self.ring(chat, run);
     }
 
     /// **Chat `chat`'s ask `ask` ended as `outcome`**, in the run it holds now.
@@ -518,7 +549,7 @@ impl Turns {
         if let Some(ring) = self.ring(chat, run) {
             let turn = ring.turn.saturating_add(1);
             let text = text.to_owned();
-            ring.keep(at, turn, Kind::Asked { text }, generation);
+            ring.keep(at, turn, Kind::Asked { text }, generation, false);
         }
     }
 
@@ -533,17 +564,17 @@ impl Turns {
     /// past its end. A message parted by the next turn beginning before it ended is withheld,
     /// and nothing more of it is gathered. Nothing else is kept.
     pub fn heard_over_acp(&mut self, chat: u32, run: &str, at: u64, event: &crate::acp::Event) {
-        self.heard_over_acp_as(chat, run, at, event, crate::secrets::seen::longest());
+        self.heard_over_acp_as(chat, run, at, event, Known::now());
     }
 
-    /// [`Self::heard_over_acp`], as though `longest` were the longest value remembered.
+    /// [`Self::heard_over_acp`], as though `known` were what the process remembers.
     fn heard_over_acp_as(
         &mut self,
         chat: u32,
         run: &str,
         at: u64,
         event: &crate::acp::Event,
-        longest: Option<usize>,
+        known: Known,
     ) {
         match event {
             crate::acp::Event::Text(piece) => {
@@ -557,7 +588,7 @@ impl Turns {
                     return;
                 }
                 let most = ENTRY_MOST_BYTES
-                    .saturating_add(reach(longest))
+                    .saturating_add(reach(known.longest))
                     .saturating_mul(2)
                     .min(GATHER_MOST);
                 let room = most.saturating_sub(ring.answer.len());
@@ -580,7 +611,7 @@ impl Turns {
             ),
             crate::acp::Event::Said(Said::Turn(Turn::Began)) => self.turn_began(chat, run),
             crate::acp::Event::Said(Said::Turn(Turn::Ended)) => {
-                let generation = crate::secrets::seen::generation();
+                let generation = crate::secrets::seen::generation().max(known.generation);
                 let Some(ring) = self.ring(chat, run) else {
                     return;
                 };
@@ -595,7 +626,8 @@ impl Turns {
                     match (Kind::Answered { text }).masked() {
                         Kind::Answered { text }
                             if ran_over
-                                && text.len() < ENTRY_MOST_BYTES.saturating_add(reach(longest)) =>
+                                && text.len()
+                                    < ENTRY_MOST_BYTES.saturating_add(reach(known.longest)) =>
                         {
                             Kind::Withheld
                         }
@@ -603,7 +635,7 @@ impl Turns {
                     }
                 };
                 let turn = ring.turn;
-                ring.keep(at, turn, kind, generation);
+                ring.keep(at, turn, kind, generation, ran_over);
             }
             _ => {}
         }
