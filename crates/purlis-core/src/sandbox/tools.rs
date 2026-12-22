@@ -1852,7 +1852,7 @@ pub fn for_chat(
     locks: &super::policy::Locks,
     search: &[PathBuf],
     writable: &[PathBuf],
-    from_desktop: Option<&str>,
+    from_desktop: Option<&super::persona::DesktopAllowed>,
 ) -> Option<Resolved> {
     for_chat_beside(
         root,
@@ -1876,7 +1876,7 @@ pub(crate) fn for_chat_beside(
     search: &[PathBuf],
     writable: &[PathBuf],
     temps: &[PathBuf],
-    from_desktop: Option<&str>,
+    from_desktop: Option<&super::persona::DesktopAllowed>,
 ) -> Option<Resolved> {
     for_chat_on(
         root,
@@ -1902,12 +1902,12 @@ pub(crate) fn for_chat_on(
     search: &[PathBuf],
     writable: &[PathBuf],
     temps: &[PathBuf],
-    from_desktop: Option<&str>,
+    from_desktop: Option<&super::persona::DesktopAllowed>,
     image: Option<&str>,
 ) -> Option<Resolved> {
     let mut allowed = super::persona::tools_in_force_here(root, personas, Some(persona), locks);
-    if let (true, Some(digest)) = (allowed.is_empty(), from_desktop) {
-        allowed = super::persona::tools_its_desktop_allowed(root, personas, persona, locks, digest);
+    if let (true, Some(said)) = (allowed.is_empty(), from_desktop) {
+        allowed = super::persona::tools_its_desktop_allowed(root, personas, persona, locks, said);
     }
     let listed = super::persona::of(personas, Some(persona)).map_or(0, |grants| grants.tools.len());
     if allowed.is_empty() && listed > 0 && !locks.forbids_persona_tools() {
@@ -2133,6 +2133,22 @@ pub fn declared_and_allowed_here(root: &Path, persona: &str) -> (Vec<Tool>, Vec<
     let allowed =
         super::persona::tools_in_force_here(root, &policy.personas, Some(persona), &locks);
     (declared, allowed)
+}
+
+/// **What the person on this machine allowed of `persona`**, for a start of it on a runner to
+/// carry (#4071, #10140, [`super::persona::desktop_allowed_here`]), under policy: the lines
+/// allowed, and the whole list's digest where all of it is.
+pub fn desktop_allowed_here(root: &Path, persona: &str) -> super::persona::DesktopAllowed {
+    let said = super::Plane::read(root).said();
+    let Some(policy) = said.policy.or(said.unset) else {
+        return super::persona::DesktopAllowed::default();
+    };
+    super::persona::desktop_allowed_here(
+        root,
+        &policy.personas,
+        persona,
+        &super::policy::Locks::of(root),
+    )
 }
 
 /// **The digest of what the person on this machine allowed of `persona`**, for a start of it on

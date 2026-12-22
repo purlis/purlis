@@ -1218,6 +1218,7 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "acknowledge_project_presets",
             "decline_project_expects",
             "allow_persona_hosts",
+            "press_persona_line",
             "allow_sandbox_block",
             "allow_sandbox_port",
             "keep_sandbox_block",

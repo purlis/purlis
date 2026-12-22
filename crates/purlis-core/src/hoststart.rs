@@ -829,12 +829,18 @@ pub fn no_sandbox_refused(kind: ProgramKind, told: Result<bool, String>) -> Resu
 }
 
 /// **What a start from this runner's desktop says its person allowed of the chat's persona**
-/// (#4071): a runner has nobody to allow it. Only a link's start says so: a start of this
-/// machine's is held to this machine's Allow.
-fn what_its_desktop_allowed(starting: &Starting<'_>) -> Option<String> {
+/// (#4071, #10140): a runner has nobody to allow it. Only a link's start says so: a start of
+/// this machine's is held to this machine's Allow. The lines it names (1.122), and the whole
+/// list's digest, which a desktop before 1.122 names alone.
+fn what_its_desktop_allowed(
+    starting: &Starting<'_>,
+) -> Option<crate::sandbox::persona::DesktopAllowed> {
     (starting.started_by == purlis_session_protocol::auth::Scope::RemoteLink.word())
-        .then(|| starting.start.tools_allowed.clone())
-        .flatten()
+        .then(|| crate::sandbox::persona::DesktopAllowed {
+            whole: starting.start.tools_allowed.clone(),
+            lines: starting.start.tools_allowed_lines.clone(),
+        })
+        .filter(|said| !said.says_nothing())
 }
 
 /// **Whether the plane's skills reach a chat this host composes** (SK-20b, #3084): the Skill

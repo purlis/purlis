@@ -7765,6 +7765,7 @@ impl SessionHost for HostedSessions {
             first_message: named.first_message.clone(),
             without_sandbox: named.without_sandbox,
             tools_allowed: named.tools_allowed.clone(),
+            tools_allowed_lines: named.tools_allowed_lines.clone(),
             plane_skills: Some(named.plane_skills),
             // Asked about where the host leaves it out, so said only where it asks this window.
             alone: if confinement.is_some() {

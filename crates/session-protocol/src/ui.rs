@@ -631,6 +631,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "take_up_sandbox_block",
     // Widens what a persona's chats reach on this machine (#1362).
     "allow_persona_hosts",
+    // One line of a persona's Allow, or its hosts (#10139): the person's press, as Allow is.
+    "press_persona_line",
     // The person's answer to what a project declares it expects (ADR 0093): the Allow widens
     // what every chat of the project reaches here, and "Not now" is theirs to say, so no chat
     // answers the question before it is asked.
@@ -1242,6 +1244,7 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_sign_in_next",
     "pool_sign_in_paste",
     "pool_sign_in_cancel",
+    "pool_sign_in_leave",
     "pool_sign_in_type",
     "pool_sign_out",
     // The Devices view (#2052): it reads this machine's runners and links to each, so only the

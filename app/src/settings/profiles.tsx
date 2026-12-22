@@ -21,6 +21,7 @@ import {
   ControlRowHeading,
   ControlTable,
 } from "../ui/table/ControlTable";
+import { tellWritten } from "./written";
 
 /**
  * **You › Profiles** (#2034, ADR 0095): this machine's own profiles, each available in every
@@ -131,6 +132,8 @@ async function acting<T>(act: () => Promise<Done<T>>, says: (done: T) => string 
     refused: done.status === "error" ? done.error : undefined,
     said: done.status === "ok" ? says(done.data) : undefined,
   }));
+  // A profile is taken at a chat's start: Back's chat may offer to restart (`written.ts`).
+  if (done.status === "ok") tellWritten();
   await reread();
 }
 

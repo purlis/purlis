@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useShowAskedVault } from "./vaultBoxAsk";
+import { retryFollowsRestart, retryRestartRefused } from "./settings/retry";
 import { SigningSetupAsked } from "./SigningRefusal";
 import {
   memo,
@@ -7720,9 +7721,11 @@ export const PlaneView = memo(function PlaneView({
       // Its tab keeps its pin: the tab is the same, its chat in a new session.
       noteStarted(chat);
       followRestart(was, chat.session);
+      // Try again, owed after Back's restart, goes into the new run (#10002).
+      retryFollowsRestart(plane, was, chat.session);
       change((tabs) => replaceSession(tabs, was, chat.session));
     },
-    [change, followRestart, noteStarted],
+    [change, followRestart, noteStarted, plane],
   );
 
   /**
@@ -7798,6 +7801,8 @@ export const PlaneView = memo(function PlaneView({
         setOwedRestarts((owed) => owed.filter((one) => one !== session));
         setRestartNotYet((was) => withoutKey(was, session));
         setRestartTrouble((was) => ({ ...was, [session]: why }));
+        // A Try again waiting on this restart is offered again, not left owed (#10002).
+        retryRestartRefused(plane, session);
       };
       void commands
         .restartChat(plane, session, STARTING_SIZE.columns, STARTING_SIZE.rows, now)
@@ -8046,6 +8051,8 @@ export const PlaneView = memo(function PlaneView({
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
       if (said.status === "error") {
         setRestartTrouble((was) => ({ ...was, [session]: said.error }));
+        // A Try again waiting on this restart is offered again, not left owed (#10002).
+        retryRestartRefused(plane, session);
         return;
       }
       setRestartTrouble((was) => withoutKey(was, session));

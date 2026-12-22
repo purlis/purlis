@@ -102,7 +102,9 @@ fn a_tool_never_allowed_here_says_its_allow_is_a_press_apart_from_the_vault_s() 
         "{why}"
     );
     assert!(
-        why.contains("devops's hosts and tools are not allowed on this machine"),
+        why.contains(
+            "devops's tool kubectl is declared, and only this machine's Allow of that line is left"
+        ),
         "{why}"
     );
     assert!(why.contains("apart from any vault's"), "{why}");
@@ -116,15 +118,20 @@ fn a_tool_never_allowed_here_says_its_allow_is_a_press_apart_from_the_vault_s() 
     names_no_other_condition(&why);
 }
 
+/// An Allow kept before lines had states (#10138), of a list without the tool: the line waits,
+/// and is said to in the same fixed words.
 #[test]
-fn a_tool_allowed_before_its_list_changed_says_to_allow_the_list_as_it_is_now() {
+fn a_tool_allowed_before_its_list_changed_says_its_line_waits_for_the_allow() {
     let here = Here::new(Locks::none());
     program(&here.machine, "kubectl");
     super::super::local::allow_persona_hosts(&here.root, "devops", &digest_of(&[], &[], false))
         .expect("kept");
     let why = here.refusal();
-    assert!(why.contains("the list has changed since"), "{why}");
-    assert!(why.contains("allow the list as it is now"), "{why}");
+    assert!(
+        why.contains("only this machine's Allow of that line is left"),
+        "{why}"
+    );
+    assert!(why.contains("Settings › Sandbox"), "{why}");
     names_no_other_condition(&why);
 }
 
@@ -139,7 +146,7 @@ fn a_tool_policy_forbids_says_so_and_who_set_it_and_nothing_else() {
     let why = here.refusal();
     assert!(why.contains("policy forbids a persona's tools"), "{why}");
     assert!(why.contains("Locked by policy"), "{why}");
-    assert!(!why.contains("not allowed on this machine"), "{why}");
+    assert!(!why.contains("Allow of that line"), "{why}");
     names_no_other_condition(&why);
 }
 
@@ -155,7 +162,7 @@ fn a_tool_whose_program_is_nowhere_says_which_folders_were_searched() {
         )),
         "{why}"
     );
-    assert!(!why.contains("not allowed on this machine"), "{why}");
+    assert!(!why.contains("Allow of that line"), "{why}");
     names_no_other_condition(&why);
 }
 

@@ -18,7 +18,7 @@
 use std::path::Path;
 
 use super::Which;
-use crate::sandbox::persona::{self, Standing};
+use crate::sandbox::persona;
 use crate::secrets::ask::run::Bound;
 
 /// **The line Always allow writes**, as the notice shows it.
@@ -157,11 +157,11 @@ fn added(text: &str, persona: &str, line: &Line) -> Result<String, String> {
 }
 
 /// Whether nothing of `persona`'s list, as `text` says it, waits on the person here: they allowed
-/// all of it, or it asks for nothing.
+/// all of it, no line refused (#10138), or it asks for nothing.
 fn nothing_waits(root: &Path, text: &str, persona: &str) -> bool {
     persona::unjudged_in(root, text)
         .into_iter()
-        .all(|one| one.persona != persona || !one.asks() || one.standing == Standing::Allowed)
+        .all(|one| one.persona != persona || !one.asks() || one.wholly_allowed())
 }
 
 /// **Whether anything else of `persona`'s list waits on the person's Allow** (#5080): then Always

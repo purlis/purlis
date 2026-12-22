@@ -378,6 +378,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/poolprofiles.rs",
+        "LEFT_WITHIN",
+        Internal,
+        "purlis's own tuning",
+    ),
+    (
+        "app/src-tauri/src/poolprofiles.rs",
         "MOST_STOPPED_KEPT",
         Internal,
         "purlis's own tuning",

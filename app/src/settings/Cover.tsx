@@ -77,6 +77,7 @@ export function SettingsCover({
   note,
   said,
   hand,
+  back,
 }: {
   /** The target project, the window's front one; none with no project open. */
   plane?: PlaneId;
@@ -99,6 +100,9 @@ export function SettingsCover({
   said?: ReactNode;
   /** What the needs-you hand counts (`NeedsYou.tsx`): said aloud as it changes. */
   hand?: Hand;
+  /** **Back to the chat this way in came from** (#10002), while that chat is open: its words
+   *  ("Back to ‹chat›", with "in ‹project›" across projects) and what its press does. */
+  back?: { label: string; onBack: () => void };
 }) {
   const own = useRef<HTMLElement>(null);
   const { stepBackRef, hold } = useStepBackHolder();
@@ -190,6 +194,7 @@ export function SettingsCover({
                 onValueChange={(to) => onWorkspaceChange?.(to)}
               />
             )}
+            {back !== undefined && <Button onPress={back.onBack}>{back.label}</Button>}
             <Button onPress={onDone}>Done</Button>
             {note}
             {said}

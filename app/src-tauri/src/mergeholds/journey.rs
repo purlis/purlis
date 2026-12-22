@@ -760,6 +760,58 @@ fn a_queued_merge_whose_chat_did_not_come_back_after_a_restart_tells_nobody() {
     assert!(journey.holds.queued().is_empty(), "let go all the same");
 }
 
+/// #9989, 4: a request a press queued is read back after a restart with its chat's lasting id;
+/// the same chat, numbered anew, asks for it again, and the watch finds it queued for that ask.
+/// The chat is one chat by its id, so it is told the merge once.
+#[test]
+fn a_chat_that_asks_again_after_a_restart_is_told_its_queued_merge_once() {
+    use purlis_core::askoutcome::Answer as Told;
+    use purlis_core::askoutcome::PutAwayBy;
+    purlis_core::unsteered!();
+    let mut journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    journey.worked_out(number);
+    assert!(matches!(
+        journey.enqueue(number, &head).0,
+        Answer::MergeHeld { .. }
+    ));
+    journey
+        .pressed_as_the_window(number, &head)
+        .expect("the press enqueues");
+
+    // The chat comes back as number 12, and asks for the same request again.
+    journey.restarted(&[(12, SESSION_ID)]);
+    assert!(matches!(
+        journey.enqueue_by(12, number, &head).0,
+        Answer::MergeHeld { .. }
+    ));
+    super::watched_once(&journey);
+    assert_eq!(
+        journey.holds.queued()[0].chats.len(),
+        1,
+        "one chat, by its lasting id: {:?}",
+        journey.holds.queued()
+    );
+    let commit = journey.queue_merges(number);
+    super::watched_once(&journey);
+    super::watched_once(&journey);
+
+    assert_eq!(
+        journey.told_to(12, number),
+        [
+            Told::PutAway {
+                by: PutAwayBy::AlreadyQueued
+            },
+            Told::Merged {
+                base: "main".to_owned(),
+                commit: Some(commit),
+                by_queue: true,
+            }
+        ],
+        "told it merged, once"
+    );
+}
+
 /// #9957, 2: two chats asked to queue one request. The person's press of the first's queues it;
 /// the watch finds it queued for the second's ask and puts that ask away; once it merges, each
 /// chat is told so, once. Red where the second's finding took the first chat's place.

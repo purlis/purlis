@@ -2178,7 +2178,10 @@ and its tab says so (#3787).
   the app's watch of a merge ask finds it there, and is written again as a chat is named on it;
   it goes once the forge says it landed, closed or left the queue, or once the person presses
   Stop waiting where the forge no longer says. After a relaunch, only a chat open again with
-  one of the kept ids is told how it ended.
+  one of the kept ids is told how it ended. A chat with no lasting id is not kept: it is told
+  only in the run that named it, and a relaunch tells it nothing (#9989). A request found again
+  in the queue, at a new head or the same one, on the same forge, is one entry, which carries
+  the chats every earlier finding of it told, each once.
 - **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing is said in the log
   and reads as nothing queued; a request that names no valid repo, head or base is left out.
 - **Tier:** Machine, device-bound — what this machine's app saw on the forge, and not
@@ -7314,7 +7317,14 @@ down rather than read off the code.
   browser`), sorted,
   one per line): a persona's hosts reach a chat, and its tools are armed, here only while that
   digest is the one kept.
-  `changed: true` marks one seen not to match since, which grants nothing from then on. A grant made here is also listed in
+  `changed: true` marks one seen not to match since, which grants nothing from then on.
+  **Kept by line** (#10138, ADR 0067 as amended 2026-12-21), an entry also holds `"lines":
+  [{"tool", "digest", "refused"?}]`: then `digest` and `changed` are of the hosts alone (the
+  digest above with no tools), and each tool line has its own state, allowed or with `refused:
+  true` refused, bound to the SHA-256 of the line `purlis persona tool line 1`, the default line,
+  then the tool whole as above. A line with no entry, or whose digest no longer matches, waits;
+  only allowed lines are armed. An entry without `lines` is the shape before, read as every line
+  allowed while its one digest matches, and written back by line. A grant made here is also listed in
   `granted` with `"what": "persona-hosts"` and `"target": "<persona>"`;
   `dispatch_seen` — the project's `[dispatch.grants]` pairs someone at this machine allowed,
   each as `<asking> -> <target>`, absent before the first. **Only a pair in both the committed

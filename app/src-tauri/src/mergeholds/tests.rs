@@ -28,6 +28,8 @@ struct Fake {
     root: PathBuf,
     clone: PathBuf,
     open: bool,
+    /// Chats open beside chat 4, where `open` (#9989).
+    also_open: Vec<u32>,
     rate: Result<(), String>,
     holds: MergeHolds,
     read: Mutex<Result<mergehold::Read, String>>,
@@ -133,6 +135,7 @@ impl Fake {
             root,
             clone,
             open: true,
+            also_open: Vec::new(),
             rate: Ok(()),
             holds: MergeHolds::default(),
             read: Mutex::new(Ok(at(HEAD))),
@@ -216,7 +219,7 @@ impl Project for Fake {
         self.unaccepted && chat == 4
     }
     fn is_open(&self, chat: u32) -> bool {
-        self.open && chat == 4
+        self.open && (chat == 4 || self.also_open.contains(&chat))
     }
     fn allow(&self, _chat: u32) -> Result<(), String> {
         self.rate.clone()
@@ -3428,4 +3431,89 @@ fn stop_waiting_racing_a_watch_that_reads_the_merge_tells_the_chat_once() {
         }],
         "the person's Stop waiting let it go first, so only it tells"
     );
+}
+
+/// #9989, 1: a press queued a request purlis does not know as queued, so its chat is named on no
+/// request. The log says so in one line of words, each a space apart. Red where the message
+/// held a run of spaces from a wrapped string literal.
+#[test]
+fn a_queued_request_purlis_does_not_know_is_said_in_the_log_in_plain_words() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+
+    let said = logged(|| super::told_queued(&project, 4, &request_at(HEAD), &github(), Some(1)));
+
+    assert!(
+        said.contains("does not know it as queued, so the chat is not told how it ends"),
+        "{said}"
+    );
+    let message = said
+        .split_once("purlis: #12")
+        .map_or("", |(_, message)| message);
+    assert!(!message.contains("  "), "no run of spaces: {said}");
+    assert_eq!(
+        told_to_4(&project),
+        [Told::Queued {
+            base: "main".to_owned(),
+            position: Some(1),
+        }]
+    );
+}
+
+/// #9989, 2: a press answered Queued, but the forge the ask was raised on is not known, so its
+/// chat is told it is queued and named on no request. The log says so. Red where it said
+/// nothing.
+#[test]
+fn a_press_that_queued_a_request_of_no_known_forge_says_so_in_the_log() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    let queued = Told::Queued {
+        base: "main".to_owned(),
+        position: None,
+    };
+
+    let said = logged(|| super::told_pressed(&project, 4, &request_at(HEAD), queued.clone(), None));
+
+    assert!(said.contains("#12 of o/r"), "{said}");
+    assert!(said.contains("is not known"), "{said}");
+    assert_eq!(told_to_4(&project), [queued]);
+    assert!(project.holds.queued().is_empty(), "named on no request");
+}
+
+/// #9989, 4: the person's Stop waiting on a queued request that tells two chats tells each that
+/// purlis tells it nothing more, once, though it is pressed twice.
+#[test]
+fn stop_waiting_on_a_request_two_chats_were_told_of_tells_each_once() {
+    purlis_core::unsteered!();
+    let mut project = Fake::new();
+    project.also_open = vec![5];
+    for chat in [4, 5] {
+        project.holds.queue(
+            &request_at(HEAD),
+            &github(),
+            Some(super::Asker::of(&project, chat)),
+        );
+    }
+    *project.landing.lock().unwrap() = None;
+    for _ in 0..=super::UNREAD_ROUNDS {
+        assert!(super::watched_once(&project));
+    }
+    assert_eq!(waits(&project), Some(MergeWaits::QueueUnread));
+
+    super::stopped_waiting(&project, "github.com", "o/r", 12);
+    super::stopped_waiting(&project, "github.com", "o/r", 12);
+
+    assert_eq!(waits(&project), None);
+    let mut told: Vec<(u32, Told)> = project
+        .told
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(chat, outcome)| (*chat, outcome.answer.clone()))
+        .collect();
+    told.sort_by_key(|(chat, _)| *chat);
+    let no_longer = Told::NoLongerWatched {
+        base: "main".to_owned(),
+    };
+    assert_eq!(told, [(4, no_longer.clone()), (5, no_longer)]);
 }

@@ -215,7 +215,10 @@ describe("a move waiting on its profile's sign-in", () => {
     await userEvent.click(screen.getByRole("button", { name: "Choose another plan" }));
 
     expect(await screen.findByRole("button", { name: "Sign in to GitHub Copilot" })).toBeVisible();
-    await waitFor(() => expect(calls("pool_sign_in_cancel")).toEqual([{ flow: 7 }]));
+    // The strip went, so its login is left to the core (#10170): the next plan's start replaces it,
+    // and one nobody finishes is ended within minutes.
+    await waitFor(() => expect(calls("pool_sign_in_leave")).toEqual([{ flow: 7 }]));
+    expect(calls("pool_sign_in_cancel")).toEqual([]);
     expect(calls("put_away_chat_move")).toEqual([]);
   });
 

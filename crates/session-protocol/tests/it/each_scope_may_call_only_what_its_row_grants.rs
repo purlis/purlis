@@ -997,6 +997,21 @@ async fn only_the_window_or_its_hosts_relay_names_what_the_person_allowed_of_a_p
             .is_some_and(|why| why.contains("persona's tools"));
         let windows = matches!(scope, Scope::LocalUi | Scope::RemoteLink);
         assert_eq!(refused, !windows, "{scope}");
+        // And the lines allowed, one by one (1.122, #10140), on the same terms.
+        let said = client
+            .call(Command::StartProgram(Box::new(session::StartProgram {
+                tools_allowed_lines: Some(vec!["line".into()]),
+                ..session::StartProgram::of(
+                    "01J9PRJCT00000000000000000",
+                    session::ProgramKind::Harness,
+                )
+            })))
+            .await;
+        let refused = said
+            .err()
+            .and_then(|why| why.refusal().map(|refusal| refusal.why.clone()))
+            .is_some_and(|why| why.contains("persona's tools"));
+        assert_eq!(refused, !windows, "lines, {scope}");
     }
 }
 

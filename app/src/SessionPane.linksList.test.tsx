@@ -82,21 +82,28 @@ beforeEach(() => {
               shown: one.text,
               does: { does: "opens", into: "browser" },
             }
-          : files.includes(one.text)
+          : one.text.startsWith("!")
             ? {
-                kind: "file",
-                target: `/planes/one/${one.text}`,
-                shown: one.text,
-                does: { does: "opens", into: "editor-tab" },
+                kind: "issue",
+                target: `https://forge.example/o/r/pull/${one.text.slice(1)}`,
+                shown: `o/r${one.text}`,
+                does: { does: "opens", into: "browser" },
               }
-            : one.text.startsWith("ftp://")
+            : files.includes(one.text)
               ? {
-                  kind: "url",
-                  target: one.text,
+                  kind: "file",
+                  target: `/planes/one/${one.text}`,
                   shown: one.text,
-                  does: { does: "refused", reason: FTP },
+                  does: { does: "opens", into: "editor-tab" },
                 }
-              : null,
+              : one.text.startsWith("ftp://")
+                ? {
+                    kind: "url",
+                    target: one.text,
+                    shown: one.text,
+                    does: { does: "refused", reason: FTP },
+                  }
+                : null,
       );
     }
     if (cmd === "pane_link_open") return opens;
@@ -344,6 +351,28 @@ describe("Links in this pane…", () => {
     fireEvent.keyDown(await screen.findByRole("region", { name: "Plain" }), LIST_KEY_MAC);
     await new Promise((done) => setTimeout(done, 20));
     expect(screen.queryByRole("dialog", { name: "Links in this pane" })).toBeNull();
+  });
+
+  it("lists and filters a list's number by the words a person reads (#10155), as its refusal says them", async () => {
+    onAMac();
+    const term = await opened();
+    await write(term, "merged PRs 7949 and 7969");
+    press(LIST_KEY_MAC);
+    const dialog = await screen.findByRole("dialog", { name: "Links in this pane" });
+    await waitFor(() => expect(within(dialog).getAllByRole("option")).toHaveLength(2));
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: "Filter links" }), {
+      target: { value: "PR 7969" },
+    });
+    await waitFor(() => expect(within(dialog).getAllByRole("option")).toHaveLength(1));
+    const only = within(dialog).getByRole("option");
+    expect(only).toHaveAccessibleName("https://forge.example/o/r/pull/7969");
+    opens = { answer: "refused", reason: "the forge is not reachable" };
+    fireEvent.click(only);
+    const refusal = await screen.findByRole("dialog", { name: "Link not opened" });
+    expect(refusal).toHaveTextContent("PR 7969");
+    expect(refusal).not.toHaveTextContent("!7969");
+    // The core is handed its own form, never the words.
+    expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "issue", text: "!7969" });
   });
 
   it("copies the target of the row it is on with ⌘C, and not with ⌘⇧C or ⌥⌘C", async () => {

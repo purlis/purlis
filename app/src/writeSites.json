@@ -349,6 +349,11 @@
       "by": ["allowPersonaHosts"]
     },
     {
+      "at": "sandboxing.rs press_persona_line",
+      "writes": "this machine's network record",
+      "by": ["pressPersonaLine"]
+    },
+    {
       "at": "sandboxing.rs allow_project_expects",
       "writes": "this machine's network record",
       "by": ["allowProjectExpects"]

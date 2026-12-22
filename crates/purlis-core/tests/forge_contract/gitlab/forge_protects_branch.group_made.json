@@ -1,5 +1,5 @@
 {
-  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), protected_branches.md: List protected branches, for task/x, which no rule of the project's covers; projects.md: Get a single project, in the group acme (#10046); and branches.md: Get a single repository branch (protected, by a rule of the group's)",
+  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), protected_branches.md: List protected branches, for task/x, which no rule of the project's covers; projects.md: Get a single project, in the group acme (#10046); and group_protected_branches.md: List protected branches of the group acme, whose task/* rule covers task/x (#10084)",
   "exchanges": [
     {
       "call": {
@@ -44,15 +44,21 @@
         "endpoint": {
           "rest": {
             "method": null,
-            "path": "projects/acme%2Fapi/repository/branches/task%2Fx"
+            "path": "groups/acme/protected_branches?per_page=100&page=1"
           }
         },
         "fields": []
       },
       "reply": {
         "code": 0,
-        "out": "{\"name\": \"task/x\", \"merged\": false, \"protected\": true, \"default\": false, \"developers_can_push\": false, \"developers_can_merge\": false, \"can_push\": false}",
-        "err": ""
+        "out": "[{\"id\": 5, \"name\": \"task/*\", \"push_access_levels\": [{\"id\": 50, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"deploy_key_id\": null, \"user_id\": null, \"group_id\": null}], \"merge_access_levels\": [{\"id\": 51, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"user_id\": null, \"group_id\": null}], \"unprotect_access_levels\": [], \"allow_force_push\": false, \"code_owner_approval_required\": false}]",
+        "err": "",
+        "headers": [
+          [
+            "x-next-page",
+            ""
+          ]
+        ]
       }
     }
   ]

@@ -435,6 +435,9 @@ mod tests {
             waiting: false,
             cautions: None,
             refused: None,
+            hosts_allowed: None,
+            hosts_digest: None,
+            lines: None,
         }
     }
 
