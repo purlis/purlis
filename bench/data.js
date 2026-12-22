@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797932671196,
+  "lastUpdate": 1797934118641,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83622,6 +83622,48 @@ window.BENCHMARK_DATA = {
             "value": 102.227935,
             "unit": "ms",
             "extra": "median of 5 runs: 101.348, 101.667, 102.228, 102.351, 103.740 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9cc48820bf8d8acc097d5b3b6f86bb66a78d66e4",
+          "message": "Protocol 1.4: fill the chat state fields and bound what the host passes on (Refs #10130) (#10169)\n\n* Protocol 1.4's state fields and bounds: tests, against stubs to be reverted (Refs #10130)\n\nThe tests are to be seen red for their own reasons before the implementation lands: a 1.3\nphone is sent a chat again where only a 1.4 field moved, a Chat state that is not one of\nADR 0121's eight is passed on, a window's strings reach a phone unclipped, a computer name of\nonly hidden characters is told as Phone and a failed read of it is kept, and the page tells\nthe window's Rust side no chat's state. This commit stubs each of those; the next puts the\nimplementation back.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC7Y1RN9YTW9AAKDXW4C3ZP\nPurlis-Persona: steward\n\n* Protocol 1.4's state fields and bounds: a persona's name is optional in the view tests, and the new command is listed as no settings write (Refs #10130)\n\nStill against the stubs, so the host's tests are seen red.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC7Y1RN9YTW9AAKDXW4C3ZP\nPurlis-Persona: steward\n\n* Protocol 1.4's state fields and bounds: the implementation back (Refs #10130)\n\nReverts the stubs the tests were seen red against: the window keeps the state the page worked out, the host keeps only the eight words and clips every string, a computer's name is read when the route is built and read again after a failed read, and a change only a 1.4 field holds is not sent to a 1.3 phone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC7Y1RN9YTW9AAKDXW4C3ZP\nPurlis-Persona: steward\n\n* Protocol 1.4's state fields and bounds: a turn's end tells a paired phone the chats' states, once, in the window's cost baseline (Refs #10130)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC7Y1RN9YTW9AAKDXW4C3ZP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T09:20:52Z",
+          "tree_id": "66bb9c70282c4df66ba874a857a87c715b13dd58",
+          "url": "https://github.com/purlis/purlis/commit/9cc48820bf8d8acc097d5b3b6f86bb66a78d66e4"
+        },
+        "date": 1797934094924,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6833849999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.675, 0.678, 0.683, 0.712, 0.715 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3867945,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.231, 16.351, 16.387, 16.720, 16.752 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6343155,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.279, 101.400, 101.634, 101.970, 102.015 ms"
           }
         ]
       }
