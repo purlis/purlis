@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797897493537,
+  "lastUpdate": 1797899794838,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -41914,6 +41914,126 @@ window.BENCHMARK_DATA = {
             "value": 126,
             "unit": "ms",
             "extra": "median of 10 switches: 136, 125, 143, 133, 126, 126, 123, 121, 106, 128 ms; worst 143 ms; commit f7f0949b6c1341782a486a39abff8af7cd214d50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d6774c2eaad3bcc3b590ffb285deecaec34d2187",
+          "message": "Lists of numbers link in a pane, also inside emphasis: CI and review fixes (#10155, #10172) (#10194)\n\n* Every number of a list links in a pane: chats 125, 719, 582 and PRs 7949, 7969 (#10155)\n\nA list's word (chat, issue, PR, MR, pull or merge request) gives each number\nafter it a candidate of its own, handed to the core as chat N, #N or !N. The\ncore's issue reader opens !N as the pull or merge request's own page. A list\na harness wraps onto its next line goes on there (ADR 0132 as amended).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC3ZK5HZ9TPN3N4FZS3RTPK\nPurlis-Persona: steward\n\n* A count's word opens no list: 3 PRs 2 days ago links nothing (#10155)\n\nFrom the code review: a list word right after a number and a blank is a count.\nAdds the negatives, and a wrapped test for a separator at the pane's edge.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC3ZK5HZ9TPN3N4FZS3RTPK\nPurlis-Persona: steward\n\n* A link inside Markdown's emphasis links only its words: _chat 641_, _#7819_, chats **125**, **719** (#10172)\n\n_ counts as emphasis only at a word's edge, as CommonMark's flanking rules\nread it, so snake_case_7, foo_#12 and a_chat 5 still link nothing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACB3YT3E77GM3C8SB1M3YJX\nPurlis-Persona: steward\n\n* Move issue's tests to issue/tests.rs, as CONTRIBUTING's Where tests live asks (#10155)\n\nA move alone: no test's name or body changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACB3YT3E77GM3C8SB1M3YJX\nPurlis-Persona: steward\n\n* A list's word after a number links again; a sentence under a list is not its (#10155)\n\nOnly a plural word after a bare number is a count: 3 PRs and 2 chats open\nno list, while see #10155 chat 641, at 17:01 chat 641 and issue 10155\nPR 10158 link as they did before #10158. A row that opens with one number\nand a word (2026 was ...) under chats 125, 719, no longer goes on with the\nlist, unless the list's last line ended with and, or or &.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACB3YT3E77GM3C8SB1M3YJX\nPurlis-Persona: steward\n\n* A request list's #N opens the request; a list's number shows as written (#10155)\n\nReview fixes on #10158:\n- In a PR or MR list, #N is handed to the core as the request (!N), so\n  MRs #12, #14 opens /-/merge_requests/ on GitLab. A #N outside any\n  list is still an issue's.\n- listedIn is the one place a list's numbers become candidates;\n  candidatesOf uses it too, and its unused from is gone.\n- The list kind is request in the pane, as in the core, whose\n  page(..., request: bool) takes a Numbered enum.\n- The links list's filter and a refusal show PR 7949, not !7949.\n- goingOn is commented step by step, long comments are wrapped, and\n  ADR 0132 lists its amendments with the stock sentence.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACB3YT3E77GM3C8SB1M3YJX\nPurlis-Persona: steward\n\n* Pane-link tests build #N so the colour guard reads no issue's number as a colour (#10155)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAD486TZ2STJVA4CS4FP532F\nPurlis-Persona: steward\n\n* The links list and the terminal menu keep a list number's words, PR 7969, not the core's !7969 (#10155)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAD486TZ2STJVA4CS4FP532F\nPurlis-Persona: steward\n\n* A pane reads a long line in linear time: _ runs, counts and lists side by side; a list goes on past emphasised numbers (#10155)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAD486TZ2STJVA4CS4FP532F\nPurlis-Persona: steward\n\n* pr 12 and mr 12 open the request as PR 12 does; a number opening a path's words stays the path's (#10155)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAD486TZ2STJVA4CS4FP532F\nPurlis-Persona: steward\n\n* Paths are read past addresses and lists in one pass; the word's-edge lookbehind carries its own lookahead (#10155)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAD486TZ2STJVA4CS4FP532F\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T23:00:34Z",
+          "tree_id": "5b205d100026f85c368f50b14c7e02b827b781c8",
+          "url": "https://github.com/purlis/purlis/commit/d6774c2eaad3bcc3b590ffb285deecaec34d2187"
+        },
+        "date": 1797899776900,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 42, 41, 37, 39, 43, 42, 39, 40, 41 ms; worst 51 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 44, 44, 46, 43, 43, 44, 43, 43, 43 ms; worst 53 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 51, 52, 51, 50, 59, 51, 52, 51, 47 ms; worst 59 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 53, 51, 46, 51, 67, 49, 45, 51, 50 ms; worst 67 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 45, 42, 41, 41, 41, 50, 40, 40 ms; worst 50 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 317,
+            "unit": "ms",
+            "extra": "median of 10 switches: 317, 323, 311, 323, 320, 317, 313, 316, 305, 336 ms; worst 336 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 47, 41, 45, 45, 45, 42, 46, 47, 45 ms; worst 47 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 125.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 125, 118, 136, 126, 118, 123, 128, 126, 114 ms; worst 136 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 38, 41, 37, 38, 42, 39, 40, 37 ms; worst 46 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 40, 38, 36, 40, 39, 39, 39, 39, 41 ms; worst 41 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 38, 44, 43, 42, 46, 43, 43, 41, 45 ms; worst 47 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 49, 42, 41, 39, 43, 39, 43, 44, 41 ms; worst 57 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 35, 43, 41, 44, 38, 49, 37, 47, 57 ms; worst 57 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 259.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 271, 264, 258, 255, 260, 260, 283, 255, 254, 259 ms; worst 283 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 42, 40, 47, 44, 41, 38, 47, 71, 43 ms; worst 71 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 124,
+            "unit": "ms",
+            "extra": "median of 10 switches: 123, 126, 125, 122, 137, 116, 119, 125, 127, 121 ms; worst 137 ms; commit d6774c2eaad3bcc3b590ffb285deecaec34d2187, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
