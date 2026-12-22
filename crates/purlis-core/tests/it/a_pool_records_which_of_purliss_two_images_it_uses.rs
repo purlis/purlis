@@ -24,6 +24,18 @@ fn runners_file(config: &std::path::Path) -> std::path::PathBuf {
     dir.join(purlis_core::machine::RUNNERS_FILE)
 }
 
+/// Writes `runners.json` under `config`, this user's alone as purlis keeps it: one others may
+/// read is refused before its rows are.
+fn seed(config: &std::path::Path, file: &serde_json::Value) {
+    let path = runners_file(config);
+    std::fs::write(&path, file.to_string()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
 /// The row `runners.json` keeps for pool `first`.
 fn row_of(config: &std::path::Path) -> serde_json::Value {
     let text = std::fs::read_to_string(runners_file(config)).unwrap();
@@ -64,16 +76,14 @@ fn a_pool_that_builds_code_is_kept_and_read_back_as_one() {
 fn a_row_written_before_it_is_of_the_runner_image() {
     purlis_core::unsteered!();
     let config = tempfile::tempdir().unwrap();
-    std::fs::write(
-        runners_file(config.path()),
-        serde_json::json!({
+    seed(
+        config.path(),
+        &serde_json::json!({
             "version": 1,
             "pools": [{"name": "first", "kind": "docker", "image": IMAGE}],
             "runners": [],
-        })
-        .to_string(),
-    )
-    .unwrap();
+        }),
+    );
 
     let pools = runners::pools(config.path()).unwrap();
     assert_eq!(pools[0].image_kind(), Kind::Runner);
@@ -83,18 +93,17 @@ fn a_row_written_before_it_is_of_the_runner_image() {
 fn a_kind_purlis_does_not_write_is_refused() {
     purlis_core::unsteered!();
     let config = tempfile::tempdir().unwrap();
-    std::fs::write(
-        runners_file(config.path()),
-        serde_json::json!({
+    seed(
+        config.path(),
+        &serde_json::json!({
             "version": 1,
             "pools": [{"name": "first", "kind": "docker", "image": IMAGE, "imageKind": "gpu"}],
             "runners": [],
-        })
-        .to_string(),
-    )
-    .unwrap();
+        }),
+    );
 
-    assert!(runners::pools(config.path()).is_err());
+    let why = runners::pools(config.path()).unwrap_err().to_string();
+    assert!(why.contains("is not as purlis writes it"), "{why}");
 }
 
 #[test]

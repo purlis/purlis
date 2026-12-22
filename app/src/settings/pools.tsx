@@ -557,8 +557,8 @@ export function PoolImageChoice({
       {wanted !== now && (
         <>
           <p className="ui-setting-help ui-text-secondary">
-            New chats start on a new runner, where they ask you to sign in. Chats running now
-            finish on the old one.
+            New chats start on a new runner, where they ask you to sign in. Chats running now finish
+            on the old one.
           </p>
           <ButtonRow size="sm">
             <Button
