@@ -1081,6 +1081,39 @@ pub fn key_id_of(token: &ChatToken) -> String {
     SpoolKey::of(token).id()
 }
 
+/// What the name of a chat's read-here folder is derived from its spool key under (#9961): a
+/// label of its own, so the name is never a key's id nor any line's MAC.
+const READ_HERE_LABEL: &[u8] = b"purlis read-here folder v1";
+
+impl SpoolKey {
+    /// The name of the read-here folder of the chat this key is issued to: 32 hex characters
+    /// of an HMAC under the key, so only what holds the chat's token, or the key the host
+    /// keeps, can name it.
+    fn read_here_folder(&self) -> String {
+        crate::extension::hex(&mac_over(&self.0, &[READ_HERE_LABEL]))[..32].to_owned()
+    }
+}
+
+/// **The name of the folder `token`'s chat keeps its read-here lines in** (#9961,
+/// [`crate::secrets::readherespool`]), derived from its spool key as its spool lines are.
+pub fn read_here_folder_of(token: &ChatToken) -> String {
+    SpoolKey::of(token).read_here_folder()
+}
+
+/// **Every read-here folder the keys `keys.json` in `dir` holds name** (#9961): each with the
+/// chat the key was issued to and the key's id, which a line in that folder must be signed
+/// under ([`checks_as`]). Read under no lock, as [`checks_as`] reads it.
+pub fn read_here_folders(dir: &Path) -> io::Result<Vec<(u32, String, String)>> {
+    Ok(read_keys(dir)?
+        .keys
+        .iter()
+        .filter_map(|held| {
+            let key = key_of(&held.key)?;
+            Some((held.chat, held.id.clone(), key.read_here_folder()))
+        })
+        .collect())
+}
+
 /// **The highest number of chat `chat`'s queued dispatch messages under key `id` that the app
 /// has delivered** (#3902): 0 where none was, the key is not held, or `keys.json` does not
 /// read. A sender numbers past it, and the app refuses a message at or below it. Read under no

@@ -246,3 +246,128 @@ fn a_line_carries_at_most_its_named_limit_of_key_names_and_each_within_a_key_nam
     let edge = "K".repeat(crate::secrets::needs::MOST_KEY_BYTES);
     assert_eq!(names_told(&[long, edge.clone()]), [edge]);
 }
+
+/// A project whose app issued chat 7 its token and is gone: the hook socket is the project's own,
+/// `.purlis/app/hooks.sock`, nothing listens on it, and the chat's read-here folder is made, as
+/// the host makes it before the chat starts (#9961).
+fn no_app_listening(
+    root: &Path,
+) -> (
+    Vec<(String, String)>,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    use crate::hookwire::{ChatToken, spool};
+    let app = root.join(".purlis/app");
+    std::fs::create_dir_all(&app).unwrap();
+    let socket = app.join("hooks.sock");
+    let token = ChatToken::from("7a".repeat(32).as_str());
+    spool::remember(&spool::dir_for(&socket), 7, &token).unwrap();
+    let folder = crate::secrets::readherespool::folder_for(&socket, &token).unwrap();
+    crate::secrets::readherespool::ready(&folder).unwrap();
+    let env = vec![
+        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        (crate::hookwire::SANDBOXED_ENV.to_owned(), "1".to_owned()),
+        (
+            crate::hookwire::SOCKET_ENV.to_owned(),
+            socket.display().to_string(),
+        ),
+        (crate::hookwire::CHAT_ENV.to_owned(), "7".to_owned()),
+        (
+            crate::hookwire::TOKEN_ENV.to_owned(),
+            token.expose().to_owned(),
+        ),
+    ];
+    (env, socket, folder)
+}
+
+#[test]
+fn a_secret_exec_while_no_app_listens_leaves_a_line_the_app_reads_on_its_next_read() {
+    use crate::secrets::readherespool::{Heard, drain};
+    let project = project();
+    let (env, socket, folder) = no_app_listening(project.path());
+    let ctx = chat_ctx(project.path(), &env);
+    let req = Request {
+        vault: "team".into(),
+        env: vec!["X=TOKEN".into()],
+        file: vec!["KUBE=KUBECONFIG".into()],
+        command: sh(r#"test -n "$X" && echo local"#),
+        ..Request::default()
+    };
+    let mut rec = Rec::default();
+    assert_eq!(exec::exec(&ctx, &req, &mut rec), 0, "{:?}", rec.said);
+    assert_eq!(String::from_utf8_lossy(&rec.out), "local\n");
+    assert_eq!(
+        std::fs::read_dir(&folder).unwrap().count(),
+        1,
+        "the line is kept for the app"
+    );
+
+    let mut heard = Vec::new();
+    drain(&socket, &mut |item| heard.push(item)).unwrap();
+    assert_eq!(
+        heard,
+        [Heard::Claim(crate::hookwire::VaultReadHereAsk {
+            chat: 7,
+            vault: "team".into(),
+            keys: vec!["KUBECONFIG".into(), "TOKEN".into()],
+        })]
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "read once");
+}
+
+#[test]
+fn a_value_never_reaches_the_read_here_spool() {
+    let project = project();
+    let (env, _socket, folder) = no_app_listening(project.path());
+    let ctx = chat_ctx(project.path(), &env);
+    let req = Request {
+        vault: "team".into(),
+        // A value pasted where a key belongs, beside the real keys.
+        env: vec![
+            "X=TOKEN".into(),
+            format!("Y={TOKEN}"),
+            "Z=ghp/live+s3cret==".into(),
+        ],
+        file: vec!["KUBE=KUBECONFIG".into()],
+        command: sh("true"),
+        ..Request::default()
+    };
+    let mut rec = Rec::default();
+    let _ = exec::exec(&ctx, &req, &mut rec);
+    let kept: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(kept.len(), 1, "{:?}", rec.said);
+    for text in &kept {
+        for value in [TOKEN, "k8s-s3cret", "apiVersion", "ghp/live", "s3cret=="] {
+            assert!(!text.contains(value), "{value} in {text}");
+        }
+    }
+}
+
+#[test]
+fn an_app_that_listens_and_refuses_the_line_has_nothing_kept() {
+    let project = project();
+    let (_dir, _reading, env) = an_app_answering(
+        Box::new(|_, _, writer| not_answered(writer)),
+        Box::new(|_, _| crate::hookwire::Answer::No {
+            why: "refused".into(),
+        }),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (_, socket, folder) = no_app_listening(project.path());
+    let ctx = chat_ctx(project.path(), &env);
+    assert!(!read_here_where(
+        &ctx,
+        "team",
+        &["TOKEN".to_owned()],
+        &|| crate::secrets::setup::Sandboxed::Yes
+    ));
+    // The app said no: nothing is kept to be read as if it had been away, here or anywhere.
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    let mut heard = Vec::new();
+    crate::secrets::readherespool::drain(&socket, &mut |item| heard.push(item)).unwrap();
+    assert!(heard.is_empty(), "{heard:?}");
+}

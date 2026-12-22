@@ -9152,6 +9152,41 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 - **Git:** gitignored (under `/.charter/`). A sandboxed chat is denied reading and writing the
   whole `spool/` directory (ADR 0067 §5's integrity class, V63).
 
+### `read-here/<folder>/`
+- **Format:** a folder per chat start, beside `app/`, where a sandboxed chat keeps the line it
+  tells the app before it reads a vault in its own process (`VaultReadHere`, #9897) while no app
+  listens on its hook socket (#9961, ADR 0067 as amended 2026-12-22). `<folder>` is 32 hex
+  characters of HMAC-SHA256, under the chat's spool key (as `keys.json` holds it), of the label
+  `purlis read-here folder v1`: only the chat's token or that key names it. One file per line:
+  `<seq>.json`, `<seq>` in 20 digits from the one after the highest name there, holding
+  `{"v": 1, "seq": <n>, "key": "<16 hex>", "line": "<the VaultReadHereAsk, as JSON text>",
+  "mac": "<64 hex>"}` and a newline. `mac` is the spool's own MAC under that key over the chat
+  number, `seq` and `key`, then `purlis read-here line v1` and a newline, then `line`'s bytes.
+  A line holds the chat's number, the vault and key names only, never a value: at most 64 names,
+  each a key name the vault holds as the chat reads it (a name it does not hold may be a value
+  pasted where a key belongs, so it is left out). At most 32 names in a folder, each file at most
+  16 KiB.
+- **Status:** **internal** — written by `purlis secret exec` in a sandboxed chat of the same
+  build, read by the app.
+- **Tier:** Clone state, transient — each line is removed as the app reads it, at the next open
+  of the project and each time the app hears from a chat; a folder no key in `app/spool/keys.json`
+  names is removed once it is an hour old.
+- **Written by:** `purlis_core::secrets::readherespool::append`, from the chat's own process,
+  making each file exclusively (mode 0600) and writing it once; nothing past the bounds. The
+  session host makes the chat's folder (mode 0700, and `read-here/` with it) as it starts the
+  chat (`hoststart`), since the chat may make nothing above it. **Only beside a project's own
+  socket** (`<state>/app/hooks.sock`): beside a fallback socket nothing is kept.
+- **Read by:** `purlis_core::secrets::readherespool::drain`, from `vaults::read_here_kept` in the
+  app, which writes each line in its log as what the chat reported. A file is a line only where
+  its folder is named by a key `keys.json` holds, its key is that chat's, its MAC checks and its
+  line names that chat; anything else is removed and said. No more than 32 lines of a folder are
+  read, each at most 16 KiB; a file that does not read is left for a minute, then removed.
+- **Git:** gitignored (under `/.charter/`). Every sandboxed chat is denied reading and writing
+  the whole `read-here/` folder (ADR 0067 §5's integrity class), and its own `<folder>` alone is
+  given back after that denial: to read, make a file and write it, never to remove or rename one
+  where the profile can say so. Claude Code's own sandbox denies the folder to reads and names the
+  chat's own in `allowRead` and `allowWrite`.
+
 ### `app/spool/<n>.jsonl`
 - **Format:** the spool of a build before #983: JSON lines, one per hook line, each the object
   a `<key>.<seq>.json` file holds now, appended to one file per chat under a lock on it.

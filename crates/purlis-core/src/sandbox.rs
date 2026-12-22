@@ -6156,6 +6156,10 @@ pub struct At<'a> {
     pub cwd: Option<&'a Path>,
     /// The socket its hooks report on, where the app listens on one.
     pub hook_socket: Option<&'a Path>,
+    /// **Its own read-here folder** (#9961, [`crate::secrets::readherespool`]): the one folder of
+    /// the read-here spool its sandbox lets it write, made by the start before it runs. None
+    /// where it has no token or its socket is not the project's own.
+    pub read_here: Option<&'a Path>,
     /// What [`Applied::confine`] started for it.
     pub confinement: Option<&'a Confinement>,
     /// Whether an administrator's policy forbids starting a chat without the sandbox

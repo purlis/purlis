@@ -2678,7 +2678,11 @@ impl Hooks {
             let dir = purlis_core::hookwire::spool::dir_for(&socket);
             let root = plane.root().to_path_buf();
             let events = Arc::clone(&events);
+            let socket = socket.clone();
             watching_spools(move |chat| {
+                // And the chats' read-here lines, kept while no app listened (#9961): this
+                // app's log, not the event log, so read whoever holds that.
+                crate::vaults::read_here_kept(&root, &socket);
                 let held = events
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -3636,6 +3640,9 @@ impl Hooks {
     /// socket and writes the log, so this does nothing.
     pub fn drain_spool(&self) {
         let Some(socket) = &self.socket else { return };
+        // The chats' read-here lines, kept while no app listened (#9961), go to this app's log
+        // wherever the event log is written, so they are read here either way.
+        crate::vaults::read_here_kept(self.plane.root(), socket);
         let events = self
             .events
             .lock()
@@ -3663,6 +3670,8 @@ impl Hooks {
         // What its sandbox refused again within the minute is told as it ends.
         tell_repeats(&self.throttle, &self.repeated, |t| t.repeats_of(chat));
         let Some(socket) = &self.socket else { return };
+        // Its read-here lines (#9961) before its spool keys go, which name its folder.
+        crate::vaults::read_here_kept(self.plane.root(), socket);
         let events = self
             .events
             .lock()

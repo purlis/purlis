@@ -212,6 +212,7 @@ fn files_and_egress_are_enforced_by_the_wrap(harness: Harness) {
             &At {
                 cwd: Some(&project.root),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,

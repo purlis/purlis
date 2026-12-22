@@ -339,11 +339,13 @@ fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
 /// log then has a line for it, naming the chat, the vault and `keys`, never a value; the chat's
 /// own process cannot write that log.
 ///
-/// **When it is said.** Only where an app listens on the chat's socket and did not take the
-/// exec: an app that has not yet set up what runs one, or one older than the line, which
-/// refuses it. Where no app listens nothing is said, as nothing can be, and the chat's process
-/// cannot keep it for later either: its sandbox denies the spool a hook line is kept in
-/// (`hookwire::deliver_armed`). So that case still has no line (#9961).
+/// **When it is said.** Where an app listens on the chat's socket and did not take the exec:
+/// an app that has not yet set up what runs one, or one older than the line, which refuses it.
+/// **Where no app listens, it is kept for later** (#9961): in the chat's own read-here folder
+/// ([`super::readherespool`]), the one folder its sandbox grants it for this, signed with its
+/// token's spool key, and the app logs it on its next read of that spool. An app that answers
+/// and refuses the line has it refused: nothing is kept then. Every other hook line a sandboxed
+/// chat's process misses stays lost, as `hookwire::deliver_armed` says (#7178).
 ///
 /// Only in a sandboxed chat: by its mark, or, where the mark is gone, by where this process
 /// runs ([`super::setup::sandboxed_chat`]), as [`forwarded`] judges it. The person's terminal,
@@ -403,18 +405,51 @@ pub(crate) fn read_here_where(
     if !crate::sandbox::chat_is_sandboxed_in(&env) && located() == super::setup::Sandboxed::No {
         return false;
     }
-    let Ok(mut asking) = Asking::on(Path::new(&socket), ChatToken::read(&env)) else {
-        return false;
-    };
-    let line = Ask::VaultReadHere(VaultReadHereAsk {
+    let token = ChatToken::read(&env);
+    let read = VaultReadHereAsk {
         chat,
         vault: vault.to_owned(),
         keys: names_told(keys),
-    });
-    matches!(
-        asking.ask(&line, A_READ_HERE_TAKES_AT_MOST),
-        Ok(crate::hookwire::Answer::Said { .. })
-    )
+    };
+    let line = Ask::VaultReadHere(read.clone());
+    let asked = Asking::on(Path::new(&socket), token.clone())
+        .and_then(|mut asking| asking.ask(&line, A_READ_HERE_TAKES_AT_MOST));
+    match asked {
+        Ok(crate::hookwire::Answer::Said { .. }) => true,
+        // The app is there and said no: nothing is kept to be read as if it had been away.
+        Ok(_) => false,
+        Err(_) => {
+            kept_for_the_app(ctx, Path::new(&socket), token.as_ref(), read);
+            false
+        }
+    }
+}
+
+/// **`read`, which no app listening on `socket` heard, kept in this chat's read-here folder**
+/// for the app's next read (#9961, [`super::readherespool`]). Only with the chat's token, which
+/// names the folder and signs the line, and only where the socket is the project's own. A line
+/// that cannot be kept is lost, as it was before, and the command goes on: the read is the
+/// command's, and nothing about it waits on the log.
+///
+/// **Only the names the vault holds are kept** ([`names_the_vault_holds`]), as the app names only
+/// those of a line it hears: a name the chat was given may be a value pasted where a key belongs,
+/// and a file on disk keeps it where a line on the socket does not. Where the vault's names
+/// cannot be read here, none is kept, and the line still says which vault was read.
+#[cfg(unix)]
+fn kept_for_the_app(
+    ctx: &Ctx,
+    socket: &Path,
+    token: Option<&crate::hookwire::ChatToken>,
+    mut read: crate::hookwire::VaultReadHereAsk,
+) {
+    let Some(token) = token else {
+        return;
+    };
+    let Some(folder) = super::readherespool::folder_for(socket, token) else {
+        return;
+    };
+    read.keys = names_the_vault_holds(ctx, &read.vault, &read.keys).0;
+    let _ = super::readherespool::append(&folder, token, &read);
 }
 
 /// Where there is no unix socket there is no app to tell.

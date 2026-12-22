@@ -1089,6 +1089,7 @@ fn compose_probe(
         &crate::sandbox::At {
             cwd: Some(&cwd),
             hook_socket: None,
+            read_here: None,
             confinement: Some(&confinement),
             no_opt_out: false,
             purlis: applied.wrap_program(),
@@ -1402,6 +1403,29 @@ pub fn compose_ready(
     let socket = starting
         .reporting
         .map(|reporting| PathBuf::from(&reporting.socket));
+    // **Its own read-here folder** (#9961): where a sandboxed chat's read of a vault in its own
+    // process is kept while no app listens, named by its token and the one folder of that spool
+    // its sandbox lets it write. Made here, owner-only, since the chat may make nothing above it.
+    // One that cannot be made is left out of its sandbox, and such a line is lost, as before.
+    #[cfg(not(unix))]
+    let read_here: Option<PathBuf> = None;
+    #[cfg(unix)]
+    let read_here = sandbox.and(starting.reporting).and_then(|reporting| {
+        let token = crate::hookwire::ChatToken::from(reporting.token.as_str());
+        let folder =
+            crate::secrets::readherespool::folder_for(Path::new(&reporting.socket), &token)?;
+        match crate::secrets::readherespool::ready(&folder) {
+            Ok(()) => Some(folder),
+            Err(why) => {
+                tracing::warn!(
+                    "purlis: chat {}'s read-here folder was not made ({why}); a vault read it \
+                     makes in its own process while no app listens leaves no line",
+                    starting.number
+                );
+                None
+            }
+        }
+    });
     let (program, args, wrapped) = match sandbox {
         Some(applied) => {
             let line = applied.line(
@@ -1414,6 +1438,7 @@ pub fn compose_ready(
                 &crate::sandbox::At {
                     cwd: Some(&cwd),
                     hook_socket: socket.as_deref(),
+                    read_here: read_here.as_deref(),
                     confinement: confinement.as_ref(),
                     no_opt_out: false,
                     // purlis's own program as the start checked it (#1040).
