@@ -232,6 +232,10 @@ pub struct PoolSetupShown {
     /// reads this once it is on `main`.
     #[specta(optional)]
     pub pool_state: Option<PoolSetupPoolState>,
+    /// **The machine the pool's runner is on, or is made on** (#9925): `this Mac` (or `this
+    /// machine`), or the host of a pool on another machine, for the Pool step to name.
+    #[specta(optional)]
+    pub machine: Option<String>,
 }
 
 /// **A pool's state, as the status bar reads it** (#7191): `unreachable`, `refused`,
@@ -284,6 +288,7 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
         fingerprint: key.fingerprint.clone(),
     };
     PoolSetupShown {
+        machine: Some(setup.machine.clone()),
         pool: setup.pool.clone(),
         name,
         noticed,
@@ -1650,34 +1655,15 @@ pub async fn pool_setup_pool(name: String) -> Result<(), String> {
     }
 }
 
-/// **Add a pool** (#6256): starts a new pool's setup, unless one was started and not finished.
-/// `true` where setup goes on with that one, for the tab to say so with Start over.
+/// **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
+/// left unfinished; a pool such a setup made is offered on its own row in Pools.
 #[tauri::command]
 #[specta::specta]
-pub async fn pool_setup_add() -> Result<bool, String> {
+pub async fn pool_setup_add() -> Result<(), String> {
     #[cfg(unix)]
     {
         crate::answer("pool_setup_add", "starting a new pool", || {
-            purlis_core::poolsetup::start_adding(&config_root()?)
-                .map(|found| found == purlis_core::poolsetup::Adding::Continuing)
-                .map_err(|why| why.to_string())
-        })
-        .await
-    }
-    #[cfg(not(unix))]
-    {
-        Err(crate::dockerpools::NOT_HERE.to_owned())
-    }
-}
-
-/// **Start over** (#6256): forgets the unfinished setup, and keeps any pool it made.
-#[tauri::command]
-#[specta::specta]
-pub async fn pool_setup_start_over() -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        crate::answer("pool_setup_start_over", "starting over", || {
-            purlis_core::poolsetup::start_over(&config_root()?).map_err(|why| why.to_string())
+            purlis_core::poolsetup::start_adding(&config_root()?).map_err(|why| why.to_string())
         })
         .await
     }
@@ -1775,7 +1761,7 @@ pub struct PoolSetupProfileSize {
     pub in_use: bool,
 }
 
-/// A limit a profile is over.
+/// A limit a profile, or a workspace's code (#9925), is over.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PoolSetupOver {
     /// The limit's key, as `pool_limit_set` takes it.
@@ -1822,6 +1808,18 @@ fn older_runner_way(config: &std::path::Path, pool: &str) -> OlderRunner {
         Some(_) => OlderRunner::OwnImage,
         None => OlderRunner::Cluster,
     }
+}
+
+/// **Which of purlis's two images pool `pool` uses** (#9610): the runner image where it is not
+/// kept here.
+#[cfg(unix)]
+fn kind_of(config: &std::path::Path, pool: &str) -> purlis_core::runnerimage::Kind {
+    purlis_core::runners::pools(config)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|one| one.name() == pool)
+        .map(|one| one.image_kind())
+        .unwrap_or_default()
 }
 
 /// This machine's profiles against pool `pool`'s limits (#4482).
@@ -1895,6 +1893,74 @@ pub async fn pool_setup_sizes(
         let _ = (root, pool);
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
+}
+
+/// **This workspace's largest clone against pool `pool`'s limit** (#9925), Try it's: the clone
+/// of `workspace`, or of the project's first workspace where the tab is filed in none, whose refs
+/// reach the most, and, where that is over the pool's Largest code sent to a runner, the limit
+/// hit. None where the project has no workspace or no clone. It changes nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_setup_code_size(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    pool: String,
+    workspace: Option<String>,
+) -> Result<Option<PoolSetupCodeSize>, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    #[cfg(unix)]
+    {
+        crate::answer("pool_setup_code_size", "measuring your code", move || {
+            let Some((workspace, _)) = workspace_to_try(&root, workspace.as_deref()) else {
+                return Ok(None);
+            };
+            let Some(largest) = purlis_core::poolsetup::codesize::largest_clone(&root, &workspace)
+                .map_err(|why| why.to_string())?
+            else {
+                return Ok(None);
+            };
+            let over = purlis_core::poolsetup::codesize::over_the_limit(
+                &config_root()?,
+                &pool,
+                largest.mib,
+            )
+            .map_err(|why| why.to_string())?;
+            Ok(Some(PoolSetupCodeSize {
+                workspace,
+                clone: largest.clone,
+                mib: small(largest.mib),
+                limit_mib: over.as_ref().map(|hit| small(hit.in_force)),
+                over: over.map(|hit| PoolSetupOver {
+                    key: hit.limit.limit().key.to_owned(),
+                    said: hit.said(),
+                    raise_to: hit.suggested.map(small),
+                    older_runner: None,
+                }),
+            }))
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (root, pool, workspace);
+        Err(crate::dockerpools::NOT_HERE.to_owned())
+    }
+}
+
+/// **A workspace's largest clone against a pool's limit** (#9925): a send checks each clone on
+/// its own, so the largest is the one named, with the limit it is over, where it is.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupCodeSize {
+    /// The workspace measured.
+    pub workspace: String,
+    /// Its largest clone, by name.
+    pub clone: String,
+    /// What that clone's refs reach, in MiB: the most a send of its whole history carries.
+    pub mib: u32,
+    /// The pool's Largest code sent to a runner in force, where `mib` is over it.
+    pub limit_mib: Option<u32>,
+    /// The pool's Largest code sent to a runner, where `mib` is over it.
+    pub over: Option<PoolSetupOver>,
 }
 
 /// **What Sign-ins' button runs, by hand, for the profiles ticked** (#4718, #5174, Q30): `adding`
@@ -1993,15 +2059,18 @@ pub async fn pool_setup_runner_update(
 ) -> Result<RunnerUpdate, String> {
     #[cfg(unix)]
     {
-        let way = crate::answer(
+        let (way, kind) = crate::answer(
             "pool_setup_runner_update",
             "reading what the pool's runner is made from",
-            move || Ok::<_, String>(older_runner_way(&config_root()?, &pool)),
+            move || {
+                let config = config_root()?;
+                Ok::<_, String>((older_runner_way(&config, &pool), kind_of(&config, &pool)))
+            },
         )
         .await?;
         // Only a pool the window can move asks the release anything.
         let offered = match way {
-            OlderRunner::Move => crate::poolfollow::image_offered(&app).await,
+            OlderRunner::Move => crate::poolfollow::image_offered_as(&app, kind).await,
             OlderRunner::OwnImage | OlderRunner::Cluster => {
                 Ok(crate::dockerpools::RunnerImageOffered::NoneNamed)
             }
@@ -2025,7 +2094,10 @@ pub async fn pool_setup_runner_update(
 pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        let image = image_to_move_to(crate::poolfollow::image_offered(&app).await?)?;
+        // To the image of its own kind (#9610): one that builds code keeps its tools.
+        let kind = kind_of(&config_root()?, &pool);
+        let offered = crate::poolfollow::image_offered_as(&app, kind).await?;
+        let image = image_to_move_to(offered)?;
         crate::answer("pool_setup_move_runner", "moving a pool to this version", move || {
             let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
             let machine = crate::runnerlinks::Machine::here(&config_root()?)?;

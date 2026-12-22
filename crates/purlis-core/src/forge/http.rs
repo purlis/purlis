@@ -191,8 +191,10 @@ const MOST_BODY: u64 = 64 * 1024 * 1024;
 /// limit `x-ratelimit-*`, naming which limit in `x-ratelimit-resource`, and GitLab
 /// `ratelimit-*`, naming it in `ratelimit-name`. GitHub lists a classic token's scopes in
 /// `x-oauth-scopes`, and names an organization's SAML enforcement in `x-github-sso` (the readiness
-/// check tells that refusal from the others).
-const KEPT: [&str; 14] = [
+/// check tells that refusal from the others). GitLab names the page after this one in
+/// `x-next-page`, empty on the last (#9436); a `304` keeps its own, never a stored one, since a
+/// page unchanged says nothing of the pages after it.
+const KEPT: [&str; 15] = [
     "etag",
     "link",
     "retry-after",
@@ -207,6 +209,7 @@ const KEPT: [&str; 14] = [
     "ratelimit-name",
     "x-oauth-scopes",
     "x-github-sso",
+    "x-next-page",
 ];
 
 /// The headers that say which API a request speaks: GitHub's media type and the REST version
@@ -281,32 +284,39 @@ impl Http {
         Ok((method, url, body))
     }
 
-    fn sent(&self, call: &Call) -> Result<Reply, String> {
+    fn sent(&self, call: &Call) -> Result<Reply, NoAnswer> {
         match self.sent_asking(call, call.conditional.ask)? {
             Sent::Reply(reply) => Ok(reply),
             // The store kept the tag without the body, and this read wants the body: ask again
             // with no `If-None-Match`, so the answer is the forge's whole page.
             Sent::BodyGone => match self.sent_asking(call, false)? {
                 Sent::Reply(reply) => Ok(reply),
-                Sent::BodyGone => Err("the forge answered 304 to an unconditional read".into()),
+                Sent::BodyGone => Err(NoAnswer::Missing(
+                    "the forge answered 304 to an unconditional read".into(),
+                )),
             },
         }
     }
 
-    /// Send `call`, with the stored ETag where `ask` and one is kept.
-    fn sent_asking(&self, call: &Call, ask: bool) -> Result<Sent, String> {
-        let (method, url, body) = self.request_of(call)?;
+    /// Send `call`, with the stored ETag where `ask` and one is kept. A failure before the
+    /// request went out (its token, its headers, its body) is [`NoAnswer::Unsent`], which says
+    /// nothing of the host; one after it is [`NoAnswer::Missing`].
+    fn sent_asking(&self, call: &Call, ask: bool) -> Result<Sent, NoAnswer> {
+        let (method, url, body) = self.request_of(call).map_err(NoAnswer::Unsent)?;
         // An answer never kept is not asked after either: nothing of it is in the store.
         let conditional = method == http::Method::GET && call.conditional.kept;
         let stored = match (&self.etags, conditional && ask) {
             (Some(store), true) => store.get(&stored_key(call)),
             _ => None,
         };
-        let token = self.tokens.token().map_err(|e| e.to_string())?;
+        let token = self
+            .tokens
+            .token()
+            .map_err(|e| NoAnswer::Unsent(e.to_string()))?;
         let bearer = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
         drop(token);
-        let mut authorization =
-            http::HeaderValue::from_str(&bearer).map_err(|_| "the token is not a header value")?;
+        let mut authorization = http::HeaderValue::from_str(&bearer)
+            .map_err(|_| NoAnswer::Unsent("the token is not a header value".to_owned()))?;
         drop(bearer);
         authorization.set_sensitive(true);
         // GitLab takes a personal, group or OAuth token as a bearer token too.
@@ -323,7 +333,7 @@ impl Http {
         let started = Instant::now();
         // The boundary is fixed: a file's bytes that held it would end the part early, so
         // a body that holds it is refused rather than sent cut.
-        let form = form_of(&call.fields, FORM_BOUNDARY)?;
+        let form = form_of(&call.fields, FORM_BOUNDARY).map_err(NoAnswer::Unsent)?;
         if let Some((_, bytes)) = &form
             && bytes
                 .windows(FORM_BOUNDARY.len())
@@ -331,26 +341,31 @@ impl Http {
                 .count()
                 != call.fields.len() + 1
         {
-            return Err("a file sent holds the form's boundary".to_string());
+            return Err(NoAnswer::Unsent(
+                "a file sent holds the form's boundary".to_string(),
+            ));
         }
         let response = match (body, form) {
             (_, Some((kind, bytes))) => {
                 let request = request
                     .header(http::header::CONTENT_TYPE, kind)
                     .body(bytes)
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| NoAnswer::Unsent(e.to_string()))?;
                 self.agent.run(request)
             }
             (Some(body), None) => {
-                let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
+                let bytes =
+                    serde_json::to_vec(&body).map_err(|e| NoAnswer::Unsent(e.to_string()))?;
                 let request = request
                     .header(http::header::CONTENT_TYPE, "application/json")
                     .body(bytes)
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| NoAnswer::Unsent(e.to_string()))?;
                 self.agent.run(request)
             }
             (None, None) => {
-                let request = request.body(()).map_err(|e| e.to_string())?;
+                let request = request
+                    .body(())
+                    .map_err(|e| NoAnswer::Unsent(e.to_string()))?;
                 self.agent.run(request)
             }
         };
@@ -366,7 +381,8 @@ impl Http {
             answered: response.is_ok(),
             took: started.elapsed(),
         });
-        let response = response.map_err(|e| format!("{method} {} failed: {e}", self.root.rest))?;
+        let response = response
+            .map_err(|e| NoAnswer::Missing(format!("{method} {} failed: {e}", self.root.rest)))?;
         let status = response.status().as_u16();
         if status == 401 {
             self.tokens.refused();
@@ -383,7 +399,7 @@ impl Http {
             .into_with_config()
             .limit(MOST_BODY)
             .read_to_vec()
-            .map_err(|e| format!("reading the forge's answer: {e}"))?;
+            .map_err(|e| NoAnswer::Missing(format!("reading the forge's answer: {e}")))?;
         let out = String::from_utf8_lossy(&bytes).into_owned();
         if status == 304
             && let Some(stored) = stored
@@ -757,13 +773,13 @@ pub(crate) fn reply_of(
 
 impl Transport for Http {
     fn send(&self, _forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
-        self.sent(call).map_err(NoAnswer::Missing)
+        self.sent(call)
     }
 
     fn check_auth(&self, forge: &Forge) -> Result<(), ForgeError> {
         let reply = self
             .sent(&Call::get("user", super::STATUS_TIMEOUT))
-            .map_err(ForgeError::transport)?;
+            .map_err(|no| ForgeError::transport(no.said().to_owned()))?;
         if reply.ok() {
             Ok(())
         } else {

@@ -669,6 +669,7 @@ fn value(var: &str, handed: Handed, key: &str) -> super::Value {
 fn kibana() -> Tool {
     Tool {
         name: "curl".to_owned(),
+        program: None,
         vault: "logs".to_owned(),
         values: vec![
             value("KIBANA_PASS", Handed::File, "kibana-password"),
@@ -1073,7 +1074,11 @@ fn a_tool_whose_program_runs_what_it_is_told_is_refused_as_found_and_as_its_link
         assert_eq!(resolved.ready, Vec::<Ready>::new(), "{target}");
         assert_eq!(resolved.left.len(), 1, "{target}: {:?}", resolved.left);
         assert!(
-            resolved.left[0].starts_with("devops's tool fetch runs nothing: fetch runs whatever"),
+            // It names the program found, through the link (#6966).
+            resolved.left[0].starts_with(&format!(
+                "devops's tool fetch runs nothing: {} runs whatever",
+                target.to_ascii_lowercase()
+            )),
             "{target}: {:?}",
             resolved.left
         );
@@ -1675,6 +1680,47 @@ fn an_undeclared_glab_gets_a_shim_that_says_to_sign_in_and_exits_1() {
     assert!(said.contains("never your own glab login"), "{said}");
     assert!(!said.contains("gitlab access"), "{said}");
     assert!(!ran.exists(), "the program ran");
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(system);
+}
+
+/// #9986: a tool named `GLAB` is no `glab`, so the guard is still written, and after every
+/// tool's shim: where case is ignored, as on macOS, the two are one file and it is the guard's,
+/// so `glab` never runs the tool's program with its values without its own line.
+#[cfg(not(feature = "forge-wiring"))]
+#[test]
+fn a_tool_named_glab_in_another_case_never_takes_the_place_of_the_guard() {
+    let root = outside_temp("glab-case-root");
+    let system = outside_temp("glab-case-system");
+    program(&system, "glab");
+    let purlis = Path::new("/usr/local/bin/purlis");
+    let mut upper = Tool {
+        program: Some("glab".to_owned()),
+        ..Tool::one("GLAB", "forge", "GITLAB_TOKEN", Handed::Env, "token")
+    };
+    upper.host = Some("gitlab.example.com".to_owned());
+    let resolved = resolve(
+        &root,
+        "devops",
+        &[upper],
+        &Locks::none(),
+        std::slice::from_ref(&system),
+        &[],
+    );
+
+    let guarded = guard_forges(resolved, &root, "devops").expect("tools");
+
+    assert_eq!(
+        guarded.guards,
+        [("glab".to_owned(), super::GLAB_SIGN_IN_SAID.to_owned())]
+    );
+    let written = guarded.write(purlis).expect("written").expect("shims");
+    let guard = std::fs::read_to_string(written.bin.join("glab")).expect("the guard");
+    assert!(guard.contains("exit 1"), "{guard}");
+    assert!(
+        !guard.contains(&purlis.display().to_string()),
+        "the guard runs nothing: {guard}"
+    );
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::remove_dir_all(system);
 }
@@ -2372,6 +2418,31 @@ fn a_brokered_run_may_leave_out_only_the_values_marked_optional() {
             "{why}"
         );
     }
+}
+
+#[test]
+fn optional_on_a_tools_only_value_is_refused_when_the_charter_loads_and_says_why() {
+    let (tools, refused) = read(
+        r#"tools = { curl = { vault = "logs", values = {
+            READ = { key = "read", as = "env", optional = true } } } }"#,
+    );
+    assert!(tools.is_empty(), "{tools:?}");
+    assert!(
+        refused[0].contains("values.READ.optional is true on the tool's only value")
+            && refused[0].contains("leave optional out"),
+        "{refused:?}"
+    );
+
+    let (tools, refused) = read(
+        r#"tools = { curl = { vault = "logs", values = {
+            READ = { key = "read", as = "env", optional = false } } } }"#,
+    );
+    assert_eq!(refused, Vec::<String>::new());
+    assert_eq!(
+        tools.len(),
+        1,
+        "optional = false on the only value is what it says"
+    );
 }
 
 #[test]

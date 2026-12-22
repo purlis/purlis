@@ -482,6 +482,7 @@ fn every_command() -> Vec<Command> {
             moving: false,
             held: None,
             waits: false,
+            shallow: Vec::new(),
         },
         Command::GiveCode {
             project: "01J9PRJCT00000000000000000".into(),
@@ -545,7 +546,43 @@ fn every_command() -> Vec<Command> {
             question: 1,
             outcome: purlis_session_protocol::asks::AskOutcome::Done {},
         },
+        // A message from a phone, taken by the window (1.117, #9764).
+        Command::MessageDelivered {
+            question: 1,
+            outcome: purlis_session_protocol::asks::AskOutcome::Done {},
+        },
+        // What a phone's screens show, and a phone's read the window answers (1.119, #9913).
+        Command::PhoneSummary {
+            project: "01J9PRJCT00000000000000000".into(),
+            summary: purlis_session_protocol::phones::PhoneSummary::default(),
+        },
+        Command::PhoneRead {
+            question: 1,
+            read: purlis_session_protocol::phones::PhoneRead::Gone {},
+        },
+        // A phone's mark the window keeps (1.120, #9757).
+        Command::PhoneMarked {
+            question: 1,
+            outcome: purlis_session_protocol::asks::AskOutcome::Done {},
+        },
         Command::FollowAsks { since: None },
+        // The phones paired with a host (1.116, #9758): the window's and a terminal's.
+        Command::Phones,
+        Command::RemovePhone {
+            device: "01J9PHNE000000000000000000".into(),
+        },
+        // The route phones come in on (1.116, #9759): the window's alone.
+        Command::SetRoute {
+            on: true,
+            network: None,
+            port: None,
+        },
+        // Pairing one (1.116, #9760): the window's alone.
+        Command::PairPhone,
+        Command::ConfirmPhone {
+            number: "123456".into(),
+        },
+        Command::CancelPairing,
         // A grade asked for from a terminal, and the window running it (1.63, SK-61).
         Command::AskGrade {
             project: "01J9PRJCT00000000000000000".into(),
@@ -679,7 +716,17 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "log_end",
             "hold_asks",
             "answer_carried",
+            "message_delivered",
+            "phone_summary",
+            "phone_read",
+            "phone_marked",
             "follow_asks",
+            "phones",
+            "remove_phone",
+            "set_route",
+            "pair_phone",
+            "confirm_phone",
+            "cancel_pairing",
             "answer_grade",
             "grade_step",
             "inspect",
@@ -704,6 +751,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "stop_all",
             "kill_switch",
             "audit_skill_change",
+            "phones",
+            "remove_phone",
             "ask_grade",
         ],
         // The window's own commands, relayed by its host over the link between hosts (ruled
@@ -801,7 +850,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "kill_switch",
             "follow_asks",
         ],
-        Scope::Editor => &[],
+        // A phone speaks the client protocol alone (ADR 0136 §2).
+        Scope::Editor | Scope::Phone => &[],
     }
 }
 
@@ -868,6 +918,62 @@ async fn remote_link_may_drive_a_chat_and_take_the_windows_relayed_start_but_nev
     check_the_row(Scope::RemoteLink).await;
 }
 
+/// Which scopes may have each of `commands` worked, as a host of theirs hears it. A phone speaks
+/// no session command at all, so its row is read.
+async fn only(may: &[Scope], commands: &[Command]) {
+    for command in commands {
+        assert!(!Scope::Phone.may(command.power()), "{}", command.word());
+    }
+    for scope in Scope::ALL.into_iter().filter(|one| *one != Scope::Phone) {
+        for command in commands {
+            let board = Board::new(false);
+            let client = linked(scope, board.clone()).await;
+            let said = client.call(command.clone()).await;
+            let word = command.word();
+            if may.contains(&scope) {
+                assert!(said.is_ok(), "{scope} {word}: {said:?}");
+                assert_eq!(board.heard(), [word], "{scope}");
+            } else {
+                let refused = said.err().and_then(|why| why.refusal().cloned());
+                assert_eq!(
+                    refused.map(|refusal| refusal.code).as_deref(),
+                    Some(session::NOT_ALLOWED),
+                    "{scope} {word}"
+                );
+                assert!(board.heard().is_empty(), "{scope} {word}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn making_a_pairing_code_is_refused_to_every_scope_but_local_ui() {
+    only(
+        &[Scope::LocalUi],
+        &[Command::PairPhone, Command::CancelPairing],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn typing_the_number_is_refused_to_every_scope_but_local_ui() {
+    let typed = Command::ConfirmPhone {
+        number: "123456".into(),
+    };
+    only(&[Scope::LocalUi], &[typed]).await;
+}
+
+/// A chat has no scope of this protocol: it reaches its host on its hook socket alone (ADR 0068
+/// §5). So its word admits nobody, and of those admitted the window and a terminal remove a phone.
+#[tokio::test]
+async fn removing_a_phone_is_refused_to_the_chat_scope() {
+    assert_eq!(Scope::from_word("chat"), None);
+    let removed = Command::RemovePhone {
+        device: "01J9PHNE000000000000000000".into(),
+    };
+    only(&[Scope::LocalUi, Scope::Terminal], &[removed]).await;
+}
+
 #[tokio::test]
 async fn only_the_window_or_its_hosts_relay_names_what_the_person_allowed_of_a_persona() {
     // A scope that may start nothing is refused that first.
@@ -891,6 +997,21 @@ async fn only_the_window_or_its_hosts_relay_names_what_the_person_allowed_of_a_p
             .is_some_and(|why| why.contains("persona's tools"));
         let windows = matches!(scope, Scope::LocalUi | Scope::RemoteLink);
         assert_eq!(refused, !windows, "{scope}");
+        // And the lines allowed, one by one (1.122, #10140), on the same terms.
+        let said = client
+            .call(Command::StartProgram(Box::new(session::StartProgram {
+                tools_allowed_lines: Some(vec!["line".into()]),
+                ..session::StartProgram::of(
+                    "01J9PRJCT00000000000000000",
+                    session::ProgramKind::Harness,
+                )
+            })))
+            .await;
+        let refused = said
+            .err()
+            .and_then(|why| why.refusal().map(|refusal| refusal.why.clone()))
+            .is_some_and(|why| why.contains("persona's tools"));
+        assert_eq!(refused, !windows, "lines, {scope}");
     }
 }
 

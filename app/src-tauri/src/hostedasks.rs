@@ -20,6 +20,7 @@ use purlis_session_protocol::asks::{
     OutcomeClass,
 };
 use purlis_session_protocol::auth::Scope;
+use purlis_session_protocol::phones::{MarkForAPhone, PhoneRead, PhoneSummary, ReadForAPhone};
 use purlis_session_protocol::session::{self, Answer, Command};
 
 use purlis_core::harness::asks::{Admitted, Answerer, Raised};
@@ -49,7 +50,40 @@ pub(crate) trait AsksHere: Send + Sync {
 
     /// Carries out the answer the host took, on the chat's own hook.
     fn carry(&self, answer: &AnswerToCarry) -> AskOutcome;
+
+    /// **Hands a chat a message the person sent it from their phone** (#9764), where that chat
+    /// is still the one the phone saw, waits on no ask and is not at work: done once the chat
+    /// has it. A side that delivers none says the chat is gone.
+    fn deliver(&self, _message: &purlis_session_protocol::phones::MessageToDeliver) -> AskOutcome {
+        AskOutcome::Gone {}
+    }
+
+    /// **What a paired phone's screens show of the project** (#9913): names, finished work and
+    /// the person's marks. None where the project is let go of.
+    fn summary(&self) -> Option<PhoneSummary> {
+        None
+    }
+
+    /// **A phone's read of a chat, masked**, or nothing where it cannot be masked for sure
+    /// (#9913). A side that reads none says the chat is gone.
+    fn read_for_a_phone(&self, _read: &ReadForAPhone) -> PhoneRead {
+        PhoneRead::Gone {}
+    }
+
+    /// **Keeps a phone's mark of an ask** in the project's seen or snooze record (#9757), a snooze
+    /// with `asks_of_its_chat`, the asks its chat holds now. A side that keeps none says the ask
+    /// is gone.
+    fn mark_for_a_phone(&self, _mark: &MarkForAPhone, _asks_of_its_chat: &[String]) -> AskOutcome {
+        AskOutcome::Gone {}
+    }
 }
+
+/// How often what a phone's screens show is looked at, and given again where it moved.
+const SUMMARY_LOOKED_EVERY: Duration = Duration::from_secs(2);
+
+/// How long a summary the host was given stands before it is given again all the same: a host
+/// that started again since holds none.
+const SUMMARY_GIVEN_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
 /// What sends the host a command for the project held there, on one link.
 pub(crate) trait Host {
@@ -61,7 +95,21 @@ pub(crate) trait Host {
 
     /// Its answer, or why not, within `within`.
     fn call(&self, command: Command, within: Duration) -> Result<Answer, session::Refusal>;
+
+    /// Whether it takes what a phone's screens show and hands this window a phone's reads
+    /// (1.119, #9913).
+    fn reads_for_phones(&self) -> bool {
+        false
+    }
+
+    /// Whether any phone is paired with it, as it answers now.
+    fn some_phone_paired(&self) -> bool {
+        false
+    }
 }
+
+/// How long the host's word that a phone is paired, or none is, stands before it is asked again.
+const PAIRED_ASKED_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
 /// What giving the host a project's asks came to.
 pub(crate) enum Giving<H> {
@@ -98,6 +146,10 @@ pub(crate) struct AsksInTheHost {
     /// The asks this window is answering through the host, and what each answer came to here
     /// once it was carried out.
     answering: Mutex<HashMap<String, Option<AskOutcome>>>,
+    /// What the host was last given of a phone's screens, and when (#9913).
+    summary_given: Mutex<Option<(PhoneSummary, std::time::Instant)>>,
+    /// Whether the host said a phone is paired, and when it said so.
+    paired: Mutex<Option<(bool, std::time::Instant)>>,
 }
 
 impl AsksInTheHost {
@@ -112,6 +164,10 @@ impl AsksInTheHost {
     /// **The asks may have moved, or the host that held them went**: it is given them as they
     /// are now, behind whoever says so. Nothing, where none was ever given.
     pub(crate) fn given_again(&self) {
+        // A host that comes after one that went holds no summary either (#9913), and may have
+        // other phones.
+        *lock(&self.summary_given) = None;
+        *lock(&self.paired) = None;
         if let Some(moved) = &*lock(&self.moved) {
             let _ = moved.send(());
         }
@@ -119,10 +175,13 @@ impl AsksInTheHost {
 
     /// [`Self::given_again`], on a thread of its own, started at the first: so nobody who says so
     /// waits on the host, and a burst of moves is one list. Where the host is not reached the
-    /// list is given again until it is. The thread ends with this.
+    /// list is given again until it is. What a phone's screens show is given on a second
+    /// thread, over a link open now alone (`reach_now`), so masking it never holds up an ask and
+    /// no link is opened for it (#9913). Both threads end with this.
     pub(crate) fn moved<H: Host>(
         self: &Arc<Self>,
         reach: impl Fn(&Arc<Self>) -> Option<H> + Send + 'static,
+        reach_now: impl Fn(&Arc<Self>) -> Option<H> + Send + 'static,
     ) {
         let mut moved = lock(&self.moved);
         if let Some(moved) = &*moved
@@ -133,6 +192,7 @@ impl AsksInTheHost {
         let (tell, told) = std::sync::mpsc::channel();
         let _ = tell.send(());
         let asks = Arc::downgrade(self);
+        let summaries = Arc::downgrade(self);
         let started = std::thread::Builder::new()
             .name("asks-to-the-host".into())
             .spawn(move || {
@@ -164,6 +224,20 @@ impl AsksInTheHost {
             Err(why) => tracing::warn!(
                 "purlis: this project's asks were not given to the session host: {why}"
             ),
+        }
+        let started = std::thread::Builder::new()
+            .name("phone-screens-to-the-host".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(SUMMARY_LOOKED_EVERY);
+                    let Some(asks) = summaries.upgrade() else {
+                        return;
+                    };
+                    asks.give_summary(|| reach_now(&asks));
+                }
+            });
+        if let Err(why) = started {
+            tracing::warn!("purlis: what a phone shows of this project is not given: {why}");
         }
     }
 
@@ -221,6 +295,83 @@ impl AsksInTheHost {
                 );
                 Giving::NotHeld
             }
+        }
+    }
+
+    /// **Gives the host what a phone's screens show of the project** (#9913), where it moved
+    /// since it was last given, or that was a while ago. Nothing where the project shows none,
+    /// to a host before 1.119, or while no phone is paired with it: nothing is masked then.
+    pub(crate) fn give_summary<H: Host>(&self, host: impl FnOnce() -> Option<H>) {
+        let Some(host) = host() else { return };
+        if !(host.holds_asks() && host.reads_for_phones()) || !self.a_phone_is_paired(&host) {
+            *lock(&self.summary_given) = None;
+            return;
+        }
+        let Some(summary) = self.here().and_then(|here| here.summary()) else {
+            return;
+        };
+        let mut given = lock(&self.summary_given);
+        let stands = given
+            .as_ref()
+            .is_some_and(|(was, at)| *was == summary && at.elapsed() < SUMMARY_GIVEN_AGAIN_AFTER);
+        if stands {
+            return;
+        }
+        let command = Command::PhoneSummary {
+            project: host.project().to_owned(),
+            summary: summary.clone(),
+        };
+        if host.call(command, TAKEN_WITHIN).is_ok() {
+            *given = Some((summary, std::time::Instant::now()));
+        }
+    }
+
+    /// Whether `host` said a phone is paired with it, asked again once what it said is old.
+    fn a_phone_is_paired<H: Host>(&self, host: &H) -> bool {
+        let mut paired = lock(&self.paired);
+        match *paired {
+            Some((said, at)) if at.elapsed() < PAIRED_ASKED_AGAIN_AFTER => said,
+            _ => {
+                let said = host.some_phone_paired();
+                *paired = Some((said, std::time::Instant::now()));
+                said
+            }
+        }
+    }
+
+    /// **Reads for a phone what the host asked this window to** (#9913), on the project's own
+    /// side ([`AsksHere::read_for_a_phone`]).
+    pub(crate) fn read_for_a_phone(&self, read: &ReadForAPhone) -> PhoneRead {
+        match self.here() {
+            Some(here) => here.read_for_a_phone(read),
+            None => PhoneRead::Gone {},
+        }
+    }
+
+    /// **Keeps the phone's mark the host handed this window** (#9757), on the project's own side
+    /// ([`AsksHere::mark_for_a_phone`]), with the asks its chat holds as the host was given them.
+    pub(crate) fn mark_for_a_phone(&self, mark: &MarkForAPhone) -> AskOutcome {
+        let asks: Vec<String> = lock(&self.given)
+            .asks
+            .values()
+            .filter(|given| given.shown.chat == mark.chat)
+            .map(|given| given.shown.ask.clone())
+            .collect();
+        match self.here() {
+            Some(here) => here.mark_for_a_phone(mark, &asks),
+            None => AskOutcome::Gone {},
+        }
+    }
+
+    /// **Hands on the message from a phone the host handed this window** (#9764), on the
+    /// project's own side ([`AsksHere::deliver`]).
+    pub(crate) fn deliver(
+        &self,
+        message: &purlis_session_protocol::phones::MessageToDeliver,
+    ) -> AskOutcome {
+        match self.here() {
+            Some(here) => here.deliver(message),
+            None => AskOutcome::Gone {},
         }
     }
 
@@ -360,17 +511,27 @@ fn said(answered: AskAnswered) -> Result<(), String> {
 /// Where an answer by a client of the scope `by` came from, as the person is told it: a scope
 /// says what a client may do, and only the window's says which client it is.
 fn named(by: &str) -> &'static str {
-    match Scope::from_word(by) {
+    match scope_of(by) {
         Some(Scope::LocalUi) => "a purlis window",
+        Some(Scope::Phone) => "a paired phone",
         _ => "another client",
+    }
+}
+
+/// The scope `by` names: its word, which for a phone has the phone's device id behind it.
+fn scope_of(by: &str) -> Option<Scope> {
+    match by.split_once(':') {
+        Some((word, _)) => Scope::from_word(word).filter(|scope| *scope == Scope::Phone),
+        None => Scope::from_word(by),
     }
 }
 
 /// Who answers, for an answer the host took from a client of the scope `by`.
 pub(crate) fn answerer(by: &str) -> Option<Answerer> {
-    Answerer::admitted(match Scope::from_word(by)? {
+    Answerer::admitted(match scope_of(by)? {
         Scope::LocalUi => Admitted::LocalUi,
         Scope::Approval => Admitted::Approval,
+        Scope::Phone => Admitted::Phone,
         _ => return None,
     })
 }
@@ -411,13 +572,18 @@ pub(crate) fn may_carry(
         .chain(hooks.lapsed(now).into_iter().map(|lapsed| lapsed.raised))
         .find(|raised| raised.id.to_string() == answer.ask)
         .ok_or(AskOutcome::Gone {})?;
-    let given_here_alone = raised.ask.elicits_secret
-        || raised
-            .ask
-            .options
-            .iter()
-            .find(|option| option.id == answer.answer)
-            .is_none_or(|option| in_the_window(option, shown_whole(&raised)));
+    let from_a_phone = scope_of(&answer.by) == Some(Scope::Phone);
+    let given_here_alone = raised
+        .ask
+        .options
+        .iter()
+        .find(|option| option.id == answer.answer)
+        .is_none_or(|option| {
+            // Of an ask that elicits a secret, a phone gives a deny alone (ADR 0136 §6).
+            let secret =
+                raised.ask.elicits_secret && !(from_a_phone && option.kind != ChoiceKind::Allow);
+            secret || in_the_window(option, shown_whole(&raised))
+        });
     if given_here_alone {
         return Err(AskOutcome::Refused {
             why: "this answer is given in purlis's window only".to_owned(),

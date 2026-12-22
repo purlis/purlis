@@ -1,0 +1,338 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **The phone layout** (#9763, ADR 0134; its navigation #10099): two tabs, Inbox and Chats, and
+ * what is opened from them, as the phone design's "Navigation" draws them.
+ *
+ * - **Each tab keeps its own stack of screens**, so going to the other tab and back returns you
+ *   where you were. Pressing the tab you are on goes back to its first screen, or to the top of
+ *   its list when you are there already.
+ * - **The tab bar shows only on a tab's first screen.** A pushed screen (a chat, an ask, a file,
+ *   Settings) takes the whole height, so what you do there stands at the bottom, in reach of a
+ *   thumb. Back and the edge swipe return to the tab.
+ * - **Settings is no tab**: the computer button at the top end of both tabs' first screens.
+ * - **A screen opened from another is pushed on the tab you are on**: an ask opened from a chat
+ *   goes back to that chat.
+ * - **Where there is room for both** (`phone.css`, by the layout's own width, so one interface
+ *   serves both) the tab's list and what it opened stand side by side, the tab bar under the
+ *   list.
+ *
+ * It is drawn from what the home sends (`home.ts`) and reaches nothing else, so it runs on
+ * sample data and on the link alike. Opening a screen puts the keyboard on its heading; going
+ * back puts it on the row that opened it.
+ */
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Inbox as InboxIcon, Laptop, MessagesSquare } from "lucide-react";
+import { IconButton } from "../ui/button/Button";
+import { EmptyState } from "../ui/empty-state/EmptyState";
+import { TabBar } from "../ui/tab-bar/TabBar";
+import { AskPage } from "./AskPage";
+import { ChangesPage, FilePage } from "./ChangesPage";
+import { ChatPage } from "./ChatPage";
+import { PhoneChats } from "./Chats";
+import {
+  chatOf,
+  keptFor,
+  type Ask,
+  type ChangedFile,
+  type Home,
+  type Shown,
+  type Unlock,
+} from "./home";
+import { PhoneInbox, waitingSaid } from "./Inbox";
+import { PhonePage, type Back } from "./Page";
+import { askerSaid, chatSaid, oneLine, projectSaid } from "./said";
+import { ScreenPage } from "./ScreenPage";
+import { Standing } from "./Standing";
+
+/** The phone's two places. */
+export type PhoneTab = "inbox" | "chats";
+
+/** The tabs' names, as their bars and Back say them. */
+const TAB_SAID: Record<PhoneTab, string> = { inbox: "Inbox", chats: "Chats" };
+
+/** One screen opened. */
+type Place =
+  | { at: "ask"; ask: Ask }
+  | { at: "chat"; chat: string }
+  | { at: "changes"; chat: string }
+  | { at: "file"; file: ChangedFile }
+  | { at: "screen"; chat: string }
+  | { at: "settings" };
+
+/** An ask's card, which stays as it last stood once the home lets the ask go, so what came of
+ *  an answer is still read. */
+function AskAt({
+  opened,
+  shown,
+  onChat,
+  ...page
+}: {
+  opened: Ask;
+  shown: Shown;
+  back: Back;
+  act: Home["act"];
+  unlock: Unlock;
+  settleMs?: number;
+  onChat: (chat: string) => void;
+}) {
+  const { snapshot, reached } = shown;
+  const live = snapshot.asks.find(
+    (ask) => ask.ask === opened.ask && ask.project === opened.project,
+  );
+  const [last, setLast] = useState(opened);
+  if (live !== undefined && live !== last) setLast(live);
+  const ask = live ?? last;
+  const chat = chatOf(ask, snapshot.chats);
+  return (
+    <AskPage
+      {...page}
+      ask={ask}
+      now={snapshot.now}
+      project={projectSaid(ask.project, shown)}
+      reached={reached}
+      gone={live === undefined}
+      kept={keptFor(ask, shown.answers)}
+      onChat={chat === undefined ? undefined : () => onChat(chat.chat)}
+    />
+  );
+}
+
+export function Phone({
+  shown,
+  home,
+  unlock,
+  settleMs,
+  settings,
+  start = "inbox",
+}: {
+  shown: Shown;
+  home: Home;
+  unlock: Unlock;
+  /** How long an Allow waits after it is drawn: the window's own wait unless a test says. */
+  settleMs?: number;
+  /** What Settings holds, opened from the computer button; no button where it is left out. */
+  settings?: ReactNode;
+  /** The tab it opens on. */
+  start?: PhoneTab;
+}) {
+  const [tab, setTab] = useState<PhoneTab>(start);
+  const [stacks, setStacks] = useState<Record<PhoneTab, readonly Place[]>>({
+    inbox: [],
+    chats: [],
+  });
+  const headings = useRef<Partial<Record<PhoneTab, HTMLHeadingElement | null>>>({});
+  const lists = useRef<Partial<Record<PhoneTab, HTMLDivElement | null>>>({});
+  const left = useRef<Partial<Record<PhoneTab, Element | null>>>({});
+  const stack = stacks[tab];
+  const place = stack.at(-1);
+  const isOpen = place !== undefined;
+
+  // Back at a tab's first screen, the keyboard is where it was when the screen opened. Going to
+  // the other tab leaves it on the tab bar.
+  const was = useRef({ tab, isOpen });
+  useEffect(() => {
+    if (was.current.tab === tab && was.current.isOpen && !isOpen) {
+      const row = left.current[tab];
+      if (row instanceof HTMLElement && row.isConnected) row.focus();
+      else headings.current[tab]?.focus();
+    }
+    was.current = { tab, isOpen };
+  }, [isOpen, tab]);
+
+  const setStack = (of: PhoneTab, to: (was: readonly Place[]) => readonly Place[]) =>
+    setStacks((was) => ({ ...was, [of]: to(was[of]) }));
+  /** Opens `to` from the tab's first screen, keeping the row it was opened from. */
+  const fromList = (to: Place) => {
+    const on = document.activeElement;
+    left.current[tab] = lists.current[tab]?.contains(on) === true ? on : null;
+    setStack(tab, () => [to]);
+  };
+  const open = (to: Place) => setStack(tab, (was) => [...was, to]);
+  const choose = (id: string) => {
+    const to = id as PhoneTab;
+    if (to !== tab) {
+      setTab(to);
+      return;
+    }
+    // The tab you are on: back to its first screen, or to the top of its list.
+    if (stacks[to].length > 0) setStack(to, () => []);
+    else lists.current[to]?.querySelector(".phone-scroll")?.scrollTo({ top: 0 });
+  };
+
+  const { snapshot } = shown;
+  const named = (id: string) => {
+    const chat = snapshot.chats.find((one) => one.chat === id);
+    return chat === undefined ? "A chat" : chatSaid(chat);
+  };
+  const titleOf = (one: Place): string => {
+    if (one.at === "ask") return askerSaid(one.ask);
+    if (one.at === "changes") return "What changed";
+    if (one.at === "screen") return "Screen";
+    if (one.at === "settings") return "Settings";
+    return one.at === "file" ? oneLine(one.file.path) : named(one.chat);
+  };
+  const under = stack.at(-2);
+  const back: Back = {
+    to: under === undefined ? TAB_SAID[tab] : titleOf(under),
+    go: () => setStack(tab, (was) => was.slice(0, -1)),
+    toTab: under === undefined,
+  };
+  const computer =
+    settings === undefined ? undefined : (
+      <IconButton
+        size="touch"
+        variant="ghost"
+        aria-label="Your computer and settings"
+        icon={<Laptop aria-hidden size={22} />}
+        onPress={() => fromList({ at: "settings" })}
+      />
+    );
+
+  const drawn = () => {
+    if (place === undefined)
+      return (
+        <EmptyState headline="Nothing is open" body="Open an ask or a chat to read it here." />
+      );
+    switch (place.at) {
+      case "ask":
+        return (
+          <AskAt
+            key={place.ask.ask}
+            opened={place.ask}
+            shown={shown}
+            back={back}
+            act={home.act}
+            unlock={unlock}
+            settleMs={settleMs}
+            onChat={(chat) => open({ at: "chat", chat })}
+          />
+        );
+      case "chat": {
+        const chat = snapshot.chats.find((one) => one.chat === place.chat);
+        if (chat === undefined)
+          return (
+            <PhonePage key={place.chat} title="A chat" back={back}>
+              <EmptyState
+                role="status"
+                variant="panel"
+                headline="This chat is no longer on your computer"
+              />
+            </PhonePage>
+          );
+        return (
+          <ChatPage
+            key={place.chat}
+            chat={chat}
+            name={chatSaid(chat)}
+            project={projectSaid(chat.project, shown)}
+            now={snapshot.now}
+            back={back}
+            report={home.report}
+            act={home.act}
+            unlock={unlock}
+            reached={shown.reached}
+            onChanges={() => open({ at: "changes", chat: place.chat })}
+            onScreen={() => open({ at: "screen", chat: place.chat })}
+          />
+        );
+      }
+      case "changes":
+        return (
+          <ChangesPage
+            key={place.chat}
+            chat={place.chat}
+            back={back}
+            changes={home.changes}
+            onFile={(file) => open({ at: "file", file })}
+          />
+        );
+      case "file":
+        return <FilePage key={place.file.path} file={place.file} back={back} />;
+      case "screen":
+        return (
+          <ScreenPage
+            key={place.chat}
+            chat={place.chat}
+            name={named(place.chat)}
+            back={back}
+            screen={home.screen}
+          />
+        );
+      case "settings":
+        return (
+          <PhonePage key="settings" title="Settings" back={back}>
+            {settings}
+          </PhonePage>
+        );
+    }
+  };
+  const asks = snapshot.asks.length;
+  return (
+    <main className="phone" data-open={isOpen || undefined}>
+      <div className="phone-panes">
+        <div className="phone-list">
+          <div
+            className="phone-tab"
+            hidden={tab !== "inbox"}
+            ref={(element) => {
+              lists.current.inbox = element;
+            }}
+          >
+            <PhoneInbox
+              shown={shown}
+              end={computer}
+              standing={tab === "inbox" && <Standing shown={shown} />}
+              heading={(element) => {
+                headings.current.inbox = element;
+              }}
+              onAsk={(id) => {
+                const ask = snapshot.asks.find((one) => one.ask === id);
+                if (ask !== undefined) fromList({ at: "ask", ask });
+              }}
+              onChat={(chat) => fromList({ at: "chat", chat })}
+            />
+          </div>
+          <div
+            className="phone-tab"
+            hidden={tab !== "chats"}
+            ref={(element) => {
+              lists.current.chats = element;
+            }}
+          >
+            <PhoneChats
+              shown={shown}
+              end={computer}
+              standing={tab === "chats" && <Standing shown={shown} />}
+              heading={(element) => {
+                headings.current.chats = element;
+              }}
+              onChat={(chat) => fromList({ at: "chat", chat })}
+            />
+          </div>
+          <TabBar
+            label="Places"
+            selected={tab}
+            onSelect={choose}
+            tabs={[
+              {
+                id: "inbox",
+                label: TAB_SAID.inbox,
+                icon: <InboxIcon aria-hidden strokeWidth={1.75} />,
+                count: asks,
+                countSaid: waitingSaid(asks),
+              },
+              {
+                id: "chats",
+                label: TAB_SAID.chats,
+                icon: <MessagesSquare aria-hidden strokeWidth={1.75} />,
+              },
+            ]}
+          />
+        </div>
+        <div className="phone-detail">{drawn()}</div>
+      </div>
+    </main>
+  );
+}

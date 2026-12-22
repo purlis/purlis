@@ -2808,7 +2808,8 @@ fn another_cluster_version(pool: &str, why: &str, theirs: &str, ours: &str) -> S
 
 /// **Pool `pool`'s runner, where it runs this desktop's purlis**: one that runs another holds no
 /// sign-in to what drives it (#4043), and has no sign-out of purlis's own, so it is refused in
-/// words, with Open in terminal the way to sign in there.
+/// words, with Open in terminal the way to sign in there. One an update kept, whose image says
+/// this build's runner contract, is driven as this desktop's own (#10066).
 fn this_desktops_runner(config: &Path, pool: &str) -> Result<purlis_core::runners::Kept, String> {
     let runner = purlis_core::runners::runner_for(config, pool).map_err(|why| why.to_string())?;
     let machine = Machine::here(config)?;
@@ -2858,6 +2859,43 @@ pub fn pool_sign_in_cancel(flow: u32) {
         one.timed.cancelled();
         one.driving.cancel();
     }
+}
+
+/// How long a sign-in whose strip went away has to end by itself (#10170): a login given its
+/// code ends in seconds; one still waiting for a code nobody will paste is ended by then.
+const LEFT_WITHIN: Duration = Duration::from_secs(2 * 60);
+
+/// **Sign-in `flow`'s strip went away while it ran** (#10170): Settings closed, or the line it
+/// opened from went. Its login is not ended for that ([`driven::Driving::leave`]): a login
+/// whose terminal said it succeeded may still be saving there. purlis goes on asking its steps
+/// itself, as the strip did, so its last is heard here: signed in, a drain carries it again and
+/// the Inbox's waits for it go, as [`pool_sign_in_next`] does for a strip that stayed. Cancel is
+/// what ends a sign-in at once.
+#[tauri::command]
+#[specta::specta]
+pub fn pool_sign_in_leave(app: tauri::AppHandle, flow: u32) {
+    let Some(driving) = held_driving(flow) else {
+        return;
+    };
+    driving.leave(LEFT_WITHIN);
+    tauri::async_runtime::spawn(async move {
+        // Asked until it is let go, as its last step is (or a stop let it go).
+        while held_driving(flow).is_some() {
+            if pool_sign_in_next(app.clone(), flow).await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// What drives sign-in `flow`, while it is held.
+fn held_driving(flow: u32) -> Option<Arc<driven::Driving>> {
+    SIGN_INS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|one| one.flow == flow)
+        .map(|one| Arc::clone(&one.driving))
 }
 
 fn record_named(config: &Path, name: &str) -> Result<profilestore::MachineProfile, String> {

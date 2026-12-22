@@ -2178,6 +2178,17 @@ body {
   overflow-y: auto;
 }
 
+/* **Settings over the window is the window's height, never its content's** (#10160). The cover
+   (`settings/Cover.tsx`) draws its view in `.panes` here, where `.panes` was a plain block: the
+   view's `flex` and `min-height: 0` meant nothing, it grew to the page, and the page's rows,
+   the one scroller, had no height to scroll in, while the nav stopped where its groups did. A
+   flex column gives the view the room under the bar, as a tab's pane does.
+   `Cover.stories.tsx` measures it at a short window. */
+.body > .panes:has(> [data-settings-cover]) {
+  display: flex;
+  flex-direction: column;
+}
+
 /* **The regions** (ADR 0038). A column of two: a row of the left side, the panes and the
    right-hand side, and the **Panel** under the three, the row's whole width (#1737). Every
    boundary is a `[data-separator]`, which is the same handle the pane splits use. */
@@ -2680,6 +2691,29 @@ body {
    #5214): folded past six lines, never cut. */
 .inbox-said {
   margin: 0;
+}
+/* **A held dispatch's brief in its card** (#9922): the chat's words, its line breaks kept, in
+   the secondary tier as a chat's own words in a row are. */
+.inbox-brief-text {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* **A held dispatch's start in its card** (#9606): the step under way, then its time. */
+.inbox-starting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+.inbox-starting > p {
+  margin: 0;
+}
+/* A send's bar takes a row of its own, under the step (#9928). */
+.inbox-starting-bar {
+  flex-basis: 100%;
 }
 /* A command over several lines, one per line (#3502). */
 .ask-lines {
@@ -7223,6 +7257,9 @@ nav.piece-files-head {
   /* 236 px (R37) wherever the pane is 944 px or more; narrower, a quarter of it and never under
      180 px, so a table on the page keeps its columns at the default window (#1859). */
   grid-template-columns: clamp(180px, 25%, 236px) minmax(0, 1fr);
+  /* One row, the view's height: an `auto` row takes its tallest column's content, so neither
+     column would be the one that scrolls, and a short one would stop above the bottom (#10160). */
+  grid-template-rows: minmax(0, 1fr);
   min-block-size: 0;
   min-inline-size: 0;
 }
@@ -7245,6 +7282,9 @@ nav.piece-files-head {
 
 .ui-settings-side > [data-scope="segmented-control"] {
   align-self: flex-start;
+  /* Its labels carry names (#9999, "Project ‹project›"): a long one is cut with an ellipsis
+     inside the column, never past it. */
+  max-inline-size: 100%;
 }
 
 .ui-settings-about {
@@ -7331,6 +7371,14 @@ nav.piece-files-head {
   flex: 1 1 auto;
   flex-direction: column;
   min-block-size: 0;
+}
+
+/* A pairing code (#9760): large enough for a phone held at arm's length. */
+.qr-code {
+  display: block;
+  inline-size: 16rem;
+  max-inline-size: 100%;
+  margin-inline: auto;
 }
 
 .ui-setting-page {
@@ -7679,6 +7727,20 @@ nav.piece-files-head {
      (#1859): its frame kept under the table family's 32rem, where it stacks, so it never
      scrolls sideways in a page between that and its own least width. */
   .ui-settings-page .ui-setting-control:has([data-scope="table"][data-part="frame"]) {
+    max-inline-size: 31rem;
+  }
+}
+
+/* **And at the narrowest window under the Settings cover** (#1859, #9998): the cover gives
+   Settings the whole window, so at 1024px (ADR 0054) its view is wider than the 728px above, yet
+   a table there still gets less than its full width and would scroll sideways in its frame. Up
+   to a view between that and the default 1280px window, where the tables keep their columns
+   (`settings-tables.e2e.ts`), a table on the page is its form too. Only under the cover, whose
+   width it answers to: a page drawn elsewhere, as a story draws it, keeps the 728px rule. */
+@container settings-view (max-width: 1100px) {
+  [data-settings-cover]
+    .ui-settings-page
+    .ui-setting-control:has([data-scope="table"][data-part="frame"]) {
     max-inline-size: 31rem;
   }
 }

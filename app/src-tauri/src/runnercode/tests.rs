@@ -192,6 +192,33 @@ impl purlis_host::Code for Counting {
         took
     }
 
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[purlis_host::protocol::session::CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<CodeRefs, Refusal> {
+        self.count(bundle);
+        self.taken
+            .begun
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.taken.began.notify_one();
+        self.taken.gate.wait();
+        let began = std::time::Instant::now();
+        let took = self
+            .moves
+            .take_cut(project, repo, bundle, refs, checkout, shallow);
+        self.taken.took.lock().unwrap().push(began.elapsed());
+        took
+    }
+
+    fn records_cuts(&self) -> bool {
+        self.moves.records_cuts()
+    }
+
     fn give(
         &self,
         project: &Path,
@@ -626,8 +653,15 @@ impl World {
             .sessions
             .link_of_a_start_in_a_test()
             .expect("held, its own code sent");
-        crate::runnercode::send_workspace(&link, &project, &self.root, "app", &Sent::default())
-            .expect("sent");
+        crate::runnercode::send_workspace(
+            &link,
+            &project,
+            &self.root,
+            "app",
+            None,
+            &Sent::default(),
+        )
+        .expect("sent");
     }
 
     /// Where the runner keeps this project.
@@ -760,6 +794,127 @@ fn a_workspaces_clones_reach_the_runner_before_a_chat_starts_there_and_its_commi
         std::fs::read_to_string(web.join("login.rs")).unwrap(),
         "fn log_in() {}\n",
         "the work tree here is untouched"
+    );
+}
+
+/// #9929: **a first send is the branch's tip alone**, which the runner holds as a shallow clone,
+/// and a commit made there on it still comes home.
+#[test]
+fn a_first_send_to_a_runner_is_the_branchs_tip_alone_and_its_commits_still_come_home() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    committed(&web, "login.rs", "fn log_in() {}\n");
+    let here = git(&web, &["rev-parse", "fix-login"]);
+
+    world.sends_its_clones();
+
+    let there = world.kept().join("workspaces/app/web");
+    assert_eq!(git(&there, &["rev-parse", "refs/heads/fix-login"]), here);
+    assert_eq!(
+        git(&there, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+    assert_eq!(git(&there, &["rev-list", "--count", "fix-login"]), "1");
+    let on_the_runner = committed(&there, "login.rs", "fn log_in() { done() }\n");
+    assert_eq!(
+        world.sessions.fetch_back("app", "builds"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        git(&web, &["rev-parse", "refs/remotes/builds/fix-login"]),
+        on_the_runner
+    );
+}
+
+impl World {
+    /// **The clone `web` is checked out on a `main` left behind**, and its branch `fix-login`,
+    /// far ahead of it, stands in a branch folder (#10018), as purlis's own clone stood when its
+    /// first cut send carried two trees: `fix-login` merges a side line that parts from `main`'s
+    /// history below `main`, so a send of it that stands on `main` alone needs history below it.
+    /// The branch folder, and `main`'s commit, which no send of `fix-login` alone carries.
+    fn a_branch_folder_beside_a_stale_main(&self) -> (PathBuf, String) {
+        let web = self.root.join("workspaces/app/web");
+        git(&web, &["checkout", "-q", "main"]);
+        git(&web, &["checkout", "-q", "-b", "side"]);
+        committed(&web, "side.rs", "fn side() {}\n");
+        git(&web, &["checkout", "-q", "main"]);
+        let stale = committed(&web, "stale.rs", "fn stale() {}\n");
+        git(&web, &["branch", "-q", "-f", "fix-login", "main"]);
+        git(&web, &["checkout", "-q", "fix-login"]);
+        git(&web, &["merge", "-q", "--no-edit", "side"]);
+        committed(&web, "login.rs", "fn log_in() {}\n");
+        git(&web, &["checkout", "-q", "main"]);
+        let folder = self.root.join("workspaces/app/.worktrees/web/fix-login");
+        git(
+            &web,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                folder.to_str().unwrap(),
+                "fix-login",
+            ],
+        );
+        (folder, stale)
+    }
+}
+
+/// #10018: **a chat's first start in a branch folder sends that branch's tip alone**: the clone's
+/// own checkout, a `main` left months behind, is neither sent nor kept, and the branch goes in
+/// one bundle, cut once, not refused for a base below a stale cut and sent again.
+#[test]
+fn a_first_start_in_a_branch_folder_sends_its_tip_alone_and_no_stale_main_of_the_clone() {
+    let world = World::new();
+    let (folder, stale) = world.a_branch_folder_beside_a_stale_main();
+    let web = world.root.join("workspaces/app/web");
+    let tip = git(&web, &["rev-parse", "fix-login"]);
+
+    let _ = world.sessions.open_named(
+        None,
+        &Named {
+            workspace: Some("app".into()),
+            folder: Some(folder),
+            ..crate::hostedsessions::tests::by_its_names()
+        },
+        Default::default(),
+        &|_| {},
+    );
+
+    let there = world.kept().join("workspaces/app/web");
+    assert_eq!(git(&there, &["rev-parse", "refs/heads/fix-login"]), tip);
+    assert_eq!(
+        git(
+            &there,
+            &["for-each-ref", "--format=%(refname)", "refs/heads/"]
+        ),
+        "refs/heads/fix-login",
+        "the clone's own checkout, its stale main, was not sent"
+    );
+    // Here main's commit is in fix-login's history, so its absence there is the cut's doing.
+    git(&web, &["merge-base", "--is-ancestor", &stale, &tip]);
+    let held_there =
+        purlis_core::forklock::output(Command::new("git").arg("-C").arg(&there).args([
+            "cat-file",
+            "-e",
+            &format!("{stale}^{{commit}}"),
+        ]))
+        .expect("git runs");
+    assert!(
+        !held_there.status.success(),
+        "main's commit, and its tree, did not reach the runner"
+    );
+    assert_eq!(
+        std::fs::read_to_string(there.join(git(&there, &["rev-parse", "--git-path", "shallow"])))
+            .unwrap_or_default()
+            .lines()
+            .collect::<Vec<_>>(),
+        [tip.as_str()],
+        "the runner holds the tip alone, cut once"
+    );
+    assert_eq!(
+        world.taken.bundles(),
+        2,
+        "the project's own code, then the tip of web"
     );
 }
 
@@ -974,14 +1129,16 @@ fn a_reconnect_followed_by_a_start_sends_nothing_the_runner_already_has() {
         .sessions
         .link_of_a_start_in_a_test()
         .expect("held, its own code sent");
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
+        .expect("sent");
     crate::runnercode::send(&link, &project, &world.root, "", &sent).expect("sent");
     assert!(world.taken.bytes() > 0, "the first send carries the code");
 
     // The link goes and comes back: what was sent is forgotten, as a re-hold forgets it.
     crate::runnercode::forget(&sent);
     let before = (world.taken.bundles(), world.taken.bytes());
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
+        .expect("sent");
     crate::runnercode::send(&link, &project, &world.root, "", &sent).expect("sent");
 
     assert_eq!(
@@ -1099,7 +1256,8 @@ fn a_reconnect_followed_by_a_new_commit_sends_only_that_commit() {
     git(&web, &["commit", "-q", "-m", "big"]);
     let sent = Sent::default();
     let (link, project) = world.sessions.link_of_a_start_in_a_test().expect("held");
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
+        .expect("sent");
     let whole = world.taken.bytes();
 
     crate::runnercode::forget(&sent);
@@ -1107,7 +1265,8 @@ fn a_reconnect_followed_by_a_new_commit_sends_only_that_commit() {
     // Uncommitted on top, so its snapshot, which the runner takes, carries the new commit there.
     std::fs::write(web.join("login.rs"), "fn log_in() { done() }\n").unwrap();
     let before = world.taken.bytes();
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
+        .expect("sent");
 
     let there = world.kept().join("workspaces/app/web");
     git(&there, &["cat-file", "-e", &format!("{here}^{{commit}}")]);
@@ -1128,7 +1287,8 @@ fn a_runner_that_claims_a_commit_it_does_not_hold_is_sent_the_code_whole() {
     std::fs::write(web.join("login.rs"), "fn log_in() {}\n").unwrap();
     let sent = Sent::default();
     let (link, project) = world.sessions.link_of_a_start_in_a_test().expect("held");
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
+        .expect("sent");
 
     let here = committed(&web, "login.rs", "fn log_in() { done() }\n");
     std::fs::write(web.join("login.rs"), "fn log_in() { done(); }\n").unwrap();
@@ -1138,7 +1298,7 @@ fn a_runner_that_claims_a_commit_it_does_not_hold_is_sent_the_code_whole() {
     }]);
     crate::runnercode::forget(&sent);
     let bundles = world.taken.bundles();
-    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent)
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", None, &sent)
         .expect("sent again whole, where the runner refused what left out its claim");
 
     assert_eq!(
@@ -2662,7 +2822,14 @@ async fn a_send_made_while_the_link_is_down_waits_for_link_back_and_is_taken() {
     let (link, project) = world.sessions.link_in_a_test().expect("held");
     world.faults.cuts_the_link();
     let sending = world.on_the_window(move |world| {
-        super::send_workspace(&link, &project, &world.root, "app", &Default::default())
+        super::send_workspace(
+            &link,
+            &project,
+            &world.root,
+            "app",
+            None,
+            &Default::default(),
+        )
     });
     // Real time, as the window's own thread waits in it: paused time stands still meanwhile.
     tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(1)))

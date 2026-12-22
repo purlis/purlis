@@ -539,6 +539,9 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "forge_device_sign_in_cancel",
             "forge_pkce_sign_in_cancel",
             "pool_sign_in_cancel",
+            // A sign-in its strip left (#10170): a deadline set in memory, and its steps asked
+            // on a task of its own, never waited for.
+            "pool_sign_in_leave",
             "pool_setup_try_cancel",
         ],
     ),
@@ -642,6 +645,9 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // A press on a chat in another window of the project (#4768): the core's layout
             // read in memory, that window brought forward and told, as `show_window_holding`.
             "press_elsewhere",
+            // Settings asked in the holder (#10012): the holding window read in memory, brought
+            // forward and told, as `show_window_holding`.
+            "ask_settings_in_holder",
             "restart_on_the_session_bus",
             "restart_to_update",
             "restart_to_update_choosing",

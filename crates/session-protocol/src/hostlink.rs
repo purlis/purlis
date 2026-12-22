@@ -48,6 +48,9 @@
 mod channel;
 mod handshake;
 mod keep;
+pub mod phone;
+
+pub use channel::Heard;
 
 use std::time::Duration;
 

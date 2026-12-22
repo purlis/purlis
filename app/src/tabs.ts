@@ -120,18 +120,6 @@ export const GITLAB_ACCESS_VIEW: ViewRef = { from: null, view: "gitlab-access", 
 export const GITLAB_ACCESS_TITLE = "GitLab access";
 
 /**
- * **Settings at a workspace's level** (SE-20, #1170; first a page of its own, charter-app#280):
- * the Settings tab keyed by the level and its target — the workspace — so there is one per
- * workspace, deduplicated by the same `viewKey` and filed on that workspace's strip. It keeps the
- * address the old Workspace settings page had (D-SE20a): a launch's record, a pin and a rename
- * (`followRename`, and the core's `wscmd::rename`) already follow it, so a tab put back from
- * before SE-20 opens the Settings tab at that workspace's level.
- */
-export function workspaceSettingsView(workspace: string): ViewRef {
-  return { from: null, view: "workspace-settings", key: workspace };
-}
-
-/**
  * **A workspace's cross-repo changes** (charter#470, ADR 0060): charter's own view, answered in
  * panel blocks by `change::view`. Keyed by the workspace, like its settings, so there is one tab
  * per workspace and it is filed on that workspace's strip.
@@ -230,71 +218,27 @@ export function harnessCardView(harness: string): ViewRef {
 }
 
 /**
- * What Settings at a workspace's level is called (the core's `wscmd::rename` says the same):
- * "Settings", as at the You and Project levels, and the workspace it is at (D-1192-1). The name
- * tells the tab apart from the Project level's Settings tab on the same strip.
+ * **A view tab of Settings, as a record from before #10011 holds it**: Settings at the You and
+ * Project levels (the view `settings`, whatever its key, the empty one of the old Project
+ * settings page included), at a workspace's level (`workspace-settings`), and the Preferences tab
+ * before them (charter-app#283). Settings is shown over the window and never as a tab since
+ * #10011 (spec #9987), so none comes back at a launch, pinned or not.
  */
-export function workspaceSettingsTitle(workspace: string): string {
-  return `Settings · ${workspace}`;
-}
-
-/** What Settings at a workspace's level was called before D-1192-1, as an older record holds it. */
-function workspaceSettingsTitleBefore(workspace: string): string {
-  return `Workspace settings · ${workspace}`;
+function aSettingsTab(view: ViewRef): boolean {
+  return (
+    view.from === null &&
+    (view.view === "settings" || view.view === "workspace-settings" || view.view === "preferences")
+  );
 }
 
 /**
- * **The Settings tab** (SE-16, #1166; V89b): every setting, one level at a time. **Keyed by the
- * level it shows** — `you`, `project` (SE-17); a workspace's is keyed by the workspace too, and
- * is {@link workspaceSettingsView} (SE-20) — so opening
- * Settings at a level that already has its tab brings that tab forward. The project is the one
- * whose tabs hold it. Its level switcher moves the tab itself to another level
- * ({@link showInstead}, D-SE17a), so the key always says what the tab shows. It is the view
- * `settings` because it is what Settings means from here on. The old Project settings page was
- * the same view with the empty key; SE-19 retired it, and a tab of it put back from an older
- * launch is Settings at the Project level ({@link viewNamedNow}).
- *
- * The You level is the machine's and not the project's, so it is the same tab whichever project's
- * strip it was opened on: what it edits is the machine's layout file, never a file in the project.
+ * **A view whose tab a launch does not put back**: a held dispatch's tab, which a launch before
+ * #9922 opened for Approve (a held dispatch is in memory alone and answered in its Asks card now,
+ * so a tab of it could only say it waits no more); and a tab of Settings, which is no tab since
+ * #10011 ({@link aSettingsTab}).
  */
-export function settingsView(level: Exclude<SettingsLevel, "workspace">): ViewRef {
-  return { from: null, view: "settings", key: level };
-}
-
-/** The levels a Settings tab can be at (`settings/groups.ts`'s `Level`, as far as it is offered). */
-export type SettingsLevel = "you" | "project" | "workspace";
-
-/** The level a view is the Settings tab at, or `undefined` for any other view. */
-export function settingsLevelOf(view: ViewRef): SettingsLevel | undefined {
-  if (view.from !== null) return undefined;
-  if (view.view === "workspace-settings") return "workspace";
-  if (view.view !== "settings") return undefined;
-  return view.key === "you" || view.key === "project" ? view.key : undefined;
-}
-
-/** What the Settings tab is called. */
-export const SETTINGS_TAB_TITLE = "Settings";
-
-/**
- * A view tab as a record from an older charter names it, as it is named now, so a launch that
- * put one back puts Settings back instead of a tab nothing draws:
- *
- * - the Preferences tab (charter-app#283) is Settings at the You level since SE-16;
- * - the Project settings page (charter-app#252, the view `settings` keyed `""`) is Settings at
- *   the Project level since SE-19 retired it (D-SE19b);
- * - Settings at a workspace's level, titled "Workspace settings · <ws>" until D-1192-1, is
- *   titled {@link workspaceSettingsTitle} — only that exact title, so nothing else is renamed.
- *
- * Every other view is itself.
- */
-export function viewNamedNow(view: ViewRef, title: string): { view: ViewRef; title: string } {
-  if (view.from !== null) return { view, title };
-  if (view.view === "preferences") return { view: settingsView("you"), title: SETTINGS_TAB_TITLE };
-  if (view.view === "settings" && view.key === "")
-    return { view: settingsView("project"), title: SETTINGS_TAB_TITLE };
-  if (view.view === "workspace-settings" && title === workspaceSettingsTitleBefore(view.key))
-    return { view, title: workspaceSettingsTitle(view.key) };
-  return { view, title };
+export function goneWithItsLaunch(view: ViewRef): boolean {
+  return (view.from === null && view.view === "runner-dispatch") || aSettingsTab(view);
 }
 
 /** **What a view is called by itself** (#5577): its own title, or its view's word where it was
@@ -906,7 +850,6 @@ export function focusedContent(tabs: Tabs): Content | undefined {
  * a file, a session record's file.
  */
 const BY_WORKSPACE: { view: string; spell: (workspace: string) => string; whole: boolean }[] = [
-  { view: "workspace-settings", spell: (ws) => ws, whole: true },
   { view: "changes", spell: (ws) => ws, whole: true },
   { view: WORK_VIEW, spell: (ws) => ws, whole: true },
   { view: "repo-instructions", spell: (ws) => ws, whole: true },
@@ -921,7 +864,6 @@ const BY_WORKSPACE: { view: string; spell: (workspace: string) => string; whole:
 
 /** What a view keyed by a workspace's name is titled, where the title says the name. */
 const TITLED_BY_WORKSPACE: Record<string, (workspace: string) => string> = {
-  "workspace-settings": workspaceSettingsTitle,
   changes: changesTitle,
   [WORK_VIEW]: workTitle,
   "repo-instructions": repoInstructionsTitle,
@@ -962,7 +904,7 @@ export function renamedView(
 /**
  * Every view tab follows a workspace renamed from `from` to `to` (charter#367): a view on its
  * strip moves to the new strip, and **every view keyed by the workspace's name is keyed by the
- * new one** ({@link renamedView}, #1248) — its settings, its changes, a todo, a memory, a piece's
+ * new one** ({@link renamedView}, #1248) — its changes, a todo, a memory, a piece's
  * files — so it reads the workspace where it is now, and opening the same thing again finds it.
  * A tab still called what its view is titled under the old name is titled by the new one. The
  * core does the same to the record (`wscmd::rename::Move::view`), so the two agree on what

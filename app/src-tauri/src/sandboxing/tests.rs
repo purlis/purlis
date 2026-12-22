@@ -1721,6 +1721,9 @@ fn settings_is_handed_each_personas_own_hosts() {
         waiting: false,
         cautions: None,
         refused: None,
+        hosts_allowed: Some(allowed),
+        hosts_digest: Some(digest.clone()),
+        lines: None,
     };
     assert_eq!(
         persona_hosts_of(root.path(), &plane, &none),
@@ -4063,7 +4066,7 @@ fn a_tools_standing_allow_is_listed_says_when_it_no_longer_holds_and_remove_take
     let (root, config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let browsers = crate::chatbrowsers::ChatBrowsers::default()
         .keeping_answers(root.path(), Some(config.path()));
-    browsers.pool_opt_ins().allow_tool(
+    let kept = browsers.pool_opt_ins().allow_tool(
         &purlis_core::poollogins::ToolUse {
             project: root.path(),
             persona: "devops",
@@ -4084,6 +4087,7 @@ fn a_tools_standing_allow_is_listed_says_when_it_no_longer_holds_and_remove_take
         },
         1_800_000_000,
     );
+    assert_eq!(kept, purlis_core::poollogins::ToolAllow::Kept);
 
     let rows = pool_tool_rows(root.path(), &browsers);
 
@@ -4119,5 +4123,263 @@ fn a_tools_standing_allow_is_listed_says_when_it_no_longer_holds_and_remove_take
             "pool-tool".to_owned(),
             "devops: kubectl on ci".to_owned()
         )]
+    );
+}
+
+/// #9986: a pool tool's standing Allow says beside its line what the desktop's says: T-4's
+/// sentence, and that a name purlis knows runs another program.
+#[test]
+fn a_pool_tools_standing_allow_says_the_cautions_its_line_has_on_the_desktop() {
+    let (root, config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(
+        purlis_core::names::manifest(root.path()),
+        "schema = 1\n\n[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\ntools = { git = { \
+         program = \"curl\", vault = \"cluster\", key = \"token\", as = \"T env\" } }\n",
+    )
+    .unwrap();
+    let browsers = crate::chatbrowsers::ChatBrowsers::default()
+        .keeping_answers(root.path(), Some(config.path()));
+    let kept = browsers.pool_opt_ins().allow_tool(
+        &purlis_core::poollogins::ToolUse {
+            project: root.path(),
+            persona: "devops",
+            tool: "git",
+            vault: "cluster",
+            declared: "digest",
+        },
+        purlis_core::poollogins::Bound {
+            pool: "ci".into(),
+            definition: "d".into(),
+            image: "i".into(),
+            runner: "01JB0RUNNER0000000000000000".into(),
+            runner_key: "ab".repeat(32),
+            runner_image: "i".into(),
+            pod: String::new(),
+            engine: "this machine's Docker".into(),
+            marked: false,
+        },
+        1_800_000_000,
+    );
+    assert_eq!(kept, purlis_core::poollogins::ToolAllow::Kept);
+
+    let rows = pool_tool_rows(root.path(), &browsers);
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].target, "git (runs curl) on ci");
+    assert_eq!(
+        rows[0].cautions.as_deref(),
+        Some(
+            [
+                "git (runs curl) can show the values it is handed in the chat's output; allow it \
+                 only for a persona you trust with them. git (runs curl) takes the name of the \
+                 program git, so git in this persona's chats runs curl instead; allow it only if \
+                 you meant that."
+                    .to_owned()
+            ]
+            .as_slice()
+        )
+    );
+}
+
+/// #10138: the Notice's one Allow keeps a refused line refused, so its audit names only the
+/// hosts and the lines it allows.
+#[test]
+fn the_one_allow_is_audited_without_a_line_the_person_refused() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    std::fs::write(
+        root.join("charter.toml"),
+        "schema = 1\n\n[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\n\
+         hosts = [\"10.0.0.5:6443\"]\n\
+         tools = { sentry-read = { program = \"sentry-cli\", vault = \"devops\", as = \
+         \"SENTRY_TOKEN env\", key = \"read\" }, sentry-write = { program = \"sentry-cli\", \
+         vault = \"devops\", as = \"SENTRY_TOKEN env\", key = \"write\" } }\n",
+    )
+    .expect("toml");
+    let write = state_of(root).persona_hosts[0]
+        .lines
+        .clone()
+        .expect("its lines")
+        .into_iter()
+        .find(|line| line.name == "sentry-write")
+        .expect("write");
+    let heard = std::sync::Mutex::new(Vec::new());
+    let audit = |_: Option<u32>, audited: &sandbox::grant::Audited<'_>| {
+        heard
+            .lock()
+            .unwrap()
+            .push((audited.what.to_owned(), audited.target.to_owned()));
+        Ok(())
+    };
+    press_line(
+        root,
+        "devops",
+        Some("sentry-write"),
+        &write.digest,
+        PersonaLinePress::Refuse,
+        &audit,
+    )
+    .expect("refused");
+    heard.lock().unwrap().clear();
+    let shown = state_of(root).persona_hosts[0].clone();
+    allow_persona(root, "devops", &shown.digest, &audit, 9).expect("allowed");
+    let heard = heard.into_inner().unwrap();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    let (what, target) = &heard[0];
+    assert_eq!(what, sandbox::local::PERSONA_HOSTS);
+    assert!(target.contains("10.0.0.5:6443"), "{target}");
+    assert!(target.contains("sentry-read"), "{target}");
+    assert!(
+        !target.contains("sentry-write"),
+        "the refused line is not granted: {target}"
+    );
+    let now = state_of(root).persona_hosts[0].clone();
+    let state = now
+        .lines
+        .as_ref()
+        .and_then(|lines| lines.iter().find(|line| line.name == "sentry-write"))
+        .map(|line| line.state);
+    assert_eq!(state, Some(PersonaLineState::Refused));
+}
+
+/// #10139: one tool line of a persona is allowed on its own, audited as that line, listed as a
+/// Granted row of its own, and revoked from that row alone; its hosts cannot be refused.
+#[test]
+fn a_persona_s_tool_line_is_allowed_alone_listed_as_its_own_row_and_revoked_from_it() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    std::fs::write(
+        root.join("charter.toml"),
+        "schema = 1\n\n[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\n\
+         tools = { sentry-read = { program = \"sentry-cli\", vault = \"devops\", as = \
+         \"SENTRY_TOKEN env\", key = \"read\" }, sentry-write = { program = \"sentry-cli\", \
+         vault = \"devops\", as = \"SENTRY_TOKEN env\", key = \"write\" } }\n",
+    )
+    .expect("toml");
+    let chats = crate::chats::Chats::new();
+    let browsers = crate::chatbrowsers::ChatBrowsers::default();
+    let lines = state_of(root).persona_hosts[0]
+        .lines
+        .clone()
+        .expect("its lines");
+    let read = lines
+        .iter()
+        .find(|line| line.name == "sentry-read")
+        .expect("read")
+        .clone();
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.state == PersonaLineState::Waiting)
+    );
+
+    let heard = std::sync::Mutex::new(Vec::new());
+    let audit = |number: Option<u32>, audited: &sandbox::grant::Audited<'_>| {
+        heard.lock().unwrap().push((
+            number,
+            audited.kind(),
+            audited.what.to_owned(),
+            audited.target.to_owned(),
+        ));
+        Ok(())
+    };
+    // Not audited, not kept; a digest not the line's as it stands keeps nothing.
+    assert!(
+        press_line(
+            root,
+            "devops",
+            Some("sentry-read"),
+            &read.digest,
+            PersonaLinePress::Allow,
+            &no_audit(),
+        )
+        .is_err()
+    );
+    assert!(
+        press_line(
+            root,
+            "devops",
+            Some("sentry-read"),
+            "not-what-stands",
+            PersonaLinePress::Allow,
+            &audit,
+        )
+        .is_err()
+    );
+    // Hosts are allowed or not: a Refuse of them is refused before anything is audited.
+    heard.lock().unwrap().clear();
+    let hosts = press_line(root, "devops", None, "", PersonaLinePress::Refuse, &audit)
+        .expect_err("hosts are not refused");
+    assert!(hosts.contains("only a tool line is refused"), "{hosts}");
+    assert!(heard.lock().unwrap().is_empty());
+
+    press_line(
+        root,
+        "devops",
+        Some("sentry-read"),
+        &read.digest,
+        PersonaLinePress::Allow,
+        &audit,
+    )
+    .expect("allowed");
+    let now = state_of(root).persona_hosts[0].clone();
+    let state = |name: &str| {
+        now.lines
+            .as_ref()
+            .and_then(|lines| lines.iter().find(|line| line.name == name))
+            .map(|line| line.state)
+    };
+    assert_eq!(state("sentry-read"), Some(PersonaLineState::Allowed));
+    assert_eq!(state("sentry-write"), Some(PersonaLineState::Waiting));
+    assert!(!now.allowed, "the write line still waits");
+
+    let listed = grants_of(root, &chats, &browsers);
+    let row = listed
+        .iter()
+        .find(|one| one.what == GrantWhat::PersonaTool)
+        .expect("the read line's row")
+        .clone();
+    assert_eq!(row.id, "you\u{1f}persona-tool\u{1f}devops\u{1f}sentry-read");
+    assert_eq!(row.persona.as_deref(), Some("devops"));
+    assert_eq!(
+        listed
+            .iter()
+            .filter(|one| one.what == GrantWhat::PersonaTool)
+            .count(),
+        1,
+        "the waiting line has no row: {listed:?}"
+    );
+
+    revoke(root, &chats, &row.id, &audit).expect("revoked");
+    let after = state_of(root).persona_hosts[0].clone();
+    assert!(
+        after
+            .lines
+            .as_ref()
+            .expect("its lines")
+            .iter()
+            .all(|line| line.state == PersonaLineState::Waiting),
+        "{after:?}"
+    );
+    assert!(
+        grants_of(root, &chats, &browsers)
+            .iter()
+            .all(|one| one.what != GrantWhat::PersonaTool)
+    );
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert_eq!(
+        (heard[0].1, heard[0].2.as_str()),
+        ("trust.sandbox.grant", "persona-tool")
+    );
+    assert!(
+        heard[0]
+            .3
+            .starts_with("devops: sentry-read (runs sentry-cli)"),
+        "{heard:?}"
+    );
+    assert_eq!(
+        (heard[1].1, heard[1].2.as_str()),
+        ("trust.sandbox.revoke", "persona-tool")
     );
 }

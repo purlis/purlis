@@ -5,7 +5,8 @@ import { useState } from "react";
 import type { PlaneId, SignInNeeded } from "./bindings";
 import { signInNeededOf, useChatsHere, useChatsSelect } from "./chatState";
 import { Notice } from "./Notice";
-import { askSettingsLink, type SettingsLink } from "./settings/links";
+import { type SettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 
 /** Settings › You › Accounts, where one sign-in per forge host is made (ADR 0128). */
 const ACCOUNTS: SettingsLink = { group: "you.accounts" };
@@ -50,7 +51,10 @@ export function SignInNeededNotice({ plane, session }: { plane: PlaneId; session
         at="pane"
         label="Forge sign-in"
         tone="trouble"
-        link={{ label: "Sign in", onPress: () => askSettingsLink(plane, ACCOUNTS) }}
+        link={{
+          label: "Sign in",
+          onPress: () => showSettingsLink(ACCOUNTS, plane, { plane, chat: session }),
+        }}
         onDismiss={() => setDismissed(new Set(dismissed).add(cause))}
       >
         {signInNeededSaid(one)}

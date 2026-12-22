@@ -57,7 +57,10 @@ export function NewBranch({
       main={{
         children: making ? "Creating…" : "Create branch",
         reserve: ["Create branch", "Creating…"],
-        isDisabled: making,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
+        // `cut` refuses a second press.
+        "aria-disabled": making || undefined,
+        "aria-busy": making,
         onPress: cut,
       }}
     >

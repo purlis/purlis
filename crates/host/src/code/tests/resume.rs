@@ -54,6 +54,7 @@ fn take_of(send: Named, transfer: u64, from: Option<u64>) -> session::Command {
             from,
         }),
         waits: true,
+        shallow: Vec::new(),
     }
 }
 

@@ -734,7 +734,12 @@ impl Transport for Metered {
             // It may have reached the forge, so it is counted.
             Err(NoAnswer::Timeout(_)) => self.meter.record(None),
             // It was never sent.
-            Err(NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. }) => {}
+            Err(
+                NoAnswer::Missing(_)
+                | NoAnswer::Unsent(_)
+                | NoAnswer::Refused(_)
+                | NoAnswer::HeldBack { .. },
+            ) => {}
         }
         answer
     }

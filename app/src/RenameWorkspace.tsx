@@ -37,9 +37,10 @@ export function RenameWorkspace({
 }) {
   const [name, setName] = useState(workspace);
   const next = name.trim();
-  const ready = next !== "" && next !== workspace && !renaming && startsFresh !== undefined;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = next !== "" && next !== workspace && startsFresh !== undefined;
   const rename = () => {
-    if (ready) onRename(next);
+    if (ready && !renaming) onRename(next);
   };
   return (
     <Dialog
@@ -57,6 +58,8 @@ export function RenameWorkspace({
         children: renaming ? "Renaming…" : "Rename workspace",
         reserve: ["Rename workspace", "Renaming…"],
         isDisabled: !ready,
+        "aria-disabled": renaming || undefined,
+        "aria-busy": renaming,
         onPress: rename,
       }}
     >

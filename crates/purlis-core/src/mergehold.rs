@@ -256,6 +256,14 @@ impl LandAs {
             LandAs::Enqueue => "Enqueue",
         }
     }
+
+    /// What the forge is asked to do to the request, as a sentence says it after "to".
+    pub fn doing(self) -> &'static str {
+        match self {
+            LandAs::Merge => "merge it",
+            LandAs::Enqueue => "put it in the merge queue",
+        }
+    }
 }
 
 /// **A command the merge hold refuses.**
@@ -292,6 +300,13 @@ pub enum Held {
 /// after it, from the line as written and from the line with its defaults taken alike
 /// ([`crate::shellseg::Unread::NoEnd`]). A nesting too deep is the caps' to refuse.
 pub fn held(cmd: &str) -> Option<Held> {
+    // Every reading below reads the line through the floor ([`held_once`]), and the floor's
+    // own reading already reads it on each of them: a reading is read once (#10081).
+    crate::floorguard::keeping_readings(|| held_unkept(cmd))
+}
+
+/// [`held`], with nothing kept.
+fn held_unkept(cmd: &str) -> Option<Held> {
     let (held, unread) = crate::shellseg::unread_within(|| {
         // Read twice where a `${…}` held a blank or an operator, and what both readings hold
         // put together ([`crate::shellseg::on_both_readings`], #7709, rounds 4 and 6).
@@ -1241,6 +1256,10 @@ pub struct At {
     pub base: Base,
     /// Whether the repo's own method squashes it.
     pub squash: bool,
+    /// **Whether the forge says it conflicts with its base** (#9845), as
+    /// [`crate::forge::pr::HeadAt::conflicts`] says it: the forge refuses to merge or queue it,
+    /// so a press is refused before the forge is asked ([`NotMerged::Conflicts`]).
+    pub conflicts: bool,
 }
 
 /// What a press got the forge to do.
@@ -1248,8 +1267,9 @@ pub struct At {
 pub enum Merged {
     /// Merged now.
     Now,
-    /// Put in its base branch's merge queue or train, which merges it in its turn.
-    Queued,
+    /// Put in its base branch's merge queue or train, which merges it in its turn: at
+    /// `position`, where the forge's answer named its place there (#9949).
+    Queued { position: Option<u32> },
     /// **Merged now, but into `base`, not the base the ask was raised at** (#9444): the forge
     /// said so when the merged request was read after the merge. Neither forge's merge call can
     /// be held to a base, so a retarget that lands between the last read and the merge is seen
@@ -1371,6 +1391,7 @@ impl MergeForge for ByForge<'_> {
         Ok(At {
             base: Base::try_from(now.base).map_err(|why| why.to_string())?,
             squash: now.squash,
+            conflicts: now.conflicts,
         })
     }
 
@@ -1412,16 +1433,18 @@ impl MergeForge for ByForge<'_> {
             return self
                 .backend
                 .enqueue_at(&self.caller, &self.path, &pr, head, &how)
-                .map(|()| Merged::Queued)
-                .map_err(|why| NotMerged::Forge(why.to_string()));
+                .map(|entry| Merged::Queued {
+                    position: entry.position,
+                })
+                .map_err(not_landed);
         }
         match self
             .backend
             .merge_at(&self.caller, &self.path, &pr, head, &how)
-            .map_err(|why| NotMerged::Forge(why.to_string()))?
+            .map_err(not_landed)?
         {
             crate::forge::pr::MergedAt::Now => Ok(self.merged_into(key)),
-            crate::forge::pr::MergedAt::Later(why) => Err(NotMerged::Forge(format!(
+            crate::forge::pr::MergedAt::Later(why) => Err(NotMerged::SetToMergeLater(format!(
                 "{why}. It will merge whatever head the branch has when a pipeline passes, not \
                  the one you were asked about. Cancel its auto-merge on the forge."
             ))),
@@ -1429,11 +1452,50 @@ impl MergeForge for ByForge<'_> {
     }
 }
 
+/// **Why the forge's merge or enqueue call landed nothing, as far as purlis knows** (#9949): a
+/// call that may still have been made ([`ForgeError::may_have_acted`]: no answer, a failure on
+/// the forge's side, or an answer that does not say it was done) is
+/// [`NotMerged::Unconfirmed`], and only a refusal the forge made outright is
+/// [`NotMerged::Forge`].
+///
+/// [`ForgeError::may_have_acted`]: crate::forge::ForgeError::may_have_acted
+fn not_landed(why: crate::forge::ForgeError) -> NotMerged {
+    if why.may_have_acted() {
+        NotMerged::Unconfirmed(why.to_string())
+    } else {
+        NotMerged::Forge(why.to_string())
+    }
+}
+
+/// **A press's refusal, read again where the forge refused it** (#9845): the forge may refuse a
+/// request whose mergeability it had not worked out when the press read it, in its own words
+/// ("Pull request is not mergeable"). Where a read after the refusal says the request, into the
+/// ask's base, conflicts with it, the refusal is [`NotMerged::Conflicts`]; otherwise it is the
+/// forge's, as it was. Only a refusal of the forge's own that leaves nothing pending at the
+/// forge ([`NotMerged::Forge`]) is read again: one that left a merge set to happen later
+/// ([`NotMerged::SetToMergeLater`]) keeps its own words, which say the forge may still merge it,
+/// and so does a call whose outcome the forge did not make known ([`NotMerged::Unconfirmed`],
+/// #9949), where a merge or a queue entry may exist. Nothing is landed here.
+fn conflicted(forge: &dyn MergeForge, key: &MergeKey, act: LandAs, why: NotMerged) -> NotMerged {
+    if !matches!(why, NotMerged::Forge(_)) {
+        return why;
+    }
+    match forge.at(key) {
+        Ok(at) if at.conflicts && at.base == key.base => NotMerged::Conflicts {
+            base: key.base.as_str().to_owned(),
+            act,
+        },
+        _ => why,
+    }
+}
+
 /// A press's refusal as the words of [`MergeForge::merge_at`]: the forge's own, where it was
 /// the forge's.
 fn forge_words(why: NotMerged) -> String {
     match why {
-        NotMerged::Forge(words) => words,
+        NotMerged::Forge(words)
+        | NotMerged::SetToMergeLater(words)
+        | NotMerged::Unconfirmed(words) => words,
         other => other.to_string(),
     }
 }
@@ -1480,6 +1542,12 @@ pub struct Waits {
     /// same base keeps the first ask's** (#9548): the lock is the base's, so a move never hides
     /// that it changed.
     pub first_gaps: String,
+    /// **Held only because this machine has not accepted the project's policy** (#9845, #7779):
+    /// the committed `[policy]` lets the chat's merges through, and what the person accepted here
+    /// does not ([`crate::forge::mergestance::MergeStance::unaccepted`]). The app marks it as it
+    /// raises the ask ([`Holds::held_unaccepted`]), so the row can say why the merge was held.
+    /// An ask raised again at a moved head keeps it.
+    pub unaccepted: bool,
 }
 
 /// **A press at the forge** (#9156).
@@ -1636,9 +1704,38 @@ pub enum NotMerged {
         .0.button()
     )]
     PerformingNotPutAway(LandAs),
-    /// The forge refused it, in its words. The ask still waits.
+    /// The forge refused it, in its words, and nothing is pending at the forge: it was not set
+    /// to merge later. The ask still waits.
     #[error("the forge did not merge it: {0}")]
     Forge(String),
+    /// **The forge set the request to merge later instead, and purlis could not cancel that or
+    /// confirm it was cancelled** (#9845), in words that say so: the forge may still merge it,
+    /// at whatever head its branch then has. Never read as a conflict, never put away: the ask
+    /// still waits, and the person is told to cancel the auto-merge on the forge.
+    #[error("the forge did not merge it: {0}")]
+    SetToMergeLater(String),
+    /// **The forge's merge or enqueue call may have been made, but the forge did not say so**
+    /// (#9949), in these words: no answer came, the forge failed on its own side, or its answer
+    /// named no merge or queue entry. A merge or a queue entry may exist, so this is never read
+    /// as a conflict and the ask is never put away for it: it waits, and the person is told to
+    /// check the request on the forge before pressing again.
+    #[error(
+        "the forge did not say whether it was done: {0}. Check the request on the forge before \
+         you press again"
+    )]
+    Unconfirmed(String),
+    /// **The forge says the request conflicts with its base** (#9845): it refuses to merge or
+    /// queue it until its branch takes the base, so no press of this ask can land it. The ask
+    /// is put away, as a pinned ask a push moved is (#9070), and nothing is offered again at
+    /// this head: the chat merges the base in, pushes, and asks again at the new head.
+    #[error(
+        "the request conflicts with its base {base}, so the forge refuses to {}, and nothing was \
+         done. Its branch must take {base} first: the chat merges {base} into it \
+         (`purlis worktree update --merge`), pushes, and asks again at the new head. This ask \
+         was put away",
+        .act.doing()
+    )]
+    Conflicts { base: String, act: LandAs },
     /// The request now merges into another branch than the one it was asked about. The ask
     /// still waits, no longer asked once more (#7213): a press merges nothing until the person
     /// is asked again, even once the base is put back. The chat's next try asks again at the new
@@ -1750,6 +1847,7 @@ impl Holds {
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|ended| *ended != session);
         let mut first_gaps = facts.gaps.clone();
+        let mut unaccepted = false;
         if let Some(at) = held
             .iter()
             .position(|one| one.session == session && one.key.same_request(&key))
@@ -1766,6 +1864,7 @@ impl Holds {
                 return Raised::Already;
             }
             first_gaps = held[at].first_gaps_at(&key, first_gaps);
+            unaccepted = held[at].unaccepted;
             held.remove(at);
         }
         if held.iter().filter(|one| one.session == session).count() >= AT_MOST_PER_CHAT {
@@ -1783,6 +1882,7 @@ impl Holds {
             look: Look::NotViewed { since: None },
             pushed_here: false,
             performing: None,
+            unaccepted,
         });
         Raised::New
     }
@@ -1797,6 +1897,8 @@ impl Holds {
     /// **A pinned ask whose head moved is retired, and nothing is raised** (#9070): the chat
     /// reviewed the head it pinned, so no ask at another head is the person's to press
     /// ([`Refreshed::Retired`]).
+    /// **An ask whose press is at the forge is neither moved nor retired** (#9949): the read is
+    /// refused ([`NotMerged::Performing`]), as Don't merge is, and the press answers the ask.
     pub fn refresh(
         &self,
         session: u32,
@@ -1826,9 +1928,15 @@ impl Holds {
         if !was.same_request(&now) {
             return Err(NotMerged::NotHeld);
         }
+        // An ask whose press is at the forge is its press's to answer (#9949): retired or moved
+        // here, its Chat log would be answered twice for the one press.
+        if let Some(running) = held[at].performing {
+            return Err(NotMerged::Performing(running.act));
+        }
         let since = facts.read_at;
         let act = held[at].act;
         let pin = held[at].pin.clone();
+        let unaccepted = held[at].unaccepted;
         let first_gaps = held[at].first_gaps_at(&now, facts.gaps.clone());
         if pin.as_ref().is_some_and(|pin| *pin != now.head) {
             held.remove(at);
@@ -1855,6 +1963,7 @@ impl Holds {
             look: Look::NotViewed { since: None },
             pushed_here: false,
             performing: None,
+            unaccepted,
         });
         Ok(Refreshed::Moved)
     }
@@ -1917,6 +2026,19 @@ impl Holds {
                     .any(|one| one.session == *of && one.key == *at)
         });
         hosts.push((session, key.clone(), host.to_owned()));
+    }
+
+    /// **Chat `session`'s ask for `key` was held only because this machine has not accepted the
+    /// project's policy** (#9845, #7779): its row says so ([`Waits::unaccepted`]). Marks nothing
+    /// where no such ask waits.
+    pub fn held_unaccepted(&self, session: u32, key: &MergeKey) {
+        if let Some(one) = self
+            .lock()
+            .iter_mut()
+            .find(|one| one.session == session && one.key == *key)
+        {
+            one.unaccepted = true;
+        }
     }
 
     /// **View changes** was pressed on chat `session`'s ask for `key` (R-302): the person
@@ -2083,6 +2205,9 @@ impl Holds {
     /// the refusal comes (its chat closed, its head moved, the request settled) stays gone.
     /// The performing mark is cleared on every exit, a panic in the forge call included. `by`
     /// is the human who pressed, which no chat can be.
+    /// **A request the forge says conflicts with its base** (#9845), at the press's read or at a
+    /// read after the forge refused it, is [`NotMerged::Conflicts`]: nothing is landed, and the
+    /// ask is put away, so the same act is never offered again at a head no press can land.
     pub fn press(
         &self,
         session: u32,
@@ -2152,14 +2277,29 @@ impl Holds {
                 }
             })
             .and_then(|at| {
+                // A request the forge says conflicts with its base is never landed by a press:
+                // the forge is not asked (#9845).
+                if at.conflicts {
+                    Err(NotMerged::Conflicts {
+                        base: key.base.as_str().to_owned(),
+                        act,
+                    })
+                } else {
+                    Ok(at)
+                }
+            })
+            .and_then(|at| {
                 // Each act is performed by its own call, pinned to `key.head`; an enqueue
                 // never falls back to a merge. A base that moved just before the call is
                 // asked of again, as the first read's is (#9444).
-                forge.land(key, at.squash, act).inspect_err(|why| {
-                    if matches!(why, NotMerged::BaseMoved { .. }) {
-                        taken.asked = false;
-                    }
-                })
+                forge
+                    .land(key, at.squash, act)
+                    .inspect_err(|why| {
+                        if matches!(why, NotMerged::BaseMoved { .. }) {
+                            taken.asked = false;
+                        }
+                    })
+                    .map_err(|why| conflicted(forge, key, act, why))
             });
         let mut held = self.lock();
         let at = held
@@ -2171,6 +2311,15 @@ impl Holds {
                     held.remove(at);
                 }
                 Ok((by.scope(), merged))
+            }
+            // A conflict no press can land: the ask is put away, so the same act is not offered
+            // again at this head (#9845). Only this ask, at this key: a newer ask the chat raised
+            // meanwhile at another head stays.
+            Err(why @ NotMerged::Conflicts { .. }) => {
+                if let Some(at) = at {
+                    held.remove(at);
+                }
+                Err(why)
             }
             Err(why) => {
                 // Still listed: it waits again, as it was (with the method now shown). An ask

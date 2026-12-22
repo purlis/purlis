@@ -1326,6 +1326,8 @@ struct HooksHeard {
     replies: Arc<Mutex<Vec<serde_json::Value>>>,
     /// The project's board, kept as the window's binary keeps it in the host (#2194).
     board: purlis_core::hookchannel::KeptBoard,
+    /// What hands a line on to the window as it crosses the link, whatever it holds.
+    raw: Arc<Mutex<Option<purlis_host::HandOn>>>,
 }
 
 impl HooksHeard {
@@ -1347,6 +1349,7 @@ impl purlis_host::Hear for HooksHeard {
         path: &std::path::Path,
         hand_on: purlis_host::HandOn,
     ) -> Result<Option<Arc<dyn purlis_host::Channel>>, String> {
+        *self.raw.lock().unwrap() = Some(hand_on.clone());
         let relaying = purlis_core::hookwire::relay::Relaying::new(self.board.handing_on(hand_on));
         // As the host's own channel is told where it holds the project (#3400).
         relaying.of_project_at(path);
@@ -1631,6 +1634,27 @@ fn a_report_the_host_hears_moves_the_windows_board_and_its_needs_you() {
     let last = moved.last().expect("the window is told");
     assert_eq!((last.session, last.needs_you), (id, true));
     assert_eq!(last.queue, [id]);
+}
+
+/// **A host may say a kind of line this window does not know** (#9796): a newer one's, as a
+/// commit's is to a window from before it. The window drops it and hears the lines after it, so a
+/// new kind needs no new version of the protocol.
+#[test]
+fn a_line_of_a_kind_this_window_does_not_know_is_dropped_and_the_next_is_heard() {
+    let heard = heard_in_the_window();
+    let id = heard.a_chat();
+    let raw = heard.channel.raw.lock().unwrap().clone().expect("held");
+
+    assert!(raw(
+        900_001,
+        serde_json::json!({"of_a_later_version": {"chat": id, "what": "new"}})
+    ));
+    let taken = (heard.channel.hearing().each)(reported(id, purlis_core::state::Event::Stop));
+
+    assert!(taken.is_ok(), "{taken:?}");
+    let moved = heard.moved.lock().unwrap().clone();
+    let last = moved.last().expect("the window is told");
+    assert_eq!((last.session, last.needs_you), (id, true));
 }
 
 #[test]
@@ -2715,6 +2739,7 @@ pub(crate) fn by_its_names() -> Named {
         folder: None,
         asked_to_run: crate::host::AskedToRun::default(),
         tools_allowed: None,
+        tools_allowed_lines: None,
         plane_skills: false,
         chat: None,
         run: None,

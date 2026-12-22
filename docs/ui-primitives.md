@@ -428,7 +428,7 @@ no list of roles or classes to let one through.
 | Prop | Says |
 | --- | --- |
 | `variant` | `secondary` (the default, the plain button), `primary` (the answer purlis suggests), `ghost` (no box until the pointer reaches it), `danger` (what cannot be undone from purlis, D-1719-3), `grants` (an answer that grants, an Allow or an Accept), `soft-accent` (a suggestion that is not the answer), `warning-soft` (care, without ending anything), `link` (a button that reads as a link, as tall as its words so it can stand in a sentence), `quiet` (a ghost whose words are in the quiet tier until the pointer reaches it: a strip's end mark, a pane's split and close, a line's own marks, a breadcrumb's crumbs and a pane head's tasks button, #3214, #3264, #5341), `quiet-link` (a link in the quiet tier, underlined in the primary words under the pointer and the keyboard and never filled: a card's way on beside its one answer, Go to chat in an Inbox card's head, #5214) |
-| `size` | `sm` 24, `md` 28 (the default), `lg` 32, at the default text size and density; `lg` only beside a list's main filter field |
+| `size` | `sm` 24, `md` 28 (the default), `lg` 32, at the default text size and density; `lg` only beside a list's main filter field; `touch` at least 44 each way at any, a finger's: the phone layout's (#9763) |
 | `inline` | words in a line of words, a breadcrumb's crumb (#3264): as tall as the line, no box padding or edge, cut to an ellipsis where the line squeezes it, underlined (no fill) under the pointer and the keyboard; words only |
 | `icon` | the icon before the words, drawn as the `icon` part; `IconButton` takes only an icon and an `aria-label`, and is square |
 | `onPress`, `isDisabled`, `isSelected` | React Aria's own words; a parent that clones the button with its own handlers (`ui/trigger.tsx`, `ui/menu/ContextMenu.tsx`) still reaches it |
@@ -481,7 +481,7 @@ the select family's (`purlis/select-family`, an error: [The select and combobox 
 | `label`, `help` | its name over the box and one line of help under it; with no visible label, `aria-label` or `aria-labelledby` names it (a filter, a box in a table's cell, a settings row's box, whose row draws the label) |
 | `validate` | what is wrong with a value, or nothing: said under the box when it is left with words the person changed (a box only tabbed through says nothing), then following the typing until it is right (N26) |
 | `error` | a refusal from elsewhere, in its own words (the core's), said at once; `isInvalid` marks a box refused whose words are drawn elsewhere (a tab's rename card) |
-| `size` | a `TextField`'s `sm` 24, `md` 28 (the default), `lg` 32, at the default text size and density; `lg` only for a list's main filter field; one size for a row of controls |
+| `size` | a `TextField`'s `sm` 24, `md` 28 (the default), `lg` 32, at the default text size and density; `lg` only for a list's main filter field; `touch` at least 44 at any, a finger's: the phone layout's (#10100); one size for a row of controls |
 | `icon` | the mark at a `TextField`'s start: a filter's or a search's glass, hidden from a screen reader, taking no press |
 | `keepsFocus` | a name unique to the box in the window: the box drawn in its place keeps the keyboard and the caret (R168) |
 | `value`, `onChange` | the words, as React Aria's words: `onChange` is handed the string. A secret's box (`type="password"`) is never given its words, a type error if it is: it holds them itself, out of React's state and the page's markup, and its `onChange` says only whether it is filled (`secretBoxes.guard.test.ts` names each one) |
@@ -544,7 +544,7 @@ refuses all four (`purlis/select-family`, an error).
 
 | Member | Is |
 | --- | --- |
-| `Select` | a button that shows what is picked and opens the list to pick from; `value`, `options` (`value`, `label`, `isDisabled`, `tooltip`), `onValueChange`, `placeholder`, `isDisabled`, `error`, `isInvalid`, `tooltip`, `size` |
+| `Select` | a button that shows what is picked and opens the list to pick from; `value`, `options` (`value`, `label`, `isDisabled`, `tooltip`), `onValueChange`, `placeholder`, `isDisabled`, `isRequired` (said in its description, #9812), `error`, `isInvalid`, `tooltip`, `size` |
 | `ComboBox` | a box to type in with the suggestions that match in a list under it; what is typed is the value, and a suggestion picked writes its words (Add a skill) |
 | `ListComboBox` | the box over a list drawn in place under it, always shown, whose rows and aim are its owner's (the command palette): the field family's box with the combobox's ARIA, which only this family writes |
 
@@ -557,8 +557,9 @@ refuses all four (`purlis/select-family`, an error).
   as wide as its box), and each option is the menu family's row, its tick the row's `indicator`,
   so a theme that sets a menu's row sets an option's too. `ui/select/select.css` draws the
   family default; a state changes a colour or a ring, never a size.
-- **Sizes**: `sm` 24, `md` 28 (the default), `lg` 32, as the text input's; one size for a row of
-  controls (the browser bar's page size is `sm`).
+- **Sizes**: `sm` 24, `md` 28 (the default), `lg` 32 and `touch` (at least 44, the phone
+  layout's, #10100), as the text input's; one size for a row of controls (the browser bar's page
+  size is `sm`).
 - **Keyboard first**: Tab reaches a select (`tabIndex` 0 for WebKit, #190); Enter, Space, ↑ or ↓
   open it on what it holds; ↑ and ↓ move and stop at the ends, passing an option out of reach
   with no reason; **an option out of reach that says why** (`isDisabled` with `tooltip`) is the
@@ -1291,8 +1292,9 @@ old `.ui-list` class: `eslint.config.js` refuses both (`purlis/list-family`, an 
 | `ListFilter`, `useListFilter`, `noMatchSaid` (`ListFilter.tsx`) | **A list over about seven items gets a filter** (R164): from eight, a field at the large size over the list, the total in its placeholder ("Filter 28 personas"), a case-insensitive part of each name, and "No persona is called “x”." where nothing matches. What is typed is the caller's, so drawing the list again keeps the field, its focus and its caret (R168) |
 | `useRowDrag` (`drag.ts`) | What a dragged row carries, by type, to a drop target outside the window's collections (a file's reference onto a chat) |
 
-- **Sizes**: `sm` (24 px, a side view's dense list), `md` (28, the default) and `lg` (32, a
-  dialog's list beside its details). A list takes one size. Its rows keep `space.1` apart, so one
+- **Sizes**: `sm` (24 px, a side view's dense list), `md` (28, the default), `lg` (32, a
+  dialog's list beside its details) and `touch` (at least 44, a finger's: the phone layout's,
+  #9763). A list takes one size. Its rows keep `space.1` apart, so one
   row's pill never touches its neighbour's wash.
 - **Where a list gets a filter** (R164): a list in a dialog takes `ListFilter` from eight items.
   A panel's list (`PanelList`) keeps its own search from a page and one row, which reads a row's
@@ -1377,6 +1379,22 @@ old `.ui-list` class: `eslint.config.js` refuses both (`purlis/list-family`, an 
   (#3364).
 - **A drag is never the only way**: whatever dropping a row does, its menu or a key does too
   (Shift+Enter on a search hit hands it to a chat).
+- **A swipe is never the only way either** (`menuActions` on a `ListRow`, `ui/list/RowSwipe.tsx`,
+  #10100): a row's actions are its menu, in their order, and one that names a `swipe` side
+  (`end` as a finger slides toward the start, `start` the other way) also runs when a finger
+  carries the row that way past its point (`SWIPE_POINT`, a share of its width). Only a finger
+  swipes; a slide more down than across is the list's scroll (the row keeps `touch-action:
+  pan-y`); a long press opens the menu; and neither a swipe nor a long press is also the row's
+  press. While a finger carries the row, the action's ground (the `swipe` part, `data-side`,
+  `data-variant` `default` in the accent's fill or `danger`, `data-armed` once past its point)
+  fills the side the row left bare, kept from a reader; nothing is drawn at rest. A row given
+  `menu` as well keeps that menu, and a swipe on it runs nothing.
+- **A row one step in** (`level={2}` on a `ListRow`, #10100): a row that belongs to the row
+  above it (a task under the chat that started it) stands its mark under that row's words, on
+  the tree's guide (`tree.guide`) from that row's mark, which turns into each mark of the block
+  and ends at the last. A mark's width is the list's `--list-mark`, a slot's icon's unless its
+  marks are wider. A grid's row has no level a reader hears, so its `textValue` says what it is
+  ("Payment tests, Task").
 - **Drawn by its parts** (ADR 0103): the list is `data-scope="list" data-part="body"`, a row the
   family's root (`data-part="root"`, its `data-size`) with React Aria's state attributes, its
   slots and a group's `header` (`data-named` for a name from data: a day, a file). `ui/list/list.css`
@@ -1567,7 +1585,7 @@ Every other dialog stays modal, and a click outside one answers nothing.
 | Rule | How |
 | --- | --- |
 | **Header, body, footer** | Three rows: the title and the line under it, the body, which is the only part that scrolls, and the footer with the answers, always in view. A control the keyboard is on is never under the footer (WCAG 2.4.11): the two never overlap. |
-| **Width by size, never by content** | `size="standard"`, 600 px, or `size="wide"`, 800 px, only for a list beside its details; each at most the window's width less 16 px a side. |
+| **Width by size, never by content** | `size="standard"`, 600 px, or `size="wide"`, 800 px, only for a list beside its details; each at most the window's width less 16 px a side. `size="sheet"` (#10100) is the phone's: the screen's whole width on its bottom edge, its top corners rounded, the home indicator's room under its answers, which are a finger's (`touch`) and share its width in their places; it rises as it opens (`duration.open`), and not at all with reduced motion. |
 | **Height** | At most the window less its top less 24 px; `height` gives a dialog one of its own, and it takes the lesser of the two whatever it holds. |
 | **A fixed top** | `max(24px, 6vh)` under the window's top edge (R2, as the prototype places it), so a change in its content moves only its bottom edge. |
 | **Text that changes with a choice keeps its room** | `Reserved` (`ui/dialog/Reserved.tsx`) lays every text a place can show in one cell, and an answer's `reserve` lists every word it can say (`Create`, `Creating…`), so nothing moves or resizes when a choice or a state changes. |
@@ -1684,16 +1702,29 @@ owner's (`selected`, `onSelect`), so a view's history brings it back. Its parts 
 `page-tabs` family's: `tab`, `label`, `count`, `indicator`, `list` and `panel`. The segmented
 control is a radio group, never a page's tabs.
 
-`purlis/tabs-family` (an error) refuses a `tab`, `tablist` or `tabpanel` role written by hand,
-a page's or a strip's alike, and `data-scope="tabs"` or `"page-tabs"` outside `src/ui`, and is
-off in no file (#3134). **Where another family draws the tabs**, the project rail's column and
-buttons and an activity bar's group and items, it wears the tabs family's keyboard and roles
-rather than drawing its own: `useTabStrip` holds the tabs, `useTabStripRow` hands the container
-the keyboard along them and the tablist its role, name and orientation, and `AsStripTab` hands
-each family button its tab's role, `aria-selected`, Tab stop and focus. The keyboard is React
-Aria's, as the session strip's: the arrows along it, Home and End, wrapping at its ends, one
-Tab stop on the chosen tab, and manual activation. The title bar's workspaces are a toolbar of
-chips, never a tablist (#2916).
+**A phone's places are the `TabBar`** (#10099, `app/src/ui/tab-bar/TabBar.tsx`, the phone design's
+"Navigation"): the phone's Inbox and Chats along the bottom of its screen. Each place keeps its own
+stack of screens, which its owner holds, so a tab is a way to a place and not a tab of a panel: the
+bar is a `nav` of React Aria `Link`s, the place you are in marked `aria-current="page"` and
+`data-selected`. Pressing the place you are in is told to `onSelect` too, so its owner goes back to
+that place's first screen, as iOS's bar does. A count on a tab's icon is its description, never
+part of its name (past 99 it says 99+, and none is drawn at 0). The bar is 49 px over the safe area
+and each tab a finger's target, 44 px each way; its words are the words' floor (`--font-size-xs`),
+since the type guard keeps every size on the scale, so they grow with the text where iOS's stop at
+11 points.
+A press is drawn and a hover is not. Its parts are the `tab-bar` family's: `tab`, `icon`, `label`,
+`count` and `bar`.
+
+`purlis/tabs-family` (an error) refuses a `tab`, `tablist` or `tabpanel` role written by hand, a
+page's or a strip's alike, and `data-scope="tabs"`, `"page-tabs"` or `"tab-bar"` outside `src/ui`,
+and is off in no file (#3134). **Where another family draws the tabs**, the project rail's column
+and buttons and an activity bar's group and items, it wears the tabs family's keyboard and roles
+rather than drawing its own: `useTabStrip` holds the tabs, `useTabStripRow` hands the container the
+keyboard along them and the tablist its role, name and orientation, and `AsStripTab` hands each
+family button its tab's role, `aria-selected`, Tab stop and focus. The keyboard is React Aria's, as
+the session strip's: the arrows along it, Home and End, wrapping at its ends, one Tab stop on the
+chosen tab, and manual activation. The title bar's workspaces are a toolbar of chips, never a
+tablist (#2916).
 
 
 ## The activity family: the four corners
@@ -1906,13 +1937,14 @@ and lifts nothing by a shadow of its own. The dialog family's own tests hold a d
 
 ## Text roles
 
-**A word's rank is a class, as a control's look is** (#1920). The window's words have seven
+**A word's rank is a class, as a control's look is** (#1920). The window's words have eight
 roles, each a fixed size, weight and colour from the tokens, in
 `app/src/primitives/text.css`, the last sheet of the `components` layer. A view gives a word
 its role and writes no `font-size`, `font-weight` or `color` for it.
 
 | Role      | Class               | For                                                     | Size                | Weight        | Colour           |
 | --------- | ------------------- | ------------------------------------------------------- | ------------------- | ------------- | ---------------- |
+| Large title | `ui-text-large-title` | a phone tab's first screen, over its list (#10100) | 26px | strong (600) | `text.primary` |
 | Title     | `ui-text-title`     | a view's or a dialog's title                            | 16px                | strong (600)  | `text.primary`   |
 | Heading   | `ui-text-heading`   | a section inside a view; a card's heading               | 14px                | strong (600)  | `text.primary`   |
 | Body      | `ui-text-body`      | what the surface is about: a row's name, an ask's words | 13px                | regular (400) | `text.primary`   |

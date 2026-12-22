@@ -3,6 +3,7 @@
 
 use super::*;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[derive(Clone, Default)]
 struct Said(Arc<Mutex<Vec<u8>>>);
@@ -367,6 +368,110 @@ fn a_step_moving_bytes_says_how_many_have_moved_of_how_many_while_it_runs() {
 
     step.done();
     assert!(now_for(&id).is_none(), "nothing once it ends");
+}
+
+/// **A step under way says how long it has run, and how long until its wait gives up** (#9928):
+/// what a start's progress reads its rate and its time left from.
+#[test]
+fn a_step_under_way_says_how_long_it_has_run_and_how_long_until_it_gives_up() {
+    let id = StartId::mint();
+    let _start = starting(id.clone());
+    let step = begin(Name::CodeSend);
+    let first = now_for(&id).expect("its step is under way");
+    assert_eq!(
+        first.left, None,
+        "no wait is said until the step is told one"
+    );
+
+    step.gives_up_within(Duration::from_secs(600));
+    std::thread::sleep(Duration::from_millis(30));
+    let now = now_for(&id).expect("its step is under way");
+    assert!(now.took >= Duration::from_millis(30), "{now:?}");
+    let left = now.left.expect("its wait is said");
+    assert!(
+        left <= Duration::from_secs(600) - Duration::from_millis(30)
+            && left > Duration::from_secs(590),
+        "{now:?}"
+    );
+    step.done();
+}
+
+/// A wait too long to be a time (a test's own `Duration::MAX`) says none, rather than wrapping.
+#[test]
+fn a_wait_past_any_clock_says_no_time_left() {
+    let id = StartId::mint();
+    let _start = starting(id.clone());
+    let step = begin(Name::CodeSend);
+    step.gives_up_within(Duration::MAX);
+    assert_eq!(now_for(&id).and_then(|now| now.left), None);
+    step.done();
+}
+
+/// **A send's rate and the time it needs yet** (#9928), from what it moved in the time it ran:
+/// none before a second has gone or a byte has moved, since a rate of nothing says nothing.
+#[test]
+fn a_moving_steps_rate_and_time_needed_come_from_what_it_moved_in_the_time_it_ran() {
+    let now = Now {
+        name: "code_send",
+        moved: Some((100 << 20, 400 << 20)),
+        took: Duration::from_secs(50),
+        this_try: Some((100 << 20, Duration::from_secs(50))),
+        left: Some(Duration::from_secs(300)),
+    };
+    assert_eq!(now.per_second(), Some(2 << 20));
+    assert_eq!(now.needs_yet(), Some(Duration::from_secs(150)));
+
+    let early = Now {
+        this_try: Some((100 << 20, Duration::from_millis(500))),
+        ..now
+    };
+    assert_eq!((early.per_second(), early.needs_yet()), (None, None));
+    let nothing_yet = Now {
+        moved: Some((0, 400 << 20)),
+        this_try: Some((0, Duration::from_secs(50))),
+        ..now
+    };
+    assert_eq!(
+        (nothing_yet.per_second(), nothing_yet.needs_yet()),
+        (None, None)
+    );
+    let not_a_send = Now {
+        moved: None,
+        this_try: None,
+        ..now
+    };
+    assert_eq!(not_a_send.per_second(), None);
+}
+
+/// **A resumed send's rate is this try's own** (#9928): the bytes the try before moved, which a
+/// resumed try counts from, are no part of how fast it moves now, so a slow retry that will not
+/// end before it gives up is said as one.
+#[test]
+fn a_resumed_sends_rate_and_time_needed_count_only_what_this_try_moved() {
+    let id = StartId::mint();
+    let _start = starting(id.clone());
+    let step = begin(Name::CodeSend);
+    let moved = Moved::default();
+    // What the try before moved, which this one resumes from.
+    moved.add(300 << 20);
+    step.moving(&moved, 400 << 20);
+    moved.add(2 << 20);
+    let now = now_for(&id).expect("the send is under way");
+    step.done();
+    assert_eq!(now.moved, Some((302 << 20, 400 << 20)));
+    assert_eq!(now.this_try.map(|(bytes, _)| bytes), Some(2 << 20));
+
+    // Two MiB in two seconds, with 98 to go: a MiB a second, and 98 seconds, however much the
+    // try before had moved in the time this one ran.
+    let resumed = Now {
+        name: "code_send",
+        moved: Some((302 << 20, 400 << 20)),
+        took: Duration::from_secs(2),
+        this_try: Some((2 << 20, Duration::from_secs(2))),
+        left: Some(Duration::from_secs(60)),
+    };
+    assert_eq!(resumed.per_second(), Some(1 << 20));
+    assert_eq!(resumed.needs_yet(), Some(Duration::from_secs(98)));
 }
 
 /// A step inside a moving one is the one under way, and moves nothing of its own.

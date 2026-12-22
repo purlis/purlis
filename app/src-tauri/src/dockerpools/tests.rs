@@ -19,6 +19,7 @@ fn adding(name: &str) -> PoolAdding {
         width: None,
         on: None,
         trust: None,
+        image_kind: None,
     }
 }
 
@@ -47,7 +48,7 @@ fn a_pool_takes_the_limits_typed_and_the_defaults_for_the_rest() {
     })
     .unwrap();
     assert_eq!(
-        row(&pool).limits,
+        row(&pool, &std::collections::BTreeSet::new()).limits,
         PoolLimitsShown {
             cpus: "1.5".into(),
             memory_mib: 2048,
@@ -61,7 +62,10 @@ fn a_pool_takes_the_limits_typed_and_the_defaults_for_the_rest() {
         ..adding("builds")
     })
     .unwrap();
-    assert_eq!(row(&pool).limits.cpus, "2");
+    assert_eq!(
+        row(&pool, &std::collections::BTreeSet::new()).limits.cpus,
+        "2"
+    );
 }
 
 #[test]
@@ -135,6 +139,28 @@ fn the_pools_are_listed_with_a_new_pools_defaults() {
     assert_eq!(shown.pools[0].suspend_after, "24h");
 }
 
+/// #9925: a pool no chat has started on is offered Finish setup on its row, and one a chat has
+/// started on is not.
+#[test]
+fn a_pool_no_chat_has_started_on_is_listed_as_unfinished() {
+    let config = tempfile::tempdir().unwrap();
+    // A machine that counts chats already: the pools below are kept since.
+    purlis_core::poolsetup::unfinished(config.path()).unwrap();
+    for name in ["builds", "tests"] {
+        purlis_core::runners::record_pool(config.path(), &pool_of(&adding(name)).unwrap()).unwrap();
+    }
+    purlis_core::poolsetup::chat_started_on(config.path(), "tests", 1).unwrap();
+
+    let shown = pools_on(config.path()).unwrap();
+
+    let unfinished: Vec<(&str, Option<bool>)> = shown
+        .pools
+        .iter()
+        .map(|pool| (pool.name.as_str(), pool.unfinished))
+        .collect();
+    assert_eq!(unfinished, [("builds", Some(true)), ("tests", None)]);
+}
+
 #[test]
 fn a_pool_takes_the_time_typed_before_its_runner_suspends_and_a_day_when_empty() {
     let typed = |after: Option<&str>| {
@@ -142,7 +168,7 @@ fn a_pool_takes_the_time_typed_before_its_runner_suspends_and_a_day_when_empty()
             suspend_after: after.map(str::to_owned),
             ..adding("builds")
         })
-        .map(|pool| row(&pool).suspend_after)
+        .map(|pool| row(&pool, &std::collections::BTreeSet::new()).suspend_after)
     };
     assert_eq!(typed(Some("12h")).as_deref(), Ok("12h"));
     assert_eq!(typed(Some(" 90m ")).as_deref(), Ok("90m"));
@@ -725,4 +751,19 @@ fn a_pool_let_go_of_ends_what_chats_were_let_do_on_it() {
     let_go_of(config.path(), "forgotten-here");
 
     assert!(!held.chat_may_use(4, "forgotten-here"));
+}
+
+/// **A pool asked to build code says so on its row** (#9610), and one of the runner image says
+/// nothing, as before.
+#[test]
+fn a_pool_that_builds_code_says_so_on_its_row() {
+    let builds = pool_of(&PoolAdding {
+        image_kind: Some(PoolImageKind::DevLane),
+        ..adding("builds")
+    })
+    .unwrap();
+    let row_of = |pool: &Pool| row(pool, &std::collections::BTreeSet::new()).image_kind;
+    assert_eq!(row_of(&builds), Some(PoolImageKind::DevLane));
+    let chats = pool_of(&adding("chats")).unwrap();
+    assert_eq!(row_of(&chats), None);
 }

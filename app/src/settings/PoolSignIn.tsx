@@ -1,7 +1,15 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type FormEvent,
+  type Ref,
+} from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   commands,
@@ -143,6 +151,13 @@ export function stepSaid(step: StripStep, device = false, approves = false): str
 }
 
 /**
+ * **What holds a strip may do to its login** (#10005, #10170): `cancel` ends it on the runner, as
+ * Cancel does. The strip going away on its own ends nothing, as the core follows the login to its
+ * end, so a holder whose person chose to end the sign-in (Discard and leave) cancels it first.
+ */
+export type PoolSignInHandle = { cancel: () => void };
+
+/**
  * **Signs `profile` in on pool `pool`'s runner, in place** (#4042, spec #4023, prototype Variant
  * A): the strip a profile's line on a pool row opens into. purlis runs the harness's own login on
  * the runner (`pool_sign_in_start`), opens its page in the browser here, takes the code the page
@@ -157,14 +172,16 @@ export function stepSaid(step: StripStep, device = false, approves = false): str
  *
  * Each step is said by the core (`pool_sign_in_next`); the strip draws it, says which step it is
  * on, moves the keyboard to the code field when it appears, and says each step change to a
- * screen reader. Cancel, closing the strip, or trying again ends the login on the runner too, as
- * its input closes (#4043).
+ * screen reader. Cancel or trying again ends the login on the runner too, as its input closes
+ * (#4043). The strip going away (Settings closed, its line gone) ends nothing: the core follows
+ * the login to its end and saves its sign-in itself (#10170).
  *
  * **Where purlis cannot follow the login, the person can** (#4043): the core says so, and the
  * login is started again in a terminal the runner makes, drawn here ({@link SignInTerminal}). The
  * core reads nothing of it, and asks the runner's status check when it ends.
  */
 export function PoolSignIn({
+  ref,
   pool,
   profile,
   kind,
@@ -175,6 +192,8 @@ export function PoolSignIn({
   onSignedIn,
   onStanding,
 }: {
+  /** What holds the strip may end its login, as Discard and leave does (#10005). */
+  ref?: Ref<PoolSignInHandle>;
   pool: string;
   profile: string;
   /** Its harness, as a profile's kind names it: `claude`. */
@@ -334,12 +353,35 @@ export function PoolSignIn({
       });
     return () => {
       left = true;
+      // The strip went away while the login ran: Settings closed, or its line went. The login is
+      // not ended for that, as one whose terminal said it succeeded may still be saving on the
+      // runner: the core follows it to its end itself (#10170). Cancel and Try again end it first.
       if (flow.current !== undefined) {
-        void commands.poolSignInCancel(flow.current).catch(() => undefined);
+        void commands.poolSignInLeave(flow.current).catch(() => undefined);
         flow.current = undefined;
       }
     };
   }, [pool, profile, provider, attempt, inTerminal]);
+
+  // The person ends this try: Cancel, Try again, another way in, or a shell of their own. Its
+  // login is ended on the runner, not left to finish (#10170).
+  const cancelTry = () => {
+    if (flow.current === undefined) return;
+    void commands.poolSignInCancel(flow.current).catch(() => undefined);
+    flow.current = undefined;
+  };
+  useImperativeHandle(ref, () => ({ cancel: cancelTry }));
+  const end = (signedIn: boolean) => {
+    if (!signedIn) cancelTry();
+    onEnd(signedIn);
+  };
+  const toTerminal =
+    onTerminal === undefined
+      ? undefined
+      : () => {
+          cancelTry();
+          onTerminal();
+        };
 
   const paste = (event: FormEvent) => {
     event.preventDefault();
@@ -355,6 +397,7 @@ export function PoolSignIn({
   };
 
   const tryAgain = () => {
+    cancelTry();
     // A sign-in purlis could not follow starts again in the terminal, never at the first step.
     setStep(
       terminalFor === "device"
@@ -404,6 +447,7 @@ export function PoolSignIn({
   // The port-taken login is over: the core starts the harness's device flow in a terminal.
   // A device flow that failed, its account may have it off: the browser's way is still there.
   const browserAgain = () => {
+    cancelTry();
     setStep({ at: "starting" });
     setPage(undefined);
     setCode("");
@@ -413,6 +457,7 @@ export function PoolSignIn({
   };
 
   const useDeviceCode = () => {
+    cancelTry();
     setStep({ at: "device-in-terminal" });
     setPage(undefined);
     setPasteRefused(undefined);
@@ -464,8 +509,8 @@ export function PoolSignIn({
       runner={runner}
       runnerActs={runnerActs}
       onUpdatePurlis={updatePurlis}
-      onEnd={onEnd}
-      onTerminal={onTerminal}
+      onEnd={end}
+      onTerminal={toTerminal}
       terminal={inTerminal ? { printer, onType: type, attempt } : undefined}
       onBrowserAgain={terminalFor === "device" ? browserAgain : undefined}
       onDeviceCode={useDeviceCode}

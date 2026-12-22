@@ -74,6 +74,8 @@ mod lifetime;
 #[cfg(unix)]
 mod ownlog;
 #[cfg(unix)]
+pub mod phones;
+#[cfg(unix)]
 mod reach;
 #[cfg(unix)]
 mod recording;
@@ -108,7 +110,7 @@ pub use connector::{
     BeforeEach, BeforeEachChecked, CommandConnector, Connected, NotChecked, Prepare, Prepared,
 };
 #[cfg(unix)]
-pub use hearing::{Channel, HandOn, Hear, HearsNothing, TurnToUndo};
+pub use hearing::{Channel, HandOn, Hear, HearsNothing, InABranchFolder, TurnToUndo};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
@@ -127,7 +129,10 @@ pub use purlis_session_protocol as protocol;
 #[cfg(unix)]
 pub use reach::{EveryRunner, REACHED_WITHIN, TRIED_AGAIN_EVERY};
 #[cfg(unix)]
-pub use recording::{Ended, ReadsLog, Record, RecordsNothing, Stopped};
+pub use recording::{
+    Choice, Ended, NotPaired, NotWorkedOn, PhoneEvent, ReadsLog, Record, RecordsNothing, RemovedBy,
+    Stopped,
+};
 #[cfg(unix)]
 pub use relay::{Dial, Keep, Relay};
 #[cfg(unix)]

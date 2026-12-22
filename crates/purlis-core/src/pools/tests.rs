@@ -540,6 +540,113 @@ fn after_an_update_a_pool_gets_a_runner_of_the_desktops_version_beside_the_old_o
     assert_eq!(fake.file("log"), log);
 }
 
+/// The runner image's inspect, saying `contract` in its runner contract label, or none.
+fn image_saying(contract: Option<&str>) -> String {
+    let mut image = serde_json::json!([{
+        "Config": {"User": "10001:10001", "Env": ["PATH=/usr/bin", "HOME=/home/purlis"]}
+    }]);
+    if let Some(contract) = contract {
+        image[0]["Config"]["Labels"] =
+            serde_json::json!({ "dev.purlis.runner-contract": contract });
+    }
+    image.to_string()
+}
+
+/// **An update keeps a runner that keeps this build's contract** (#10066, ruled 2026-12-20): no
+/// runner is made beside it and no new home, so the sign-ins in its home stay where they are.
+#[test]
+fn after_an_update_a_runner_that_keeps_the_contract_is_kept_with_its_home() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    fake.set(
+        "image",
+        &image_saying(Some(&crate::runnerimage::contract())),
+    );
+    let old = a_pool_added(config.path(), &fake, &ours);
+    let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+    makes(
+        &fake,
+        &crate::dockerpool::successor_name("first", &new_image),
+        NEW,
+        &successor_answers(),
+    );
+    std::fs::write(fake.file_path("log"), "").unwrap();
+
+    let kept =
+        follow_when_needed(config.path(), &fake.docker(), "first", &new_image, &ours).unwrap();
+
+    assert!(kept.is_none(), "{kept:?}");
+    let log = fake.file("log");
+    assert!(!log.lines().any(|line| line.starts_with("run ")), "{log}");
+    assert!(!log.contains("volume create"), "{log}");
+    assert!(!log.contains("rm "), "{log}");
+    assert_eq!(runners::read(config.path()).unwrap(), vec![old.clone()]);
+    assert_eq!(
+        runners::runner_for(config.path(), "first").unwrap().made,
+        old.made
+    );
+    assert!(runners::draining(config.path()).unwrap().is_empty());
+    assert_ne!(
+        runners::pools(config.path()).unwrap()[0].image(),
+        &new_image
+    );
+}
+
+/// **An update past what the runner keeps moves the pool as before** (#10066): a runner whose
+/// image says an older contract, or none as one built before the label, gets a runner of this
+/// version beside it, and drains.
+#[test]
+fn after_an_update_past_the_runners_contract_the_pool_follows_as_before() {
+    for said in [None, Some("session-1.link-1.runner-0")] {
+        let config = tempfile::tempdir().unwrap();
+        let ours = desktop();
+        let fake = a_docker(&runner_answers());
+        fake.set("image", &image_saying(said));
+        let old = a_pool_added(config.path(), &fake, &ours);
+        let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+        let successor = crate::dockerpool::successor_name("first", &new_image);
+        makes(&fake, &successor, NEW, &successor_answers());
+
+        let kept = follow_when_needed(config.path(), &fake.docker(), "first", &new_image, &ours)
+            .unwrap()
+            .unwrap_or_else(|| panic!("a runner saying {said:?} is followed"));
+
+        assert_eq!(kept.name(), successor);
+        let draining = runners::draining(config.path()).unwrap();
+        assert_eq!(draining.len(), 1, "{said:?}");
+        assert_eq!(draining[0].made, old.made);
+        assert_eq!(
+            runners::pools(config.path()).unwrap()[0].image(),
+            &new_image
+        );
+    }
+}
+
+/// **The person's Update runner moves the pool whatever its runner keeps** (#10066): a runner
+/// that keeps this build's contract still gets a runner of the newer image beside it.
+#[test]
+fn update_runner_moves_a_pool_whose_runner_keeps_the_contract() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    fake.set(
+        "image",
+        &image_saying(Some(&crate::runnerimage::contract())),
+    );
+    a_pool_added(config.path(), &fake, &ours);
+    let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+    let successor = crate::dockerpool::successor_name("first", &new_image);
+    makes(&fake, &successor, NEW, &successor_answers());
+
+    let kept = follow(config.path(), &fake.docker(), "first", &new_image, &ours)
+        .unwrap()
+        .expect("the person's press moves it");
+
+    assert_eq!(kept.name(), successor);
+    assert_eq!(runners::draining(config.path()).unwrap().len(), 1);
+}
+
 #[test]
 fn a_pool_of_a_teams_own_image_is_never_moved() {
     let config = tempfile::tempdir().unwrap();
@@ -4436,6 +4543,62 @@ fn a_stopped_runner_draining(config: &std::path::Path, fake: &FakeDocker, found:
     );
     fake.set("containers", &format!("{ID}\n"));
     std::fs::write(fake.file_path("log"), "").unwrap();
+}
+
+/// **A stopped draining runner whose home holds no conversation is noted before a look wakes it**
+/// (#10093, ruled 2026-12-21): its stop counts as one from before its drain, so once it runs a look
+/// asks it, and a stop after that holds it again. Seen red: a stop during its drain held it for
+/// good, woken or not.
+#[test]
+fn a_stopped_runner_noted_before_its_wake_is_asked_once_it_runs() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 0);
+    let kept = runners::named(config.path(), "first").unwrap().unwrap();
+    let stopped = fake.docker().ran(&kept.made).unwrap();
+    assert_eq!(
+        drain_look(&kept, stopped),
+        DrainLook::Held,
+        "it stopped during its drain"
+    );
+
+    note_before_its_wake(config.path(), &fake.docker(), "first").unwrap();
+
+    let kept = runners::named(config.path(), "first").unwrap().unwrap();
+    assert!(!kept.held);
+    let woken = crate::dockerpool::Ran {
+        running: true,
+        ..stopped
+    };
+    assert_eq!(drain_look(&kept, woken), DrainLook::Ask);
+    let stopped_again = ran(false, stopped.finished.map(|at| at + 1));
+    assert_eq!(drain_look(&kept, stopped_again), DrainLook::Held);
+}
+
+/// **Only a stopped runner not held is noted before a wake**: a held one is the person's, and one
+/// that runs is asked as it is.
+#[test]
+fn only_a_stopped_runner_not_held_is_noted_before_its_wake() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_pool_draining(config.path(), &fake);
+    let before = runners::named(config.path(), "first").unwrap().unwrap();
+    assert!(note_before_its_wake(config.path(), &fake.docker(), "first").is_err());
+    assert_eq!(
+        runners::named(config.path(), "first").unwrap().unwrap(),
+        before
+    );
+
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 0);
+    hold(config.path(), "first").unwrap();
+    let before = runners::named(config.path(), "first").unwrap().unwrap();
+    assert!(note_before_its_wake(config.path(), &fake.docker(), "first").is_err());
+    assert_eq!(
+        runners::named(config.path(), "first").unwrap().unwrap(),
+        before
+    );
 }
 
 /// **A stopped runner whose home holds a chat's conversation is held** (#4633, ruled 2026-11-02):

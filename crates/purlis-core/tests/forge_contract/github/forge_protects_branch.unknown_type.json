@@ -1,0 +1,21 @@
+{
+  "source": "GitHub REST API version 2022-11-28, docs.github.com/en/rest, repos/rules: Get rules for a branch (a ruleset's rule of a type purlis does not know, as GitHub may add one later)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/rules/branches/main?per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"type\": \"a_type_github_adds_later\", \"parameters\": {}, \"ruleset_source_type\": \"Repository\", \"ruleset_source\": \"acme/api\", \"ruleset_id\": 45}]",
+        "err": ""
+      }
+    }
+  ]
+}

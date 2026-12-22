@@ -34,10 +34,12 @@
 //! token connection's own configuration, **in memory only, never written here**, and fails closed
 //! on a list it cannot read.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -50,7 +52,7 @@ use super::accounts::{self, ForgeAccount, Method, Reach, State};
 use super::http::TokenSource;
 use super::registration;
 use super::route::HostScope;
-use super::transport::{Call, Transport};
+use super::transport::{Call, NoAnswer, Reply, Transport};
 use super::{Forge, ForgeError, Kind, host_of, host_ok, namespace_of};
 use crate::secrets::keyring::Store;
 
@@ -122,6 +124,9 @@ pub trait RepoLookup {
 pub struct AsThePerson<'a> {
     pub keyring: &'a dyn Store,
     pub reach: Reach<'a>,
+    /// The reads in flight to each host that every read waits its turn under: the app's is
+    /// [`HostReads::process`], a test's its own.
+    pub reads: &'a HostReads,
 }
 
 /// A token handed to the transport for one request.
@@ -145,10 +150,238 @@ pub struct RepoRead {
     pub node_id: Option<String>,
 }
 
-/// The most repos one [`AsThePerson::read_all`] reads side by side (#8407): a start with a
-/// person's usual handful of repos takes about one read, and one start asks no more than 8 at
-/// once. Starts running together each have their own 8; a limit across the process is #8432.
+/// The most repos one [`AsThePerson::read_all`] asks about side by side (#8407): the threads one
+/// start of a chat's route spawns. A start with a person's usual handful of repos takes about one
+/// read. What one host is asked at once, across every start, is [`READS_PER_HOST`].
 pub const READS_AT_ONCE: usize = 8;
+
+/// The most reads of a repo in flight to one forge host at once, across the process (#8432). A
+/// relaunch puts many chats back at once, and each start, runner forward and doctor row reads
+/// its repos: without a limit shared by all of them, a slow self-hosted forge is asked 8 times
+/// per chat at once and answers 429 or not at all. Each further read waits for one to finish. As
+/// many as one start reads at once, so a lone start is as quick as it was.
+pub const READS_PER_HOST: usize = READS_AT_ONCE;
+
+/// The longest pause before asking a host again after it answered 429 (#8432), whatever its
+/// `Retry-After` asks: a start a person waits on is not held up by much more.
+const MOST_PAUSE: Duration = Duration::from_secs(3);
+
+/// The pause before asking again after a 429 that names no `Retry-After` in seconds.
+const PAUSE_WITHOUT_RETRY_AFTER: Duration = Duration::from_secs(1);
+
+/// **The forge reads in flight, per host**, and the most each host is asked at once: a counting
+/// semaphore keyed by host. [`Self::process`] is the one every read of the app waits under; a
+/// test makes its own. In memory and in this process only: nothing is written, so there is no
+/// store to give a tier (ADR 0069).
+///
+/// **A host that left a read unanswered is marked** until one of its reads is answered again:
+/// a read waiting for a turn when that happens takes none while the mark stands, and fails in the
+/// same words once no read of the host is in flight with the mark still there; a read in flight
+/// that answers clears it, and the waiting reads take their turns. [`AsThePerson::read_all`] asks
+/// a read failed so once more after the burst, unless the host is still marked then. A host that is down holds each read for the
+/// whole deadline, so without the mark a relaunch with it unreachable would take a deadline for
+/// every `most` reads waiting, twice. A read that finds a turn free is still asked, so the next
+/// start finds out when the host is back.
+pub struct HostReads {
+    most: usize,
+    /// Each host with a read in flight, waiting, or marked; a host with none has no entry.
+    hosts: Mutex<BTreeMap<String, Host>>,
+    one_ended: Condvar,
+    /// How the pause before asking again is spent: a sleep, or a test's record of it.
+    pause: Option<Box<dyn Fn(Duration) + Send + Sync>>,
+}
+
+impl std::fmt::Debug for HostReads {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostReads")
+            .field("most", &self.most)
+            .field("hosts", &self.hosts)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What [`HostReads`] knows of one host.
+#[derive(Debug, Default)]
+struct Host {
+    in_flight: usize,
+    waiting: usize,
+    /// The words of the read it left unanswered, while no read of it has been answered since.
+    unanswered: Option<String>,
+    /// How many times a read of it was left unanswered: a waiter that saw this move fails.
+    times_unanswered: u64,
+}
+
+impl Host {
+    fn idle(&self) -> bool {
+        self.in_flight == 0 && self.waiting == 0 && self.unanswered.is_none()
+    }
+}
+
+/// How a read's ask of its host ended, for [`HostReads`] to keep.
+enum Asked<'n> {
+    /// The host answered, whatever it said.
+    Answered,
+    /// The host left it unanswered: a deadline passed or nothing came back.
+    Unanswered(&'n str),
+    /// The ask never reached the host: it says nothing of it.
+    NotSent,
+}
+
+/// A read's turn on its host, given back when dropped.
+struct Turn<'a> {
+    reads: &'a HostReads,
+    host: String,
+}
+
+/// `host` as [`HostReads`] keys it: [`address_of`]'s, lowercased, so `host` and `host:443` are
+/// one host.
+fn host_key(host: &str) -> String {
+    let (bare, port) = address_of(host);
+    format!("{}:{port}", bare.to_ascii_lowercase())
+}
+
+impl HostReads {
+    /// At most `most` reads in flight to any one host (at least one).
+    pub const fn new(most: usize) -> Self {
+        Self {
+            most: if most == 0 { 1 } else { most },
+            hosts: Mutex::new(BTreeMap::new()),
+            one_ended: Condvar::new(),
+            pause: None,
+        }
+    }
+
+    /// These reads, spending the pause before asking again with `pause` instead of a sleep.
+    #[must_use]
+    pub fn pausing(mut self, pause: impl Fn(Duration) + Send + Sync + 'static) -> Self {
+        self.pause = Some(Box::new(pause));
+        self
+    }
+
+    /// The process's own, at [`READS_PER_HOST`]: shared by every read of a repo the app makes.
+    pub fn process() -> &'static HostReads {
+        static PROCESS: HostReads = HostReads::new(READS_PER_HOST);
+        &PROCESS
+    }
+
+    fn hosts(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Host>> {
+        self.hosts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until `host` has fewer than the most reads in flight, then takes a turn on it. Fails
+    /// with the host's own words when, while it waited, a read of the host was left unanswered
+    /// and every read of it in flight then ended with none answered (#9832's review): one reset
+    /// on a host that answers the rest costs no read waiting behind it.
+    fn turn(&self, host: &str) -> Result<Turn<'_>, String> {
+        let key = host_key(host);
+        let mut hosts = self.hosts();
+        let state = hosts.entry(key.clone()).or_default();
+        let seen = state.times_unanswered;
+        state.waiting += 1;
+        let given = loop {
+            let state = hosts.entry(key.clone()).or_default();
+            // Left unanswered since this began to wait: it waits for the host's other reads in
+            // flight, and fails only when each has ended with nothing answered since. One that
+            // answers clears the mark, and this is asked in its turn.
+            if state.times_unanswered != seen
+                && let Some(said) = &state.unanswered
+            {
+                if state.in_flight == 0 {
+                    break Err(said.clone());
+                }
+            } else if state.in_flight < self.most {
+                state.in_flight += 1;
+                break Ok(());
+            }
+            hosts = self
+                .one_ended
+                .wait(hosts)
+                .unwrap_or_else(PoisonError::into_inner);
+        };
+        let state = hosts.entry(key.clone()).or_default();
+        state.waiting -= 1;
+        if state.idle() {
+            hosts.remove(&key);
+        }
+        given.map(|()| Turn {
+            reads: self,
+            host: key,
+        })
+    }
+
+    /// Whether a read of `host` was left unanswered and none has been answered since.
+    fn is_dead(&self, host: &str) -> bool {
+        self.hosts()
+            .get(&host_key(host))
+            .is_some_and(|state| state.unanswered.is_some())
+    }
+
+    /// The reads waiting for a turn on `host` now.
+    #[cfg(test)]
+    fn waiting(&self, host: &str) -> usize {
+        self.hosts()
+            .get(&host_key(host))
+            .map_or(0, |state| state.waiting)
+    }
+
+    /// The pause before asking again.
+    fn pause(&self, pause: Duration) {
+        match &self.pause {
+            Some(pause_with) => pause_with(pause),
+            None => std::thread::sleep(pause),
+        }
+    }
+}
+
+impl Turn<'_> {
+    /// The turn given back, keeping how its ask ended.
+    fn end(self, asked: Asked<'_>) {
+        let mut hosts = self.reads.hosts();
+        let state = hosts.entry(self.host.clone()).or_default();
+        match asked {
+            Asked::Answered => state.unanswered = None,
+            Asked::Unanswered(said) => {
+                state.unanswered = Some(said.to_owned());
+                state.times_unanswered += 1;
+            }
+            Asked::NotSent => {}
+        }
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let mut hosts = self.reads.hosts();
+        if let Some(state) = hosts.get_mut(&self.host) {
+            state.in_flight -= 1;
+            if state.idle() {
+                hosts.remove(&self.host);
+            }
+        }
+        drop(hosts);
+        // Waiters for every host share the one condvar; each looks again at its own.
+        self.reads.one_ended.notify_all();
+    }
+}
+
+/// A read that did not answer a repo: the person's words, and whether to ask once more.
+struct Unread {
+    said: String,
+    /// Asked once more after the burst: the host timed out, gave no answer, or answered 429.
+    again: bool,
+    /// How long to wait before asking again: a 429's `Retry-After`, capped at [`MOST_PAUSE`].
+    pause: Duration,
+}
+
+impl Unread {
+    fn kept(said: String) -> Self {
+        Self {
+            said,
+            again: false,
+            pause: Duration::ZERO,
+        }
+    }
+}
 
 /// The most names one page of a branch listing holds, on either forge.
 const PAGE: usize = 100;
@@ -161,14 +394,18 @@ pub struct SeenRepos(std::collections::HashMap<(String, String), u64>);
 impl AsThePerson<'_> {
     /// The repo at `path`, as `account` is shown it by its forge.
     pub fn read(&self, account: &ForgeAccount, path: &str) -> Result<RepoRead, String> {
-        read_over(self.reach_as(account)?.as_ref(), account, path)
+        read_over(self.reach_as(account)?.as_ref(), self.reads, account, path).map_err(|u| u.said)
     }
 
     /// Each of `wanted`, answered as [`Self::read`] answers it and in the same order, for one
     /// start of a chat's route (#8407). Each account's token is read once and one transport is
-    /// built for it, and the repos are read side by side, at most [`READS_AT_ONCE`] at a time, so
-    /// a start takes about its slowest read, not their sum. Nothing is kept past the call: every
-    /// answer is read now.
+    /// built for it, and the repos are read side by side, at most [`READS_AT_ONCE`] at a time and
+    /// never more than [`READS_PER_HOST`] to a host with every other read of the process, so a
+    /// start takes about its slowest read, not their sum. **A read the host timed out, gave no
+    /// answer to, or answered 429 is asked once more, after all the others** (#8432), when the
+    /// burst has passed and after the longest pause a 429 asked for; only then is it an error. A
+    /// read of a host that has left a read unanswered with none answered since is not asked again
+    /// ([`HostReads`]). Nothing is kept past the call: every answer is read now.
     pub fn read_all(&self, wanted: &[(&ForgeAccount, &str)]) -> Vec<Result<RepoRead, String>> {
         type Reached<'w> = (&'w ForgeAccount, Result<Arc<dyn Transport>, String>);
         let mut reached: Vec<Reached> = Vec::new();
@@ -182,41 +419,35 @@ impl AsThePerson<'_> {
                 reached.len() - 1
             })
             .collect();
-        let next = AtomicUsize::new(0);
-        // What each read starts counts where this thread's does (#7892).
-        let counting = crate::forklock::counting::carried();
-        let mut answers: Vec<(usize, Result<RepoRead, String>)> = std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..wanted.len().min(READS_AT_ONCE))
-                .map(|_| {
-                    scope.spawn(|| {
-                        counting.within(|| {
-                            let mut read = Vec::new();
-                            loop {
-                                let at = next.fetch_add(1, Relaxed);
-                                let Some((account, path)) = wanted.get(at) else {
-                                    break read;
-                                };
-                                let answer = match &reached[over[at]].1 {
-                                    Ok(transport) => read_over(transport.as_ref(), account, path),
-                                    Err(why) => Err(why.clone()),
-                                };
-                                read.push((at, answer));
-                            }
-                        })
-                    })
-                })
-                .collect();
-            workers
-                .into_iter()
-                .flat_map(|worker| {
-                    worker
-                        .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                })
-                .collect()
-        });
-        answers.sort_by_key(|(at, _)| *at);
-        answers.into_iter().map(|(_, answer)| answer).collect()
+        let read = |at: usize| {
+            let (account, path) = wanted[at];
+            match &reached[over[at]].1 {
+                Ok(transport) => read_over(transport.as_ref(), self.reads, account, path),
+                Err(why) => Err(Unread::kept(why.clone())),
+            }
+        };
+        let mut answers = side_by_side(&(0..wanted.len()).collect::<Vec<_>>(), &read);
+        let again: Vec<usize> = (0..wanted.len())
+            .filter(|at| {
+                matches!(&answers[*at], Err(unread) if unread.again)
+                    && !self.reads.is_dead(&wanted[*at].0.host)
+            })
+            .collect();
+        let pause = again
+            .iter()
+            .filter_map(|at| answers[*at].as_ref().err().map(|unread| unread.pause))
+            .max()
+            .unwrap_or_default();
+        if !pause.is_zero() {
+            self.reads.pause(pause);
+        }
+        for (at, answer) in again.iter().zip(side_by_side(&again, &read)) {
+            answers[*at] = answer;
+        }
+        answers
+            .into_iter()
+            .map(|answer| answer.map_err(|unread| unread.said))
+            .collect()
     }
 
     /// **Whether the forge lists `branch` in the repo at `path` whose id is `repo_id`**, as
@@ -241,7 +472,9 @@ impl AsThePerson<'_> {
         let id = match seen.0.get(&shown) {
             Some(id) => *id,
             None => {
-                let id = read_over(transport.as_ref(), account, path)?.id;
+                let id = read_over(transport.as_ref(), self.reads, account, path)
+                    .map_err(|unread| unread.said)?
+                    .id;
                 seen.0.insert(shown, id);
                 id
             }
@@ -315,12 +548,60 @@ impl AsThePerson<'_> {
     }
 }
 
-/// The repo at `path`, as `account` is shown it by its forge over `transport`.
+/// `read` of each of `ats`, at most [`READS_AT_ONCE`] at a time, answered in the order of `ats`.
+fn side_by_side<T: Send>(ats: &[usize], read: &(dyn Fn(usize) -> T + Sync)) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    // What each read starts counts where this thread's does (#7892).
+    let counting = crate::forklock::counting::carried();
+    let mut answers: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..ats.len().min(READS_AT_ONCE))
+            .map(|_| {
+                scope.spawn(|| {
+                    counting.within(|| {
+                        let mut done = Vec::new();
+                        loop {
+                            let n = next.fetch_add(1, Relaxed);
+                            let Some(at) = ats.get(n) else {
+                                break done;
+                            };
+                            done.push((n, read(*at)));
+                        }
+                    })
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    answers.sort_by_key(|(n, _)| *n);
+    answers.into_iter().map(|(_, answer)| answer).collect()
+}
+
+/// How long a 429 `reply` asks to be left alone: its `Retry-After` in seconds, at most
+/// [`MOST_PAUSE`], or [`PAUSE_WITHOUT_RETRY_AFTER`] when it names none (or names a date).
+fn retry_after(reply: &Reply) -> Duration {
+    reply
+        .header("retry-after")
+        .and_then(|after| after.trim().parse::<u64>().ok())
+        .map_or(PAUSE_WITHOUT_RETRY_AFTER, |secs| {
+            Duration::from_secs(secs).min(MOST_PAUSE)
+        })
+}
+
+/// The repo at `path`, as `account` is shown it by its forge over `transport`, in a turn of
+/// `reads` on its host.
 fn read_over(
     transport: &dyn Transport,
+    reads: &HostReads,
     account: &ForgeAccount,
     path: &str,
-) -> Result<RepoRead, String> {
+) -> Result<RepoRead, Unread> {
     let forge = Forge {
         kind: account.kind,
         host: account.host.clone(),
@@ -329,24 +610,54 @@ fn read_over(
         Kind::GitHub => format!("repos/{path}"),
         Kind::GitLab => format!("projects/{}", path.replace('/', "%2F")),
     };
-    let not_found = || {
+    let unreached = |said: &str| {
         format!(
-            "{} did not show {path} to {}. Check that this account can see the repo, then \
-             try again.",
-            account.host, account.login
+            "purlis could not reach {}: {said}. Check the host and your connection.",
+            account.host
         )
     };
-    let reply = transport
-        .send(&forge, &Call::get(at, super::STATUS_TIMEOUT))
-        .map_err(|no| {
-            format!(
-                "purlis could not reach {}: {}. Check the host and your connection.",
-                account.host,
-                no.said()
-            )
-        })?;
+    // A read waiting while its host left every read in flight unanswered fails in that read's
+    // words, and is asked once more after the burst unless the host is still marked then.
+    let turn = reads.turn(&account.host).map_err(|said| Unread {
+        said: unreached(&said),
+        again: true,
+        pause: Duration::ZERO,
+    })?;
+    let sent = transport.send(&forge, &Call::get(at, super::STATUS_TIMEOUT));
+    // A deadline passed or nothing came back; a request refused, held back or failed before it
+    // was sent (the account's own token, say) says nothing of the host.
+    let unanswered = sent.as_ref().err().and_then(|no| match no {
+        NoAnswer::Timeout(said) | NoAnswer::Missing(said) => Some(said.as_str()),
+        NoAnswer::Unsent(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. } => None,
+    });
+    turn.end(match (&sent, unanswered) {
+        (Ok(_), _) => Asked::Answered,
+        (Err(_), Some(said)) => Asked::Unanswered(said),
+        (Err(_), None) => Asked::NotSent,
+    });
+    let again = unanswered.is_some();
+    let reply = sent.map_err(|no| Unread {
+        said: unreached(no.said()),
+        again,
+        pause: Duration::ZERO,
+    })?;
+    if reply.status == Some(429) {
+        return Err(Unread {
+            said: format!(
+                "{} asked purlis to slow down (HTTP 429) when it read {path}. Try again in a \
+                 minute.",
+                account.host
+            ),
+            again: true,
+            pause: retry_after(&reply),
+        });
+    }
     if !reply.ok() {
-        return Err(not_found());
+        return Err(Unread::kept(format!(
+            "{} did not show {path} to {}. Check that this account can see the repo, then try \
+             again.",
+            account.host, account.login
+        )));
     }
     let body = serde_json::from_str::<Value>(&reply.out).ok();
     let text = |key: &str| {
@@ -360,10 +671,10 @@ fn read_over(
         .and_then(|body| body.get("id").and_then(Value::as_u64))
         .filter(|id| *id != 0)
         .ok_or_else(|| {
-            format!(
+            Unread::kept(format!(
                 "{} answered without saying which repo {path} is, so nothing was recorded.",
                 account.host
-            )
+            ))
         })?;
     Ok(RepoRead {
         id,

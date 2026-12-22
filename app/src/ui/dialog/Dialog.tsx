@@ -14,6 +14,9 @@
  *   is never under the footer (WCAG 2.4.11): the two never overlap.
  * - **The width is the size's, never the content's**: `standard` (600 px) or `wide` (800 px,
  *   only for a list beside its details; the operator's ruling on #2918), each at most the window's width less its gutters.
+ *   **A sheet** (`sheet`, #10100) is the phone's: the screen's whole width, standing on its
+ *   bottom edge over the home indicator's room, rising as it opens; its answers are a finger's
+ *   (`touch`) and share the width, in their places.
  * - **The height follows the content up to the window less its top less 24 px**; a dialog given
  *   a `height` takes the lesser of the two and keeps it whatever its content.
  * - **Anchored at a fixed top**, `max(24px, 6vh)` down (R2), so a change in its content moves
@@ -67,15 +70,22 @@ import { Overlay, useOverlay } from "react-aria";
 import { createPortal } from "react-dom";
 import { LockOpen } from "lucide-react";
 import { useProjectShown } from "../../projectShown";
-import { Button, ButtonRow, type ButtonProps, type ButtonVariant } from "../button/Button";
+import {
+  Button,
+  ButtonRow,
+  type ButtonProps,
+  type ButtonSize,
+  type ButtonVariant,
+} from "../button/Button";
 import { Form } from "../field/Field";
 import { submits as chordSends } from "../field/submitKey";
 import { hearLayers, layersUp, useLayerUp } from "../layers";
 import { Reserved } from "./Reserved";
 import { entryOf, nextStop, stopsIn } from "./tabOrder";
 
-/** The family's sizes: 600 and 800 px wide (`dialog.css`). */
-export const DIALOG_SIZES = ["standard", "wide"] as const;
+/** The family's sizes: 600 and 800 px wide, and the phone's sheet, the screen's width on its
+ *  bottom edge (`dialog.css`). */
+export const DIALOG_SIZES = ["standard", "wide", "sheet"] as const;
 export type DialogSize = (typeof DIALOG_SIZES)[number];
 
 /**
@@ -98,6 +108,14 @@ export type DialogAction = Omit<ButtonProps, "size" | "type" | "onPress" | "vari
    * an act that cannot be taken back is never pressed by it.
    */
   byChord?: boolean;
+  /**
+   * **What it is doing while it works**, said to a screen reader as it starts (#9850, WCAG
+   * 4.1.3): a present participle with an ellipsis (`docs/ui-copy.md`, *Work in progress*). Only
+   * for an answer whose words stay the same while it is `aria-busy` (Open, Send); one whose words
+   * become their own participle (`Deleting…`) says it in them. An answer that shares its busy
+   * flag with another says what either does (`Leaving…`).
+   */
+  working?: string;
 } & (
     | {
         variant?: Exclude<ButtonVariant, "grants">;
@@ -498,7 +516,9 @@ function DialogModal({
         modal={modal}
         closing={closing}
       />
-      {children}
+      <AnswersSize.Provider value={size === "sheet" ? "touch" : "md"}>
+        {children}
+      </AnswersSize.Provider>
     </AriaDialog>
   );
   if (!modal)
@@ -519,6 +539,7 @@ function DialogModal({
       isKeyboardDismissDisabled
       data-scope="dialog"
       data-part="scrim"
+      data-sheet={size === "sheet" ? "" : undefined}
     >
       <AriaModal data-scope="dialog" data-part="modal">
         {dialog}
@@ -617,12 +638,23 @@ type Place = {
 
 const FooterPlace = createContext<Place | null>(null);
 
+/** **The size of a dialog's answers**: the window's, or a finger's in a sheet (#10100). */
+const AnswersSize = createContext<ButtonSize>("md");
+
 /**
  * Whether `main` is the one ⏎ finds: an act that grants never is, and one that cannot be taken
  * back is not unless it says so (#1210). A review page's bar asks the same (#3672).
  */
 export const returnFinds = (main: DialogAction | undefined): boolean =>
   main !== undefined && main.variant !== "grants" && (main.byReturn ?? main.variant !== "danger");
+
+/**
+ * **Whether `main` can be pressed now** (#9835): not disabled, and not made unavailable by hand
+ * (`aria-disabled`, the button family's busy answer, #3522). A key the dialog answers itself
+ * (Return in a field, ⌘⏎) presses it no more than the button would.
+ */
+export const pressesNow = (main: DialogAction): boolean =>
+  main.isDisabled !== true && String(main["aria-disabled"]) !== "true";
 
 /** The room of a grant's lock, held and never drawn, on an answer that may be a grant. */
 function LockRoom() {
@@ -637,7 +669,15 @@ function buttonOf(action: Partial<DialogAction> | undefined): Omit<ButtonProps, 
   delete props.reserveGrant;
   delete props.byChord;
   delete props.byReturn;
+  delete props.working;
   return props as Omit<ButtonProps, "onPress">;
+}
+
+/** What an answer at work says it is doing (#9850): its `working`, while it is `aria-busy`. */
+export function saidAtWork(action: DialogAction | undefined): string | undefined {
+  return action !== undefined && String(action["aria-busy"]) === "true"
+    ? action.working
+    : undefined;
 }
 
 /**
@@ -657,31 +697,41 @@ export function DialogAnswerRow({
   const outRest = buttonOf(out);
   const otherRest = buttonOf(alternative);
   const submitting = returnFinds(main);
+  const size = useContext(AnswersSize);
   return (
-    <ButtonRow size="md">
-      {cancel !== false && (
-        <Button {...outRest} data-dialog-action="cancel" onPress={out?.onPress ?? onClose}>
-          {out?.children !== undefined ? words(out as DialogAction) : "Cancel"}
-        </Button>
-      )}
-      {alternative !== undefined && (
-        <Button {...otherRest} data-dialog-action="alternative" onPress={alternative.onPress}>
-          {words(alternative)}
-        </Button>
-      )}
-      {main !== undefined && (
-        <Button
-          variant="primary"
-          {...mainRest}
-          data-dialog-action="main"
-          type={submitting ? "submit" : "button"}
-          onPress={submitting ? undefined : main.onPress}
-          icon={main.reserveGrant && main.variant !== "grants" ? <LockRoom /> : mainRest.icon}
-        >
-          {words(main)}
-        </Button>
-      )}
-    </ButtonRow>
+    <>
+      {/* **Busy, said in words** (#9850): `aria-busy` on a button is announced unreliably, so
+          what the answer at work is doing is said here, politely, as it starts. Always drawn, so
+          a screen reader is listening before the words arrive; a live line, not a status, so a
+          dialog's own status line is still the one `role="status"` finds. */}
+      <span aria-live="polite" className="sr-only">
+        {saidAtWork(main) ?? saidAtWork(alternative)}
+      </span>
+      <ButtonRow size={size}>
+        {cancel !== false && (
+          <Button {...outRest} data-dialog-action="cancel" onPress={out?.onPress ?? onClose}>
+            {out?.children !== undefined ? words(out as DialogAction) : "Cancel"}
+          </Button>
+        )}
+        {alternative !== undefined && (
+          <Button {...otherRest} data-dialog-action="alternative" onPress={alternative.onPress}>
+            {words(alternative)}
+          </Button>
+        )}
+        {main !== undefined && (
+          <Button
+            variant="primary"
+            {...mainRest}
+            data-dialog-action="main"
+            type={submitting ? "submit" : "button"}
+            onPress={submitting ? undefined : main.onPress}
+            icon={main.reserveGrant && main.variant !== "grants" ? <LockRoom /> : mainRest.icon}
+          >
+            {words(main)}
+          </Button>
+        )}
+      </ButtonRow>
+    </>
   );
 }
 
@@ -702,7 +752,7 @@ export function DialogAnswers(answers: Answers) {
   useLayoutEffect(() => {
     if (!place) return;
     place.setSubmit(
-      main !== undefined && returnFinds(main) && !main.isDisabled ? main.onPress : undefined,
+      main !== undefined && returnFinds(main) && pressesNow(main) ? main.onPress : undefined,
     );
   });
   if (!place) return null;
@@ -807,7 +857,7 @@ function DialogRows({
     if (event.target !== event.currentTarget) return;
     event.preventDefault();
     if (inside) submitFromInside.current?.();
-    else if (main !== undefined && returnFinds(main) && !main.isDisabled) main.onPress?.();
+    else if (main !== undefined && returnFinds(main) && pressesNow(main)) main.onPress?.();
   };
   const chord = (event: ReactKeyboardEvent<HTMLFormElement>) => {
     if (!chordSends(event.nativeEvent) || !event.currentTarget.contains(event.target as Node))
@@ -815,7 +865,7 @@ function DialogRows({
     if (
       inside ||
       main?.byChord !== true ||
-      main.isDisabled === true ||
+      !pressesNow(main) ||
       main.variant === "grants" ||
       main.variant === "danger"
     )
@@ -942,7 +992,9 @@ export function DialogInPlace({ alert = false, ...props }: DialogProps & { alert
       data-fixed-height={props.height === undefined ? undefined : ""}
       data-in-place=""
     >
-      <DialogRows props={props} names={names} />
+      <AnswersSize.Provider value={props.size === "sheet" ? "touch" : "md"}>
+        <DialogRows props={props} names={names} />
+      </AnswersSize.Provider>
     </section>
   );
 }

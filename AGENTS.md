@@ -48,7 +48,7 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
   and push them with your next change. It fetches through `gh api`, so it works from a sandboxed
   chat. **A chat never puts the `update-baselines` label on**: the label is for people, and its
   commit leaves the other checks waiting for approval (`docs/component-stories.md`, #7879).
-- **No `unsafe`, with seven audited exceptions** (`unsafe_code = "deny"` workspace-wide), each
+- **No `unsafe`, with eight audited exceptions** (`unsafe_code = "deny"` workspace-wide), each
   by the operator's ruling:
   1. `purlis_core::executor::inherit_nothing_else`: the `pre_exec` hook that closes every
      descriptor above 2 in an extension's program, because nothing but code run between `fork`
@@ -80,11 +80,18 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
      place of `st_dev`, which macOS deals out again at each mount. Rulings of 2026-11-30 and
      2026-12-01 (#8359): a single audited call behind a small safe wrapper, as for
      `proc_pidinfo`, made the seventh place once `win_ffi` had landed as the sixth.
+  8. The iPhone app's `ios/bridge`: the code UniFFI's macros generate there, the C interface
+     between the app's Swift and the client protocol's Rust, and nothing written by hand.
+     Ruling of 2026-12-19 (#9910): an eighth exception, for UniFFI's generated code in
+     `ios/bridge` only.
 
   Each block has a `// SAFETY:` comment (clippy's `undocumented_unsafe_blocks` is denied), and
   `crates/purlis-core/tests/it/seven_unsafe_blocks.rs` names all seven and fails if `unsafe` or an
   allow of the lint appears anywhere else, or a block appears in `win_ffi` without its count
-  there changing. An eighth is a new ruling, not an edit.
+  there changing. It reads every Rust file under `ios/` too, failing on `unsafe` written by hand
+  there, and fails if a crate other than `ios/bridge` uses UniFFI or if the iPhone workspace's
+  members, its denied `unsafe_code` or the bridge's dependencies change. A ninth is a new ruling,
+  not an edit.
 - **UI is built from the component families in `app/src/ui`, never hand-rolled markup** (ADR
   0104): each wraps its React Aria primitive once, and lint refuses a control drawn by hand. Before
   any UI work, follow [`docs/building-ui.md`](docs/building-ui.md): the families, parts, stories

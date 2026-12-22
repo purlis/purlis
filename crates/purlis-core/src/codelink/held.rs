@@ -1758,16 +1758,7 @@ pub fn not_home(root: &Path, project: &str, held: &[Held], unread: &[String]) ->
             missing.push(format!("{at} on the runner has no repository here"));
             continue;
         }
-        let differ: Vec<&str> = one
-            .changed
-            .iter()
-            .filter(|change| {
-                path_here(&here, &change.path).is_none_or(|_| {
-                    file_now(&here, &change.path).ok().as_ref() != Some(&change.now)
-                })
-            })
-            .map(|change| change.path.as_str())
-            .collect();
+        let differ = changed_there_alone(root, one);
         if !differ.is_empty() {
             let shown: Vec<&str> = differ.iter().take(5).copied().collect();
             let more = differ.len() - shown.len();
@@ -1811,6 +1802,24 @@ pub fn not_home(root: &Path, project: &str, held: &[Held], unread: &[String]) ->
         }
     }
     marked(missing)
+}
+
+/// **The files of `one`, a repository a runner holds, that no commit has and that the project at
+/// `root` does not hold as the runner does**: what would be lost with them. One this machine sent
+/// and nobody changed since is the same on both, and so is none of these.
+pub fn changed_there_alone<'a>(root: &Path, one: &'a Held) -> Vec<&'a str> {
+    let here = path_here(root, &one.path);
+    let is_here = |change: &Changed| {
+        here.as_deref()
+            .filter(|here| path_here(here, &change.path).is_some())
+            .and_then(|here| file_now(here, &change.path).ok())
+            .is_some_and(|now| now == change.now)
+    };
+    one.changed
+        .iter()
+        .filter(|change| !is_here(change))
+        .map(|change| change.path.as_str())
+        .collect()
 }
 
 /// `path`, `/`-separated in a project, as a folder in the project at `root`: only plain names,

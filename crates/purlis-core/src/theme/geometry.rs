@@ -148,6 +148,15 @@ pub const STEPS: &[Step] = &[
         20.0,
         20.0,
     ),
+    // The large title (#10100): a phone tab's first screen, 34 points there.
+    step(
+        "font-size.2xl",
+        "--font-size-2xl",
+        Text,
+        (20.0, 36.0),
+        26.0,
+        26.0,
+    ),
     // The weights and line heights.
     step(
         "font-weight.regular",

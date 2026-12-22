@@ -1634,6 +1634,7 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         pushed_here: false,
         performing: None,
         first_gaps: String::new(),
+        unaccepted: false,
     }
 }
 
@@ -1693,6 +1694,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 digest: a_held_merge(3)
                     .facts
                     .digest(purlis_core::mergehold::LandAs::Merge),
+                unaccepted: false,
             },
             performing: None,
         }
@@ -2617,6 +2619,7 @@ fn a_runner_chats_browser_login_asks_whether_its_persona_may_log_in_on_the_pool(
         identity: "id-shop-login".into(),
         since: 1_700_000_000,
         changed: false,
+        new_seal_key: false,
     }];
 
     let asks = world.asks();
@@ -2638,6 +2641,50 @@ fn a_runner_chats_browser_login_asks_whether_its_persona_may_log_in_on_the_pool(
         "Wants its browser logged in with shop-login on pool builds, which runs on this \
          machine's Docker. Allow on pool builds fills steward's shop-login there from your \
          vault; the runner keeps none"
+    );
+}
+
+/// #9838: a login whose opt-in a new seal key broke asks again saying purlis made a new seal key
+/// on this machine, never that the pool changed; one with no reason says none.
+#[test]
+fn a_pool_logins_ask_after_a_new_seal_key_says_so_and_never_that_the_pool_changed() {
+    let waits = |changed: bool, new_seal_key: bool| crate::chatbrowsers::PoolLoginWaits {
+        session: 6,
+        persona: "steward".into(),
+        bound: purlis_core::poollogins::Bound {
+            pool: "builds".into(),
+            definition: "d".repeat(64),
+            image: "a".repeat(64),
+            runner: "01JB0RUNNER0000000000000000".into(),
+            runner_key: "ab".repeat(32),
+            runner_image: "a".repeat(64),
+            pod: String::new(),
+            engine: "this machine's Docker".into(),
+            marked: false,
+        },
+        login: "shop-login".into(),
+        identity: "id-shop-login".into(),
+        since: 1_700_000_000,
+        changed,
+        new_seal_key,
+    };
+    let said = super::pool_login(&waits(false, true)).says;
+    assert!(
+        said.starts_with(
+            "You allowed this before. Since then purlis made a new seal key on this machine"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("changed"), "{said}");
+    let plain = super::pool_login(&waits(false, false)).says;
+    assert!(
+        !plain.contains("seal key") && !plain.contains("changed"),
+        "{plain}"
+    );
+    let changed = super::pool_login(&waits(true, false)).says;
+    assert!(
+        changed.starts_with("Pool builds changed since you answered."),
+        "{changed}"
     );
 }
 
@@ -2671,6 +2718,7 @@ fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_
         vault: "team".into(),
         declared: "d".into(),
         line: long_line(),
+        caution: None,
         changed: None,
         since: 1_700_000_000,
         waited,
@@ -2742,6 +2790,25 @@ fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_
         "{}",
         again.says
     );
+
+    // A new seal key is said as itself, never as a change to the pool or the tool (#9741).
+    let mut rekeyed = waits(4, false);
+    rekeyed.changed = Some((1_700_000_000, vec![purlis_core::poollogins::Thing::SealKey]));
+    world.pool_tools = vec![rekeyed];
+    let asks = world.asks();
+    let again = asks
+        .iter()
+        .find(|one| one.source == AskSource::PoolTool)
+        .unwrap();
+    assert!(
+        again.says.contains(
+            "Since then purlis made a new seal key on this machine, so it cannot vouch for that \
+             Allow and asks again. Wants to run"
+        ),
+        "{}",
+        again.says
+    );
+    assert!(!again.says.contains("seal key changed"), "{}", again.says);
 }
 
 /// #5075: a replace ask says the chat's reason as the chat's, and for a link names the entry it
@@ -3343,6 +3410,7 @@ fn asked(session: u32, ask: &str) -> Shown {
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -3839,6 +3907,7 @@ fn a_runner_chats_login_and_tool_are_vault_uses_naming_the_pool() {
         identity: "id-shop-login".into(),
         since: 1_700_000_000,
         changed: false,
+        new_seal_key: false,
     }];
     world.pool_tools = vec![crate::pooltools::PoolToolWaits {
         session: 7,
@@ -3849,6 +3918,7 @@ fn a_runner_chats_login_and_tool_are_vault_uses_naming_the_pool() {
         vault: "team".into(),
         declared: "d".into(),
         line: "kubectl".into(),
+        caution: None,
         changed: None,
         since: 1_700_000_000,
         waited: false,
@@ -4318,4 +4388,56 @@ fn a_merge_row_says_what_is_running_only_while_a_press_of_it_is() {
         waits.performing = Some(Running { press: 1, act });
         assert_eq!(said(&waits), Some(running.to_owned()));
     }
+}
+
+/// #9986: a pool tool's Ask says the sentences its line has on the desktop, after what Allow
+/// does and in full, and so does the Always allow it confirms.
+#[test]
+fn a_pool_tools_ask_says_the_cautions_beside_its_line_in_full() {
+    let caution = "git (runs curl) takes the name of the program git, so git in this persona's \
+                   chats runs curl instead; allow it only if you meant that.";
+    let waits = crate::pooltools::PoolToolWaits {
+        session: 6,
+        run: 1,
+        persona: "devops".into(),
+        bound: purlis_core::poollogins::Bound {
+            pool: "builds".into(),
+            definition: "d".repeat(64),
+            image: "a".repeat(64),
+            runner: "01JB0RUNNER0000000000000000".into(),
+            runner_key: "ab".repeat(32),
+            runner_image: "a".repeat(64),
+            pod: String::new(),
+            engine: "this machine's Docker".into(),
+            marked: false,
+        },
+        tool: "git".into(),
+        vault: "team".into(),
+        declared: "d".into(),
+        line: "git (runs curl) with token from vault team as T env".into(),
+        caution: Some(caution.into()),
+        changed: None,
+        since: 1_700_000_000,
+        waited: false,
+    };
+
+    let ask = super::pool_tool(&waits);
+
+    assert!(ask.says.ends_with(&format!(" {caution}")), "{}", ask.says);
+    assert!(ask.says.contains("the runner keeps none"), "{}", ask.says);
+    let covers = ask.options[1].confirm.as_deref().expect("asked once more");
+    assert!(
+        covers.contains(&format!("as T env. {caution} It covers every run")),
+        "{covers}"
+    );
+    // With none, the Ask says what it said before.
+    let plain = super::pool_tool(&crate::pooltools::PoolToolWaits {
+        caution: None,
+        ..waits
+    });
+    assert!(
+        plain.says.ends_with("the runner keeps none"),
+        "{}",
+        plain.says
+    );
 }

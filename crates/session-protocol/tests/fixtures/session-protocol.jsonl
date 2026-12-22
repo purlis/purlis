@@ -353,3 +353,55 @@
 {"pushed":{"ask_changed":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":2,"now":1797500020,"set":{"project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","chat":3,"chain":["fix login"],"says":"Run npm install","choices":[{"id":"allow","label":"Allow once","allows":true,"in_the_window":false},{"id":"deny","label":"Deny","allows":false,"in_the_window":false}],"risk":"high","since":1797500000,"expires":1797500600,"elicits_a_secret":false}}}}
 {"pushed":{"ask_changed":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":2,"now":1797500080,"nothing":{}}}}
 {"reply":{"re":255,"ok":"done"}}
+{"call":{"id":256,"command":"phones"}}
+{"reply":{"re":256,"ok":{"phones":{"phones":[{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2A","name":"Sam's iPhone","paired_at":1797500000,"last_seen":1797500090,"linked":true},{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2B","name":"Old phone","paired_at":1797400000,"linked":false}]}}}}
+{"call":{"id":257,"command":"remove_phone","device":"01JB2Z3V5K7M9P1R3T5W7Y9A2B"}}
+{"pushed":{"phones_changed":{}}}
+{"reply":{"re":257,"ok":"done"}}
+{"call":{"id":258,"command":"set_route","on":true,"network":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","port":47810}}
+{"reply":{"re":258,"ok":"done"}}
+{"call":{"id":259,"command":"phones"}}
+{"reply":{"re":259,"ok":{"phones":{"phones":[],"route":{"on":true,"port":47810,"network":{"id":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","kind":"local","interface":"en0","range":"192.168.8.0/24"},"networks":[{"id":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","kind":"local","interface":"en0","range":"192.168.8.0/24"},{"id":"utun4 100.64.0.0/10","kind":"private","interface":"utun4","range":"100.64.0.0/10"}],"listening":["192.168.8.23:47810"]}}}}}
+{"call":{"id":260,"command":"set_route","on":false}}
+{"reply":{"re":260,"ok":"done"}}
+{"call":{"id":261,"command":"pair_phone"}}
+{"reply":{"re":261,"ok":{"pairing_code":{"text":"PURLIS-PAIR-1:AAAAAAAAAAAAAAAAAAAAAA;01J9HME0000000000000000000;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA;192.168.8.23;47810"}}}}
+{"call":{"id":262,"command":"phones"}}
+{"reply":{"re":262,"ok":{"phones":{"phones":[],"pairing":{"seconds_left":97,"used":true,"waiting":"Sam's iPhone","tried":1}}}}}
+{"call":{"id":263,"command":"confirm_phone","number":"123456"}}
+{"reply":{"re":263,"ok":"done"}}
+{"call":{"id":264,"command":"phones"}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":{"paired":{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2A"}}}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"code_expired"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"not_confirmed"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"wrong_number"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"cancelled"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"phone_left"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"refused"}}}}}
+{"call":{"id":265,"command":"cancel_pairing"}}
+{"reply":{"re":265,"ok":"done"}}
+{"pushed":{"deliver_message":{"question":1,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","words":"Carry on with the tests."}}}
+{"call":{"id":266,"command":"message_delivered","question":1,"outcome":{"done":{}}}}
+{"reply":{"re":266,"ok":"done"}}
+{"call":{"id":267,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":15,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"checkout":"refs/heads/fix-login","shallow":["4e90af629364f93a93f7ad38f3c4d02189bc5dcc"]}}
+{"call":{"id":268,"command":"phone_summary","project":"01J9PRJCT00000000000000000","summary":{"name":"purlis","chats":[{"chat":3,"name":"Fix the flaky test"}],"finished":[{"chat":3,"says":"All tests pass.","at":1797500008}],"quiet":{"until":1797503600},"away_since":1797500000}}}
+{"reply":{"re":268,"ok":"done"}}
+{"pushed":{"read_for_a_phone":{"question":2,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"changes"}}}
+{"call":{"id":269,"command":"phone_read","question":2,"read":{"too_large":{}}}}
+{"reply":{"re":269,"ok":"done"}}
+{"call":{"id":270,"command":"phone_read","question":3,"read":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"changed","diff":{"kind":"text","base_lines":9,"head_lines":10,"hunks":[{"old_start":3,"old_lines":4,"new_start":3,"new_lines":5,"lines":[" fn main() {","-    one();","+    two();","+    three();"," }"," "]}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"big.json","mark":"changed","diff":{"kind":"too-large","bytes":3000000}}]}}}}
+{"reply":{"re":270,"ok":"done"}}
+{"call":{"id":271,"command":"phone_read","question":4,"read":{"report":{"text":"All tests pass."}}}}
+{"reply":{"re":271,"ok":"done"}}
+{"call":{"id":272,"command":"phone_read","question":5,"read":{"open_on_your_computer":{}}}}
+{"reply":{"re":272,"ok":"done"}}
+{"call":{"id":273,"command":"phone_read","question":6,"read":{"gone":{}}}}
+{"reply":{"re":273,"ok":"done"}}
+{"pushed":{"at_a_phone":{"at":true}}}
+{"call":{"id":274,"command":"phone_summary","project":"01J9PRJCT00000000000000000","summary":{"snoozed":[{"chat":3,"ask":"01J9ASK0000000000000000001","until":1797503600},{"chat":4,"ask":"01J9ASK0000000000000000002"}],"seen":[{"chat":3,"ask":"01J9ASK0000000000000000001"}]}}}
+{"reply":{"re":274,"ok":"done"}}
+{"pushed":{"mark_for_a_phone":{"question":7,"project":"01J9PRJCT00000000000000000","chat":3,"ask":"01J9ASK0000000000000000001","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","mark":{"snoozed":{"until":1797503600}}}}}
+{"call":{"id":275,"command":"phone_marked","question":7,"outcome":{"done":{}}}}
+{"reply":{"re":275,"ok":"done"}}
+{"call":{"id":276,"command":"phone_summary","project":"01J9PRJCT00000000000000000","summary":{"name":"purlis","chats":[{"chat":4,"name":"Fix the flaky test"}],"about":[{"chat":3,"workspace":"smart-ide","workspace_name":"smart-ide","persona":"steward","harness":"claude"},{"chat":4,"workspace":"smart-ide","workspace_name":"smart-ide","parent":3,"task":true,"chat_state":"working","last":1797500008,"line":"All tests pass.","persona":"coder","harness":"codex","branch":"fix-the-flaky-test","changed":{"files":2,"added":14,"removed":3}}]}}}
+{"reply":{"re":276,"ok":"done"}}

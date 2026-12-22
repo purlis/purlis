@@ -35,6 +35,7 @@ use secrecy::SecretString;
 use serde_json::Value;
 
 use super::credential::CredentialSource;
+use super::gitlab::lock::{PAGES, PER_PAGE, group_of, groups_from_the_top, next_page, x_next_page};
 use super::http::TokenSource;
 use super::transport::{Call, Field, Method, NoAnswer, Reply, Transport};
 use super::{Forge, ForgeError, Kind, LIST_TIMEOUT, quote};
@@ -162,6 +163,51 @@ impl Rest {
     fn person(&self) -> &dyn Transport {
         self.person.as_ref()
     }
+
+    /// **Every entry of the GitLab list at `path`**, a page at a time, to where GitLab's
+    /// `x-next-page` says it ends ([`next_page`], #10046): never a page shorter than the one
+    /// asked, which a host may serve, and never a full page with nothing said. A failed read,
+    /// an answer that is no list and a list longer than [`PAGES`] pages are errors.
+    fn gitlab_pages(
+        &self,
+        over: &dyn Transport,
+        path: &str,
+        doing: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut all = Vec::new();
+        for page in 1..=PAGES + 1 {
+            let call = Call::get(
+                format!("{path}?per_page={PER_PAGE}&page={page}"),
+                LIST_TIMEOUT,
+            );
+            let reply = super::writelog::send_listed(
+                over,
+                &self.forge,
+                &call,
+                super::writelog::WINDOW,
+                self.chat.as_deref(),
+            )
+            .map_err(|why| why.said().to_owned())?;
+            if !reply.ok() {
+                return Err(format!("{doing}: {}", reply.said(self.kind())));
+            }
+            let Value::Array(entries) = json_of(&reply) else {
+                return Err(format!("{doing}: the forge's answer is not a list"));
+            };
+            let ends = next_page(x_next_page(&reply.headers), page, entries.len())
+                .map_err(|why| format!("{doing}: {why}"))?;
+            if page > PAGES && !entries.is_empty() {
+                break;
+            }
+            all.extend(entries);
+            if ends {
+                return Ok(all);
+            }
+        }
+        Err(format!(
+            "{doing}: GitLab listed more than {PAGES} pages, more than purlis reads"
+        ))
+    }
 }
 
 fn json_of(reply: &Reply) -> Value {
@@ -203,7 +249,7 @@ fn tips_of(
 
 /// **Whether GitLab's protected-branch wildcard `pattern` covers `branch`**: each `*` stands for
 /// any run of characters, slashes included, and every other character for itself.
-fn wildcard_matches(pattern: &str, branch: &str) -> bool {
+pub(crate) fn wildcard_matches(pattern: &str, branch: &str) -> bool {
     let mut parts = pattern.split('*');
     let first = parts.next().unwrap_or_default();
     let Some(mut rest) = branch.strip_prefix(first) else {
@@ -223,9 +269,6 @@ fn wildcard_matches(pattern: &str, branch: &str) -> bool {
     rest.len() >= last.len() && rest.ends_with(last)
 }
 
-/// The most protected branch rules one GitLab page holds, and that purlis reads.
-const GITLAB_PAGE: usize = 100;
-
 /// **Whether GitLab's protected branch `rules` stop a direct push to `branch`, and its making**
 /// (#8728, #8737): a rule of its own exact name lets only maintainers (40) or no one (0) push and
 /// merge, by role alone, never a named user, group or deploy key. Merging counts because a user
@@ -235,21 +278,26 @@ const GITLAB_PAGE: usize = 100;
 /// anyone allowed to push. Where several rules match a branch GitLab grants the most permissive,
 /// so a wildcard rule that matches it decides against it, whatever that rule allows: a chat's new
 /// branch may match the same wildcard. A rule with no name, or no push or merge levels, says no.
+/// `rules` are the project's and its groups' together (#10188): where several of them carry the
+/// branch's own name, as a project's and a group's may, each must keep it.
 fn gitlab_stops_a_push(rules: &[Value], branch: &str) -> bool {
-    let mut own = None;
+    let mut own = Vec::new();
     for rule in rules {
         let Some(name) = text(rule, "name") else {
             return false;
         };
         if name == branch {
-            own = Some(rule);
+            own.push(rule);
         } else if name.contains('*') && wildcard_matches(name, branch) {
             return false;
         }
     }
-    let Some(rule) = own else {
-        return false;
-    };
+    !own.is_empty() && own.into_iter().all(gitlab_rule_keeps)
+}
+
+/// Whether one protected branch `rule` keeps a push, a merge and its lifting to maintainers or
+/// no one, by role alone ([`gitlab_stops_a_push`]).
+fn gitlab_rule_keeps(rule: &Value) -> bool {
     let kept = |levels: &Vec<Value>| {
         levels.iter().all(|level| {
             matches!(level["access_level"].as_u64(), Some(0 | 40))
@@ -817,11 +865,11 @@ impl Transport for Watching {
             Ok(reply) => reply,
             Err(why) => {
                 // `Http` says every timeout, reset, DNS or TLS error as `Missing` (#8254): no
-                // HTTP answer came, so the forge may have done it. A call never sent is lost too,
-                // which is no worse: before the branch moves it waits, and on the move it is
-                // checked. Only a call purlis itself refused is a definite no.
+                // HTTP answer came, so the forge may have done it. A call never sent (`Unsent`) is
+                // lost too, which is no worse: before the branch moves it waits, and on the move
+                // it is checked. Only a call purlis itself refused is a definite no.
                 let last = match &why {
-                    NoAnswer::Timeout(_) | NoAnswer::Missing(_) => LOST,
+                    NoAnswer::Timeout(_) | NoAnswer::Missing(_) | NoAnswer::Unsent(_) => LOST,
                     NoAnswer::HeldBack { .. } => NOT_TAKEN,
                     NoAnswer::Refused(_) => ANSWERED,
                 };
@@ -964,36 +1012,47 @@ impl HeldForge for GitLabHeld {
     }
 
     fn protected_tips(&self, repo: &Repo) -> Result<Vec<HeadSha>, String> {
-        // Each branch says whether a protected branch rule, wildcards included, covers it; the
-        // rules then say which of those keep a push to maintainers or no one.
+        // Each branch says whether a protected branch rule, wildcards included, covers it, and
+        // whether developers may push to it or merge into it, which GitLab works out from every
+        // rule that applies, a group's included (#10084): the project's list may leave a group's
+        // rule out, so a branch vouches only where both say no. The rules of the project and of
+        // every group above it (#10188) then say which of those keep a push to maintainers or no
+        // one: a group rule may let a named user, a group or a deploy key push while both flags
+        // say no, so a group list unread, of any cause, vouches for nothing.
+        let record = self.project_record(repo)?;
+        let group = group_of(&record["namespace"])
+            .map_err(|why| format!("reading which group {} is in: {why}", repo.as_str()))?;
         let path = format!("{}/repository/branches?per_page=100", Self::project(repo));
         let listed = self
             .0
             .get(self.0.person(), &path, "reading the protected branches")?;
-        let path = format!(
-            "{}/protected_branches?per_page={GITLAB_PAGE}",
-            Self::project(repo)
-        );
-        let rules = self
-            .0
-            .get(self.0.person(), &path, "reading the protected branch rules")?;
-        let rules = rules
-            .as_array()
-            .ok_or_else(|| "the forge's protected branch rules are not a list".to_owned())?;
-        // A full page may have more behind it, and a wildcard rule past it would be missed: one
-        // that matches a branch decides against it, so not reading it would vouch where GitLab
-        // lets a developer push. A short page is all of them; the branches' page, cut short,
-        // only vouches for fewer.
-        if rules.len() >= GITLAB_PAGE {
-            return Err(format!(
-                "the project has {GITLAB_PAGE} or more protected branch rules, more than purlis reads"
-            ));
+        // Every rule, to where GitLab's `x-next-page` says the list ends (#10046): a wildcard
+        // rule on a later page that matches a branch decides against it, so not reading it
+        // would vouch where GitLab lets a developer push. The branches' page, cut short, only
+        // vouches for fewer.
+        let mut rules = self.0.gitlab_pages(
+            self.0.person(),
+            &format!("{}/protected_branches", Self::project(repo)),
+            "reading the protected branch rules",
+        )?;
+        for at in group
+            .iter()
+            .flat_map(|group| groups_from_the_top(&group.name))
+        {
+            rules.extend(self.0.gitlab_pages(
+                self.0.person(),
+                &format!("groups/{}/protected_branches", quote(&at)),
+                &format!("reading the protected branch rules of the group {at}"),
+            )?);
         }
+        let rules = rules.as_slice();
         tips_of(
             &listed,
             |branch| &branch["commit"]["id"],
             |branch| {
                 branch["protected"].as_bool() == Some(true)
+                    && branch["developers_can_push"].as_bool() == Some(false)
+                    && branch["developers_can_merge"].as_bool() == Some(false)
                     && text(branch, "name").is_some_and(|name| gitlab_stops_a_push(rules, name))
             },
         )

@@ -35,6 +35,7 @@ import {
   SettingRow,
   SettingsLayout,
   type Badge,
+  type LevelOffer,
   type RowIds,
 } from "./components";
 import { heldIn, keysOf, type Driven, type Files } from "./driver";
@@ -64,10 +65,21 @@ import {
 } from "./links";
 import { collectionFile, kept, projectGroups, useProjectLevel } from "./project";
 import { named, RawEditor, RawLinks, type RawDraft, type RawFile } from "./RawToml";
+import {
+  askedFor,
+  editorOpened,
+  sameDraft,
+  setDraft,
+  useDraft,
+  useEditorAsked,
+  useUnsavedDrafts,
+  type DraftOf,
+} from "./drafts";
 import { useWorkspaceLevel, workspaceGroups } from "./workspace";
 import { youGroups } from "./you";
 import { CollectionView, type Asked } from "./Collection";
 import { landOnTheSetting, useEnteringFocus } from "./entering";
+import { useStepBack } from "./stepBack";
 import { OutLink } from "./OutLink";
 import { standingIn, type Standing } from "./standing";
 import {
@@ -108,6 +120,7 @@ export function SettingsTab({
   workspace,
   level = "you",
   onLevelChange,
+  projectName,
 }: {
   /** The project the tab is in; without one only You is offered. */
   plane?: PlaneId;
@@ -115,14 +128,34 @@ export function SettingsTab({
   workspace?: string;
   level?: Level;
   onLevelChange?: (level: Level) => void;
+  /** **What the person calls the project**: given, the level labels carry the names of what
+   *  each level edits, "Project ‹project›" and "Workspace ‹workspace›" (spec #9987 story 29). */
+  projectName?: string;
 }) {
-  const offered = LEVELS.filter(
-    (one) =>
-      one.id === "you" ||
-      (one.id === "project" && plane !== undefined) ||
-      (one.id === "workspace" && plane !== undefined && workspace !== undefined),
-  );
-  const at = offered.some((one) => one.id === level) ? level : "you";
+  const named = (one: LevelOffer): LevelOffer =>
+    projectName === undefined
+      ? one
+      : one.id === "project"
+        ? { ...one, label: `${one.label} ${projectName}` }
+        : one.id === "workspace" && workspace !== undefined
+          ? { ...one, label: `${one.label} ${workspace}` }
+          : one;
+  // With no project open, Project and Workspace are offered out of reach, and say why (spec
+  // #9987 story 79): the same Settings as with one, at You.
+  const offered: readonly LevelOffer[] =
+    plane === undefined
+      ? LEVELS.filter((one) => one.id !== "persona").map((one) =>
+          one.id === "you" ? one : { ...one, unavailable: NO_PROJECT },
+        )
+      : LEVELS.filter(
+          (one) =>
+            one.id === "you" ||
+            one.id === "project" ||
+            (one.id === "workspace" && workspace !== undefined),
+        ).map(named);
+  const at = offered.some((one) => one.id === level && one.unavailable === undefined)
+    ? level
+    : "you";
   const change = (to: string) => onLevelChange?.(to as Level);
   if (at === "workspace" && plane !== undefined && workspace !== undefined)
     return (
@@ -147,8 +180,11 @@ export function SettingsTab({
   );
 }
 
+/** Why Project and Workspace are out of reach with no project open (spec #9987 story 79). */
+export const NO_PROJECT = "Open a project to change its settings";
+
 type Switcher = {
-  levels: readonly { id: Level; label: string }[];
+  levels: readonly LevelOffer[];
   onLevelChange: (level: string) => void;
   /** The workspace the tab is about, whose level the search finds in too (#2920). */
   workspace?: string;
@@ -488,7 +524,9 @@ function Shown({
   const elsewhere = useMemo(
     () =>
       everySetting({ plane, workspace, skillStudio }).filter(
-        (one) => one.level !== level && levels.some((offered) => offered.id === one.level),
+        (one) =>
+          one.level !== level &&
+          levels.some((offered) => offered.id === one.level && offered.unavailable === undefined),
       ),
     [plane, workspace, skillStudio, level, levels],
   );
@@ -524,13 +562,31 @@ function Shown({
   useEffect(() => {
     if (target !== undefined) landOnTheSetting(place, own.current);
   }, [linked, place, target, drawn, declared]);
-  /** Every way into Settings leaves the keyboard on the nav's current group (#1206). */
+  /** Every way into Settings leaves the keyboard on its heading, or the linked setting (#10000). */
   useEnteringFocus(place, own);
   /** Which of the nav's groups are open, as the window keeps it (R47). */
   const folds = useFolds();
-  /** What is typed into each file's text, kept while a group is looked at. */
-  const [drafts, setDrafts] = useState<Partial<Record<string, RawDraft>>>({});
   const rawFile = raw.find((one) => one.id === editing);
+  /** The files with a draft not saved, each marked in the nav (#10005). */
+  const drafted = useUnsavedDrafts();
+  /** **Keep editing on a draft's question** (#10005): its editor opened, once per ask. Opened
+   *  during render, React's way for state that follows a value that changed. */
+  const asked = useEditorAsked();
+  const askedHere =
+    asked === undefined
+      ? undefined
+      : raw.find((one) => {
+          const of = draftOf(one.id, plane, workspace);
+          return of !== undefined && askedFor(asked, of);
+        })?.id;
+  const [opened, setOpened] = useState(0);
+  if (asked !== undefined && askedHere !== undefined && asked.at !== opened) {
+    setOpened(asked.at);
+    setEditing(askedHere);
+  }
+  useEffect(() => {
+    if (askedHere !== undefined) editorOpened();
+  }, [askedHere]);
   /** Whether Edit as TOML on the shared file is how a manifest that does not read is mended. */
   const mendable = useReadOnlyMendable();
   /** Whether the file on screen is still written on a read-only project ({@link OffUnless}). */
@@ -548,6 +604,35 @@ function Shown({
     setSearchPage(FOUND_PAGE);
     change();
   };
+  /**
+   * **Esc's rungs that are this level's** (#10000, spec #9987 § Keys and focus): a file's text
+   * on screen is put away first, its draft kept, and the keyboard goes to the file's link; else a
+   * filter that holds anything is cleared, the keyboard in its box. Neither: Settings closes.
+   */
+  const [leftFile, setLeftFile] = useState<{ file: string }>();
+  useStepBack((inAnotherEditor) => {
+    if (rawFile !== undefined) {
+      setEditing(undefined);
+      setLeftFile({ file: named(rawFile.file) });
+      return true;
+    }
+    if (searching && !inAnotherEditor) {
+      searchFor(() => {
+        setFilter("");
+        setSetHere(false);
+      });
+      own.current?.querySelector<HTMLElement>('input[type="search"]')?.focus();
+      return true;
+    }
+    return false;
+  });
+  useEffect(() => {
+    if (leftFile === undefined) return;
+    const link = [
+      ...(own.current?.querySelectorAll<HTMLElement>(".ui-settings-raw button") ?? []),
+    ].find((one) => one.textContent === leftFile.file);
+    link?.focus();
+  }, [leftFile]);
   /** A group's matches at this level, among every match: each with its control, but the fields
    *  of a collection's entries, which are changed in its page's list and are a way there. */
   const hereRows = (one: SettingsGroup): ReactNode[] => {
@@ -637,7 +722,15 @@ function Shown({
       found={rawFile ? undefined : howMany}
       foot={
         raw.length > 0 && waiting === undefined ? (
-          <RawLinks files={raw} editing={rawFile?.id} onEdit={setEditing} />
+          <RawLinks
+            files={raw}
+            editing={rawFile?.id}
+            drafted={(id) => {
+              const of = draftOf(id, plane, workspace);
+              return of !== undefined && drafted.some((one) => sameDraft(one, of));
+            }}
+            onEdit={setEditing}
+          />
         ) : undefined
       }
     >
@@ -674,18 +767,12 @@ function Shown({
               and the links still work. */}
           {rawFile ? (
             <OffUnless on={rawOn}>
-              <RawEditor
+              <KeptRawEditor
                 key={rawFile.id}
                 raw={rawFile}
+                of={draftOf(rawFile.id, plane, workspace)}
                 // The text is CodeMirror's, which the fieldset cannot turn off on its own.
                 off={!rawOn && readOnly !== undefined}
-                draft={drafts[rawFile.id]}
-                onDraft={(to) =>
-                  setDrafts((was) => ({
-                    ...was,
-                    [rawFile.id]: typeof to === "function" ? to(was[rawFile.id]) : to,
-                  }))
-                }
               />
             </OffUnless>
           ) : onFound ? (
@@ -753,6 +840,32 @@ function Shown({
       )}
       {children}
     </SettingsLayout>
+  );
+}
+
+/** **Which draft a level's file `id` holds** (`drafts.ts`): a project's own two, or the
+ *  workspace's manifest; none with no project. */
+function draftOf(id: string, plane?: PlaneId, workspace?: string): DraftOf | undefined {
+  if (plane === undefined) return undefined;
+  if (id === "workspace")
+    return workspace === undefined ? undefined : { plane, file: id, workspace };
+  return id === "shared" || id === "local" ? { plane, file: id } : undefined;
+}
+
+/**
+ * **A file's editor, its draft kept by the window** (#10005, `drafts.ts`): it survives Done, a
+ * retarget and Back. A file of no project's keeps its draft only while it is drawn.
+ */
+function KeptRawEditor({ raw, of, off }: { raw: RawFile; of: DraftOf | undefined; off: boolean }) {
+  const [own, setOwn] = useState<RawDraft>();
+  const kept = useDraft(of);
+  return (
+    <RawEditor
+      raw={raw}
+      off={off}
+      draft={of === undefined ? own : kept}
+      onDraft={(to) => (of === undefined ? setOwn(to) : setDraft(of, named(raw.file), to))}
+    />
   );
 }
 

@@ -58,6 +58,11 @@ export type Shape = {
   /** How many panes the tab in front holds in each project: the first chat's pane, split right
    *  until there are this many, as the stored layout has it. One, unless said. */
   panes?: number;
+  /** The first project's chats whose tabs are in its tab window 1, by session: none, unless
+   *  said. */
+  tabWindowed?: readonly number[];
+  /** The colour every workspace has (`workspace.json`'s): none, unless said. */
+  colour?: string;
 };
 
 /** The test's own clock, read for `syncMs`: the real one, taken before a test can hold the
@@ -139,6 +144,13 @@ type Core = {
   /** Writes every `plane_sidebar` answer from now on with each object's keys in reverse order:
    *  the same answer, as a core built another way could send it. */
   reverseSidebarKeys: () => void;
+  /** Says `event` with `payload` to every listener of it, as the core does (the app menu's
+   *  `settings-asked`, for one). */
+  say: (event: string, payload?: unknown) => Promise<void>;
+  /** Names `plane`'s workspaces `names` in every `plane_sidebar` answer from now on, as a
+   *  removal or a rename leaves them: each is given no chat. Said to the window by
+   *  `planeChanged(plane, "sidebar")`. */
+  nameWorkspaces: (plane: string, names: readonly string[]) => void;
 };
 
 /** `value` with the keys of every object in it in reverse order. */
@@ -172,6 +184,7 @@ function core(shape: Shape, answers: Answers = {}): Core {
   const asked: Asked[] = [];
   let held: Promise<void> | undefined;
   let reversed = false;
+  const named = new Map<string, readonly string[]>();
   const roots = Array.from({ length: shape.projects }, (_, n) => rootOf(n));
   const chats = new Map(
     roots.map((root, n) => [root, chatsOf(root, shape, shape.chatsIn?.[n] ?? shape.chats)]),
@@ -260,15 +273,17 @@ function core(shape: Shape, answers: Answers = {}): Core {
       return { plane: given.path, ask: null };
     }
     if (cmd === "plane_sidebar") {
+      const names =
+        named.get(plane ?? "") ?? Array.from({ length: shape.workspaces }, (_, w) => `w${w}`);
       const answer = {
         root: plane ?? "",
-        workspaces: Array.from({ length: shape.workspaces }, (_, w) => ({
-          name: `w${w}`,
-          path: `${plane}/workspaces/w${w}`,
+        workspaces: names.map((name) => ({
+          name,
+          path: `${plane}/workspaces/${name}`,
           vision: "Ship it",
           todos: ["one thing", "another"],
-          chats: open.filter((one) => one.cwd === `${plane}/workspaces/w${w}`),
-          colour: null,
+          chats: open.filter((one) => one.cwd === `${plane}/workspaces/${name}`),
+          colour: shape.colour ?? null,
           live: false,
         })),
         personas: ["steward"],
@@ -288,18 +303,21 @@ function core(shape: Shape, answers: Answers = {}): Core {
         const cwd = open.find((one) => one.session === session)?.cwd ?? "";
         return cwd.split("/workspaces/")[1] ?? null;
       });
+      const windowed = plane === rootOf(0) ? (shape.tabWindowed ?? []) : [];
       return {
         ...laid,
         tabs: laid.tabs.map((tab) =>
-          tab.tree.kind === "chat" && tab.tree.chat === open[0]?.session
-            ? {
-                ...tab,
-                tree: splitFor.reduce<LaidNode>(
-                  (tree, one) => splitRightOfFirst(tree, one.session),
-                  tab.tree,
-                ),
-              }
-            : tab,
+          tab.tree.kind === "chat" && windowed.includes(tab.tree.chat)
+            ? { ...tab, window: 1 }
+            : tab.tree.kind === "chat" && tab.tree.chat === open[0]?.session
+              ? {
+                  ...tab,
+                  tree: splitFor.reduce<LaidNode>(
+                    (tree, one) => splitRightOfFirst(tree, one.session),
+                    tab.tree,
+                  ),
+                }
+              : tab,
         ),
       };
     }
@@ -310,11 +328,12 @@ function core(shape: Shape, answers: Answers = {}): Core {
     if (cmd === "chat_states") return [];
     if (cmd === "chats_that_would_not_start") return [];
     if (cmd === "recent_planes") return { planes: [], dropped: [], forgetful: null };
-    if (cmd === "extensions_on") return [];
+    if (cmd === "extensions_on") return answers.extensions_on?.(given) ?? [];
     if (cmd === "theme_in_force") return themeInForce(args);
-    if (cmd === "project_theme_drawn") return null;
+    if (cmd === "project_theme_drawn") return answers.project_theme_drawn?.(given) ?? null;
     // One chat in five waits on the person: a populated Inbox, and counts on the project tabs.
-    if (cmd === "asks_waiting")
+    // A test that answers it itself changes what waits.
+    if (cmd === "asks_waiting" && answers.asks_waiting === undefined)
       return {
         plane,
         asks: open
@@ -375,6 +394,15 @@ function core(shape: Shape, answers: Answers = {}): Core {
     },
     reverseSidebarKeys: () => {
       reversed = true;
+    },
+    nameWorkspaces: (plane, names) => {
+      named.set(plane, names);
+    },
+    say: async (event, payload = null) => {
+      await act(async () => {
+        for (const handler of listening.get(event) ?? [])
+          window.__TAURI_INTERNALS__.runCallback(handler, { event, id: 1, payload });
+      });
     },
   };
 }

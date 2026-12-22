@@ -16,7 +16,7 @@
 //!   [`ForgeRoutes::stop_project`]). **A program that exits before the commit** (its exit
 //!   arrives on another thread while the start is still opening the chat) is remembered, and the
 //!   commit then stops the route instead of keeping it.
-//! - **Per run** ([`ForgeRoutes::start`]): a run with recorded repos gets its own [`ForgeProxy`]
+//! - **Per run** ([`ForgeRoutes::guard`]): a run with recorded repos gets its own [`ForgeProxy`]
 //!   (its credential lookup is its project's), a sentinel, a folder of mode 0700 in the app's own
 //!   private root and, from the listener, a socket, an egress URL and a certificate authority.
 //!   A run's repos not being recorded any more stops the route that same run had before.
@@ -67,6 +67,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use purlis_core::forge::createdbranches::{CreatedBranch, NameHold};
@@ -82,6 +83,7 @@ pub mod objects;
 pub mod pairings;
 pub mod probe;
 pub mod prod;
+pub mod protection;
 
 // The routes in front of a stand-in forge, for the tests that drive a runner's path to them.
 #[cfg(test)]
@@ -162,23 +164,14 @@ impl AccountCredentials {
 
 impl Credentials for AccountCredentials {
     fn credential(&self, host: &str, account: &str) -> Result<Credential, SignInFailure> {
-        use purlis_core::forge::credential::{CredentialError as Why, TokenKind as Made};
+        use purlis_core::forge::credential::TokenKind as Made;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let got = self
             .0
             .credential_of(host, account, now)
-            .map_err(|e| SignInFailure {
-                state: match &e {
-                    Why::None { .. } => SignInState::Missing,
-                    // The forge could not be asked: not a sign-in that ended.
-                    Why::Unreachable { .. } => SignInState::Unavailable,
-                    _ => SignInState::Ended,
-                },
-                // C's sentence names the step and carries no token.
-                said: e.to_string(),
-            })?;
+            .map_err(|e| failure_of(host, &e))?;
         Ok(Credential {
             token_kind: match got.token_kind() {
                 Made::SignIn | Made::GitHubUser => TokenKind::Oauth,
@@ -193,9 +186,37 @@ impl Credentials for AccountCredentials {
     }
 }
 
+/// **What a chat is told of slice C's `why`** (#9729): C's own sentence where it was written for
+/// whoever reads it (a sign-in that ended, a token past its date), and otherwise this module's own
+/// words for the state. C's other sentences can name a file of the config folder or quote it, so
+/// they never reach a chat: a forge out of reach is one of them, since a renewal that could not
+/// be asked can be a file of the config folder that could not be read. Its own text goes to this
+/// machine's log, for the person.
+fn failure_of(host: &str, why: &purlis_core::forge::credential::CredentialError) -> SignInFailure {
+    use purlis_core::forge::credential::CredentialError as Why;
+    let state = match why {
+        Why::None { .. } => SignInState::Missing,
+        // The forge could not be asked: not a sign-in that ended.
+        Why::Unreachable { .. } => SignInState::Unavailable,
+        _ => SignInState::Ended,
+    };
+    let said = match why {
+        // C's sentence names the step and carries no token.
+        Why::SignInAgain { .. } | Why::Expired { .. } => why.to_string(),
+        Why::Unreachable { .. } => {
+            tracing::warn!("purlis: a chat's sign-in on {host} could not be renewed ({why})");
+            sign_in_words(host, state)
+        }
+        Why::None { .. } | Why::Unusable { .. } => sign_in_words(host, state),
+    };
+    SignInFailure { state, said }
+}
+
 /// **Slice G's** store: a project's recorded repos and the account it is bound to on a host.
 pub trait Recorded: Send + Sync {
-    fn repos(&self, project: &Path) -> Vec<AllowedRepo>;
+    /// The repos a chat of `project` may reach now, and the ones its forge could not be asked
+    /// about.
+    fn repos(&self, project: &Path) -> Repos;
     /// `(host, path)` of each repo [`Self::repos`] would give a chat of `project` were its forge
     /// to answer now: confirmed for a clone of it, under its chosen account, signed in and
     /// serving. Read from the record alone, with no forge asked, so a forge that does not answer
@@ -295,12 +316,31 @@ pub trait Recorded: Send + Sync {
     }
 }
 
+/// One read of a project's recorded repos ([`Recorded::repos`]).
+#[derive(Debug, Default)]
+pub struct Repos {
+    /// The repos a chat's route may reach.
+    pub allowed: Vec<AllowedRepo>,
+    /// The recorded repos left out because their forge could not be read about them (#8432): it
+    /// gave no answer even asked once more, did not show the repo, gave no id for it, or the
+    /// account is signed out. A chat started from this read has no route to them.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// A recorded repo its forge could not be read about, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    /// `host/path`.
+    pub repo: String,
+    pub why: String,
+}
+
 /// The stub until G lands: nothing is recorded, so no chat has a route.
 pub struct NothingRecorded;
 
 impl Recorded for NothingRecorded {
-    fn repos(&self, _: &Path) -> Vec<AllowedRepo> {
-        Vec::new()
+    fn repos(&self, _: &Path) -> Repos {
+        Repos::default()
     }
     fn account(&self, _: &Path, _: &str) -> Option<String> {
         None
@@ -544,6 +584,37 @@ pub struct Seams {
     /// How the project's `guards.merge` runs for a run's merges (ADR 0128 D8, 2026-11-22), read
     /// by its proxy on each merge. The stub holds every merge.
     pub merges: MergesOf,
+    /// What reads whether the forge's own rules protect a branch (#9296), with a run's
+    /// credential, before its proxy lets a push make or move it. The stub reads no rule: a build
+    /// with no sign-ins has no route to push through. The app's is the forge's own read.
+    pub protection: ProtectionOf,
+}
+
+/// What reads the forge's protection rules for a run, from the run's credential source.
+pub type ProtectionOf = Arc<
+    dyn Fn(
+            Arc<dyn purlis_core::forge::proxy::CredentialSource>,
+        ) -> Arc<dyn protection::ProtectionReads>
+        + Send
+        + Sync,
+>;
+
+/// The stub of [`Seams::protection`]: no rule of the forge is read.
+pub struct NoForgeRules;
+
+impl protection::ProtectionReads for NoForgeRules {
+    fn protects(
+        &self,
+        _: &purlis_core::forge::proxy::CredentialRequest,
+        _: &str,
+    ) -> Result<purlis_core::forge::backend::BranchRules, String> {
+        Ok(purlis_core::forge::backend::BranchRules::Open)
+    }
+}
+
+/// The app's [`Seams::protection`]: the forge's own read, as the run's credential.
+pub fn forge_protection() -> ProtectionOf {
+    Arc::new(|credentials| Arc::new(objects::ForgeLookup::new(credentials)))
 }
 
 /// What makes the pin a run is held to, from its project.
@@ -573,6 +644,7 @@ impl Seams {
             gate: None,
             pin: Arc::new(|_| Arc::new(purlis_core::forge::pin::NoPin)),
             merges: Arc::new(|_, _| Arc::new(purlis_core::forge::mergestance::HoldMerges)),
+            protection: Arc::new(|_| Arc::new(NoForgeRules)),
         }
     }
 }
@@ -622,10 +694,31 @@ pub enum RunnerForward {
 
 // ---- the credential lookup ----------------------------------------------------------------
 
-/// What one run's proxy asked of the sign-ins, kept for the words of its refusals.
+/// Why one run's proxy had no sign-in for each request it was just refused, kept only until the
+/// proxy asks for the words of that refusal ([`CredentialSource::none_said`], #9729), **by the
+/// request**: its forge host and its repo (#9840). So a document over two repos, or two requests
+/// at once, each say their own reason, never one another's. A credential had for a repo, or the
+/// words taken, clears its entry, so there is at most one per repo the run may reach.
 #[derive(Default)]
 struct SignInTrouble {
-    last: Mutex<Option<(String, SignInFailure)>>,
+    of: Mutex<HashMap<TroubleOf, SignInFailure>>,
+}
+
+/// Which request a failure is of: its forge host, the repo's id and its path.
+type TroubleOf = (String, Option<u64>, String);
+
+impl SignInTrouble {
+    fn of(request: &CredentialRequest) -> TroubleOf {
+        (
+            forge_host(&request.host),
+            request.repo_id,
+            request.repo.clone(),
+        )
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<TroubleOf, SignInFailure>> {
+        self.of.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// A run's [`CredentialSource`]: the credential for the host and the account its project is
@@ -636,7 +729,7 @@ pub struct ProjectCredentials {
     sessions: Arc<dyn SessionOfRun>,
     project: PathBuf,
     seams: Seams,
-    trouble: Arc<SignInTrouble>,
+    trouble: SignInTrouble,
     /// What is already told, mirroring what the pane shows: per open chat session and host, the
     /// state told. So a restarted chat's new session, a second host, and a state that changes
     /// (missing, ended, missing again) are each told.
@@ -647,8 +740,10 @@ pub struct ProjectCredentials {
 type Told = HashMap<(u32, String), SignInState>;
 
 impl ProjectCredentials {
-    /// A credential was given for `host`: a Notice told to this chat for it is taken down.
-    fn signed_in(&self, host: &str) {
+    /// A credential was given for `request`, on `host`: no old reason stays for it, and a Notice
+    /// told to this chat for the host is taken down.
+    fn signed_in(&self, request: &CredentialRequest, host: &str) {
+        self.trouble.lock().remove(&SignInTrouble::of(request));
         let Some(session) = self.sessions.session(&self.run) else {
             return;
         };
@@ -675,7 +770,7 @@ impl CredentialSource for ProjectCredentials {
             .map(|gate| gate.credential(request));
         match gated {
             Some(Ok(credential)) => {
-                self.signed_in(&host);
+                self.signed_in(request, &host);
                 return Ok(credential);
             }
             // The gate's own account is renewing: the chat waits for it, and nothing else answers
@@ -689,7 +784,7 @@ impl CredentialSource for ProjectCredentials {
         };
         let failure = match (gated, lookup) {
             (None, Ok(credential)) => {
-                self.signed_in(&host);
+                self.signed_in(request, &host);
                 return Ok(credential);
             }
             // A sign-in that is missing or ended names its step, as it always did.
@@ -704,11 +799,9 @@ impl CredentialSource for ProjectCredentials {
             },
         };
         let state = failure.state;
-        *self
-            .trouble
-            .last
+        self.trouble
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some((host.clone(), failure));
+            .insert(SignInTrouble::of(request), failure);
         // One Notice per open chat, host and state, however many requests; none for a forge that
         // could not be reached, which is not the person's to fix. A chat that is not open yet, or
         // whose pane is not there, has nowhere to say it, so it is not counted as told: its next
@@ -760,6 +853,15 @@ impl CredentialSource for ProjectCredentials {
             None => purlis_core::forge::proxy::CredentialRefused::SignInAgain,
         }
     }
+
+    /// The sentence of `request`'s own failure, just had: a missing or ended sign-in names its
+    /// step, a forge that could not be reached says so (#9729). Taken, so it is told once.
+    fn none_said(&self, request: &CredentialRequest) -> Option<String> {
+        self.trouble
+            .lock()
+            .remove(&SignInTrouble::of(request))
+            .map(|failure| failure.said)
+    }
 }
 
 // ---- the lifecycle ------------------------------------------------------------------------
@@ -793,7 +895,6 @@ struct Live {
     chat: String,
     proxy: Arc<ForgeProxy>,
     project: PathBuf,
-    trouble: Arc<SignInTrouble>,
     dir: PathBuf,
     /// The paired runner, by its device and its key, for a run forwarded from one: a runner
     /// paired again under the same device with another key is another runner (#8734).
@@ -810,6 +911,12 @@ struct Live {
     /// `(host, path)` of each repo the route covers: what a chat this one starts is held to
     /// ([`ForgeRoutes::guard_handed`], #7870).
     repos: Vec<(String, String)>,
+    /// What the forge's own rules say of the run's branches (#9296), and which repos' rules its
+    /// sign-in could not read.
+    protection: Arc<protection::RunProtection>,
+    /// When the start that made it began ([`Starter::began`]): a desktop route not yet committed
+    /// is still that start's.
+    began: Option<u64>,
 }
 
 /// Which session each committed run is, and the sessions whose program ended while a start was
@@ -818,8 +925,10 @@ struct Live {
 #[derive(Default)]
 struct Sessions {
     of_run: HashMap<u32, String>,
-    /// Sessions that ended with an uncommitted route pending; kept only while one is.
-    exited: HashSet<u32>,
+    /// Sessions that ended with an uncommitted route pending, each with how many starts had
+    /// begun by then ([`ForgeRoutes::starts_begun`]): an exit is only for a start that began
+    /// before it, and is kept only while one of those is still pending (#10047).
+    exited: HashMap<u32, u64>,
 }
 
 /// How long the app's git may sit idle on a relayed connection.
@@ -830,11 +939,14 @@ pub struct ForgeRoutes {
     root: PathBuf,
     helper_exe: PathBuf,
     seams: Seams,
-    /// Held by [`Self::start_for`] from the check of who a run belongs to to the insert of its
+    /// Held by [`Self::start_scoped`] from the check of who a run belongs to to the insert of its
     /// route, so the two are one step. The run's repos are read from the forge before it is
-    /// taken (#8406). **Lock order: `starting`, then `live`, then
-    /// `sessions`.** Nothing under it starts a route (the seams are called, none re-enter), and
-    /// `stop` and the others never take it.
+    /// taken (#8406). **Lock order: `starting`, then `sessions`, then `live`, then `left_out` or
+    /// `reading`.** A lock may be skipped, never taken out of this order: [`Self::oldest_pending`]
+    /// takes `live`, then `left_out` and `reading` each in turn, under `sessions`; a start takes
+    /// `left_out` and `reading` under `live`, and a [`StartUnderWay`] dropped takes `sessions`
+    /// once `reading` is let go. Nothing under `starting` starts a route (the seams are called, none
+    /// re-enter), and `stop` and the others never take it.
     starting: Mutex<()>,
     live: Mutex<HashMap<String, Live>>,
     sessions: Arc<Mutex<Sessions>>,
@@ -844,6 +956,83 @@ pub struct ForgeRoutes {
     to_free: Mutex<HashMap<PathBuf, HeldChats>>,
     /// Held while a project's names are freed: one sweep reads the forge at a time.
     freeing: Mutex<()>,
+    /// What each run's start left out of its route (#8432), by run, with the run's project:
+    /// a fact of that run, for the doctor's row to say until the run stops or starts again. A
+    /// run whose start left nothing out has no entry. Taken alone, or under `live`, never with `reading`.
+    left_out: Mutex<HashMap<String, KeptLeftOut>>,
+    /// The runs whose starts are reading the forge, outside the start lock, and how often each
+    /// has stopped since (#9833): a start whose run stopped meanwhile keeps nothing. Each start
+    /// names its project and its runner, so a project's close or a runner's lost link stops a
+    /// run still reading as it stops a live one. Taken last.
+    reading: Mutex<HashMap<String, Reading>>,
+    /// How many starts have begun, each numbered by it ([`Starter::began`]), but for a put-back
+    /// chat's, which has no number. Drawn under `reading`.
+    starts_begun: AtomicU64,
+}
+
+/// What a run's start left out of its route ([`ForgeRoutes::left_out`]), and whose start it was:
+/// a run whose every repo was left out holds this alone, and is stopped and committed by it
+/// (#10047).
+struct KeptLeftOut {
+    starter: Starter,
+    repos: Vec<LeftOut>,
+}
+
+/// A run's starts under way ([`ForgeRoutes::reading`]): who started each, and the run's stops
+/// so far.
+#[derive(Default)]
+struct Reading {
+    starts: Vec<Starter>,
+    stops: u64,
+}
+
+/// Whose start of a run is under way: its project, the device of the runner that asked for it
+/// (`None` for a desktop chat's), and when it began.
+#[derive(Clone, PartialEq, Eq)]
+struct Starter {
+    project: PathBuf,
+    device: Option<String>,
+    /// Its number among every start this app began, in order ([`ForgeRoutes::starts_begun`]).
+    /// `None` for a put-back chat's: its program was running before this start began, so no exit
+    /// can be told to be from before it, and `None` orders before every number (#10116).
+    began: Option<u64>,
+}
+
+/// One start of a run, from before its forge read to its return: whether the run has stopped
+/// since it began. Dropped, it is no longer counted.
+struct StartUnderWay<'a> {
+    routes: &'a ForgeRoutes,
+    run: String,
+    starter: Starter,
+    stops: u64,
+}
+
+impl StartUnderWay<'_> {
+    fn stopped(&self) -> bool {
+        self.routes
+            .reading()
+            .get(&self.run)
+            .is_some_and(|reading| reading.stops != self.stops)
+    }
+}
+
+impl Drop for StartUnderWay<'_> {
+    fn drop(&mut self) {
+        {
+            let mut reading = self.routes.reading();
+            if let Some(of_run) = reading.get_mut(&self.run) {
+                if let Some(at) = of_run.starts.iter().position(|s| *s == self.starter) {
+                    of_run.starts.swap_remove(at);
+                }
+                if of_run.starts.is_empty() {
+                    reading.remove(&self.run);
+                }
+            }
+        }
+        // An exit kept for this start alone goes with it, where it kept nothing pending (#10047).
+        let mut sessions = self.routes.sessions();
+        self.routes.forget_stale_exits(&mut sessions);
+    }
 }
 
 /// **Where a Probe pushes from, and to** ([`ForgeRoutes::probe_target`]).
@@ -861,6 +1050,8 @@ enum Started {
     /// A runner asked for a run live for another peer or a desktop chat, or holds as many live
     /// routes as a runner may: nothing was changed.
     Taken,
+    /// The run stopped while its start read the forge: nothing of it was kept (#9833).
+    Stopped,
 }
 
 impl Started {
@@ -868,7 +1059,7 @@ impl Started {
     fn into_route(self) -> Option<RouteParams> {
         match self {
             Self::Route(params) => params,
-            Self::Taken => None,
+            Self::Taken | Self::Stopped => None,
         }
     }
 }
@@ -890,29 +1081,100 @@ impl ForgeRoutes {
             told: Arc::new(Mutex::new(Told::new())),
             to_free: Mutex::new(HashMap::new()),
             freeing: Mutex::new(()),
+            left_out: Mutex::new(HashMap::new()),
+            reading: Mutex::new(HashMap::new()),
+            starts_begun: AtomicU64::new(0),
         }
     }
 
-    /// The project's recorded repos that are not on a forge the pin pins.
-    fn unpinned(
+    fn reading(&self) -> std::sync::MutexGuard<'_, HashMap<String, Reading>> {
+        self.reading.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A start of `run` begins: counted until it returns, so a stop meanwhile is seen.
+    /// `put_back` where its program already runs ([`Self::guard_reattached`]).
+    fn start_under_way(
         &self,
+        run: &str,
         project: &Path,
-        pin: &dyn purlis_core::forge::pin::Pin,
-    ) -> Vec<purlis_core::forge::proxy::AllowedRepo> {
+        peer: Option<&RunnerPeer>,
+        put_back: bool,
+    ) -> StartUnderWay<'_> {
+        let mut reading = self.reading();
+        let starter = Starter {
+            project: project.to_path_buf(),
+            device: peer.map(|peer| peer.device.clone()),
+            began: (!put_back).then(|| self.starts_begun.fetch_add(1, Ordering::SeqCst)),
+        };
+        let of_run = reading.entry(run.to_owned()).or_default();
+        of_run.starts.push(starter.clone());
+        StartUnderWay {
+            routes: self,
+            run: run.to_owned(),
+            starter,
+            stops: of_run.stops,
+        }
+    }
+
+    /// The runs live, holding only what their start left out (#10047), or still reading the
+    /// forge, whose route `whose` would be: what a stop of many ends. All are read under `live`:
+    /// a start puts its route and its left-outs there before it is no longer counted as reading,
+    /// so no run is missed between them.
+    fn runs_where(&self, whose: impl Fn(&Path, Option<&str>) -> bool) -> BTreeSet<String> {
+        let live = self.live();
+        let mut runs: BTreeSet<String> = live
+            .iter()
+            .filter(|(_, live)| {
+                whose(
+                    &live.project,
+                    live.peer.as_ref().map(|peer| peer.device.as_str()),
+                )
+            })
+            .map(|(run, _)| run.clone())
+            .collect();
+        runs.extend(
+            self.left_out
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter(|(_, kept)| whose(&kept.starter.project, kept.starter.device.as_deref()))
+                .map(|(run, _)| run.clone()),
+        );
+        runs.extend(
+            self.reading()
+                .iter()
+                .filter(|(_, of_run)| {
+                    of_run
+                        .starts
+                        .iter()
+                        .any(|s| whose(&s.project, s.device.as_deref()))
+                })
+                .map(|(run, _)| run.clone()),
+        );
+        runs
+    }
+
+    /// The project's recorded repos that are not on a forge the pin pins.
+    fn unpinned(&self, project: &Path, pin: &dyn purlis_core::forge::pin::Pin) -> Repos {
         let mut repos = self.seams.recorded.repos(project);
-        repos.retain(|repo| {
+        repos.allowed.retain(|repo| {
             purlis_core::forge::pin::pinned_forge(pin, repo.host(), repo.port()).is_none()
         });
         repos
     }
 
     /// A run starts. `None` when its project records no repo: there is nothing to proxy, and
-    /// nothing else is stopped for it. An error leaves nothing behind.
+    /// nothing else is stopped for it. An error leaves nothing behind. **Tests only** (#10116):
+    /// with no guard, nothing commits it, so a desktop start whose every repo was left out would
+    /// stay pending until its run stops. The app starts every route through [`Self::guard`] or a
+    /// runner's forward.
+    #[cfg(test)]
     pub fn start(&self, chat: &str, run: &str, project: &Path) -> io::Result<Option<RouteParams>> {
         self.start_for(chat, run, project, None, None)
             .map(Started::into_route)
     }
 
+    #[cfg(test)]
     fn start_for(
         &self,
         chat: &str,
@@ -921,13 +1183,17 @@ impl ForgeRoutes {
         peer: Option<RunnerPeer>,
         chain: Option<&str>,
     ) -> io::Result<Started> {
-        self.start_scoped(chat, run, project, peer, chain, None)
+        let under_way = self.start_under_way(run, project, peer.as_ref(), false);
+        self.start_scoped(under_way, chat, run, project, peer, chain, None)
     }
 
-    /// [`Self::start_for`], with the route made for `only`, one repository as `(host, path)`,
-    /// where a Probe names one (#8288).
+    /// A run starts, with the route made for `only`, one repository as `(host, path)`,
+    /// where a Probe names one (#8288). `under_way` counts this start from before the caller's
+    /// first read of the forge.
+    #[allow(clippy::too_many_arguments)]
     fn start_scoped(
         &self,
+        under_way: StartUnderWay<'_>,
         chat: &str,
         run: &str,
         project: &Path,
@@ -935,6 +1201,9 @@ impl ForgeRoutes {
         chain: Option<&str>,
         only: Option<&(String, String)>,
     ) -> io::Result<Started> {
+        // **A run that stops while its start reads the forge keeps nothing** (#9833): its stop
+        // found nothing to stop, so what the start would keep is checked against the stops
+        // since it began, under `live`, where `stop` counts its own.
         let pin = (self.seams.pin)(project);
         // **What its merge stance reads of the chat** (#7729): a runner's chat carries no record
         // here, so it keeps the chain it is given for the route's life and no press reaches it.
@@ -948,7 +1217,10 @@ impl ForgeRoutes {
         // start lock: it asks the forge about every repo (seconds each), and chats put back after
         // a relaunch must not wait for one another's reads (#8406). It reads only the record and
         // the forge, never `live`, so a start that waits for the lock below loses nothing by it.
-        let mut repos = self.unpinned(project, pin.as_ref());
+        let Repos {
+            allowed: mut repos,
+            left_out,
+        } = self.unpinned(project, pin.as_ref());
         // **A Probe's route serves the one repository it proves** (#8288): no other the project
         // records is reached through it.
         if let Some((host, path)) = only {
@@ -962,6 +1234,11 @@ impl ForgeRoutes {
         // its own read, which may have begun before the other's; both began inside their own
         // call, seconds apart at most.
         let _starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
+        // **A start whose run stopped while it read touches nothing**: a start that began after
+        // the stop may hold the run's route now, and is not this one's to end.
+        if self.stopped_under_live(&under_way) {
+            return Ok(Started::Stopped);
+        }
         // **A runner never takes another route**: a run live for another peer or a desktop chat
         // is refused before anything of it is stopped.
         if let Some(runner) = peer.as_ref() {
@@ -979,14 +1256,39 @@ impl ForgeRoutes {
             }
         }
         // The same run starting again replaces its route, or ends it where nothing is recorded
-        // now: the old sentinel stops working either way.
-        self.stop(run);
+        // now: the old sentinel stops working either way. This is no stop of the run: another
+        // start of it still reading keeps what it reads.
+        self.end_route(run);
+        // What this run's start left out is kept for the doctor's row, whether or not a route
+        // is made after: a start whose every repo was left out has none. `stop` forgets it. A
+        // Probe's route serves the one repository it proves, and its own report says why not.
+        let keep_left_out = only.is_none() && !left_out.is_empty();
+        let stopped = {
+            let _live = self.live();
+            let stopped = under_way.stopped();
+            // A stop between the check above and here ended whatever the run held itself.
+            if keep_left_out && !stopped {
+                self.left_out
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(
+                        run.to_owned(),
+                        KeptLeftOut {
+                            starter: under_way.starter.clone(),
+                            repos: left_out,
+                        },
+                    );
+            }
+            stopped
+        };
+        if stopped {
+            return Ok(Started::Stopped);
+        }
         if repos.is_empty() {
             return Ok(Started::Route(None));
         }
         ensure_root(&self.root)?;
         let run_dir = make_run_dir(&self.root)?;
-        let trouble = Arc::new(SignInTrouble::default());
         let credentials = Arc::new(ProjectCredentials {
             chat: chat.to_owned(),
             run: run.to_owned(),
@@ -995,7 +1297,7 @@ impl ForgeRoutes {
             }),
             project: project.to_owned(),
             seams: self.seams.clone(),
-            trouble: trouble.clone(),
+            trouble: SignInTrouble::default(),
             told: self.told.clone(),
         });
         // A GraphQL mutation that names a pull request by node id is tied to its repo by asking
@@ -1005,10 +1307,21 @@ impl ForgeRoutes {
             repos.clone(),
             Arc::new(objects::ForgeLookup::new(credentials.clone())),
         );
+        // Whether the forge's own rules protect a branch, read before a push makes or moves it
+        // (#9296), with this run's own credential, and kept briefly.
+        let protection = Arc::new(protection::RunProtection::new(
+            ChatId::new(run),
+            repos.clone(),
+            (self.seams.protection)(credentials.clone()),
+        ));
         let mut proxy = ForgeProxy::new(Box::new(objects::Shared(credentials)), Box::new(objects))
             .with_pin(pin.clone())
             .with_merge_stance((self.seams.merges)(project, floors))
-            .with_refusals(refusals_counted_in(project.to_owned()));
+            .with_refusals(refusals_counted_in(project.to_owned()))
+            .with_forge_rules({
+                let protection = protection.clone();
+                Arc::new(move |host, path, branch| protection.protects(host, path, branch))
+            });
         // Each branch the forge confirms this chat's push made is recorded by the app, under this
         // chat's id: the brokered `purlis worktree push` goes through this same route.
         {
@@ -1193,22 +1506,39 @@ impl ForgeRoutes {
             why
         })
         .ok();
-        self.live().insert(
+        let mut live = self.live();
+        // Checked with the insert, under `live`: a stop either counted before it, and the route
+        // is ended here, or comes after it and ends the route itself.
+        let stopped = under_way.stopped();
+        live.insert(
             run.to_owned(),
             Live {
                 chat: chat.to_owned(),
                 proxy,
                 project: project.to_owned(),
-                trouble,
                 dir: run_dir,
                 peer,
                 bound: Some(bound),
                 inputs,
                 relay,
                 repos: repo_view,
+                protection,
+                began: under_way.starter.began,
             },
         );
+        drop(live);
+        if stopped {
+            self.end_route(run);
+            return Ok(Started::Stopped);
+        }
         Ok(Started::Route(Some(params)))
+    }
+
+    /// Whether `under_way`'s run has stopped since it began, read under `live`, where `stop`
+    /// counts its own.
+    fn stopped_under_live(&self, under_way: &StartUnderWay<'_>) -> bool {
+        let _live = self.live();
+        under_way.stopped()
     }
 
     /// A start holding its route until it is committed: stopped if the start returns early.
@@ -1219,7 +1549,21 @@ impl ForgeRoutes {
         project: &Path,
         chain: Option<&str>,
     ) -> RouteGuard<'_> {
-        let params = match self.start_for(chat, run, project, None, chain) {
+        self.guard_from(chat, run, project, chain, false)
+    }
+
+    /// [`Self::guard`], for a start whose program may already run (`put_back`).
+    fn guard_from(
+        &self,
+        chat: &str,
+        run: &str,
+        project: &Path,
+        chain: Option<&str>,
+        put_back: bool,
+    ) -> RouteGuard<'_> {
+        let under_way = self.start_under_way(run, project, None, put_back);
+        let began = under_way.starter.began;
+        let params = match self.start_scoped(under_way, chat, run, project, None, chain, None) {
             Ok(started) => started.into_route(),
             Err(refused) => {
                 tracing::warn!("purlis: the forge route of a chat did not start ({refused})");
@@ -1232,6 +1576,7 @@ impl ForgeRoutes {
             params,
             armed: true,
             unhanded: false,
+            began,
         }
     }
 
@@ -1372,7 +1717,7 @@ impl ForgeRoutes {
     /// the app that started it went with that app, so the app's own git had none for it
     /// ([`Self::git_route`]) and `purlis worktree push` was refused. A route this app already holds
     /// for the run is kept as it is, since the chat's sandbox may be wired to it; otherwise one is
-    /// started by [`Self::start_for`], through every gate a start's goes through (the recorded
+    /// started as [`Self::guard`] starts one, through every gate a start's goes through (the recorded
     /// repos, the pin, the person's sign-ins). The running program is handed nothing: it holds no
     /// sentinel of the new route, and its own git keeps what it had, so the guard says so
     /// ([`RouteGuard::leaves_its_program_without_a_route`]) and the chat is owed a restart on its
@@ -1391,16 +1736,37 @@ impl ForgeRoutes {
                 params: None,
                 armed: false,
                 unhanded: false,
+                began: None,
             };
         }
-        let mut guard = self.guard(chat, run, project, chain);
+        // Its program ran before this start began, so any exit kept for its session may be its
+        // own, and stops the route at the commit (#10116).
+        let mut guard = self.guard_from(chat, run, project, chain, true);
         guard.params = None;
         guard.unhanded = true;
         guard
     }
 
-    /// A run's route stops: its sentinel, its listener, its folder and its asks.
+    /// A run's route stops: its sentinel, its listener, its folder and its asks. A start of the
+    /// run still reading the forge keeps nothing once it is done (#9833).
     pub fn stop(&self, run: &str) {
+        {
+            // Counted under `live`, where a start checks it with what it keeps.
+            let _live = self.live();
+            if let Some(of_run) = self.reading().get_mut(run) {
+                of_run.stops += 1;
+            }
+        }
+        self.end_route(run);
+    }
+
+    /// What `run` holds is ended: its route and what its start left out. A start replacing the
+    /// run's route calls this, which, unlike [`Self::stop`], is not counted as the run stopping.
+    fn end_route(&self, run: &str) {
+        self.left_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(run);
         let gone = self.live().remove(run);
         {
             let mut sessions = self.sessions();
@@ -1410,7 +1776,7 @@ impl ForgeRoutes {
                 .filter_map(|(session, r)| (r == run).then_some(*session))
                 .collect();
             sessions.of_run.retain(|_, r| r != run);
-            self.forget_exits_if_none_pending(&mut sessions);
+            self.forget_stale_exits(&mut sessions);
             self.forget_told(&ended);
         }
         if let Some(mut live) = gone {
@@ -1430,16 +1796,19 @@ impl ForgeRoutes {
     /// restart's old run ending. Another run of the same chat is untouched.
     ///
     /// **If no run is committed to `session` yet**, and a start is still holding a route it has
-    /// not committed, the session is remembered as ended: the program's exit arrives on its own
-    /// thread, and the start commits afterwards ([`RouteGuard::commit`]), which then stops the
-    /// route it was about to keep.
+    /// not committed, or is still reading the forge for one (#9833), the session is remembered as
+    /// ended: the program's exit arrives on its own thread, and the start commits afterwards
+    /// ([`RouteGuard::commit`]), which then stops the route it was about to keep.
     pub fn stop_session(&self, session: u32) {
+        // Counted before the pending check looks (#10116): a start that draws its number while
+        // the check runs began after this exit, and its commit must not take the exit as its own.
+        let begun = self.starts_begun.load(Ordering::SeqCst);
         let run = {
             let mut sessions = self.sessions();
             let run = sessions.of_run.remove(&session);
             self.forget_told(&[session]);
-            if run.is_none() && self.has_pending(&sessions) {
-                sessions.exited.insert(session);
+            if run.is_none() && self.oldest_pending(&sessions).is_some() {
+                sessions.exited.insert(session, begun);
             }
             run
         };
@@ -1462,43 +1831,67 @@ impl ForgeRoutes {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether a desktop route is live that no session holds yet: a start still opening its chat.
-    /// A runner's route is never committed to a session, so it is not one.
-    fn has_pending(&self, sessions: &Sessions) -> bool {
+    /// When the oldest desktop start still opening its chat began, if one is: its route is live
+    /// and no session holds it yet, or it kept only what it left out (#10047) and no session
+    /// holds that yet, or it is still reading the forge (#9833). A runner's route is never
+    /// committed to a session, so it is not one.
+    /// `Some(None)` where one is a put-back chat's, which is older than every numbered start.
+    fn oldest_pending(&self, sessions: &Sessions) -> Option<Option<u64>> {
         let committed: HashSet<&String> = sessions.of_run.values().collect();
-        self.live()
+        let live = self.live();
+        let routes = live
             .iter()
-            .any(|(run, live)| live.peer.is_none() && !committed.contains(run))
+            .filter(|(run, live)| live.peer.is_none() && !committed.contains(run))
+            .map(|(_, live)| live.began)
+            .min();
+        let kept = self
+            .left_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(run, kept)| kept.starter.device.is_none() && !committed.contains(run))
+            .map(|(_, kept)| kept.starter.began)
+            .min();
+        let reading = self
+            .reading()
+            .values()
+            .flat_map(|of_run| of_run.starts.iter())
+            .filter(|s| s.device.is_none())
+            .map(|s| s.began)
+            .min();
+        [routes, kept, reading].into_iter().flatten().min()
     }
 
-    fn forget_exits_if_none_pending(&self, sessions: &mut Sessions) {
-        if !sessions.exited.is_empty() && !self.has_pending(sessions) {
-            sessions.exited.clear();
+    /// An exit is kept only while a start that began before it is still pending (#10047): one
+    /// kept longer could stop a later start whose chat is dealt the same session number again.
+    fn forget_stale_exits(&self, sessions: &mut Sessions) {
+        if sessions.exited.is_empty() {
+            return;
+        }
+        match self.oldest_pending(sessions) {
+            None => sessions.exited.clear(),
+            Some(oldest) => sessions.exited.retain(|_, begun| oldest < Some(*begun)),
         }
     }
 
-    /// Every route of `project`: the project is closing.
+    /// Whether `run` holds what its start left out ([`Self::left_out`]).
+    fn kept_left_out(&self, run: &str) -> bool {
+        self.left_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(run)
+    }
+
+    /// Every route of `project`, and every start of one still reading: the project is closing.
     pub fn stop_project(&self, project: &Path) {
-        let runs: Vec<String> = self
-            .live()
-            .iter()
-            .filter(|(_, live)| live.project == project)
-            .map(|(run, _)| run.clone())
-            .collect();
-        for run in runs {
+        for run in self.runs_where(|of, _| of == project) {
             self.stop(&run);
         }
     }
 
-    /// Every route of the runner `device`: its link went.
+    /// Every route of the runner `device`, and every start of one still reading: its link went.
     pub fn stop_peer(&self, device: &str) {
-        let runs: Vec<String> = self
-            .live()
-            .iter()
-            .filter(|(_, live)| live.peer.as_ref().is_some_and(|peer| peer.device == device))
-            .map(|(run, _)| run.clone())
-            .collect();
-        for run in runs {
+        for run in self.runs_where(|_, of| of == Some(device)) {
             self.stop(&run);
         }
     }
@@ -1520,10 +1913,10 @@ impl ForgeRoutes {
         });
     }
 
-    /// Every route, at the app's exit. Only this app's own folders are removed.
+    /// Every route, and every start still reading, at the app's exit. Only this app's own
+    /// folders are removed.
     pub fn stop_all(&self) {
-        let runs: Vec<String> = self.live().keys().cloned().collect();
-        for run in runs {
+        for run in self.runs_where(|_, _| true) {
             self.stop(&run);
         }
     }
@@ -1550,34 +1943,12 @@ impl ForgeRoutes {
         }
     }
 
-    /// What to tell the chat for `refusal`. A missing or ended sign-in names the step.
-    pub fn refusal_message(&self, run: &str, refusal: Refusal) -> String {
-        match refusal {
-            Refusal::NoCredential => {
-                let last = self.live().get(run).and_then(|live| {
-                    live.trouble
-                        .last
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .clone()
-                });
-                match last {
-                    Some((_, failure)) => failure.said,
-                    None => "There is no sign-in for this forge. Sign in under Accounts in \
-                         Settings, then try again."
-                        .to_owned(),
-                }
-            }
-            _ => "purlis does not let a chat do that on this forge.".to_owned(),
-        }
-    }
-
     /// A runner's chat run, forwarded to this app's proxy (D9). **Only a runner paired with
     /// this desktop is served**, and the project is the link's record of the run, never the
     /// caller's word. The link ([`RunnerLink`]) refuses an unpaired caller, a chat the pairing
     /// does not name for that runner, and a project it has none for; it knows no runs, so a
     /// `run` it has no project for is refused only by being unnamed. **A runner never takes
-    /// another route**: `start_for` refuses, under its lock, a `run` already live for another
+    /// another route**: a start refuses, under its lock, a `run` already live for another
     /// peer or for a desktop chat, so a runner cannot stop or replace it (a run of the same peer
     /// starting again replaces its own route). Its route stops with [`Self::stop`] or
     /// [`Self::stop_peer`].
@@ -1593,12 +1964,17 @@ impl ForgeRoutes {
         run: &str,
         of: ProjectOf<'_>,
     ) -> RunnerForward {
-        let project = match self.runner_project(peer, chat, run, of) {
-            Ok(project) => project,
-            Err(NotServed::Refused) => return RunnerForward::Refused,
-            Err(NotServed::Pinned) => return RunnerForward::Pinned,
+        let Some(project) = self.runner_project(peer, chat, run, of) else {
+            return RunnerForward::Refused;
         };
+        // Counted before the pin's read of the forge, so the runner's link going during it
+        // stops this start too (#9833).
+        let under_way = self.start_under_way(run, &project, Some(peer), false);
+        if self.every_repo_pinned(&project) {
+            return RunnerForward::Pinned;
+        }
         match self.start_scoped(
+            under_way,
             chat,
             run,
             &project,
@@ -1608,42 +1984,40 @@ impl ForgeRoutes {
             of.only(),
         ) {
             Ok(Started::Route(Some(params))) => RunnerForward::Desktop(params),
-            Ok(Started::Taken) => RunnerForward::Refused,
+            // A run that stopped while its start read the forge is refused, as a stopped one is
+            // never handed its tokens instead.
+            Ok(Started::Taken | Started::Stopped) => RunnerForward::Refused,
             Ok(Started::Route(None)) | Err(_) => RunnerForward::TokenConnections,
         }
     }
 
     /// The project a runner's `run` of `chat` is of (`of`): the one its pairing names for a
     /// chat's fresh runner, or the one this desktop started the chat in on a pool's own runner.
-    /// Refused where the runner is not paired, or where `of` is its pairing and that names none;
-    /// pinned where every repo of it is on a forge the administrator pinned. A project whose
-    /// every repo is on a pinned forge keeps no token connection either: the pin is the
-    /// administrator's, and the runner's chat is refused, not left to its tokens.
+    /// `None` where the runner is not paired, or where `of` is its pairing and that names none.
+    /// Nothing is read from the forge.
     fn runner_project(
         &self,
         peer: &RunnerPeer,
         chat: &str,
         run: &str,
         of: ProjectOf<'_>,
-    ) -> Result<PathBuf, NotServed> {
+    ) -> Option<PathBuf> {
         if !self.seams.runner_link.paired(peer) {
-            return Err(NotServed::Refused);
+            return None;
         }
-        let project = match of {
-            ProjectOf::Pairing => self
-                .seams
-                .runner_link
-                .project_of(peer, chat, run)
-                .ok_or(NotServed::Refused)?,
-            ProjectOf::Start(project) | ProjectOf::Probe(project, _) => project.to_path_buf(),
-        };
-        let pin = (self.seams.pin)(&project);
-        if !self.seams.recorded.repos(&project).is_empty()
-            && self.unpinned(&project, pin.as_ref()).is_empty()
-        {
-            return Err(NotServed::Pinned);
+        match of {
+            ProjectOf::Pairing => self.seams.runner_link.project_of(peer, chat, run),
+            ProjectOf::Start(project) | ProjectOf::Probe(project, _) => Some(project.to_path_buf()),
         }
-        Ok(project)
+    }
+
+    /// Whether every repo `project` records is on a forge the administrator pinned, read from
+    /// the forge. A runner's chat in such a project keeps no token connection either: the pin
+    /// is the administrator's, and the chat is refused, not left to its tokens.
+    fn every_repo_pinned(&self, project: &Path) -> bool {
+        let pin = (self.seams.pin)(project);
+        !self.seams.recorded.repos(project).allowed.is_empty()
+            && self.unpinned(project, pin.as_ref()).allowed.is_empty()
     }
 
     /// **A runner chat's start** (#8734): the route [`Self::for_runner`] makes for `run` of
@@ -1729,7 +2103,9 @@ impl ForgeRoutes {
     ) -> Result<Option<RouteGuard<'_>>, String> {
         if sandbox == RunnerSandbox::Off {
             return match self.runner_project(peer, chat, run, of) {
-                Err(NotServed::Pinned) => Err(RUNNER_CHAT_PINNED.to_owned()),
+                Some(project) if self.every_repo_pinned(&project) => {
+                    Err(RUNNER_CHAT_PINNED.to_owned())
+                }
                 _ => Ok(None),
             };
         }
@@ -1740,6 +2116,7 @@ impl ForgeRoutes {
                 params: Some(params),
                 armed: true,
                 unhanded: false,
+                began: None,
             }),
             RunnerForward::TokenConnections | RunnerForward::Refused => None,
             RunnerForward::Pinned => return Err(RUNNER_CHAT_PINNED.to_owned()),
@@ -1795,6 +2172,7 @@ impl ForgeRoutes {
                 params: None,
                 armed: false,
                 unhanded: false,
+                began: None,
             });
         }
         let mut guard = self.guard_runner_of(peer, chat, run, sandbox, of).ok()??;
@@ -1926,11 +2304,45 @@ impl ForgeRoutes {
         }
     }
 
-    /// The doctor's `forge route` row for `project`: the proxy up, and a sign-in for every
-    /// recorded host.
+    /// `host/path` of each repo whose forge rules a running chat of `project` could not read with
+    /// its sign-in (#9296): the open side of the route's lock on new branches.
+    fn forge_rules_unread(&self, project: &Path) -> Vec<String> {
+        let mut unread: Vec<String> = self
+            .live()
+            .values()
+            .filter(|live| live.project == project)
+            .flat_map(|live| live.protection.rules_unread())
+            .collect();
+        unread.sort();
+        unread.dedup();
+        unread
+    }
+
+    /// The doctor's `forge route` row for `project`: the proxy up, a sign-in for every
+    /// recorded host, every recorded repo read from its forge, now and at the start of each of
+    /// the project's runs (#8432), and any repo whose forge rules a running chat's sign-in could
+    /// not read (#9296).
     pub fn row(&self, project: &Path) -> RouteRow {
-        let repos = self.seams.recorded.repos(project);
-        if repos.is_empty() {
+        let Repos {
+            allowed: repos,
+            mut left_out,
+        } = self.seams.recorded.repos(project);
+        // Every live run of the project's own left-outs, so one chat's clean start never hides
+        // another's.
+        let started: Vec<LeftOut> = self
+            .left_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|kept| kept.starter.project == project)
+            .flat_map(|kept| kept.repos.iter().cloned())
+            .collect();
+        for missed in started {
+            if !left_out.iter().any(|have| have.repo == missed.repo) {
+                left_out.push(missed);
+            }
+        }
+        if repos.is_empty() && left_out.is_empty() {
             return RouteRow::ok("no repo is recorded for this project, so no chat has a route");
         }
         let mut hosts: Vec<String> = repos.iter().map(|r| forge_host(r.host())).collect();
@@ -1952,17 +2364,46 @@ impl ForgeRoutes {
             })
             .cloned()
             .collect();
-        if without.is_empty() {
-            RouteRow::ok(&format!(
-                "the proxy is up and signed in on {}",
-                hosts.join(", ")
-            ))
-        } else {
-            RouteRow::problem(
+        // A sign-in problem is said first: signing in is also the fix for a signed-out
+        // account's repos, which are left out. A left-out repo's host is not checked for a
+        // sign-in here (`hosts` holds the given repos' hosts only), so it shows only below.
+        if !without.is_empty() {
+            return RouteRow::problem(
                 format!("no usable sign-in on {}", without.join(", ")),
                 "sign in under Accounts in Settings".to_owned(),
-            )
+            );
         }
+        if !left_out.is_empty() {
+            // Each `why` is the person's sentences, its own advice last: joined without its
+            // closing stop, so the list reads as one.
+            let said: Vec<String> = left_out
+                .iter()
+                .map(|missed| format!("{}: {}", missed.repo, missed.why.trim_end_matches('.')))
+                .collect();
+            return RouteRow::problem(
+                format!("left out of chats' routes: {}", said.join("; ")),
+                "a chat started then has no route to these repos; do what each says, then start \
+                 the chat again"
+                    .to_owned(),
+            );
+        }
+        let mut row = RouteRow::ok(&format!(
+            "the proxy is up and signed in on {}",
+            hosts.join(", ")
+        ));
+        let unread = self.forge_rules_unread(project);
+        if !unread.is_empty() {
+            row.detail.push_str(&format!(
+                "; purlis could not read every forge branch rule of {} (a sign-in below \
+                 Maintainer, or a GitLab group's rules), so a chat makes no new branch there",
+                unread.join(", ")
+            ));
+            row.hint = "a forge rule may let this sign-in's role push a name it covers, so \
+                        purlis can't tell a new branch is safe: make the branch and let the chat \
+                        push it, or sign in as a Maintainer where the sign-in is below one"
+                .to_owned();
+        }
+        row
     }
 }
 
@@ -1984,6 +2425,10 @@ pub struct RouteGuard<'a> {
     /// session host whose route went with the app that started it. Its program still sends that
     /// app's sentinel, which this route refuses ([`Self::leaves_its_program_without_a_route`]).
     unhanded: bool,
+    /// When its start began ([`Starter::began`]): an exit remembered before it began is not of
+    /// its chat (#10047). `None` where it made no start of its own, or its program was running
+    /// before it (a put-back chat's), so any exit kept for its session stops it.
+    began: Option<u64>,
 }
 
 impl RouteGuard<'_> {
@@ -2002,17 +2447,23 @@ impl RouteGuard<'_> {
         self.unhanded && self.routes.is_live(&self.run)
     }
 
-    /// The chat is open as `session`: the route now stops with that session, by its close, its
-    /// program's end or its project's. A run with no route commits nothing.
+    /// The chat is open as `session`: the route, or what its start left out where it made none
+    /// (#10047), now stops with that session, by its close, its program's end or its project's.
+    /// A run that holds neither commits nothing.
     pub fn commit(mut self, session: u32) {
         self.armed = false;
         let ended = {
             let mut sessions = self.routes.sessions();
-            let ended = sessions.exited.remove(&session);
-            if !ended && self.routes.is_live(&self.run) {
+            let ended = sessions
+                .exited
+                .get(&session)
+                .is_some_and(|begun| self.began < Some(*begun));
+            if ended {
+                sessions.exited.remove(&session);
+            } else if self.routes.is_live(&self.run) || self.routes.kept_left_out(&self.run) {
                 sessions.of_run.insert(session, self.run.clone());
             }
-            self.routes.forget_exits_if_none_pending(&mut sessions);
+            self.routes.forget_stale_exits(&mut sessions);
             ended
         };
         // Its program ended before this commit: the route goes now, not at the app's exit.
@@ -2260,6 +2711,12 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::Multipart => "a multipart body is not allowed here",
         Refusal::CredentialInBody => "a credential was in the request body",
         Refusal::NoAdvertisement => "purlis does not know the repo's branches yet",
+        Refusal::ForgeProtected => {
+            "the push is to a branch the forge's own rules protect: push under another name"
+        }
+        Refusal::ForgeRulesUnread(_) => {
+            "whether the forge protects the branch could not be read, so the push was not sent"
+        }
         Refusal::OAuthFlow => "signing in at the forge is not allowed from a chat",
         Refusal::Lfs => "Git LFS is not allowed from a chat",
         Refusal::NotOnList => "that call is not on the list of what a chat may do",
@@ -2500,6 +2957,8 @@ pub fn install(held: Arc<dyn HeldSinks>, notices: Arc<dyn Notices>) {
         let mut seams = Seams::stubs();
         seams.held = held;
         seams.notices = notices;
+        // The forge's own branch protection, read for every push a chat's route carries (#9296).
+        seams.protection = forge_protection();
         // Slice C's sign-ins and slice G's confirmed repos, where this process may read them (only
         // the app's own, never a process a chat started) and a config root exists. Without them
         // no repo is recorded, so no chat has a route.
@@ -2823,15 +3282,6 @@ impl ProjectOf<'_> {
             ProjectOf::Pairing | ProjectOf::Start(_) => None,
         }
     }
-}
-
-/// Why a runner's run is given no project ([`ForgeRoutes::runner_project`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NotServed {
-    /// Not paired, or its pairing names no project for the run.
-    Refused,
-    /// Every repo of its project is on a forge the administrator pinned.
-    Pinned,
 }
 
 /// **Whether a runner runs its chat in the sandbox** (#8734): only a sandboxed chat is wired to

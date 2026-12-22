@@ -203,10 +203,21 @@ pub struct Server {
 /// `workspace_tree` and `workspace_file` do the same for a workspace's own files (#5375).
 pub const WINDOW_ONLY: &[&str] = &[
     "answer_ask",
+    // Settings shown in the window holding a project, asked by its tab window (#10012): it opens
+    // only on the person's own press (spec #9987 story 17), so no chat or link asks it.
+    "ask_settings_in_holder",
     // Who holds this machine's build slots and who waits (#9561): this machine's own load, asked
     // of its own session host, which refuses a remote link the same question. A link's window
     // asks its own machine's host.
     "build_slots",
+    // The phones paired with this machine, the route they come in on and pairing one (#9759,
+    // #9760): the person's at this machine alone. Its session host takes them from no other link.
+    "phones_shown",
+    "remove_phone",
+    "set_phone_route",
+    "pair_phone",
+    "confirm_phone",
+    "cancel_phone_pairing",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.
@@ -394,6 +405,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     "artifact_discuss",
     // Starts again.
     "restart_chat_without_sandbox",
+    // The person's answer on whether a chat's tasks are passed its start without the sandbox
+    // (#7612 part 2): it starts the tasks waiting on it, so only their press in the window.
+    "answer_pass_on",
+    // The person's Cancel of one task waiting on that question (#9842): only their press.
+    "cancel_pass_on_task",
     "restart_chat",
     "resume_ended_chat",
     // A chat moved to or from a pool's runner (#2048): a new run where it moves.
@@ -615,6 +631,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "take_up_sandbox_block",
     // Widens what a persona's chats reach on this machine (#1362).
     "allow_persona_hosts",
+    // One line of a persona's Allow, or its hosts (#10139): the person's press, as Allow is.
+    "press_persona_line",
     // The person's answer to what a project declares it expects (ADR 0093): the Allow widens
     // what every chat of the project reaches here, and "Not now" is theirs to say, so no chat
     // answers the question before it is asked.
@@ -886,6 +904,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Why each open chat runs at its level (#5207): it says which levels wait, and the Confirm
     // it names is the window's alone.
     "chats_level_why",
+    // What each chat the person runs without the sandbox passes on (#7612 part 2): the question
+    // whose answer is the window's alone.
+    "chats_pass_on",
     // A browser started, watched and ended (#2012): a program started as the person, in their
     // own window. Chats get browser tools of their own later (#2013).
     "open_browser",
@@ -1103,7 +1124,6 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_name",
     "pool_setup_pool",
     "pool_setup_add",
-    "pool_setup_start_over",
     "pool_setup_command",
     "pool_setup_create",
     "pool_setup_sign_ins_by_hand",
@@ -1112,6 +1132,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // moves the runner, which is the window's alone as above.
     "pool_setup_runner_update",
     "pool_setup_sizes",
+    // This workspace's code against a pool's limit, read for Try it (#9925): it changes nothing.
+    "pool_setup_code_size",
     "pool_setup_skip",
     "pool_setup_wake",
     // Try it starts a real chat on a pool on the person's press, and keeps that it started.
@@ -1190,6 +1212,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Whether a pool over SSH connects as a project that uses it opens (#7866): the person's
     // setting for their machine, so only their own press in their window turns it.
     "set_pool_warms_on_open",
+    // Which of purlis's two images a pool uses (#9610): a change makes a runner beside its own and
+    // drains the old one, so only the person's own press in their window makes it.
+    "set_docker_pool_image_kind",
     "pool_setup_choose_owned",
     // The Notice that a cluster pool began minting without asking (#4442): the person's to read
     // and to put away, so no chat can hide it from them.
@@ -1219,6 +1244,7 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_sign_in_next",
     "pool_sign_in_paste",
     "pool_sign_in_cancel",
+    "pool_sign_in_leave",
     "pool_sign_in_type",
     "pool_sign_out",
     // The Devices view (#2052): it reads this machine's runners and links to each, so only the
@@ -1299,6 +1325,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // file, so only their press in the window makes either.
     "theme_choose",
     "theme_move_into_a_folder",
+    // Keeping a project's old in-plane theme picks as the person's choices (#2323): it writes
+    // the project-level theme choice, so, as every Project and Workspace settings write is
+    // (#10003), it comes only from a window showing the project.
+    "theme_levels_adopt",
     // Settings › Theme's gallery (#2331): the person's machine default, a theme folder of their
     // own made by Duplicate as my theme, and Open folder, which starts their file manager on a
     // theme's folder. Each is the person's press in the window.
@@ -1924,7 +1954,6 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "theme_in_force_at",
     // The person's density and font override, read by the engine (#2326): no file, no state.
     "theme_person",
-    "theme_levels_adopt",
     "this_machine",
     "title_bar_room",
     "todo_add",

@@ -193,6 +193,8 @@ fn task_dispatched(
             Ok(()) => Answer::WaitingOnMemory { to },
             Err(why) => no(why),
         },
+        // Held for the person's answer on the sandbox (#7612 part 2).
+        Ok(Dispatched::WaitsOnThePerson { to }) => Answer::HeldForTheSandbox { to },
         Err(why) => no(why),
     }
 }
@@ -217,6 +219,7 @@ pub(crate) fn kept_for_its_token(answer: &Answer) -> std::time::Duration {
         Answer::Dispatched { .. } => KEPT_FOR,
         Answer::NeedsGrant { waiting: None, .. }
         | Answer::HeldToMove { .. }
+        | Answer::HeldForTheSandbox { .. }
         | Answer::WaitingOnMemory { .. } => ANSWERED_AGAIN_FOR,
         _ => std::time::Duration::ZERO,
     }
@@ -396,6 +399,13 @@ pub fn answer(
                     Ok(()) => Answer::WaitingOnMemory { to },
                     Err(why) => no(why),
                 },
+                // A handoff is the person's to read, and is never passed a start without the
+                // sandbox, so it never waits on that question (#7612 part 2).
+                Ok(Dispatched::WaitsOnThePerson { .. }) => no(
+                    "purlis did not open the handoff: it waited on a question about the sandbox \
+                     that a handoff is never asked. Hand it off again."
+                        .to_owned(),
+                ),
                 Err(why) => no(why),
             }
         }
@@ -508,6 +518,10 @@ pub fn answer(
         Ask::Keys { chat, vault } => {
             crate::vaults::keys_for_chat(held, plane, &|_| {}, chat, &vault)
         }
+        // A vault read a sandboxed chat made in its own process (#9897): one line in this app's
+        // log, under its own record of the chat whose token the line carries, never a value. No
+        // ticket, for the record's reason: it changes nothing but the log.
+        Ask::VaultReadHere(read) => crate::vaults::read_here_for_chat(held, &read),
         // A chat's Secret ask (#5072, ADR 0109): no ticket, for the listing's reason. It can
         // only ask: the vault is this app's record of the chat's persona unless the line names
         // one, which the broker authorises, and only the person, in the window, fills it.
@@ -665,13 +679,15 @@ pub(crate) fn report_for_held(
         outcome,
         changed: None,
     };
-    report_under(held, chat, text, Some(&task), false).map(|(_, tell)| tell)
+    report_under(held, chat, text, Some(&task), false, None).map(|(_, tell)| tell)
 }
 
 /// What follows a report of task `chat` once the lock it was taken under is let go: the chat
 /// that asked is woken, `tell` where it was told, and **the task's program is now to be
 /// ended** (#1485).
 pub(crate) fn after_a_report(held: &Held, chat: u32, tell: Option<u32>) {
+    // What it committed on a runner comes home now, and not as its chat is closed (#9796).
+    held.chats().bring_home_soon(chat);
     if let Some(asker) = tell {
         // Typed the line where it takes one. Where it does not, and this was the last task
         // it waited on, its held end of turn is the person's from here (#1491).
@@ -766,6 +782,8 @@ fn report_it(
     task: Option<&TaskReport>,
     voice: Voice,
 ) -> Result<Answer, String> {
+    // Read before the lock, since it runs git (#9796). A branch of its own is a task's alone.
+    let home = task.and_then(|_| crate::dispatches::home_of(held, chat));
     // From "is one owed" to "one was sent" under one lock, so two reports in flight are one
     // report and one refusal, and a restart of the chat that asked lands on one side of it.
     let deciding = held.chats().deciding();
@@ -786,7 +804,7 @@ fn report_it(
     // app's record, and it carries no word of a stop. Only the person's stop, or purlis's at a
     // limit they set, makes a report the stop's last words.
     let a_stop_s = last_words && !held.stopping().is_cancelling(chat);
-    let said = report_under(held, chat, summary, task, a_stop_s);
+    let said = report_under(held, chat, summary, task, a_stop_s, home);
     if said.is_err() && last_words {
         held.stopping().give_back_last_report(chat);
     }
@@ -799,7 +817,8 @@ fn report_it(
 }
 
 /// [`report_it`], under its lock. `last_words` says the chat is being stopped and this is the
-/// one report its stop asked for. Answers, beside the answer, the asking chat to tell that a
+/// one report its stop asked for; `home` is where its last commit is, of a task on a runner
+/// ([`crate::dispatches::home_of`]). Answers, beside the answer, the asking chat to tell that a
 /// task's report landed, once the lock is let go.
 fn report_under(
     held: &Held,
@@ -807,6 +826,7 @@ fn report_under(
     summary: &str,
     task: Option<&TaskReport>,
     last_words: bool,
+    home: Option<purlis_core::handback::Home>,
 ) -> Result<(Answer, Option<u32>), String> {
     use purlis_core::handback;
 
@@ -889,7 +909,8 @@ fn report_under(
     // **The branch a worktree task worked on is this app's record of what it cut** (#1453),
     // read from the dispatch's own record and never from the line: a chat cannot report another
     // branch as its own. What it says of branches rides `changed`, quoted as its words.
-    let cut_for_it = crate::dispatches::branch_of(held, chat);
+    let cut_for_it =
+        crate::dispatches::branch_of(held, chat).map(|branch| handback::Branch { home, ..branch });
     // What changed is the chat's words too, and held to the rule its report is.
     let task = match task {
         None => None,
@@ -2279,6 +2300,14 @@ enum Dispatched {
         /// The persona it is for, none for the asking chat's own.
         to: Option<String>,
     },
+    /// Nothing has started yet: the asking chat runs without the sandbox as the person started
+    /// it, the task is for its own persona, and the person is asked once whether such tasks run
+    /// without it too (#7612 part 2, [`crate::passon`]). The task is held there, and decided again
+    /// on their answer or once the question lapses ([`Answer::HeldForTheSandbox`]).
+    WaitsOnThePerson {
+        /// The persona it is for.
+        to: String,
+    },
 }
 
 /// What a handoff's request says beyond a task's ([`OpenChat`]): where the work moves to, and
@@ -2332,6 +2361,10 @@ pub struct Wanted {
     /// a try asked again is not held twice (#8339). `None` for a handoff, a person's ask and
     /// a command older than it.
     pub start: Option<String>,
+    /// **Let go by a lapse** (#7612 part 2): it waited on a root's question that nobody answered
+    /// within ten minutes, so it starts sandboxed, as its Ask said, whatever is answered before it
+    /// starts, through every wait on the way (memory, a grant). False for every other ask.
+    pub lapsed: bool,
 }
 
 impl Wanted {
@@ -2363,6 +2396,7 @@ impl Wanted {
                 .start
                 .clone()
                 .filter(|token| purlis_core::dispatchstart::well_formed(token)),
+            lapsed: false,
         })
     }
 
@@ -2392,6 +2426,7 @@ impl Wanted {
             runs_on: None,
             // A handoff carries no start token.
             start: None,
+            lapsed: false,
         }
     }
 
@@ -3187,6 +3222,28 @@ fn dispatch_noting(
         }
     }
 
+    // **What the asking chat passes on of its start without the sandbox** (#7612 part 2): where
+    // it stands, read here, outside the lock, as the project's policy is; decided below, once the
+    // grant stands.
+    let pass_on = held.chats().pass_on();
+    let standing = pass_on.standing(from);
+    let runs_unsandboxed = held.chats().started_unsandboxed(from);
+    let may_pass_on =
+        standing != purlis_core::sandbox::passon::Standing::Neither && runs_unsandboxed;
+    let held_by_policy = may_pass_on
+        && purlis_core::sandbox::passon::held_by_policy(
+            root,
+            &purlis_core::sandbox::policy::Locks::of(root),
+        )
+        .is_some();
+    // A policy seen forgets every answer, so lifting it asks again (#9842).
+    if held_by_policy {
+        pass_on.policy_holds();
+    }
+    let on_a_pool = may_pass_on && runs_on_a_pool(held, wanted, works_in.as_deref());
+    // The root whose answer starts it without the sandbox, where one does.
+    let mut passed: Option<u32> = None;
+
     // **Decided, and its slot reserved, under one lock.** Asks arrive a thread each, and a
     // start takes seconds: two dispatches that each read the counts before either chat was
     // open would both be let past a limit. So the decision and the slot that makes it count
@@ -3381,6 +3438,56 @@ fn dispatch_noting(
             (By::Person, Some(to)) => Some(dispatchgrant::grants_for_a_dispatched_chat(to)),
             (_, None) => None,
         };
+        // **A start without the sandbox, passed on** (#7612 part 2): only down an unbroken chain
+        // of one persona, by its root's answer. Asked once of the person where nobody has
+        // answered yet, and held meanwhile; never asked on a pool or under a policy that holds
+        // the sandbox, where it starts sandboxed.
+        if may_pass_on {
+            use purlis_core::sandbox::passon::{self, Standing, Verdict};
+            let root_of = match standing {
+                Standing::Root => Some(from),
+                Standing::Inherited { root } => Some(root),
+                Standing::Neither => None,
+            };
+            let now = pass_on.now();
+            let root_persona = root_of.and_then(|root| pass_on.root_persona(root));
+            // Let go by a lapse: it starts sandboxed, as its Ask said, whatever was answered
+            // since.
+            let lapsed = wanted.lapsed;
+            let verdict = passon::verdict(
+                &passon::Dispatch {
+                    asker: from,
+                    by_a_chat: wanted.by == By::Chat,
+                    task: wanted.mode() == Mode::Task,
+                    runs_unsandboxed,
+                    standing,
+                    asking_as: asking_as.persona.as_deref(),
+                    to: asked.to.as_deref(),
+                    root_persona: root_persona.as_deref(),
+                    on_a_pool,
+                    held_by_policy,
+                },
+                root_of.and_then(|root| pass_on.question(root)),
+                now,
+            );
+            match verdict {
+                Verdict::Waits { root } => {
+                    let name = label.as_deref().unwrap_or(&wanted.name);
+                    // Its root's run may have ended since: then it is no question, and the task
+                    // starts sandboxed.
+                    if pass_on.wait(root, wanted, name, now) {
+                        held.rows_changed();
+                        // Asks counts it (#9839).
+                        held.chats().asks_may_have_moved();
+                        return Ok(Dispatched::WaitsOnThePerson {
+                            to: asked.to.clone().unwrap_or_default(),
+                        });
+                    }
+                }
+                Verdict::Unsandboxed { root } if !lapsed => passed = Some(root),
+                Verdict::Unsandboxed { .. } | Verdict::Sandboxed(_) => {}
+            }
+        }
         // **The last step: memory** (#1467, [`dispatchdecision::waits`]). Every check let it
         // through and its grant stands; while this machine is short on memory it waits, and is
         // decided again once memory frees. Nothing is reserved or created for it meanwhile.
@@ -3542,6 +3649,15 @@ fn dispatch_noting(
     // The chain above the new chat as its record keeps it: what its first start reads, as
     // every later one does (#2071, `chats::made_of`).
     let chain_above = lineage_of_it.above.clone();
+    // **Passed its root's start without the sandbox** (#7612 part 2): said before it starts, so
+    // its start is read as a task that inherited it and never as a root, and audited as the
+    // person's opt-out with where it came from.
+    if let Some(root) = passed {
+        held.chats().pass_on().inherits(number, root);
+    }
+    let passed_on = passed.map(|root| purlis_core::sandbox::OptOut {
+        reason: Some(crate::passon::passed_on_reason(root, from)),
+    });
     let started = start_on(
         held,
         plane,
@@ -3585,6 +3701,15 @@ fn dispatch_noting(
                 // A chat on no persona dispatching to none: nothing of a persona to hold.
                 None => Ok(start),
             }
+            // Its root's answer, put on after the joined start dropped every opt-out of the
+            // asking chat's (#7612 part 2).
+            .map(|start| match &passed_on {
+                Some(opt_out) => start::Start {
+                    without_sandbox: Some(opt_out.clone()),
+                    ..start
+                },
+                None => start,
+            })
         },
         &Opening {
             message: &message,
@@ -3678,6 +3803,8 @@ fn dispatch_noting(
         // stop says what happened to the chats below it, and one of the two places that
         // answer it had started a program and ended it. No row is written for it.
         Err(why) => {
+            // It is no task that inherited anything: it did not start (#7612 part 2).
+            held.chats().pass_on().ended(number);
             let stopped = why.starts_with(crate::stopping::STARTS_NOTHING);
             let row = unstarted
                 .filter(|_| !stopped)
@@ -3932,6 +4059,12 @@ pub fn answered(
                 }
                 Err(why) => (Answered::NotStarted, why),
             },
+            // **Allowed, and it now waits on the person's answer on the sandbox** (#7612 part
+            // 2): held there, and started on that answer, which tells the chat then.
+            Ok(Dispatched::WaitsOnThePerson { .. }) => {
+                held.dispatch_grants().end_once(answer.pending.id);
+                return;
+            }
             Err(not) => {
                 row = not.row;
                 (Answered::NotStarted, not.why)
@@ -4011,6 +4144,11 @@ pub(crate) fn start_approved(
                 why
             }
         },
+        // The asking chat runs without the sandbox (#7612 part 2): its question is on that chat's
+        // pane and in Asks, and its answer starts it.
+        Ok(Dispatched::WaitsOnThePerson { .. }) => {
+            "It now waits on your answer about the sandbox, on the asking chat's pane.".to_owned()
+        }
         Err(not) => {
             not_started_after_holding(held, wanted, to, not.row, &not.why);
             not.why
@@ -4166,6 +4304,23 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
     })
 }
 
+/// **Where a dispatch's start has got to, told to the chat that asked** (#9928): purlis's word
+/// that it is starting, which a later word takes the place of while it is unread.
+pub(crate) fn tell_starting(held: &Held, wanted: &Wanted, detail: &str) {
+    tell_the_asker(
+        held,
+        wanted,
+        purlis_core::handback::Answered::Starting,
+        detail,
+    );
+}
+
+/// **What a dispatch's start is told under** (#9928): its asking chat and the name its words
+/// give it ([`Wanted::shown`]), so its stages and its last word are one start's.
+pub(crate) fn start_key(wanted: &Wanted) -> (u32, String) {
+    (wanted.chat, wanted.shown().unwrap_or_default())
+}
+
 /// **A dispatch heard from a pool, which the person refused**: its asking chat is told `why`
 /// on its next turn, as a dispatch kept blocked is told.
 pub(crate) fn tell_refused(held: &Held, wanted: &Wanted, why: &str) {
@@ -4283,6 +4438,16 @@ fn not_started_after_holding(
     row: Option<u32>,
     why: &str,
 ) {
+    // **A start that stopped says where, why and what to change** (#9928): the stage its watch
+    // saw last, and the pool limits it was refused on, as data. Its last word: no stage after.
+    let (chat, task) = start_key(wanted);
+    let start = purlis_session_protocol::steps::start_id();
+    let why = &crate::startnotes::stopped_said(
+        crate::startnotes::stage_of(start.as_ref(), chat, &task).as_deref(),
+        why,
+        purlis_core::poollimits::refused_so_far().as_ref(),
+    );
+    crate::startnotes::ended(start.as_ref(), chat, &task);
     its_token_decided_afresh(held, wanted);
     if wanted.moved.is_none()
         && let Ok(name) = dispatchdecision::task_name(&wanted.name)
@@ -4380,12 +4545,54 @@ pub fn memory_freed(
             // The grant it was let through on no longer stands: the person is asked now, on
             // the asking chat's tab, and their answer starts it or tells the chat ([`answered`]).
             Ok(Dispatched::Held { .. }) => {}
+            // Held for the person's answer on the sandbox now (#7612 part 2): it starts on it.
+            Ok(Dispatched::WaitsOnThePerson { .. }) => {}
             Err(not) => not_started_after_holding(held, &one.wanted, persona, not.row, &not.why),
         }
     }
     // What the asking chats' rows say of what waits (#1617) moved: the window reads them again.
     if held.held_dispatches().on_memory_by_chat() != before {
         held.rows_changed();
+    }
+}
+
+/// **Whether `wanted` would start on a pool**, whose runner sandboxes every chat (#7612 part 2):
+/// as its start reads it ([`crate::chats::Chats::starts_on_a_runner`]), in the workspace
+/// `works_in` it works in. A task on one is never passed a start without the sandbox, nor asked
+/// about it.
+fn runs_on_a_pool(held: &Held, wanted: &Wanted, works_in: Option<&str>) -> bool {
+    held.chats()
+        .starts_on_a_runner(works_in, wanted.runs_on.as_ref())
+}
+
+/// **A task that waited on the person's answer about the sandbox is decided again** (#7612 part
+/// 2, [`crate::passon::settle`]): its question was answered or lapsed, or its root's run ended.
+/// As it was first asked, against the chats, grants and limits as they stand now: it starts, and
+/// the asking chat is told on its next turn, or it waits on memory or a grant, or it is refused
+/// and the chat is told why.
+pub(crate) fn decided_again(
+    held: &Held,
+    plane: &PlaneId,
+    wanted: &Wanted,
+    arrived: &(dyn Fn(Arrived) + Send + Sync),
+) {
+    use purlis_core::handback::Answered;
+    let persona = wanted.to.clone().or_else(|| runs_as(held, wanted.chat));
+    match dispatch_noting(held, plane, wanted, STARTING) {
+        Ok(Dispatched::Started { it, note, works }) => {
+            let detail = started_after_holding(held, wanted, &it, (note, works));
+            crate::dispatched::started(held, it.session);
+            arrived(*it);
+            tell_the_asker(held, wanted, Answered::Started, &detail);
+        }
+        Ok(Dispatched::WaitsOnMemory { .. }) => {
+            if let Err(why) = waits_on_memory(held, wanted) {
+                not_started_after_holding(held, wanted, persona, None, &why);
+            }
+        }
+        // A grant is asked for now, or the question again: either answer starts it.
+        Ok(Dispatched::Held { .. } | Dispatched::WaitsOnThePerson { .. }) => {}
+        Err(not) => not_started_after_holding(held, wanted, persona, not.row, &not.why),
     }
 }
 
@@ -4437,13 +4644,43 @@ fn tell_the_asker(
     how: purlis_core::handback::Answered,
     detail: &str,
 ) {
+    // Its last word, whatever it is: no stage of its start is told after it (#9928).
+    if how != purlis_core::handback::Answered::Starting {
+        let (chat, task) = start_key(wanted);
+        let start = purlis_session_protocol::steps::start_id();
+        crate::startnotes::ended(start.as_ref(), chat, &task);
+    }
+    let Some(task) = wanted.shown() else {
+        return;
+    };
+    tell_chat(held, wanted.chat, task, how, detail);
+}
+
+/// **A dispatch the last run held for the person, or was starting, told to its chat as lost**
+/// (#9928, `crate::dispatchlost`): `chat` is its number now, `task` the name purlis's words gave
+/// it, and `detail` where it was when purlis closed.
+pub(crate) fn tell_lost(held: &Held, chat: u32, task: String, detail: &str) {
+    tell_chat(
+        held,
+        chat,
+        task,
+        purlis_core::handback::Answered::Lost,
+        detail,
+    );
+}
+
+/// [`tell_the_asker`]'s word, to chat `chat` of its task `task`.
+fn tell_chat(
+    held: &Held,
+    chat: u32,
+    task: String,
+    how: purlis_core::handback::Answered,
+    detail: &str,
+) {
     use purlis_core::handback::{self, For, Handback};
 
     let root = held.root();
-    let Some(asking) = held.chats().recorded_chat(wanted.chat) else {
-        return;
-    };
-    let Some(task) = wanted.shown() else {
+    let Some(asking) = held.chats().recorded_chat(chat) else {
         return;
     };
     let place = asking
@@ -4456,7 +4693,7 @@ fn tell_the_asker(
         from_workspace: place.clone(),
         to: held
             .chats()
-            .shown_name(wanted.chat)
+            .shown_name(chat)
             .unwrap_or_else(|| asking.name.clone()),
         to_workspace: place,
         // One line, within a report's bound: it is read back by the rule a report is.
@@ -4465,7 +4702,7 @@ fn tell_the_asker(
         answered: Some(how),
         stopped: None,
     };
-    if let Err(why) = handback::leave(root, For::Chat(wanted.chat), &word) {
+    if let Err(why) = handback::leave(root, For::Chat(chat), &word) {
         tracing::warn!("purlis: a chat was not told what became of its dispatch ({why})");
     }
 }
@@ -4889,6 +5126,7 @@ pub fn ask_persona(
         runs_on: asked.runs_on.clone(),
         // The person's ask is answered in the window, never asked again by a command.
         start: None,
+        lapsed: false,
     };
     crate::askplaces::can_run_there(held, &wanted)?;
     crate::askplaces::default_as_shown(held, &wanted, asked.default_shown.as_deref())?;
@@ -4901,6 +5139,12 @@ pub fn ask_persona(
         // Nor waits theirs on memory (D-1467-4).
         Dispatched::WaitsOnMemory { .. } => Err(
             "purlis did not start the chat: it waited on memory, which your own ask does not."
+                .to_owned(),
+        ),
+        // Nor on a question about the sandbox, which only a chat's own task is asked.
+        Dispatched::WaitsOnThePerson { .. } => Err(
+            "purlis did not start the chat: it waited on a question about the sandbox, which your \
+             own ask is never asked."
                 .to_owned(),
         ),
     }

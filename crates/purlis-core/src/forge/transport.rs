@@ -317,9 +317,16 @@ impl Reply {
     }
 
     /// **Whether this refusal may pass by itself** (#9491): the rate limit, a timeout the forge
-    /// said (408, 429), or a failure on the forge's own side (a 5xx).
+    /// said (408, 429), or a failure on the forge's own side (a 5xx). Through `gh` or `glab`,
+    /// which keep no status in the reply, the status is the one the CLI said the forge answered
+    /// a failed call with (#10062): a 502 is the same failure over either transport.
     pub fn passing(&self) -> bool {
-        matches!(self.status, Some(408 | 429 | 500..=599))
+        let status = self.status.or_else(|| {
+            (!self.ok())
+                .then(|| super::cli::status_said(&self.err))
+                .flatten()
+        });
+        matches!(status, Some(408 | 429 | 500..=599))
             || matches!(self.failure(), Failure::RateLimited { .. })
     }
 
@@ -356,6 +363,9 @@ pub enum NoAnswer {
     /// No answer came: the CLI is missing, nothing recorded this request, or, over HTTPS, the
     /// request failed before any status came back (a timeout, a reset, a DNS or TLS error).
     Missing(String),
+    /// Nothing was sent: the request failed before it reached the network (its token could not
+    /// be read, or it could not be built). It says nothing of the forge's host.
+    Unsent(String),
     /// The caller may not ask at all: [`super::route`] refused it any forge credential.
     Refused(String),
     /// A background request the account's budget held back (FW-4): its hour is spent until
@@ -373,7 +383,9 @@ impl NoAnswer {
             NoAnswer::HeldBack { reset, .. } => {
                 ForgeError::of(Failure::RateLimited { reset: *reset }, said)
             }
-            NoAnswer::Timeout(_) | NoAnswer::Missing(_) => ForgeError::transport(said),
+            NoAnswer::Timeout(_) | NoAnswer::Missing(_) | NoAnswer::Unsent(_) => {
+                ForgeError::transport(said)
+            }
         }
     }
 
@@ -382,6 +394,7 @@ impl NoAnswer {
         match self {
             NoAnswer::Timeout(why)
             | NoAnswer::Missing(why)
+            | NoAnswer::Unsent(why)
             | NoAnswer::Refused(why)
             | NoAnswer::HeldBack { said: why, .. } => why,
         }

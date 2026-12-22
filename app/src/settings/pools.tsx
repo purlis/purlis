@@ -3,7 +3,14 @@
 
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useNow } from "../stateClock";
-import type { ClusterPoolRow, PoolLink, PoolRow, PoolVersion, ProjectNotHeld } from "../bindings";
+import type {
+  ClusterPoolRow,
+  PoolImageKind,
+  PoolLink,
+  PoolRow,
+  PoolVersion,
+  ProjectNotHeld,
+} from "../bindings";
 import { Notice } from "../Notice";
 import { useProjectsNotHeld } from "../notheld";
 import {
@@ -13,8 +20,10 @@ import {
   markPoolOwned,
   markRemotePoolOwned,
   makeRunnerAgain,
+  moveRunnerToThisVersion,
   removedSaid,
   removePool,
+  setPoolImageKind,
   setPoolWarmsOnOpen,
   forgetPool,
   dismissUnreachable,
@@ -41,8 +50,9 @@ import {
   ControlRowHeading,
   ControlTable,
 } from "../ui/table/ControlTable";
+import { Radio, RadioGroup } from "../ui/choice/Radio";
 import { Switch } from "../ui/choice/Switch";
-import { PoolLimits } from "./PoolLimits";
+import { PoolLimits, ReplaceRunner } from "./PoolLimits";
 import { WhoCanSignIn } from "../poolsetup/WhoCanSignIn";
 import { PoolProfiles } from "./PoolProfiles";
 import { notCheckedPoolSaid } from "../notChecked";
@@ -152,7 +162,7 @@ export function suspendSaid(pool: PoolRow, version: PoolVersion | undefined): st
 
 /** What a row says of its runner's version, where it is not this machine's; nothing where it
  *  is. */
-export function versionSaid(version: PoolVersion | undefined): string | undefined {
+export function versionSaid(version: PoolVersion | undefined, builds = false): string | undefined {
   if (version === undefined) return undefined;
   const lines: string[] = [];
   if (version.runner === null) {
@@ -164,9 +174,13 @@ export function versionSaid(version: PoolVersion | undefined): string | undefine
       !version.follows
         ? `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. Build your image from purlis ${version.desktop}, then add the pool again.`
         : version.named === false
-          ? // The release came out without its runner image (#2880): the pool stays put.
-            `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. The release of ${version.desktop} has no runner image, so the pool does not move to ${version.desktop} and stays on its runner.`
-          : `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. New chats start on a runner of ${version.desktop} once that version's runner image is published.`,
+          ? // The release came out without its image of the pool's kind (#2880, #9610): it stays.
+            `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. The release of ${version.desktop} has no ${builds ? "image that builds code" : "runner image"}, so the pool does not move to ${version.desktop} and stays on its runner.`
+          : version.newer
+            ? // Its Notice says what Update runner does (#10066).
+              `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}.`
+            : // An update keeps a runner that still works with this version (#10066).
+              `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. The pool stays on its runner, with its sign-ins, until ${version.desktop} needs a newer one.`,
     );
   }
   if (version.held > 0) {
@@ -501,6 +515,76 @@ export function WarmsOnOpen({
 }
 
 /**
+ * **Which of purlis's two images a pool runs** (#9610): one that runs chats, or one that builds
+ * code too. A change is made on a press: a runner of the other image is made beside the old one,
+ * which keeps its chats until they end, then goes, as after an update.
+ */
+export function PoolImageChoice({
+  name,
+  builds,
+  onSet,
+}: {
+  name: string;
+  builds: boolean;
+  onSet: (kind: PoolImageKind) => Promise<string | undefined>;
+}) {
+  const now: PoolImageKind = builds ? "dev_lane" : "runner";
+  const [wanted, setWanted] = useState<PoolImageKind>(now);
+  const [changing, setChanging] = useState(false);
+  const [refused, setRefused] = useState<string>();
+  const change = () => {
+    setChanging(true);
+    void onSet(wanted).then((why) => {
+      setChanging(false);
+      setRefused(why);
+    });
+  };
+  return (
+    <>
+      <RadioGroup
+        aria-label={`What pool ${name} runs`}
+        value={wanted}
+        isDisabled={changing}
+        onChange={(to) => setWanted(to === "dev_lane" ? "dev_lane" : "runner")}
+      >
+        <Radio value="runner" description="purlis's image, with git, gh and glab. About 0.5 GB.">
+          Runs chats
+        </Radio>
+        <Radio value="dev_lane" description="With Rust, Node and a C compiler too. About 2 GB.">
+          Runs chats and builds code
+        </Radio>
+      </RadioGroup>
+      {wanted !== now && (
+        <>
+          <p className="ui-setting-help ui-text-secondary">
+            New chats start on a new runner, where they ask you to sign in. Chats running now finish
+            on the old one.
+          </p>
+          <ButtonRow size="sm">
+            <Button
+              variant="primary"
+              aria-disabled={changing}
+              onPress={changing ? undefined : change}
+            >
+              {changing ? "Changing…" : "Change runner"}
+            </Button>
+          </ButtonRow>
+        </>
+      )}
+      {refused !== undefined && (
+        <Notice
+          cause={`pool-image-not-changed:${name}`}
+          tone="trouble"
+          onDismiss={() => setRefused(undefined)}
+        >
+          {`purlis couldn't change pool ${name}'s runner: ${refused}`}
+        </Notice>
+      )}
+    </>
+  );
+}
+
+/**
  * **Discard runner {name}'s conversations?**, asked twice before a held runner goes with what its
  * chats left (#4633, ruled 2026-11-02): `first`, then `again`, each with Cancel as the way back.
  */
@@ -594,6 +678,7 @@ function PoolEntry({
   // doesn't say only the person signs in there, and Check and trust again asks anew.
   const pinChanged = typeof link === "object" && link.state === "pin_changed";
   const left = leftSaid(version);
+  const builds = pool.image_kind === "dev_lane";
   return (
     <ControlBody>
       <ControlRow>
@@ -609,16 +694,27 @@ function PoolEntry({
           <Badge variant="accent">{linkSaid(link)}</Badge>
         </ControlCell>
         <ControlCell actions>
-          {/* A pool's own setup, each step as it stands (#4491): never reached from Add (#6256). */}
-          {plane !== undefined && (
-            <Button
-              size="sm"
-              aria-label={`Open setup of pool ${pool.name}`}
-              onPress={() => openSetupOf(pool.name)}
-            >
-              Open setup
-            </Button>
-          )}
+          {/* A pool's own setup, each step as it stands (#4491): never reached from Add (#6256).
+              One no chat has started on yet is offered to finish, beside Add pool (#9925). */}
+          {plane !== undefined &&
+            (pool.unfinished === true ? (
+              <Button
+                size="sm"
+                variant="primary"
+                aria-label={`Finish setup of pool ${pool.name}`}
+                onPress={() => openSetupOf(pool.name)}
+              >
+                Finish setup
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                aria-label={`Open setup of pool ${pool.name}`}
+                onPress={() => openSetupOf(pool.name)}
+              >
+                Open setup
+              </Button>
+            ))}
           <Button
             size="sm"
             aria-label={removing ? `Removing pool ${pool.name}` : `Remove pool ${pool.name}`}
@@ -632,7 +728,20 @@ function PoolEntry({
       <ControlRow>
         <ControlCell colSpan={3}>
           <div className="pools-about">
+            {pool.unfinished === true && (
+              <p className="ui-setting-help ui-text-secondary">
+                {`Its setup isn't finished: no chat has started on ${pool.name} yet.`}
+              </p>
+            )}
             <p className="ui-setting-help ui-text-secondary">{suspendSaid(pool, version)}</p>
+            {/* Which of purlis's two images it runs (#9610): a team's own is never moved. */}
+            {version?.follows === true && (
+              <PoolImageChoice
+                name={pool.name}
+                builds={builds}
+                onSet={(kind) => setPoolImageKind(pool.name, kind)}
+              />
+            )}
             {/* A pool on another machine is the person's only by their answer (#6271). */}
             {typeof pool.machine === "string" && !pinChanged && (
               <WhoCanSignIn
@@ -696,9 +805,10 @@ function PoolEntry({
             {typeof link === "object" && link.state === "pin_changed" && (
               <p className="ui-setting-help ui-text-secondary">{link.change.said}</p>
             )}
-            {versionSaid(version) !== undefined && (
-              <p className="ui-setting-help ui-text-secondary">{versionSaid(version)}</p>
+            {versionSaid(version, builds) !== undefined && (
+              <p className="ui-setting-help ui-text-secondary">{versionSaid(version, builds)}</p>
             )}
+            <NewerRunnerNotice name={pool.name} version={version} plane={plane} />
             {owed !== undefined && <p className="ui-setting-help ui-text-secondary">{owed}</p>}
             {left !== undefined && <p className="ui-setting-help ui-text-secondary">{left}</p>}
             {version?.not_checked.map((one) => (
@@ -713,6 +823,57 @@ function PoolEntry({
         </ControlCell>
       </ControlRow>
     </ControlBody>
+  );
+}
+
+/**
+ * **A newer runner image is available** (#10066, the person's ruling of 2026-12-20): an update
+ * keeps a runner that still works with this version, with the sign-ins in its home, so the row
+ * says a newer image is there and offers Update runner. That makes a runner of it beside the old
+ * one: new chats start there and ask to sign in there, and chats running now finish on the old
+ * one, whose sign-ins follow once they end.
+ */
+export function NewerRunnerNotice({
+  name,
+  version,
+  plane,
+}: {
+  name: string;
+  version: PoolVersion | undefined;
+  plane: string | undefined;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [refused, setRefused] = useState<string>();
+  if (version?.newer !== true) return null;
+  const update = () => {
+    setAsking(false);
+    setUpdating(true);
+    void moveRunnerToThisVersion(name, plane).then((why) => {
+      setUpdating(false);
+      setRefused(why);
+    });
+  };
+  return (
+    <>
+      <Notice
+        cause={`pool-newer-runner:${name}`}
+        tone={refused === undefined ? "news" : "trouble"}
+        fixes={[{ label: "Update runner…", onPress: () => setAsking(true), busy: updating }]}
+      >
+        {refused === undefined
+          ? `A newer runner image, of purlis ${version.desktop}, is available. Pool ${name}'s runner still works with this version, so it keeps its sign-ins. Update runner starts new chats on a runner of ${version.desktop}, where they ask you to sign in until the chats running now end.`
+          : `purlis couldn't update pool ${name}'s runner: ${refused}`}
+      </Notice>
+      {asking && (
+        <ReplaceRunner
+          pool={name}
+          onCurrentImage
+          onCancel={() => setAsking(false)}
+          onReplace={update}
+        />
+      )}
+    </>
   );
 }
 

@@ -493,6 +493,25 @@ export function drawThemeFor(
   unread?: string,
 ) {
   sayTheUnread(unread, pick, at?.plane);
+  return drawFor(on, pick, at);
+}
+
+/**
+ * Draws your own theme over the window while Settings shows (#10007), as with no project in
+ * front. `unread` is the project in front's, whose Notice stays said: Settings is where the
+ * person puts it right.
+ */
+export function drawYourTheme(unread?: { plane: PlaneId; pick: string | null; why: string }) {
+  sayTheUnread(unread?.why, unread?.pick ?? null, unread?.plane);
+  return drawFor("every", null);
+}
+
+/** Draws the theme {@link drawThemeFor} and {@link drawYourTheme} ask for. */
+function drawFor(
+  on: ReadonlySet<string> | "every",
+  pick: string | null,
+  at?: { plane: PlaneId; workspace?: string },
+) {
   const next = at === undefined ? null : { plane: at.plane, workspace: at.workspace ?? null };
   // A switch to another workspace (or project) repaints with a short crossfade; the first draw
   // of the launch is at once.
@@ -557,7 +576,8 @@ export async function themeOptionsInForce(): Promise<readonly WindowOption[]> {
  * **Maps today's in-plane theme picks into the person's choices once** (#2323): the project's
  * local file's pick and a LOCAL workspace's become the person's own, kept on this machine, so they
  * survive a re-clone. The core copies only where nothing is kept yet, so it says something at most
- * once; what it says is a Notice.
+ * once; what it says is a Notice. A refusal (#10003: asked from a window outside the project's)
+ * maps nothing, so the place is forgotten and the next draw of it asks again.
  */
 function adoptOnce(plane: PlaneId, workspace: string | null) {
   const key = `${plane}\u0000${workspace ?? ""}`;
@@ -566,6 +586,7 @@ function adoptOnce(plane: PlaneId, workspace: string | null) {
   void commands
     .themeLevelsAdopt(plane, workspace)
     .then((said) => {
+      if (said.status === "error") adopted.delete(key);
       if (said.status !== "ok" || !Array.isArray(said.data) || said.data.length === 0) return;
       sayAboutThisMachine("theme choice", {
         severity: "warn",

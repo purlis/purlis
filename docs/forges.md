@@ -65,7 +65,13 @@ are purlis's, and why they err toward no:
   action, a label that triggers a merge bot, and a label named by its id, which purlis cannot read.
 - **Admin.** Repository, branch-protection, ruleset, hook, secret, deploy-key and settings
   changes, anything under `/user` or `/orgs` that writes, and a push to the default branch or a
-  protected one.
+  protected one. Protected means purlis's own list and the forge's own rules: before a push makes
+  or moves a branch, purlis asks GitHub (rulesets and branch protection) or GitLab (protected
+  branches) whether a rule covers it. When it can't read them, the push is refused too. GitLab
+  shows its protected branches only to a Maintainer, so for a sign-in below that, purlis reads an
+  existing branch's own `protected` flag, and refuses a new name: a rule may let that sign-in's
+  role push, and the push would then make a protected branch. Make the branch yourself and let
+  the chat push it, or sign purlis in as a Maintainer.
 - **Other repos.** Anything the chat names that is not one of its repos: another repo's issues,
   a search across repos, your other pull requests, a user's profile. A related repo that a
   pull request points at shows its name and nothing else.

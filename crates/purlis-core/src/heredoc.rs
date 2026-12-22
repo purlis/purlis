@@ -1214,7 +1214,7 @@ impl<'a> CouldRun<'a> {
         if let Some(words) = words.as_deref()
             && (SOURCING.contains(&prog.as_str()) || prog.contains(['$', '`']))
         {
-            let it = shellwrap::split_env_chdir(words);
+            let it = walked(words);
             if (SOURCING.contains(&prog.as_str())
                 && shellwrap::takes_its_script_from_stdin(&it.prog, &it.argv))
                 || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
@@ -1255,7 +1255,72 @@ pub fn opener_program(words: Option<&[String]>) -> Option<String> {
     if words.is_empty() {
         return None;
     }
-    program_named(&shellwrap::split_env_chdir(words))
+    program_named(&walked(words))
+}
+
+/// [`shellwrap::split_env_chdir`] of `words`, split from a line on blanks alone, each read as
+/// [`as_the_shell_hands_it`], with the program as it is written ([`program_as_written`], #9663).
+fn walked(words: &[String]) -> shellwrap::Invocation {
+    let handed = as_handed(words);
+    let mut it = shellwrap::split_env_chdir(&handed);
+    program_as_written(words, &handed, &mut it);
+    it
+}
+
+/// [`walked`], where the walk may run out among a wrapper's options
+/// ([`shellwrap::split_env_chdir_open`]). `written` holds each of `words` as it is written,
+/// where a word in `words` is already read as the shell hands it on ([`as_the_shell_hands_it`]
+/// reads such a word as it stands).
+fn walked_open(
+    words: &[String],
+    written: &[String],
+) -> (shellwrap::Invocation, Option<shellwrap::Open>) {
+    let handed = as_handed(words);
+    let (mut it, open) = shellwrap::split_env_chdir_open(&handed);
+    program_as_written(written, &handed, &mut it);
+    (it, open)
+}
+
+/// `words`, each as [`as_the_shell_hands_it`]: the words a heredoc's reading hands
+/// [`shellwrap`] to name a program from (#9663).
+fn as_handed(words: &[String]) -> Vec<String> {
+    words
+        .iter()
+        .map(|w| as_the_shell_hands_it(w).into_owned())
+        .collect()
+}
+
+/// `it`'s program as it is written in `written`, where the shell's reading changed that word.
+///
+/// A word is read as the shell hands it on so that an option is read as the option it is, and
+/// the program after it is found. The program word itself is named as it is written: one the
+/// shell would unquote to a name (`-c/fo\o`, `--en''v`) names none, and a body it opens is
+/// read as one it may run, as before (#9663).
+///
+/// The program and its arguments ([`shellwrap::Invocation::argv`]) are the words the line ends
+/// in, so the program stands that far from the end. Not where the words the walk took off the
+/// front end ([`shellwrap::Invocation::taken`]): `env -S` takes the pieces it splits its string
+/// into as well. The walk only takes words off the front and puts those pieces back there, so
+/// where the program and its arguments are not all words the line ends in, the program is a
+/// piece of such a string, which is never read bare, and is named as it is.
+fn program_as_written(written: &[String], handed: &[String], it: &mut shellwrap::Invocation) {
+    let ends_in = it
+        .argv
+        .iter()
+        .rev()
+        .zip(handed.iter().rev())
+        .take_while(|(a, h)| a == h)
+        .count();
+    if ends_in < it.argv.len() {
+        return;
+    }
+    let at = handed.len() - ends_in;
+    if let (Some(written), Some(handed)) = (written.get(at), handed.get(at))
+        && *handed == it.prog
+        && written != handed
+    {
+        it.prog.clone_from(written);
+    }
 }
 
 /// [`opener_program`] of words already placed.
@@ -1465,12 +1530,23 @@ const RUNS_ITS_ARGUMENTS: [&str; 6] = ["su", "runuser", "script", "watch", "floc
 /// [`shellwrap::split_env`] strips a redirection that is a token of its own, as the lexer hands
 /// it one. These words are split on whitespace alone, so `2>/dev/null` arrives as one word, and
 /// read as a program it would name `null`.
+#[cfg(test)]
 fn without_leading_redirections(words: &[String]) -> Vec<String> {
+    words
+        .get(leading_redirections(words)..)
+        .unwrap_or_default()
+        .to_vec()
+}
+
+/// How many of `words` the redirections in front of the program take, target and all: these
+/// words are split on whitespace alone, so `2>/dev/null` arrives as one word, and read as a
+/// program it would name `null`. It may be more than there are.
+fn leading_redirections(words: &[String]) -> usize {
     let mut i = 0usize;
     while let Some(taken) = words.get(i).and_then(|w| redirection_takes(w)) {
         i += taken;
     }
-    words.get(i..).unwrap_or_default().to_vec()
+    i
 }
 
 /// How many words a redirection that `word` begins takes, itself among them, or `None` when
@@ -2617,7 +2693,9 @@ std::thread_local! {
     static RECENT: std::cell::RefCell<Recent> = const { std::cell::RefCell::new(Recent::new()) };
 }
 
-const KEPT: usize = 4;
+/// How many texts one thread keeps the layout of: [`shellseg::READINGS_KEPT`], for the same
+/// reason.
+const KEPT: usize = shellseg::READINGS_KEPT;
 
 /// Every line of `cmd` as `(text, is a heredoc body, drop it, an executor runs it)` —
 /// `_heredoc_layout`.
@@ -2670,6 +2748,7 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
         met.report();
         return layout;
     }
+    shellseg::read_cold(shellseg::Memo::Layout, cmd, reading);
     let ((layout, too_deep), met) =
         shellseg::met_within(|| shellseg::too_deep_within(|| layout_of(cmd)));
     if too_deep {
@@ -2708,6 +2787,30 @@ struct HeredocAt {
 /// steps past the same bodies ([`runs_after_its_close`], #8970). A pipeline that goes on past
 /// the last line ends in an empty command line, as the shell reads one there.
 fn command_lines(lines: &[&str]) -> Vec<CommandLine> {
+    command_lines_reading_quotes_with::<shellseg::GrowingQuoteMap>(lines)
+}
+
+/// Whether a quote is open at the end of a command line [`command_lines`] folds as it grows.
+trait OpenQuote: Default {
+    /// `text` added at the end.
+    fn push_str(&mut self, text: &str);
+    /// Whether a quote is open at the end of the text so far.
+    fn open_at_end(&mut self) -> bool;
+}
+
+impl OpenQuote for shellseg::GrowingQuoteMap {
+    fn push_str(&mut self, text: &str) {
+        shellseg::GrowingQuoteMap::push_str(self, text);
+    }
+
+    fn open_at_end(&mut self) -> bool {
+        shellseg::GrowingQuoteMap::open_at_end(self)
+    }
+}
+
+/// [`command_lines`], with `Q` saying where a quote stays open; its tests compare
+/// [`shellseg::GrowingQuoteMap`] with [`shellseg::quote_map`] of the whole text (#10074).
+fn command_lines_reading_quotes_with<Q: OpenQuote>(lines: &[&str]) -> Vec<CommandLine> {
     let n = lines.len();
     let mut out = Vec::new();
     // The brackets open at the end of the command text read so far: a bracket opened on one
@@ -2719,6 +2822,9 @@ fn command_lines(lines: &[&str]) -> Vec<CommandLine> {
         // before it looks for heredoc bodies, so the bodies follow the folded whole.
         let first = i;
         let mut folded = String::new();
+        // Whether a quote is open at the end of `folded`, read as it grows: walking all of it
+        // again for each line folded in read a long quote in the square of its length (#9963).
+        let mut quotes = Q::default();
         while i < n {
             let line = lines[i];
             i += 1;
@@ -2728,18 +2834,22 @@ fn command_lines(lines: &[&str]) -> Vec<CommandLine> {
             // the terminator was stripped as body.
             if ends_in_line_continuation(line) && comment_index(&Line::of(line)) < 0 {
                 // Python's `line[:-1]`: the splicing backslash itself comes out.
-                folded.push_str(line.strip_suffix('\\').unwrap_or(line));
+                let spliced = line.strip_suffix('\\').unwrap_or(line);
+                folded.push_str(spliced);
+                quotes.push_str(spliced);
                 continue;
             }
             folded.push_str(line);
+            quotes.push_str(line);
             // A quote bash has not closed swallows the newline: the next physical line is part
             // of the same quoted word, not a new command, and a `<<` inside it opens no
             // heredoc. `heredoc_openers` filters a `<<` quoted WITHIN a line; carrying the
             // open quote across the newline is what lets it filter a `<<` quoted by a string
             // that began on an earlier line. The newline is literal text inside the quote, so
             // it is kept in `folded`.
-            if Line::of(&folded).quote_open_at_end() && i < n {
+            if i < n && quotes.open_at_end() {
                 folded.push('\n');
+                quotes.push_str("\n");
                 continue;
             }
             break;
@@ -3881,6 +3991,55 @@ fn spell(source: &str) -> SpelledWord {
     word
 }
 
+/// The words a reading of the CLI's `secret exec` compares whole: its verb, and the `--` after
+/// which the CLI runs what follows (`shellwrap::secret_exec_command`).
+const COMPARED_WHOLE: [&str; 4] = ["--", "secret", "exec", "persona"];
+
+/// `word`, split from a line on blanks alone, as the shell hands it on where it unquotes to one
+/// of [`COMPARED_WHOLE`] or to an option: `'--'`, `"--"`, `\--`, `$'--'` and `ex''ec` reach the
+/// CLI as `--` and `exec`, and `--en''v`, `-\-env=A=b` and `-"u"` reach the CLI or a wrapper as
+/// `--env`, `--env=A=b` and `-u`. A reading that compares them as written would take another
+/// word for the command it runs, or an option's value for the program (#9663). The word is read
+/// as the lexer reads a string a shell is handed ([`shellseg::shell_split`]), and any other word
+/// is left as it is written: one that is not one word to the shell, holds a part the shell
+/// builds (`$D`, `$( … )`, which stay in the lexer's text), leaves a quotation open, or is
+/// handed on holding a blank, a control character, a quote, a backslash, a `$`, a backtick or
+/// a `(`. So a word read bare is read the same again: what it is handed on as holds nothing
+/// this would take off. Linear in the word.
+pub(crate) fn as_the_shell_hands_it(word: &str) -> std::borrow::Cow<'_, str> {
+    if !word.contains(['\'', '"', '\\']) || builds_a_part(word) {
+        return word.into();
+    }
+    match shellseg::shell_split(word).as_deref() {
+        Ok([one])
+            if COMPARED_WHOLE.contains(&one.as_str())
+                || (one.starts_with('-')
+                    && !one.chars().any(|c| {
+                        c.is_whitespace()
+                            || c.is_control()
+                            || matches!(c, '\'' | '"' | '\\' | '$' | '`' | '(')
+                    })) =>
+        {
+            one.clone().into()
+        }
+        _ => word.into(),
+    }
+}
+
+/// Whether `word` holds a `(`, a backtick, or a `$` that opens no quotation (`$'…'`, `$"…"`):
+/// a part the shell builds, or hands on in the word. Such a word is never read bare by
+/// [`as_the_shell_hands_it`]. `handed::Word` keeps the same answer a character at a time.
+fn builds_a_part(word: &str) -> bool {
+    let mut after_dollar = false;
+    for c in word.chars() {
+        if matches!(c, '(' | '`') || (after_dollar && !matches!(c, '\'' | '"')) {
+            return true;
+        }
+        after_dollar = c == '$' && !after_dollar;
+    }
+    false
+}
+
 /// A segment's program, where the shell builds it.
 struct BuiltProgram {
     /// Where it stands among the segment's own words.
@@ -4505,6 +4664,76 @@ pub(crate) mod hedged_shapes {
 mod tests {
     use super::*;
 
+    /// The old reading of [`command_lines`]: the quote map of the whole command line again at
+    /// each question (#9963's square-time walk), kept here as what the growing map must answer.
+    #[derive(Default)]
+    struct WholeTextQuotes(String);
+
+    impl OpenQuote for WholeTextQuotes {
+        fn push_str(&mut self, text: &str) {
+            self.0.push_str(text);
+        }
+
+        fn open_at_end(&mut self) -> bool {
+            shellseg::quote_map(&self.0)
+                .last()
+                .copied()
+                .unwrap_or(false)
+        }
+    }
+
+    type CommandLineSeen = (
+        std::ops::Range<usize>,
+        String,
+        usize,
+        Vec<(Opener, std::ops::Range<usize>, bool, Option<usize>)>,
+    );
+
+    fn seen(lines: Vec<CommandLine>) -> Vec<CommandLineSeen> {
+        lines
+            .into_iter()
+            .map(|l| {
+                let heredocs = l.heredocs.into_iter();
+                let heredocs = heredocs.map(|h| (h.opener, h.body, h.found, h.terminator));
+                (l.lines, l.folded, l.end, heredocs.collect())
+            })
+            .collect()
+    }
+
+    /// #10074: the command lines the layout folds, the heredocs they open and where those
+    /// bodies lie are the same whether an open quote is read as the line grows or from the
+    /// whole line again at each question. The texts hold every character that opens, closes or
+    /// escapes a context, a CR, a character of more than one byte, comments, braces, heredoc
+    /// openers and their terminators, and lines that end in a backslash, so a question also
+    /// comes after a line folded from continued parts.
+    #[test]
+    fn the_command_lines_read_with_a_growing_quote_map_are_those_read_from_the_whole_text() {
+        const TOKENS: [&str; 20] = [
+            "'", "\"", "$", "(", ")", "\\", "`", "a", " ", "\r", "é", "#", "{", "}", "<<E",
+            "<<'E'", "<<-E", "E", "|", "\\\\",
+        ];
+        let mut seed = 0x10074_u64;
+        let mut next = |below: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below
+        };
+        let mut wrong = Vec::new();
+        for _ in 0..20_000 {
+            let lines: Vec<String> = (0..next(8) + 1)
+                .map(|_| (0..next(7)).map(|_| TOKENS[next(TOKENS.len())]).collect())
+                .collect();
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let growing = seen(command_lines(&lines));
+            let whole = seen(command_lines_reading_quotes_with::<WholeTextQuotes>(&lines));
+            if growing != whole {
+                wrong.push(format!("{lines:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// A word zsh fills in with a modifier on its value (`-$D:t`, with `D` set to `/-`) may be
     /// a `secret exec`'s `--`, and the verb is read as the shell unquotes it (#9636 round 2).
     #[test]
@@ -4928,10 +5157,10 @@ mod tests {
         }
 
         #[test]
-        fn the_first_text_is_answered_as_read_after_four_others_have_pushed_it_out() {
+        fn the_first_text_is_answered_as_read_after_as_many_others_as_are_kept_push_it_out() {
             forget_everything();
             let first = nested(crate::guardcaps::MAX_NESTING + 2);
-            let others: Vec<String> = (1..=4)
+            let others: Vec<String> = (1..=KEPT)
                 .map(|n| padded(&format!("echo {n}\ncat <<EOF\nbody {n}\nEOF")))
                 .collect();
             assert_eq!(through_the_memo(&first), fresh(&first));

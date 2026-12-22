@@ -23,7 +23,7 @@ import type {
   PoolVersion,
 } from "../bindings";
 import { askProfiles, dismissUnreachable, startAddingAPool, stopAddingAPool } from "../pools";
-import { expectFocusInSight, pictureNow, untilFocused } from "../stories.testkit";
+import { expectFocusInSight, pictureNow, tabInto, untilFocused } from "../stories.testkit";
 import { SettingGroup, SettingRow } from "./components";
 import type { LiveSetting } from "./groups";
 import { poolsGroup } from "./pools";
@@ -48,6 +48,7 @@ const LEVEL: PoolVersion = {
   draining: 0,
   held: 0,
   named: true,
+  newer: false,
   waiting: 0,
   owed: [],
   owed_why: null,
@@ -123,9 +124,10 @@ function Row({ setting }: { setting: LiveSetting }) {
   );
 }
 
-/** The Pools group as Settings › You draws it, with the dialog its Add a pool… opens. */
-function Pools() {
-  const group = poolsGroup();
+/** The Pools group as Settings › You draws it, with the dialog its Add a pool… opens: in project
+ *  `plane`, where a story names one, whose Pool setup a pool's row opens. */
+function Pools({ plane }: { plane?: string }) {
+  const group = poolsGroup(plane);
   return (
     <>
       <SettingGroup label={group.label} help={group.help}>
@@ -179,8 +181,8 @@ export const NoPoolYet: Story = {
 /**
  * **A pool kept** (#6301): a table of controls, the pool's heading row with its Remove at its
  * end, then the row about it with its profiles, rows of the list family; Add a pool… after the
- * table. Tab goes from Remove into the profiles, one Tab stop, and → reaches a profile's own
- * buttons.
+ * table. Tab goes from Remove to what the pool runs (#9610), one Tab stop, then into the
+ * profiles, one Tab stop, and → reaches a profile's own buttons.
  */
 export const WithAPool: Story = {
   parameters: { pools: [BUILDS] },
@@ -195,6 +197,11 @@ export const WithAPool: Story = {
     remove.focus();
     await untilFocused(() => remove, "the pool's Remove");
     await userEvent.tab();
+    await untilFocused(
+      () => within(group).getByRole("radio", { name: /^Runs chats\b(?! and)/ }),
+      "Tab goes on to what the pool runs",
+    );
+    await userEvent.tab();
     const work = within(profiles).getByRole("row", { name: "work" });
     await untilFocused(() => work, "Tab goes on to the pool's profiles");
     expectFocusInSight();
@@ -203,6 +210,42 @@ export const WithAPool: Story = {
       () => within(work).getByRole("button", { name: "Sign out: work on pool builds" }),
       "→ reaches the profile's Sign out",
     );
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **A pool whose setup is unfinished** (#9925): no chat has started on it yet, so its row says so
+ * and offers Finish setup, beside Add a pool…, which still starts a new pool.
+ */
+export const SetupUnfinished: Story = {
+  args: { plane: "p" },
+  parameters: { pools: [{ ...BUILDS, unfinished: true }] },
+  play: async ({ canvas }) => {
+    const group = await canvas.findByRole("region", { name: "Pools" });
+    await within(group).findByText("Its setup isn't finished: no chat has started on builds yet.");
+    const finish = await within(group).findByRole("button", {
+      name: "Finish setup of pool builds",
+    });
+    await expect(within(group).queryByRole("button", { name: /Open setup/ })).toBeNull();
+    await expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeVisible();
+    finish.focus();
+    await untilFocused(() => finish, "the pool's Finish setup");
+    expectFocusInSight();
+  },
+};
+
+/** **A pool whose setup is finished** (#9925): a chat has started on it, so its row offers Open
+ *  setup, and says nothing of its setup. */
+export const SetupFinished: Story = {
+  args: { plane: "p" },
+  parameters: { pools: [BUILDS] },
+  play: async ({ canvas }) => {
+    const group = await canvas.findByRole("region", { name: "Pools" });
+    const open = await within(group).findByRole("button", { name: "Open setup of pool builds" });
+    await expect(within(group).queryByText(/setup isn't finished/)).toBeNull();
+    open.focus();
+    await untilFocused(() => open, "the pool's Open setup");
     expectFocusInSight();
   },
 };
@@ -332,6 +375,36 @@ export const RunnerRemoved: Story = {
       within(group).getByRole("button", { name: "Make the runner again" }),
     ).toBeVisible();
     // Its profiles' line settles before the picture: no longer asking the runner.
+    await waitFor(() => expect(within(group).queryByText(/Asking the runner about/)).toBeNull(), {
+      timeout: 5000,
+    });
+  },
+};
+
+/** **A newer runner image is available** (#10066, ruled 2026-12-20): an update kept the pool's
+ *  runner, which still works with this version and keeps its sign-ins, so its row says a newer
+ *  image is there and offers Update runner, reached from the keyboard. */
+export const NewerRunnerImage: Story = {
+  parameters: {
+    pools: [BUILDS],
+    version: {
+      ...LEVEL,
+      runner: "0.4.2-dev.16",
+      desktop: "0.4.2-dev.17",
+      newer: true,
+    } satisfies PoolVersion,
+  },
+  play: async ({ canvas, userEvent }) => {
+    const group = await canvas.findByRole("region", { name: "Pools" });
+    await within(group).findByText(
+      /A newer runner image, of purlis 0\.4\.2-dev\.17, is available\./,
+    );
+    const update = within(group).getByRole("button", { name: "Update runner…" });
+    await tabInto(() => update);
+    await untilFocused(() => update, "Tab reaches Update runner");
+    expectFocusInSight();
+    await userEvent.tab({ shift: true });
+    await waitFor(() => expect(update).not.toHaveFocus());
     await waitFor(() => expect(within(group).queryByText(/Asking the runner about/)).toBeNull(), {
       timeout: 5000,
     });

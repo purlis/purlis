@@ -922,3 +922,41 @@ fn a_sandboxed_scaffold_leaves_the_manifest_to_the_app_which_makes_it_next() {
             .expect("JSON");
     assert_eq!(manifest["name"], "alpha", "{manifest}");
 }
+
+/// **A pull that takes the project's settings away to write them back withdraws nothing**: the
+/// generated settings go only once the project file is gone on a settled tree.
+#[test]
+fn the_generated_settings_are_withdrawn_only_when_the_project_file_is_gone_on_a_settled_tree() {
+    let (plane, ws) = plane();
+    assert_eq!(
+        rows(&wire(plane.path(), &ws)),
+        [(layer::SETTINGS, Did::Created)]
+    );
+    let kept = std::fs::read_to_string(ws.join(layer::SETTINGS)).unwrap();
+    let git = plane.path().join(".git");
+    std::fs::create_dir_all(&git).unwrap();
+    std::fs::remove_file(plane.path().join(layer::SETTINGS)).unwrap();
+
+    // Git is writing the tree: nothing is withdrawn, nor said to be unwanted.
+    std::fs::write(git.join("index.lock"), "").unwrap();
+    assert_eq!(rows(&wire(plane.path(), &ws)), []);
+    assert_eq!(
+        std::fs::read_to_string(ws.join(layer::SETTINGS)).unwrap(),
+        kept
+    );
+    let ws_dir = ws.clone();
+    let unwanted_rows = |plane: &Path| {
+        status(plane, &ws_dir, &want(plane))
+            .into_iter()
+            .filter(|(_, found)| *found == Found::Unwanted)
+            .count()
+    };
+    assert_eq!(unwanted_rows(plane.path()), 0);
+
+    // At rest, and still gone: withdrawn.
+    std::fs::remove_file(git.join("index.lock")).unwrap();
+    assert_eq!(
+        rows(&wire(plane.path(), &ws)),
+        [(layer::SETTINGS, Did::Removed)]
+    );
+}

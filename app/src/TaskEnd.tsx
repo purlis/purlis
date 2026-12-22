@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { createContext, useContext, useEffect, useId, useRef } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import type { TaskEndWay } from "./actions";
 import type { TaskEnding } from "./bindings";
 import { Choice, SettingRow } from "./settings/components";
@@ -132,11 +132,22 @@ export function TaskEndAsk({
   onCancel: () => void;
 }) {
   const reports = asked.no_report === null && !asked.stopping;
+  // The answer last pressed: only it says it is at work (#9906); both stay unavailable.
+  const [pressed, setPressed] = useState<TaskEndWay>();
+  const answer = (way: TaskEndWay) => {
+    if (asked.busy) return;
+    setPressed(way);
+    onAnswer(way);
+  };
   const closeNow = {
     children: "Close now",
+    working: "Ending the task…",
     variant: "danger" as const,
-    isDisabled: asked.busy,
-    onPress: () => onAnswer("now"),
+    // Unavailable while it is answered, never disabled: the keyboard stays on the answer
+    // pressed, for a refusal.
+    "aria-disabled": asked.busy || undefined,
+    "aria-busy": asked.busy && pressed === "now",
+    onPress: () => answer("now"),
   };
   return (
     <AlertDialog
@@ -153,8 +164,10 @@ export function TaskEndAsk({
             alternative: closeNow,
             main: {
               children: "Stop and get its report",
-              isDisabled: asked.busy,
-              onPress: () => onAnswer("report"),
+              working: "Ending the task…",
+              "aria-disabled": asked.busy || undefined,
+              "aria-busy": asked.busy && pressed === "report",
+              onPress: () => answer("report"),
               className: "default-answer",
             },
           }
@@ -276,7 +289,16 @@ export function TaskEndConfirm({
       <Button ref={keep} isDisabled={busy} onPress={onKeep}>
         Keep
       </Button>
-      <Button variant="danger" isDisabled={busy} onPress={onAnswer}>
+      {/* Unavailable while it is answered, never disabled: the keyboard stays on it, for a
+          refusal (#9850). */}
+      <Button
+        variant="danger"
+        aria-disabled={busy || undefined}
+        aria-busy={busy}
+        onPress={() => {
+          if (!busy) onAnswer();
+        }}
+      >
         {answer}
       </Button>
       {trouble && (

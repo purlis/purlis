@@ -6,6 +6,7 @@ import type { TextEditorHandle } from "../editor/TextEditor";
 import type { Shown } from "./fileControls";
 import { Button } from "../ui/button/Button";
 import { ViewNav } from "../ui/panel/ViewNav";
+import { DRAFT_NOT_SAVED } from "../unsavedMark";
 
 /** The editor, and the merge view a file changed on disk opens: CodeMirror, in a chunk of its
  *  own fetched when a file is first edited, never in the window's main bundle (#987). */
@@ -79,10 +80,13 @@ export function named(file: Shown): string {
 export function RawLinks({
   files,
   editing,
+  drafted,
   onEdit,
 }: {
   files: readonly RawFile[];
   editing: string | undefined;
+  /** The files with a draft not saved, by id: each marked (#10005). */
+  drafted?: (id: string) => boolean;
   onEdit: (id: string) => void;
 }) {
   const heading = `Edit as ${files[0]?.as ?? "TOML"}`;
@@ -95,7 +99,11 @@ export function RawLinks({
       </p>
       <ViewNav
         label={heading}
-        pages={files.map((one) => ({ id: one.id, label: named(one.file) }))}
+        pages={files.map((one) => ({
+          id: one.id,
+          label: named(one.file),
+          marked: drafted?.(one.id) ? DRAFT_NOT_SAVED : undefined,
+        }))}
         page={editing ?? ""}
         onPage={onEdit}
       />
@@ -139,6 +147,15 @@ export function RawEditor({
   useEffect(() => {
     if (focusing > 0) box.current?.focus();
   }, [focusing]);
+  /** Whether the editor is still drawn: a refusal that answers after it has gone is not the
+   *  draft's to keep (#10004), as the page it was about is read again; the draft is (#10005). */
+  const drawn = useRef(true);
+  useEffect(() => {
+    drawn.current = true;
+    return () => {
+      drawn.current = false;
+    };
+  }, []);
   // An edit keeps the text it began from for as long as it lasts.
   const typed = (to: string) =>
     onDraft((now) => ({ base: now ? now.base : base, text: to, refused: now?.refused }));
@@ -154,7 +171,7 @@ export function RawEditor({
     // kept with the edit, whatever was typed since.
     if (why === undefined)
       onDraft((now) => (now && now.text !== sent ? { base: sent, text: now.text } : undefined));
-    else onDraft((now) => (now ? { ...now, refused: why } : now));
+    else if (drawn.current) onDraft((now) => (now ? { ...now, refused: why } : now));
     focus();
   };
 

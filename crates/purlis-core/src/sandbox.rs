@@ -2811,6 +2811,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::machine::PEERS_FILE),
                 Access::ReadWrite,
             );
+            // The phones paired with this machine and the route they come in on (ADR 0136 §7,
+            // #9758, #9759): they say who is a phone and what listens for one, so chats neither
+            // read nor write them.
+            for file in [crate::machine::PHONES_FILE, crate::machine::ROUTE_FILE] {
+                deny(Class::HumanPowers, home.join(file), Access::ReadWrite);
+            }
             // The runners this desktop pinned (ADR 0078 §8, #2525): denied to chats.
             deny(
                 Class::HumanPowers,
@@ -8153,7 +8159,7 @@ fn for_start_at(
             &policy::Locks::of(root),
             &crate::programs::search_dirs(),
             &writable,
-            chat.tools_allowed_by_desktop.as_deref(),
+            chat.tools_allowed_by_desktop.as_ref(),
         ) {
             applied.confines.tools = resolved.ready.clone();
             applied.tools = Some(Box::new(resolved));
@@ -8226,7 +8232,7 @@ fn floor_for_start(
             &policy::Locks::of(root),
             &crate::programs::search_dirs(),
             &writable,
-            chat.tools_allowed_by_desktop.as_deref(),
+            chat.tools_allowed_by_desktop.as_ref(),
         ) {
             let programs: Vec<PathBuf> = resolved
                 .ready
@@ -9317,6 +9323,7 @@ pub mod local;
 pub mod localport;
 pub mod nat64;
 pub mod opencode;
+pub mod passon;
 pub mod persona;
 pub mod personal;
 pub mod plan;
@@ -9359,6 +9366,8 @@ mod git_held_tests;
 mod kept_tests;
 #[cfg(test)]
 mod opencode_tests;
+#[cfg(test)]
+mod persona_arming_tests;
 #[cfg(test)]
 mod persona_tests;
 #[cfg(test)]

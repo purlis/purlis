@@ -2,15 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useSyncExternalStore } from "react";
-import {
-  SETTINGS_TAB_TITLE,
-  settingsView,
-  workspaceSettingsTitle,
-  workspaceSettingsView,
-  type ViewRef,
-} from "../tabs";
 import type { EntryReferrer } from "./driver";
 import { LEVELS, type GroupLink, type Level } from "./groups";
+import { leaveSettingsFor } from "./leaving";
+import { showSettingsLink } from "./show";
 
 /**
  * **Deep links into Settings** (SE-22, #1172; the spec on #558, V89c). A group's stable id
@@ -18,13 +13,11 @@ import { LEVELS, type GroupLink, type Level } from "./groups";
  * change a setting — a doctor row, a notice — names the group, and following it opens Settings
  * at that group's level with that group shown.
  *
- * **The group is not part of the view** (D-SE22a). The Settings tab is keyed by its level and
- * target (`tabs.settingsView`, `tabs.workspaceSettingsView`), so a link to a group of a level
- * whose tab is open brings that tab forward rather than opening another. Which group a tab
- * shows is held here instead, per level and target — a **place** — for as long as the window
- * runs: the group last looked at there, or the one a link last landed on. That is also how
- * each level remembers its last group (V89b, user story 31), and why it is not written to the
- * launch's record: it is this session's, not the tab's.
+ * **The group is held per level and target** (D-SE22a): Settings shows one level of one target
+ * at a time, over the window (#10011), and which group it shows there is held here — a
+ * **place** — for as long as the window runs: the group last looked at there, or the one a link
+ * last landed on. That is also how each level remembers its last group (V89b, user story 31),
+ * and why it is not written to the launch's record: it is this session's.
  */
 
 /**
@@ -107,14 +100,21 @@ export function linkedControl(place: string): LinkedControl | undefined {
   return was?.setting === undefined ? undefined : was.control;
 }
 
+/** The group of the setting the last link to `place` named, until a tab has focused it. */
+export function linkedGroup(place: string): string | undefined {
+  const was = shown.get(place);
+  return was?.setting === undefined ? undefined : was.group;
+}
+
+/** The group `place` shows now, picked or linked; `undefined` before either. */
+export function groupShownAt(place: string): string | undefined {
+  return shown.get(place)?.group;
+}
+
 /** The setting the last link to `place` named, until a tab has focused it. */
 export function linkedSetting(place: string): string | undefined {
   return shown.get(place)?.setting;
 }
-
-/** The window event a view sends to follow a link into Settings in its project's window: the
- *  Saving view's Notice does (NO-7, #1232), as its ways out send `WAY_OUT`. */
-export const SETTINGS_LINK = "charter-settings-link";
 
 /**
  * **Settings › Sandbox › Network › Allowed** (#5939): the row of the project's Sandbox network group that
@@ -130,16 +130,6 @@ export const ALLOWED_LIST: SettingsLink = {
 /** The words of a link to [`ALLOWED_LIST`]. */
 export const OPEN_ALLOWED_LIST = "Open the Allowed list";
 
-/** What a link asked of a project's window: which project, and the link. */
-export type SettingsLinkAsk = { plane: string; link: SettingsLink };
-
-/** Asks the window of the project `plane` to follow `link` (`PlaneView` hears it). */
-export function askSettingsLink(plane: string, link: SettingsLink): void {
-  window.dispatchEvent(
-    new CustomEvent<SettingsLinkAsk>(SETTINGS_LINK, { detail: { plane, link } }),
-  );
-}
-
 /**
  * **A link out of Settings** (#1387, #1388; the spec on #1221, stories 37 and 38): what Settings
  * does not hold itself has one home elsewhere — extensions in the Extensions dialog, a vault or a
@@ -152,11 +142,31 @@ export const SETTINGS_ACTION = "charter-settings-action";
 /** What a link out of Settings asked of a project's window: which project, and the row's id. */
 export type SettingsActionAsk = { plane: string; action: string };
 
-/** Asks the window of the project `plane` to run the catalogue's row `action`. */
+/** The id of the catalogue's row of a settings group (`actions.ts`): this, then the group, then
+ *  `:<workspace>` at the Workspace level. */
+export const SETTINGS_GROUP_ROW = "settings.group:";
+
+/** Asks the window of the project `plane` to run the catalogue's row `action`: from Settings,
+ *  once Settings has closed and the project offers it (`leaving.ts`). **A link to another group
+ *  stays in Settings** (spec #9987 § The asks table): it shows that group, never leaving. */
 export function askSettingsAction(plane: string, action: string): void {
-  window.dispatchEvent(
-    new CustomEvent<SettingsActionAsk>(SETTINGS_ACTION, { detail: { plane, action } }),
-  );
+  if (action.startsWith(SETTINGS_GROUP_ROW)) {
+    // A group's address holds no colon; a workspace's name may.
+    const row = action.slice(SETTINGS_GROUP_ROW.length);
+    const at = row.indexOf(":");
+    return showSettingsLink(
+      at === -1 ? { group: row } : { group: row.slice(0, at), workspace: row.slice(at + 1) },
+      plane,
+    );
+  }
+  leaveSettingsFor({
+    plane,
+    row: action,
+    go: () =>
+      window.dispatchEvent(
+        new CustomEvent<SettingsActionAsk>(SETTINGS_ACTION, { detail: { plane, action } }),
+      ),
+  });
 }
 
 /**
@@ -178,9 +188,13 @@ export type ProfileSignOutAsk = { plane: string; profile: string; pool: string }
 
 /** Asks the window of the project `plane` to sign `profile` out on pool `pool`'s runner. */
 export function askProfileSignOut(plane: string, profile: string, pool: string): void {
-  window.dispatchEvent(
-    new CustomEvent<ProfileSignOutAsk>(PROFILE_SIGN_OUT, { detail: { plane, profile, pool } }),
-  );
+  leaveSettingsFor({
+    plane,
+    go: () =>
+      window.dispatchEvent(
+        new CustomEvent<ProfileSignOutAsk>(PROFILE_SIGN_OUT, { detail: { plane, profile, pool } }),
+      ),
+  });
 }
 
 /** What Sign in asked of a project's window: which project, the profile's name, the plan's
@@ -204,11 +218,15 @@ export function askProfileSignIn(
   pool?: string,
   device?: boolean,
 ): void {
-  window.dispatchEvent(
-    new CustomEvent<ProfileSignInAsk>(PROFILE_SIGN_IN, {
-      detail: { plane, profile, provider, pool, device },
-    }),
-  );
+  leaveSettingsFor({
+    plane,
+    go: () =>
+      window.dispatchEvent(
+        new CustomEvent<ProfileSignInAsk>(PROFILE_SIGN_IN, {
+          detail: { plane, profile, provider, pool, device },
+        }),
+      ),
+  });
 }
 
 /**
@@ -231,7 +249,10 @@ export type ThemeChatAsk = {
 
 /** Asks the window of the project `ask.plane` to open a theme chat. */
 export function askThemeChat(ask: ThemeChatAsk): void {
-  window.dispatchEvent(new CustomEvent<ThemeChatAsk>(THEME_CHAT, { detail: ask }));
+  leaveSettingsFor({
+    plane: ask.plane,
+    go: () => window.dispatchEvent(new CustomEvent<ThemeChatAsk>(THEME_CHAT, { detail: ask })),
+  });
 }
 
 /** The catalogue's rows a link out of Settings runs, by the ids `actions.ts` gives them. */
@@ -262,38 +283,11 @@ export function forgetGroups(): void {
 }
 
 /**
- * **Where a link lands in a project's window**: the place it is remembered at, and the Settings
- * tab to open or bring forward — its view, its title and, for a workspace's, the workspace whose
- * strip it is filed on. `undefined` for a link this window cannot follow: a group of no level
- * it offers, or a workspace's group with no workspace named.
- */
-export function landing(
-  link: SettingsLink,
-  plane: string,
-): { place: string; view: ViewRef; title: string; workspace?: string } | undefined {
-  const level = levelOf(link.group);
-  if (level === "you" || level === "project")
-    return {
-      place: settingsPlace(level, plane),
-      view: settingsView(level),
-      title: SETTINGS_TAB_TITLE,
-    };
-  if (level === "workspace" && link.workspace !== undefined)
-    return {
-      place: settingsPlace(level, plane, link.workspace),
-      view: workspaceSettingsView(link.workspace),
-      title: workspaceSettingsTitle(link.workspace),
-      workspace: link.workspace,
-    };
-  return undefined;
-}
-
-/**
  * **Where a referrer changed at another level is followed** (#1241, D-1241-5): a collection's
  * refusal names what uses an entry, and one kept somewhere other than the entry's own level
  * says which level and which workspace or persona. A persona's is its tab, through the
  * catalogue's row ({@link showPersona}); a group of another level's Settings is a link, which
- * the project's window lands through {@link landing}.
+ * the window shows through `show.ts`.
  *
  * `undefined` for a referrer at the entry's own level (no `level`, as every referrer was before
  * #1241): its group opens in the tab it was refused in. `null` for one that names a level and

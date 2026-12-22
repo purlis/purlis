@@ -78,6 +78,18 @@
 //! `code_drop` by a 128-bit id (#9353, ids 241 to 243).
 //! 1.115's asks a host holds: given by the window, followed, answered once and carried out, and
 //! each outcome an answer may come to (#9756, ids 244 to 255).
+//! 1.116's phones paired with a host, listed, one removed, and told changed (#9758, ids 256 and
+//! 257), and the route they come in on, turned on, read and turned off (#9759, ids 258 to 260);
+//! and one paired by a code and a number, each way a pairing ends among them (#9760, ids 261 to
+//! 265).
+//! 1.117's message from a paired phone handed to the window and said delivered (#9764, id 266).
+//! 1.118's send that names the commits its bundle carries without their parents, for the host to
+//! record as cut (#9929, id 267).
+//! 1.119's summary a window gives of a project for a phone's screens, and a phone's read of a
+//! chat handed to the window and answered each way it may be (#9913, ids 268 to 273).
+//! 1.120's word that a phone has the person at its screen, the summary's snoozed and seen asks,
+//! and a phone's mark handed to the window and said kept (#9757, ids 274 and 275).
+//! 1.121's summary that says what a phone's Chats tab shows of each open chat (#10098, id 276).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

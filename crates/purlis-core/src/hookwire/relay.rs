@@ -43,6 +43,14 @@
 //! waited, so the window asks the person about it afresh whatever it was answered before; what
 //! it came to is said to that chat at the start of its next browser call. One whose chat has
 //! gone is let go of. No value is kept here: what waits is the login's name.
+//!
+//! **So does a run of an undeclared program refused while nobody is there** (#10009): the run is
+//! refused at once as ever, and what the window shows of it ([`UndeclaredProgram`], names alone)
+//! is kept in memory, the newest of each chat's in place of the one before, for at most
+//! [`MOST_WAITING`] chats and only where each name is within [`UNDECLARED_NAME_KEPT_AT_MOST`],
+//! and handed on once, with the logins, as soon as a window holds the project again
+//! ([`Relaying::a_window_holds`]) or hears this host's next line. One whose chat has gone is let go of. It waits for no time limit: the line it shows
+//! holds while the chat runs.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -53,8 +61,9 @@ use std::time::{Duration, Instant};
 
 use super::permission::{Left, PermissionAsked, Waiting};
 use super::{
-    Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitRefused, Doing, HarnessReason,
-    Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand, ToolCall, Touching, TurnOutput,
+    Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitMade, CommitRefused, Doing,
+    GitAsk, GitWork, HarnessReason, Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand,
+    ToolCall, Touching, TurnOutput, UndeclaredProgram, UpdateStep,
 };
 use crate::eventlog::Entry;
 use crate::harness::model::Choice;
@@ -94,6 +103,13 @@ pub enum Heard {
     Output(TurnOutput),
     /// A [`HarnessReason`]. Nothing is replied.
     Reason(HarnessReason),
+    /// A [`CommitMade`], said by the host that made it (#9796). Nothing is replied. A window
+    /// older than it drops a kind it does not know, and fetches as the chat ends.
+    Committed(CommitMade),
+    /// An [`UndeclaredProgram`], said by a runner's host as it refuses the run (#9736). Nothing
+    /// is replied. A window older than it drops a kind it does not know, and shows nothing, as
+    /// before.
+    Undeclared(UndeclaredProgram),
     /// A [`PermissionAsked`]: replied [`Replied::Held`] or [`Replied::NotHeld`], and once
     /// held, [`Replied::Chosen`] or [`Replied::Ended`].
     Permission(PermissionAsked),
@@ -127,6 +143,8 @@ impl Heard {
             Heard::Doing(doing) => Some(doing.chat),
             Heard::Output(output) => Some(output.chat),
             Heard::Reason(said) => Some(said.chat),
+            Heard::Committed(made) => Some(made.chat),
+            Heard::Undeclared(asked) => Some(asked.chat),
             Heard::Permission(asked) => Some(asked.chat),
             Heard::SecretExec(ask) => Some(ask.chat),
             Heard::Left { .. }
@@ -367,6 +385,39 @@ struct InAFolder {
     folder: std::path::PathBuf,
     persona: Option<String>,
     chat: Option<String>,
+    /// How it started, as its start said ([`Relaying::started_as`]).
+    how: HowItStarted,
+}
+
+/// **How a chat this host composed in a branch folder started** (#9923): what the git this host
+/// runs for it takes from its start, rather than from this machine or its project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HowItStarted {
+    /// The chat's own forge route, as its start wired it: what a network git this host runs for
+    /// it goes through (ADR 0128). `None` where its start wired none, which refuses every
+    /// update here for it as the app refuses one on the person's machine; the sentence where
+    /// it wired one git cannot use, which refuses it too.
+    pub route: Option<Result<crate::worktree::git::NetworkRoute, String>>,
+    /// The person's commit name and email its start carried: what a commit the update writes
+    /// is made as, as the app's git for a chat on the person's machine commits as the operator.
+    pub name: Option<String>,
+    pub email: Option<String>,
+    /// Whether this host confined it: then it is judged as sandboxed whatever the project says.
+    pub confined: bool,
+}
+
+/// **What a commit made here says of its signing, as made on the pool's runner** (#9924): the
+/// core's line for a commit made unsigned names the person's own machine, where a key may be set
+/// up; a runner never signs, so the line names where the commit was made instead.
+fn made_on_a_runner(lines: &mut [crate::repocmd::Say]) {
+    use crate::gitbroker::commit::{UNSIGNED, UNSIGNED_ON_A_RUNNER};
+    use crate::repocmd::Say;
+    let unsigned = crate::tui::Markup::from(UNSIGNED);
+    for line in lines {
+        if matches!(line, Say::Info(said) if said.as_str() == unsigned.as_str()) {
+            *line = Say::Info(UNSIGNED_ON_A_RUNNER.into());
+        }
+    }
 }
 
 /// **The host's half**: hands every line its hook channel admits on to the window, and gives
@@ -383,6 +434,10 @@ pub struct Relaying {
     logins_waiting: Mutex<Vec<LoginWaits>>,
     /// What each chat's next browser call is told first: what its logins that waited came to.
     told: Mutex<HashMap<u32, Vec<String>>>,
+    /// **The newest undeclared run of each chat refused while no window heard** (#10009), told
+    /// to the window that hears this host again: one a chat, at most [`MOST_WAITING`] chats,
+    /// names alone ([`Self::tell_undeclared`]).
+    undeclared_waiting: Mutex<HashMap<u32, UndeclaredProgram>>,
     /// The channel's own tokens, which say whether a chat is still there.
     tokens: Mutex<Option<Arc<ChatTokens>>>,
     /// Where the project is on this machine, where this host composes its chats: what a `secret
@@ -418,6 +473,26 @@ pub struct Relaying {
     build_slots: Mutex<Option<(crate::buildslots::Slots, u64)>>,
 }
 
+/// **The longest name an undeclared run waiting for a window keeps** (#10009), each of its
+/// persona, program, vault and each value's variable, key and way of handing: past it the run is
+/// not kept, so what one entry costs the host is bounded by this and not by a line's frame. The
+/// window shows no line for a name a tool may not take, so nothing it would show is lost.
+pub const UNDECLARED_NAME_KEPT_AT_MOST: usize = 256;
+
+/// Whether `undeclared` is small enough to wait for a window: every name within
+/// [`UNDECLARED_NAME_KEPT_AT_MOST`], and no more values than one tool is handed.
+fn small_enough_to_keep(undeclared: &UndeclaredProgram) -> bool {
+    let fits = |name: &str| name.len() <= UNDECLARED_NAME_KEPT_AT_MOST;
+    fits(&undeclared.persona)
+        && fits(&undeclared.program)
+        && fits(&undeclared.vault)
+        && undeclared.values.len() <= crate::sandbox::tools::MOST_VALUES
+        && undeclared
+            .values
+            .iter()
+            .all(|one| fits(&one.var) && fits(&one.key) && fits(&one.handed))
+}
+
 /// The number the next channel to take build slots is known by among them: chat numbers are
 /// a project's own, so the pool tells chats apart by channel and number (#9561).
 #[cfg(unix)]
@@ -425,6 +500,9 @@ static NEXT_HOUSE: AtomicU64 = AtomicU64::new(1);
 
 /// What [`Keeping::heard_from`] is told: chat `chat` was heard from, with line `heard`.
 pub type HeardFrom = Box<dyn Fn(u32, &Heard) + Send + Sync + 'static>;
+
+/// What [`Keeping::unheard`] is told: line `heard`, handed on as `id`, went unheard.
+pub type Unheard = Box<dyn Fn(u64, &Heard) + Send + Sync + 'static>;
 
 /// **How the host keeps what its hook channel hears** (#2003): it writes the event log, and
 /// looks at a chat's hook spool soon after one of its lines comes, as the window did.
@@ -438,8 +516,12 @@ pub struct Keeping {
     /// A report, a tool call or a refused commit was handed on, and the window it went to went
     /// before it replied ([`Relaying::let_go`]): the host's own board hears it, as it hears a
     /// line no window took (#2006). A window that is only slow is not this: it still moves its
-    /// own board, and tells the host so.
-    pub unheard: Box<dyn Fn(&Heard) + Send + Sync + 'static>,
+    /// own board, and tells the host so. `id` is the number the line was handed on as.
+    pub unheard: Unheard,
+    /// Line `id` was handed on and the window did not reply to it in time (#2244): nothing
+    /// waits for that reply any more, and the line is not heard again here. A window that is
+    /// only slow still moves its own board for it, and tells the host so.
+    pub unreplied: Box<dyn Fn(u64) + Send + Sync + 'static>,
 }
 
 /// What a line handed on waits for.
@@ -471,6 +553,7 @@ impl Relaying {
             keeping,
             logins_waiting: Mutex::default(),
             told: Mutex::default(),
+            undeclared_waiting: Mutex::default(),
             tokens: Mutex::default(),
             root: Mutex::default(),
             waiting_lines: Mutex::default(),
@@ -655,12 +738,16 @@ impl Relaying {
             return Err(io::Error::other(NOBODY_HEARS));
         };
         self.hand_on_the_logins_that_waited();
+        self.hand_on_the_undeclared_that_waited();
         self.carry_what_waited();
         let reply = replied.recv_timeout(A_RELAYED_LINE_IS_TAKEN_WITHIN);
         self.done(id);
-        if let (Err(mpsc::RecvTimeoutError::Disconnected), Some(keeping)) = (&reply, &self.keeping)
-        {
-            (keeping.unheard)(heard);
+        match (&reply, &self.keeping) {
+            (Err(mpsc::RecvTimeoutError::Disconnected), Some(keeping)) => {
+                (keeping.unheard)(id, heard);
+            }
+            (Err(mpsc::RecvTimeoutError::Timeout), Some(keeping)) => (keeping.unreplied)(id),
+            _ => {}
         }
         // A record naming no project is of the one this channel is of, which the keeping
         // records it under (#3400).
@@ -716,11 +803,26 @@ impl Relaying {
             folder: folder.to_path_buf(),
             persona: persona.map(str::to_owned),
             chat: chat.map(str::to_owned),
+            how: HowItStarted::default(),
         };
         self.folders
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(number, stands);
+    }
+
+    /// **How chat `number` started** (#9923), said after [`Self::commits_in`]: its forge route,
+    /// read from the environment its start was composed with, the person its start named, and
+    /// whether this host confined it. A chat composed in no branch folder keeps none of it.
+    pub fn started_as(&self, number: u32, how: HowItStarted) {
+        if let Some(stands) = self
+            .folders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&number)
+        {
+            stands.how = how;
+        }
     }
 
     /// Chat `number` has ended: nothing commits for its number until a start says where again.
@@ -735,10 +837,92 @@ impl Relaying {
     /// the app commits with for a chat on its own machine, unsigned: the signing key stays
     /// there. `None` for any other chat, whose ask the window answers.
     fn commit_here(self: &Arc<Self>, ask: &CommitAsk) -> Option<Answer> {
+        let (root, asker, _) = self.asker_here(ask.chat)?;
+        let identity = crate::worktree::git::Isolated::default();
+        let (mut answer, refused) =
+            crate::gitbroker::commit::answer_telling(&root, &asker, ask, &identity);
+        // The person hears of a commit the scan stopped, as of one on their own machine.
+        if let Some(commit_refused) = refused {
+            let line = Heard::Refused(CommitRefused {
+                chat: ask.chat,
+                commit_refused,
+            });
+            if let Err(why) = self.taken(ask.chat, &line) {
+                tracing::info!("purlis: the window was not told of a refused commit: {why}");
+            }
+        }
+        // The window fetches it with the chat still open (#9796), and the chat's answer waits
+        // for none of that.
+        if let Answer::Said { lines, .. } = &mut answer {
+            made_on_a_runner(lines);
+            self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
+        }
+        Some(answer)
+    }
+
+    /// **`purlis worktree update` and `purlis worktree push` of a chat composed here in a branch
+    /// folder** (#9923, #10175): run by the same core code the app runs for a chat on its own
+    /// machine, by this host, which holds the folder's git data the chat's sandbox may not write,
+    /// through the chat's own forge route. `None` for any other chat, or any other git work,
+    /// whose ask the window answers: the window makes no branch folder for a chat on a pool, so
+    /// it refuses either as one from another folder.
+    fn network_git_here(self: &Arc<Self>, ask: &GitAsk) -> Option<Answer> {
+        // A step that moved the branch is fetched by the window with the chat still open, as a
+        // commit made here is (#9796). A push moves no branch here.
+        let moves = match &ask.work {
+            GitWork::WorktreeUpdate { step, .. } => {
+                !matches!(step, UpdateStep::FetchOnly | UpdateStep::Abort)
+            }
+            GitWork::WorktreePush { .. } => false,
+            _ => return None,
+        };
+        let (root, asker, how) = self.asker_here(ask.chat)?;
+        // Committed as the person its start named, as the app commits as the operator.
+        let identity =
+            crate::worktree::git::Isolated::identity(how.name.as_deref(), how.email.as_deref());
+        // As on the person's machine (ADR 0128), only through the chat's own route.
+        let isolation = match how.route {
+            None => {
+                return Some(Answer::No {
+                    why: crate::gitbroker::NO_ROUTE.to_owned(),
+                });
+            }
+            Some(Ok(route)) => identity.through_route(route),
+            Some(Err(why)) => {
+                return Some(Answer::No {
+                    why: format!(
+                        "purlis could not read this chat's forge route ({why}), so nothing was \
+                         fetched or sent. Start the chat again"
+                    ),
+                });
+            }
+        };
+        let answer = crate::gitbroker::answer_telling(
+            &root,
+            &asker,
+            ask,
+            &isolation,
+            jiff::Timestamp::now(),
+        )
+        .answer;
+        if moves && matches!(answer, Answer::Said { code: 0, .. }) {
+            self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
+        }
+        Some(answer)
+    }
+
+    /// **Who chat `chat` is, where this host composed it in a branch folder** (#9608): the
+    /// project here, the asker the core's brokered git judges, judged sandboxed where this host
+    /// confined it, and how it started. `None` for a chat composed elsewhere, or a host with no
+    /// project.
+    fn asker_here(
+        &self,
+        chat: u32,
+    ) -> Option<(std::path::PathBuf, crate::gitbroker::Asker, HowItStarted)> {
         // Every chat composed here and not ended, so one folder has one writer (#3901).
         let (stands, live) = {
             let folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
-            let stands = folders.get(&ask.chat)?.clone();
+            let stands = folders.get(&chat)?.clone();
             let live = folders
                 .iter()
                 .filter_map(|(number, one)| {
@@ -754,33 +938,21 @@ impl Relaying {
         };
         let root = self.at()?;
         let asker = crate::gitbroker::Asker {
-            chat: ask.chat,
+            chat,
             cwd: Some(stands.folder),
             persona: stands.persona,
             harnessed: true,
             unsandboxed: false,
             open: crate::gitbroker::Open::FromAsker,
             roots_git_held: false,
+            confined: stands.how.confined,
             unreadable: Vec::new(),
             config: None,
             id: stands.chat,
             live: Some(live),
             policy: None,
         };
-        let identity = crate::worktree::git::Isolated::default();
-        let (answer, refused) =
-            crate::gitbroker::commit::answer_telling(&root, &asker, ask, &identity);
-        // The person hears of a commit the scan stopped, as of one on their own machine.
-        if let Some(commit_refused) = refused {
-            let line = Heard::Refused(CommitRefused {
-                chat: ask.chat,
-                commit_refused,
-            });
-            if let Err(why) = self.taken(ask.chat, &line) {
-                tracing::info!("purlis: the window was not told of a refused commit: {why}");
-            }
-        }
-        Some(answer)
+        Some((root, asker, stands.how))
     }
 
     /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it
@@ -788,6 +960,11 @@ impl Relaying {
     fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, mut ask: Ask) -> Answer {
         if let Ask::Commit(commit) = &ask
             && let Some(answer) = self.commit_here(commit)
+        {
+            return answer;
+        }
+        if let Ask::Git(git) = &ask
+            && let Some(answer) = self.network_git_here(git)
         {
             return answer;
         }
@@ -816,6 +993,7 @@ impl Relaying {
             };
         };
         self.hand_on_the_logins_that_waited();
+        self.hand_on_the_undeclared_that_waited();
         self.carry_what_waited();
         let answer = self.answered(tokens, connection, id, &replied);
         match browsing {
@@ -930,8 +1108,75 @@ impl Relaying {
         }
     }
 
+    /// **Tells the window chat `undeclared.chat`'s run of an undeclared program was refused**
+    /// (#9736), expecting no reply. Where no window hears it, it waits for one (#10009): the
+    /// newest of the chat's in place of the one before, and a chat past [`MOST_WAITING`] waiting
+    /// is not kept, so a runner can't grow what its host remembers.
+    pub(super) fn tell_undeclared(&self, undeclared: UndeclaredProgram) {
+        if let Some(unheard) = self.told_undeclared(undeclared)
+            && small_enough_to_keep(&unheard)
+        {
+            self.keep_undeclared(unheard, true);
+        }
+    }
+
+    /// Hands `undeclared` on: `None` where a window heard it, else it back.
+    fn told_undeclared(&self, undeclared: UndeclaredProgram) -> Option<UndeclaredProgram> {
+        let heard = Heard::Undeclared(undeclared);
+        if (self.hand_on)(self.fresh(), &heard) {
+            return None;
+        }
+        match heard {
+            Heard::Undeclared(undeclared) => Some(undeclared),
+            _ => None,
+        }
+    }
+
+    /// Keeps `undeclared` waiting for a window, in place of its chat's (`newest`) or only where
+    /// its chat has none waiting, within [`MOST_WAITING`] chats.
+    fn keep_undeclared(&self, undeclared: UndeclaredProgram, newest: bool) {
+        use std::collections::hash_map::Entry;
+        let mut waiting = lock(&self.undeclared_waiting);
+        let full = waiting.len() >= MOST_WAITING;
+        match waiting.entry(undeclared.chat) {
+            Entry::Occupied(mut kept) if newest => {
+                kept.insert(undeclared);
+            }
+            Entry::Vacant(room) if !full => {
+                room.insert(undeclared);
+            }
+            Entry::Occupied(_) | Entry::Vacant(_) => {}
+        }
+    }
+
+    /// **A window holds this host's project now** (#10009): every login and undeclared run that
+    /// waited for one is handed on to it at once, not at some chat's next line, so a chat that
+    /// waits for the person has its Notice shown as the window opens.
+    pub fn a_window_holds(self: &Arc<Self>) {
+        self.hand_on_the_logins_that_waited();
+        self.hand_on_the_undeclared_that_waited();
+    }
+
+    /// **Hands every undeclared run that waited on to the window that hears this host again**
+    /// (#10009), once each, as [`Self::hand_on_the_logins_that_waited`] does a login: one whose
+    /// chat has gone is let go of, and one no window takes waits on, behind any newer one of its
+    /// chat's that came meanwhile.
+    fn hand_on_the_undeclared_that_waited(&self) {
+        let waited = std::mem::take(&mut *lock(&self.undeclared_waiting));
+        for (chat, undeclared) in waited {
+            if !self.still_there(chat) {
+                continue;
+            }
+            if let Some(unheard) = self.told_undeclared(undeclared) {
+                self.keep_undeclared(unheard, false);
+            }
+        }
+    }
+
     /// **Chat `chat` went** (#4374): what starts again under its number asks with no pace.
     pub fn chat_went(&self, chat: u32) {
+        // Nor is an undeclared run of the chat before told for it (#10009).
+        lock(&self.undeclared_waiting).remove(&chat);
         self.port_paced.chat_went(chat);
         self.asks_paced.chat_went(chat);
         // Its build slots end with it, whoever still holds their connections (#9561).
@@ -1733,6 +1978,8 @@ impl Heeding {
             Heard::Doing(doing) => (self.hearing.doing)(doing),
             Heard::Output(output) => (self.hearing.output)(output),
             Heard::Reason(said) => (self.hearing.reason)(said),
+            // The window takes it as it comes, ahead of this hearing: no socket line is one.
+            Heard::Committed(_) | Heard::Undeclared(_) => {}
             Heard::Permission(asked) => self.hold((link, id), asked, &reply),
             Heard::Left { of, closed } => {
                 let why = if closed { Left::Closed } else { Left::TimedOut };

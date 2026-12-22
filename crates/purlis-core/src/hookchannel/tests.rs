@@ -98,6 +98,514 @@ fn a_move_the_host_cannot_read_moves_nothing() {
     assert!(as_a_window_takes(&board).chats().next().is_none());
 }
 
+/// A project at a folder of its own whose reopen record holds `chats`
+/// ([`crate::state::kept::tests::a_record_holding`]): the records a window keeps of what a chat
+/// waits on (#2244).
+fn a_project_whose_record_holds(
+    chats: &[(u32, Option<(u32, bool)>)],
+) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    crate::reopen::write(&root, &crate::state::kept::tests::a_record_holding(chats)).unwrap();
+    (dir, root)
+}
+
+/// The host's board of the project at `root`, with `chats` opened on it by a window that has
+/// gone since, each run by this host, and what hands on a line with no window to take it.
+fn a_board_no_window_holds(
+    root: &Path,
+    chats: &[u32],
+) -> (KeptBoard, crate::hookwire::relay::HandOn) {
+    let board = KeptBoard::of_project_at(root);
+    for &chat in chats {
+        board.runs_here(chat);
+        board.moved(
+            chat,
+            serde_json::to_value(crate::state::Move::Opened {
+                reports_its_process: false,
+                conversation: None,
+                kept_from_the_window: false,
+            })
+            .unwrap(),
+        );
+    }
+    let hand_on = board.handing_on(std::sync::Arc::new(|_, _| false));
+    (board, hand_on)
+}
+
+/// Chat `chat`'s turn, begun and ended with no window there.
+fn a_turn_of(hand_on: &crate::hookwire::relay::HandOn, chat: u32) {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    hand_on(1, &Heard::Report(a_report(chat, Event::UserPromptSubmit)));
+    hand_on(2, &Heard::Report(a_report(chat, Event::Stop)));
+}
+
+#[test]
+fn with_no_window_a_turn_that_ends_while_its_task_works_is_held_and_raised_as_the_task_ends() {
+    use crate::state::State;
+    let (_dir, root) = a_project_whose_record_holds(&[(1, None), (2, Some((1, false)))]);
+    let (board, hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+
+    a_turn_of(&hand_on, 1);
+
+    let kept = as_a_window_takes(&board);
+    assert_eq!(kept.state(1), State::Waiting);
+    assert!(kept.held(1), "its task is still at work");
+    assert!(kept.needs_you().is_empty(), "{:?}", kept.needs_you());
+
+    board.ended(2, &session::Exit::Code(0));
+
+    let kept = as_a_window_takes(&board);
+    assert!(!kept.held(1));
+    assert_eq!(kept.needs_you(), [1], "nothing is left for it to wait on");
+}
+
+#[test]
+fn with_no_window_a_task_and_its_dispatcher_ending_their_turns_leave_one_for_the_person() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    let (_dir, root) = a_project_whose_record_holds(&[(1, None), (2, Some((1, false)))]);
+    let (board, hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+    hand_on(1, &Heard::Report(a_report(1, Event::UserPromptSubmit)));
+
+    // The task ends its turn without its report while its dispatcher is mid-turn, then the
+    // dispatcher ends its turn while the task still owes.
+    a_turn_of(&hand_on, 2);
+    hand_on(2, &Heard::Report(a_report(1, Event::Stop)));
+
+    let kept = as_a_window_takes(&board);
+    assert!(kept.held(1), "its task still owes");
+    assert_eq!(kept.needs_you(), [2], "the task's end is the person's");
+}
+
+#[test]
+fn with_no_window_a_task_this_host_does_not_run_holds_no_turn() {
+    let (_dir, root) = a_project_whose_record_holds(&[(1, None), (2, Some((1, false)))]);
+    let (board, hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+    // The task runs on a pool, or its vendor runs it: neither its lines nor its end reach here.
+    board.runs_here_no_more(2);
+
+    a_turn_of(&hand_on, 1);
+
+    let kept = as_a_window_takes(&board);
+    assert!(!kept.held(1));
+    assert_eq!(
+        kept.needs_you(),
+        [1],
+        "nothing here would ever end its wait"
+    );
+}
+
+/// Chat `chat`'s turn, begun and ended while a window held the project, its end held by the
+/// window for `waits`, as the window tells the host's board.
+fn a_turn_the_window_held(board: &KeptBoard, chat: u32, waits: crate::state::Waits) {
+    use crate::state::{Event, Move, Waits};
+    for (event, waits) in [
+        (Event::UserPromptSubmit, Waits::default()),
+        (Event::Stop, waits),
+    ] {
+        board.moved(
+            chat,
+            serde_json::to_value(Move::Reported {
+                report: a_report(chat, event),
+                waits,
+            })
+            .unwrap(),
+        );
+    }
+}
+
+#[test]
+fn a_turn_the_window_held_on_a_task_that_reported_as_it_went_is_the_persons_once_it_goes() {
+    use crate::state::Waits;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let mut record =
+        crate::state::kept::tests::a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    if let Some(from) = record.chats[1].from.as_mut() {
+        from.report = crate::reopen::Owed::Sent;
+    }
+    crate::reopen::write(&root, &record).unwrap();
+    let (board, _hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+    // The window held its end on the task, which reported just before the window went, and
+    // the line it would have typed the dispatcher was never typed.
+    a_turn_the_window_held(
+        &board,
+        1,
+        Waits {
+            tasks: 1,
+            line_coming: true,
+            ..Waits::default()
+        },
+    );
+    assert!(as_a_window_takes(&board).held(1));
+
+    board.window_went();
+
+    let kept = as_a_window_takes(&board);
+    assert!(!kept.held(1));
+    assert_eq!(
+        kept.needs_you(),
+        [1],
+        "the task's program still runs, and owes nothing"
+    );
+}
+
+#[test]
+fn as_the_window_goes_a_turn_held_on_a_task_still_at_work_stays_held() {
+    use crate::state::Waits;
+    let (_dir, root) = a_project_whose_record_holds(&[(1, None), (2, Some((1, false)))]);
+    let (board, _hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+    a_turn_the_window_held(
+        &board,
+        1,
+        Waits {
+            tasks: 1,
+            ..Waits::default()
+        },
+    );
+
+    board.window_went();
+
+    let kept = as_a_window_takes(&board);
+    assert!(kept.held(1), "its task still owes and runs here");
+    assert!(kept.needs_you().is_empty(), "{:?}", kept.needs_you());
+}
+
+/// A task's turn ended while the chat that dispatched it is mid-turn, with no window there: the
+/// task's end is held on its dispatcher. The project's record and the host's board for it.
+fn a_task_held_on_its_mid_turn_dispatcher()
+-> (tempfile::TempDir, KeptBoard, crate::hookwire::relay::HandOn) {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    let (dir, root) = a_project_whose_record_holds(&[(1, None), (2, Some((1, false)))]);
+    let (board, hand_on) = a_board_no_window_holds(&root, &[1, 2]);
+    hand_on(1, &Heard::Report(a_report(1, Event::UserPromptSubmit)));
+    a_turn_of(&hand_on, 2);
+    assert!(
+        as_a_window_takes(&board).held(2),
+        "its next move is its dispatcher's"
+    );
+    (dir, board, hand_on)
+}
+
+#[test]
+fn with_no_window_a_task_held_on_its_dispatcher_is_raised_as_an_error_ends_the_dispatchers_turn() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    let (_dir, board, hand_on) = a_task_held_on_its_mid_turn_dispatcher();
+
+    hand_on(3, &Heard::Report(a_report(1, Event::StopFailure)));
+
+    let kept = as_a_window_takes(&board);
+    assert!(!kept.held(2), "its dispatcher is in no turn now");
+    let mut raised = kept.needs_you();
+    raised.sort_unstable();
+    assert_eq!(raised, [1, 2]);
+}
+
+#[test]
+fn with_no_window_a_task_held_on_its_dispatcher_is_raised_as_a_clear_ends_the_dispatchers_turn() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::{Detail, Event, Started, State};
+    let (_dir, board, hand_on) = a_task_held_on_its_mid_turn_dispatcher();
+
+    hand_on(
+        3,
+        &Heard::Report(crate::hookwire::Report {
+            detail: Detail {
+                started: Started::Cleared,
+                ..Detail::default()
+            },
+            ..a_report(1, Event::SessionStart)
+        }),
+    );
+
+    let kept = as_a_window_takes(&board);
+    assert_eq!(kept.state(1), State::Waiting);
+    assert!(!kept.held(2), "its dispatcher is in no turn now");
+    assert_eq!(kept.needs_you(), [2]);
+}
+
+/// Chat `chat` opened on `board` by a window that holds the project, which takes each line
+/// handed on.
+fn a_board_a_window_holds(chat: u32) -> (KeptBoard, crate::hookwire::relay::HandOn) {
+    let board = KeptBoard::default();
+    board.moved(
+        chat,
+        serde_json::to_value(crate::state::Move::Opened {
+            reports_its_process: false,
+            conversation: None,
+            kept_from_the_window: false,
+        })
+        .unwrap(),
+    );
+    let hand_on = board.handing_on(std::sync::Arc::new(|_, _| true));
+    (board, hand_on)
+}
+
+#[test]
+fn a_refused_commit_the_window_moved_on_before_it_went_is_raised_once() {
+    use crate::hookwire::relay::Heard;
+    let (board, hand_on) = a_board_a_window_holds(1);
+    let refused = crate::hookwire::CommitRefused {
+        chat: 1,
+        commit_refused: "purlis: a token in src/lib.rs".to_owned(),
+    };
+    assert!(hand_on(7, &Heard::Refused(refused.clone())));
+    // The window raised it on its own board and said so, then went before it replied.
+    board.moved(
+        1,
+        serde_json::to_value(crate::state::Move::CommitRefused {
+            what: refused.commit_refused.clone(),
+        })
+        .unwrap(),
+    );
+
+    board.unheard(7, &Heard::Refused(refused.clone()));
+
+    assert_eq!(
+        as_a_window_takes(&board).refusals(1),
+        [refused.commit_refused]
+    );
+}
+
+#[test]
+fn a_background_turn_the_window_moved_on_before_it_went_keeps_the_persons_wait() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::{Event, Move, Waits};
+    let (board, hand_on) = a_board_a_window_holds(1);
+    a_turn_the_window_held(&board, 1, Waits::default());
+    assert_eq!(as_a_window_takes(&board).needs_you(), [1]);
+    let began = a_report(1, Event::UserPromptSubmit);
+    assert!(hand_on(7, &Heard::Report(began.clone())));
+    // A line of purlis's own began it: the person's wait holds through it.
+    board.moved(
+        1,
+        serde_json::to_value(Move::Reported {
+            report: began.clone(),
+            waits: Waits {
+                background_turn: true,
+                ..Waits::default()
+            },
+        })
+        .unwrap(),
+    );
+
+    board.unheard(7, &Heard::Report(began));
+
+    assert_eq!(as_a_window_takes(&board).needs_you(), [1]);
+}
+
+#[test]
+fn a_line_handed_on_that_the_window_never_moved_on_is_heard_here_as_it_goes() {
+    use crate::hookwire::relay::Heard;
+    let (board, hand_on) = a_board_a_window_holds(1);
+    let refused = crate::hookwire::CommitRefused {
+        chat: 1,
+        commit_refused: "purlis: a token in src/lib.rs".to_owned(),
+    };
+    assert!(hand_on(7, &Heard::Refused(refused.clone())));
+
+    board.unheard(7, &Heard::Refused(refused.clone()));
+
+    assert_eq!(
+        as_a_window_takes(&board).refusals(1),
+        [refused.commit_refused]
+    );
+}
+
+/// The window tells the host's board it made `moved` of chat `chat`.
+fn the_window_made(board: &KeptBoard, chat: u32, moved: crate::state::Move) {
+    assert!(board.moved(chat, serde_json::to_value(moved).unwrap()));
+}
+
+/// A report of chat `chat`'s, as the window moved on it with nothing to wait on.
+fn reported(chat: u32, event: crate::state::Event) -> crate::state::Move {
+    crate::state::Move::Reported {
+        report: a_report(chat, event),
+        waits: crate::state::Waits::default(),
+    }
+}
+
+/// A `Stop` the window moved on but did not reply to in time, then a second `Stop` the same in
+/// every word, handed on as the window goes and never moved on (#2244): the second is heard here,
+/// not taken for the first, so the chat does not stay running.
+#[test]
+fn a_stop_like_one_whose_reply_did_not_come_in_time_is_heard_here_as_the_window_goes() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::{Event, State};
+    let (board, hand_on) = a_board_a_window_holds(1);
+    the_window_made(&board, 1, reported(1, Event::UserPromptSubmit));
+    assert!(hand_on(7, &Heard::Report(a_report(1, Event::Stop))));
+    the_window_made(&board, 1, reported(1, Event::Stop));
+    board.unreplied(7);
+    the_window_made(&board, 1, reported(1, Event::UserPromptSubmit));
+    assert!(hand_on(8, &Heard::Report(a_report(1, Event::Stop))));
+
+    board.unheard(8, &Heard::Report(a_report(1, Event::Stop)));
+
+    assert_eq!(as_a_window_takes(&board).state(1), State::Waiting);
+}
+
+/// A refused commit the window never replied to in time, then a second the same in every word
+/// that the window moved on before it went (#2244): the move is the second's, and the refusal
+/// is raised once.
+#[test]
+fn a_move_is_not_taken_for_a_line_whose_reply_did_not_come_in_time() {
+    use crate::hookwire::relay::Heard;
+    let (board, hand_on) = a_board_a_window_holds(1);
+    let refused = crate::hookwire::CommitRefused {
+        chat: 1,
+        commit_refused: "purlis: a token in src/lib.rs".to_owned(),
+    };
+    assert!(hand_on(7, &Heard::Refused(refused.clone())));
+    board.unreplied(7);
+    assert!(hand_on(8, &Heard::Refused(refused.clone())));
+    let moved = crate::state::Move::CommitRefused {
+        what: refused.commit_refused.clone(),
+    };
+    the_window_made(&board, 1, moved);
+
+    board.unheard(8, &Heard::Refused(refused.clone()));
+
+    assert_eq!(
+        as_a_window_takes(&board).refusals(1),
+        [refused.commit_refused]
+    );
+}
+
+/// Two refused commits the same in every word wait for the window's reply, and it moves on one
+/// before it goes (#2244): whichever it is told of first, the other is heard here, and the
+/// refusal is raised twice in all, once for each.
+#[test]
+fn of_two_equal_lines_waiting_only_the_one_the_window_did_not_move_on_is_heard_here() {
+    use crate::hookwire::relay::Heard;
+    let (board, hand_on) = a_board_a_window_holds(1);
+    let refused = crate::hookwire::CommitRefused {
+        chat: 1,
+        commit_refused: "purlis: a token in src/lib.rs".to_owned(),
+    };
+    assert!(hand_on(7, &Heard::Refused(refused.clone())));
+    assert!(hand_on(8, &Heard::Refused(refused.clone())));
+    let moved = crate::state::Move::CommitRefused {
+        what: refused.commit_refused.clone(),
+    };
+    the_window_made(&board, 1, moved);
+
+    board.unheard(8, &Heard::Refused(refused.clone()));
+    board.unheard(7, &Heard::Refused(refused.clone()));
+
+    assert_eq!(
+        as_a_window_takes(&board).refusals(1),
+        [refused.commit_refused.clone(), refused.commit_refused]
+    );
+}
+
+/// A `Stop` of chat `chat` whose turn ends on a background shell of its own, whose wait lapses
+/// in an hour (#3878).
+fn a_stop_on_its_own_work(chat: u32) -> crate::hookwire::Report {
+    crate::hookwire::Report {
+        detail: crate::state::Detail {
+            own_work: crate::ownwork::Said {
+                shells: 1,
+                lapses_in: Some(3600),
+                ..crate::ownwork::Said::default()
+            },
+            ..crate::state::Detail::default()
+        },
+        ..a_report(chat, crate::state::Event::Stop)
+    }
+}
+
+/// What the host's board keeps, read without a window taking it: a window that takes it holds
+/// the project, and ends each wait on a chat's own work on time itself.
+fn as_kept_here(board: &KeptBoard) -> crate::state::Board {
+    let mut taken = crate::state::Board::new();
+    taken.keep(board.board().kept());
+    taken
+}
+
+#[test]
+fn with_no_window_a_wait_on_its_own_work_lapses_at_its_limit() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    let (board, hand_on) = a_board_no_window_holds(Path::new("/nowhere"), &[1]);
+    hand_on(1, &Heard::Report(a_report(1, Event::UserPromptSubmit)));
+    hand_on(2, &Heard::Report(a_stop_on_its_own_work(1)));
+    let kept = as_kept_here(&board);
+    let until = kept
+        .own_work(1)
+        .and_then(|work| work.until)
+        .expect("a wait with a limit");
+    assert!(kept.needs_you().is_empty(), "{:?}", kept.needs_you());
+
+    board.lapse_due(until - 1);
+    assert!(as_kept_here(&board).needs_you().is_empty());
+
+    board.lapse_due(until);
+
+    let kept = as_kept_here(&board);
+    assert!(kept.own_work(1).is_none());
+    assert_eq!(kept.needs_you(), [1]);
+}
+
+#[test]
+fn a_wait_on_its_own_work_does_not_lapse_here_while_a_window_holds_the_project() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    let (board, hand_on) = a_board_no_window_holds(Path::new("/nowhere"), &[1]);
+    hand_on(1, &Heard::Report(a_report(1, Event::UserPromptSubmit)));
+    hand_on(2, &Heard::Report(a_stop_on_its_own_work(1)));
+    let until = as_kept_here(&board)
+        .own_work(1)
+        .and_then(|work| work.until)
+        .expect("a wait with a limit");
+
+    // A window takes the board, and ends the wait on time itself.
+    let _ = board.whole();
+    board.lapse_due(until);
+    assert!(as_kept_here(&board).own_work(1).is_some());
+
+    // It goes, and the host ends the wait from then on.
+    board.window_went();
+    board.lapse_due(until);
+    assert_eq!(as_kept_here(&board).needs_you(), [1]);
+}
+
+/// A window takes a line, then goes before the hand-off returns (#2244): no window holds the
+/// project from then, though the line was taken, so the host ends each wait on a chat's own work
+/// on time.
+#[test]
+fn a_window_that_goes_as_it_takes_a_line_leaves_the_waits_on_own_work_to_the_host() {
+    use crate::hookwire::relay::Heard;
+    use crate::state::Event;
+    let (board, hand_on) = a_board_no_window_holds(Path::new("/nowhere"), &[1]);
+    hand_on(1, &Heard::Report(a_report(1, Event::UserPromptSubmit)));
+    hand_on(2, &Heard::Report(a_stop_on_its_own_work(1)));
+    let until = as_kept_here(&board)
+        .own_work(1)
+        .and_then(|work| work.until)
+        .expect("a wait with a limit");
+    let _ = board.whole();
+    let to_a_window_that_goes = board.handing_on({
+        let board = board.clone();
+        std::sync::Arc::new(move |_, _| {
+            board.window_went();
+            true
+        })
+    });
+
+    assert!(to_a_window_that_goes(
+        3,
+        &Heard::Report(a_report(1, Event::UserPromptSubmit))
+    ));
+    board.lapse_due(until);
+
+    assert_eq!(as_kept_here(&board).needs_you(), [1]);
+}
+
 /// One of every move a board makes, each named by its place here. The match names every
 /// variant with no catch-all, so a move added to the core does not compile until it is placed,
 /// and the test below fails until it is in [`one_of_every_move`].
@@ -840,4 +1348,102 @@ fn the_log_is_read_from_a_cursor_as_a_link_reads_it_and_says_where_it_ends() {
         end + after_the_end.len() as u64,
         "every line from the start"
     );
+}
+
+/// The environment a chat's start wires a forge route into, for `github.com`, with `count` as
+/// the number of git settings it says it holds.
+fn a_routed_environment(count: &str) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let helper = format!(
+        "!/somewhere/purlis {}",
+        crate::forge::gitcredential::SENTINEL_HELPER_ARG
+    );
+    [
+        (crate::forge::gitcredential::SENTINEL_ENV, "the-sentinel"),
+        ("GIT_CONFIG_COUNT", count),
+        ("GIT_CONFIG_KEY_0", "credential.https://github.com.helper"),
+        ("GIT_CONFIG_VALUE_0", helper.as_str()),
+        ("GIT_CONFIG_KEY_1", "http.https://github.com/.sslCAInfo"),
+        ("GIT_CONFIG_VALUE_1", "/somewhere/ca.pem"),
+        ("GIT_CONFIG_KEY_2", "http.https://github.com/.proxy"),
+        ("GIT_CONFIG_VALUE_2", "http://127.0.0.1:43001"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.into(), value.into()))
+    .collect()
+}
+
+/// **A runner chat's forge route is read from the environment its start was composed with**
+/// (#9923): its host's git for it goes through the chat's own proxy with its sentinel, the
+/// helper being this binary. One git cannot use is a refusal, and none is none.
+#[test]
+fn a_chats_route_is_read_from_its_start_and_one_git_cannot_use_is_refused() {
+    let routed = route_in(&a_routed_environment("3"))
+        .expect("the start wired a route")
+        .expect("a route git can use");
+    let (config, pass) = routed.parts();
+    assert!(
+        pass.iter().any(
+            |(key, value)| key == crate::forge::gitcredential::SENTINEL_ENV
+                && value == "the-sentinel"
+        ),
+        "{pass:?}"
+    );
+    assert!(
+        pass.iter()
+            .any(|(key, value)| key == "HTTPS_PROXY" && value == "http://127.0.0.1:43001"),
+        "{pass:?}"
+    );
+    let exe = std::env::current_exe().unwrap();
+    assert!(
+        config.iter().any(
+            |setting| setting.starts_with("credential.https://github.com.helper=")
+                && setting.contains(&*exe.to_string_lossy())
+        ),
+        "{config:?}"
+    );
+
+    // It says it holds a setting it does not.
+    assert!(matches!(route_in(&a_routed_environment("4")), Some(Err(_))));
+    // No sentinel: no route was wired.
+    let unrouted: Vec<_> = a_routed_environment("3")
+        .into_iter()
+        .filter(|(key, _)| key != crate::forge::gitcredential::SENTINEL_ENV)
+        .collect();
+    assert!(route_in(&unrouted).is_none());
+}
+
+/// **A route wired into a chat purlis's own wrap runs is read from what the wrap carries**
+/// (#10019): on a Linux runner every sandboxed chat runs in the wrap, which starts with the chat's
+/// environment carried under names of its own (#2460), so its host found no route in it and
+/// refused every `purlis worktree update` as having none. One git cannot use is still refused,
+/// and a carried environment with no route still has none.
+#[test]
+fn a_route_in_a_chat_purlis_wraps_is_read_from_what_its_wrap_carries() {
+    let carried = |env: Vec<(std::ffi::OsString, std::ffi::OsString)>| {
+        let mut with_the_terminal = vec![("TERM".into(), "xterm-256color".into())];
+        with_the_terminal.extend(env);
+        purlis_linux_sandbox::carried::carried(with_the_terminal)
+    };
+
+    let routed = route_in(&carried(a_routed_environment("3")))
+        .expect("the start wired a route")
+        .expect("a route git can use");
+    let (_, pass) = routed.parts();
+    assert!(
+        pass.iter().any(
+            |(key, value)| key == crate::forge::gitcredential::SENTINEL_ENV
+                && value == "the-sentinel"
+        ),
+        "{pass:?}"
+    );
+
+    assert!(matches!(
+        route_in(&carried(a_routed_environment("4"))),
+        Some(Err(_))
+    ));
+    let unrouted: Vec<_> = a_routed_environment("3")
+        .into_iter()
+        .filter(|(key, _)| key != crate::forge::gitcredential::SENTINEL_ENV)
+        .collect();
+    assert!(route_in(&carried(unrouted)).is_none());
 }

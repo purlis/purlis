@@ -196,7 +196,7 @@
       "by": ["alwaysAllowPoolTool"]
     },
     {
-      "at": "runnerdispatches.rs approved_keeping",
+      "at": "runnerdispatches.rs kept",
       "writes": "the project's dispatch grants, this machine's acceptances and nevers, and the dispatches held",
       "by": ["approveRunnerDispatchKeeping"]
     },
@@ -347,6 +347,11 @@
       "at": "sandboxing.rs allow_persona_hosts",
       "writes": "this machine's network record",
       "by": ["allowPersonaHosts"]
+    },
+    {
+      "at": "sandboxing.rs press_persona_line",
+      "writes": "this machine's network record",
+      "by": ["pressPersonaLine"]
     },
     {
       "at": "sandboxing.rs allow_project_expects",

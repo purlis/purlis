@@ -2980,16 +2980,33 @@ pub async fn lift_dispatch_never(
 /// Answers what stands now.
 // On a blocking thread ([`SETTLES`]): for everyone in the project it ends in this machine's
 // acceptance, which settles against git's history.
+//
+// Refused from a window that does not show the project: only its own window or one of its tab
+// windows writes there (#10038).
 #[tauri::command]
 #[specta::specta]
 pub async fn allow_dispatch_to_any(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     asking: String,
     level: GrantLevel,
 ) -> Result<DispatchStanding, String> {
+    crate::settings::written_from(&window, &plane)?;
+    let allow = allowing_any(&planes, plane, asking, level)?;
+    crate::answer("allow_dispatch_to_any", "allowing any persona", allow).await
+}
+
+/// [`allow_dispatch_to_any`]'s work once the window check has passed, to run off the window's
+/// thread: any persona allowed for `asking`, then what stands now.
+pub(crate) fn allowing_any(
+    planes: &Planes,
+    plane: PlaneId,
+    asking: String,
+    level: GrantLevel,
+) -> Result<impl FnOnce() -> Result<DispatchStanding, String> + Send + 'static, String> {
     let held = planes.held(&plane)?;
-    crate::answer("allow_dispatch_to_any", "allowing any persona", move || {
+    Ok(move || {
         let root = held.root();
         let personas = purlis_core::workspaces::Plane::open(root.to_path_buf())
             .personas()
@@ -3008,19 +3025,23 @@ pub async fn allow_dispatch_to_any(
         arrival_moved(&plane);
         Ok(standing_read(root, held.dispatch_grants()))
     })
-    .await
 }
 
 /// **Revoke** on Settings' list of any-persona grants: audited, then taken out. Answers what
 /// stands now.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes there (#10038).
 #[tauri::command]
 #[specta::specta]
 pub async fn revoke_dispatch_to_any(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     asking: String,
     level: GrantLevel,
 ) -> Result<DispatchStanding, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer("revoke_dispatch_to_any", ANSWERING_GRANTS, move || {
         let root = held.root();
@@ -3430,9 +3451,15 @@ const NOT_ACCEPTED_IN: &str = "purlis changed nothing: this machine never accept
 /// workspace of that name that is there now. Audited first. Answers what stands now.
 // On a blocking thread ([`SETTLES`]): widening a project grant to any workspace ends in this
 // machine's acceptance of the pair, which settles against git's history.
+//
+// Refused from a window that does not show the project: only its own window or one of its tab
+// windows writes there (#10038).
 #[tauri::command]
 #[specta::specta]
+// The window and the state are Tauri's to hand in; the rest is the window's question.
+#[allow(clippy::too_many_arguments)]
 pub async fn set_dispatch_workspace(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     asking: String,
@@ -3441,31 +3468,46 @@ pub async fn set_dispatch_workspace(
     from: Option<String>,
     to: Option<String>,
 ) -> Result<DispatchStanding, String> {
-    use dispatchwithin::Within;
-    let held = planes.held(&plane)?;
+    crate::settings::written_from(&window, &plane)?;
+    let set = setting_workspace(&planes, plane, asking, target, level, (from, to))?;
     crate::answer(
         "set_dispatch_workspace",
         "changing where the dispatch grant holds",
-        move || {
-            let root = held.root();
-            let personas = purlis_core::dispatchdormant::personas_of(root).unwrap_or_default();
-            with_ground(&held, |ground| {
-                set_workspace(
-                    held.dispatch_grants(),
-                    ground,
-                    &|name| personas.iter().any(|one| one == name),
-                    &asking,
-                    &target,
-                    dispatch_level(level)?,
-                    (&Within::of(from.as_deref()), &Within::of(to.as_deref())),
-                )
-            })?;
-            // A project grant widened to any workspace answers one that was waiting.
-            arrival_moved(&plane);
-            Ok(standing_read(root, held.dispatch_grants()))
-        },
+        set,
     )
     .await
+}
+
+/// [`set_dispatch_workspace`]'s work once the window check has passed, to run off the
+/// window's thread: the grant's workspace changed from `from` to `to`, then what stands now.
+pub(crate) fn setting_workspace(
+    planes: &Planes,
+    plane: PlaneId,
+    asking: String,
+    target: String,
+    level: GrantLevel,
+    (from, to): (Option<String>, Option<String>),
+) -> Result<impl FnOnce() -> Result<DispatchStanding, String> + Send + 'static, String> {
+    use dispatchwithin::Within;
+    let held = planes.held(&plane)?;
+    Ok(move || {
+        let root = held.root();
+        let personas = purlis_core::dispatchdormant::personas_of(root).unwrap_or_default();
+        with_ground(&held, |ground| {
+            set_workspace(
+                held.dispatch_grants(),
+                ground,
+                &|name| personas.iter().any(|one| one == name),
+                &asking,
+                &target,
+                dispatch_level(level)?,
+                (&Within::of(from.as_deref()), &Within::of(to.as_deref())),
+            )
+        })?;
+        // A project grant widened to any workspace answers one that was waiting.
+        arrival_moved(&plane);
+        Ok(standing_read(root, held.dispatch_grants()))
+    })
 }
 
 /// **Accept** on Settings' table, for a grant of the project's limited to one workspace
@@ -3775,9 +3817,13 @@ fn pair_said(pair: &Pair, within: &dispatchwithin::Within) -> String {
 // On a blocking thread ([`SETTLES`]): a grant for everyone ends in this machine's acceptance,
 // which settles against git's history, and the table it answers asks git who committed each
 // of the project's grants.
+//
+// Refused from a window that does not show the project: only its own window or one of its tab
+// windows writes there (#10038).
 #[tauri::command]
 #[specta::specta]
 pub async fn add_dispatch_grant(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     asking: String,
@@ -3785,38 +3831,47 @@ pub async fn add_dispatch_grant(
     level: GrantLevel,
     workspace: Option<String>,
 ) -> Result<DispatchGrants, String> {
+    crate::settings::written_from(&window, &plane)?;
+    let add = adding_grant(&planes, plane, (asking, target), level, workspace)?;
+    crate::answer("add_dispatch_grant", "adding the dispatch grant", add).await
+}
+
+/// [`add_dispatch_grant`]'s work once the window check has passed, to run off the window's
+/// thread: the grant of `asking` to `target` added, then the table as it is now.
+pub(crate) fn adding_grant(
+    planes: &Planes,
+    plane: PlaneId,
+    (asking, target): (String, String),
+    level: GrantLevel,
+    workspace: Option<String>,
+) -> Result<impl FnOnce() -> Result<DispatchGrants, String> + Send + 'static, String> {
     let held = planes.held(&plane)?;
-    crate::answer(
-        "add_dispatch_grant",
-        "adding the dispatch grant",
-        move || {
-            let root = held.root();
-            let personas = purlis_core::dispatchdormant::personas_of(root);
-            let known = |name: &str| {
+    Ok(move || {
+        let root = held.root();
+        let personas = purlis_core::dispatchdormant::personas_of(root);
+        let known = |name: &str| {
+            personas
+                .as_ref()
+                .is_some_and(|all| all.iter().any(|one| one == name))
+        };
+        with_ground(&held, |ground| {
+            add_grant(
+                held.dispatch_grants(),
+                ground,
                 personas
-                    .as_ref()
-                    .is_some_and(|all| all.iter().any(|one| one == name))
-            };
-            with_ground(&held, |ground| {
-                add_grant(
-                    held.dispatch_grants(),
-                    ground,
-                    personas
-                        .is_some()
-                        .then_some(&known as &dyn Fn(&str) -> bool),
-                    (&asking, &target),
-                    dispatch_level(level)?,
-                    workspace.as_deref(),
-                )
-            })?;
-            arrival_moved(&plane);
-            let open = open_ids(&held);
-            Ok(state_of(root, held.dispatch_grants(), &|id| {
-                open.contains(id)
-            }))
-        },
-    )
-    .await
+                    .is_some()
+                    .then_some(&known as &dyn Fn(&str) -> bool),
+                (&asking, &target),
+                dispatch_level(level)?,
+                workspace.as_deref(),
+            )
+        })?;
+        arrival_moved(&plane);
+        let open = open_ids(&held);
+        Ok(state_of(root, held.dispatch_grants(), &|id| {
+            open.contains(id)
+        }))
+    })
 }
 
 /// One dispatch grant, as Settings lists it.
@@ -4245,34 +4300,84 @@ pub async fn dispatch_grants(
     .await
 }
 
+/// **What Settings calls a persona's grant for a dispatch to a pool** (#9677): the id its Revoke,
+/// and Undo of the rule a kept Approve made (#9922), name.
+pub(crate) fn pool_grant_id(asking: &str, workspace: &str, pool: &str) -> String {
+    format!("pool{SEP}{asking}{SEP}{workspace}{SEP}{pool}")
+}
+
+/// **Undo of a rule a kept Approve made** (#9922), in project `held`: a chat's keep is let go,
+/// a persona's grant revoked as Revoke on Settings' list revokes it, audited. One gone already is
+/// nothing to undo. None where `grant` is neither, for another source to take away.
+pub(crate) fn revoke_kept_pool(
+    held: &crate::planes::Held,
+    grant: &str,
+) -> Option<Result<(), String>> {
+    if held.runner_dispatches().forget_kept(grant) {
+        return Some(Ok(()));
+    }
+    if !grant.starts_with(&format!("pool{SEP}")) {
+        return None;
+    }
+    let root = held.root();
+    let still = purlis_core::sandbox::local::dispatch_mine_pool(root)
+        .iter()
+        .any(|kept| pool_grant_id(&kept.asking, &kept.workspace, &kept.pool) == grant);
+    if !still {
+        return Some(Ok(()));
+    }
+    Some(revoke(
+        root,
+        held.dispatch_grants(),
+        grant,
+        &|number, audited| held.hooks().record_dispatch_grant(root, number, audited),
+    ))
+}
+
 /// **Revoke** on Settings' list of dispatch grants: the grant called `id` is audited and taken
 /// out, so the next dispatch across its pair asks again. Answers the list as it is now.
 // On a blocking thread ([`READS_HISTORY`]): the list it answers asks git who committed each of
 // the project's grants.
+//
+// Refused from a window that does not show the project: only its own window or one of its tab
+// windows writes there (#10038).
 #[tauri::command]
 #[specta::specta]
 pub async fn revoke_dispatch_grant(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     id: String,
 ) -> Result<DispatchGrants, String> {
-    let held = planes.held(&plane)?;
+    crate::settings::written_from(&window, &plane)?;
+    let revoke = revoking_grant(&planes, plane, id)?;
     crate::answer(
         "revoke_dispatch_grant",
         "revoking the dispatch grant",
-        move || {
-            let root = held.root();
-            revoke(root, held.dispatch_grants(), &id, &|number, audited| {
-                held.hooks().record_dispatch_grant(root, number, audited)
-            })?;
-            arrival_moved(&plane);
-            let open = open_ids(&held);
-            Ok(state_of(root, held.dispatch_grants(), &|id| {
-                open.contains(id)
-            }))
-        },
+        revoke,
     )
     .await
+}
+
+/// [`revoke_dispatch_grant`]'s work once the window check has passed, to run off the window's
+/// thread: the grant called `id` revoked, then the table as it is now.
+pub(crate) fn revoking_grant(
+    planes: &Planes,
+    plane: PlaneId,
+    id: String,
+) -> Result<impl FnOnce() -> Result<DispatchGrants, String> + Send + 'static, String> {
+    let held = planes.held(&plane)?;
+    Ok(move || {
+        let root = held.root();
+        revoke(root, held.dispatch_grants(), &id, &|number, audited| {
+            held.hooks().record_dispatch_grant(root, number, audited)
+        })?;
+        arrival_moved(&plane);
+        let open = open_ids(&held);
+        Ok(state_of(root, held.dispatch_grants(), &|id| {
+            open.contains(id)
+        }))
+    })
 }
 
 // ---- a teammate's grant, when it arrives (#1506) ---------------------------------------------

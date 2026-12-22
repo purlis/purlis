@@ -16,16 +16,17 @@ import {
   workspaceChips,
   workspaceInFront,
 } from "../test-strips";
+import { levelShown } from "./levels.testkit";
 
 /**
- * **A tab's menu opens Settings at that tab's level** (#1213): right-click a project, then
- * Project settings…, and Settings opens at the Project level in THAT project, brought to the
- * front; right-click a workspace, then Workspace settings…, and it opens at that workspace's
- * level. The palette's rows and the menus are the same catalogue rows
- * (D-SE23a), so each lands on the tab its menu opened rather than a second one.
+ * **A tab's menu shows Settings at that tab's level** (#1213; over the window since #10011):
+ * right-click a project, then Settings…, and Settings shows at the Project level of THAT
+ * project, brought to the front; right-click a workspace, then Settings…, and it shows at that
+ * workspace's level. The palette's rows and the menus are the same catalogue rows (D-SE23a), and
+ * none of them adds a tab.
  *
  * `SettingsWindow.test.tsx` has the project menu with one project open and nothing focused;
- * `SettingsGears.test.tsx` has the gears and the menu key. `app/e2e/specs/settings-menus.e2e.ts`
+ * `SettingsAtFocus.test.tsx` has ⌘, and the menu key. `app/e2e/specs/settings-menus.e2e.ts`
  * drives both menus from the keyboard in the built app.
  */
 
@@ -114,7 +115,9 @@ function core(planes: string[], pinned: string[] = []) {
 
 const projects = () => stripNamed("Projects");
 const tabs = () => within(stripNamed("Tabs")).queryAllByRole("tab");
-const inFront = () => tabs().find((tab) => tab.getAttribute("aria-selected") === "true");
+/** Settings, over the window. */
+const cover = () => screen.queryByRole("region", { name: "Settings" });
+const done = () => userEvent.click(screen.getByRole("button", { name: "Done" }));
 
 /** One project's tab on the strip, by the name it carries. */
 function projectTab(name: string): HTMLElement {
@@ -124,14 +127,6 @@ function projectTab(name: string): HTMLElement {
   if (!tab) throw new Error(`no project tab called ${name}`);
   return tab;
 }
-
-/** The level the Settings tab on screen is at, by its switcher. */
-const level = () =>
-  within(screen.getByRole("radiogroup", { name: /level/i }))
-    .getAllByRole("radio")
-    .find((radio) => (radio as HTMLInputElement).checked)
-    ?.closest("label")
-    ?.textContent?.trim();
 
 /** Right-clicks `on` and presses the menu's row called `row`. */
 async function fromItsMenu(on: HTMLElement, row: string) {
@@ -147,17 +142,6 @@ async function palette(typed: string) {
   await userEvent.keyboard("{Enter}");
 }
 
-/** Puts a tab other than the one in front there — Settings at You, from the palette — and
- *  answers it. */
-async function anotherInFront(): Promise<HTMLElement> {
-  const was = inFront();
-  await palette("Your settings…");
-  await waitFor(() => expect(level()).toBe("You"));
-  const now = inFront();
-  if (now === undefined || now === was) throw new Error("no other tab came to the front");
-  return now;
-}
-
 describe("a project tab's menu", () => {
   it("opens Settings at the Project level in the project right-clicked, bringing it to the front", async () => {
     core([ONE, TWO]);
@@ -168,8 +152,8 @@ describe("a project tab's menu", () => {
     await fromItsMenu(projectTab("two"), "Settings…");
 
     await waitFor(() => expect(projectTab("two")).toHaveAttribute("aria-selected", "true"));
-    await waitFor(() => expect(level()).toBe("Project"));
-    expect(inFront()).toHaveTextContent("Settings");
+    await waitFor(() => expect(levelShown()).toBe("project"));
+    expect(cover()).toBeInTheDocument();
   });
 
   it("opens the Project level while a workspace is focused, not the workspace's", async () => {
@@ -180,33 +164,24 @@ describe("a project tab's menu", () => {
 
     await fromItsMenu(projectTab("one"), "Settings…");
 
-    await waitFor(() => expect(level()).toBe("Project"));
+    await waitFor(() => expect(levelShown()).toBe("project"));
   });
 
-  it("lands on the tab the palette's Project settings… and the menu open, not a second", async () => {
+  it("shows the same Settings from the palette's Project settings… and the menu, adding no tab", async () => {
     core([ONE]);
     render(<App />);
     await findTheWorkspaces();
+    const opened = tabs().map((tab) => tab.textContent);
 
     await fromItsMenu(projectTab("one"), "Settings…");
-    await waitFor(() => expect(level()).toBe("Project"));
-    const project = inFront();
-    // Another tab in front, so a row that did nothing would leave it there.
-    const other = await anotherInFront();
-    const opened = tabs().length;
-
+    await waitFor(() => expect(levelShown()).toBe("project"));
+    await done();
     await palette("Project settings…");
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(inFront()).toBe(project));
-    expect(level()).toBe("Project");
+    await waitFor(() => expect(levelShown()).toBe("project"));
+    await done();
 
-    await userEvent.click(other);
-    expect(inFront()).toBe(other);
-    await fromItsMenu(projectTab("one"), "Settings…");
-
-    await waitFor(() => expect(inFront()).toBe(project));
-    expect(level()).toBe("Project");
-    expect(tabs()).toHaveLength(opened);
+    expect(cover()).not.toBeInTheDocument();
+    expect(tabs().map((tab) => tab.textContent)).toEqual(opened);
   });
 });
 
@@ -227,13 +202,14 @@ describe("a workspace tab's menu", () => {
 
     await fromItsMenu(tab("beta"), "Settings…");
 
-    await waitFor(() => expect(level()).toBe("Workspace"));
-    expect(inFront()).toHaveTextContent("Settings · beta");
-    // Beta is the workspace in front now.
-    expect(workspaceInFront()).toBe("beta");
+    await waitFor(() => expect(levelShown()).toBe("workspace"));
+    expect(await screen.findByText(/^The workspace beta,/)).toBeInTheDocument();
+    // The work under Settings is left as it was: alpha is still the workspace in front.
+    await done();
+    expect(workspaceInFront()).toBe("alpha");
   });
 
-  it("lands on the tab the palette's Workspace settings… and the chip's menu open, not a second", async () => {
+  it("shows the same Settings from the palette's Workspace settings… and the chip's menu", async () => {
     core([ONE]);
     render(<App />);
     await findTheWorkspaces();
@@ -243,13 +219,12 @@ describe("a workspace tab's menu", () => {
       if (chip === undefined) throw new Error("no alpha chip");
       return chip;
     });
+    const opened = tabs().map((tab) => tab.textContent);
 
     await fromItsMenu(alpha, "Settings…");
-    await waitFor(() => expect(level()).toBe("Workspace"));
-    const workspace = inFront();
-    // Another tab in front, so a row that did nothing would leave it there.
-    const other = await anotherInFront();
-    const opened = tabs().length;
+    await waitFor(() => expect(levelShown()).toBe("workspace"));
+    expect(await screen.findByText(/^The workspace alpha,/)).toBeInTheDocument();
+    await done();
 
     // One row per workspace, told apart by the note that names it.
     await userEvent.keyboard("{F2}");
@@ -260,16 +235,10 @@ describe("a workspace tab's menu", () => {
       .find((one) => one.textContent?.includes("alpha:"));
     if (row === undefined) throw new Error("no Workspace settings… row for alpha");
     await userEvent.click(row);
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(inFront()).toBe(workspace));
+    await waitFor(() => expect(levelShown()).toBe("workspace"));
+    expect(await screen.findByText(/^The workspace alpha,/)).toBeInTheDocument();
+    await done();
 
-    await userEvent.click(other);
-    expect(inFront()).toBe(other);
-    // And the chip's menu again (#2916: the gear that was on the tab is its menu's row).
-    await fromItsMenu(alpha, "Settings…");
-
-    await waitFor(() => expect(inFront()).toBe(workspace));
-    expect(inFront()).toHaveTextContent("Settings · alpha");
-    expect(tabs()).toHaveLength(opened);
+    expect(tabs().map((tab) => tab.textContent)).toEqual(opened);
   });
 });

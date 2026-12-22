@@ -361,7 +361,8 @@ jobs:
       # the repository's `rust-toolchain.toml` in its context. Built on Docker's own builder, which
       # sees the image loaded above. It is still a runner image, so it keeps the contract, and as a
       # Docker pool runs it, it builds: `tools/runner-image-dev-check.sh`. Not on a release's run:
-      # nothing publishes it yet, and the runner image a release names never waits on it.
+      # `runner-image-dev-lane.yml` builds and publishes it there, on the image this run published,
+      # so the runner image a release names never waits on it.
       - name: Build the dev-lane image on this one
         if: env.PUBLISH != 'true'
         run: |

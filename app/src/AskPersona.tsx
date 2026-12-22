@@ -143,11 +143,17 @@ export function AskPersona({
   const summary =
     said && "missing" in said
       ? said.missing
-      : stuck
-        ? "Choose where it runs."
-        : pool === undefined
-          ? undefined
-          : `Runs on pool ${pool}.`;
+      : places === undefined && unread !== undefined && trouble !== undefined
+        ? unread
+        : trouble !== undefined && name.trim() === ""
+          ? "Give the task a name."
+          : trouble !== undefined && ask.trim() === ""
+            ? "Write what to ask."
+            : stuck
+              ? "Choose where it runs."
+              : pool === undefined
+                ? undefined
+                : `Runs on pool ${pool}.`;
 
   /** Who already works where it would, for the place it is said of. */
   const [shared, setShared] = useState<{ place: string; says: string }>();
@@ -166,7 +172,9 @@ export function AskPersona({
       live = false;
     };
   }, [folderShared, folder]);
-  const ready = name.trim() !== "" && ask.trim() !== "" && word !== undefined && !stuck && !asking;
+  /** Everything an ask needs is there: until it is, Ask is disabled. */
+  const filled = name.trim() !== "" && ask.trim() !== "" && word !== undefined && !stuck;
+  const ready = filled && !asking;
   const send = () => {
     if (ready && at && runs) onAsk(name, ask, word, runsOnOf(at, runs.value));
   };
@@ -193,7 +201,14 @@ export function AskPersona({
       main={{
         children: asking ? `Asking ${persona}…` : `Ask ${persona}${onItsPool}`,
         reserve: [`Ask ${persona}${onItsPool}`, `Asking ${persona}…`],
-        isDisabled: !ready,
+        // Once a refusal has come, never disabled again (#9841): the places are read again, and
+        // a read that fails or loses the place picked would disable Ask under the focus a
+        // refusal leaves on it. It stays unavailable instead, with why in the summary.
+        isDisabled: !filled && trouble === undefined,
+        // Unavailable while it asks, never disabled: the keyboard stays on it, for a refusal
+        // (#9822), as on Restart without the sandbox's answer.
+        "aria-disabled": asking || (!filled && trouble !== undefined) || undefined,
+        "aria-busy": asking,
         onPress: send,
       }}
       summary={summary}
@@ -289,14 +304,15 @@ export function AskPersona({
           label="Repo"
           help={
             repo !== "" && repo === places.here.branch.stands_in
-              ? "Required. Cut from where this chat works in it."
-              : "Required. Cut from the branch its remote names as the default."
+              ? "Cut from where this chat works in it."
+              : "Cut from the branch its remote names as the default."
           }
           control={(ids) => (
             <Choice
               ids={ids}
               kind="select"
               value={repo}
+              required
               unset="Choose a repo"
               onValueChange={setRepo}
               options={places.here.branch.repos.map((one) => ({ value: one, label: one }))}
@@ -307,12 +323,12 @@ export function AskPersona({
       {where === "workspace" && (
         <SettingRow
           label="Workspace"
-          help={there === undefined ? "Required." : undefined}
           control={(ids) => (
             <Choice
               ids={ids}
               kind="select"
               value={workspace}
+              required
               unset="Choose a workspace"
               onValueChange={(to) => {
                 setWorkspace(to);
@@ -351,12 +367,12 @@ export function AskPersona({
       {where === "workspace" && onBranchThere && asksRepo(there) && (
         <SettingRow
           label="Repo in that workspace"
-          help="Required."
           control={(ids) => (
             <Choice
               ids={ids}
               kind="select"
               value={repoThere}
+              required
               unset="Choose a repo"
               onValueChange={setRepoThere}
               options={(there?.branch.repos ?? []).map((one) => ({ value: one, label: one }))}

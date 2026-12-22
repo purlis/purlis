@@ -105,6 +105,8 @@ type Core = {
   places?: AskPlaces | (() => AskPlaces | Promise<AskPlaces>);
   /** The core's sentence for the tasks already working at each place, by its word. */
   shared?: Record<string, string>;
+  /** Its answer to `ask_persona_chat`, where a test holds it until it says. */
+  answer?: () => Promise<number>;
 };
 
 /** A chat that works in its workspace's one repo, asking a persona with no default of its own. */
@@ -216,6 +218,7 @@ function core(now: Core) {
       if (cmd === "task_folder_shared")
         return now.shared?.[(args as { place: string }).place] ?? null;
       if (cmd === "ask_persona_chat") {
+        if (now.answer) return now.answer();
         if (now.refused !== undefined) throw new Error(now.refused);
         return 9;
       }
@@ -227,6 +230,10 @@ function core(now: Core) {
     asked: (cmd: string) => asked.filter((one) => one.cmd === cmd).map(({ args }) => args),
   };
 }
+
+/** What the dialog's footer says beside its buttons. */
+const summaryOf = (dialog: HTMLElement) =>
+  dialog.querySelector('[data-scope="dialog"][data-part="summary"]')?.textContent ?? "";
 
 async function settled() {
   await act(async () => {
@@ -469,6 +476,7 @@ describe("Ask a persona from a chat's tab", () => {
     // The pick has a second half, and nothing is sent without it.
     expect(send).toBeDisabled();
     const which = within(dialog).getByLabelText("Workspace");
+    expect(which).toHaveAccessibleDescription("Required");
     // The workspace this chat works in is not offered: there, this chat's folder is the pick.
     expect(within(which).queryByRole("option", { name: "alpha" })).toBeNull();
     await pickIn(which, "beta");
@@ -496,6 +504,11 @@ describe("Ask a persona from a chat's tab", () => {
 
     expect(send).toBeDisabled();
     expect(dialog).toHaveTextContent("Choose a repo.");
+    // The select says it must be picked, as well as the dialog (#9812).
+    // Said once: the select's, after its row's help.
+    expect(within(dialog).getByLabelText("Repo")).toHaveAccessibleDescription(
+      "Cut from the branch its remote names as the default. Required",
+    );
     await pickIn(within(dialog).getByLabelText("Repo"), "web");
     await waitFor(() => expect(send).toBeEnabled());
     await userEvent.click(send);
@@ -525,6 +538,9 @@ describe("Ask a persona from a chat's tab", () => {
     await userEvent.click(tick);
 
     expect(send).toBeDisabled();
+    expect(within(dialog).getByLabelText("Repo in that workspace")).toHaveAccessibleDescription(
+      "Required",
+    );
     await pickIn(within(dialog).getByLabelText("Repo in that workspace"), "db");
     // A branch is a folder of its own there: nobody else's is asked about.
     expect(asked("task_folder_shared").map((args) => args.place)).not.toContain(
@@ -700,6 +716,107 @@ describe("Ask a persona from a chat's tab", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
     expect(within(dialog).getByLabelText("Task name")).toHaveValue("check prod");
     expect(within(dialog).getByLabelText("What to ask")).toHaveValue("Is prod healthy?");
+  });
+
+  it("keeps the keyboard on Ask while the core works and once it refuses, and asks once (#9822)", async () => {
+    const why = "Persona 'devops' is still a draft, and a draft persona runs no chat.";
+    let refuse: (why: Error) => void = () => {};
+    const { asked } = await aStewardChat({
+      answer: () =>
+        new Promise<number>((_, reject) => {
+          refuse = reject;
+        }),
+    });
+    const { dialog, send } = await askedDevops();
+    send.focus();
+    await userEvent.keyboard("{Enter}");
+
+    // Unavailable while it asks, and not disabled: a disabled button lets go of the focus.
+    await waitFor(() => expect(send).toHaveAttribute("aria-disabled", "true"));
+    expect(send).toHaveAccessibleName("Asking devops…");
+    expect(send).not.toBeDisabled();
+    expect(send).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(asked("ask_persona_chat")).toHaveLength(1);
+    // Return in a box submits the dialog's form, which reaches Ask's press too: it sends nothing.
+    const box = within(dialog).getByLabelText("Task name");
+    box.focus();
+    await userEvent.keyboard("{Enter}");
+    await settled();
+    expect(asked("ask_persona_chat")).toHaveLength(1);
+    send.focus();
+
+    await act(async () => refuse(new Error(why)));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
+    await waitFor(() => expect(send).not.toHaveAttribute("aria-disabled"));
+    expect(send).toHaveFocus();
+  });
+
+  it("keeps the keyboard on Ask, unavailable with why, when the places cannot be read again after a refusal (#9841)", async () => {
+    const why = "Persona 'devops' is still a draft, and a draft persona runs no chat.";
+    const unread = "purlis could not read the workspaces.";
+    let refusedYet = false;
+    let readsSince = 0;
+    await aStewardChat({
+      answer: () => {
+        refusedYet = true;
+        return Promise.reject(new Error(why));
+      },
+      places: () => {
+        if (!refusedYet) return IN_A_REPO;
+        readsSince += 1;
+        throw new Error(unread);
+      },
+    });
+    const { dialog, send } = await askedDevops();
+    send.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
+    await waitFor(() => expect(readsSince).toBeGreaterThan(0));
+    await settled();
+    // The place it needs is no longer known: Ask cannot be pressed, and still holds the focus.
+    await waitFor(() => expect(send).toHaveAttribute("aria-disabled", "true"));
+    expect(send).not.toBeDisabled();
+    expect(send).toHaveFocus();
+    expect(dialog).toHaveTextContent(unread);
+  });
+
+  it("keeps the keyboard on Ask, unavailable with why, when the workspace picked is gone after a refusal (#9841)", async () => {
+    const why = "Persona 'devops' is still a draft, and a draft persona runs no chat.";
+    let refusedYet = false;
+    await aStewardChat({
+      answer: () => {
+        refusedYet = true;
+        return Promise.reject(new Error(why));
+      },
+      places: () => (refusedYet ? { ...IN_A_REPO, workspaces: [] } : IN_A_REPO),
+    });
+    const { dialog, send } = await askedDevops();
+    await userEvent.click(within(dialog).getByRole("radio", { name: "Another workspace" }));
+    await pickIn(within(dialog).getByLabelText("Workspace"), "beta");
+    send.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
+    await waitFor(() => expect(send).toHaveAttribute("aria-disabled", "true"));
+    expect(send).not.toBeDisabled();
+    expect(send).toHaveFocus();
+    expect(summaryOf(dialog)).not.toBe("");
+  });
+
+  it("says why Ask is unavailable when the name is emptied after a refusal (#9841)", async () => {
+    const why = "Persona 'devops' is still a draft, and a draft persona runs no chat.";
+    await aStewardChat({ refused: why });
+    const { dialog, send } = await askedDevops();
+    await userEvent.click(send);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
+
+    await userEvent.clear(within(dialog).getByLabelText("Task name"));
+
+    await waitFor(() => expect(send).toHaveAttribute("aria-disabled", "true"));
+    expect(send).not.toBeDisabled();
+    expect(summaryOf(dialog)).toBe("Give the task a name.");
   });
 
   it("starts nothing on Cancel", async () => {

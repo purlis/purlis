@@ -323,6 +323,7 @@ async fn answering_an_ask_is_never_served_on_the_link_even_to_the_window() {
         // One chat's Keep blocked, which refuses a connection its proxy holds (#1666).
         "keep_sandbox_block",
         "allow_persona_hosts",
+        "press_persona_line",
         // The answer to what a project declares it expects (ADR 0093): Allow, and Not now.
         "allow_project_expects",
         "decline_project_expects",

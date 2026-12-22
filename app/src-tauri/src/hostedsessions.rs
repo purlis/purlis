@@ -1778,6 +1778,72 @@ impl Connection {
     }
 }
 
+impl Connection {
+    /// Sends `command`, which the host answers with nothing to show.
+    fn phones_done(&self, command: Command) -> Result<(), String> {
+        match self.wait(LINK_WITHIN)?.call(command)? {
+            Answer::Done => Ok(()),
+            other => Err(format!(
+                "the session host answered a phone command with {other:?}"
+            )),
+        }
+    }
+
+    /// **The phones paired with this machine, their route and the pairing** (#9759, #9760).
+    pub(crate) fn phones(&self) -> Result<purlis_session_protocol::phones::PhonesNow, String> {
+        match self.wait(LINK_WITHIN)?.call(Command::Phones)? {
+            Answer::Phones(now) => Ok(*now),
+            other => Err(format!(
+                "the session host answered the paired phones with {other:?}"
+            )),
+        }
+    }
+
+    /// Takes the phone `device` out of those paired, and ends its connection.
+    pub(crate) fn remove_phone(&self, device: String) -> Result<(), String> {
+        self.phones_done(Command::RemovePhone { device })
+    }
+
+    /// Turns the route phones come in on on or off. This process plans chats too, so the port is
+    /// kept from them here as the host keeps it there.
+    pub(crate) fn set_phone_route(
+        &self,
+        on: bool,
+        network: Option<String>,
+        port: Option<u16>,
+    ) -> Result<(), String> {
+        if let (true, Some(port)) = (on, port)
+            && !purlis_core::sandbox::localport::hold_elsewhere(&[port])
+        {
+            return Err(format!(
+                "a running chat may reach port {port}, so phones cannot use it. Choose another port"
+            ));
+        }
+        self.phones_done(Command::SetRoute { on, network, port })
+    }
+
+    /// Makes a pairing code, and answers its QR code's text.
+    pub(crate) fn pair_phone(&self) -> Result<String, String> {
+        match self.wait(LINK_WITHIN)?.call(Command::PairPhone)? {
+            Answer::PairingCode(mut code) => Ok(std::mem::take(&mut code.text)),
+            other => Err(format!(
+                "the session host answered a pairing code with `{}`",
+                other.word()
+            )),
+        }
+    }
+
+    /// Pairs the phone that waits, where it shows `number`.
+    pub(crate) fn confirm_phone(&self, number: String) -> Result<(), String> {
+        self.phones_done(Command::ConfirmPhone { number })
+    }
+
+    /// Ends the live code, or the pairing that waits.
+    pub(crate) fn cancel_phone_pairing(&self) -> Result<(), String> {
+        self.phones_done(Command::CancelPairing)
+    }
+}
+
 /// What a moving chat's conversation is named by on a link (#2048).
 fn carried(chat: &crate::host::Moving, file: &str) -> purlis_host::Carried {
     purlis_host::Carried {
@@ -2371,6 +2437,8 @@ struct Shared {
     runner_down: std::sync::atomic::AtomicBool,
     /// Whether it last said it resumes a send (1.114).
     runner_resumes: std::sync::atomic::AtomicBool,
+    /// Whether it last said it records a send's cut, so a first send may be the tips (1.118).
+    runner_cuts: std::sync::atomic::AtomicBool,
     /// Whether it says it will not link to it again.
     runner_gave_up: std::sync::atomic::AtomicBool,
     /// Who is told what this link hears of the runner its host relays it to (#2496).
@@ -3589,10 +3657,13 @@ impl HostLink {
             named: None,
             left: Duration::MAX,
         };
-        self.send_code_within(project, repo, refs, checkout, bundle, whole)
+        self.send_code_within(project, repo, refs, checkout, bundle, Vec::new(), whole)
     }
 
-    /// One try of a send of a repository's code, which has `left` of its time (#9347).
+    /// One try of a send of a repository's code, which has `left` of its time (#9347). `shallow`
+    /// names the commits the bundle carries without their parents, for the runner to record first
+    /// (1.118, #9929): none but where it said it does ([`Self::cut`]).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn send_code_within(
         &self,
         project: &str,
@@ -3600,6 +3671,7 @@ impl HostLink {
         refs: Vec<session::CodeRef>,
         checkout: Option<String>,
         bundle: Option<&Path>,
+        shallow: Vec<String>,
         this: ThisTry,
     ) -> Result<Vec<session::CodeRef>, NotSent> {
         let ThisTry { named, left } = this;
@@ -3620,10 +3692,13 @@ impl HostLink {
             .named(named)
             .within_at_most(left);
         let given = held.given;
+        // What the start's progress says of its time left (#9928): this try's share of the
+        // pool's Code send time.
+        step.gives_up_within(held.within);
         self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
-                    .take_code_held(&project, &repo, transfer, refs, checkout, given)
+                    .take_code_cut(&project, &repo, transfer, refs, checkout, given, shallow)
                     .await
             })
         })
@@ -3899,6 +3974,8 @@ impl HostLink {
             Answer::Code { heads, abilities } => {
                 let resumes = abilities.contains(&session::Ability::Resumes);
                 self.shared.runner_resumes.store(resumes, Ordering::SeqCst);
+                let cuts = abilities.contains(&session::Ability::CutsShallow);
+                self.shared.runner_cuts.store(cuts, Ordering::SeqCst);
                 Ok(Some(session::HeadsHeld { heads, abilities }))
             }
             _ => Err("the runner did not say which commits it holds".to_owned()),
@@ -3908,6 +3985,16 @@ impl HostLink {
     /// Whether the runner last said it resumes a send (#9355).
     pub(crate) fn runner_resumes(&self) -> bool {
         self.shared.runner_resumes.load(Ordering::SeqCst)
+    }
+
+    /// **How a send that stands on nothing the runner holds is cut** (#9929): the tips alone where
+    /// the runner last said it records a cut, else the whole history.
+    pub(crate) fn cut(&self) -> purlis_core::codelink::Cut {
+        if self.shared.runner_cuts.load(Ordering::SeqCst) {
+            purlis_core::codelink::Cut::Tips
+        } else {
+            purlis_core::codelink::Cut::Whole
+        }
     }
 
     /// **How much the runner holds of the send `id`** (1.114), and those bytes' SHA-256. One
@@ -4138,6 +4225,20 @@ impl HostLink {
         let sent = sent.map_err(|not_sent| NotSent {
             went: went.load(Ordering::SeqCst),
             ..not_sent
+        });
+        // **The runner gave the send up at the time it was held to** (#9928): that is this pool's
+        // Longest code send, said as the limit it is, with what to raise it to, and kept for the
+        // attempt as one, never the runner's bare `out_of_time`.
+        let sent = sent.map_err(|not_sent| match late {
+            Some(hit) if not_sent.code == session::OUT_OF_TIME => NotSent {
+                why: format!(
+                    "{}. The runner said: {}",
+                    self.limit_said(hit),
+                    not_sent.why
+                ),
+                ..not_sent
+            },
+            _ => not_sent,
         });
         let also = match sent? {
             Ok(answer) => return Ok(answer),
@@ -5077,6 +5178,8 @@ fn finish_view(shared: &Shared, view: u32) {
 
 /// What the host pushes: a program's end, a view's, and its projects' hook lines.
 async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, lines: HookLines) {
+    // Whether this link said a phone has the person, which its loss takes back (#9757).
+    let mut said_at_a_phone = false;
     while let Some(told) = events.recv().await {
         match told {
             Told::Pushed(Pushed::Heard {
@@ -5210,8 +5313,93 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A message the person sent a chat from their phone (#9764): kept for the chat's next
+            // turn off the runtime, since it may type purlis's line into the chat.
+            Told::Pushed(Pushed::DeliverMessage(message)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&message.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::asks::AskOutcome;
+                    let question = message.question;
+                    let outcome = match here {
+                        Some(here) => crate::off_the_window_background(
+                            "a_message_from_a_phone",
+                            "keeping a message the person sent from their phone",
+                            move || Ok(here.deliver(&message)),
+                        )
+                        .await
+                        .unwrap_or(AskOutcome::NotKnown {}),
+                        None => AskOutcome::Gone {},
+                    };
+                    let _ = client
+                        .call(Command::MessageDelivered { question, outcome })
+                        .await;
+                });
+            }
+            // A phone's read of a chat (#9913): read and masked off the runtime, since a
+            // branch's changes are read from its clone.
+            Told::Pushed(Pushed::ReadForAPhone(read)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&read.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::phones::PhoneRead;
+                    let question = read.question;
+                    let answer = match here {
+                        Some(here) => crate::off_the_window_background(
+                            "a_read_for_a_phone",
+                            "reading what a paired phone asked to see",
+                            move || Ok(here.read_for_a_phone(&read)),
+                        )
+                        .await
+                        .unwrap_or(PhoneRead::OpenOnYourComputer {}),
+                        None => PhoneRead::Gone {},
+                    };
+                    let _ = client
+                        .call(Command::PhoneRead {
+                            question,
+                            read: answer,
+                        })
+                        .await;
+                });
+            }
+            // A phone's mark of an ask (#9757): kept in the project's records off the runtime,
+            // since it writes a file.
+            Told::Pushed(Pushed::MarkForAPhone(mark)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&mark.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::asks::AskOutcome;
+                    let question = mark.question;
+                    let outcome = match here {
+                        Some(here) => crate::off_the_window_background(
+                            "a_mark_from_a_phone",
+                            "keeping what the person marked on their phone",
+                            move || Ok(here.mark_for_a_phone(&mark)),
+                        )
+                        .await
+                        .unwrap_or(AskOutcome::NotKnown {}),
+                        None => AskOutcome::Gone {},
+                    };
+                    let _ = client
+                        .call(Command::PhoneMarked { question, outcome })
+                        .await;
+                });
+            }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
+            // The paired phones: the window asks for them where it shows them (#9758).
+            Told::Pushed(Pushed::PhonesChanged {}) => {}
+            // Whether a paired phone has the person, for the notifier's away (1.120, #9757).
+            Told::Pushed(Pushed::AtAPhone { at }) => {
+                said_at_a_phone = at;
+                crate::asknotify::at_a_phone(at);
+            }
             Told::Pushed(Pushed::StopGrade { grade }) => {
                 crate::skillgrade::stop_for_a_terminal(&grade);
             }
@@ -5256,6 +5444,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 shared.runner_down.store(true, Ordering::SeqCst);
                 // The runner that comes back is asked what it can do before it is told.
                 shared.runner_resumes.store(false, Ordering::SeqCst);
+                shared.runner_cuts.store(false, Ordering::SeqCst);
                 if key_changed || gone || refused || host_key_changed {
                     shared.runner_gave_up.store(true, Ordering::SeqCst);
                 }
@@ -5354,6 +5543,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 let _ = client.subscribe(since).await;
             }
         }
+    }
+    if said_at_a_phone {
+        crate::asknotify::at_a_phone(false);
     }
 }
 
@@ -5776,12 +5968,38 @@ impl HostedSessions {
         its_code_is_there: bool,
         workspace: Option<&str>,
     ) -> Result<(), String> {
+        self.sends_the_workspace_leaving(link, project, its_code_is_there, workspace, None)
+    }
+
+    /// [`Self::sends_the_workspace`], but for the clone `leaving` (by its name), whose branch
+    /// folder the chat stands in: that branch goes alone ([`Self::sends_the_branch_folder`]),
+    /// and the clone's own checkout does not go at all (#10018).
+    fn sends_the_workspace_leaving(
+        &self,
+        link: &Arc<HostLink>,
+        project: &str,
+        its_code_is_there: bool,
+        workspace: Option<&str>,
+        leaving: Option<&str>,
+    ) -> Result<(), String> {
         match (self.kept_on_the_runner, its_code_is_there, workspace) {
-            (true, false, Some(workspace)) => {
-                crate::runnercode::send_workspace(link, project, &self.root, workspace, &self.sent)
-            }
+            (true, false, Some(workspace)) => crate::runnercode::send_workspace(
+                link, project, &self.root, workspace, leaving, &self.sent,
+            ),
             _ => Ok(()),
         }
+    }
+
+    /// **The branch folder a chat stands in**, by its workspace, where its start is on a runner
+    /// that keeps the project: None for a chat in no branch folder.
+    fn branch_folder_of(
+        &self,
+        named: &crate::host::Named,
+    ) -> Option<(String, session::BranchFolder)> {
+        self.kept_on_the_runner
+            .then_some(named.folder.as_deref())
+            .flatten()
+            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.root, cwd))
     }
 
     /// **The branch folder a chat stands in, sent to its pool's runner** (#9608): its branch
@@ -5793,12 +6011,8 @@ impl HostedSessions {
         link: &Arc<HostLink>,
         project: &str,
         named: &crate::host::Named,
+        stands: Option<(String, session::BranchFolder)>,
     ) -> Result<Option<session::BranchFolder>, String> {
-        let stands = self
-            .kept_on_the_runner
-            .then_some(named.folder.as_deref())
-            .flatten()
-            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.root, cwd));
         let Some((workspace, folder)) = stands else {
             return Ok(None);
         };
@@ -6884,6 +7098,18 @@ impl crate::hostedasks::Host for AsksHost {
     ) -> Result<Answer, purlis_session_protocol::session::Refusal> {
         self.link.call_refused_within(command, within)
     }
+
+    fn reads_for_phones(&self) -> bool {
+        self.link.version() >= purlis_session_protocol::session::READS_FOR_PHONES
+    }
+
+    fn some_phone_paired(&self) -> bool {
+        matches!(
+            self.link
+                .call_refused_within(Command::Phones, Duration::from_secs(5)),
+            Ok(Answer::Phones(now)) if !now.phones.is_empty()
+        )
+    }
 }
 
 /// Nobody on this window is told of `project`'s saving, or asked of its turns, any more.
@@ -7408,6 +7634,17 @@ impl SessionHost for HostedSessions {
         }
     }
 
+    /// The host's id of a chat on this machine's host. None from a runner's host: a phone
+    /// reaches only this machine's (#9764).
+    fn program_of(&self, id: u32) -> Option<String> {
+        if self.kept_on_the_runner {
+            return None;
+        }
+        lock(&self.running)
+            .get(&id)
+            .map(|program| program.id.clone())
+    }
+
     /// Every chat of a pool's runner's host is that runner's: it records their turns where the
     /// link to it speaks 1.78 (#5427).
     fn records_turns_of(&self, _id: u32) -> bool {
@@ -7488,13 +7725,21 @@ impl SessionHost for HostedSessions {
             return Err(SANDBOXED_ON_A_RUNNER.to_owned());
         }
         let (link, project) = self.link_of_a_start()?;
-        self.sends_the_workspace(
+        // The clone whose branch folder the chat stands in goes as that branch alone: its own
+        // checkout, often a `main` left far behind, is no part of the chat (#10018).
+        let stands_in = self.branch_folder_of(named);
+        let leaving = stands_in
+            .as_ref()
+            .filter(|(workspace, _)| named.workspace.as_deref() == Some(workspace.as_str()))
+            .map(|(_, folder)| folder.repo.as_str());
+        self.sends_the_workspace_leaving(
             &link,
             &project,
             named.its_code_is_there,
             named.workspace.as_deref(),
+            leaving,
         )?;
-        let branch_folder = self.sends_the_branch_folder(&link, &project, named)?;
+        let branch_folder = self.sends_the_branch_folder(&link, &project, named, stands_in)?;
         let stands = branch_folder
             .as_ref()
             .map(|folder| (folder.repo.clone(), folder.branch.clone()));
@@ -7520,6 +7765,7 @@ impl SessionHost for HostedSessions {
             first_message: named.first_message.clone(),
             without_sandbox: named.without_sandbox,
             tools_allowed: named.tools_allowed.clone(),
+            tools_allowed_lines: named.tools_allowed_lines.clone(),
             plane_skills: Some(named.plane_skills),
             // Asked about where the host leaves it out, so said only where it asks this window.
             alone: if confinement.is_some() {
@@ -7953,12 +8199,16 @@ impl SessionHost for HostedSessions {
 
     fn keeps_asks_of(&self, here: Arc<dyn crate::hostedasks::AsksHere>) {
         self.asks.kept_by(here);
+        // From now on what a phone's screens show of the project is given too (#9913).
+        self.asks_moved();
     }
 
     fn asks_moved(&self) {
-        let holding = self.holding();
-        self.asks
-            .moved(move |asks| AsksHost::reached(&holding, asks));
+        let (holding, now) = (self.holding(), self.holding());
+        self.asks.moved(
+            move |asks| AsksHost::reached(&holding, asks),
+            move |asks| AsksHost::there_now(&now, asks),
+        );
     }
 
     fn answer_an_ask(&self, session: u32, ask: &str, option: &str) -> Option<Result<(), String>> {
@@ -8224,6 +8474,52 @@ impl SessionHost for HostedSessions {
                 .map_err(|why| format!("its conversation could not be kept here: {why}"))?;
         }
         Ok(came_back)
+    }
+
+    fn conversation_there(
+        &self,
+        chat: &crate::host::Moving,
+        into: &Path,
+    ) -> Result<Option<String>, String> {
+        let (link, project) = self.moving_link()?;
+        match link.fetch_conversation(&project, &carried(chat, ""), into) {
+            Ok(file) => Ok(Some(file)),
+            Err(why) if why.contains(purlis_core::conversationmove::NOTHING_TO_CARRY) => Ok(None),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// The workspace's code goes first, as a start's does: the runner keeps the conversation for
+    /// a folder it has.
+    fn keeps_conversation(
+        &self,
+        chat: &crate::host::Moving,
+        file: &str,
+        from: &Path,
+    ) -> Result<(), String> {
+        let (link, project) = self.link_moving_in()?;
+        self.sends_the_workspace(&link, &project, false, Some(&chat.workspace))?;
+        crate::runnercode::send_conversation(&link, &project, &carried(chat, file), from)
+            .map_err(|why| conversation_not_moved(&why))
+    }
+
+    fn uncommitted_there(
+        &self,
+        chat: &crate::runnerresume::Resuming,
+    ) -> Result<crate::runnerresume::Uncommitted, String> {
+        use crate::runnerresume::Uncommitted;
+        let (link, project) = self.moving_link()?;
+        Ok(match link.repos_held_within(link.proof_within()) {
+            Ok(Some((repos, unread))) => crate::runnerresume::uncommitted(
+                &self.root,
+                &crate::runnercode::held_of(repos),
+                &unread,
+                &project,
+                chat,
+            ),
+            Ok(None) => Uncommitted::NotSaid("it is too old to list what it holds".to_owned()),
+            Err(why) => return Err(why),
+        })
     }
 
     /// Saved in the session host, where this project's chats run: the window starts no worker

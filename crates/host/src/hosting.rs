@@ -52,6 +52,9 @@
 //! window is gone for a
 //! moment; the window's own stop, or every window letting go of the project, ends it.
 
+mod of_phone_reads;
+mod of_phones;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -75,8 +78,8 @@ use purlis_terminal::engine::{AlacrittyEngine, SCROLLBACK, Size};
 use purlis_terminal::session::{Session, Spec};
 use tokio::sync::mpsc;
 
-use crate::asks::Claimed;
 use crate::asks::answers::{Known, Named};
+use crate::asks::{By, Claimed};
 
 use crate::browsers::{Browser, Browsers, NoBrowsers};
 use crate::confining::{Confine, ConfinesNothing, Confining, Planned, ToConfine};
@@ -673,6 +676,11 @@ struct Inner {
     /// The time its asks and their answers are told and judged by, which never steps back. Its
     /// hold takes no other.
     asks_clock: Mutex<crate::asks::Clock>,
+    /// The phones paired with this machine (#9758): the binary's, or nothing, for a host that
+    /// pairs none, such as a runner's.
+    phones: OnceLock<Arc<crate::phones::Phones>>,
+    /// The route they come in on (#9759), with the phones.
+    route: OnceLock<Arc<crate::phones::route::Route>>,
     /// What reads a stop written elsewhere (#2190): the binary's, or nothing.
     elsewhere: OnceLock<Box<dyn StopsElsewhere>>,
     /// The stop written elsewhere the last look found: the host acts on each stop as it is
@@ -776,6 +784,11 @@ struct State {
     asked: u64,
     /// The asks the windows gave this host to hold, and who follows them (#9756).
     asks: crate::asks::Book,
+    /// The messages from phones handed to a window and not yet said of (#9764).
+    deliveries: of_phones::Deliveries,
+    /// The phones' reads handed to a window and not yet answered, and what each window says a
+    /// phone's screens show of its projects (#9913).
+    phone_reads: of_phone_reads::Reads,
     /// The window that started this host, if one did.
     window: Option<Window>,
     /// Each project being saved, at the place it is held: one saver each (#2002, #2178).
@@ -813,6 +826,16 @@ struct Subscriber {
     /// Whether its link knows a browser engine's download (1.37, #2207) and may start a
     /// browser ([`Power::Browser`]): only such a link is pushed one.
     downloads: bool,
+    /// Whether its link is told that the paired phones changed (1.116, #9758).
+    phones: bool,
+    /// Whether its link delivers a message from a phone (1.117, #9764): a window's.
+    delivers: bool,
+    /// Whether its link masks and answers a phone's read (1.119, #9913): a window's.
+    reads: bool,
+    /// Whether its link is told whether the person is at a phone (1.120, #9757): a window's.
+    at_a_phone: bool,
+    /// Whether its link keeps a phone's mark of an ask (1.120, #9757): a window's.
+    marks: bool,
 }
 
 /// A chat's confinement the host holds (#1999), whose it is, and who may act on it (#2444).
@@ -1372,6 +1395,8 @@ impl Hosting {
                 switch,
                 answers,
                 asks_clock: Mutex::new(asks_clock),
+                phones: OnceLock::new(),
+                route: OnceLock::new(),
                 elsewhere: OnceLock::new(),
                 relays: OnceLock::new(),
                 claimed: Arc::default(),
@@ -2257,21 +2282,35 @@ impl Hosting {
                 data: None,
             });
         }
-        let scope = peer.scope();
+        let outcome = self
+            .an_answer_by(By::scope(peer.scope()), chat, ask, answer, once)
+            .await;
+        Ok(Answer::AskAnswered(Box::new(outcome.into())))
+    }
+
+    /// What `answer` by `by` to an ask this host holds comes to, once: what
+    /// [`Self::answer_an_ask`] says, for whichever protocol it came in.
+    async fn an_answer_by(
+        &self,
+        by: By,
+        chat: String,
+        ask: String,
+        answer: String,
+        once: AnswerOnce,
+    ) -> AskOutcome {
+        let scope = by.scope;
         let (project, asked) = (once.project.clone(), ask.clone());
         let said = |outcome: AskOutcome| {
-            let outcome = self
-                .state()
+            self.state()
                 .asks
-                .as_it_is_now(outcome, scope, &project, &asked);
-            Ok(Answer::AskAnswered(Box::new(outcome.into())))
+                .as_it_is_now(outcome, scope, &project, &asked)
         };
         if once.store != self.inner.answers.id() {
-            return said(AskOutcome::NotKnown {});
+            return AskOutcome::NotKnown {};
         }
         let seen_at = once.seen_at.to_string();
         let words = self.inner.answers.words(&[
-            scope.word(),
+            &by.word(),
             &once.project,
             &chat,
             &ask,
@@ -2279,21 +2318,40 @@ impl Hosting {
             &answer,
             &seen_at,
         ]);
-        let claimed = self.state().asks.claim(&once.action, &words);
+        let action = once.action.clone();
+        let outcome = self
+            .worked_once(action, words, move |mut working, words| async move {
+                let came_to = working
+                    .carry_an_answer_through(&by, &chat, &ask, &answer, &once, &words)
+                    .await;
+                (working, came_to)
+            })
+            .await;
+        said(outcome)
+    }
+
+    /// **Has `work` done for `action` once at a time**, whether or not whoever asked waits: the
+    /// same action sent again meanwhile is told what the first comes to, and another under its id
+    /// is refused.
+    async fn worked_once<F, W>(&self, action: String, words: String, work: F) -> AskOutcome
+    where
+        F: FnOnce(AtWork, String) -> W + Send + 'static,
+        W: Future<Output = (AtWork, AskOutcome)> + Send + 'static,
+    {
+        let claimed = self.state().asks.claim(&action, &words);
         let mut outcome = match claimed {
-            Claimed::ForOthers => return said(another_answers_id()),
+            Claimed::ForOthers => return another_answers_id(),
             Claimed::Already(outcome) => outcome,
             Claimed::Mine(says) => {
                 let outcome = says.subscribe();
-                let mut working = AtWork {
+                let working = AtWork {
                     hosting: self.clone(),
-                    action: once.action.clone(),
+                    action,
                     taken: None,
+                    fresh: false,
                 };
                 tokio::spawn(async move {
-                    let came_to = working
-                        .carry_an_answer_through(scope, &chat, &ask, &answer, &once, &words)
-                        .await;
+                    let (working, came_to) = work(working, words).await;
                     // Its claim goes first, so whoever is told may send it again at once.
                     drop(working);
                     let _ = says.send(Some(came_to));
@@ -2305,17 +2363,33 @@ impl Hosting {
             Ok(came_to) => came_to.clone(),
             Err(_) => None,
         };
-        said(came_to.unwrap_or(AskOutcome::NotKnown {}))
+        came_to.unwrap_or(AskOutcome::NotKnown {})
     }
 
     /// Hands an accepted answer to the window its ask came from, and waits for how it ended.
-    async fn carried_by_the_window(&self, project: &str, ask: &str, answer: &str) -> AskOutcome {
-        let handed = {
+    ///
+    /// **A phone's is handed over only while the phone is paired**, under the lock its removal
+    /// takes (ADR 0136 §8), so none it was still making is carried out after that.
+    async fn carried_by_the_window(
+        &self,
+        by: &By,
+        project: &str,
+        ask: &str,
+        answer: &str,
+    ) -> AskOutcome {
+        let hand_over = || {
             let mut state = self.state();
             let state = &mut *state;
             state
                 .asks
                 .carry(project, ask, answer, &mut telling(&state.subscribers))
+        };
+        let handed = match &by.phone {
+            None => hand_over(),
+            Some(device) => match self.while_paired(device, hand_over) {
+                Some(handed) => handed,
+                None => return no_longer_paired(),
+            },
         };
         let Some((question, ended)) = handed else {
             return AskOutcome::Refused {
@@ -2583,12 +2657,18 @@ impl Hosting {
             return Err(no_such_project(&at.project));
         };
         *held.links.entry(link).or_default() += 1;
+        let channel = held.channel.clone();
         state.unheld_since.remove(&at);
         if peer.scope() == Scope::LocalUi {
             note_a_window(&mut state, link);
         }
         drop(state);
         self.inner.changed.notify_one();
+        // Told outside the hold, once the link holds it: what waited for a window is handed on
+        // to it now, not at some chat's next line (#10009).
+        if let Some(channel) = channel {
+            channel.window_holds();
+        }
         Ok(Answer::Done)
     }
 
@@ -2990,16 +3070,6 @@ impl Hosting {
         }
         // Where it runs, for a start the host composed: what its project's saver waits on.
         let cwd = spec.cwd.clone();
-        // A chat in a branch folder this host made: told before the program runs, so none of its
-        // commits is asked of the window (#9608).
-        if let (Some(channel), Some(_), Some(folder)) = (&channel, &start.branch_folder, &cwd) {
-            channel.commits_in(
-                number,
-                folder,
-                start.persona.as_deref(),
-                start.program.as_deref(),
-            );
-        }
         // Whether what it starts outside its group ends with it, kept for a crash's settling.
         let ends_strays = spec.ends_what_left_its_group;
         // How it runs sandboxed, read from what is started and the confinement that holds it
@@ -3012,6 +3082,21 @@ impl Hosting {
                 .any(|held| held.owner == Owner::Program(program.clone()));
             self.inner.compose.sandbox_of(&spec, confined)
         };
+        // A chat in a branch folder this host made: told before the program runs, so none of its
+        // commits or updates is asked of the window (#9608, #9923), and judged by the sandbox
+        // this host runs it in.
+        if let (Some(channel), Some(made), Some(folder)) = (&channel, &start.branch_folder, &cwd) {
+            channel.commits_in(&crate::InABranchFolder {
+                number,
+                folder,
+                persona: start.persona.as_deref(),
+                chat: start.program.as_deref(),
+                env: &spec.env,
+                name: made.name.as_deref(),
+                email: made.email.as_deref(),
+                sandboxed: !matches!(sandbox, session::RunSandbox::Off),
+            });
+        }
         // Starting a program opens a terminal and forks: off the runtime.
         let hosting = self.clone();
         let running = match tokio::task::spawn_blocking(move || hosting.inner.run.run(spec)).await {
@@ -4967,6 +5052,7 @@ impl session::Host for Hosting {
                 moving,
                 held,
                 waits,
+                shallow,
             } => {
                 let way = crate::code::Way::In {
                     refs,
@@ -4974,6 +5060,7 @@ impl session::Host for Hosting {
                     moving,
                     held,
                     waits,
+                    shallow,
                 };
                 self.move_code(&project, repo, transfer, way, peer).await
             }
@@ -5337,7 +5424,34 @@ impl session::Host for Hosting {
                 self.state().asks.carried(link_of(peer), question, outcome);
                 Ok(Answer::Done)
             }
+            Command::MessageDelivered { question, outcome } => {
+                self.state()
+                    .deliveries
+                    .said(link_of(peer), question, outcome);
+                Ok(Answer::Done)
+            }
+            Command::PhoneSummary { project, summary } => {
+                self.phone_summary(&project, summary, peer)
+            }
+            Command::PhoneRead { question, read } => {
+                self.state()
+                    .phone_reads
+                    .answered(link_of(peer), question, read);
+                Ok(Answer::Done)
+            }
+            Command::PhoneMarked { question, outcome } => {
+                self.state()
+                    .phone_reads
+                    .marked(link_of(peer), question, outcome);
+                Ok(Answer::Done)
+            }
             Command::FollowAsks { since } => self.follow_asks(since.as_ref(), peer),
+            Command::Phones => self.phones_now().await,
+            Command::RemovePhone { device } => self.remove_phone(device, peer.scope()).await,
+            Command::SetRoute { on, network, port } => self.set_route(on, network, port).await,
+            Command::PairPhone => self.pair_phone().await,
+            Command::ConfirmPhone { number } => self.confirm_phone(number).await,
+            Command::CancelPairing => self.cancel_pairing(),
             // It names nothing it was given on, so it is no answer to an ask as it was shown.
             Command::Answer { chat, .. } => Err(Refusal {
                 code: session::NO_SUCH_CHAT.into(),
@@ -5420,6 +5534,10 @@ impl session::Host for Hosting {
                 self.asks_now(),
                 &mut telling(&state.subscribers),
             );
+            // A message it took and did not say the end of: not known (#9764).
+            state.deliveries.link_gone(link_of(peer));
+            // A read it took and did not answer, and what it said of its projects (#9913).
+            state.phone_reads.link_gone(link_of(peer));
         }
         self.grades_of_a_link_gone(link_of(peer));
         // The last window going: what ends with its window ends first, and is gone before its
@@ -5483,7 +5601,24 @@ impl session::Host for Hosting {
                     && peer.version() >= session::KNOWS_GRADE_ASKS,
                 downloads: peer.version() >= session::KNOWS_ENGINE_DOWNLOADS
                     && peer.scope().may(Power::Browser),
+                phones: peer.version() >= session::PAIRS_PHONES && peer.scope().may(Power::Phones),
+                delivers: peer.version() >= session::DELIVERS_MESSAGES
+                    && peer.scope().may(Power::HoldAsks),
+                reads: peer.version() >= session::READS_FOR_PHONES
+                    && peer.scope().may(Power::HoldAsks),
+                at_a_phone: peer.version() >= session::TELLS_AT_A_PHONE
+                    && peer.scope().may(Power::Phones),
+                marks: peer.version() >= session::KEEPS_PHONE_MARKS
+                    && peer.scope().may(Power::HoldAsks),
             });
+            // What it is told from now on is what moved: so first, where it is not the default.
+            if peer.version() >= session::TELLS_AT_A_PHONE
+                && peer.scope().may(Power::Phones)
+                && state.phone_reads.told_at_a_phone
+                && let Some(subscribed) = state.subscribers.last()
+            {
+                let _ = subscribed.told.try_send(Pushed::AtAPhone { at: true });
+            }
             if peer.scope() == Scope::LocalUi {
                 note_a_window(&mut state, link_of(peer));
             }
@@ -5585,6 +5720,13 @@ fn a_ulid(id: &str) -> bool {
 fn another_answers_id() -> AskOutcome {
     AskOutcome::Refused {
         why: "this answer's id was used for another answer already".into(),
+    }
+}
+
+/// What an action of a phone's comes to that is paired no more.
+fn no_longer_paired() -> AskOutcome {
+    AskOutcome::Refused {
+        why: crate::phones::NO_LONGER_PAIRED.into(),
     }
 }
 
@@ -6006,6 +6148,8 @@ struct AtWork {
     action: String,
     /// The project and the ask it was taken for, until that is told how it ended.
     taken: Option<(String, String)>,
+    /// Whether this is the first this host hears of it: not one whose outcome it had kept.
+    fresh: bool,
 }
 
 impl Drop for AtWork {
@@ -6046,10 +6190,33 @@ impl AtWork {
         .await;
     }
 
+    /// Writes that work on `named` begins, durably and off the runtime.
+    async fn begin(
+        &self,
+        named: Named<'_>,
+        now: u64,
+    ) -> Result<std::io::Result<Known>, tokio::task::JoinError> {
+        let answers = Arc::clone(&self.hosting.inner.answers);
+        let (action, by, words) = (
+            named.action.to_owned(),
+            named.by.to_owned(),
+            named.words.to_owned(),
+        );
+        tokio::task::spawn_blocking(move || {
+            let named = Named {
+                action: &action,
+                by: &by,
+                words: &words,
+            };
+            answers.begin(named, now)
+        })
+        .await
+    }
+
     /// What `answer` comes to: its id is this call's alone to work on.
     async fn carry_an_answer_through(
         &mut self,
-        scope: Scope,
+        by: &By,
         chat: &str,
         ask: &str,
         answer: &str,
@@ -6057,13 +6224,14 @@ impl AtWork {
         words: &str,
     ) -> AskOutcome {
         let hosting = self.hosting.clone();
+        let by_word = by.word();
         let named = Named {
             action: &once.action,
-            by: scope.word(),
+            by: &by_word,
             words,
         };
         match hosting.inner.answers.known(named) {
-            Known::New => {}
+            Known::New => self.fresh = true,
             Known::Ended(outcome) => return outcome,
             Known::Begun => return AskOutcome::NotKnown {},
             Known::ForOthers => return another_answers_id(),
@@ -6071,7 +6239,7 @@ impl AtWork {
         let now = hosting.asks_now();
         let not_taken = {
             let mut state = hosting.state();
-            let taken = state.asks.accept(scope, chat, ask, answer, once, now);
+            let taken = state.asks.accept(by, chat, ask, answer, once, now);
             match taken {
                 Ok(()) => {
                     self.taken = Some((once.project.clone(), ask.to_owned()));
@@ -6093,21 +6261,10 @@ impl AtWork {
             return outcome;
         }
         // The id is on disk before anything is done for it.
-        let answers = Arc::clone(&hosting.inner.answers);
-        let (action, by, kept) = (once.action.clone(), scope.word(), words.to_owned());
-        let begun = tokio::task::spawn_blocking(move || {
-            let named = Named {
-                action: &action,
-                by,
-                words: &kept,
-            };
-            answers.begin(named, now)
-        })
-        .await;
-        let outcome = match begun {
+        let outcome = match self.begin(named, now).await {
             Ok(Ok(Known::New)) => {
                 hosting
-                    .carried_by_the_window(&once.project, ask, answer)
+                    .carried_by_the_window(by, &once.project, ask, answer)
                     .await
             }
             Ok(Ok(_)) | Err(_) => AskOutcome::NotKnown {},
@@ -6141,10 +6298,8 @@ mod an_answer_at_work {
         }
     }
 
-    #[tokio::test]
-    async fn work_that_panics_leaves_its_ask_and_its_id_free() {
-        let hosting = Hosting::new(crate::ComposesNothing);
-        let shown = AskShown {
+    fn an_ask() -> AskShown {
+        AskShown {
             ask: "A".into(),
             chat: 3,
             chain: Vec::new(),
@@ -6160,17 +6315,63 @@ mod an_answer_at_work {
             expires: None,
             timed_out: None,
             elicits_a_secret: false,
+        }
+    }
+
+    /// The answer is taken, and its phone is in no record by the time it would be handed over.
+    #[tokio::test]
+    async fn an_ask_taken_for_a_phone_removed_before_the_hand_over_is_the_windows_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let hosting = Hosting::new(crate::ComposesNothing).keeping_phones_in(folder.path(), "HOME");
+        let now = hosting.asks_now();
+        let held = hosting
+            .state()
+            .asks
+            .hold(1, "P", vec![an_ask()], now, &mut |_, _| true)
+            .unwrap();
+        let once = once(&held[0].digest, now);
+        let by = By {
+            phone: Some("01JB2Z3V5K7M9P1R3T5W7Y9A2A".into()),
+            ..By::scope(Scope::Phone)
         };
+        let answer = once.clone();
+        let outcome = hosting
+            .worked_once(
+                once.action.clone(),
+                "words".into(),
+                move |mut working, words| async move {
+                    let came_to = working
+                        .carry_an_answer_through(&by, "3", "A", "deny", &answer, &words)
+                        .await;
+                    (working, came_to)
+                },
+            )
+            .await;
+
+        assert_eq!(outcome, no_longer_paired());
+        assert!(!hosting.state().asks.is_being_answered("P", "A"));
+        assert_eq!(
+            hosting
+                .state()
+                .asks
+                .accept(&By::scope(Scope::LocalUi), "3", "A", "deny", &once, now),
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn work_that_panics_leaves_its_ask_and_its_id_free() {
+        let hosting = Hosting::new(crate::ComposesNothing);
         let take = |once: &AnswerOnce| {
             hosting
                 .state()
                 .asks
-                .accept(Scope::Approval, "3", "A", "deny", once, 11)
+                .accept(&By::scope(Scope::Approval), "3", "A", "deny", once, 11)
         };
         let held = hosting
             .state()
             .asks
-            .hold(1, "P", vec![shown], 10, &mut |_, _| true)
+            .hold(1, "P", vec![an_ask()], 10, &mut |_, _| true)
             .unwrap();
         let once = once(&held[0].digest, 10);
         let claimed = hosting.state().asks.claim(&once.action, "words");
@@ -6180,6 +6381,7 @@ mod an_answer_at_work {
             hosting: hosting.clone(),
             action: once.action.clone(),
             taken: Some(("P".into(), "A".into())),
+            fresh: true,
         };
 
         let ended = tokio::spawn(async move {

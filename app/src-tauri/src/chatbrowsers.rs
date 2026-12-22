@@ -14,7 +14,8 @@
 //!   asked and the chat will be told, and every later call while they have not answered says
 //!   the same and asks nothing more. The Ask is in the asks registry (`crate::asking`), so it
 //!   is on the chat's tab and in the Inbox. The answer reaches the chat on its next turn, in
-//!   `purlis_core::askoutcome`'s one line.
+//!   `purlis_core::askoutcome`'s one line, and a chat waiting for it is typed purlis's line so
+//!   that it has that turn (`crate::dispatched::ask_answered`, #10092).
 //! - **Once allowed, the chat's browser is started in the session host** with what it may reach
 //!   ([`Driver::start`]), and each act is handed on as it is ([`Driver::act`]); the host's
 //!   browser carries it out and enforces the reach. A chat has one browser by default, more on
@@ -556,6 +557,9 @@ pub struct PoolLoginWaits {
     pub since: u64,
     /// The person answered before, for the pool as it was: its definition or image changed.
     pub changed: bool,
+    /// The person opted it in, and purlis made a new seal key on this machine since, so it
+    /// cannot vouch for that opt-in (#9838). Never said as a change to the pool.
+    pub new_seal_key: bool,
 }
 
 /// **Told what becomes of a chat's browser for the event log** (#2842): under the chat of the
@@ -2915,13 +2919,14 @@ impl ChatBrowsers {
     ) -> Result<(), (String, bool)> {
         use purlis_core::poollogins::Standing;
         let pool = &bound.pool;
-        let changed = match self.pool_logins.standing(persona, identity, bound) {
+        let (changed, new_seal_key) = match self.pool_logins.standing(persona, identity, bound) {
             Standing::Allowed if !waited => return Ok(()),
             Standing::KeptOff => {
                 return Err((pool_login_kept_off_said(persona, login, pool), false));
             }
-            Standing::Allowed | Standing::Unasked => false,
-            Standing::Changed => true,
+            Standing::Allowed | Standing::Unasked => (false, false),
+            Standing::Changed => (true, false),
+            Standing::NewSealKey => (false, true),
         };
         let mut asks = self
             .pool_asks
@@ -2939,9 +2944,12 @@ impl ChatBrowsers {
                     identity: identity.to_owned(),
                     since: now,
                     changed,
+                    new_seal_key,
                 },
             );
         }
+        // A new seal key is said on the window's Ask alone (#9838): the chat is told it was
+        // asked, as of a login never answered.
         Err((pool_login_asked_said(persona, login, pool, changed), raised))
     }
 

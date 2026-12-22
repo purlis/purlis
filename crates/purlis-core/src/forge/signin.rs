@@ -505,6 +505,7 @@ impl Transport for Unechoed {
             }
             Err(NoAnswer::Timeout(why)) => Err(NoAnswer::Timeout(unechoed(&why))),
             Err(NoAnswer::Missing(why)) => Err(NoAnswer::Missing(unechoed(&why))),
+            Err(NoAnswer::Unsent(why)) => Err(NoAnswer::Unsent(unechoed(&why))),
             Err(NoAnswer::Refused(why)) => Err(NoAnswer::Refused(unechoed(&why))),
             Err(NoAnswer::HeldBack { said, reset }) => Err(NoAnswer::HeldBack {
                 said: unechoed(&said),

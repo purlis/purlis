@@ -9,6 +9,7 @@ import { anEmptyRecord, copyFixturePlane } from "../harness.js";
 import { closeProject, openThroughTheTrustQuestion } from "../opening.js";
 import { ask } from "../switching.js";
 import { ALL_WORKSPACES } from "../titleBarWorkspaces.js";
+import { leaveSettings, pressCommandComma, untilSettingsShows, untilLevel } from "../settings.js";
 
 /**
  * **Locate… re-points a remembered project that moved** (#1291's third line; NO-5 #1237 and
@@ -29,13 +30,11 @@ import { ALL_WORKSPACES } from "../titleBarWorkspaces.js";
  * than as a dialog nobody can close.
  *
  * **Its own project, copied into the run's tree**, and nothing of it left behind: one app process
- * serves the whole run, so the project is closed, its Settings tab closed by its own ×, an answer
+ * serves the whole run, so the project is closed, Settings left with Done, an answer
  * nothing used taken back, and the store's entry forgotten at the end.
  */
 
 const PROJECTS = '[data-strip="Projects"]';
-const TABS = '[data-strip="Tabs"]';
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 
 /** The name the project is remembered by: its directory's, before it moved. */
 const NAME = "located";
@@ -57,25 +56,6 @@ const moved = join(dirname(mine), `${NAME}-moved`);
 type MachineProject = { path: string; name: string; gone: string | null };
 
 const remembered = async () => (await ask<{ projects: MachineProject[] }>("this_machine")).projects;
-
-/** The level the Settings tab on screen is at, by its switcher. */
-async function levelBecomes(want: string): Promise<void> {
-  let saw = "";
-  await browser.waitUntil(
-    async () => {
-      saw = await browser.execute(
-        (selector: string) =>
-          document
-            .querySelector(`${selector} input[type="radio"]:checked`)
-            ?.closest("label")
-            ?.textContent?.trim() ?? "",
-        LEVEL,
-      );
-      return saw === want;
-    },
-    { timeout: 30_000, timeoutMsg: `Settings stayed at ${JSON.stringify(saw)}, not ${want}` },
-  );
-}
 
 describe("Locate… for a remembered project that moved", function () {
   this.timeout(180_000);
@@ -112,13 +92,7 @@ describe("Locate… for a remembered project that moved", function () {
 
   after(async () => {
     noAnswerWaits();
-    // Each Settings tab this spec opened, closed by its own ×.
-    await browser.execute((selector: string) => {
-      for (const closer of document.querySelectorAll<HTMLElement>(
-        `${selector} button[aria-label^="Close Settings"]`,
-      ))
-        closer.click();
-    }, TABS);
+    await leaveSettings();
     // Anything the window could not close is let go of in the core all the same.
     for (const plane of (await ask<string[]>("open_planes")).filter((one) => one !== first))
       await ask("close_plane", { plane });
@@ -134,16 +108,9 @@ describe("Locate… for a remembered project that moved", function () {
     expect(before?.gone).not.toBeNull();
 
     // Settings, at the You level, on This machine.
-    await browser.executeAsync((done: () => void) => {
-      void window.__TAURI__.event.emit("settings-asked").then(done, done);
-    });
-    await $(LEVEL).waitForExist({ timeout: 30_000 });
-    await browser.execute((selector: string) => {
-      [...document.querySelectorAll<HTMLElement>(`${selector} input[type="radio"]`)]
-        .find((one) => one.closest("label")?.textContent?.trim() === "You")
-        ?.click();
-    }, LEVEL);
-    await levelBecomes("You");
+    await pressCommandComma();
+    await untilSettingsShows();
+    await untilLevel("you", { pick: true });
     await $('nav[aria-label="Groups"]').$("button=This machine").click();
 
     const locate = await $(`button[aria-label="Locate ${NAME}"]`);

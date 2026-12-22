@@ -33,6 +33,7 @@ export const NOTICE_KINDS: Readonly<Record<string, NoticeKind>> = {
     many: "Forge token lines replaced by sign-in",
   },
   "forge-sign-in-needed": { one: "Forge sign-in needed", many: "Forge sign-ins needed" },
+  "undeclared-program": { one: "Undeclared program", many: "Undeclared programs" },
   "pin-dormant": { one: "Dormant workspace", many: "Dormant workspaces" },
   "chat-resumed": REOPENED,
   "chat-guessed": REOPENED,

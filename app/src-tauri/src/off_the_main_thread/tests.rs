@@ -312,11 +312,11 @@ fn every_dispatch_command_that_may_settle_against_git_answers_off_the_thread_tha
             crate::dispatchgrants::allow_dispatch,
             crate::dispatchgrants::allow_dispatch_anywhere,
             crate::dispatchgrants::accept_project_dispatch,
-            crate::dispatchgrants::allow_dispatch_to_any,
-            crate::dispatchgrants::set_dispatch_workspace,
+            allow_dispatch_to_any,
+            set_dispatch_workspace,
             crate::dispatchgrants::accept_project_dispatch_in,
             crate::dispatchgrants::give_back_dispatch,
-            crate::dispatchgrants::add_dispatch_grant,
+            add_dispatch_grant,
             crate::dispatchgrants::keep_dispatch_blocked,
         ])
         .build(tauri_context!(test = true))
@@ -414,7 +414,7 @@ fn settings_reads_of_the_dispatch_grants_ask_git_off_the_thread_that_asked() {
         .manage(planes)
         .invoke_handler(tauri::generate_handler![
             crate::dispatchgrants::dispatch_grants,
-            crate::dispatchgrants::revoke_dispatch_grant,
+            revoke_dispatch_grant,
             crate::dispatchgrants::keep_dispatch_blocked,
         ])
         .build(tauri_context!(test = true))
@@ -455,6 +455,91 @@ fn settings_reads_of_the_dispatch_grants_ask_git_off_the_thread_that_asked() {
     assert_eq!(kept.answered_on, asking);
 }
 
+/// The dispatch grant table's writes as the window asks them, past their window check
+/// (#10038): each command takes the calling window, which only the app's own runtime hands
+/// it, so these stand-ins under the same names ask what each does once the check has passed.
+#[tauri::command]
+async fn set_dispatch_workspace(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    asking: String,
+    target: String,
+    level: crate::sandboxing::GrantLevel,
+    from: Option<String>,
+    to: Option<String>,
+) -> Result<crate::dispatchgrants::DispatchStanding, String> {
+    let set = crate::dispatchgrants::setting_workspace(
+        &planes,
+        plane,
+        asking,
+        target,
+        level,
+        (from, to),
+    )?;
+    crate::answer(
+        "set_dispatch_workspace",
+        "changing where the dispatch grant holds",
+        set,
+    )
+    .await
+}
+
+/// See [`set_dispatch_workspace`].
+#[tauri::command]
+async fn allow_dispatch_to_any(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    asking: String,
+    level: crate::sandboxing::GrantLevel,
+) -> Result<crate::dispatchgrants::DispatchStanding, String> {
+    let allow = crate::dispatchgrants::allowing_any(&planes, plane, asking, level)?;
+    crate::answer("allow_dispatch_to_any", "allowing any persona", allow).await
+}
+
+/// See [`set_dispatch_workspace`].
+#[tauri::command]
+async fn add_dispatch_grant(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    asking: String,
+    target: String,
+    level: crate::sandboxing::GrantLevel,
+    workspace: Option<String>,
+) -> Result<crate::dispatchgrants::DispatchGrants, String> {
+    let add =
+        crate::dispatchgrants::adding_grant(&planes, plane, (asking, target), level, workspace)?;
+    crate::answer("add_dispatch_grant", "adding the dispatch grant", add).await
+}
+
+/// See [`set_dispatch_workspace`].
+#[tauri::command]
+async fn revoke_dispatch_grant(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    id: String,
+) -> Result<crate::dispatchgrants::DispatchGrants, String> {
+    let revoke = crate::dispatchgrants::revoking_grant(&planes, plane, id)?;
+    crate::answer(
+        "revoke_dispatch_grant",
+        "revoking the dispatch grant",
+        revoke,
+    )
+    .await
+}
+
+/// The revoke as the window asks it, past its window check (#10003): the command takes the
+/// calling window, which only the app's own runtime hands it, so this stand-in under the same
+/// name asks what it does once the check has passed.
+#[tauri::command]
+async fn revoke_sandbox_grant(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    id: String,
+) -> Result<Vec<crate::sandboxing::SandboxGrant>, String> {
+    let revoke = crate::sandboxing::revoking(&planes, plane, id)?;
+    crate::answer("revoke_sandbox_grant", "revoking a sandbox grant", revoke).await
+}
+
 #[test]
 fn settings_reads_of_the_sandbox_grants_ask_git_off_the_thread_that_asked() {
     // #1543: the Granted list names who committed each of the project's hosts, which asks
@@ -467,7 +552,7 @@ fn settings_reads_of_the_sandbox_grants_ask_git_off_the_thread_that_asked() {
         .manage(planes)
         .invoke_handler(tauri::generate_handler![
             crate::sandboxing::sandbox_grants,
-            crate::sandboxing::revoke_sandbox_grant,
+            revoke_sandbox_grant,
         ])
         .build(tauri_context!(test = true))
         .expect("the app builds");

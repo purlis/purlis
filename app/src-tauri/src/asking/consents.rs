@@ -81,6 +81,7 @@ fn of_no_chat(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
@@ -434,6 +435,9 @@ mod tests {
             waiting: false,
             cautions: None,
             refused: None,
+            hosts_allowed: None,
+            hosts_digest: None,
+            lines: None,
         }
     }
 

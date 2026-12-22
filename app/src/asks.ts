@@ -26,6 +26,7 @@ import {
   type CloneToVouch,
   type EntriesOf,
   type GrantLevel,
+  type Keep,
   type PlaneChanged,
   type Press,
   type RunGrantPress,
@@ -46,8 +47,8 @@ import { askReviewPin } from "./proposedPinOpen";
 import { proposeOldKeysRemoval } from "./oldHarnessPlugins";
 import { askOpenPoolSetup, POOL_SETUP_READY } from "./poolSetupAsked";
 import { askOpenRunnerWrite } from "./runnerWriteOpen";
-import { askOpenRunnerDispatch } from "./runnerDispatchOpen";
-import { askProfileSignIn, askSettingsLink } from "./settings/links";
+import { askProfileSignIn } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import {
   askSigningSetUp,
   setUpForgeOf,
@@ -475,6 +476,13 @@ export type RunGiven = {
   remember: RunNeedLine[];
 };
 
+/** How long a held dispatch's Approve is kept (#9677), by the option's id. */
+const KEEP_OF: Readonly<Record<string, Keep | undefined>> = {
+  approve: "once",
+  "approve-chat": "chat",
+  "approve-persona": "persona",
+};
+
 /** The press a login notice's option sends (#4595), by the option's id. */
 const PRESS_OF: Readonly<Record<string, Press | undefined>> = {
   once: "once",
@@ -511,7 +519,6 @@ export function opensItsWindow(ask: Shown, option: string): boolean {
   switch (ask.answer.via) {
     case "proposed-change":
     case "runner-write":
-    case "runner-dispatch":
       return option === "open";
     case "sign-in":
       return option === "sign-in" || option.startsWith("sign-in:");
@@ -555,6 +562,9 @@ export async function answerTaken(
   run?: RunGiven,
   /** Where a Secret ask's value is stored, where the person changed it (#5072, Change). */
   named?: { vault?: string; key?: string },
+  /** The Start the window named for a held dispatch's Approve (#9606): its steps name it, and
+   *  its card reads the step under way by it. */
+  start?: string,
 ): Promise<{
   refused: string | undefined;
   live: boolean;
@@ -640,25 +650,23 @@ export async function answerTaken(
         }
         if (option === "dismiss") return commands.dismissRunnerWrite(plane, path.id);
         break;
-      case "runner-dispatch":
-        // A chat on a pool's runner asked to start a chat on this machine. A row cuts its brief,
-        // so Open shows it whole in its own tab, where Approve is pressed; Refuse starts
-        // nothing. The chat is told which.
-        if (option === "open") {
-          askOpenRunnerDispatch(plane, path.id);
-          opened = true;
-          return { status: "ok" };
-        }
+      case "runner-dispatch": {
+        // A held open or dispatch is answered in its card (#9922), its brief whole in the
+        // card's fold: Approve once, or kept for the chat or its persona in its workspace where
+        // it names a pool (#9677); Refuse starts nothing. The chat is told which, and what
+        // Approve started, or why not, is said to the person.
         if (option === "refuse") return commands.refuseRunnerDispatch(plane, path.id);
-        // A dispatch of a chat here that names a pool is approved in its ask (#9677), once or
-        // kept for the chat or its persona in its workspace.
-        if (option === "approve")
-          return commands.approveRunnerDispatchKeeping(plane, path.id, "once");
-        if (option === "approve-chat")
-          return commands.approveRunnerDispatchKeeping(plane, path.id, "chat");
-        if (option === "approve-persona")
-          return commands.approveRunnerDispatchKeeping(plane, path.id, "persona");
-        break;
+        const keep = KEEP_OF[option];
+        if (keep === undefined) break;
+        const approved = await commands.approveRunnerDispatchKeeping(
+          plane,
+          path.id,
+          keep,
+          start ?? null,
+        );
+        if (approved.status === "ok") said = approved.data;
+        return approved.status === "ok" ? { status: "ok" } : approved;
+      }
       case "sign-in":
         // Sign in sends nothing (#2035): the project's window opens a shell tab where the core
         // types the harness's own sign-in, to the plan the option names where it names one. The
@@ -797,6 +805,18 @@ export async function answerTaken(
           return { status: "error", error: pressed.data.said };
         return { status: "ok" };
       }
+      case "pass-on":
+        // The question about a chat's tasks' sandbox (#9839): Run, pressed after its confirm, or
+        // Keep them sandboxed, each for the tasks the row listed. The core refuses an answer to a
+        // list that changed since, and the row is drawn again.
+        if (option === "run" || option === "keep") {
+          const done = await commands.answerPassOn(plane, path.root, option === "run", path.seen);
+          if (done.status === "error") return done;
+          // What the core said of it: how many tasks start, and how.
+          said = done.data;
+          return { status: "ok" };
+        }
+        break;
       case "pool-tool":
         // One run of a runner chat's declared tool (#2047): Allow this run has this desktop send
         // the tool its vault values on the pool's runner for that run alone; Keep off refuses it.
@@ -804,7 +824,8 @@ export async function answerTaken(
         // Always allow hands back what it was shown to cover, which the core holds it to.
         if (option === "always") {
           const shown = ask.options.find((one) => one.id === option)?.confirm ?? "";
-          return commands.alwaysAllowPoolTool(plane, ask.session, path.run, shown);
+          // An Allow held for this run of the app only went through, and says so (#9740).
+          return commands.alwaysAllowPoolTool(plane, ask.session, path.run, shown).then(saying);
         }
         if (option === "allow") return commands.answerPoolTool(plane, ask.session, path.run, true);
         if (option === "keep") return commands.answerPoolTool(plane, ask.session, path.run, false);
@@ -945,7 +966,11 @@ export async function answerTaken(
         // the limit is and answers the ask, and the chat goes on once a look finds it within the
         // new limit (Q261). Continue and It's fine let it go on, Stop stops it.
         if (option === RAISE_THE_BUDGET) {
-          askSettingsLink(plane, { group: "project.dispatch", setting: "project.dispatch.limits" });
+          showSettingsLink(
+            { group: "project.dispatch", setting: "project.dispatch.limits" },
+            plane,
+            { plane, chat: ask.session },
+          );
           opened = true;
         }
         return commands.answerPause(plane, ask.session, option);

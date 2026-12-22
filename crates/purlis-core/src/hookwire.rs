@@ -1738,6 +1738,35 @@ pub enum Ask {
     /// diagnostics` asks in a chat. The app answers [`Answer::PoolStandings`], as it answers
     /// [`Ask::PoolStatus`] for each pool. No ticket: it reads.
     PoolStandings(PoolStandingsAsk),
+    /// **This sandboxed chat's word that it read a vault in its own process** (#9897): a
+    /// `secret exec` that no app took for it, so the chat's own process read the vault, which
+    /// its sandbox may deny. The app writes one line in its log, as the chat's claim, under its
+    /// own record of the chat, naming the vault, those of the key names the vault holds (and how
+    /// many others there were) and whether the chat's persona may use that vault, and nothing
+    /// else. It answers [`Answer::Said`] with no lines.
+    /// No ticket, for a record's reason: it changes nothing but the app's log.
+    VaultReadHere(VaultReadHereAsk),
+}
+
+/// **The most key names one [`VaultReadHereAsk`] may carry** (#9897): the app refuses a line
+/// with more, so a chat cannot fill its log through one. A boundary, never raised: a `secret
+/// exec` that hands over more keys than this is told in its first ones.
+pub const A_READ_HERE_NAMES_AT_MOST: usize = 64;
+
+/// **A sandboxed chat's word that it read a vault in its own process** ([`Ask::VaultReadHere`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultReadHereAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The vault, as the command named it.
+    pub vault: String,
+    /// The keys the command named, sorted, once each: only names that pass the key-name rule
+    /// (`secrets::needs::is_key`, at most its `MOST_KEY_BYTES`), at most
+    /// [`A_READ_HERE_NAMES_AT_MOST`] of them. What the chat typed for a key, so a value typed
+    /// there can pass that rule: the app names only those the vault holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
 }
 
 /// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
@@ -2830,6 +2859,12 @@ pub enum Answer {
     /// put it. Nothing has started; the person approves or refuses it in the window. `to` is the
     /// persona it is for.
     HeldToMove { to: String, runs_on: String },
+    /// **Held for the person's answer on the sandbox** (#7612 part 2; ADR 0067 §7 as amended
+    /// 2026-12-18): the asking chat runs without the sandbox, the person started it so, and the
+    /// task is for its own persona, so the person is asked once whether its tasks of `to` run
+    /// without the sandbox too. Nothing has started. It starts on their answer, or sandboxed once
+    /// nobody has answered for [`crate::sandbox::passon::WAITS_FOR`].
+    HeldForTheSandbox { to: String },
 }
 
 /// How long a ticket lives unspent.
@@ -3044,6 +3079,7 @@ impl Ask {
             Self::Prerequisites(asked) => asked.chat,
             Self::PoolStatus(asked) => asked.chat,
             Self::PoolStandings(asked) => asked.chat,
+            Self::VaultReadHere(read) => read.chat,
         }
     }
 }
@@ -3152,6 +3188,49 @@ pub struct CommitRefused {
 /// only an `Ok` is told to the hook as taken, so a line the host could not record is spooled
 /// (FD-30).
 pub type Refused = Box<dyn Fn(CommitRefused) -> std::io::Result<()> + Send + Sync + 'static>;
+
+/// **A runner's host made a commit for a chat it composed in a branch folder** (#9796): a prompt
+/// to fetch, with the chat still open, and no more. It names no commit, branch or folder, since
+/// the window takes none of them from a runner: what came is what its own fetch brought.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommitMade {
+    /// The app's number for the chat it was made for.
+    pub chat: u32,
+}
+
+/// **A runner's host refused a chat's `secret exec` of a program its persona does not declare**
+/// (#9736): what the window needs to show the line that would declare it, and no more. It never
+/// carries a value: a run refused here was sent none, and the command's own words beyond the
+/// program's name (its arguments) are left out.
+///
+/// **The runner's word, and only that.** The window takes the persona from its own record of the
+/// chat, checks every field by the rules a declaration is read with, and builds the line itself
+/// ([`crate::settings::declaring`]); nothing here is shown as it came. It buys at most one Notice,
+/// on the chat's own pane, and the chat must be one that runs on the host that sent it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UndeclaredProgram {
+    /// The app's number for the chat whose run was refused.
+    pub chat: u32,
+    /// The persona whose tools its host read, as that host has it.
+    pub persona: String,
+    /// The program's file name, as the command named it.
+    pub program: String,
+    /// The vault the command asked for.
+    pub vault: String,
+    /// Each value the command asked to be handed, by its variable and key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<HandOver>,
+}
+
+/// **One value a refused command asked for** ([`UndeclaredProgram`]): the variable, the vault's key
+/// and how it is handed (`env` or `file`). Names only.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HandOver {
+    pub var: String,
+    pub key: String,
+    /// `env` or `file`, as a declaration's `as` spells it.
+    pub handed: String,
+}
 
 /// A tool hook ran: what the host's event log records of it (FD-9, #649).
 ///

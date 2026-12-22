@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, type RefObject } from "react";
-import { settingsLevelOf, type ViewRef } from "../tabs";
+import { widensReach } from "./catalogue";
 import {
   focusedSetting,
   linkedControl,
+  linkedGroup,
   linkedSetting,
-  settingsPlace,
   type LinkedControl,
 } from "./links";
 import { reveal } from "../ui/reveal";
@@ -15,11 +15,14 @@ import { reveal } from "../ui/reveal";
 /**
  * **The keyboard goes into Settings on every way in** (#1206; the spec on #558, user story 32).
  * The palette's Settings…, `⌘,` and the app menu's, the quiet gears, a link from a doctor row
- * or a notice, and the level switcher moving the tab to another level all open the Settings tab
- * — or bring forward the one already open — and each leaves the keyboard **on the group nav's
- * current group**: the one way in a keyboard user has to every group of the level, one arrow
- * key from the next. A link that names one setting puts it on that setting's control instead
- * (NO-7), which is inside the tab too.
+ * or a notice all open the Settings tab — or bring forward the one already open — and each
+ * leaves the keyboard **on Settings' own heading** as it covers the window (#10000, spec #9987
+ * story 81), or on the group nav's current group where Settings is drawn on its own. A level
+ * picked on the level switcher, by click or key, is no way in: the keyboard stays on the
+ * switcher (R3). A link that names one setting puts it on that
+ * setting's control instead (NO-7), unless the setting widens what chats may reach
+ * (`catalogue.widensReach`): then on its group's heading, so the next key press never lands on
+ * such a control.
  *
  * **Asked, then landed.** A way in asks for it ({@link enterSettings}) with the place the tab is
  * remembered at (`links.settingsPlace`); the tab at that place lands it once it is drawn
@@ -40,6 +43,18 @@ import { reveal } from "../ui/reveal";
  * — the one the way in brought forward — takes it; with neither focused, the first one opened.
  */
 
+/** What Settings' own heading is marked with, where a way in that names no setting lands. */
+export const SETTINGS_HEADING = "data-settings-heading";
+
+/** Settings' own heading, in the cover `root` is drawn in; none where it is drawn on its own. */
+function settingsHeadingOver(root: HTMLElement): HTMLElement | undefined {
+  for (let at = root.parentElement; at !== null; at = at.parentElement) {
+    const heading = at.querySelector<HTMLElement>(`[${SETTINGS_HEADING}]`);
+    if (heading !== null) return heading;
+  }
+  return undefined;
+}
+
 /** How long a way in waits for its tab to take the keyboard before it is dropped. */
 export const PATIENCE = 2000;
 /**
@@ -59,14 +74,6 @@ type Taker = { take: () => boolean; inFront: () => boolean };
 let asked: { place: string; until: number; landed: boolean } | undefined;
 let again: ReturnType<typeof setTimeout> | undefined;
 const takers = new Map<string, Set<Taker>>();
-
-/** The place Settings at `view` is remembered at, in the project `plane`; `undefined` for a
- *  view that is not a Settings tab. */
-export function placeOfView(view: ViewRef, plane?: string): string | undefined {
-  const level = settingsLevelOf(view);
-  if (level === undefined) return undefined;
-  return settingsPlace(level, plane, level === "workspace" ? view.key : undefined);
-}
 
 /** A way into Settings at `place` was taken: the tab there takes the keyboard once it can. */
 export function enterSettings(place: string): void {
@@ -185,6 +192,20 @@ export function landOnTheSetting(place: string, holder: HTMLElement | null): boo
     }
     return false;
   }
+  // **A setting that widens what chats may reach** (#10000, spec #9987 § Keys and focus): the
+  // keyboard goes to its group's heading, so the next key press never lands on the control.
+  const group = linkedGroup(place);
+  if (group !== undefined && widensReach(group)) {
+    const page = row.closest(".ui-setting-page");
+    const heading = document.getElementById(page?.getAttribute("aria-labelledby") ?? "");
+    if (heading !== null && heading !== document.activeElement) {
+      row.scrollIntoView?.({ block: "nearest" });
+      heading.focus({ preventScroll: true });
+    }
+    const landed = heading !== null && heading === document.activeElement;
+    if (landed) focusedSetting(place);
+    return landed;
+  }
   // A row with nothing to focus is as near as the link can land.
   if (control === null) {
     focusedSetting(place);
@@ -248,6 +269,13 @@ export function useEnteringFocus(place: string, holder: RefObject<HTMLElement | 
       const onTheSetting = landOnTheSetting(place, root);
       if (onTheSetting !== undefined) return onTheSetting;
       if (root.contains(document.activeElement)) return true;
+      // **Settings' own heading**, where it covers the window (#10000, story 81); the nav's
+      // current group where it is drawn on its own.
+      const heading = settingsHeadingOver(root);
+      if (heading !== undefined) {
+        heading.focus({ preventScroll: true });
+        return heading === document.activeElement;
+      }
       const nav = root.querySelector<HTMLElement>(".ui-settings-nav");
       const target =
         nav?.querySelector<HTMLElement>('[aria-current="page"]') ??

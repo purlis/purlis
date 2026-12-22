@@ -635,12 +635,32 @@ pub struct Known {
 /// One persona whose hosts you allowed on this machine (#1362): its name, the digest of what
 /// the Notice showed you, and whether that has been seen to change since — after which it
 /// grants nothing, even should the list come back (D-1362-13).
+///
+/// **Two shapes** (#10138, spec #10133). Kept before tool lines had states of their own,
+/// `lines` is absent and `digest` is of the persona's hosts and tools together
+/// ([`super::persona::digest_of`]): while it matches, every line reads as allowed. Kept since,
+/// `lines` is present, `digest` and `changed` are of its hosts alone
+/// ([`super::persona::digest`]), and each tool line has a state of its own, bound to that line
+/// ([`super::persona::line_digest`]). A line with no entry waits.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PersonaHostsAllowed {
     pub persona: String,
     pub digest: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<PersonaLineKept>>,
+}
+
+/// **One tool line's state, as this machine keeps it** (#10138): allowed, or with `refused`
+/// refused, for the line whose digest is `digest` ([`super::persona::line_digest`]). A line
+/// changed since has another digest, and waits.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PersonaLineKept {
+    pub tool: String,
+    pub digest: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
 }
 
 /// One persona whose chats' browser you allowed always (#2241), and what it reaches: this
@@ -1590,7 +1610,9 @@ pub fn broken_by_a_new_key(root: &Path) -> bool {
 /// to press again: the old key goes last.
 pub fn renew_seal_key() -> io::Result<bool> {
     let [live, whole] = crate::dispatchnever::ANCHOR_KINDS;
-    crate::secrets::seal::renew_key(&[POLICY_KIND, live, whole]).map_err(io::Error::other)
+    // The kept pool answers too, so each says why it asks again (#9741).
+    let pools = crate::poollogins::ANCHOR_KIND;
+    crate::secrets::seal::renew_key(&[POLICY_KIND, live, whole, pools]).map_err(io::Error::other)
 }
 
 /// [`mark_sealed`] where a seal has just been read and verified with the key, so a plane sealed
@@ -2521,12 +2543,14 @@ pub fn allowed_persona_hosts(root: &Path) -> Vec<PersonaHostsAllowed> {
     read(root).persona_hosts_mine
 }
 
-/// Marks your Allow of `persona`'s hosts as one whose list has changed since: it grants
-/// nothing from now on, and stays listed, with Revoke, until it is allowed anew or revoked.
-pub fn persona_hosts_changed(root: &Path, persona: &str) -> io::Result<()> {
+/// Marks your Allow of `persona`'s hosts, kept as `digest`, as one whose list has changed
+/// since: it grants nothing from now on, and stays listed, with Revoke, until it is allowed anew
+/// or revoked. An Allow kept since as another digest, a press made after the read that judged
+/// it, is left as it is.
+pub fn persona_hosts_changed(root: &Path, persona: &str, digest: &str) -> io::Result<()> {
     change(root, |held| {
         for one in &mut held.persona_hosts_mine {
-            if one.persona == persona {
+            if one.persona == persona && one.digest == digest {
                 one.changed = true;
             }
         }
@@ -2544,7 +2568,58 @@ pub fn allow_persona_hosts(root: &Path, persona: &str, digest: &str) -> io::Resu
             persona: persona.to_owned(),
             digest: digest.to_owned(),
             changed: false,
+            lines: None,
         });
+    })
+}
+
+/// **Changes your Allow of `persona`'s hosts and tool lines as it stands** (#10138), in one
+/// read and write under the file's lock: `how` is given the Allow kept for it now, if any, and
+/// answers what to keep in its place, or `None` to leave it as it is. So a write never rebuilds
+/// the entry from an earlier read, and a press made in between is never lost or undone. Answers
+/// whether it wrote. The window's press alone, through [`super::persona::keep_line`],
+/// [`super::persona::keep_hosts`] or [`super::persona::allow_all`], and a judged read's carry-over
+/// of the same consent; never a chat (a sandboxed chat cannot write this file, and no line on the
+/// hook channel reaches this).
+pub fn edit_persona_allow(
+    root: &Path,
+    persona: &str,
+    how: impl FnOnce(Option<&PersonaHostsAllowed>) -> Option<PersonaHostsAllowed>,
+) -> io::Result<bool> {
+    let mut wrote = false;
+    change(root, |held| {
+        let at = held
+            .persona_hosts_mine
+            .iter()
+            .position(|one| one.persona == persona);
+        let Some(kept) = how(at.map(|at| &held.persona_hosts_mine[at])) else {
+            return;
+        };
+        held.persona_hosts_mine.retain(|one| one.persona != persona);
+        held.persona_hosts_mine.push(kept);
+        wrote = true;
+    })?;
+    Ok(wrote)
+}
+
+/// **Drops the states kept for `persona`'s tool lines in `gone`** (#10138), each a line's name
+/// and the digest it was kept as: a line taken out of the project's file, or changed since, so
+/// that it waits, and a line put back later is asked about again. A state kept since as another
+/// digest, a press made after the read that judged it, stays. An Allow kept in the shape before
+/// lines is left as it is.
+pub fn drop_persona_lines(root: &Path, persona: &str, gone: &[(String, String)]) -> io::Result<()> {
+    change(root, |held| {
+        for one in &mut held.persona_hosts_mine {
+            if one.persona == persona
+                && let Some(lines) = &mut one.lines
+            {
+                lines.retain(|line| {
+                    !gone
+                        .iter()
+                        .any(|(tool, digest)| *tool == line.tool && *digest == line.digest)
+                });
+            }
+        }
     })
 }
 

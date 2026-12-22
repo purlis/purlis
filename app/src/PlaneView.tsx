@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useShowAskedVault } from "./vaultBoxAsk";
+import { retryFollowsRestart, retryRestartRefused } from "./settings/retry";
 import { SigningSetupAsked } from "./SigningRefusal";
 import {
   memo,
@@ -234,7 +235,6 @@ import {
 import { useRemoveWorkspaceAsked } from "./removeWorkspaceAsk";
 import { useOpenProposalAsked } from "./proposedChangeOpen";
 import { useOpenRunnerWriteAsked } from "./runnerWriteOpen";
-import { useOpenRunnerDispatchAsked } from "./runnerDispatchOpen";
 import { BROWSER_ASK_ENDED, useOpenBrowserAsked } from "./browserNeedsYou";
 import { usePlaneUpdated } from "./PlaneUpdated";
 import { useHarnessCards } from "./harnessCards";
@@ -271,6 +271,7 @@ import { FinishRowWays } from "./BlockWaysOut";
 import { openTheChatLogOf } from "./chatLog";
 import { taskBlockGroups, whoseOf, withoutGrouped, type TaskBlockGroup } from "./taskAsks";
 import { TaskBlocksAnswered, TaskBlocksNotice } from "./TaskBlocksNotice";
+import { asksThePerson, PassOnNotice, passOnRow, passOnSaid, usePassOn } from "./PassOnNotice";
 import {
   chatArrived,
   clonesRefused,
@@ -385,11 +386,7 @@ import {
   POOL_SETUP_VIEW,
   SAVING_VIEW,
   LICENCES_VIEW,
-  SETTINGS_TAB_TITLE,
-  settingsView,
-  viewNamedNow,
-  workspaceSettingsTitle,
-  workspaceSettingsView,
+  goneWithItsLaunch,
   viewKey,
   pinsOf,
   selectTab,
@@ -721,22 +718,18 @@ import {
 } from "./narrowing";
 import { focusStands } from "./Cockpit";
 import {
-  landing,
-  linkToGroup,
   PROFILE_SIGN_IN,
   PROFILE_SIGN_OUT,
   SETTINGS_ACTION,
-  SETTINGS_LINK,
   THEME_CHAT,
   askThemeChat,
   type ProfileSignInAsk,
   type ProfileSignOutAsk,
   type SettingsActionAsk,
   type SettingsLink,
-  type SettingsLinkAsk,
   type ThemeChatAsk,
 } from "./settings/links";
-import { enterSettings, placeOfView } from "./settings/entering";
+import { showSettings, showSettingsLink } from "./settings/show";
 import { onceTheKeyboardIsBack } from "./keyboardBack";
 import { SessionOffersLent } from "./sessionOffers";
 import { askSkillChat, SKILL_CHAT, useSkillDrafts, type SkillChatAsk } from "./skillDraftAsks";
@@ -1007,15 +1000,11 @@ export const PlaneView = memo(function PlaneView({
   contributed: surveyedPanels = NONE,
   views: surveyedViews = NONE,
   commands: surveyedCommands = NONE,
-  settingsAsked,
   savingAsked,
   poolSetupAsked,
   licencesAsked,
   focusMode = false,
   tabWindow,
-  settingsTabAsked,
-  settingsLinkAsked,
-  yourSettingsAsked,
   firstChatAsked,
   shellAsked,
   fileAsked,
@@ -1074,10 +1063,8 @@ export const PlaneView = memo(function PlaneView({
   /** The palette commands approved extensions add (charter-app#341), the window's for the same
    *  reason, and filtered here by what this project has on, as the views are. */
   commands?: readonly ExtensionCommand[];
-  /** A count that goes up each time the window is asked for THIS project's Settings tab at the
-   *  Project level (`WindowDoing.openSettings`, SE-19); `undefined` until it is. */
-  settingsAsked?: number;
-  /** The same, for THIS project's Saving tab (`WindowDoing.openSaving`, charter-app#294). */
+  /** A count that goes up each time the window is asked for THIS project's Saving tab
+   *  (`WindowDoing.openSaving`, charter-app#294); `undefined` until it is. */
   savingAsked?: number;
   /** The same, for the Pool setup tab (spec #4469). */
   poolSetupAsked?: number;
@@ -1092,14 +1079,6 @@ export const PlaneView = memo(function PlaneView({
    * window's to announce. Absent in the project window.
    */
   tabWindow?: number;
-  /** The same, for the Settings tab (`WindowDoing.openSettingsTab`, SE-16): a count that goes
-   *  up each time the window asks for it on THIS project's strip. */
-  settingsTabAsked?: number;
-  /** A link into a Settings group the window followed (SE-22), once per `at`: Settings opens
-   *  at the link's level and group on THIS project's strip. */
-  settingsLinkAsked?: { link: SettingsLink; at: number };
-  /** The same, for the Settings tab at the You level (`WindowDoing.openYourSettings`, SE-23). */
-  yourSettingsAsked?: number;
   /** A file ⌘P found in THIS project (FM-7), opened in its file tab once per `at`; with a
    *  `line`, a jump to it (a search hit, FM-8), opened in the branch's file tab at that line. */
   fileAsked?: { place: Place; path: string; line?: number; at: number };
@@ -2128,11 +2107,11 @@ export const PlaneView = memo(function PlaneView({
           : { name: chat.name, who: whoOf(chat.persona, chat.harness), label: chat.label };
       },
       view: (view, title) => {
-        const now = viewNamedNow(view, title);
-        const studio = isSkillStudio(now.view) || studioOfSkillTab(now.view) !== undefined;
+        if (goneWithItsLaunch(view)) return undefined;
+        const studio = isSkillStudio(view) || studioOfSkillTab(view) !== undefined;
         return {
-          view: studioPutBack(plane, now.view),
-          title: studio ? SKILL_STUDIO_TITLE : now.title,
+          view: studioPutBack(plane, view),
+          title: studio ? SKILL_STUDIO_TITLE : title,
         };
       },
     }),
@@ -2180,11 +2159,10 @@ export const PlaneView = memo(function PlaneView({
         // that came back some other way, or not at all, is let go (`dismissals.ts`). Once every
         // chat has started: one still restoring has not said how it came back.
         if (answer?.status === "ok" && coming.length === 0) settleChatNotes(open);
-        // Each as it is named now: a record an older charter wrote can hold a view since renamed.
-        const back = (viewAnswer?.status === "ok" ? (viewAnswer.data ?? []) : []).map((tab) => {
-          const now = viewNamedNow(refOf(tab), tab.title);
-          return { ...tab, ...now.view, title: now.title };
-        });
+        // Each but the ones gone with their launch (a Settings tab, #10011).
+        const back = (viewAnswer?.status === "ok" ? (viewAnswer.data ?? []) : []).filter(
+          (tab) => !goneWithItsLaunch(refOf(tab)),
+        );
         if (open.length > 0) {
           setReopened(open);
           setHandedFrom((was) => ({
@@ -2689,15 +2667,25 @@ export const PlaneView = memo(function PlaneView({
   );
   /** How much chat `session`'s sandbox holds (#2071), as the plane's chats say it, or `null`. */
   const levelWhys = useLevelWhys(plane);
+  /** What each chat the person runs without the sandbox passes on to its tasks (#7612). */
+  const passOn = usePassOn(plane);
   const sandboxOf = useCallback(
     (session: number | undefined): SandboxSaid | null => {
       const found = listedChatOf(session);
       if (found?.sandbox == null) return null;
       // Why it runs at its level (#5207), where its start did not say already.
       const why = found.sandbox_why ?? levelWhys.get(found.session);
-      return { level: found.sandbox, why, sites: found.browser_sites };
+      // And which way its question about its tasks went, after it (#7612 part 2).
+      const passes = passOnSaid(passOn.get(found.session));
+      const said =
+        passes === undefined
+          ? why
+          : why
+            ? `${why} And ${passes}.`
+            : `${passes[0]?.toUpperCase()}${passes.slice(1)}.`;
+      return { level: found.sandbox, why: said, sites: found.browser_sites };
     },
-    [levelWhys, listedChatOf],
+    [levelWhys, listedChatOf, passOn],
   );
   /** What chat `session`'s row reads its state from beside the board (#4935), as the plane's
    *  chats say it: so its tab says its row's word. */
@@ -5298,10 +5286,6 @@ export const PlaneView = memo(function PlaneView({
       present((tabs, strip) => openView(tabs, view, title, on ?? strip));
       // Opening an extension's view by any route clears its offer (#4769).
       viewOpened(plane, view);
-      // Opening Settings, or bringing it forward, is a way into it: the keyboard goes there too
-      // (#1206, `settings/entering.ts`).
-      const place = placeOfView(view, plane);
-      if (place !== undefined) enterSettings(place);
     },
     [plane, present],
   );
@@ -5445,21 +5429,6 @@ export const PlaneView = memo(function PlaneView({
     reread: rereadPanels,
   });
 
-  /**
-   * Settings at the Project level (SE-19; the Project settings page before it, charter-app#252),
-   * opened when the window asks for it — the project's menu and the palette. Asked
-   * through the window even from this project's own palette, so there is one way in: the
-   * window brings the project forward and this opens its tab. `handled` keeps a rebuilt
-   * `showView` — it changes with the focused workspace — from opening it a second time for
-   * the same ask.
-   */
-  const handled = useRef(settingsAsked);
-  useEffect(() => {
-    if (settingsAsked === undefined || handled.current === settingsAsked) return;
-    handled.current = settingsAsked;
-    showView(settingsView("project"), SETTINGS_TAB_TITLE);
-  }, [settingsAsked, showView]);
-
   /** The title bar's ✋ asked for this project's Asks (#1692, #5644): shown, and given the
    *  keyboard. A clicked notification asks it at a chat (`inboxGroup`), which is brought
    *  forward too, beside its ask's row (#6003, ADR 0121 decision 12). */
@@ -5601,48 +5570,19 @@ export const PlaneView = memo(function PlaneView({
     return () => window.removeEventListener(FIX_STARTED, started);
   }, [change, plane, showChat, showPlaced]);
 
-  /** Settings at a workspace's level (SE-20; charter-app#280), on that workspace's strip: what
-   *  its menu's and the palette's Workspace settings… open. */
+  /** Settings at a workspace's level (SE-20; charter-app#280), through the window's one way in
+   *  (#9997): what the workspace's menu's and the palette's Workspace settings… open. */
   const openWorkspaceSettings = useCallback(
-    (workspace: string) =>
-      showView(workspaceSettingsView(workspace), workspaceSettingsTitle(workspace), workspace),
-    [showView],
+    (workspace: string) => showSettings({ level: "workspace", plane, workspace }),
+    [plane],
   );
 
-  /**
-   * **Follows a link into Settings** (SE-22, `settings/links.ts`): the group is shown at its
-   * place, and the Settings tab for its level and target is opened — or brought forward, when
-   * it is open. A link this window cannot follow opens nothing.
-   */
+  /** **Follows a link into Settings** (SE-22, `settings/links.ts`) of this project's, through
+   *  the window's one way in (#9997), at the link's level. */
   const openSettingsAt = useCallback(
-    (link: SettingsLink) => {
-      const to = landing(link, plane);
-      if (to === undefined) return;
-      linkToGroup(to.place, link.group, link.setting, link.control);
-      showView(to.view, to.title, to.workspace);
-    },
-    [plane, showView],
+    (link: SettingsLink) => showSettingsLink(link, plane),
+    [plane],
   );
-
-  /** A link a view of this project asked for — the Saving view's Notice (NO-7) — opened the
-   *  same way. */
-  useEffect(() => {
-    const asked = (event: Event) => {
-      const wanted = (event as CustomEvent<SettingsLinkAsk>).detail;
-      if (wanted.plane === plane) openSettingsAt(wanted.link);
-    };
-    window.addEventListener(SETTINGS_LINK, asked);
-    return () => window.removeEventListener(SETTINGS_LINK, asked);
-  }, [plane, openSettingsAt]);
-
-  /** A link the window followed, opened the same way and for the same reason (SE-22). */
-  const settingsLinkHandled = useRef(settingsLinkAsked?.at);
-  useEffect(() => {
-    if (settingsLinkAsked === undefined || settingsLinkHandled.current === settingsLinkAsked.at)
-      return;
-    settingsLinkHandled.current = settingsLinkAsked.at;
-    openSettingsAt(settingsLinkAsked.link);
-  }, [settingsLinkAsked, openSettingsAt]);
 
   /** **Where a task's question is drawn** (#4565): a task's top is the chat it returns to,
    *  the nearest above it with a pane (`returnsTo`); Open task is the person's own press. */
@@ -5659,34 +5599,6 @@ export const PlaneView = memo(function PlaneView({
     }),
     [tabs, askedBy, showChat, openSettingsAt, showSideView, plane],
   );
-
-  /**
-   * The Settings tab, opened the same way and for the same reason (SE-16), **at the focused
-   * level** (SE-23, V89g): the focused workspace's, else this project's. The app menu's
-   * Settings… (`⌘,`, `Ctrl+,` off a Mac) and the palette's Settings… both land here; You is the
-   * window's answer when no project is open (`App.tsx`), and one press of the level switcher
-   * from here. The plane root is not a workspace, so it is the project's level.
-   */
-  const settingsTabHandled = useRef(settingsTabAsked);
-  useEffect(() => {
-    if (settingsTabAsked === undefined || settingsTabHandled.current === settingsTabAsked) return;
-    settingsTabHandled.current = settingsTabAsked;
-    const workspace = focused === OUTSIDE ? undefined : focused;
-    const open =
-      workspace === undefined
-        ? () => showView(settingsView("project"), SETTINGS_TAB_TITLE)
-        : () => openWorkspaceSettings(workspace);
-    open();
-  }, [focused, openWorkspaceSettings, settingsTabAsked, showView]);
-
-  /** Settings at the You level (SE-23's Your settings…), opened the same way. */
-  const yourSettingsHandled = useRef(yourSettingsAsked);
-  useEffect(() => {
-    if (yourSettingsAsked === undefined || yourSettingsHandled.current === yourSettingsAsked)
-      return;
-    yourSettingsHandled.current = yourSettingsAsked;
-    showView(settingsView("you"), SETTINGS_TAB_TITLE);
-  }, [yourSettingsAsked, showView]);
 
   /**
    * Focuses a workspace: the strip below it shows that workspace's chats, and one of them
@@ -6820,7 +6732,6 @@ export const PlaneView = memo(function PlaneView({
   useOpenProposalAsked(plane, showView);
   // Open on a runner chat's change its row cannot show whole opens its own tab (#2046).
   useOpenRunnerWriteAsked(plane, showView);
-  useOpenRunnerDispatchAsked(plane, showView);
   /** A browser whose chat asked the person to take it over, taken over from its Ask (#2015):
    *  its view opens, where the bar says they drive and Done hands it back. */
   const showBrowserTakenOver = useCallback(
@@ -7810,9 +7721,11 @@ export const PlaneView = memo(function PlaneView({
       // Its tab keeps its pin: the tab is the same, its chat in a new session.
       noteStarted(chat);
       followRestart(was, chat.session);
+      // Try again, owed after Back's restart, goes into the new run (#10002).
+      retryFollowsRestart(plane, was, chat.session);
       change((tabs) => replaceSession(tabs, was, chat.session));
     },
-    [change, followRestart, noteStarted],
+    [change, followRestart, noteStarted, plane],
   );
 
   /**
@@ -7888,6 +7801,8 @@ export const PlaneView = memo(function PlaneView({
         setOwedRestarts((owed) => owed.filter((one) => one !== session));
         setRestartNotYet((was) => withoutKey(was, session));
         setRestartTrouble((was) => ({ ...was, [session]: why }));
+        // A Try again waiting on this restart is offered again, not left owed (#10002).
+        retryRestartRefused(plane, session);
       };
       void commands
         .restartChat(plane, session, STARTING_SIZE.columns, STARTING_SIZE.rows, now)
@@ -8136,6 +8051,8 @@ export const PlaneView = memo(function PlaneView({
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
       if (said.status === "error") {
         setRestartTrouble((was) => ({ ...was, [session]: said.error }));
+        // A Try again waiting on this restart is offered again, not left owed (#10002).
+        retryRestartRefused(plane, session);
         return;
       }
       setRestartTrouble((was) => withoutKey(was, session));
@@ -8383,6 +8300,42 @@ export const PlaneView = memo(function PlaneView({
   const restartInSandbox = useCallback(
     (session: number) => setSwitchingSandbox({ session, to: "in" }),
     [],
+  );
+  /** **What a chat the person runs without the sandbox passes on to its tasks** (#7612 part 2),
+   *  as its list's row offers it ({@link passOnRow}): nothing while tasks wait on its question,
+   *  whose Notice answers for them, nor under a policy that keeps every task sandboxed. */
+  const passOnOf = useCallback((session: number) => passOnRow(passOn.get(session)), [passOn]);
+  /** The chat whose tasks the person is asked to run without the sandbox, from its row: one
+   *  question before the answer, as the Notice's own second press is. */
+  const [passingOn, setPassingOn] = useState<number>();
+  const [passOnTrouble, setPassOnTrouble] = useState<string>();
+  const [passOnBusy, setPassOnBusy] = useState(false);
+  const answerPassOn = useCallback(
+    (session: number, run: boolean) => {
+      setPassOnBusy(true);
+      setPassOnTrouble(undefined);
+      void commands
+        // The row is offered only while no task waits: it answers for none, and the core
+        // refuses it where one has joined since.
+        .answerPassOn(plane, session, run, [])
+        .then((done) => {
+          if (done.status === "error") setPassOnTrouble(done.error);
+          else setPassingOn(undefined);
+        })
+        .catch((err: unknown) => setPassOnTrouble(`purlis could not answer it: ${String(err)}`))
+        .finally(() => setPassOnBusy(false));
+    },
+    [plane],
+  );
+  /** Its row's press: running them without the sandbox asks first, keeping them does not. */
+  const pressPassOn = useCallback(
+    (session: number, run: boolean) => {
+      if (run) {
+        setPassOnTrouble(undefined);
+        setPassingOn(session);
+      } else answerPassOn(session, false);
+    },
+    [answerPassOn],
   );
   const hibernatable = useCallback(
     (session: number) => rowOf(session)?.hibernates === true,
@@ -9224,6 +9177,7 @@ export const PlaneView = memo(function PlaneView({
       restartChat,
       restartWithoutSandbox,
       restartInSandbox,
+      passOn: pressPassOn,
       hibernateChat,
       moveChat,
       endChat,
@@ -9354,7 +9308,7 @@ export const PlaneView = memo(function PlaneView({
       openWorkspaceSettings,
       switchLive: (workspace: string) => setLiveAsk(workspace),
       renameWorkspace,
-      openSettingsTab: windowDoes.openSettingsTab,
+      showSettingsAtFocus: windowDoes.showSettingsAtFocus,
       openYourSettings: windowDoes.openYourSettings,
       readAgain: rereadPanels,
       taskBranch: (id: string, act: "merge" | "discard") =>
@@ -9382,6 +9336,7 @@ export const PlaneView = memo(function PlaneView({
       restartChat,
       restartWithoutSandbox,
       restartInSandbox,
+      pressPassOn,
       hibernateChat,
       moveChat,
       endChat,
@@ -9863,9 +9818,13 @@ export const PlaneView = memo(function PlaneView({
     for (const one of frontShown) {
       const groups = frontGroups[one.pane] ?? [];
       const answered = taskBlocksAnswered.filter((said) => said.session === one.own);
-      if (groups.length === 0 && answered.length === 0) continue;
+      // What the pane's own chat asks about its tasks' sandbox (#7612 part 2).
+      const root = passOn.get(one.own);
+      const passes = root !== undefined && asksThePerson(root) ? root : undefined;
+      if (groups.length === 0 && answered.length === 0 && passes === undefined) continue;
       asked[one.pane] = (
         <>
+          {passes !== undefined && <PassOnNotice plane={plane} root={passes} />}
           {groups.map((group) => (
             <TaskBlocksNotice
               key={group.key}
@@ -9901,7 +9860,16 @@ export const PlaneView = memo(function PlaneView({
       );
     }
     return asked;
-  }, [blockAnswered, frontGroups, frontShown, oweRestart, plane, taskBlocksAnswered, waiting]);
+  }, [
+    blockAnswered,
+    frontGroups,
+    frontShown,
+    oweRestart,
+    passOn,
+    plane,
+    taskBlocksAnswered,
+    waiting,
+  ]);
 
   /** Every chat that lives in a tab of this window: a session's own chat, and each task
    *  below one. What a tab can be wearing the hand for. */
@@ -10364,6 +10332,7 @@ export const PlaneView = memo(function PlaneView({
             planeUpdated: planeUpdates,
             restartable,
             sandboxSwitch,
+            passOn: passOnOf,
             conversational,
             hibernatable,
             hibernateGreyed,
@@ -10446,6 +10415,7 @@ export const PlaneView = memo(function PlaneView({
       planeUpdates,
       restartable,
       sandboxSwitch,
+      passOnOf,
       conversational,
       hibernatable,
       hibernateGreyed,
@@ -13145,12 +13115,8 @@ export const PlaneView = memo(function PlaneView({
                                     changed: memoryEdits.changed,
                                     onSaved: memoryEdits.onSaved,
                                     onClose: closeView,
-                                    showInstead: (from, to, title) => {
-                                      change((tabs) => showInstead(tabs, from, to, title));
-                                      // The level switcher moving Settings is a way into it (#1206).
-                                      const place = placeOfView(to, plane);
-                                      if (place !== undefined) enterSettings(place);
-                                    },
+                                    showInstead: (from, to, title) =>
+                                      change((tabs) => showInstead(tabs, from, to, title)),
                                   }}
                                   firstTask={firstTaskShown}
                                   onNewChatOn={newChatOn}
@@ -13666,11 +13632,23 @@ export const PlaneView = memo(function PlaneView({
                     plane={plane}
                     session={switchingSandbox.session}
                     name={nameOf(switchingSandbox.session)}
+                    gone={!chatsByNumber.has(switchingSandbox.session)}
                     onRestarted={(chat) => {
                       setSwitchingSandbox(undefined);
                       chatRestarted(switchingSandbox.session, chat);
                     }}
                     onCancel={() => setSwitchingSandbox(undefined)}
+                  />
+                )}
+                {passingOn !== undefined && (
+                  <ChatAsk
+                    title={`Run ${nameOf(passingOn)}'s ${passOn.get(passingOn)?.persona ?? ""} tasks without the sandbox?`}
+                    says={`Each can read and write what you can, and so can the ${passOn.get(passingOn)?.persona ?? ""} tasks they start, until ${nameOf(passingOn)} restarts or closes. Tasks as other personas, and tasks on a pool, stay sandboxed. Tasks already running keep what they started with.`}
+                    answer="Run them without the sandbox"
+                    trouble={passOnTrouble}
+                    busy={passOnBusy}
+                    onAnswer={() => answerPassOn(passingOn, true)}
+                    onCancel={() => setPassingOn(undefined)}
                   />
                 )}
                 {switchingSandbox?.to === "in" && (

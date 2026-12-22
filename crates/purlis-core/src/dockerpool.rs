@@ -3790,6 +3790,18 @@ impl Docker {
             .map_err(|_| Failed::Refused(refused(format!("{what} did not answer JSON"))))
     }
 
+    /// **The runner contract `image` says it keeps** (#10066): its
+    /// [`crate::runnerimage::CONTRACT_LABEL`], `None` where it carries none, as an image built
+    /// before the label does. An image this machine does not hold yet is pulled first.
+    pub fn runner_contract(&self, image: &Image) -> Result<Option<String>, Refused> {
+        let inspected = self.inspected_image(image)?;
+        Ok(inspected
+            .pointer("/0/Config/Labels")
+            .and_then(|labels| labels.get(crate::runnerimage::CONTRACT_LABEL))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned))
+    }
+
     /// The user and home `image` declares, for the runner made from it: its `USER` must be a
     /// user and a group by number, neither root, and its `HOME` an absolute plain path. An image
     /// this machine does not hold yet is pulled first, by its digest.

@@ -51,6 +51,10 @@ let invoked: { cmd: string; args: Record<string, unknown> }[] = [];
 let opens: unknown = { answer: "opened", kind: "url", target: "https://purlis.dev/setup" };
 
 const ADDRESS = "https://purlis.dev/setup";
+
+/** The page the core answers for an issue's number `#N` or a pull request's `!N` (#10155). */
+const pageOf = (text: string) =>
+  `https://github.com/purlis/purlis/${text.startsWith("!") ? "pull" : "issues"}/${text.slice(1)}`;
 const FTP = "purlis opens only http and https addresses, so it will not open this ftp: one";
 
 beforeEach(() => {
@@ -81,14 +85,21 @@ beforeEach(() => {
               shown: one.text,
               does: { does: "opens", into: "browser" },
             }
-          : one.text.startsWith("ftp://")
+          : /^[#!]\d+$/u.test(one.text)
             ? {
                 kind: "url",
-                target: one.text,
-                shown: one.text,
-                does: { does: "refused", reason: FTP },
+                target: pageOf(one.text),
+                shown: pageOf(one.text),
+                does: { does: "opens", into: "browser" },
               }
-            : null,
+            : one.text.startsWith("ftp://")
+              ? {
+                  kind: "url",
+                  target: one.text,
+                  shown: one.text,
+                  does: { does: "refused", reason: FTP },
+                }
+              : null,
       );
     }
     if (cmd === "pane_link_open") return opens;
@@ -305,6 +316,22 @@ describe("a link in a chat's pane", () => {
     );
   });
 
+  it("shows a list's number as written when it is refused, never the core's form", async () => {
+    opens = { answer: "refused", reason: "purlis found no forge for this folder" };
+    const { term, drawn } = await opened();
+    // "see PRs 7949, 7969 now": 7969 at 14–17.
+    await write(term, "see PRs 7949, 7969 now");
+    hover(drawn, 15, 0);
+    await waitFor(() => expect(asked("pane_link_resolve")).toHaveLength(2));
+
+    click(drawn, 15, 0, { ctrlKey: true });
+
+    const said = await screen.findByRole("dialog", { name: "Link not opened" });
+    expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "issue", text: "!7969" });
+    expect(said).toHaveTextContent("PR 7969");
+    expect(said).not.toHaveTextContent("!7969");
+  });
+
   it("asks first when the core says so, and answers with the ask's token", async () => {
     opens = {
       answer: "ask",
@@ -391,6 +418,30 @@ describe("a link in a chat's pane", () => {
 
     expect(asked("pane_link_open")).toHaveLength(0);
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});
+
+describe("a list of pull requests' numbers in a chat's pane (#10155)", () => {
+  it("opens each number through the forge, as the core reads !N, on Ctrl+click", async () => {
+    // "merged PRs 7949, 7969 and #7980": 7949 at 11–14, 7969 at 17–20, #7980 at 26–30.
+    const { term, drawn } = await opened();
+    await write(term, "merged PRs 7949, 7969 and #7980");
+    hover(drawn, 18, 0);
+    // Each candidate on the line is asked of the core on its own.
+    await waitFor(() => expect(asked("pane_link_resolve")).toHaveLength(3));
+    expect(asked("pane_link_resolve").flatMap((one) => one.args.candidates)).toEqual([
+      { kind: "issue", text: "!7949" },
+      { kind: "issue", text: "!7969" },
+      // Written `#N` in a list of pull requests, it is a request's too.
+      { kind: "issue", text: "!7980" },
+    ]);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip).toHaveTextContent("https://github.com/purlis/purlis/pull/7969");
+
+    click(drawn, 18, 0, { ctrlKey: true });
+
+    await waitFor(() => expect(asked("pane_link_open")).toHaveLength(1));
+    expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "issue", text: "!7969" });
   });
 });
 

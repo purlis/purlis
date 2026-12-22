@@ -30,7 +30,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use purlis_core::forge::backend::{About, Issues, NewWorkItem, PushProtection, Visibility};
+use purlis_core::forge::backend::{
+    About, BranchRules, Issues, NewWorkItem, PushProtection, Visibility,
+};
 use purlis_core::forge::checks::{Annotation, Checks, Ci, FailedCheck};
 use purlis_core::forge::pr::Asking;
 use purlis_core::forge::pr::{
@@ -74,6 +76,7 @@ pub(crate) const CASES: &[&str] = &[
     "head",
     "landing_at",
     "ruleset_protects",
+    "forge_protects_branch",
     "lock_facts",
     "reviews",
     "changes",
@@ -668,6 +671,20 @@ mod cases {
         spent(&over);
     }
 
+    /// #9296: the fixture's default branch is one the forge's own rules keep from a chat.
+    pub fn forge_protects_branch(kind: &str, how: How) {
+        let Some(over) = over(kind, "forge_protects_branch", how) else {
+            return;
+        };
+        let scene = &over.scene;
+        assert_eq!(
+            over.backend
+                .forge_protects_branch(&over.caller, &scene.path("api"), "main"),
+            Ok(BranchRules::Protected)
+        );
+        spent(&over);
+    }
+
     /// GitHub lists a request's reviews with who wrote each, what kind of account, its state and
     /// the commit it reviewed; GitLab's are not read yet (T1-41), so it says so and asks nothing.
     pub fn reviews(kind: &str, how: How) {
@@ -1180,7 +1197,12 @@ mod cases {
             },
             Result::is_ok,
         );
-        assert_eq!(queued, Ok(()), "every answer, in order: {said:#?}");
+        // A live queue's place is whatever it is that night: only that it took it is pinned.
+        assert_eq!(
+            queued.map(|_| ()),
+            Ok(()),
+            "every answer, in order: {said:#?}"
+        );
         spent(&over);
     }
 
@@ -2048,6 +2070,12 @@ macro_rules! contract {
             }
             #[test]
             $(#[$attr])?
+            fn forge_protects_branch_says_the_forges_own_rules_keep_the_branch() {
+                purlis_core::unsteered!();
+                super::cases::forge_protects_branch(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
             fn reviews_lists_who_reviewed_the_request_and_of_which_commit() {
                 purlis_core::unsteered!();
                 super::cases::reviews(stringify!($forge), super::How::$how);
@@ -2609,6 +2637,26 @@ const SCENES: &[(&str, &str, &str)] = &[
     ("gitlab", "ruleset_protects", "fix_404"),
     ("gitlab", "ruleset_protects", "wildcard"),
     ("gitlab", "ruleset_protects", "unprotected"),
+    ("github", "forge_protects_branch", "creation"),
+    ("github", "forge_protects_branch", "classic"),
+    ("github", "forge_protects_branch", "new"),
+    ("github", "forge_protects_branch", "not_admin"),
+    ("github", "forge_protects_branch", "unprotected"),
+    ("github", "forge_protects_branch", "failed"),
+    ("github", "forge_protects_branch", "workflows"),
+    ("github", "forge_protects_branch", "code_scanning"),
+    ("github", "forge_protects_branch", "unknown_type"),
+    ("gitlab", "forge_protects_branch", "wildcard"),
+    ("gitlab", "forge_protects_branch", "none"),
+    ("gitlab", "forge_protects_branch", "failed"),
+    ("gitlab", "forge_protects_branch", "forbidden"),
+    ("gitlab", "forge_protects_branch", "forbidden_new"),
+    ("gitlab", "forge_protects_branch", "paged"),
+    ("gitlab", "forge_protects_branch", "group_new"),
+    ("gitlab", "forge_protects_branch", "group_made"),
+    ("gitlab", "forge_protects_branch", "group_unread_made"),
+    ("gitlab", "forge_protects_branch", "group_open"),
+    ("gitlab", "forge_protects_branch", "group_flagged"),
     ("github", "keep_images", "first"),
     ("github", "keep_images", "planted"),
     ("github", "keep_images", "merge"),
@@ -6422,6 +6470,313 @@ mod ruleset_protects_scenes {
     }
 }
 
+/// #9296: **whether the forge's own rules keep a branch from a chat**, made yet or not, as a
+/// chat's forge route asks it before a push. A read that fails or cannot be read whole is an
+/// error, never "not protected". Each scene runs on the recorded and the native transport.
+mod forge_protects_branch_scenes {
+    use super::*;
+
+    /// `kind`'s backend over the scene `forge_protects_branch.<name>.json`, the caller to ask
+    /// as, and the check that every recorded exchange was asked for.
+    fn scene(kind: &str, name: &str, how: How) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
+        let text = recording(kind, &format!("forge_protects_branch.{name}"));
+        match how {
+            How::Recorded => {
+                let recorded = Arc::new(Recorded::parse(&text).unwrap());
+                let check = recorded.clone();
+                (
+                    Forge::default_of(Kind::parse(kind).unwrap()).backend_over(recorded),
+                    caller(),
+                    Box::new(move || check.spent()),
+                )
+            }
+            _ => {
+                let over = native::over(kind, default_host(kind), &text);
+                (over.backend, over.caller, over.check)
+            }
+        }
+    }
+
+    const HOWS: [How; 2] = [How::Recorded, How::Native];
+
+    /// A ruleset that restricts creations covers a name not made yet: GitHub applies its
+    /// pattern, so purlis matches none itself.
+    #[test]
+    fn a_github_ruleset_that_restricts_creating_the_name_protects_it() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("github", "creation", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "hotfix/1"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// Classic protection protects the branch whatever it sets; rules that only shape a write
+    /// (deletion, force pushes) do not, on their own.
+    #[test]
+    fn githubs_classic_protection_of_the_branch_protects_it() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("github", "classic", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "main"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// A name not made yet has no classic protection: GitHub answers `404 Branch not found`.
+    #[test]
+    fn a_github_name_no_rule_covers_and_not_made_yet_is_not_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("github", "new", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task"),
+                Ok(BranchRules::Open)
+            );
+            check();
+        }
+    }
+
+    /// GitHub answers a sign-in without admin access a plain `404 Not Found` for classic
+    /// protection, protected or not: the branch's own `protected` answers in its place.
+    #[test]
+    fn without_admin_access_githubs_own_protected_on_the_branch_answers() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("github", "not_admin", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "main"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+            let (backend, me, check) = scene("github", "unprotected", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task"),
+                Ok(BranchRules::Open)
+            );
+            check();
+        }
+    }
+
+    /// A ruleset that requires a workflow, or code scanning results, before a merge keeps the
+    /// branch from a chat: an admin's bypass skips either as it skips a review.
+    #[test]
+    fn a_github_ruleset_that_requires_workflows_or_code_scanning_protects_the_branch() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            for name in ["workflows", "code_scanning"] {
+                let (backend, me, check) = scene("github", name, how);
+                assert_eq!(
+                    backend.forge_protects_branch(&me, "acme/api", "main"),
+                    Ok(BranchRules::Protected),
+                    "{name}"
+                );
+                check();
+            }
+        }
+    }
+
+    /// A rule of a type purlis does not know (one GitHub adds later) protects the branch: only
+    /// the types purlis knows to shape a write alone are left to the chat (#9851).
+    #[test]
+    fn a_github_rule_of_a_type_purlis_does_not_know_protects_the_branch() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("github", "unknown_type", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "main"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    #[test]
+    fn a_failed_read_of_githubs_rules_is_an_error() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("github", "failed", how);
+            let got = backend.forge_protects_branch(&me, "acme/api", "task");
+            assert!(got.is_err(), "{got:?}");
+            check();
+        }
+    }
+
+    #[test]
+    fn a_gitlab_wildcard_rule_protects_a_name_it_covers_not_made_yet() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "wildcard", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "hotfix/1"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    #[test]
+    fn a_gitlab_name_no_rule_covers_is_not_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "none", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Open)
+            );
+            check();
+        }
+    }
+
+    #[test]
+    fn a_failed_read_of_gitlabs_protected_branches_is_an_error() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "failed", how);
+            let got = backend.forge_protects_branch(&me, "acme/api", "task/x");
+            assert!(got.is_err(), "{got:?}");
+            check();
+        }
+    }
+
+    /// GitLab answers `403` on its protected branch rules to a sign-in below Maintainer, which
+    /// is no failure: the branch's own `protected`, which a Developer reads, answers for one
+    /// that exists.
+    #[test]
+    fn below_maintainer_gitlabs_own_protected_on_the_branch_answers() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "forbidden", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "hotfix/1"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// **Where GitLab's rules end is its `x-next-page` to say** (#10046): a host may serve
+    /// fewer rules a page than the 100 asked, and a wildcard on a later page still covers the
+    /// branch. A reader that took the short first page as the whole list read it as open.
+    #[test]
+    fn a_gitlab_wildcard_on_a_later_page_of_rules_protects_the_branch() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "paged", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// **A project in a group may answer to the group's rules** (#10046), which its own list may
+    /// leave out. Where GitLab does not show the group's list (a `404`: an edition or a tier
+    /// without group rules, #10084), a name not made yet, which no rule of the project's covers,
+    /// has unreadable rules, and the route refuses the push. Never open.
+    #[test]
+    fn in_a_group_a_gitlab_name_not_made_yet_no_project_rule_covers_has_unreadable_rules() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_new", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Unreadable)
+            );
+            check();
+        }
+    }
+
+    /// In a group, a branch that no rule of the project's covers but a rule of the group's does
+    /// (`task/*`) is protected, read from the group's own list (#10084): the branch's own read
+    /// is never asked.
+    #[test]
+    fn in_a_group_a_gitlab_branch_a_group_rule_protects_reads_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_made", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// In a group whose rules GitLab refuses the sign-in (`403`, below Maintainer), a branch
+    /// already made that no rule of the project's covers is read by its own `protected`, which
+    /// GitLab works out from every rule, the group's included (#10046, #10084).
+    #[test]
+    fn in_a_group_whose_rules_are_refused_a_gitlab_branch_reads_its_own_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_unread_made", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// **A chat in a GitLab group project makes a new branch** (#10084): the rules of the
+    /// project and of its group are each read whole, and where none covers the name (the
+    /// group's `release/*` does not cover `task/x`) it is open, as in a project of the sign-in's
+    /// own. The branch's own read answers `404` before it reads open (#10188): no branch has
+    /// the name yet.
+    #[test]
+    fn in_a_group_a_gitlab_name_no_project_or_group_rule_covers_is_open() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_open", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Open)
+            );
+            check();
+        }
+    }
+
+    /// **The branch's own flag is the last word before open** (#10188): the lists of the
+    /// project and of its group are read whole and none covers `task/x`, but the branch is
+    /// already made and GitLab says it is protected, by a rule the sign-in was not shown. It is
+    /// protected, never open.
+    #[test]
+    fn in_a_group_whose_lists_cover_nothing_a_gitlab_branch_that_says_protected_is_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_flagged", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// For a name not made yet, a sign-in below Maintainer cannot learn the rules: the answer
+    /// says so, and the route refuses the push (#9851).
+    #[test]
+    fn below_maintainer_a_gitlab_name_not_made_yet_has_unreadable_rules() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "forbidden_new", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Unreadable)
+            );
+            check();
+        }
+    }
+}
+
 /// **A recorded `304` reads `Unchanged`** (R-211, R-535): each forge's answer to a conditional
 /// re-read of its recorded page, as it came, with no body. The native transport answers a
 /// `304` from its ETag store with this status, so the backend reads the status, never the body.
@@ -6611,7 +6966,7 @@ mod merge_answer_scenes {
             };
             assert_eq!(
                 backend.enqueue_at(&me, "acme/api", &pr(), HEAD, &how_to),
-                Ok(())
+                Ok(purlis_core::forge::pr::Enqueued { position: Some(1) })
             );
             check();
         }

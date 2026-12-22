@@ -11,6 +11,7 @@
 //! host and port and the path as the policy read it: the chat's request-target, `Host` and
 //! encoding never reach the forge.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -126,6 +127,18 @@ pub enum Refusal {
     /// the forge no longer lists it (a merge deleted it, say), and making it again would end that
     /// chat's record without the person's press.
     AnothersBranchName,
+    /// **A push that makes or moves a branch the forge's own rules protect** (#9296): a GitHub
+    /// ruleset or classic branch protection, or a GitLab protected branch rule, covers it, though
+    /// purlis's own list does not. Under the person's sign-in the forge may let the push through
+    /// (an admin bypasses), so the route refuses it, as it does a branch purlis protects.
+    ForgeProtected,
+    /// **A push that makes or moves a branch whose forge protection could not be read** (#9296):
+    /// the read failed, was refused, or gave an answer purlis cannot read whole, or, for a name
+    /// not made yet, the sign-in may not read the rules at all (GitLab below Maintainer, #9851).
+    /// Refused, never let through on a guess. It names the repo's forge, whose advice differs:
+    /// on GitLab only a Maintainer reads the rules, while on GitHub a sign-in without admin
+    /// access reads the branch's own `protected` in place of its classic protection.
+    ForgeRulesUnread(Kind),
     /// A push that makes a branch while the app's record of branch names does not read: whose
     /// any name is can't be told, so none is made (#7848, #9217).
     NameRecordUnread,
@@ -316,6 +329,13 @@ pub(super) const REF_TAG_ADVICE: &str = "a tag or a release is the person's to m
 /// What a chat refused [`Refusal::CommitWrite`] is told to do instead (#9043).
 pub(super) const COMMIT_WRITE_ADVICE: &str = "a commit reaches a branch by a push, not through the API: commit in this chat's branch folder with `purlis worktree commit`, then push it with `purlis worktree push`, or with `git push` through this chat's forge route";
 
+/// What a chat refused [`Refusal::ForgeProtected`] is told to do instead (#9296).
+const FORGE_PROTECTED_ADVICE: &str = "the forge's own rules protect this branch (a ruleset, branch protection or a protected branch rule covers its name), so a chat does not make or move it: push your commits to a branch with another name, or ask the person to push this one";
+/// What a chat refused [`Refusal::ForgeRulesUnread`] on GitHub is told to do instead (#9296).
+const GITHUB_RULES_UNREAD_ADVICE: &str = "purlis could not read whether GitHub protects this branch (the read failed, or GitHub's answer could not be read whole), so the push was not sent: try again in a minute. If it keeps failing, ask the person to push it";
+/// What a chat refused [`Refusal::ForgeRulesUnread`] on GitLab is told to do instead (#9296).
+const GITLAB_RULES_UNREAD_ADVICE: &str = "purlis could not read whether GitLab protects this branch, so the push was not sent: try again in a minute. If it keeps failing for a new branch, either the person's sign-in is below Maintainer (GitLab shows its protected branches only to a Maintainer), or the project is in a group whose protected branch rules the sign-in may not read. Either way a rule may let a lower role push a name it covers, so a chat makes no new branch there. Ask the person to make the branch and let this chat push it, or, for a sign-in below Maintainer, to sign in as a Maintainer; otherwise ask them to push it";
+
 impl Refusal {
     /// What a chat should do instead, for the refusals that have a way round.
     #[must_use]
@@ -365,6 +385,9 @@ impl Refusal {
             Self::UnownedPullHead => Some(
                 "open a pull request only from a branch this chat pushed itself, or one the person let it push (push to the branch from this chat: the refusal raises the ask Let this chat push it in the window), and open it again once it is this chat's. For a branch a repo workflow pushed, or another chat's, a push of the commit it already holds moves nothing and raises no ask: cut a fresh branch folder off the default branch (`purlis worktree add <repo> <piece>`), bring the change in, commit, push it with `purlis worktree push`, and open the pull request from that branch. Ask the person to open a pull request from another chat's branch as it stands. Deleting the source branch on merge is asked only on a branch this chat pushed itself",
             ),
+            Self::ForgeProtected => Some(FORGE_PROTECTED_ADVICE),
+            Self::ForgeRulesUnread(Kind::GitHub) => Some(GITHUB_RULES_UNREAD_ADVICE),
+            Self::ForgeRulesUnread(Kind::GitLab) => Some(GITLAB_RULES_UNREAD_ADVICE),
             Self::RefWrite => Some(REF_WRITE_ADVICE),
             Self::RefDelete => Some(REF_DELETE_ADVICE),
             Self::RefTag => Some(REF_TAG_ADVICE),
@@ -924,6 +947,9 @@ pub struct ChatPolicy {
     dispatchable: Option<DispatchableWorkflows>,
     /// Where a retarget asks whether a merge ask waits on its request (#9444).
     waiting: Option<WaitingMerges>,
+    /// Where whether the forge's own rules protect a branch is read, before a branch is made or
+    /// moved (#9296).
+    forge_rules: Option<ForgeRules>,
 }
 
 /// The tip the chat last put on a branch, `(host, forge repo id, branch)`: asked at **every update**
@@ -956,6 +982,15 @@ pub type HeldNames = Arc<dyn Fn(&str, u64, &str) -> Option<NameHold> + Send + Sy
 /// project drops from its list is refused on the very next one. An empty list, or no source at
 /// all, dispatches nothing.
 pub type DispatchableWorkflows = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + Sync>;
+
+/// **Whether the forge's own rules protect a branch** (#9296), `(host, lower-case repo path,
+/// branch)`: asked before every push command that makes or moves a branch, and before every
+/// write to a pull request's head, with the person's sign-in. `Ok(true)` refuses it
+/// ([`Refusal::ForgeProtected`]), and so does `Err` ([`Refusal::ForgeRulesUnread`]): a read
+/// that fails never lets a write through. The app answers it from a brief cache of the forge's
+/// answers ([`crate::forge::backend::Requests::forge_protects_branch`]). No source at all is a
+/// test's proxy, which reads only purlis's own list ([`AllowedRepo::protects`]).
+pub type ForgeRules = Arc<dyn Fn(&str, &str, &str) -> Result<bool, String> + Send + Sync>;
 
 /// **Whether a merge ask waits on a request** (#9444), `(host, port, repo path, number)`: asked at
 /// **every** edit that moves a request to another base, and never kept, so an ask raised a moment
@@ -1037,7 +1072,16 @@ impl ChatPolicy {
             held_names: None,
             dispatchable: None,
             waiting: None,
+            forge_rules: None,
         }
+    }
+
+    /// Ask `rules` whether the forge's own rules protect a branch, before a push makes or moves
+    /// it and before a pull request's head is written to ([`ForgeRules`], #9296).
+    #[must_use]
+    pub fn with_forge_rules(mut self, rules: ForgeRules) -> Self {
+        self.forge_rules = Some(rules);
+        self
     }
 
     /// Ask `waiting` whether a merge ask waits on a request, at each edit that retargets one
@@ -1232,6 +1276,16 @@ impl ChatPolicy {
         self.repos.iter().any(|r| {
             r.kind == Kind::GitHub && r.port == 443 && r.api_host().eq_ignore_ascii_case(host)
         })
+    }
+
+    /// Whether one of the chat's GitHub repos is served at `host:port`, by git or by the API, in
+    /// any case: the only places the plain door, which is `gh`'s alone, carries a request to
+    /// (#7689).
+    pub fn is_github_place(&self, host: &str, port: u16) -> bool {
+        let host = host.to_ascii_lowercase();
+        self.repos
+            .iter()
+            .any(|r| r.kind == Kind::GitHub && r.serves(&host, port))
     }
 
     /// What `gh`'s `GH_HOST=github.localhost` means for this chat (ADR 0128 D3c): the one GitHub
@@ -1758,14 +1812,17 @@ impl ChatPolicy {
             if document.json.is_none() {
                 return Err(Refusal::GraphqlParse);
             }
+            // A head the forge's own rules keep is refused for that rule, not as another's.
+            let forge = Cell::new(None);
             let decided = graphql::decide(
                 kind,
                 &candidates,
                 &document.canonical,
                 objects,
-                &|r, h, w| self.owns_head(r, h, w),
+                &|r, h, w| self.owns_head_noting(r, h, w, &forge),
                 merging,
-            )?;
+            )
+            .map_err(|refusal| forge.take().unwrap_or(refusal))?;
             // Every id in the document was tied to one of the chat's repos, and the credential is
             // asked for each of them, not for the first: a document naming repo B is never sent
             // with repo A's token. One that touches none is a request outside a repo.
@@ -1823,6 +1880,8 @@ impl ChatPolicy {
             } else {
                 commands::parse(body, head.content_type.as_deref())?
             };
+            // A head the forge's own rules keep is refused for that rule, not as another's.
+            let forge = Cell::new(None);
             let class = rest::decide(
                 kind,
                 method,
@@ -1831,10 +1890,11 @@ impl ChatPolicy {
                 parsed.as_ref(),
                 repo,
                 objects,
-                &|r, h, w| self.owns_head(r, h, w),
+                &|r, h, w| self.owns_head_noting(r, h, w, &forge),
                 &|r, file| self.dispatches(r, file),
                 merging,
-            )?;
+            )
+            .map_err(|refusal| forge.take().unwrap_or(refusal))?;
             if let Some(number) = rest::retargets(kind, method, &rel, &target, parsed.as_ref()) {
                 let path = repo.path.clone();
                 let named = [graphql::Retarget::Number { path, number }];
@@ -2028,6 +2088,7 @@ impl ChatPolicy {
         if branch.is_empty() || repo.protects(branch) || command.delete {
             return Err(Refusal::ProtectedRef);
         }
+        self.check_forge_rules(repo, branch)?;
         if command.create {
             let known = known.ok_or(Refusal::NoAdvertisement)?;
             // Exact, and case-folded too: a `Fix` beside a colleague's `fix` is not made.
@@ -2091,6 +2152,19 @@ impl ChatPolicy {
 }
 
 impl ChatPolicy {
+    /// Whether the forge's own rules leave `branch` of `repo` to a chat ([`ForgeRules`], #9296):
+    /// `Ok` where no rule covers it, or where no source is wired.
+    fn check_forge_rules(&self, repo: &AllowedRepo, branch: &str) -> Result<(), Refusal> {
+        let Some(rules) = &self.forge_rules else {
+            return Ok(());
+        };
+        match rules(&repo.host, &repo.path, branch) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(Refusal::ForgeProtected),
+            Err(_) => Err(Refusal::ForgeRulesUnread(repo.kind)),
+        }
+    }
+
     /// The tip this chat last put on `branch`, from the record the push rule reads
     /// (`tips`, else the policy's own, which holds only branches the chat made).
     fn tip_in(
@@ -2130,12 +2204,30 @@ impl ChatPolicy {
     }
 
     fn owns_head(&self, repo: &AllowedRepo, head: &PullHead, write: HeadWrite) -> bool {
+        self.owns_head_noting(repo, head, write, &Cell::new(None))
+    }
+
+    /// [`Self::owns_head`], noting in `forge` the refusal of a head the forge's own rules keep
+    /// ([`Refusal::ForgeProtected`] or [`Refusal::ForgeRulesUnread`], #9296), so the chat is told
+    /// that rule rather than that the branch is not its own.
+    fn owns_head_noting(
+        &self,
+        repo: &AllowedRepo,
+        head: &PullHead,
+        write: HeadWrite,
+        forge: &Cell<Option<Refusal>>,
+    ) -> bool {
         if !head.repo.eq_ignore_ascii_case(&repo.path) || repo.protects(&head.branch) {
+            return false;
+        }
+        // A write moves the head (#9296); opening a pull request from it moves nothing.
+        let opening = matches!(write, HeadWrite::Open | HeadWrite::OpenToDelete);
+        if !opening && let Err(refusal) = self.check_forge_rules(repo, &head.branch) {
+            forge.set(Some(refusal));
             return false;
         }
         // Opening a pull request reads only who owns the branch (#7848); every other write is to
         // the forge's tip, which must be known.
-        let opening = matches!(write, HeadWrite::Open | HeadWrite::OpenToDelete);
         if head.oid.is_empty() && !opening {
             return false;
         }
@@ -2294,7 +2386,8 @@ fn push_severity(refusal: Refusal) -> u8 {
         Refusal::NoAdvertisement
         | Refusal::AnothersBranchName
         | Refusal::NameRecordUnread
-        | Refusal::ProjectIdUnread => 2,
+        | Refusal::ProjectIdUnread
+        | Refusal::ForgeRulesUnread(_) => 2,
         _ => 3,
     }
 }
@@ -2581,6 +2674,70 @@ mod tests {
             carried(Some(pinned)),
             "a pinned merge is sent"
         );
+    }
+
+    fn chat_on(repos: &[(Kind, &str, u16)]) -> super::ChatPolicy {
+        super::ChatPolicy::new(
+            repos
+                .iter()
+                .map(|(kind, host, port)| {
+                    super::AllowedRepo::new(*kind, host, *port, "acme/app", "main").expect("repo")
+                })
+                .collect(),
+        )
+    }
+
+    /// #7689: a portless `Host` on the plain door means 443 only for a GitHub API host the chat
+    /// has a repo on at 443, in any case: github.com's `api.github.com`, or a GHES's own host.
+    #[test]
+    fn only_a_github_api_host_on_443_is_read_without_a_port() {
+        let dotcom = chat_on(&[(Kind::GitHub, "github.com", 443)]);
+        assert!(dotcom.is_github_api_host("api.github.com"));
+        assert!(dotcom.is_github_api_host("API.GitHub.com"));
+        assert!(
+            !dotcom.is_github_api_host("github.com"),
+            "git's host, not the API's"
+        );
+        assert!(!dotcom.is_github_api_host("api.github.com.evil.example"));
+        let ghes = chat_on(&[(Kind::GitHub, "ghe.corp.example", 443)]);
+        assert!(ghes.is_github_api_host("ghe.corp.example"));
+        assert!(ghes.is_github_api_host("GHE.Corp.Example"));
+        assert!(!ghes.is_github_api_host("api.github.com"));
+        let ghes_8443 = chat_on(&[(Kind::GitHub, "ghe.corp.example", 8443)]);
+        assert!(
+            !ghes_8443.is_github_api_host("ghe.corp.example"),
+            "a GHES on another port is never reached without its port"
+        );
+        let gitlab = chat_on(&[(Kind::GitLab, "gitlab.com", 443)]);
+        assert!(!gitlab.is_github_api_host("gitlab.com"));
+    }
+
+    /// #7689: the plain door is `gh`'s alone, so only a place one of the chat's GitHub repos is
+    /// served at is carried there, in any case and at its own port.
+    #[test]
+    fn the_plain_door_reads_only_the_chats_github_places() {
+        let both = chat_on(&[
+            (Kind::GitHub, "github.com", 443),
+            (Kind::GitLab, "gitlab.com", 443),
+            (Kind::GitHub, "ghe.corp.example", 8443),
+        ]);
+        for (host, port) in [
+            ("api.github.com", 443),
+            ("github.com", 443),
+            ("API.GITHUB.COM", 443),
+            ("ghe.corp.example", 8443),
+        ] {
+            assert!(both.is_github_place(host, port), "{host}:{port}");
+        }
+        for (host, port) in [
+            ("gitlab.com", 443),
+            ("GitLab.com", 443),
+            ("api.github.com", 80),
+            ("ghe.corp.example", 443),
+            ("evil.example", 443),
+        ] {
+            assert!(!both.is_github_place(host, port), "{host}:{port}");
+        }
     }
 
     #[test]

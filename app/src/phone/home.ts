@@ -1,0 +1,327 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **What the phone layout is drawn from, and all it may ask for** (#9763, ADR 0135): the home's
+ * snapshot, whether the computer is reached, the acts of the client protocol, and three reads.
+ * The stories and the demo stand sample data in (`sample.ts`); the link to a home does later.
+ *
+ * - **The protocol's shapes are written as the wire writes them** (`crates/client-protocol`,
+ *   protocol 1.2), so a snapshot is drawn as it arrives. `home.test.ts` reads the crate's own
+ *   recorded frames.
+ * - **Names, finished work and the person's marks come in the snapshot** (protocol 1.2, #9913).
+ *   The layout draws each only where the home reports it.
+ * - **What the Chats tab needs comes on each chat and ask, and the projects and the computer's
+ *   name in the snapshot** (protocol 1.4, #10098), each optional. No screen draws them yet.
+ * - **A read is masked by the home, or not shown** ({@link Read}): no screen here can be handed
+ *   text the home could not mask, so none has to judge it.
+ * - **A change comes as its hunks with a few lines around each**, never a file whole
+ *   ({@link DiffSent}), and is drawn with the window's diff ({@link drawn}).
+ * - **The home sends no terminal screen yet** (#9913): it comes with the chat view, and until
+ *   then a link answers {@link Home.screen} `{ masked: false }`, so the phone says to open the
+ *   chat on the computer.
+ */
+import type { ChangeMark, FileDiff, GitHunk } from "../bindings";
+
+/** One answer an ask takes from this phone. */
+export interface Choice {
+  id: string;
+  /** Its words, as the window draws them. */
+  label: string;
+  /** Whether it allows something, so it needs this phone's own unlock. */
+  allows: boolean;
+}
+
+/** One ask that waits, as a phone is shown it. Times are in seconds. */
+export interface Ask {
+  project: string;
+  ask: string;
+  /** The number of the chat that asks. */
+  chat: number;
+  /** What an answer names, so it is bound to the ask as it was shown. */
+  digest: string;
+  /** The chat's name, under whoever started it. */
+  chain?: string[];
+  says: string;
+  choices?: Choice[];
+  /** Some answer to it is given on the computer alone. */
+  answer_on_your_computer?: boolean;
+  /** Why it is high risk, where it is. */
+  risk?: string;
+  since?: number;
+  expires?: number;
+  timed_out?: number;
+  /** The chat that asks, by its id (protocol 1.4). */
+  ask_chat?: string;
+}
+
+/** One chat of the home. */
+export interface Chat {
+  chat: string;
+  project: string;
+  number?: number;
+  run?: string;
+  state: "running" | "ended";
+  /** The last turn it began, as the home names it: a message names it (protocol 1.1). */
+  turn?: string;
+  /** Its name, as the window shows it (protocol 1.2). */
+  name?: string;
+  /** Its project's name (protocol 1.2). */
+  project_name?: string;
+  /** The workspace it works in, by the name it is filed under (protocol 1.4, #10098): none at
+   *  the project's root. No screen draws these yet. */
+  workspace?: string;
+  /** That workspace's name, masked (protocol 1.4). */
+  workspace_name?: string;
+  /** The chat that started it, by its id (protocol 1.4). */
+  parent?: string;
+  /** Whether it is a task, which owes the chat that started it a report (protocol 1.4). */
+  kind?: "chat" | "task";
+  /** Its Chat state, as the window's mark has it (protocol 1.4, ADR 0121). A word the phone
+   *  does not know is drawn as `state` says. */
+  chat_state?: string;
+  /** When it last did something, in the home's time (protocol 1.4). */
+  last?: number;
+  /** The first line of what it said last, masked (protocol 1.4). */
+  line?: string;
+  /** Its persona and its harness, by name (protocol 1.4). */
+  persona?: string;
+  harness?: string;
+  /** The branch of its own it works on, masked (protocol 1.4). */
+  branch?: string;
+  /** How much that branch changed (protocol 1.4). */
+  changed?: { files: number; added: number; removed: number };
+}
+
+/** A project a window of the home shows (protocol 1.4). */
+export interface Project {
+  project: string;
+  /** Its name, masked. */
+  name?: string;
+}
+
+/** What the home holds, at one revision. */
+export interface Snapshot {
+  home: string;
+  store: string;
+  epoch: string;
+  revision: number;
+  /** The home's clock, which every age here is read against: a phone's own may differ. */
+  now: number;
+  chats: Chat[];
+  asks: Ask[];
+  /** Finished work not looked at yet, newest first (protocol 1.2). */
+  finished?: Finished[];
+  /** The person's marks: `quiet` may end by itself, at `until` (protocol 1.2). */
+  marks?: Marks;
+  /** Each project a window of the home shows, with or without a chat (protocol 1.4). */
+  projects?: Project[];
+  /** The computer's name, as the person named it there (protocol 1.4). */
+  home_name?: string;
+}
+
+/** A chat that finished a turn and waits for the person. */
+export interface Finished {
+  chat: string;
+  /** The first line of what it said last, masked: none where the home could not mask it. */
+  says?: string;
+  at: number;
+}
+
+/** The person's marks, as the computer has them. */
+export interface Marks {
+  quiet?: { until?: number };
+  away?: { since: number };
+  /** Each ask that waits snoozed, on any client (protocol 1.3, #9757): no screen draws it yet. */
+  snoozed?: { project: string; ask: string; until?: number }[];
+  /** Each ask that waits and was seen, on any client (protocol 1.3, #9757): no screen draws it. */
+  seen?: { project: string; ask: string }[];
+}
+
+/** **An answer this phone keeps for a day** (#9765): a Deny or a reply, made with or without
+ *  signal, waiting to be sent, or with what it came to. Bound to the ask by its digest. */
+export interface KeptAnswer {
+  action: string;
+  project: string;
+  chat: number;
+  ask: string;
+  digest: string;
+  /** The answer's words, and the ask's, on one line each. */
+  label: string;
+  says: string;
+  /** What it came to, once the computer said, or once its day passed. */
+  acted?: Acted;
+}
+
+/** Everything the layout draws. */
+export interface Shown {
+  snapshot: Snapshot;
+  /** Whether the computer is reached now. Where it is not, the snapshot is the last one read. */
+  reached: boolean;
+  /** The answers this phone keeps for a day, oldest first, where it keeps any. */
+  answers?: KeptAnswer[];
+}
+
+/** The answer kept for `ask` as it is shown now, where there is one: the one still waiting, or
+ *  else the latest that has what it came to. */
+export function keptFor(ask: Ask, answers: readonly KeptAnswer[] = []): KeptAnswer | undefined {
+  const same = answers.filter(
+    (kept) => kept.project === ask.project && kept.ask === ask.ask && kept.digest === ask.digest,
+  );
+  return same.find((kept) => kept.acted === undefined) ?? same[same.length - 1];
+}
+
+/** The acts this layout makes. A stop and a message name the run they were made in, and a
+ *  message the last turn read, so neither lands on a later one. */
+export type Doing =
+  | { answer: { project: string; chat: number; ask: string; digest: string; answer: string } }
+  | { send: { chat: string; run: string; last_turn: string; words: string } }
+  | { stop: { chat: string; run: string } };
+
+/** What became of an act. */
+export type Outcome =
+  | { done: object }
+  | { kept_for_the_retry: object }
+  | { answered_elsewhere: { by: string } }
+  | { changed: { ask?: Ask } }
+  | { gone: object }
+  | { too_old: object }
+  | { refused: { why: string } }
+  | { not_known: object };
+
+export interface Acted {
+  class: "done" | "nothing_done" | "not_known";
+  outcome: Outcome;
+}
+
+/** The phone's proof that the person unlocked it for one act: the link's to make and read. */
+export type Proof = string;
+
+/** What came of asking the phone for its own unlock. */
+export type Unlocked =
+  { is: "unlocked"; proof: Proof } | { is: "declined" } | { is: "failed"; why: string };
+
+/** **The phone's unlock for one act**: Face ID, a fingerprint or a passcode. Injected, so the
+ *  layout holds no key and a story can say what it answers. */
+export type Unlock = (doing: Doing) => Promise<Unlocked>;
+
+/** **What a read gives**: the thing, every value the home handed out masked in it, or that it
+ *  could not be masked, or was too large to send, with nothing of it. */
+export type Read<T> = { masked: true; shown: T } | { masked: false; tooLarge?: true };
+
+/** A chat's report, in its own words. */
+export interface Report {
+  /** Markdown, or nothing where the chat has reported nothing. */
+  text?: string;
+  at?: number;
+}
+
+/** One file a chat's branch changed. */
+export interface ChangedFile {
+  path: string;
+  mark: ChangeMark;
+  /** Where a renamed file came from. */
+  from?: string;
+  diff: DiffSent;
+}
+
+/** **One hunk, as a unified diff writes it**: each line led by `" "`, `"-"` or `"+"`. */
+export interface HunkSent {
+  old_start: number;
+  old_lines: number;
+  new_start: number;
+  new_lines: number;
+  lines: string[];
+}
+
+/** **One file's change, as the home sends it**: for text, how many lines each side has and its
+ *  hunks with a few lines around each. */
+export type DiffSent =
+  | { kind: "text"; base_lines: number; head_lines: number; hunks: HunkSent[] }
+  | { kind: "binary" }
+  | { kind: "too-large"; bytes: number };
+
+/** **A change as the window's diff draws it**: each side its own length, the lines the home sent
+ *  where they stand and blank lines where it sent none, which the diff folds away as unchanged,
+ *  and each run of lines taken away or added as one of `git diff -U0`'s hunks. */
+export function drawn(diff: DiffSent): FileDiff {
+  if (diff.kind !== "text") return diff;
+  const base = Array<string>(diff.base_lines).fill("");
+  const head = Array<string>(diff.head_lines).fill("");
+  const runs: GitHunk[] = [];
+  for (const hunk of diff.hunks) {
+    let old = hunk.old_lines === 0 ? hunk.old_start : hunk.old_start - 1;
+    let now = hunk.new_lines === 0 ? hunk.new_start : hunk.new_start - 1;
+    let run: GitHunk | undefined;
+    for (const line of hunk.lines) {
+      const text = line.slice(1);
+      if (line.startsWith("-") || line.startsWith("+")) {
+        if (run === undefined) {
+          run = { oldStart: old, oldLines: 0, newStart: now, newLines: 0 };
+          runs.push(run);
+        }
+        if (line.startsWith("-")) {
+          base[old++] = text;
+          run.oldLines++;
+        } else {
+          head[now++] = text;
+          run.newLines++;
+        }
+      } else {
+        base[old++] = text;
+        head[now++] = text;
+        run = undefined;
+      }
+    }
+  }
+  // `git diff -U0` counts from 1, and names a side with no lines by the line it comes after.
+  const hunks = runs.map((run) => ({
+    oldStart: run.oldLines === 0 ? run.oldStart : run.oldStart + 1,
+    oldLines: run.oldLines,
+    newStart: run.newLines === 0 ? run.newStart : run.newStart + 1,
+    newLines: run.newLines,
+  }));
+  const side = (lines: string[]) => (lines.length === 0 ? "" : `${lines.join("\n")}\n`);
+  return { kind: "text", base: side(base), head: side(head), hunks };
+}
+
+/** What a chat's branch changed. */
+export interface Changes {
+  /** The branch it is compared with. */
+  base: string;
+  files: readonly ChangedFile[];
+}
+
+/** A chat's terminal screen, as it stood. */
+export interface Screen {
+  /** Its bytes, escapes and all. */
+  text: string;
+  cols: number;
+  rows: number;
+}
+
+/** **The home, as the layout reaches it.** A promise that rejects is a home that did not answer. */
+export interface Home {
+  /** Makes one act. `proof` is the phone's unlock, and is there for every act that needs one. */
+  act: (doing: Doing, proof?: Proof) => Promise<Acted>;
+  report: (chat: string) => Promise<Read<Report>>;
+  changes: (chat: string) => Promise<Read<Changes>>;
+  /** Not sent yet (#9913): `{ masked: false }` from a link to a home. */
+  screen: (chat: string) => Promise<Read<Screen>>;
+}
+
+/** Whether this phone may allow the ask: the home sends an allowing choice only for a command
+ *  it could show whole. */
+export const mayAllow = (ask: Ask): boolean => (ask.choices ?? []).some((choice) => choice.allows);
+
+/** **The asks in the order they are read**: what runs out soonest, then what has waited longest. */
+export function inOrder(asks: readonly Ask[]): Ask[] {
+  const ends = (ask: Ask) => (ask.timed_out === undefined ? (ask.expires ?? Infinity) : Infinity);
+  const since = (ask: Ask) => ask.since ?? Infinity;
+  const by = (a: number, b: number) => (a === b ? 0 : a < b ? -1 : 1);
+  return [...asks].sort((a, b) => by(ends(a), ends(b)) || by(since(a), since(b)));
+}
+
+/** The chat `ask` is from, where the snapshot holds it. */
+export const chatOf = (ask: Ask, chats: readonly Chat[]): Chat | undefined =>
+  chats.find((chat) => chat.project === ask.project && chat.number === ask.chat);

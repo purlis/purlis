@@ -445,6 +445,8 @@ pub(crate) fn listed_for(
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
+            waiting: None,
             finished: false,
             // A launch could not start it again: no program of it runs, and this app cannot
             // reach it until the person starts it (#3900).
@@ -512,7 +514,9 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
             root,
             record,
             &task.why,
-            conversation.as_deref(),
+            conversation
+                .as_deref()
+                .map(|conversation| (conversation, chat.runs_on.as_ref())),
             jiff::Timestamp::now(),
         )
         .map_err(|kept| kept.to_string())
@@ -546,7 +550,8 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
             // It has ended either way: a conversation that could not be written costs the
             // row its Reopen, and never the ending.
             if let Some(conversation) = conversation.as_deref() {
-                let _ = dispatchrecord::ended_in(root, &record.id, conversation);
+                let _ =
+                    dispatchrecord::ended_in(root, &record.id, conversation, chat.runs_on.as_ref());
             }
             record.id
         }),

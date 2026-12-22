@@ -13,6 +13,7 @@ import {
   type RunnerStage,
   type RunsOnPick,
   type PoolAdding,
+  type PoolImageKind,
   type PoolLink,
   type PoolLimitRow,
   type PoolLimitsPage,
@@ -224,23 +225,22 @@ export function stopAddingAPool() {
 
 /**
  * **Which setup the Pool setup tab draws** (#6256): a count that moves each time Add a pool…,
- * Add another pool, Start over or a pool's Open setup starts it again, so a tab already open
- * starts from its first read, and whether Add went on with a new pool's unfinished setup, for the
- * tab to say so with Start over.
+ * Add another pool or a pool's Open setup starts it again, so a tab already open starts from its
+ * first read.
  */
-export type SetupStart = { count: number; continuing: boolean };
+export type SetupStart = { count: number };
 
-let setupStart: SetupStart = { count: 0, continuing: false };
+let setupStart: SetupStart = { count: 0 };
 const startListeners = new Set<() => void>();
 
-function startedSetup(continuing: boolean) {
-  setupStart = { count: setupStart.count + 1, continuing };
+function startedSetup() {
+  setupStart = { count: setupStart.count + 1 };
   for (const one of startListeners) one();
 }
 
-/** Back to no start asked, for a test or story that asked one: the next draws no Continuing. */
+/** A new start, for a test or story that asked one: a tab open draws from its first read. */
 export function forgetPoolSetupStarts() {
-  startedSetup(false);
+  startedSetup();
 }
 
 export function usePoolSetupStart(): SetupStart {
@@ -255,11 +255,11 @@ export function usePoolSetupStart(): SetupStart {
   );
 }
 
-/** **Add a pool**, in Pool setup: a new pool's setup, unless a new one was started and not
- *  finished, which it goes on with. A finished pool's setup is never resumed here. */
+/** **Add a pool**, in Pool setup: a new pool's setup, at its first step (#9925). A setup left
+ *  unfinished is never resumed here: its pool's row in Pools offers Finish setup. */
 export async function startANewPoolSetup(): Promise<void> {
-  const said = await caught(commands.poolSetupAdd());
-  startedSetup(said.status === "ok" && said.data === true);
+  await caught(commands.poolSetupAdd());
+  startedSetup();
 }
 
 /**
@@ -283,22 +283,14 @@ export async function startPoolSetupOn(prefill: PoolSetupPrefill): Promise<strin
   const started = await caught(commands.poolSetupAdd());
   if (started.status === "error") return started.error;
   const why = await pickPoolSetupMachine(prefill);
-  startedSetup(started.data);
+  startedSetup();
   return why;
-}
-
-/** **Start over**: the unfinished setup is forgotten, and a pool it made stays. Why not, if not. */
-export async function startPoolSetupOver(): Promise<string | undefined> {
-  const said = await caught(commands.poolSetupStartOver());
-  if (said.status === "error") return said.error;
-  startedSetup(false);
-  return undefined;
 }
 
 /** **Pool `pool`'s own setup**, from its Open setup: each step as it stands, nothing redone. */
 export async function goOnWithPoolSetupOf(pool: string): Promise<void> {
   await caught(commands.poolSetupPool(pool));
-  startedSetup(false);
+  startedSetup();
 }
 
 /** The runner image a new pool is offered, as purlis said it, or why it could not say. */
@@ -309,10 +301,11 @@ export type ReleaseImage = RunnerImageOffered | { state: "trouble"; trouble: str
  * pool dialog's default image, which a pool added with the Image box empty is made from. This
  * version's own; on a machine with an update waiting on its channel, the newer version's, said
  * so; none from a local build or a release that names none. Asked as the dialog opens; the core
- * keeps this version's image once read.
+ * keeps this version's image once read. `kind` is which of purlis's two images (#9610): the
+ * dev-lane image, which builds code, is offered only where the release names one.
  */
-export async function readReleaseImage(): Promise<ReleaseImage> {
-  const said = await caught(commands.runnerImageOfThisVersion());
+export async function readReleaseImage(kind: PoolImageKind = "runner"): Promise<ReleaseImage> {
+  const said = await caught(commands.runnerImageOfThisVersion(kind));
   if (said.status === "error") return { state: "trouble", trouble: said.error };
   const offered = said.data as RunnerImageOffered | null;
   // A core that answered nothing it knows (an older one, or none) names no image.
@@ -429,6 +422,18 @@ export async function markRemotePoolOwned(
  *  window's alone. */
 export async function setPoolWarmsOnOpen(name: string, on: boolean): Promise<string | undefined> {
   const said = await caught(commands.setPoolWarmsOnOpen(name, on));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
+/** Moves pool `name` to purlis's image of `kind` (#9610): a runner of it is made beside the old
+ *  one, which keeps its chats until they end, then drains. `undefined` once it is moved, else why
+ *  not. The window's alone. */
+export async function setPoolImageKind(
+  name: string,
+  kind: PoolImageKind,
+): Promise<string | undefined> {
+  const said = await caught(commands.setDockerPoolImageKind(name, kind));
   await rereadPools();
   return said.status === "error" ? said.error : undefined;
 }

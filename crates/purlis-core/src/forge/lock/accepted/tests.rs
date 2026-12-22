@@ -222,6 +222,8 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
             sign_in_can_bypass: Some(false),
             ci: None,
             roles_only: false,
+            unread_group_rules: None,
+            nested_tags_unconfirmed: false,
         }),
     };
     let LockState::NotLocked { open, .. } =

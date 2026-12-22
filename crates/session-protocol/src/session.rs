@@ -71,6 +71,7 @@ use crate::auth::Scope;
 use crate::code::{BundleSha256, SendId};
 use crate::grants::Power;
 use crate::link::{Acceptor, Link, LinkError, Opener};
+use crate::phones::{PairingText, PhonesNow};
 use crate::ui;
 use crate::version::{Speaks, Version};
 use crate::view::{Limits, Views};
@@ -780,9 +781,109 @@ use crate::view::{Limits, Views};
 /// [`Command::AnswerCarried`]). An `answer` without `once` is refused, as a host before 1.115
 /// refuses every one; such a host refuses the new commands `unknown_command`, and a window
 /// ([`HOLDS_ASKS`]) then answers its chats' asks itself, as before.
+///
+/// 1.116 has a host say which phones are paired with it, and take one out (M82, ADR 0136). The
+/// window and a terminal list them ([`Command::Phones`]) and remove one
+/// ([`Command::RemovePhone`]), which ends its links at once, and a link that subscribed is told
+/// that something of them changed ([`Pushed::PhonesChanged`]) and asks again. A phone itself
+/// speaks none of this: it is the `phone` scope, which no link of this protocol is admitted as.
+/// A host before 1.116 refuses the commands `unknown_command`, which a window reads as a host
+/// that pairs no phone ([`PAIRS_PHONES`]), and no client is sent the push but one of 1.116 or
+/// later. The window alone turns the route phones come in on on and off ([`Command::SetRoute`],
+/// #9759), and reads how it stands with the phones ([`PhonesNow::route`]). It has a pairing
+/// code made ([`Command::PairPhone`], answered [`Answer::PairingCode`], #9760), confirms the phone
+/// that used it by the number the phone shows ([`Command::ConfirmPhone`]) and cancels it
+/// ([`Command::CancelPairing`]). None of it is relayed, since a runner has no phones.
+///
+/// 1.117 has a host hand the window a message the person sent a chat from a paired phone
+/// (#9764): [`Pushed::DeliverMessage`], to a window's link of 1.117 or later that holds the
+/// chat's project ([`DELIVERS_MESSAGES`]), answered with [`Command::MessageDelivered`]. A host
+/// with no such window refuses the phone's message, and a host before 1.117 never pushes one.
+///
+/// 1.118 has a first send of code be the tips alone (#9929, ADR 0078 as amended 2026-12-19).
+/// `take_code` may name `shallow`, the commits its bundle carries without their parents, cut by
+/// git at depth 1 on the client; the host records each it does not hold in the repository's
+/// `shallow` file before it takes the bundle, and puts the file back where git refuses the take.
+/// A host before 1.118 ignores the field and git refuses such a bundle there, so a window sends
+/// one the history whole ([`CUTS_SHALLOW`]). A host says it cuts only where its code records a
+/// cut ([`Ability::CutsShallow`]).
+///
+/// 1.119 has the window give its host what a paired phone's screens show of a project
+/// (#9913): names, finished work and the person's marks ([`Command::PhoneSummary`]). A phone's
+/// read of a chat's report or changes is pushed to a window's link of 1.119 or later
+/// that holds the chat's project ([`Pushed::ReadForAPhone`], [`READS_FOR_PHONES`]), which masks
+/// it and answers with [`Command::PhoneRead`].
+///
+/// 1.120 has a host tell the window whether a paired phone has the person at its screen
+/// (#9757): [`Pushed::AtAPhone`], to a link of 1.120 or later that reads the phones
+/// ([`TELLS_AT_A_PHONE`]), at once where a phone has them as it subscribes and then as that
+/// moves. The window counts the person away only where none of its windows has the keyboard and
+/// no phone has them; from a host before 1.120 it hears nothing, and goes by its windows alone.
+/// And it shares what was seen and snoozed: the window's summary names each ask snoozed and
+/// seen ([`crate::phones::PhoneSummary::snoozed`], [`crate::phones::PhoneSummary::seen`]), and a
+/// phone's mark of an ask is pushed to a window's link of 1.120 or later that holds its project
+/// ([`Pushed::MarkForAPhone`]), which keeps it in the project's records and answers with
+/// [`Command::PhoneMarked`]. A host with no such window refuses the phone's mark.
+///
+/// 1.121 has the window's summary say what a phone's Chats tab shows of each open chat
+/// (#10098, [`crate::phones::PhoneSummary::about`]): its workspace, the chat that started it,
+/// whether it is a task, its persona and harness, and, only where a phone may read the chat, its
+/// last line and its branch, each masked. A host before 1.121 reads the summary without it, and
+/// a window before it sends none, so its phones are told nothing of it.
+///
+/// 1.122 has a persona's Allow kept one tool line at a time (#10140, spec #10133):
+/// `start_program` may carry `tools_allowed_lines`, the digest of each tool line the person
+/// allowed on the desktop, and the runner arms each tool whose line, as it reads the persona,
+/// has a digest named, and no other. A desktop sends `tools_allowed`, the whole list's digest,
+/// only where every line and the hosts are allowed there, so a host before 1.122, which ignores
+/// the new field and reads `tools_allowed` alone, arms no tool of a persona allowed in part. A
+/// start that names the lines is held to them, whatever `tools_allowed` says; one from a desktop
+/// before 1.122 names `tools_allowed` alone, held as before. Named only by the window or its
+/// host's relay, as `tools_allowed` is.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 115,
+    minor: 122,
+};
+
+/// The version whose host tells the window whether the person is at a phone (#9757).
+pub const TELLS_AT_A_PHONE: Version = Version {
+    major: 1,
+    minor: 120,
+};
+
+/// The version whose window keeps a phone's mark and names the asks snoozed and seen (#9757).
+pub const KEEPS_PHONE_MARKS: Version = Version {
+    major: 1,
+    minor: 120,
+};
+
+/// The version whose window answers a phone's read and gives what its screens show (#9913).
+pub const READS_FOR_PHONES: Version = Version {
+    major: 1,
+    minor: 119,
+};
+
+/// The version whose window delivers a message from a phone (#9764).
+pub const DELIVERS_MESSAGES: Version = Version {
+    major: 1,
+    minor: 117,
+};
+
+/// The version whose host records a send's cut commits, so a first send may be the tips alone
+/// (#9929).
+pub const CUTS_SHALLOW: Version = Version {
+    major: 1,
+    minor: 118,
+};
+
+/// **The most commits one `take_code` may name as cut** (1.118, #9929): each is a line the host
+/// writes into a repository's `shallow` file.
+pub const MOST_SHALLOW: usize = 64;
+
+/// The version whose host first pairs phones (M82, ADR 0136).
+pub const PAIRS_PHONES: Version = Version {
+    major: 1,
+    minor: 116,
 };
 
 /// The version that first holds its projects' asks and takes their answers (#9756).
@@ -1425,6 +1526,28 @@ pub enum Command {
     /// ([`Pushed::CarryAnswer`], 1.115). Answered [`Answer::Done`], also where nobody waits for
     /// it any more.
     AnswerCarried { question: u64, outcome: AskOutcome },
+    /// **The window took, or could not take, the message the host handed it** as `question`
+    /// ([`Pushed::DeliverMessage`], 1.117, #9764): [`AskOutcome::Done`] once it is kept for the
+    /// chat's next turn. Answered [`Answer::Done`], also where nobody waits for it any more.
+    MessageDelivered { question: u64, outcome: AskOutcome },
+    /// **What a paired phone's screens show of `project`** (1.119, #9913), as the window has it
+    /// now: it replaces what was given before. The window's alone, on its own host. Answered
+    /// [`Answer::Done`].
+    PhoneSummary {
+        project: String,
+        summary: crate::phones::PhoneSummary,
+    },
+    /// **The window's answer to the phone's read the host handed it** as `question`
+    /// ([`Pushed::ReadForAPhone`], 1.119, #9913). Answered [`Answer::Done`], also where nobody
+    /// waits for it any more.
+    PhoneRead {
+        question: u64,
+        read: crate::phones::PhoneRead,
+    },
+    /// **The window kept, or could not keep, the phone's mark the host handed it** as `question`
+    /// ([`Pushed::MarkForAPhone`], 1.120, #9757): [`AskOutcome::Done`] once it is in the project's
+    /// records. Answered [`Answer::Done`], also where nobody waits for it any more.
+    PhoneMarked { question: u64, outcome: AskOutcome },
     /// **Follow the asks the host holds** (1.115, #9756), on a link that subscribed: the changes
     /// after the cursor `since`, or, without one or where the host cannot continue from it, a new
     /// snapshot, each pushed in order on the link's subscription ([`Pushed::Asks`],
@@ -1434,6 +1557,39 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<AskCursor>,
     },
+    /// **The phones paired with this host** (1.116, #9758): answered [`Answer::Phones`]. The
+    /// window's and a terminal's ([`crate::grants::Power::Phones`]).
+    Phones,
+    /// **Take the phone `device` out of those paired** (1.116, #9758, ADR 0136 §8): its record is
+    /// deleted durably, then each of its links ends, and nothing it asked for and that has not
+    /// been done yet is done. Answered [`Answer::Done`], also where no such phone is paired any
+    /// more, and refused [`NOT_RECORDED`] where the record could not be deleted, with the phone
+    /// still paired.
+    RemovePhone { device: String },
+    /// **Turn the route phones come in on on or off** (1.116, #9759, ADR 0136 §5), on the network
+    /// `network` ([`crate::phones::NetworkShown::id`]) and the port `port` where they are given,
+    /// and on those it has where they are not. Off, nothing listens and every phone's link ends.
+    /// Answered [`Answer::Done`] once it is written down; how it then stands is said with the
+    /// phones ([`Command::Phones`]). The window's alone ([`crate::grants::Power::LetPhonesIn`]).
+    SetRoute {
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        network: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<u16>,
+    },
+    /// **Make a pairing code** (1.116, #9760, ADR 0136 §4), which one phone may use, once, within
+    /// two minutes: answered [`Answer::PairingCode`] once the route listens. It ends the code
+    /// before it, and the pairing that waits. Refused [`NOT_STARTED`] while the route is off or
+    /// listens on nothing. The window's alone ([`crate::grants::Power::LetPhonesIn`]).
+    PairPhone,
+    /// **Pair the phone that waits, where it shows `number`** (1.116, #9760). Its record is
+    /// written durably before it is told. Answered [`Answer::Done`], or refused
+    /// [`NOT_STARTED`], with nobody paired: a wrong number ends the pairing.
+    ConfirmPhone { number: String },
+    /// **End the live code, or the pairing that waits** (1.116, #9760). Answered [`Answer::Done`],
+    /// also where there is none.
+    CancelPairing,
     /// End a chat's program and everything it started. The hosted program stays, with its last
     /// screen, until it is closed ([`Command::Close`]).
     Stop { chat: String },
@@ -1813,6 +1969,13 @@ pub enum Command {
         /// repository it is refused at once rather than queued for its turn.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits: bool,
+        /// **The commits the bundle carries without their parents** (1.118, #9929): a send that
+        /// stands on nothing the host holds is the tips alone, and the host records these in the
+        /// repository's `shallow` file before it takes the bundle. At most
+        /// [`crate::session::MOST_SHALLOW`]. A host before 1.118 does not read it, so a window
+        /// sends one the history whole ([`CUTS_SHALLOW`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shallow: Vec<String>,
     },
     /// The host writes a git bundle of `repo`'s branches back to the client (1.34, #2046): on a
     /// code stream named `transfer`, leaving out every commit `have` reaches, and shuts it once
@@ -2787,6 +2950,12 @@ pub struct StartProgram {
     /// of the persona as it reads it. None where nothing is allowed there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools_allowed: Option<String>,
+    /// The digest of each tool line of that persona the person allowed on the desktop that
+    /// starts it on a runner (1.122, #10140): the runner arms each tool whose line, as it reads
+    /// the persona, has a digest named here, and no other. None where no line is allowed there,
+    /// and from a desktop before 1.122.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_allowed_lines: Option<Vec<String>>,
     /// Whether the plane's skills reach it, as the desktop that starts it on a runner read the
     /// Skill studio's flag (1.62, SK-20b #3084): the runner arms it with the project's skills by
     /// this word, not its own machine's. None where the starter does not say, and the host reads
@@ -2912,6 +3081,7 @@ impl StartProgram {
             first_message: None,
             without_sandbox: false,
             tools_allowed: None,
+            tools_allowed_lines: None,
             plane_skills: None,
             launch: None,
             reach: None,
@@ -3373,6 +3543,10 @@ pub enum Answer {
     AsksHeld(AsksNowHeld),
     /// What an answer to an ask came to: [`Command::Answer`] with `once` (1.115).
     AskAnswered(Box<AskAnswered>),
+    /// The phones paired with this host: [`Command::Phones`] (1.116).
+    Phones(Box<PhonesNow>),
+    /// A pairing code's text: [`Command::PairPhone`] (1.116).
+    PairingCode(PairingText),
     /// Where the confinement it started is: [`Command::Confine`] (1.4).
     Confined(Confined),
     /// The hosts held connections gave up on before an Allow, which the chat is told to retry:
@@ -3816,7 +3990,18 @@ impl Answer {
                 heads,
                 abilities: abilities
                     .into_iter()
-                    .filter(|ability| *ability != Ability::FetchForge)
+                    .filter(|ability| {
+                        *ability != Ability::FetchForge && *ability != Ability::CutsShallow
+                    })
+                    .collect(),
+            },
+            // Only a link that carries `take_code`'s `shallow` is told the host records a cut
+            // (#9929): over a relay before 1.118 the field would be dropped on the way.
+            Answer::Code { heads, abilities } if version < CUTS_SHALLOW => Answer::Code {
+                heads,
+                abilities: abilities
+                    .into_iter()
+                    .filter(|ability| *ability != Ability::CutsShallow)
                     .collect(),
             },
             answer => answer,
@@ -3931,6 +4116,9 @@ pub enum Ability {
     FetchForge,
     /// It keeps what an ended send brought and takes the rest ([`Command::CodeResume`], 1.114).
     Resumes,
+    /// It records the commits a `take_code` names as cut, so a first send may be the tips alone
+    /// (1.118, #9929): said only to a link of [`CUTS_SHALLOW`] or later.
+    CutsShallow,
     /// An ability of a later minor this one does not know.
     #[serde(other)]
     Unknown,
@@ -3941,6 +4129,7 @@ pub const ABILITIES: &[Ability] = &[
     Ability::TypedRefusals,
     Ability::FetchForge,
     Ability::Resumes,
+    Ability::CutsShallow,
 ];
 
 /// **What a host holds of a repository, and what it can do** (`heads_held`, 1.100 and 1.109):
@@ -4105,6 +4294,31 @@ pub enum Pushed {
     /// ([`Command::AnswerCarried`]). This machine's own host's word alone: a relaying host hands
     /// on none a runner's host says.
     CarryAnswer(AnswerToCarry),
+    /// **Deliver this message from a phone** (1.117, #9764): pushed to a window's link that holds
+    /// the chat's project, which keeps it for the chat's next turn and says so
+    /// ([`Command::MessageDelivered`]). This machine's own host's word alone, as
+    /// [`Pushed::CarryAnswer`] is.
+    DeliverMessage(crate::phones::MessageToDeliver),
+    /// **Read this for a phone** (1.119, #9913): pushed to a window's link that holds the chat's
+    /// project, which masks it and answers ([`Command::PhoneRead`]). This machine's own host's
+    /// word alone, as [`Pushed::CarryAnswer`] is.
+    ReadForAPhone(crate::phones::ReadForAPhone),
+    /// **Keep this mark a phone made** (1.120, #9757): pushed to a window's link that holds the
+    /// ask's project, which notes it in the project's seen or snooze record and says so
+    /// ([`Command::PhoneMarked`]). This machine's own host's word alone, as
+    /// [`Pushed::CarryAnswer`] is.
+    MarkForAPhone(crate::phones::MarkForAPhone),
+    /// **Something of the phones paired with this host changed** (1.116, M82): one was removed,
+    /// linked or let go. A client asks again ([`Command::Phones`]). Pushed to a link that
+    /// subscribed, whose scope reads them and which speaks 1.116.
+    PhonesChanged {},
+    /// **Whether a paired phone has the person at its screen** (1.120, #9757): its app is in
+    /// front and its link follows. Pushed to a link that subscribed, whose scope reads the phones
+    /// and which speaks 1.120, as it subscribes where it is so and then as it moves. This
+    /// machine's own host's word alone, as [`Pushed::PhonesChanged`] is.
+    AtAPhone {
+        at: bool,
+    },
     /// **Stop this grade** (1.63): the link that asked for it has gone. Pushed to the link it was
     /// asked of.
     StopGrade {
@@ -4247,7 +4461,17 @@ wire_words!(Command {
     Answer => "answer",
     HoldAsks => "hold_asks",
     AnswerCarried => "answer_carried",
+    MessageDelivered => "message_delivered",
+    PhoneSummary => "phone_summary",
+    PhoneRead => "phone_read",
+    PhoneMarked => "phone_marked",
     FollowAsks => "follow_asks",
+    Phones => "phones",
+    RemovePhone => "remove_phone",
+    SetRoute => "set_route",
+    PairPhone => "pair_phone",
+    ConfirmPhone => "confirm_phone",
+    CancelPairing => "cancel_pairing",
     Stop => "stop",
     Start => "start",
     StartProgram => "start_program",
@@ -4342,8 +4566,18 @@ impl Command {
             Command::Write { .. } => Power::Write,
             Command::Resize { .. } => Power::Resize,
             Command::Answer { .. } => Power::Answer,
-            Command::HoldAsks { .. } | Command::AnswerCarried { .. } => Power::HoldAsks,
+            Command::HoldAsks { .. }
+            | Command::AnswerCarried { .. }
+            | Command::MessageDelivered { .. }
+            | Command::PhoneSummary { .. }
+            | Command::PhoneRead { .. }
+            | Command::PhoneMarked { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
+            Command::SetRoute { .. }
+            | Command::PairPhone
+            | Command::ConfirmPhone { .. }
+            | Command::CancelPairing => Power::LetPhonesIn,
+            Command::Phones | Command::RemovePhone { .. } => Power::Phones,
             Command::Stop { .. } | Command::Close { .. } | Command::StopAll => Power::Stop,
             Command::Rearm => Power::Rearm,
             Command::Start(_) | Command::StartProgram(_) => Power::Start,
@@ -4450,7 +4684,11 @@ impl Pushed {
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
             Pushed::Asks(_) | Pushed::AskChanged(_) => Some(Power::FollowAsks),
-            Pushed::CarryAnswer(_) => Some(Power::HoldAsks),
+            Pushed::CarryAnswer(_)
+            | Pushed::DeliverMessage(_)
+            | Pushed::ReadForAPhone(_)
+            | Pushed::MarkForAPhone(_) => Some(Power::HoldAsks),
+            Pushed::PhonesChanged {} | Pushed::AtAPhone { .. } => Some(Power::Phones),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
             | Pushed::EngineDownload { .. }
@@ -4501,6 +4739,8 @@ wire_words!(Answer {
     BuildSlots => "build_slots",
     AsksHeld => "asks_held",
     AskAnswered => "ask_answered",
+    Phones => "phones",
+    PairingCode => "pairing_code",
     Done => "done",
 });
 
@@ -4536,6 +4776,11 @@ wire_words!(Pushed {
     Asks => "asks",
     AskChanged => "ask_changed",
     CarryAnswer => "carry_answer",
+    DeliverMessage => "deliver_message",
+    ReadForAPhone => "read_for_a_phone",
+    MarkForAPhone => "mark_for_a_phone",
+    PhonesChanged => "phones_changed",
+    AtAPhone => "at_a_phone",
 });
 
 /// One event, in ADR 0066's envelope.
@@ -4966,8 +5211,19 @@ impl Lane {
             | Command::OpenChatsOf { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
-            // Never behind the answer it ends the wait of (1.115).
+            // Never behind the answer it ends the wait of (1.115), nor the message (1.117).
             | Command::AnswerCarried { .. }
+            | Command::MessageDelivered { .. }
+            // Nor the read a phone waits on (1.119), nor its mark (1.120).
+            | Command::PhoneRead { .. }
+            | Command::PhoneMarked { .. }
+            // A read, and what waits for no other command (1.116).
+            | Command::Phones
+            | Command::RemovePhone { .. }
+            | Command::SetRoute { .. }
+            | Command::PairPhone
+            | Command::ConfirmPhone { .. }
+            | Command::CancelPairing
             | Command::Quit
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
@@ -5033,7 +5289,9 @@ impl Lane {
             | Command::LogEnd
             | Command::FollowAsks { .. } => Some(Lane::Subscription),
             // The later list of a project's asks is never overtaken by the one before it.
-            Command::HoldAsks { project, .. } => Some(Lane::Asks(project.clone())),
+            Command::HoldAsks { project, .. } | Command::PhoneSummary { project, .. } => {
+                Some(Lane::Asks(project.clone()))
+            }
             // The replies to one line keep their order: a command's frames, one after another.
             Command::ReplyHeard { heard, .. } => Some(Lane::Heard(*heard)),
             // A grade's answer and its steps keep their order: its end comes last.
@@ -5262,7 +5520,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
         });
     }
     if let Command::StartProgram(start) = command
-        && start.tools_allowed.is_some()
+        && (start.tools_allowed.is_some() || start.tools_allowed_lines.is_some())
         && !scope.may(Power::Confine)
     {
         return Some(Refusal {
@@ -5602,6 +5860,92 @@ impl Client {
     ) -> Result<(), CallError> {
         self.done(Command::AnswerCarried { question, outcome })
             .await
+    }
+
+    /// **Says what became of the message the host handed this window** as `question` (1.117,
+    /// #9764).
+    pub async fn message_delivered(
+        &self,
+        question: u64,
+        outcome: AskOutcome,
+    ) -> Result<(), CallError> {
+        self.done(Command::MessageDelivered { question, outcome })
+            .await
+    }
+
+    /// **Says what a paired phone's screens show of `project`** (1.119, #9913).
+    pub async fn phone_summary(
+        &self,
+        project: &str,
+        summary: crate::phones::PhoneSummary,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneSummary {
+            project: project.to_owned(),
+            summary,
+        })
+        .await
+    }
+
+    /// **Answers the phone's read the host handed this window** as `question` (1.119, #9913).
+    pub async fn phone_read(
+        &self,
+        question: u64,
+        read: crate::phones::PhoneRead,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneRead { question, read }).await
+    }
+
+    /// **Says how the phone's mark the host handed this window ended** as `question` (1.120,
+    /// #9757).
+    pub async fn phone_marked(&self, question: u64, outcome: AskOutcome) -> Result<(), CallError> {
+        self.done(Command::PhoneMarked { question, outcome }).await
+    }
+
+    /// **The phones paired with the host** (1.116, #9758).
+    pub async fn phones(&self) -> Result<PhonesNow, CallError> {
+        match self.call(Command::Phones).await? {
+            Answer::Phones(now) => Ok(*now),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Takes the phone `device` out of those paired** (1.116, #9758).
+    pub async fn remove_phone(&self, device: &str) -> Result<(), CallError> {
+        self.done(Command::RemovePhone {
+            device: device.into(),
+        })
+        .await
+    }
+
+    /// **Turns the phones' route on or off** (1.116, #9759).
+    pub async fn set_route(
+        &self,
+        on: bool,
+        network: Option<String>,
+        port: Option<u16>,
+    ) -> Result<(), CallError> {
+        self.done(Command::SetRoute { on, network, port }).await
+    }
+
+    /// **Makes a pairing code** (1.116, #9760).
+    pub async fn pair_phone(&self) -> Result<PairingText, CallError> {
+        match self.call(Command::PairPhone).await? {
+            Answer::PairingCode(code) => Ok(code),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Pairs the phone that waits, where it shows `number`** (1.116, #9760).
+    pub async fn confirm_phone(&self, number: &str) -> Result<(), CallError> {
+        self.done(Command::ConfirmPhone {
+            number: number.into(),
+        })
+        .await
+    }
+
+    /// **Ends the live code, or the pairing that waits** (1.116, #9760).
+    pub async fn cancel_pairing(&self) -> Result<(), CallError> {
+        self.done(Command::CancelPairing).await
     }
 
     pub async fn stop(&self, chat: &str) -> Result<(), CallError> {
@@ -5966,6 +6310,7 @@ impl Client {
             moving: false,
             held: None,
             waits: false,
+            shallow: Vec::new(),
         })
         .await
     }
@@ -5989,6 +6334,34 @@ impl Client {
             moving: false,
             held,
             waits: false,
+            shallow: Vec::new(),
+        })
+        .await
+    }
+
+    /// [`Client::take_code_held`], naming `shallow`, the commits the bundle carries without their
+    /// parents, for the host to record first (1.118, #9929).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn take_code_cut(
+        &self,
+        project: &str,
+        repo: &str,
+        transfer: u64,
+        refs: Vec<CodeRef>,
+        checkout: Option<String>,
+        held: Option<CodeHeld>,
+        shallow: Vec<String>,
+    ) -> Result<Vec<CodeRef>, CallError> {
+        self.code(Command::TakeCode {
+            project: project.to_owned(),
+            repo: repo.to_owned(),
+            transfer,
+            refs,
+            checkout,
+            moving: false,
+            held,
+            waits: false,
+            shallow,
         })
         .await
     }
@@ -6012,6 +6385,7 @@ impl Client {
             moving: true,
             held: None,
             waits: false,
+            shallow: Vec::new(),
         })
         .await
     }
@@ -6035,6 +6409,7 @@ impl Client {
             moving: true,
             held,
             waits: false,
+            shallow: Vec::new(),
         })
         .await
     }
@@ -6712,7 +7087,12 @@ impl Subscribed {
                 // The asks have a cursor of their own, which their client keeps (1.115).
                 | Pushed::Asks(_)
                 | Pushed::AskChanged(_)
-                | Pushed::CarryAnswer(_) => {}
+                | Pushed::CarryAnswer(_)
+                | Pushed::DeliverMessage(_)
+                | Pushed::ReadForAPhone(_)
+                | Pushed::MarkForAPhone(_)
+                | Pushed::PhonesChanged {}
+                | Pushed::AtAPhone { .. } => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));
             return false;

@@ -442,13 +442,18 @@ impl ThemeAsked {
 /// **Maps today's in-plane theme picks into the person's choices, once** (#2323,
 /// [`purlis_core::theme::levels::adopt`]): a sentence for each pick copied, which the window says
 /// in a Notice; none when there was nothing to copy.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn theme_levels_adopt(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: Option<String>,
 ) -> Result<Vec<String>, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     let config = config_root()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -499,9 +504,13 @@ fn moved_said(moved: &purlis_core::theme::levels::Moved) -> String {
 /// kept in machine config by the project's id and never in a project file; `theme` of `None`
 /// takes the choice away. A choice of the theme already chosen there keeps its option values
 /// (#2527). What Settings › Theme writes at the Project and Workspace levels.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn theme_choose(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: Option<String>,
@@ -509,6 +518,7 @@ pub async fn theme_choose(
     appearance: Option<String>,
     from: Option<String>,
 ) -> Result<(), String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     let config = config_root()?;
     tauri::async_runtime::spawn_blocking(move || {

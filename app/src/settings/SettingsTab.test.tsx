@@ -13,6 +13,7 @@ import { yourEditor } from "../yourEditor";
 import { chatsListPrefs } from "../chatsListPrefs";
 import { forgetGroups, linkToGroup } from "./links";
 import { chooseInRow, offeredInRow } from "./rowMenu.testkit";
+import { levelRadio } from "./levels.testkit";
 
 /**
  * **The Settings tab at the You level** (SE-16, #1166; the spec on #558, rulings V89a–i): a
@@ -46,13 +47,12 @@ describe("the Settings tab, at the You level", () => {
   it("opens at You, with Text, Editor, Chats list and This machine in the nav and Text's settings on the right", () => {
     render(<SettingsTab />);
 
+    // With no project, Project and Workspace are offered out of reach (spec #9987 story 79).
     const levels = screen.getByRole("radiogroup", { name: "Level" });
-    expect(
-      within(levels)
-        .getAllByRole("radio")
-        .map((one) => one.closest("label")?.textContent),
-    ).toEqual(["You"]);
-    expect(within(levels).getByRole("radio", { name: "You" })).toBeChecked();
+    expect(within(levels).getAllByRole("radio")).toHaveLength(3);
+    expect(levelRadio("project")).toBeDisabled();
+    expect(levelRadio("workspace")).toBeDisabled();
+    expect(levelRadio("you")).toBeChecked();
     expect(
       within(nav())
         .getAllByRole("button")
@@ -72,6 +72,7 @@ describe("the Settings tab, at the You level", () => {
       "This machine",
       "Browsers",
       "Pools",
+      "Phones",
       "Accounts",
       "Profiles",
       "Previews",

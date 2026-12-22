@@ -43,6 +43,7 @@ mod moving;
 pub mod quarantine;
 #[cfg(unix)]
 pub mod seed;
+mod shallow;
 pub mod store;
 pub mod wants;
 
@@ -56,6 +57,8 @@ pub use moving::{
 };
 #[cfg(unix)]
 pub use seed::{Seeded, git_too_old, seed, seed_home};
+pub(crate) use shallow::uncut_what_is_held;
+pub use shallow::{Cut, MOST_SHALLOW, bundle_branch_cut, receive_cut};
 
 /// Where a branch's snapshot of uncommitted work is kept, in a repository either end holds.
 pub const SNAPSHOTS: &str = "refs/purlis/snapshots/";
@@ -895,6 +898,9 @@ pub struct Sent {
     /// The changed or new files the snapshot left out, as a save to the forge would refuse them
     /// ([`snapshot_leaving`]): what the window names.
     pub left_out: Vec<String>,
+    /// The commits the bundle carries without their parents, which the runner records as cut
+    /// before it takes it ([`Cut::Tips`]): none for a bundle of the whole history.
+    pub shallow: Vec<String>,
 }
 
 /// **The desktop bundles `branch` of `repo` for a runner**, into `into`: the branch as it is
@@ -909,6 +915,20 @@ pub fn bundle_branch(
     have: &[String],
     into: &Path,
     scratch: &Path,
+) -> Result<Sent, Refused> {
+    bundle_branch_as(repo, tree, branch, have, into, scratch, Cut::Whole)
+}
+
+/// [`bundle_branch`], cut as `cut` says where it stands on nothing the runner holds
+/// ([`shallow`]).
+fn bundle_branch_as(
+    repo: &Path,
+    tree: Option<(&Path, &[String])>,
+    branch: &str,
+    have: &[String],
+    into: &Path,
+    scratch: &Path,
+    cut: Cut,
 ) -> Result<Sent, Refused> {
     let head = format!("{HEADS}{branch}");
     carried(&head)?;
@@ -947,14 +967,16 @@ pub fn bundle_branch(
         });
     }
     let names: Vec<&str> = refs.iter().map(|one| one.name.as_str()).collect();
-    let bundled = bundle(repo, &names, have, into);
+    let bundled = shallow::bundle_as(repo, &names, have, into, scratch, cut);
     if snapshot.is_some() {
         let _ = run(repo, &["update-ref", "-d", &kept]);
     }
+    let (bundled, shallow) = bundled?;
     Ok(Sent {
         refs,
-        bundled: bundled?,
+        bundled,
         left_out,
+        shallow,
     })
 }
 
@@ -1090,6 +1112,20 @@ pub fn receive(
     refs: &[Ref],
     checkout: Option<&str>,
 ) -> Result<Vec<Ref>, Refused> {
+    receive_as(repo, bundle, refs, checkout, &[])
+}
+
+/// [`receive`], recording `cut`, the commits the bundle carries without their parents, in the
+/// repository's `shallow` file before it is taken, and putting the file back as it was where the
+/// take is refused ([`shallow`]).
+fn receive_as(
+    repo: &Path,
+    bundle: Option<&Path>,
+    refs: &[Ref],
+    checkout: Option<&str>,
+    cut: &[String],
+) -> Result<Vec<Ref>, Refused> {
+    shallow::named_well(cut)?;
     let checking_out = match checkout {
         Some(name) => {
             let branch = refs
@@ -1143,6 +1179,7 @@ pub fn receive(
             if !taken.is_empty() {
                 // Its base is stood on only where something is fetched (review of #9526).
                 base_held(repo, path_held)?;
+                let recorded = shallow::record(repo, cut)?;
                 let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
                 args.extend(
                     [
@@ -1157,10 +1194,16 @@ pub fn receive(
                 );
                 args.extend(taken.iter().map(|head| format!("+{0}:{0}", head.name)));
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                let ran = git::run_network(repo, None, &args).map_err(git_missing)?;
-                if !ran.ok() {
-                    return Err(git_failed("take the bundle", &ran));
-                }
+                let ran = git::run_network(repo, None, &args).map_err(git_missing);
+                let taken = ran.and_then(|ran| {
+                    if ran.ok() {
+                        Ok(())
+                    } else {
+                        Err(git_failed("take the bundle", &ran))
+                    }
+                });
+                recorded.ended(repo, taken.is_ok());
+                taken?;
             }
             heads
         }
@@ -1431,7 +1474,9 @@ pub(crate) fn receive_forge(
     repo: &Path,
     bundle: Option<&Path>,
     refs: &[(Ref, String)],
+    cut: &[String],
 ) -> Result<Vec<Ref>, Refused> {
+    shallow::named_well(cut)?;
     use purlis_host::protocol::session::ForgeRole;
     let roles = [
         ForgeRole::Upstream,
@@ -1470,6 +1515,8 @@ pub(crate) fn receive_forge(
         let text = path
             .to_str()
             .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;
+        // What the quarantine holds without its parents, recorded as cut first (#9929).
+        let recorded = shallow::record(repo, cut)?;
         let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
         args.extend(
             [
@@ -1489,10 +1536,16 @@ pub(crate) fn receive_forge(
             }
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let ran = git::run_network(repo, None, &args).map_err(git_missing)?;
-        if !ran.ok() {
-            return Err(git_failed("take what the forge sent", &ran));
-        }
+        let ran = git::run_network(repo, None, &args).map_err(git_missing);
+        let taken = ran.and_then(|ran| {
+            if ran.ok() {
+                Ok(())
+            } else {
+                Err(git_failed("take what the forge sent", &ran))
+            }
+        });
+        recorded.ended(repo, taken.is_ok());
+        taken?;
     }
     for (one, _) in refs
         .iter()
@@ -1813,6 +1866,9 @@ pub struct Sending<'a> {
     pub refs: Vec<Ref>,
     pub checkout: String,
     pub bundle: Option<&'a Path>,
+    /// The commits the bundle carries without their parents, for the runner to record first
+    /// ([`Sent::shallow`]).
+    pub shallow: Vec<String>,
 }
 
 /// **The desktop sends the branch `repo` is on to a runner** ([`bundle_branch`]), with its
@@ -1826,6 +1882,7 @@ pub fn send(
     leave_out: &[String],
     have: &[String],
     scratch: &Path,
+    cut: Cut,
     through: impl FnOnce(Sending<'_>) -> Result<Vec<Ref>, String>,
 ) -> Result<(Vec<Ref>, Vec<String>), Refused> {
     if !a_repository(repo) {
@@ -1838,12 +1895,21 @@ pub fn send(
         ))
     })?;
     let into = scratch.join("send.bundle");
-    let sent = bundle_branch(repo, Some((repo, leave_out)), &branch, have, &into, scratch)?;
+    let sent = bundle_branch_as(
+        repo,
+        Some((repo, leave_out)),
+        &branch,
+        have,
+        &into,
+        scratch,
+        cut,
+    )?;
     let bundle = (sent.bundled == Bundled::Wrote).then_some(into.as_path());
     let held = through(Sending {
         refs: sent.refs,
         checkout: format!("{HEADS}{branch}"),
         bundle,
+        shallow: sent.shallow,
     })
     .map_err(Refused::Git);
     let _ = std::fs::remove_file(&into);
@@ -2133,7 +2199,17 @@ fn fetch_back_as(
         return Ok(Vec::new());
     }
     kept_under(repo, pool)?;
-    let have = oids_under(repo, &[held_here, &format!("refs/remotes/{pool}/")])?;
+    // What this desktop sent the pool too (#9929): the runner holds a tip it was sent without its
+    // history, so an offer that did not reach it would have the runner's bundle carry that tip
+    // without its parents.
+    let have = oids_under(
+        repo,
+        &[
+            held_here,
+            &format!("refs/remotes/{pool}/"),
+            &format!("{SENT_TO}{pool}/"),
+        ],
+    )?;
     // What a fetch keeps is held to what was offered here too, as from a pool left.
     let offered = have.clone();
     let through = |have: Vec<String>, into: &Path| {
@@ -2454,6 +2530,33 @@ impl purlis_host::Code for Moves {
             })
             .collect();
         receive(&at, bundle, &refs, checkout)
+            .map(wire_refs)
+            .map_err(code_refused)
+    }
+
+    fn records_cuts(&self) -> bool {
+        true
+    }
+
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[purlis_host::protocol::session::CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<Vec<purlis_host::protocol::session::CodeRef>, purlis_host::protocol::session::Refusal>
+    {
+        let at = repo_in(project, repo).map_err(code_refused)?;
+        let refs: Vec<Ref> = refs
+            .iter()
+            .map(|one| Ref {
+                name: one.name.clone(),
+                oid: one.oid.clone(),
+            })
+            .collect();
+        receive_as(&at, bundle, &refs, checkout, shallow)
             .map(wire_refs)
             .map_err(code_refused)
     }

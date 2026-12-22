@@ -1,0 +1,401 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import CryptoKit
+import Foundation
+import LocalAuthentication
+import Security
+
+/// **What the phone keeps of a computer it pairs with** (#9911, ADR 0136 §8): what it read of the
+/// computer, which of its key sets is for it, and, once paired, the device id the computer gave it.
+struct PinnedHome: Codable, Equatable {
+    /// The computer's device id.
+    var home: String
+    /// The computer's public link key.
+    var key: Data
+    var address: String
+    var port: UInt16
+    /// The id of this phone's key set for the computer (`Keys`).
+    var keys: String
+    /// This phone's device id there, once paired.
+    var device: String?
+    /// The Bonjour names to find the computer by.
+    var service: String?
+    var host: String?
+    var pairedAt: Date?
+    /// The phone introduced itself and did not hear whether it was paired: its keys are kept, so
+    /// an ordinary link can find out (ADR 0136 §4, step 10).
+    var introduced = false
+    /// When it introduced itself: the computer may still confirm it until its pairing times out.
+    var introducedAt: Date?
+}
+
+/// **The phone's keys for each computer, and what it pinned of it** (ADR 0136 §6 and §8).
+///
+/// A pairing makes a **key set** of its own, named by a random id:
+///
+/// - the **link key**, X25519, in the Keychain, after the first unlock since the phone started, on
+///   this device only and never synced;
+/// - the **device key**, P-256, in the Secure Enclave, which signs with no unlock;
+/// - the **signing key**, P-256, in the Secure Enclave, which signs only after the phone's unlock,
+///   a fresh one each time, and which a phone with no passcode cannot make.
+///
+/// A pairing under way is pinned **aside** from the computer's pairing, so a code that does not
+/// pair leaves the pairing the phone had. Only a pairing that pairs takes its place.
+///
+/// No private key leaves the phone: the Secure Enclave's never leave it at all, and the link key's
+/// bytes go only to the Rust in this app, for the handshake.
+struct Keys {
+    /// The Keychain's service for what is kept here.
+    var service = "dev.purlis.phone.pairing"
+    /// What marks the Secure Enclave keys made here, so a new install finds them.
+    var label = "purlis pairing"
+    var defaults = UserDefaults.standard
+    var enclave: any Enclave = SecureEnclave()
+
+    static let standard = Keys()
+
+    /// Why keys could not be made or used.
+    enum Failure: Error, Equatable {
+        /// The phone has no passcode, so no signing key can be made.
+        case noPasscode
+        /// The person did not unlock.
+        case unlockCancelled
+        /// The Keychain or the Secure Enclave refused.
+        case refused(OSStatus)
+    }
+
+    /// Which of a key set's two Secure Enclave keys.
+    enum Kind: String {
+        case device, signing
+    }
+
+    // MARK: What is pinned
+
+    /// Every computer this phone is paired with.
+    func homes() -> [PinnedHome] {
+        pins(endingWith: "/home")
+    }
+
+    /// The pairings under way, or introduced and not heard of since.
+    func aside() -> [PinnedHome] {
+        pins(endingWith: "/aside")
+    }
+
+    private func pins(endingWith suffix: String) -> [PinnedHome] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecReturnAttributes as String: true,
+            kSecReturnData as String: true,
+        ]
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
+            let items = found as? [[String: Any]]
+        else { return [] }
+        return items.compactMap { item in
+            guard (item[kSecAttrAccount as String] as? String)?.hasSuffix(suffix) == true,
+                let data = item[kSecValueData as String] as? Data
+            else { return nil }
+            return try? JSONDecoder().decode(PinnedHome.self, from: data)
+        }
+        .sorted { $0.home < $1.home }
+    }
+
+    /// Pins a pairing under way, aside from the computer's pairing.
+    func pinAside(_ home: PinnedHome) throws {
+        try keep(try JSONEncoder().encode(home), as: "\(home.keys)/aside")
+    }
+
+    /// **Makes `home` the computer's pairing**: what was paired with it before is forgotten, keys
+    /// and all, the pairing under way is no longer aside, and every other pairing kept aside for
+    /// the same computer goes with its keys, so none can come back in its place.
+    func pair(_ home: PinnedHome) throws {
+        let before = homes().first { $0.home == home.home }
+        try keep(try JSONEncoder().encode(home), as: "\(home.home)/home")
+        delete(account: "\(home.keys)/aside")
+        if let before, before.keys != home.keys { forgetKeySet(before.keys) }
+        for other in aside() where other.home == home.home && other.keys != home.keys {
+            forgetAside(other)
+        }
+    }
+
+    /// **Makes a pairing kept aside the computer's, where nothing else is** (ADR 0136 §4, step 10):
+    /// it introduced itself and the computer let its keys in. Never in place of a pairing the phone
+    /// has: one that works stays, and the aside goes. Whether it became the pairing.
+    @discardableResult
+    func promote(_ pinned: PinnedHome) throws -> Bool {
+        guard !homes().contains(where: { $0.home == pinned.home }) else {
+            forgetAside(pinned)
+            return false
+        }
+        var paired = pinned
+        paired.introduced = false
+        paired.pairedAt = paired.pairedAt ?? Date()
+        try pair(paired)
+        return true
+    }
+
+    /// Forgets a pairing under way, keys and all, unless a pairing holds the same key set: then
+    /// only what was pinned aside goes, and the pairing keeps its keys.
+    func forgetAside(_ home: PinnedHome) {
+        delete(account: "\(home.keys)/aside")
+        guard !homes().contains(where: { $0.keys == home.keys }) else { return }
+        forgetKeySet(home.keys)
+    }
+
+    /// Forgets the pairing with the computer `home` on this phone: its keys and what was pinned,
+    /// and every pairing kept aside for it, so a removed pairing never comes back.
+    func forget(_ home: String) {
+        for pinned in homes() where pinned.home == home { forgetKeySet(pinned.keys) }
+        delete(account: "\(home)/home")
+        for pinned in aside() where pinned.home == home { forgetAside(pinned) }
+    }
+
+    /// **The answers kept for a day for the computer of key set `id`** (#9765), as Rust wrote
+    /// them, where any are. They are the key set's, so forgetting the pairing forgets them.
+    func keptAnswers(of id: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "\(id)/kept",
+            kSecReturnData as String: true,
+        ]
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
+            let data = found as? Data
+        else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Keeps `kept`, the answers Rust keeps for a day, for the key set `id`, through a close of
+    /// the app: on this device only, never synced.
+    func keepAnswers(_ kept: String, of id: String) throws {
+        try keep(Data(kept.utf8), as: "\(id)/kept")
+    }
+
+    /// Forgets every pairing under way that a run of the app left unfinished, and keeps those that
+    /// introduced themselves (`PinnedHome.introduced`).
+    func forgetUnfinished() {
+        for pinned in aside() where !pinned.introduced { forgetAside(pinned) }
+    }
+
+    // MARK: Key sets
+
+    /// A new link key's private half: 32 bytes, for the handshake and for `makeKeySet`.
+    func makeLinkKey() -> Data {
+        Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+    }
+
+    /// **Makes a key set**: keeps `linkKey`, and makes the two Secure Enclave keys. Its id.
+    func makeKeySet(linkKey: Data) throws -> String {
+        let id = UUID().uuidString
+        do {
+            try enclave.make(.device, tag: tag(.device, id), label: label)
+            try enclave.make(.signing, tag: tag(.signing, id), label: label)
+            try keep(linkKey, as: "\(id)/link")
+            return id
+        } catch {
+            forgetKeySet(id)
+            throw error
+        }
+    }
+
+    /// The link key of the key set `id`, where it is kept.
+    func linkKey(_ id: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "\(id)/link",
+            kSecReturnData as String: true,
+        ]
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess else {
+            return nil
+        }
+        return found as? Data
+    }
+
+    /// The public half of the key set `id`'s `kind` key, in SEC1's uncompressed form.
+    func publicKey(_ kind: Kind, of id: String) throws -> Data {
+        try enclave.publicKey(tag: tag(kind, id))
+    }
+
+    /// `bytes` signed by the key set `id`'s `kind` key (ECDSA over SHA-256, DER). The signing key
+    /// asks for the phone's unlock, with `reason` in the prompt, each time. Not on the main
+    /// thread: it waits for the person.
+    func sign(_ bytes: Data, with kind: Kind, of id: String, reason: String) throws -> Data {
+        var unlock: LAContext?
+        if kind == .signing {
+            let fresh = LAContext()
+            fresh.localizedReason = reason
+            fresh.touchIDAuthenticationAllowableReuseDuration = 0
+            unlock = fresh
+        }
+        return try enclave.sign(bytes, tag: tag(kind, id), unlock: unlock)
+    }
+
+    private func forgetKeySet(_ id: String) {
+        enclave.forget(tag: tag(.device, id))
+        enclave.forget(tag: tag(.signing, id))
+        delete(account: "\(id)/link")
+        delete(account: "\(id)/kept")
+    }
+
+    private func tag(_ kind: Kind, _ id: String) -> Data {
+        Data("dev.purlis.phone.\(id).\(kind.rawValue)".utf8)
+    }
+
+    // MARK: The Keychain
+
+    /// Keeps `data` under `account`: updated in place where it is kept, so no moment holds
+    /// neither the old nor the new, and added where it is not.
+    private func keep(_ data: Data, as account: String) throws {
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        let changed: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let updated = SecItemUpdate(item as CFDictionary, changed as CFDictionary)
+        if updated == errSecSuccess { return }
+        guard updated == errSecItemNotFound else { throw Failure.refused(updated) }
+        var adding = item.merging(changed) { _, new in new }
+        adding[kSecAttrSynchronizable as String] = false
+        let status = SecItemAdd(adding as CFDictionary, nil)
+        guard status == errSecSuccess else { throw Failure.refused(status) }
+    }
+
+    private func delete(account: String) {
+        SecItemDelete(
+            [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: account,
+            ] as CFDictionary)
+    }
+
+    /// **What an install of the app before this one left, wiped** (ADR 0136 §8). The Keychain
+    /// outlives the app, and its settings do not, so a first start finds no mark in them and wipes
+    /// every key and pin, then sets the mark.
+    func wipeWhatAnOldInstallLeft() {
+        let mark = "\(service).installed"
+        guard !defaults.bool(forKey: mark) else { return }
+        SecItemDelete(
+            [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+            ] as CFDictionary)
+        enclave.forgetAll(label: label)
+        defaults.set(true, forKey: mark)
+    }
+}
+
+/// **Where a key set's two P-256 keys are made and used.** The app's is the Secure Enclave; a
+/// simulator has none, so the tests bring keys of their own.
+protocol Enclave {
+    func make(_ kind: Keys.Kind, tag: Data, label: String) throws
+    func publicKey(tag: Data) throws -> Data
+    func sign(_ bytes: Data, tag: Data, unlock: LAContext?) throws -> Data
+    func forget(tag: Data)
+    func forgetAll(label: String)
+}
+
+/// **The phone's Secure Enclave**: its keys never leave it.
+struct SecureEnclave: Enclave {
+    func make(_ kind: Keys.Kind, tag: Data, label: String) throws {
+        forget(tag: tag)
+        let (protection, flags): (CFString, SecAccessControlCreateFlags) =
+            switch kind {
+            case .device:
+                (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, [.privateKeyUsage])
+            case .signing:
+                (kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, [.privateKeyUsage, .userPresence])
+            }
+        var failed: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(nil, protection, flags, &failed) else {
+            throw Keys.Failure.refused(errSecParam)
+        }
+        let attributes: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeySizeInBits as String: 256,
+            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
+            kSecAttrLabel as String: label,
+            kSecPrivateKeyAttrs as String: [
+                kSecAttrIsPermanent as String: true,
+                kSecAttrApplicationTag as String: tag,
+                kSecAttrAccessControl as String: access,
+            ] as [String: Any],
+        ]
+        guard SecKeyCreateRandomKey(attributes as CFDictionary, &failed) != nil else {
+            if kind == .signing,
+                !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+            {
+                throw Keys.Failure.noPasscode
+            }
+            let code = failed.map { CFErrorGetCode($0.takeRetainedValue()) } ?? Int(errSecParam)
+            throw Keys.Failure.refused(OSStatus(truncatingIfNeeded: code))
+        }
+    }
+
+    func publicKey(tag: Data) throws -> Data {
+        let key = try found(tag: tag, unlock: nil)
+        guard let half = SecKeyCopyPublicKey(key),
+            let bytes = SecKeyCopyExternalRepresentation(half, nil)
+        else { throw Keys.Failure.refused(errSecItemNotFound) }
+        return bytes as Data
+    }
+
+    func sign(_ bytes: Data, tag: Data, unlock: LAContext?) throws -> Data {
+        let key = try found(tag: tag, unlock: unlock)
+        var failed: Unmanaged<CFError>?
+        guard
+            let signature = SecKeyCreateSignature(
+                key, .ecdsaSignatureMessageX962SHA256, bytes as CFData, &failed)
+        else {
+            let error = failed?.takeRetainedValue()
+            if let error, CFErrorGetDomain(error) as String == LAErrorDomain {
+                throw Keys.Failure.unlockCancelled
+            }
+            let code = error.map(CFErrorGetCode) ?? Int(errSecParam)
+            if code == Int(errSecUserCanceled) { throw Keys.Failure.unlockCancelled }
+            throw Keys.Failure.refused(OSStatus(truncatingIfNeeded: code))
+        }
+        return signature as Data
+    }
+
+    private func found(tag: Data, unlock: LAContext?) throws -> SecKey {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassKey,
+            kSecAttrApplicationTag as String: tag,
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecReturnRef as String: true,
+        ]
+        if let unlock { query[kSecUseAuthenticationContext as String] = unlock }
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        guard status == errSecSuccess, let found else { throw Keys.Failure.refused(status) }
+        // A key reference is what this query returns.
+        return found as! SecKey
+    }
+
+    func forget(tag: Data) {
+        SecItemDelete(
+            [
+                kSecClass as String: kSecClassKey,
+                kSecAttrApplicationTag as String: tag,
+            ] as CFDictionary)
+    }
+
+    func forgetAll(label: String) {
+        SecItemDelete(
+            [
+                kSecClass as String: kSecClassKey,
+                kSecAttrLabel as String: label,
+            ] as CFDictionary)
+    }
+}

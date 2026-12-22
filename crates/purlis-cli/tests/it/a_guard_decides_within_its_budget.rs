@@ -23,8 +23,11 @@ use std::time::{Duration, Instant};
 const BUDGET: Duration = Duration::from_secs(2);
 const SLACK: Duration = Duration::from_millis(2500);
 
-/// The budget, in milliseconds, for a test of an ordinary large body ([`Here::answer_patiently`]).
-const PATIENCE: &str = "60000";
+/// The budget, in milliseconds, for a test of an ordinary large body ([`Here::answer_patiently`]):
+/// fifteen minutes, as long as CI gives these tests whole (`.config/nextest.toml`), so no verdict
+/// there is the budget's. At one minute, on loaded merge-group runners the hook ran out of it on
+/// an ordinary commit message and the verdict became a refusal (#10053).
+const PATIENCE: &str = "900000";
 
 /// What the sentence for a hook out of time says.
 const OUT_OF_TIME: &str = "could not check it in time";
@@ -80,10 +83,11 @@ impl Here {
 
     /// [`Self::answer`] with the budget lifted to [`PATIENCE`]: for the tests of what the guard
     /// decides about an ordinary large body, which say nothing about how fast it decides. The
-    /// test binary is a debug build, where reading 64 KiB takes about 0.8 s on an idle machine
-    /// and several times that on a runner running these tests side by side, so the production
-    /// budget would make the verdict depend on the machine's load. The budget itself is held by
-    /// the tests that force it (a debug build only reads this knob).
+    /// test binary is a debug build on a runner running these tests side by side, so any budget
+    /// that wall clock could reach would make the verdict depend on the machine's load. What the
+    /// guard itself reads of such a body is counted, where load does not move it, by
+    /// purlis-core's `an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading`.
+    /// The budget itself is held by the tests that force it (a debug build only reads this knob).
     fn answer_patiently(
         &self,
         word: &str,
@@ -260,45 +264,74 @@ fn a_command_crafted_to_be_slow_is_refused_within_the_budget_in_both_modes() {
     }
 }
 
-/// What people really send through the guard at its largest: a pull request body at the most a
-/// forge takes, and a commit message, each in a quoted heredoc.
-#[test]
-fn an_ordinary_large_commit_message_or_pr_body_still_passes() {
-    let here = Here::new();
+/// What people really send through the guard at its largest: a body at the most a forge takes,
+/// paragraphs of markdown with an issue number, quotes and substitutions named in backquotes.
+fn an_ordinary_large_body() -> String {
     let paragraph = "## Why\n\nThe guard didn't read `\"$(cat <<'EOF'` the way bash does (see \
                      #917), so `echo \"$(date)\"` was refused. It's fixed: `$((1+2))`, \
                      `<(sort a)` and `${x:-y}` are read as substitutions.\n\n\
                      - 1) the reader (shellseg)\n- 2) the floor's \"eval\" walk\n\n";
-    let body = paragraph.repeat(65_536 / paragraph.len());
-    // The merge hold is a chat's, and so is the reader that finds a substitution's close, so the
-    // body is sent from a chat as well as from a runner that is none (#7245, round 5).
+    paragraph.repeat(65_536 / paragraph.len())
+}
+
+/// The socket of a chat the app started whose app is not there, in `here`. The merge hold is a
+/// chat's, and so is the reader that finds a substitution's close, so an ordinary body is sent
+/// from a chat as well as from a runner that is none (#7245, round 5).
+fn a_chat_socket(here: &Here) -> String {
     let socket = here.dir.path().join("app").join("hooks.sock");
+    socket.to_str().expect("a path").to_owned()
+}
+
+/// `cmd` passes in both modes, from a chat and from a runner that is none. Each test of an
+/// ordinary body sends one line four times, so each stays well inside the time CI gives a test:
+/// one test of both lines and the held ones took 231 s of its 300 on a runner (#10053).
+fn an_ordinary_line_passes(cmd: &str) {
+    let here = Here::new();
+    let socket = a_chat_socket(&here);
     let chat = [
         (purlis_core::hookwire::CHAT_ENV, "1"),
-        (
-            purlis_core::hookwire::SOCKET_ENV,
-            socket.to_str().expect("a path"),
-        ),
+        (purlis_core::hookwire::SOCKET_ENV, socket.as_str()),
     ];
-    for cmd in [
-        format!("gh pr create --title t --body-file - <<'EOF'\n{body}EOF"),
-        format!("git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\""),
-    ] {
-        for env in [&[][..], &chat[..]] {
-            for mode in ["bypassPermissions", "default"] {
-                let (code, out, err, _) =
-                    here.answer_patiently("pretooluse", &bash(&cmd, mode), env);
-                assert_eq!(code, Some(0), "{mode} chat={}: {err}", !env.is_empty());
-                assert!(
-                    !out.contains("deny"),
-                    "{mode} chat={}: {out}",
-                    !env.is_empty()
-                );
-            }
+    for env in [&[][..], &chat[..]] {
+        for mode in ["bypassPermissions", "default"] {
+            let (code, out, err, _) = here.answer_patiently("pretooluse", &bash(cmd, mode), env);
+            assert_eq!(code, Some(0), "{mode} chat={}: {err}", !env.is_empty());
+            assert!(
+                !out.contains("deny"),
+                "{mode} chat={}: {out}",
+                !env.is_empty()
+            );
         }
     }
-    // The same body with a merge line in it is held in a chat, and one that can't be closed (a
-    // heredoc with no delimiter line) is refused there, not let through.
+}
+
+/// A pull request body at the most a forge takes, in a quoted heredoc, passes.
+#[test]
+fn an_ordinary_large_pr_body_still_passes() {
+    let body = an_ordinary_large_body();
+    an_ordinary_line_passes(&format!(
+        "gh pr create --title t --body-file - <<'EOF'\n{body}EOF"
+    ));
+}
+
+/// A commit message of the same size, in a quoted heredoc in a substitution, passes.
+#[test]
+fn an_ordinary_large_commit_message_still_passes() {
+    let body = an_ordinary_large_body();
+    an_ordinary_line_passes(&format!("git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\""));
+}
+
+/// The same body with a merge line in it is held in a chat, and one that can't be closed (a
+/// heredoc with no delimiter line) is refused there, not let through.
+#[test]
+fn an_ordinary_large_body_with_a_merge_line_or_no_close_is_held_in_a_chat() {
+    let here = Here::new();
+    let socket = a_chat_socket(&here);
+    let chat = [
+        (purlis_core::hookwire::CHAT_ENV, "1"),
+        (purlis_core::hookwire::SOCKET_ENV, socket.as_str()),
+    ];
+    let body = an_ordinary_large_body();
     let merging = format!("git commit -m \"$(cat <<'EOF'\n{body}gh pr merge 7\nEOF\n)\"");
     let unclosed = format!("git commit -m \"$(cat <<'EOF'\n{body}\n)\"");
     for (what, cmd) in [("a merge line", merging), ("an unclosed heredoc", unclosed)] {

@@ -273,13 +273,18 @@ pub async fn save_plane(
 /// Answer the question a plane with no mode is asked once (ADR 0051): how far its saves go.
 /// Written as `[plane] mode` into `charter.toml`, through the core's own writer, and answered
 /// with the plane's save standing as it now is.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn choose_plane_mode(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     mode: String,
 ) -> Result<PlaneSaving, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || choose_mode(&root, &mode))
         .await

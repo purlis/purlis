@@ -121,7 +121,8 @@ import { inAFile, type Level } from "./settings/groups";
 const WORKSPACE_SKILLS = "workspace.skills";
 const PROJECT_SKILLS = "project.skills";
 import { profilePage } from "./settings/profileAddress";
-import { askSettingsLink, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
+import { SETTINGS_GROUP_ROW, type SettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import {
   changesTitle,
   changesView,
@@ -431,6 +432,9 @@ export type Does =
   | { verb: "restartWithoutSandbox"; session: number }
   /** Asks, then restarts in the sandbox a chat that runs without it (#7612). */
   | { verb: "restartInSandbox"; session: number }
+  /** Whether a chat the person runs without the sandbox passes it on to its own persona's tasks
+   *  (#7612 part 2): `run` asks first, keep is one press. */
+  | { verb: "passOn"; session: number; run: boolean; persona: string }
   /** Hibernates a chat by hand (SC-4a, #7630): its program ends at a turn boundary and its
    *  conversation is kept. Its Resume is Restart chat's. */
   | { verb: "hibernateChat"; session: number }
@@ -756,12 +760,12 @@ export type Does =
    *  the move are the core's (`workspace_rename`, `wscmd::rename`), as they are for
    *  `charter workspace rename` (charter#367). */
   | { verb: "renameWorkspace"; workspace: string }
-  /** Opens the Settings tab (SE-16) at the focused level (SE-23): the focused workspace's, else
-   *  the project in front's, else You. It writes nothing by itself: a value is changed on the
-   *  tab. */
-  | { verb: "openSettingsTab" }
-  /** Opens the Settings tab at the You level (SE-23): this machine's settings, whatever is
-   *  focused, so they stay one palette row away while a project is in front (V89c). */
+  /** Shows Settings over the window (SE-16) at the focused level (SE-23): the focused
+   *  workspace's, else the project in front's, else You. It writes nothing by itself: a value
+   *  is changed in Settings. */
+  | { verb: "showSettingsAtFocus" }
+  /** Shows Settings at the You level (SE-23): this machine's settings, whatever is focused, so
+   *  they stay one palette row away while a project is in front (V89c). */
   | { verb: "openYourSettings" }
   | { verb: "addDockerPool" }
   | { verb: "addClusterPool" }
@@ -1135,6 +1139,10 @@ export type Now = {
   /** Which way a restart could switch a chat's sandbox, and what holds it where it is (#7612,
    *  `sandboxSwitch.ts`). Nothing for a chat the core has said nothing of. */
   sandboxSwitch?: (session: number) => SandboxSwitch | undefined;
+  /** **What a chat the person runs without the sandbox passes on to its tasks** (#7612 part 2):
+   *  the persona its tasks run as, and whether they run without the sandbox now. Nothing for a
+   *  chat that is no such chat, or under a policy that keeps every task sandboxed. */
+  passOn?: (session: number) => { persona: string; runs: boolean } | undefined;
   /** Whether a chat has a conversation at all, so a Start fresh row (NO-3): not a shell. Unlike
    *  {@link restartable}, true for a chat whose conversation went with its runner (#8486), since
    *  a fresh start needs none. Where not given, {@link restartable} answers. */
@@ -1262,6 +1270,9 @@ export type Doing = {
   restartWithoutSandbox: (session: number) => void;
   /** Opens the question that restarts the chat in the sandbox again (#7612). */
   restartInSandbox: (session: number) => void;
+  /** Answers whether the chat's tasks of its persona run without the sandbox too (#7612 part 2):
+   *  `run` opens its confirm first. */
+  passOn?: (session: number, run: boolean) => void;
   /** Hibernates the chat (SC-4a, #7630): the core refuses, in a sentence, where it may not. */
   hibernateChat?: (session: number) => void;
   /** Asks for the chat to move to pool `to`'s runner, or here (#2048). */
@@ -1478,9 +1489,9 @@ export type Doing = {
   switchLive: (workspace: string) => void;
   /** Opens the rename dialog for one workspace. Nothing is renamed until it is answered. */
   renameWorkspace: (workspace: string) => void;
-  /** Opens the Settings tab at the focused level, or brings forward the one already open. */
-  openSettingsTab: () => void;
-  /** Opens the Settings tab at the You level, or brings forward the one already open. */
+  /** Shows Settings over the window at the focused level. */
+  showSettingsAtFocus: () => void;
+  /** Shows Settings over the window at the You level. */
   openYourSettings: () => void;
   /** Asks the focused workspace's reads again — the plane's, git's and the forge cache's —
    *  after one was refused (#1244): the explorer's Read again. */
@@ -2855,7 +2866,7 @@ export function catalogue(now: Now): Offer[] {
   // You, which is the machine's and not a project's, so the row is there with no project open
   // too, as `extensions.show` is. The app menu's Settings… (`⌘,`) runs the same verb.
   offers.push({
-    ...can("settings.show", "Settings…", { verb: "openSettingsTab" }),
+    ...can("settings.show", "Settings…", { verb: "showSettingsAtFocus" }),
     note: "At the workspace you are in, else the project, else this machine's.",
     plus: PLUS_VIEWS,
   });
@@ -4033,6 +4044,9 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
     case "restartInSandbox":
       doing.restartInSandbox(does.session);
       return DID;
+    case "passOn":
+      doing.passOn?.(does.session, does.run);
+      return DID;
     case "hibernateChat":
       doing.hibernateChat?.(does.session);
       return DID;
@@ -4326,8 +4340,8 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
     case "renameWorkspace":
       doing.renameWorkspace(does.workspace);
       return DID;
-    case "openSettingsTab":
-      doing.openSettingsTab();
+    case "showSettingsAtFocus":
+      doing.showSettingsAtFocus();
       return DID;
     case "openYourSettings":
       doing.openYourSettings();
@@ -4345,18 +4359,17 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
       doing.taskBranch(does.id, does.act);
       return DID;
     case "openSettingsGroup":
-      // Through the window's link into Settings (SE-22), which brings the level's tab forward
-      // with the group shown and puts the keyboard in it. With no project there is no window
-      // of one to ask: the group is shown at You's place and Your settings… opens it.
-      if (does.plane === undefined) {
-        linkToGroup(settingsPlace("you"), does.group, does.setting);
-        doing.openYourSettings();
-      } else
-        askSettingsLink(does.plane, {
+      // Through the window's one way into Settings (SE-22, #9997), which brings the level's tab
+      // forward with the group shown and puts the keyboard in it. With no project the window
+      // shows a You group where the opener is.
+      showSettingsLink(
+        {
           group: does.group,
           ...(does.workspace === undefined ? {} : { workspace: does.workspace }),
           ...(does.setting === undefined ? {} : { setting: does.setting }),
-        });
+        },
+        does.plane,
+      );
       return DID;
     case "curate":
       return doing.curate(does.subject, does.action, does.label);
@@ -4394,6 +4407,32 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
 }
 
 /**
+ * **Whether a row runs with Settings still shown** (spec #9987 § What stays live): the rows that
+ * change what Settings shows (Settings…, Your settings…, a project's or a workspace's settings,
+ * a group's or a setting's row, and a project's row or the switcher, as the rail does), and
+ * project close and move, which stay live; and Quit (#10005), whose question about drafts and a
+ * running sign-in is asked over Settings, so Keep editing finds it still shown. Every other row
+ * closes Settings first, then runs.
+ */
+export function runsUnderSettings(does: Does): boolean {
+  switch (does.verb) {
+    case "showSettingsAtFocus":
+    case "openYourSettings":
+    case "openSettings":
+    case "openWorkspaceSettings":
+    case "openSettingsGroup":
+    case "selectProject":
+    case "switchProject":
+    case "closeProject":
+    case "moveProject":
+    case "quit":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
  * **One row per Settings group** (#1201; SE-22's follow-ups): "Your settings: Text", "Project
  * settings: Saving", "Workspace settings: Repos". Each level's groups are named after the row
  * that opens the level (Your settings…, Project settings…, Workspace settings…), so a label two
@@ -4418,7 +4457,7 @@ function settingsGroupRows(
   // 2026-10-30).
   const rows: Offer[] = SETTINGS_GROUPS.you.map((one) => ({
     ...can(
-      `settings.group:${one.id}`,
+      `${SETTINGS_GROUP_ROW}${one.id}`,
       `Your settings: ${one.label}`,
       opens(one.id, plane === undefined ? {} : { plane }),
     ),
@@ -4432,7 +4471,7 @@ function settingsGroupRows(
   ))
     rows.push({
       ...can(
-        `settings.group:${one.id}`,
+        `${SETTINGS_GROUP_ROW}${one.id}`,
         `Project settings: ${one.label}`,
         opens(one.id, { plane }),
       ),
@@ -4445,7 +4484,7 @@ function settingsGroupRows(
   ))
     rows.push({
       ...can(
-        `settings.group:${one.id}:${workspace}`,
+        `${SETTINGS_GROUP_ROW}${one.id}:${workspace}`,
         `Workspace settings: ${one.label}`,
         opens(one.id, { plane, workspace }),
       ),
@@ -4514,7 +4553,7 @@ function profilePageRows(
   return (profiles ?? []).map((name) => {
     const group = profilePage(name);
     return {
-      ...can(`settings.group:${group}`, `Project settings: Profile ${name}`, {
+      ...can(`${SETTINGS_GROUP_ROW}${group}`, `Project settings: Profile ${name}`, {
         verb: "openSettingsGroup",
         group,
         plane,
@@ -4971,6 +5010,12 @@ export function unsandboxId(session: number): string {
 }
 
 /** The catalogue's id for Restart chat in the sandbox (#7612). */
+/** The id of a chat's row that says whether its tasks are passed its start without the sandbox
+ *  (#7612 part 2). */
+export function passOnId(session: number): string {
+  return `chat.passon:${session}`;
+}
+
 export function sandboxId(session: number): string {
   return `chat.sandbox:${session}`;
 }
@@ -5203,6 +5248,22 @@ function chatRows(now: Now): Offer[] {
           : { ...cannot(id, title, toSwitch.held, name), menuOnly: true },
       );
     }
+
+    // **What it passes on to its tasks** (#7612 part 2): for a chat the person runs without the
+    // sandbox, whether its own persona's tasks run without it too. The one that turns it on asks
+    // first; keeping them sandboxed is one press.
+    const passes = now.passOn?.(session);
+    if (passes !== undefined)
+      offers.push(
+        can(
+          passOnId(session),
+          passes.runs
+            ? `Keep chat ${name}'s ${passes.persona} tasks sandboxed`
+            : `Run chat ${name}'s ${passes.persona} tasks without the sandbox…`,
+          { verb: "passOn", session, run: !passes.runs, persona: passes.persona },
+          name,
+        ),
+      );
 
     // **Hibernate** (SC-4a, #7630): the chat's program ends at a turn boundary and its
     // conversation is kept; Restart chat is its Resume. Where it may not be hibernated the core
@@ -6385,6 +6446,8 @@ export function menuOn(what: MenuOn): { above: string[]; below: string[] } {
           // Its sandbox, switched (#7612): one of the two, by what the chat runs in now.
           unsandboxId(at),
           sandboxId(at),
+          // What it passes on to its tasks (#7612 part 2), beside how it runs.
+          passOnId(at),
           freshId(at),
           // **Hibernate** (#7630): the first of the ways to stop it, under Stop ▸ as `menuModel`
           // dresses it, which keeps the list ten rows at most (#7877); greyed with its reason on

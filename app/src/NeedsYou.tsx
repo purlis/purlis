@@ -120,6 +120,16 @@ export function quietSaid(quiet: readonly Quiet[]): string {
     : `Nothing has asked for you, but ${quiet.length} chats can't tell purlis they're waiting`;
 }
 
+/** What the needs-you hand counts: `count` asks, or `count` chats in the queue (`chats`). */
+export type Hand = { count: number; chats: boolean };
+
+/** What the hand says it counts: `count` asks, or `count` chats in the queue (`chats`). */
+export function handSaid(count: number, chats = false): string {
+  return chats
+    ? `${count} ${count === 1 ? "chat needs" : "chats need"} you`
+    : `${count} ${count === 1 ? "thing waits" : "things wait"} on you`;
+}
+
 /**
  * **The needs-you hand, in the title bar** (charter-app#249): a hand and a count, and nothing at
  * all when nothing needs you. **A press opens the Inbox** (#1692, I-2), where each thing that
@@ -173,11 +183,7 @@ export function NeedsYouButton({
     const lost = document.activeElement === null || document.activeElement === document.body;
     if (lost && anchor.current) moveAlong(anchor.current, false);
   }, [none]);
-  const said = !asking
-    ? quietSaid(quiet)
-    : chats
-      ? `${count} ${count === 1 ? "chat needs" : "chats need"} you`
-      : `${count} ${count === 1 ? "thing waits" : "things wait"} on you`;
+  const said = !asking ? quietSaid(quiet) : handSaid(count, chats);
   return (
     // `display: contents`: a place to be next to, not a box in the bar's row.
     <span

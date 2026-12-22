@@ -63,7 +63,9 @@ const OnPage = createContext(false);
 const LABELABLE = new Set(["INPUT", "SELECT", "TEXTAREA", "BUTTON", "METER", "OUTPUT", "PROGRESS"]);
 
 /** One level of the switcher: You, Project, Workspace or Persona (`CONTEXT.md`, **Level**). */
-export type LevelOffer = { id: string; label: string };
+/** A level the switcher offers; `unavailable` says why it is offered but out of reach (no
+ *  project open: "Open a project to change its settings", spec #9987 story 79). */
+export type LevelOffer = { id: string; label: string; unavailable?: string };
 
 /** A group the nav offers. `sub` draws it as a page of the group before it (ST-4); `count` is
  *  how many of its things wait for the person (Your hosts' waiting hosts, R46). */
@@ -195,6 +197,8 @@ export function SettingsLayout({
   /** The tab's own element, for what is looked for in this tab and not the whole window. */
   holder?: Ref<HTMLDivElement>;
 }) {
+  /** The level switcher: a level picked on it, by click or key, keeps the focus on it once the
+   *  tab is drawn at that level (R3), since picking a level is no way into Settings. */
   const switcher = useRef<HTMLDivElement>(null);
   // A group is open while one of its pages is current (R44): drawn so, not kept, so a link that
   // lands in a folded group leaves the person's fold as they made it.
@@ -242,20 +246,26 @@ export function SettingsLayout({
           aria-label="Level"
           value={level}
           onChange={(to) => {
-            // Picked from the keyboard (the focus is on the switcher), the level drawn next takes
-            // the focus back. Forgotten once this pick is done, so a level the caller did not
-            // show never takes the focus later.
-            if (switcher.current?.contains(document.activeElement)) {
-              arrowedTo = to;
-              setTimeout(() => {
-                if (arrowedTo === to) arrowedTo = undefined;
-              });
-            }
+            // Picked on the switcher, by click or key, the level drawn next takes the focus back:
+            // the tab is keyed by level, so the picked radio is drawn anew (R3). Whatever has the
+            // focus now: in the app's WebKit a click on a level's words may never focus its
+            // hidden radio. Forgotten once this pick is done, so a level the caller did not show
+            // never takes the focus later.
+            arrowedTo = to;
+            setTimeout(() => {
+              if (arrowedTo === to) arrowedTo = undefined;
+            });
             onLevelChange(to);
           }}
         >
           {levels.map((one) => (
-            <Segment key={one.id} value={one.id}>
+            <Segment
+              key={one.id}
+              value={one.id}
+              isDisabled={one.unavailable !== undefined}
+              tooltip={one.unavailable}
+              description={one.unavailable}
+            >
               {one.label}
             </Segment>
           ))}
@@ -370,7 +380,8 @@ export function SettingGroup({
     return (
       <section className="ui-setting-group ui-setting-page" aria-labelledby={heading}>
         <div className="ui-setting-head">
-          <h2 id={heading} className="ui-text-title">
+          {/* Focusable by script alone: a link to a setting that widens reach lands here (#10000). */}
+          <h2 id={heading} className="ui-text-title" tabIndex={-1}>
             {label}
           </h2>
           {help && <p className="ui-setting-blurb ui-text-secondary">{help}</p>}
@@ -1031,6 +1042,8 @@ export type ChoiceProps = Tied &
         onValueChange: (to: string) => void;
         /** The select's own `disabled`: out of reach while there is nothing to pick. */
         disabled?: boolean;
+        /** A pick has to be made before the form can go on: the select says so (#9812). */
+        required?: boolean;
       }
     | ({ kind: "switch" } & OnOff)
     | ({ kind: "toggle" } & OnOff)
@@ -1161,6 +1174,7 @@ export function Choice(props: ChoiceProps) {
           })),
         ]}
         isDisabled={props.disabled}
+        isRequired={props.required}
         // Named by its row's label, which React Aria says after what it holds.
         aria-label={ids.label}
         aria-labelledby={ids.label === undefined ? ids.labelledBy : undefined}

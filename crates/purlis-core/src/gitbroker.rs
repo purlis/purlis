@@ -145,6 +145,11 @@ pub struct Asker {
     /// one in a project whose `.git` is not a folder, and one whose start this app did not
     /// compile.
     pub roots_git_held: bool,
+    /// **Whether the host that started the chat confined it** (#9923): a runner's host, whose
+    /// project may name no sandbox while it confines the chat by its start. Such a chat is
+    /// judged as sandboxed ([`commit::sandboxed`]) whatever the project says. False wherever the
+    /// project's own sandbox is what decides, as on the person's machine.
+    pub confined: bool,
     /// The paths the chat's sandbox keeps it from reading ([`crate::sandbox::Access::ReadWrite`]),
     /// as its start compiled them: a save the app makes for it stages nothing below them.
     pub unreadable: Vec<crate::sandbox::Denial>,
@@ -163,6 +168,13 @@ pub struct Asker {
     /// looser (Q308a, Q308b; the review of #7113). `None` for a chat no dispatch started.
     pub policy: Option<String>,
 }
+
+/// **What a chat is told when it has no forge route and git is asked to push or update for it**
+/// (ADR 0128), where why is not known: by the app on the person's machine, and by a runner's
+/// host (#9923). Nothing is sent with any login but the chat's own route.
+pub const NO_ROUTE: &str = "This chat has no forge route, so the app does not push or update \
+    for it with a login of yours. Sign in under Settings › You › Accounts, trust this clone, and \
+    start the chat again. Nothing was sent.";
 
 /// Runs `ask` for `asker` in the project at `root`, every git call reading `isolation`'s
 /// configuration and nothing else, and answers every line it said with its exit status, or
@@ -702,7 +714,7 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 Ok(clone) => match fetched_for_a_cut(
                     root,
                     &clone,
-                    base.unwrap_or("HEAD"),
+                    (base, branch.as_deref().unwrap_or(piece)),
                     needs_base,
                     hosts.as_deref(),
                 ) {
@@ -771,22 +783,50 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
     }
 }
 
-/// **Fetches every remote of the clone at `clone` before a chat's cut from `base`** (#8356), and
-/// whether every one was fetched: no where the clone has no remote, its remotes could not be
-/// listed, one has a name git could read as an option, or a fetch failed. Where `needs_base`,
-/// the remote `base` follows is fetched first, and its failure is the refusal.
+/// **Fetches every remote of the clone at `clone` before a chat's cut of branch `branch` from
+/// `base`** (#8356), and whether every one was fetched: no where the clone has no remote, its
+/// remotes could not be listed, one has a name git could read as an option, or a fetch failed.
+/// Where `needs_base`, the remote `base` follows is fetched first, and its failure is the
+/// refusal. `base` is `None` for the remote's default branch.
+///
+/// **Where the clone is cut to its tips** (#10022), each remote is asked only for `branch`, whose
+/// name a remote having refuses the cut, and the branch `base` reads where it is that remote's,
+/// each at its tip ([`crate::repocmd::sync::fetch_branches`], #10108): a whole fetch would bring
+/// the history of every branch of the forge. A full clone fetches each remote whole, as before.
 fn fetched_for_a_cut(
     root: &Path,
     clone: &Path,
-    base: &str,
+    (base, branch): (Option<&str>, &str),
     needs_base: bool,
     hosts: Option<&[String]>,
 ) -> Result<bool, String> {
     let needed = needs_base
-        .then(|| crate::pieceupdate::remote_of(clone, base))
+        .then(|| crate::pieceupdate::remote_of(clone, base.unwrap_or(crate::piececmd::HEAD)))
         .flatten();
+    let based = crate::repocmd::sync::shallow(clone)
+        .then(|| match base {
+            Some(crate::piececmd::HEAD) => None,
+            Some(base) => crate::pieceupdate::base_on_remote(clone, base),
+            None => crate::worktree::fresh::remote_default(root, clone, "origin", hosts)
+                .map(|default| ("origin".to_owned(), default)),
+        })
+        .flatten();
+    // A name git would not take is the cut's to refuse, in its own words.
+    let own = crate::worktree::name::branch_name_ok(branch)
+        .is_ok()
+        .then_some(branch);
+    let fetched = |remote: &str| {
+        let mut reads: Vec<&str> = own.into_iter().collect();
+        reads.extend(
+            based
+                .as_ref()
+                .filter(|(of, _)| of == remote)
+                .map(|(_, there)| there.as_str()),
+        );
+        crate::repocmd::sync::fetch_branches(root, clone, remote, &reads, hosts)
+    };
     if let Some(remote) = &needed {
-        crate::repocmd::sync::fetch_remote(root, clone, remote, hosts)?;
+        fetched(remote)?;
     }
     let listed = match git::run(clone, &["remote"], git::READ) {
         Ok(listed) if listed.ok() => listed,
@@ -805,8 +845,7 @@ fn fetched_for_a_cut(
         }
         // The clone's config is one a chat may write: a name git would read as an option is
         // never handed to it, and nothing proved the cut's name free there.
-        every &= !remote.starts_with('-')
-            && crate::repocmd::sync::fetch_remote(root, clone, remote, hosts).is_ok();
+        every &= !remote.starts_with('-') && fetched(remote).is_ok();
     }
     Ok(every)
 }

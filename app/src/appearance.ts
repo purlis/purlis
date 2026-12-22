@@ -69,6 +69,10 @@ export const APPEARANCE = layoutPref<Appearance, "appearance">({
   settings: "you.look",
 });
 
+/** **Every change is drawn**, this window's and one heard from another window (#9988): each is
+ *  told to the listeners, and drawing is one of them. */
+APPEARANCE.on((value) => void drawAppearance(value));
+
 /** What the person chose. */
 export function useAppearance(): Appearance {
   return APPEARANCE.use();
@@ -126,7 +130,6 @@ export function settingsFor(complaints: readonly string[]): string {
 export function setDensity(density: Density): void {
   const next = { ...APPEARANCE.value(), density };
   APPEARANCE.set(next);
-  void drawAppearance(next);
 }
 
 /** The family the person names for `slot`; empty is the theme's. */
@@ -134,26 +137,22 @@ export function setFontOverride(slot: FontSlot, family: string): void {
   const now = APPEARANCE.value();
   const next = { ...now, fonts: { ...now.fonts, [slot]: family } };
   APPEARANCE.set(next);
-  void drawAppearance(next);
 }
 
 /** Whether motion is off in purlis, whatever the system says (#2925). */
 export function setReduceMotion(reduced: boolean): void {
   const next: Appearance = { ...APPEARANCE.value(), motion: reduced ? "reduced" : "system" };
   APPEARANCE.set(next);
-  void drawAppearance(next);
 }
 
 /** The contrast purlis holds, at least (#2925): `more` raises the floors. */
 export function setMinimumContrast(contrast: "standard" | "more"): void {
   const next: Appearance = { ...APPEARANCE.value(), contrast };
   APPEARANCE.set(next);
-  void drawAppearance(next);
 }
 
 /** The person's colours, over every theme (#2925): each token's, replacing what was set. */
 export function setColours(colours: Readonly<Record<string, string>>): void {
   const next: Appearance = { ...APPEARANCE.value(), colours: { ...colours } };
   APPEARANCE.set(next);
-  void drawAppearance(next);
 }

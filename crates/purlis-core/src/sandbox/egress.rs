@@ -1417,6 +1417,7 @@ impl Allowed {
             };
         }
         match self.pinned(host, port) {
+            Some(at) if crate::phoneroute::refuses(at) => Connected::OnlyLocal,
             Some(at) => {
                 TcpStream::connect_timeout(&at, PATIENCE).map_or(Connected::Not, Connected::To)
             }
@@ -2444,7 +2445,8 @@ fn held_addresses(
         found
     };
     let mut reached = addresses(host, port, reach, own, &once);
-    reached.retain(|at| carries(*at));
+    // Nor the route the person's phones come in on, whatever this chat was allowed (ADR 0136 §7).
+    reached.retain(|at| carries(*at) && !crate::phoneroute::refuses(*at));
     if reached.is_empty() {
         return Err(if answered.get() {
             Connected::OnlyLocal

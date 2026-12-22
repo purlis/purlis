@@ -3,7 +3,7 @@
 
 import { $, browser, expect } from "@wdio/globals";
 import { closesTheTabsItOpens, runFromThePalette } from "../reach.js";
-import { SETTINGS_GROUPS, openProjectSettings, settingsAt } from "../settingsTab.js";
+import { SETTINGS_GROUPS, openProjectSettings, settingsAt } from "../settings.js";
 
 /**
  * **One settings search across every level, in the real WebView** (#2920, N27; #2814·4): a
@@ -142,7 +142,7 @@ describe("one settings search across every level, in the real WebView", () => {
   });
 
   it("narrows to what this level's files set, with Set here", async () => {
-    await settingsAt("Project", "Saving");
+    await settingsAt("project", "Saving");
     await $(SETTINGS_GROUPS).waitForDisplayed({ timeout: 20_000 });
     await pressSetHere("true");
 
@@ -162,6 +162,7 @@ describe("one settings search across every level, in the real WebView", () => {
   });
 
   it("lands on a field from the palette's row for it", async () => {
+    // From the palette under Settings, which lists Settings' own rows (#10001, spec #9987).
     await runFromThePalette(
       "Saving › Target branch",
       "settings.setting:project.saving.plane.branch",

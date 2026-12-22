@@ -42,6 +42,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { OWN_MARKS, ViewPane } from "../Views";
+import { SettingsCover } from "../settings/Cover";
 import { SOME_WORK, UNREAD_WORK } from "../workRows.fixtures";
 import { SearchTab } from "../SearchTab";
 import type { Offer } from "../actions";
@@ -76,6 +77,7 @@ import {
 import { forgetViewHistory, openViewAt } from "../ui/panel/viewHistory";
 import { complaints } from "./complaints.testkit";
 import { forgetProjectsBrowsers, tellProjectBrowsers } from "../browsersGrid";
+import { QR_INK, QR_PAPER } from "./qr";
 import { BUILT_IN, DEFAULT_THEME, drawIn } from "./theme";
 import { forgetGroups } from "../settings/links";
 import { forgetDevicesForTests } from "../devices";
@@ -136,6 +138,16 @@ describe("the token test", () => {
     expect(check(`<svg><path fill="#000"></path></svg>`)).toEqual([
       '<path> fill="#000" is not a token',
     ]);
+  });
+
+  it("passes a QR code's own paper and ink, and no other paint in it or outside it", () => {
+    const paper = `<rect fill="${QR_PAPER}"></rect>`;
+    const ink = `<path fill="${QR_INK}"></path>`;
+    expect(check(`<svg class="qr-code">${paper}${ink}</svg>`)).toEqual([]);
+    expect(check(`<svg>${paper}${ink}</svg>`)).toHaveLength(2);
+    expect(check(`<svg class="qr-code"><rect fill="${QR_INK}"></rect></svg>`)).toHaveLength(1);
+    expect(check(`<svg class="qr-code"><path fill="#123456"></path></svg>`)).toHaveLength(1);
+    expect(check(`<svg class="qr-code"><path stroke="${QR_INK}"></path></svg>`)).toHaveLength(1);
   });
 
   it("refuses an arbitrary-value class", () => {
@@ -1291,35 +1303,6 @@ const STATES: State[] = [
     answers: { vault_open: VAULT_TROUBLED },
     drawn: /the keyring is locked/,
   },
-  {
-    name: "Settings, at the Project level",
-    view: { from: null, view: "settings", key: "project" },
-    drawn: /charter\.toml/,
-  },
-  {
-    name: "Settings, at the Project level, its Appearance with a theme picked",
-    view: { from: null, view: "settings", key: "project" },
-    answers: { project_theme: THEME_PICKED, project_theme_drawn: "purlis-light" },
-    drawn: /charter\.toml picks it/,
-    then: async () => {
-      await userEvent.click(await screen.findByRole("button", { name: "Appearance" }));
-    },
-  },
-  {
-    name: "Settings, at the Project level, charter.toml as TOML",
-    view: { from: null, view: "settings", key: "project" },
-    drawn: /The whole file, comments and all/,
-    then: async () => {
-      await userEvent.click(
-        within(await screen.findByRole("navigation", { name: "Edit as TOML" })).getByRole(
-          "button",
-          {
-            name: "charter.toml",
-          },
-        ),
-      );
-    },
-  },
   { name: "Saving", view: { from: null, view: "saving", key: "" }, drawn: /site/ },
   {
     name: "Agent identity, set up",
@@ -1917,20 +1900,6 @@ const STATES: State[] = [
     drawn: /could not read the shared archive/,
   },
   {
-    name: "Settings at a workspace's level",
-    view: { from: null, view: "workspace-settings", key: WORKSPACE },
-    drawn: /Published with the project/,
-  },
-  {
-    name: "Settings at a workspace's level, its custom colour",
-    view: { from: null, view: "workspace-settings", key: WORKSPACE },
-    answers: { workspace_settings: WORKSPACE_COLOURED },
-    then: async () => {
-      await userEvent.click(await screen.findByRole("button", { name: "Appearance" }));
-    },
-    drawn: /Custom colour/,
-  },
-  {
     name: "a workspace's repo instructions",
     view: { from: null, view: "repo-instructions", key: WORKSPACE },
     drawn: /AGENTS\.md/,
@@ -1965,11 +1934,6 @@ const STATES: State[] = [
       },
     },
     drawn: /^A harness is installed$/,
-  },
-  {
-    name: "Settings, at the You level",
-    view: { from: null, view: "settings", key: "you" },
-    drawn: /^Text$/,
   },
   {
     name: "a branch's files",
@@ -2073,25 +2037,6 @@ const STATES: State[] = [
     drawn: /asks to change this project/,
   },
   {
-    name: "a runner chat's open or dispatch, whole",
-    view: { from: null, view: "runner-dispatch", key: "2" },
-    answers: {
-      runner_dispatch: {
-        session: 6,
-        chat: "devops 2",
-        pool: "builds",
-        persona: "devops",
-        handoff: false,
-        name: "check prod",
-        works: "the asking chat's folder",
-        profile: "work",
-        long: false,
-        brief: "look at the cluster",
-      },
-    },
-    drawn: /start a task as/,
-  },
-  {
     name: "an extension's view, its action refused",
     view: EXTENSION,
     answers: {
@@ -2133,6 +2078,63 @@ const SEARCHES: State[] = [
     view: { from: null, view: "search", key: "project|||r|open(" },
     answers: { search_files: new Error("regex parse error: unclosed group") },
     drawn: /unclosed group/,
+  },
+];
+
+/**
+ * **One state Settings draws** (#10011): Settings is no view tab, but drawn over the window
+ * (`settings/Cover.tsx`), so its states are drawn with what draws it, at a level.
+ */
+type SettingsState = Omit<State, "view"> & { level: "you" | "project" | "workspace" };
+
+const SETTINGS_STATES: SettingsState[] = [
+  {
+    name: "Settings, at the Project level",
+    level: "project",
+    drawn: /charter\.toml/,
+  },
+  {
+    name: "Settings, at the Project level, its Appearance with a theme picked",
+    level: "project",
+    answers: { project_theme: THEME_PICKED, project_theme_drawn: "purlis-light" },
+    drawn: /charter\.toml picks it/,
+    then: async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Appearance" }));
+    },
+  },
+  {
+    name: "Settings, at the Project level, charter.toml as TOML",
+    level: "project",
+    drawn: /The whole file, comments and all/,
+    then: async () => {
+      await userEvent.click(
+        within(await screen.findByRole("navigation", { name: "Edit as TOML" })).getByRole(
+          "button",
+          {
+            name: "charter.toml",
+          },
+        ),
+      );
+    },
+  },
+  {
+    name: "Settings at a workspace's level",
+    level: "workspace",
+    drawn: /Published with the project/,
+  },
+  {
+    name: "Settings at a workspace's level, its custom colour",
+    level: "workspace",
+    answers: { workspace_settings: WORKSPACE_COLOURED },
+    then: async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Appearance" }));
+    },
+    drawn: /Custom colour/,
+  },
+  {
+    name: "Settings, at the You level",
+    level: "you",
+    drawn: /^Text$/,
   },
 ];
 
@@ -2184,6 +2186,23 @@ describe.each(Object.keys(BUILT_IN))("every view in %s", (theme) => {
         onVaultChanged={() => {}}
         offerFor={offerFor}
         onPress={() => {}}
+      />,
+    );
+    await state.then?.();
+    expect((await screen.findAllByText(state.drawn)).length).toBeGreaterThan(0);
+    expect(complaints(container)).toEqual([]);
+  });
+
+  it.each(SETTINGS_STATES)("draws Settings, $name, with tokens only", async (state) => {
+    core(state.answers);
+    state.before?.();
+    const { container } = render(
+      <SettingsCover
+        plane={PLANE}
+        workspace={WORKSPACE}
+        level={state.level}
+        onLevelChange={() => {}}
+        onDone={() => {}}
       />,
     );
     await state.then?.();

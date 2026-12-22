@@ -502,6 +502,19 @@ export const commands = {
 	 */
 	showWindowHolding: (plane: PlaneId) => __TAURI_INVOKE<string | null>("show_window_holding", { plane }),
 	/**
+	 *  **Ask Settings in the holder** (#10012, spec #9987 § Windows): a tab window shows no Settings
+	 *  of its own, so ⌘, and every settings link in it bring the window holding `at.plane` to the
+	 *  front and tell it [`SETTINGS_ASKED_HERE`], and that window shows Settings at what was asked.
+	 *  Answers the holder's label.
+	 * 
+	 *  **The window's alone** (`purlis_session_protocol::ui::WINDOW_ONLY`): Settings opens only on
+	 *  the person's press (story 17), so no link and no chat reaches it. And **refused from a window
+	 *  that does not show the project**: only the project's own windows (the holder and its tab
+	 *  windows) may ask Settings for it. Refused too where no window holds the project, and where
+	 *  the way in names an origin in another project.
+	 */
+	askSettingsInHolder: (at: SettingsInHolder) => typedError<string, string>(__TAURI_INVOKE("ask_settings_in_holder", { at })),
+	/**
 	 *  **Move to new window** (`to` null) or **Move to window ▸** (`to` a window of the project,
 	 *  `0` the project window): the `tab`th tab of the asking window, or the pane at `pane` in it
 	 *  (`a` and `b` from the root), goes there as that window's front tab. A new window is made for
@@ -760,6 +773,14 @@ export const commands = {
 	 */
 	allowPersonaHosts: (plane: PlaneId, persona: string, digest: string) => typedError<SandboxState, string>(__TAURI_INVOKE("allow_persona_hosts", { plane, persona, digest })),
 	/**
+	 *  **A press on one of a persona's lines** (#10139, spec #10133): with `tool`, that tool line
+	 *  as it was shown (`digest`), allowed, refused or revoked; without, the persona's hosts as they
+	 *  were shown, allowed or revoked. Every other line keeps its state. A line or hosts changed
+	 *  since they were shown are refused, and nothing is kept. Audited, then kept on this machine.
+	 *  The window's alone (`WINDOW_ONLY`): no link and no chat makes it.
+	 */
+	pressPersonaLine: (plane: PlaneId, persona: string, tool: string | null, digest: string, press: PersonaLinePress) => typedError<SandboxState, string>(__TAURI_INVOKE("press_persona_line", { plane, persona, tool, digest, press })),
+	/**
 	 *  **Allow on this machine**, on the Notice of what a project expects or in Settings › Sandbox
 	 *  (ADR 0093, ruling 2): the person lets every chat of this project reach what its committed
 	 *  file declares, of what the question showed (`shown`, each as the window drew it). Each is
@@ -969,6 +990,9 @@ export const commands = {
 	/**
 	 *  **Revoke** on Settings' Granted list (#1348): the grant called `id` is taken out of every
 	 *  later start, and audited. Answers the list as it is now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	revokeSandboxGrant: (plane: PlaneId, id: string) => typedError<SandboxGrant[], string>(__TAURI_INVOKE("revoke_sandbox_grant", { plane, id })),
 	/**
@@ -1016,9 +1040,17 @@ export const commands = {
 	 *  Lists `folder` as one chats here may be granted (D-1342-10), this machine only: every refusal
 	 *  a write grant makes, but the allowlist it adds to. Answers the list as it is now, and what
 	 *  the folder holds that later code is loaded from, for the warning Settings shows.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	listGrantableFolder: (plane: PlaneId, folder: string) => typedError<GrantableListed, string>(__TAURI_INVOKE("list_grantable_folder", { plane, folder })),
-	/**  Takes `folder` off the folders chats here may be granted. Answers the list as it is now. */
+	/**
+	 *  Takes `folder` off the folders chats here may be granted. Answers the list as it is now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
+	 */
 	unlistGrantableFolder: (plane: PlaneId, folder: string) => typedError<string[], string>(__TAURI_INVOKE("unlist_grantable_folder", { plane, folder })),
 	/**  The vaults chat `session` was refused and the person has not answered, oldest first. */
 	vaultRefusals: (plane: PlaneId, session: number) => typedError<VaultRefused[], string>(__TAURI_INVOKE("vault_refusals", { plane, session })),
@@ -1162,7 +1194,14 @@ export const commands = {
 	 *  (`trust.sandbox.grant`): a grant that cannot be written down is not made, and the run still
 	 *  waits.
 	 */
-	alwaysAllowPoolTool: (plane: PlaneId, session: number, run: number, shown: string) => typedError<null, string>(__TAURI_INVOKE("always_allow_pool_tool", { plane, session, run, shown })),
+	alwaysAllowPoolTool: (plane: PlaneId, session: number, run: number, shown: string) => typedError<{
+	said: string,
+	/**
+	 *  Whether [`Self::said`] sends the person to Settings › Sandbox › Network › Allowed, where a row holds
+	 *  the vault for the chat's persona: the Notice that says it then links there (#5939).
+	 */
+	allowed_list: boolean,
+} | null, string>(__TAURI_INVOKE("always_allow_pool_tool", { plane, session, run, shown })),
 	/**
 	 *  **The person fills Secret ask `id`, or with no `value` says Not now** (#5068): a fill is
 	 *  stored in the vault and every command that waits on it runs; Not now tells them it was
@@ -1388,6 +1427,9 @@ export const commands = {
 	 *  **Sets project `plane`'s `[chats] hibernate_after` to `after`** (SC-4h, #7637), in its local
 	 *  file alone, and answers it as the files spell it. Refused for a value under 10 minutes or of
 	 *  another shape, with nothing written. The gate arms its one deadline anew.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	setHibernateAfter: (plane: PlaneId, after: string) => typedError<string, string>(__TAURI_INVOKE("set_hibernate_after", { plane, after })),
 	/**
@@ -1500,6 +1542,24 @@ export const commands = {
 	/**  Holders first, then builds past their wait, then waiters in their places. */
 	builds: BuildShown[],
 } | null, string>(__TAURI_INVOKE("build_slots", { plane })),
+	/**  **The phones paired with this machine, the route they come in on, and the pairing** (#9759). */
+	phonesShown: () => typedError<PhonesShown, string>(__TAURI_INVOKE("phones_shown")),
+	/**  **Takes the phone `device` out of those paired**: its record, then its connection. */
+	removePhone: (device: string) => typedError<null, string>(__TAURI_INVOKE("remove_phone", { device })),
+	/**
+	 *  **Turns the phones' route on or off**, on the network `network` and the port `port` where they
+	 *  are given, and on those it has where they are not.
+	 */
+	setPhoneRoute: (on: boolean, network: string | null, port: number | null) => typedError<null, string>(__TAURI_INVOKE("set_phone_route", { on, network, port })),
+	/**
+	 *  **Makes a pairing code** (#9760), which works once and for two minutes, and answers the text of
+	 *  its QR code. It ends the code before it.
+	 */
+	pairPhone: () => typedError<string, string>(__TAURI_INVOKE("pair_phone")),
+	/**  **Pairs the phone that waits, where it shows `number`.** Any other number ends the pairing. */
+	confirmPhone: (number: string) => typedError<null, string>(__TAURI_INVOKE("confirm_phone", { number })),
+	/**  **Ends the live code, or the pairing that waits.** */
+	cancelPhonePairing: () => typedError<null, string>(__TAURI_INVOKE("cancel_phone_pairing")),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -1527,6 +1587,9 @@ export const commands = {
 	/**
 	 *  Confirms `level`, the level the row showed for `persona` (the project's for `None`), as
 	 *  yours: refused where the file no longer says it.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	confirmSandboxLevel: (plane: PlaneId, persona: string | null, level: string) => typedError<string, string>(__TAURI_INVOKE("confirm_sandbox_level", { plane, persona, level })),
 	/**
@@ -1589,6 +1652,9 @@ export const commands = {
 	/**
 	 *  **Revoke** on Settings' list of any-persona grants: audited, then taken out. Answers what
 	 *  stands now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10038).
 	 */
 	revokeDispatchToAny: (plane: PlaneId, asking: string, level: GrantLevel) => typedError<DispatchStanding, string>(__TAURI_INVOKE("revoke_dispatch_to_any", { plane, asking, level })),
 	/**
@@ -2245,6 +2311,26 @@ export const commands = {
 	 *  never inherited: a later start of the chat is sandboxed again.
 	 */
 	restartChatWithoutSandbox: (plane: PlaneId, session: number, reason: string | null, columns: number, rows: number) => typedError<OpenChat, string>(__TAURI_INVOKE("restart_chat_without_sandbox", { plane, session, reason, columns, rows })),
+	/**
+	 *  **What each chat the person runs without the sandbox passes on to its own persona's tasks**
+	 *  (#7612 part 2): which way its question went, the tasks waiting on it, and a policy that keeps
+	 *  every task sandboxed. A read of this app's memory, and of the project's policy, on a blocking
+	 *  thread.
+	 */
+	chatsPassOn: (plane: PlaneId) => typedError<PassOnShown[], string>(__TAURI_INVOKE("chats_pass_on", { plane })),
+	/**
+	 *  **The person's answer to root chat `root`'s question** (#7612 part 2): `run` to run its tasks
+	 *  of its persona without the sandbox too, else keep them sandboxed, having read the tasks `seen`
+	 *  waiting on it, by their numbers in it (#9842). Their press in the window alone, audited once it
+	 *  is accepted; the tasks waiting then start, and the asking chats are told.
+	 */
+	answerPassOn: (plane: PlaneId, root: number, run: boolean, seen: number[]) => typedError<string, string>(__TAURI_INVOKE("answer_pass_on", { plane, root, run, seen })),
+	/**
+	 *  **The person's Cancel of task `id`, waiting on root chat `root`'s question** (#9842): it
+	 *  never starts, and the chat that asked for it is told on its next turn. Their press in the
+	 *  window alone.
+	 */
+	cancelPassOnTask: (plane: PlaneId, root: number, id: number) => typedError<string, string>(__TAURI_INVOKE("cancel_pass_on_task", { plane, root, id })),
 	/**
 	 *  **Moves chat `session` to the runner of pool `to`, or here where `to` is `null`** (#2048):
 	 *  checked now, and prepared in the background while the chat keeps working; the window then
@@ -3156,7 +3242,12 @@ export const commands = {
 	 *  over anything.
 	 */
 	skillSetExport: (plane: PlaneId, members: SkillSetMember[], zip: boolean) => typedError<string | null, string>(__TAURI_INVOKE("skill_set_export", { plane, members, zip })),
-	/**  **Sets where the project skill `name` reaches.** */
+	/**
+	 *  **Sets where the project skill `name` reaches.**
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10038).
+	 */
 	skillGrant: (plane: PlaneId, name: string, grant: SkillGrant) => typedError<SkillChanged, string>(__TAURI_INVOKE("skill_grant", { plane, name, grant })),
 	/**
 	 *  **Turns the project skill `name` off, or back on, in `workspace`.** A refused "on" names the
@@ -3166,6 +3257,9 @@ export const commands = {
 	/**
 	 *  **Pins the skill `name` for a workspace's or a persona's chats, or unpins it**, so no router
 	 *  hides it from them. One commit.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10038).
 	 */
 	skillPin: (plane: PlaneId, by: SkillPinner, name: string, on: boolean) => typedError<SkillChanged, string>(__TAURI_INVOKE("skill_pin", { plane, by, name, on })),
 	/**
@@ -3179,6 +3273,9 @@ export const commands = {
 	 *  **Chooses the router a workspace's or a persona's chats are routed by**, or takes the choice
 	 *  out (`router` null), from the Skill studio's Routing page (#3692). One commit; chats started
 	 *  after it are routed by it.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10038).
 	 */
 	skillRouterChoose: (plane: PlaneId, by: SkillPinner, router: string | null) => typedError<SkillChanged, string>(__TAURI_INVOKE("skill_router_choose", { plane, by, router })),
 	/**
@@ -3193,6 +3290,9 @@ export const commands = {
 	 *  is a number, or none for the one below it. New chats get it; an open chat keeps what it was
 	 *  handed, and its skills' stamp moves, so its restart offer comes as for any change of skills.
 	 *  `true` where it changed anything.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10038).
 	 */
 	skillBudgetSet: (plane: PlaneId, workspace: string | null, program: string, skills: number | null, chars: number | null) => typedError<boolean, string>(__TAURI_INVOKE("skill_budget_set", { plane, workspace, program, skills, chars })),
 	/**  **What the numbers typed in Change… would do to new chats** (#5353): nothing is written. */
@@ -3807,6 +3907,9 @@ export const commands = {
 	/**
 	 *  **Turns keeping tasks' screens on or off in project `plane`** (#6306), in its local file
 	 *  alone; off deletes every kept screen. The window asks the person before it turns it off.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	setTaskScreens: (plane: PlaneId, keep: boolean) => typedError<TaskScreens, string>(__TAURI_INVOKE("set_task_screens", { plane, keep })),
 	/**
@@ -4006,6 +4109,9 @@ export const commands = {
 	 *  Answer the question a plane with no mode is asked once (ADR 0051): how far its saves go.
 	 *  Written as `[plane] mode` into `charter.toml`, through the core's own writer, and answered
 	 *  with the plane's save standing as it now is.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	choosePlaneMode: (plane: PlaneId, mode: string) => typedError<PlaneSaving, string>(__TAURI_INVOKE("choose_plane_mode", { plane, mode })),
 	/**
@@ -4688,6 +4794,11 @@ export const commands = {
 	name: string,
 	/**  How much of its send has gone, where it is a send. */
 	sent: SentSoFar | null,
+	/**
+	 *  The seconds until its wait gives up, where it has one (#9928): a send's share of its
+	 *  pool's Longest code send.
+	 */
+	gives_up_secs: number | null,
 } | null>("start_chat_step", { start }),
 	/**
 	 *  **Forget the pool an add refused** (#7191), from the status bar: no pool was made, so the
@@ -4835,12 +4946,10 @@ export const commands = {
 	/**  **Keeps that this setup goes on with pool `name`**, once it has made it. */
 	poolSetupPool: (name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { name })),
 	/**
-	 *  **Add a pool** (#6256): starts a new pool's setup, unless one was started and not finished.
-	 *  `true` where setup goes on with that one, for the tab to say so with Start over.
+	 *  **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
+	 *  left unfinished; a pool such a setup made is offered on its own row in Pools.
 	 */
-	poolSetupAdd: () => typedError<boolean, string>(__TAURI_INVOKE("pool_setup_add")),
-	/**  **Start over** (#6256): forgets the unfinished setup, and keeps any pool it made. */
-	poolSetupStartOver: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_start_over")),
+	poolSetupAdd: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_add")),
 	/**
 	 *  **The command that does what the Pool step's button would do with `adding`**: See what this
 	 *  does, from the value the button sends (Q30). It reads nothing and changes nothing.
@@ -4883,6 +4992,24 @@ export const commands = {
 	 *  one link can tell (#4719). It changes nothing.
 	 */
 	poolSetupSizes: (plane: PlaneId, pool: string) => typedError<PoolSetupSizes, string>(__TAURI_INVOKE("pool_setup_sizes", { plane, pool })),
+	/**
+	 *  **This workspace's largest clone against pool `pool`'s limit** (#9925), Try it's: the clone
+	 *  of `workspace`, or of the project's first workspace where the tab is filed in none, whose refs
+	 *  reach the most, and, where that is over the pool's Largest code sent to a runner, the limit
+	 *  hit. None where the project has no workspace or no clone. It changes nothing.
+	 */
+	poolSetupCodeSize: (plane: PlaneId, pool: string, workspace: string | null) => typedError<{
+	/**  The workspace measured. */
+	workspace: string,
+	/**  Its largest clone, by name. */
+	clone: string,
+	/**  What that clone's refs reach, in MiB: the most a send of its whole history carries. */
+	mib: number,
+	/**  The pool's Largest code sent to a runner in force, where `mib` is over it. */
+	limit_mib: number | null,
+	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
+	over: PoolSetupOver | null,
+} | null, string>(__TAURI_INVOKE("pool_setup_code_size", { plane, pool, workspace })),
 	/**
 	 *  **Keeps that the person skipped step `step` on pool `pool`, or takes the skip back.** Refused
 	 *  for a step the ones after it need.
@@ -5008,8 +5135,10 @@ export const commands = {
 	 *  a pool dialog's Image box shows, and what a pool added with the box empty is made from.
 	 *  Refused, in the updater's words, where it could not be read or was not signed as a release
 	 *  signs it.
+	 *  `kind` is which of purlis's two images (#9610): a pool that builds code is offered the dev-lane
+	 *  image, and none where the release names none.
 	 */
-	runnerImageOfThisVersion: () => typedError<RunnerImageOffered, string>(__TAURI_INVOKE("runner_image_of_this_version")),
+	runnerImageOfThisVersion: (kind: PoolImageKind) => typedError<RunnerImageOffered, string>(__TAURI_INVOKE("runner_image_of_this_version", { kind })),
 	/**  **The contexts of the kubeconfig `kubeconfig` names** (#3292), as kubectl lists them. */
 	clusterContexts: (kubeconfig: string | null) => typedError<ClusterContexts, string>(__TAURI_INVOKE("cluster_contexts", { kubeconfig })),
 	/**
@@ -5059,6 +5188,14 @@ export const commands = {
 	 *  machine until a chat needs it. The window's alone: no chat reaches it.
 	 */
 	setPoolWarmsOnOpen: (name: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("set_pool_warms_on_open", { name, on })),
+	/**
+	 *  **The person changes which of purlis's two images pool `name` uses** (#9610): a runner of
+	 *  this version's image of `kind` is made beside its runner, new chats start there, and the old
+	 *  runner keeps its chats until they end, then drains as after an update
+	 *  ([`purlis_core::pools::change_kind`]). Refused where the release names no such image, and
+	 *  for a team's own image. The window's alone: no chat reaches it.
+	 */
+	setDockerPoolImageKind: (name: string, kind: PoolImageKind) => typedError<null, string>(__TAURI_INVOKE("set_docker_pool_image_kind", { name, kind })),
 	/**
 	 *  **The cluster pools whose Pool began minting without asking, for the person to be told** (#4442,
 	 *  the person's ruling of 2026-11-01): one Notice for each change. It holds and refuses nothing, as
@@ -5188,6 +5325,15 @@ export const commands = {
 	 */
 	poolSignInCancel: (flow: number) => __TAURI_INVOKE<void>("pool_sign_in_cancel", { flow }),
 	/**
+	 *  **Sign-in `flow`'s strip went away while it ran** (#10170): Settings closed, or the line it
+	 *  opened from went. Its login is not ended for that ([`driven::Driving::leave`]): a login
+	 *  whose terminal said it succeeded may still be saving there. purlis goes on asking its steps
+	 *  itself, as the strip did, so its last is heard here: signed in, a drain carries it again and
+	 *  the Inbox's waits for it go, as [`pool_sign_in_next`] does for a strip that stayed. Cancel is
+	 *  what ends a sign-in at once.
+	 */
+	poolSignInLeave: (flow: number) => __TAURI_INVOKE<void>("pool_sign_in_leave", { flow }),
+	/**
 	 *  **Passes what the person typed in the strip's terminal to sign-in `flow`**, as it is: on a
 	 *  cluster pool, only while its runner is still as the gate judged it ([`still_driving`]).
 	 */
@@ -5245,18 +5391,33 @@ export const commands = {
 	 *  **Approve** on a held dispatch to a pool, kept as `keep` says (#9677): pressed on its Ask.
 	 *  Window-only. `keep` must be one the held dispatch offered.
 	 */
-	approveRunnerDispatchKeeping: (plane: PlaneId, id: number, keep: Keep) => typedError<string, string>(__TAURI_INVOKE("approve_runner_dispatch_keeping", { plane, id, keep })),
+	approveRunnerDispatchKeeping: (plane: PlaneId, id: number, keep: Keep, start: string | null) => typedError<string, string>(__TAURI_INVOKE("approve_runner_dispatch_keeping", { plane, id, keep, start })),
 	/**  **Refuse** on a held dispatch: nothing starts. Window-only. */
 	refuseRunnerDispatch: (plane: PlaneId, id: number) => typedError<null, string>(__TAURI_INVOKE("refuse_runner_dispatch", { plane, id })),
-	/**  **Sets where a workspace's chats run** (#2046): the person's choice in its settings. */
+	/**
+	 *  **Sets where a workspace's chats run** (#2046): the person's choice in its settings.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
+	 */
 	setChatsRunOn: (plane: PlaneId, workspace: string, pool: string | null) => typedError<ChatsRunOn, string>(__TAURI_INVOKE("set_chats_run_on", { plane, workspace, pool })),
-	/**  **Sets a workspace to follow its project** (#4536): the person's choice in its settings. */
+	/**
+	 *  **Sets a workspace to follow its project** (#4536): the person's choice in its settings.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
+	 */
 	followProjectChatsRunOn: (plane: PlaneId, workspace: string) => typedError<ChatsRunOn, string>(__TAURI_INVOKE("follow_project_chats_run_on", { plane, workspace })),
 	/**  **Where a project's workspaces run their chats by default** (#4536), as its settings show it. */
 	projectChatsRunOn: (plane: PlaneId) => typedError<ProjectChatsRunOn, string>(__TAURI_INVOKE("project_chats_run_on", { plane })),
 	/**  **Where a new chat in `workspace` would run, and why**, for Start chat's Runs on row (#4536). */
 	startRunsOn: (plane: PlaneId, workspace: string | null) => typedError<StartRunsOn, string>(__TAURI_INVOKE("start_runs_on", { plane, workspace })),
-	/**  **Sets where a project's workspaces run their chats by default** (#4536). */
+	/**
+	 *  **Sets where a project's workspaces run their chats by default** (#4536).
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
+	 */
 	setProjectChatsRunOn: (plane: PlaneId, pool: string | null) => typedError<ProjectChatsRunOn, string>(__TAURI_INVOKE("set_project_chats_run_on", { plane, pool })),
 	/**  **What names a pool** (#4678): the projects and workspaces its removal sets back to this machine. */
 	poolNamedBy: (name: string) => typedError<PoolNamedBy[], string>(__TAURI_INVOKE("pool_named_by", { name })),
@@ -5276,6 +5437,9 @@ export const commands = {
 	/**
 	 *  **Sets what a workspace's sends to a pool's runner leave out** (#2046): the person's list in
 	 *  its settings, one file or folder in a clone per entry. Answers what it holds after.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	setSendLeavesOut: (plane: PlaneId, workspace: string, entries: string[]) => typedError<string[], string>(__TAURI_INVOKE("set_send_leaves_out", { plane, workspace, entries })),
 	/**
@@ -5287,6 +5451,9 @@ export const commands = {
 	/**
 	 *  **Sets whether a pool's runners may take a workspace's history from the forge** (#9364): the
 	 *  person's choice in its settings, which only ever asks for less. Answers what it holds after.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	setSendFromForge: (plane: PlaneId, workspace: string, allow: boolean) => typedError<boolean, string>(__TAURI_INVOKE("set_send_from_forge", { plane, workspace, allow })),
 	/**  Look for a newer charter now. The answer arrives as [`CHECKED`] or [`FAILED`]. */
@@ -5503,6 +5670,9 @@ export const commands = {
 	 *  **Maps today's in-plane theme picks into the person's choices, once** (#2323,
 	 *  [`purlis_core::theme::levels::adopt`]): a sentence for each pick copied, which the window says
 	 *  in a Notice; none when there was nothing to copy.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	themeLevelsAdopt: (plane: PlaneId, workspace: string | null) => typedError<string[], string>(__TAURI_INVOKE("theme_levels_adopt", { plane, workspace })),
 	/**
@@ -5519,6 +5689,9 @@ export const commands = {
 	 *  kept in machine config by the project's id and never in a project file; `theme` of `None`
 	 *  takes the choice away. A choice of the theme already chosen there keeps its option values
 	 *  (#2527). What Settings › Theme writes at the Project and Workspace levels.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	themeChoose: (plane: PlaneId, workspace: string | null, theme: string | null, appearance: string | null, from: string | null) => typedError<null, string>(__TAURI_INVOKE("theme_choose", { plane, workspace, theme, appearance, from })),
 	/**
@@ -5600,6 +5773,9 @@ export const commands = {
 	 *  person's choice there on this machine, never in a project file. With no choice there yet,
 	 *  the choice that draws the theme there is made the person's, with the value. Answers a
 	 *  sentence for each value the choice held that its theme no longer has, which is dropped.
+	 * 
+	 *  At a project or workspace, refused from a window that does not show the project: only its
+	 *  own window or one of its tab windows writes its settings (#10003).
 	 */
 	themeChooseOption: (at: {
 	plane: PlaneId,
@@ -5804,6 +5980,9 @@ export const commands = {
 	 *  The core refuses a profile the project does not offer on this machine. The window sends a
 	 *  name it listed; a name it did not is refused all the same, because the line is read back as
 	 *  what a chat starts on.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	personaSetProfile: (plane: PlaneId, name: string, profile: string | null) => typedError<null, string>(__TAURI_INVOKE("persona_set_profile", { plane, name, profile })),
 	/**  Record a todo in `workspace`, and answer with what was said. */
@@ -6262,6 +6441,9 @@ export const commands = {
 	 * 
 	 *  `base` is the text the window read (`null`: the file was not there), so a file changed on
 	 *  disk since is refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	saveProjectSettings: (plane: PlaneId, which: SettingsWhich, base: string | null, change: SettingsChange) => typedError<SettingsSaved, string>(__TAURI_INVOKE("save_project_settings", { plane, which, base, change })),
 	/**
@@ -6271,6 +6453,9 @@ export const commands = {
 	 * 
 	 *  `shared_base` and `local_base` are the texts the window read (`null`: not there), so a file
 	 *  changed on disk since is refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	moveProjectSettings: (plane: PlaneId, to: SettingsWhich, sharedBase: string | null, localBase: string | null, paths: SettingsStep[][]) => typedError<SettingsMoved, string>(__TAURI_INVOKE("move_project_settings", { plane, to, sharedBase, localBase, paths })),
 	/**
@@ -6279,6 +6464,9 @@ export const commands = {
 	 * 
 	 *  `base` is the text the window read (`null`: not there), so a file changed on disk since is
 	 *  refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	addProjectForge: (plane: PlaneId, base: string | null, entry: ForgeEntry) => typedError<EntryWritten, string>(__TAURI_INVOKE("add_project_forge", { plane, base, entry })),
 	/**
@@ -6287,6 +6475,9 @@ export const commands = {
 	 * 
 	 *  `base` is the text the entries were drawn from, so an entry that moved or changed since is
 	 *  refused rather than another removed.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	removeProjectForge: (plane: PlaneId, base: string | null, id: string) => typedError<EntryWritten, string>(__TAURI_INVOKE("remove_project_forge", { plane, base, id })),
 	/**
@@ -6296,12 +6487,18 @@ export const commands = {
 	 * 
 	 *  `base` is the text the window read (`null`: not there), so a file changed on disk since is
 	 *  refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	addProjectProfile: (plane: PlaneId, base: string | null, entry: ProfileEntry) => typedError<EntryWritten, string>(__TAURI_INVOKE("add_project_profile", { plane, base, entry })),
 	/**
 	 *  Remove the profile called `id` (as the local file's `entries` list it) — refused, naming
 	 *  them, while a `[harness] default` uses it
 	 *  (`purlis_core::settings::harness_profiles::remove`).
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	removeProjectProfile: (plane: PlaneId, base: string | null, id: string) => typedError<EntryWritten, string>(__TAURI_INVOKE("remove_project_profile", { plane, base, id })),
 	/**
@@ -6311,6 +6508,9 @@ export const commands = {
 	 *  follows in one write, and is refused the same way while one does not (#1380;
 	 *  `purlis_core::settings::harness_profiles::rename_everywhere`). Answers the renamed entry's
 	 *  identity as `added`: what its Undo renames back, the same way.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	renameProjectProfile: (plane: PlaneId, base: string | null, id: string, to: string, everywhere: boolean) => typedError<EntryWritten, string>(__TAURI_INVOKE("rename_project_profile", { plane, base, id, to, everywhere })),
 	/**
@@ -6329,17 +6529,26 @@ export const commands = {
 	 * 
 	 *  `base` is the text the window read (`null`: not there), so a file changed on disk since is
 	 *  refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	addSandboxHost: (plane: PlaneId, which: SettingsWhich, base: string | null, host: string) => typedError<EntryWritten, string>(__TAURI_INVOKE("add_sandbox_host", { plane, which, base, host })),
 	/**
 	 *  Remove the host called `id` (as the file's `entries` list it) from the sandbox's Internet
 	 *  access at `which`'s level (`purlis_core::settings::hosts::remove`).
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	removeSandboxHost: (plane: PlaneId, which: SettingsWhich, base: string | null, id: string) => typedError<EntryWritten, string>(__TAURI_INVOKE("remove_sandbox_host", { plane, which, base, id })),
 	/**
 	 *  Confirm your own host called `id` in `charter.local.toml` (#1341): one Settings did not add
 	 *  on this machine (a chat's edit, or a file from elsewhere) reaches nothing until it is
 	 *  confirmed here (`purlis_core::settings::hosts::confirm`).
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	confirmSandboxHost: (plane: PlaneId, base: string | null, id: string) => typedError<EntryWritten, string>(__TAURI_INVOKE("confirm_sandbox_host", { plane, base, id })),
 	/**
@@ -6358,6 +6567,9 @@ export const commands = {
 	 * 
 	 *  `base` is the text the window read (`null`: the file was not there), so a file changed on
 	 *  disk since is refused rather than overwritten.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes its settings (#10003).
 	 */
 	saveWorkspaceSettings: (plane: PlaneId, workspace: string, base: string | null, change: SettingsChange) => typedError<WorkspaceSettingsSaved, string>(__TAURI_INVOKE("save_workspace_settings", { plane, workspace, base, change })),
 	/**
@@ -6429,10 +6641,14 @@ export const commands = {
 	 */
 	installCliOnPath: () => typedError<string, string>(__TAURI_INVOKE("install_cli_on_path")),
 	/**
-	 *  Keeps the window's layout, replacing what the file held.
+	 *  Keeps what the window changed in its layout: only those keys, each put into the file under
+	 *  its lock, every other key kept as the file has it (#9988).
 	 * 
-	 *  `text` is the document as JSON text; the core parses it and writes it back out itself, so
-	 *  what lands on disk is always a document charter wrote.
+	 *  `text` is the patch as JSON text, a key sent as `null` taken out; the core parses it and
+	 *  writes the document out itself, so what lands on disk is always a document purlis wrote. Once
+	 *  it has landed, and still under the file's lock, every window is told `layout-changed` with
+	 *  the patch and this window's label, so the others put it in force in the order the file took
+	 *  the writes.
 	 */
 	writeLayout: (text: string) => typedError<null, string>(__TAURI_INVOKE("write_layout", { text })),
 	/**
@@ -6963,8 +7179,8 @@ export type AnswerPath =
  */
 { via: "runner-write"; id: number } | 
 /**
- *  `refuse_runner_dispatch` for Refuse, on held runner dispatch `id`; Open opens its own
- *  tab, which shows it whole with Approve (`approve_runner_dispatch`), and sends nothing.
+ *  `approve_runner_dispatch_keeping` for Approve, kept as its option says, and
+ *  `refuse_runner_dispatch` for Refuse, on held runner dispatch `id`, both in its card (#9922).
  */
 { via: "runner-dispatch"; id: number } | 
 /**
@@ -7107,6 +7323,14 @@ performing: string | null } |
  *  which draws exactly what the core read and hands back its digest (#7685).
  */
 { via: "held-act"; ask: number } | 
+/**
+ *  `answer_pass_on` for root chat `root`, running its tasks for Run and keeping them
+ *  sandboxed for Keep, sent `seen`, the numbers of the tasks the ask listed (#9839): the
+ *  core refuses it where those are not the tasks waiting now. `waiting` is those tasks, each
+ *  by its name and the start of its brief: a chat's words, which the row draws as a list of
+ *  its own, apart from purlis's question, never spliced into it.
+ */
+{ via: "pass-on"; root: number; seen: number[]; waiting: WaitingShown[] } | 
 /**  Nothing the window can send: the person answers in the chat. */
 { via: "in-its-pane" };
 
@@ -7469,6 +7693,11 @@ export type AskMeasure = {
 	 *  raising is known.
 	 */
 	median_secs: number | null,
+	/**
+	 *  How long those asks waited for the person in all, in seconds, over those whose raising is
+	 *  known (#9766). Counted on this machine and sent nowhere.
+	 */
+	waited_secs: number | null,
 	/**  The asks its rules saved in the last seven days. */
 	saved: number,
 };
@@ -7711,7 +7940,13 @@ export type AskSource =
  *  changes CI files or a fork. The chat did not do it: the person's two presses make it,
  *  with their own sign-in, on its card in Asks (`HeldActAsks`).
  */
-"held-act";
+"held-act" | 
+/**
+ *  **The question about a chat's tasks' sandbox** (#7612 part 2, #9839): a chat the person
+ *  runs without the sandbox asks once whether its own persona's tasks run without it too.
+ *  Run asks a second time first, and Keep them sandboxed is one press.
+ */
+"pass-on";
 
 /**
  *  Every ask a project holds open, as the window lists them: the whole list each time, so the
@@ -8911,13 +9146,18 @@ at: string | null; cause: string; protection: StartProtection | null } |
  *  The chat's sandbox was lifted for a run (`off`) or put back on (`on`), and who did it:
  *  `actor_kind` `human`, `host` or `agent`, and the actor's word.
  */
-{ kind: "protection_changed"; at: string | null; change: string; actor_kind: string; actor: string } | 
+{ kind: "protection_changed"; at: string | null; change: string; actor_kind: string; actor: string; 
+/**
+ *  The reason the person typed for a lift (#9813): their words, drawn as inert text.
+ *  None where none was typed.
+ */
+reason: string | null } | 
 /**  The chat raised an ask, by its group's word. */
 { kind: "ask_raised"; at: string | null; ask: string } | 
 /**
  *  The chat's ask was answered: `allowed` or `refused`, or, for a merge ask the forge
- *  settled, `already_queued`, `already_merged` or `already_closed`; and by whom: `window`,
- *  `inbox` or `forge`.
+ *  settled, `already_queued`, `already_merged`, `already_closed`, `head_moved` or
+ *  `conflicts` (#9845); and by whom: `window`, `inbox` or `forge`.
  */
 { kind: "ask_answered"; at: string | null; ask: string; answer: string; by: string } | 
 /**
@@ -9067,6 +9307,14 @@ export type ChatNoticed = {
 	 *  one is found.
 	 */
 	lock_unread: RepoLockUnread[],
+	/**
+	 *  **The newest run its runner refused of a program its persona declares no tool for**
+	 *  (#9736), with the line that would declare it: a standing fault its pane says in a Notice
+	 *  until it is dismissed, the chat closes or the program is armed on this machine: declared
+	 *  in the project's file for its persona (#10010) and allowed here (#10050). One per chat, so
+	 *  a runner can't fill the window.
+	 */
+	undeclared: UndeclaredProgram | null,
 };
 
 /**  A chat on a device, as its row names it. */
@@ -10023,6 +10271,27 @@ export type DispatchDormant = {
 	was: string,
 };
 
+/**
+ *  **What a held dispatch would start, as its card lists it, never cut** (#9922 review): what
+ *  its own tab listed before its card took the ask.
+ */
+export type DispatchFacts = {
+	/**  The persona the new chat would run as, none for a chat on no persona. */
+	persona: string | null,
+	/**  The task's name; a handoff's may be empty. */
+	name: string,
+	/**  Where the new chat would work, in words. */
+	works: string,
+	/**  Where it would run, in words. */
+	runs_on: string,
+	/**  The profile it would start on, none where none is offered. */
+	profile: string | null,
+	/**  Whether it asks for a long-running task. */
+	long: boolean,
+	/**  Whether it hands the chat's work off, rather than asking for a task that reports back. */
+	handoff: boolean,
+};
+
 /**  One grant the person had accepted that the project took away, as the Notice says it. */
 export type DispatchGone = {
 	/**  What "told" is sent by. */
@@ -10360,6 +10629,31 @@ export type DispatchRow = {
 	 *  stands. `null` for a dispatch that worked in a folder that was already there.
 	 */
 	worktree: RowWorktree | null,
+};
+
+/**  **A held dispatch, as its card holds it** (#9922). */
+export type DispatchShown = {
+	/**
+	 *  The brief whole, with its line breaks: drawn inertly, every credential shape masked.
+	 *  Data, never markup.
+	 */
+	brief: string,
+	/**
+	 *  The pool it starts on, as the chat asked; none where it starts on this machine. What its
+	 *  start's steps are said of (#9606).
+	 */
+	pool?: string | null,
+	/**
+	 *  **The Start under way since the person's Approve** (#9606): its steps name it, and the
+	 *  card says the step under way in place of its answers until the start answers. None
+	 *  while it waits on the person.
+	 */
+	starting?: string | null,
+	/**
+	 *  **What it would start, listed whole** (#9922 review): who it runs as, where it works and
+	 *  runs, its profile, whatever its line cuts. None where it could not be read when held.
+	 */
+	facts?: DispatchFacts | null,
 };
 
 /**
@@ -12184,7 +12478,13 @@ export type GrantWhat =
  *  this project's, on this machine. Given from the tool's own Ask
  *  (`always_allow_pool_tool`), never from a block's Allow.
  */
-"pool-tool";
+"pool-tool" | 
+/**
+ *  One tool line of a persona, which you allowed on this machine (#10139). Allowed from its
+ *  own row on the persona's Notice or in Settings (`press_persona_line`), never from a
+ *  block's Allow.
+ */
+"persona-tool";
 
 /**  The folders chats may be granted, and those just dropped from the list. */
 export type GrantableFolders = {
@@ -13736,6 +14036,12 @@ export type MergeShown = {
 	 *  hands it back, and merges only while the ask shows the same.
 	 */
 	digest: string,
+	/**
+	 *  **Held only because this machine has not accepted the project's policy** (#9845, #7779):
+	 *  the committed policy lets the chat's merges through, and the row says Accept is what lets
+	 *  them through here.
+	 */
+	unaccepted: boolean,
 };
 
 /**  **How the merge watch stands** (design §4.3). */
@@ -14162,8 +14468,8 @@ export type NotASkill = {
  */
 export type NotChecked = 
 /**
- *  Its container had stopped before its drain, and has not run since: it is there, stopped,
- *  and is checked once it runs again.
+ *  Its container was found stopped, and did not answer once woken to be checked (#10093): it
+ *  is there, and is checked once it runs again.
  */
 "stopped" | 
 /**
@@ -15055,6 +15361,40 @@ export type PartsManifest = {
 	families: ManifestFamily[],
 };
 
+/**
+ *  **One root, as the window draws it** (#7612): its tab's words, its menu's row, and the Ask on
+ *  its pane and in Asks.
+ */
+export type PassOnShown = {
+	/**  The root chat's session. */
+	session: number,
+	/**  Its name as its tab shows it. Data, drawn as text. */
+	name: string,
+	/**  The persona its tasks would run as. */
+	persona: string,
+	state: PassOnState,
+	/**  The tasks waiting on its question, in the order they asked: what an answer names back. */
+	waiting: WaitingShown[],
+	/**
+	 *  Why a policy keeps every task sandboxed here, in its own words: then nothing is asked and
+	 *  nothing is offered. Null where none does.
+	 */
+	held: string | null,
+};
+
+/**  **Which way a root's question stands**, as its tab says it. */
+export type PassOnState = 
+/**  None of its tasks has asked yet. */
+"not_asked" | 
+/**  Its tasks wait for the person. */
+"asked" | 
+/**  Nobody answered within ten minutes: its tasks started sandboxed. */
+"lapsed" | 
+/**  Its tasks of its persona run without the sandbox too. */
+"run" | 
+/**  Its tasks are kept sandboxed. */
+"kept";
+
 /**  One percentage on the gauge, and the tone its threshold gives it. */
 export type Percent = {
 	/**
@@ -15178,6 +15518,22 @@ export type PersonaHosts = {
 	 *  `tools`, and no Allow is of it; `null` where none is.
 	 */
 	refused?: string[] | null,
+	/**
+	 *  **Whether the person allowed its hosts here as they are** (#10139): hosts keep one Allow,
+	 *  apart from its tool lines. `null` where a chat would reach no host of its own.
+	 */
+	hosts_allowed?: boolean | null,
+	/**
+	 *  What an Allow of its hosts alone sends back (`press_persona_line` with no tool); `null`
+	 *  where a chat would reach no host of its own.
+	 */
+	hosts_digest?: string | null,
+	/**
+	 *  **Each of its tool lines with its own state here** (#10139, spec #10133), each answered
+	 *  on its own: allowed, waiting, refused, or locked by policy. `null` where it declares no
+	 *  tool.
+	 */
+	lines?: PersonaToolLine[] | null,
 };
 
 /**
@@ -15189,6 +15545,20 @@ export type PersonaImage = {
 	mime: string,
 	base64: string,
 };
+
+/**  **What one press on a persona's line does** (#10139, [`sandbox::persona::Press`]). */
+export type PersonaLinePress = "allow" | "refuse" | "revoke";
+
+/**  **Where one tool line stands here** (#10139, [`sandbox::persona::LineState`]). */
+export type PersonaLineState = 
+/**  Allowed as it is: a chat as the persona is armed with it. */
+"allowed" | 
+/**  Waits for the person's Allow or Refuse: not armed. */
+"waiting" | 
+/**  Refused as it is: not armed, and not asked about again. */
+"refused" | 
+/**  A policy forbids persona tools: no Allow is offered. */
+"locked";
 
 /**
  *  What a persona is drawn with, wherever it appears (#1449): a built-in icon's name, a
@@ -15234,6 +15604,22 @@ export type PersonaSkills = {
 	skills: StudioSkill[],
 };
 
+/**  **One tool line of a persona, as the Notice and Settings show it** (#10139). */
+export type PersonaToolLine = {
+	/**  The tool's name, which a press names. */
+	name: string,
+	/**  The line whole as a person reads it. */
+	line: string,
+	/**  What a press on exactly this line sends back. */
+	digest: string,
+	state: PersonaLineState,
+	/**
+	 *  The core's sentence for this line where its program is a general-purpose one (T-4),
+	 *  said beside it and never part of what it is bound to; `null` where none is.
+	 */
+	caution?: string | null,
+};
+
 /**  Where a smart close stands. */
 export type Phase = 
 /**  Waiting for the chat's turn to end before the prompt is sent. */
@@ -15259,6 +15645,80 @@ export type Phase =
  *  the window offers Close tab, a plain close that grants nothing (D-1361-7).
  */
 "kept_open";
+
+export type PhoneNetworkKind = 
+/**  One with a router: a home's, an office's. */
+"local" | 
+/**  One with none, such as a VPN. */
+"private";
+
+/**  One network the route may be chosen for. */
+export type PhoneNetworkShown = {
+	id: string,
+	kind: PhoneNetworkKind,
+	/**  What this machine calls it. */
+	name: string,
+	/**  Its addresses. */
+	range: string,
+};
+
+/**  How a pairing ended. */
+export type PhonePairingEnded = "paired" | "code_expired" | "not_confirmed" | "wrong_number" | "cancelled" | "phone_left" | "refused" | 
+/**  One a newer host gives, which this window does not know. */
+"other";
+
+/**  The pairing, never its code nor its number. */
+export type PhonePairingShown = {
+	/**  How long the code lives on, or the phone waits. */
+	seconds_left: number | null,
+	/**  Whether a phone used the code. */
+	used: boolean,
+	/**  The name of the phone that waits for its number to be typed. */
+	waiting: string | null,
+	/**  How many connections failed while this code was live. */
+	tried: number,
+	ended: PhonePairingEnded | null,
+};
+
+/**  The route phones come in on. */
+export type PhoneRouteShown = {
+	on: boolean,
+	port: number,
+	/**  The network chosen, whether or not this machine is on it now. */
+	network: PhoneNetworkShown | null,
+	/**  The networks this machine is on now. */
+	networks: PhoneNetworkShown[],
+	/**  The addresses it listens on now. */
+	listening: string[],
+	/**  Why it is on and listens on nothing. */
+	trouble: PhoneRouteTrouble | null,
+};
+
+/**  Why the route is on and listens on nothing. */
+export type PhoneRouteTrouble = "another_network" | "port_taken" | "port_a_chat_may_reach" | "cannot_listen" | "no_key" | 
+/**  One a newer host gives, which this window does not know. */
+"other";
+
+/**  One paired phone. */
+export type PhoneShown = {
+	device: string,
+	/**  The phone's own words, on one line with nothing hidden in them. */
+	name: string,
+	/**  In seconds since 1970. */
+	paired_at: number,
+	/**  In seconds since 1970, where it ever was linked. */
+	last_seen: number | null,
+	linked: boolean,
+};
+
+/**  **The phones, their route and the pairing, as Settings draws them.** */
+export type PhonesShown = {
+	phones: PhoneShown[],
+	/**  None where the session host keeps no route. */
+	route: PhoneRouteShown | null,
+	/**  The pairing, or how the last one ended; none where no code was made since the host began. */
+	pairing: PhonePairingShown | null,
+};
 
 /**  One piece, as the window shows it. */
 export type Piece = {
@@ -15905,6 +16365,8 @@ export type PoolAdding = {
 	on?: string | null,
 	/**  The fingerprint of the host key trusted at Connect for that machine (#6266). */
 	trust?: string | null,
+	/**  **Which of purlis's two images it is of** (#9610): none is the runner image. */
+	image_kind?: PoolImageKind | null,
 };
 
 /**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
@@ -15976,6 +16438,13 @@ export type PoolDisk = {
 	 */
 	not_listed: number,
 };
+
+/**  **Which of purlis's two images a pool uses** (#9610), as the window says it. */
+export type PoolImageKind = 
+/**  purlis's runner image: it runs chats. */
+"runner" | 
+/**  purlis's dev-lane image: it runs chats and builds code. */
+"dev_lane";
 
 /**  One pool as the chat picker offers it (#4484, D on #4469). */
 export type PoolInPicker = {
@@ -16315,6 +16784,16 @@ export type PoolRow = {
 	 *  has it; left out for the rest, which have no forward to open.
 	 */
 	warms_on_open?: boolean | null,
+	/**
+	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
+	 *  Finish setup. Left out once one has.
+	 */
+	unfinished?: boolean | null,
+	/**
+	 *  **Which of purlis's two images it uses** (#9610): left out for the runner image, which
+	 *  runs chats, as a team's own image is.
+	 */
+	image_kind?: PoolImageKind | null,
 };
 
 /**  One step's next action. */
@@ -16357,6 +16836,23 @@ export type PoolSetupCheckTook = {
 	cause: string,
 	took_ms: number | null,
 	waiting_on: string | null,
+};
+
+/**
+ *  **A workspace's largest clone against a pool's limit** (#9925): a send checks each clone on
+ *  its own, so the largest is the one named, with the limit it is over, where it is.
+ */
+export type PoolSetupCodeSize = {
+	/**  The workspace measured. */
+	workspace: string,
+	/**  Its largest clone, by name. */
+	clone: string,
+	/**  What that clone's refs reach, in MiB: the most a send of its whole history carries. */
+	mib: number,
+	/**  The pool's Largest code sent to a runner in force, where `mib` is over it. */
+	limit_mib: number | null,
+	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
+	over: PoolSetupOver | null,
 };
 
 /**  The kubeconfig's contexts, by name alone, for Where's Options on a cluster (#4492). */
@@ -16481,7 +16977,7 @@ export type PoolSetupMachine = {
 	took?: PoolSetupCheckTook[] | null,
 };
 
-/**  A limit a profile is over. */
+/**  A limit a profile, or a workspace's code (#9925), is over. */
 export type PoolSetupOver = {
 	/**  The limit's key, as `pool_limit_set` takes it. */
 	key: string,
@@ -16577,6 +17073,11 @@ export type PoolSetupShown = {
 	 *  reads this once it is on `main`.
 	 */
 	pool_state?: PoolSetupPoolState | null,
+	/**
+	 *  **The machine the pool's runner is on, or is made on** (#9925): `this Mac` (or `this
+	 *  machine`), or the host of a pool on another machine, for the Pool step to name.
+	 */
+	machine?: string | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */
@@ -16792,6 +17293,13 @@ export type PoolVersion = {
 	 *  looked.
 	 */
 	named: boolean | null,
+	/**
+	 *  **A newer runner image is available** (#10066): this version's release names an image of
+	 *  purlis's own other than the pool's. An update keeps a runner that still keeps this build's
+	 *  runner contract, with its sign-ins, so the pool stays on it until the person presses
+	 *  Update runner.
+	 */
+	newer: boolean,
 	/**  How many chats those older runners still keep, as purlis last found them (#2865). */
 	waiting: number,
 	/**
@@ -20031,8 +20539,17 @@ export type SentSoFar = {
 	mib: number,
 	/**  The MiB the send carries in all, rounded up. */
 	of_mib: number,
+	/**
+	 *  The KiB it carries in all, rounded down: what says it is large enough to show, as its
+	 *  bytes do, where its rounded-up MiB would show a send under two MiB (#9928).
+	 */
+	of_kib: number,
 	/**  Whether every byte of it has gone. */
 	all: boolean,
+	/**  The KiB it moves a second, over the time it has run, once that is known (#9928). */
+	kib_per_second: number | null,
+	/**  The seconds it needs yet to move the rest, at that rate (#9928). */
+	needs_secs: number | null,
 };
 
 /**  One session record, as the palette and the Sessions panel name it. */
@@ -20117,6 +20634,15 @@ export type SetAsideWhy = { kind: "changed_after_removal" } | { kind: "could_not
 /**  What a save is: Edit as TOML's whole text, or a form's changes to the text it was read as. */
 export type SettingsChange = { kind: "raw"; text: string } | { kind: "edits"; edits: SettingsEdit[] };
 
+/**
+ *  A setting's control a link into Settings lands on: its label's words, and the one whose name
+ *  holds `about` where several say them.
+ */
+export type SettingsControl = {
+	words: string,
+	about: string | null,
+};
+
 /**  Set the key at `path` to `value`, or remove it when `value` is `null`. */
 export type SettingsEdit = {
 	path: SettingsStep[],
@@ -20179,10 +20705,43 @@ export type SettingsFile = {
 	entries?: SettingsEntry[] | null,
 };
 
+/**
+ *  **What a tab window asks the window holding its project to show** (spec #9987 § Windows):
+ *  Settings at `level` for `plane`, with the workspace, the link and the origin a way in gave.
+ */
+export type SettingsInHolder = {
+	level: SettingsLevel,
+	plane: PlaneId,
+	workspace: string | null,
+	link: SettingsLinkAsked | null,
+	origin: SettingsOriginAsked | null,
+};
+
+/**  The level Settings is asked at, as the window's own `Level` spells it. */
+export type SettingsLevel = "you" | "project" | "workspace" | "persona";
+
+/**  A link into Settings: the group, the workspace it is about, the setting and its control. */
+export type SettingsLinkAsked = {
+	group: string,
+	workspace: string | null,
+	setting: string | null,
+	control: SettingsControl | null,
+};
+
 /**  What a move answered: both files as they now stand, or every reason neither was written. */
 export type SettingsMoved = 
 /**  Boxed: both files are far larger than a refusal. */
 { kind: "moved"; settings: ProjectSettings } | { kind: "refused"; reasons: string[] };
+
+/**
+ *  The chat a way into Settings came from: its project, its number, and the tab window it is
+ *  shown in.
+ */
+export type SettingsOriginAsked = {
+	plane: PlaneId,
+	chat: number,
+	window: number | null,
+};
 
 /**
  *  **One thing charter does not take from a settings file as it stands** (#1292): the core's
@@ -20485,6 +21044,11 @@ export type Shown = {
 	 *  ask that is never offered a rule nor cooled off.
 	 */
 	rule?: RuleShown | null,
+	/**
+	 *  **What a held dispatch would start** (#9922): its brief whole, which its card holds
+	 *  folded, so it is approved there and never on a page of its own. Absent for any other ask.
+	 */
+	dispatch?: DispatchShown | null,
 };
 
 /**
@@ -22258,6 +22822,11 @@ export type StartStep = {
 	name: string,
 	/**  How much of its send has gone, where it is a send. */
 	sent: SentSoFar | null,
+	/**
+	 *  The seconds until its wait gives up, where it has one (#9928): a send's share of its
+	 *  pool's Longest code send.
+	 */
+	gives_up_secs: number | null,
 };
 
 /**  A chat that started: its session, and the name it was given as charter holds it. */
@@ -23361,6 +23930,34 @@ export type UnconfirmedClone = {
 	place: string,
 };
 
+/**
+ *  **A run of a program its persona declares no tool for, refused on the chat's runner**
+ *  (#9736), as its Notice shows it. Built by the app ([`purlis_core::settings::declaring`]) from
+ *  the runner's report checked field by field, under the persona of the app's own record: nothing
+ *  in it is the runner's text unchecked, and it never holds a value.
+ */
+export type UndeclaredProgram = {
+	/**  The persona whose tools the line goes under, by the app's record of the chat. */
+	persona: string,
+	/**  The program, where it is a name a tool may take. */
+	program: string | null,
+	/**  The line that declares it, where every field it needs passed. */
+	line: string | null,
+	/**  Where the line goes: the table's header, `[sandbox.personas.<persona>.tools]`. */
+	table: string,
+	/**  The project's settings file the table is in, by its name at the project's root. */
+	file: string,
+	/**  What was left out of the runner's report, and why, each in a fixed sentence. */
+	dropped: string[],
+	/**
+	 *  **The line is in place and only this machine's Allow is left** (#10050): the project's
+	 *  file declares the program for the persona, and the Allow of its hosts and tools here does
+	 *  not hold the list as it is now. Read by the app from its own copy of the file and its own
+	 *  Allow, never from the runner.
+	 */
+	waits_for_the_allow: boolean,
+};
+
 /**  What an undo came to. */
 export type UndoAnswer = 
 /**
@@ -23876,6 +24473,19 @@ export type WaitingProject = {
 	plane: string,
 	chats: number,
 	views: number,
+};
+
+/**  **One task waiting on a root's question** (#9842), as the window lists it. */
+export type WaitingShown = {
+	/**  Its number in the question: what an answer names, and what marks it new in the list. */
+	id: number,
+	/**  The task's own name. A chat's words, drawn as text. */
+	name: string,
+	/**
+	 *  The start of its brief, as one line, so two tasks of one name are told apart. A chat's
+	 *  words, drawn as text.
+	 */
+	brief: string,
 };
 
 /**  A task waiting for disk (design §5.5). */

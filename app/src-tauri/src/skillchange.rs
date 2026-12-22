@@ -815,14 +815,19 @@ pub(crate) async fn skill_restore(
 }
 
 /// **Sets where the project skill `name` reaches.**
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes there (#10038).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn skill_grant(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     name: String,
     grant: SkillGrant,
 ) -> Result<SkillChanged, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer("skill_grant", "granting the skill", move || {
         flag_on()?;
@@ -955,15 +960,20 @@ pub(crate) fn pin(
 
 /// **Pins the skill `name` for a workspace's or a persona's chats, or unpins it**, so no router
 /// hides it from them. One commit.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes there (#10038).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn skill_pin(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     by: SkillPinner,
     name: String,
     on: bool,
 ) -> Result<SkillChanged, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer("skill_pin", "pinning the skill", move || {
         flag_on()?;
@@ -1072,15 +1082,20 @@ pub(crate) fn route(
 /// **Chooses the router a workspace's or a persona's chats are routed by**, or takes the choice
 /// out (`router` null), from the Skill studio's Routing page (#3692). One commit; chats started
 /// after it are routed by it.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes there (#10038).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn skill_router_choose(
+    window: tauri::Window,
     views: tauri::State<'_, crate::views::Views>,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     by: SkillPinner,
     router: Option<String>,
 ) -> Result<SkillChanged, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     let executor = views.executor();
     crate::answer("skill_router_choose", "choosing the router", move || {
@@ -1107,9 +1122,13 @@ fn program_named(program: &str) -> Result<purlis_core::harness::Harness, String>
 /// is a number, or none for the one below it. New chats get it; an open chat keeps what it was
 /// handed, and its skills' stamp moves, so its restart offer comes as for any change of skills.
 /// `true` where it changed anything.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes there (#10038).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn skill_budget_set(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: Option<String>,
@@ -1117,6 +1136,7 @@ pub(crate) async fn skill_budget_set(
     skills: Option<u32>,
     chars: Option<u32>,
 ) -> Result<bool, String> {
+    crate::settings::written_from(&window, &plane)?;
     use purlis_core::skills::budget_setting::{Level, write};
     let held = planes.held(&plane)?;
     crate::answer("skill_budget_set", "changing the skill budget", move || {

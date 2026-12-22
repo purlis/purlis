@@ -75,6 +75,7 @@ impl MergeForge for Forge {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -94,7 +95,7 @@ impl MergeForge for Forge {
             .lock()
             .unwrap()
             .push(Called::Enqueue(key.head.as_str().to_owned()));
-        Ok(Merged::Queued)
+        Ok(Merged::Queued { position: None })
     }
 }
 
@@ -106,6 +107,7 @@ impl MergeForge for MergeOnly {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -376,7 +378,7 @@ fn an_enqueue_through_the_github_backend_sends_the_head_the_ask_read() {
         (forge.enqueue_at(key, false), transport.unspent())
     };
     let (queued, unspent) = enqueue(&key);
-    assert_eq!(queued, Ok(Merged::Queued));
+    assert_eq!(queued, Ok(Merged::Queued { position: Some(1) }));
     assert!(unspent.is_empty(), "every exchange was asked: {unspent:?}");
     // At another head the same press finds no recorded exchange: the head is in the call.
     let other = MergeKey {
@@ -398,6 +400,7 @@ impl MergeForge for Blocks {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -468,6 +471,7 @@ impl MergeForge for Panics {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -510,6 +514,7 @@ impl MergeForge for Blocked {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -556,9 +561,10 @@ fn a_chat_that_closes_mid_press_gets_no_ask_back_when_the_press_fails() {
     assert_eq!(listed, 0, "no row came back");
 }
 
-/// A pinned ask whose head moves mid-press is retired, and the press's refusal brings nothing back.
+/// A pinned ask whose head moves mid-press is not retired while its press is at the forge (#9949):
+/// the press answers it alone, and the read after the refused press retires it.
 #[test]
-fn a_pinned_ask_whose_head_moves_mid_press_gets_no_row_back_when_the_press_fails() {
+fn a_pinned_ask_whose_head_moves_mid_press_is_retired_after_its_refused_press_not_during_it() {
     purlis_core::unsteered!();
     let holds = Holds::default();
     assert_eq!(
@@ -573,14 +579,23 @@ fn a_pinned_ask_whose_head_moves_mid_press_gets_no_row_back_when_the_press_fails
         Raised::New
     );
     asked_once_more(&holds, &key_at(HEAD));
+    let mut during = None;
     let (first, listed) = failing_press_with(&holds, |holds| {
-        let refreshed = holds
-            .refresh(4, &key_at(HEAD), key_at(MOVED), facts(), Reread::Watches)
-            .expect("refreshed");
-        assert_eq!(refreshed, Refreshed::Retired);
+        during = Some(holds.refresh(4, &key_at(HEAD), key_at(MOVED), facts(), Reread::Watches));
     });
+    assert_eq!(
+        during,
+        Some(Err(NotMerged::Performing(LandAs::Enqueue))),
+        "the read is refused while the press is at the forge"
+    );
     assert!(matches!(first, Err(NotMerged::Forge(_))), "{first:?}");
-    assert_eq!(listed, 0, "no row came back");
+    assert_eq!(listed, 1, "the ask waits again, answered once by its press");
+    assert_eq!(
+        holds.refresh(4, &key_at(HEAD), key_at(MOVED), facts(), Reread::Watches),
+        Ok(Refreshed::Retired),
+        "and the read after the press retires it"
+    );
+    assert!(holds.every().is_empty(), "no row is left");
 }
 
 /// The watch leaves a performing row alone: a request the forge shows landed is not settled
@@ -641,6 +656,7 @@ impl MergeForge for BlocksThenQueues {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -651,7 +667,7 @@ impl MergeForge for BlocksThenQueues {
     fn enqueue_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
         self.entered.lock().unwrap().send(()).unwrap();
         self.release.lock().unwrap().recv().unwrap();
-        Ok(Merged::Queued)
+        Ok(Merged::Queued { position: None })
     }
 }
 

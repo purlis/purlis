@@ -548,7 +548,8 @@ fn gitlab_reads(method: &str, path: &str, _: &Call) -> Option<(u16, Value)> {
         ("GET", "projects/acme%2Fapp") => Some((
             200,
             json!({"default_branch": "main", "id": 9, "ci_config_path": "ci/pipeline.yml",
-                   "forking_access_level": "enabled"}),
+                   "forking_access_level": "enabled",
+                   "namespace": {"id": 5, "kind": "user", "full_path": "acme"}}),
         )),
         ("GET", "projects/acme%2Fapp/repository/branches/main") => {
             Some((200, json!({"commit": {"id": sha('1').as_str()}})))
@@ -852,7 +853,8 @@ fn a_github_forge_that_does_not_list_its_protected_branches_vouches_for_nothing(
 /// or maintainers merge and unprotect.
 fn gitlab_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Value)> {
     let branch = |name: &str, protected: bool, c: char| -> Value {
-        json!({"name": name, "protected": protected, "commit": {"id": sha(c).as_str()}})
+        json!({"name": name, "protected": protected, "commit": {"id": sha(c).as_str()},
+               "developers_can_push": false, "developers_can_merge": false})
     };
     let level = |n: u8| json!({"access_level": n, "user_id": null, "group_id": null});
     let rule = |name: &str, levels: Value| {
@@ -880,7 +882,10 @@ fn gitlab_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Valu
                 branch("mixed", true, '7'),
             ]),
         )),
-        ("GET", "projects/acme%2Fapp/protected_branches?per_page=100") => Some((
+        ("GET", "projects/acme%2Fapp/protected_branches?per_page=100&page=2") => {
+            Some((200, json!([])))
+        }
+        ("GET", "projects/acme%2Fapp/protected_branches?per_page=100&page=1") => Some((
             200,
             json!([
                 rule("main", json!([level(40)])),
@@ -958,6 +963,35 @@ fn gitlab_vouches_for_exactly_the_branches_its_own_rule_keeps_to_maintainers_or_
     assert_eq!(gitlab_vouchers(), vec![sha('5'), sha('6'), sha('7')]);
 }
 
+/// **A group's rule GitLab applies beside the project's** (#10084): the project's own rules keep
+/// `m75-policy`, `frozen` and `mixed` to maintainers, but a group rule the project's list leaves
+/// out may let developers push or merge. GitLab works each branch's `developers_can_push` and
+/// `developers_can_merge` out from every rule that applies, so a branch vouches only where both
+/// say no, and a record that says neither does not vouch. Before, the project's rules alone
+/// decided, and all three vouched.
+#[test]
+fn a_gitlab_branch_its_own_flags_let_developers_push_or_merge_does_not_vouch() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, call| match path {
+            "projects/acme%2Fapp/repository/branches?per_page=100" => Some((
+                200,
+                json!([
+                    {"name": "m75-policy", "protected": true, "commit": {"id": sha('5').as_str()},
+                     "developers_can_push": true, "developers_can_merge": false},
+                    {"name": "frozen", "protected": true, "commit": {"id": sha('6').as_str()},
+                     "developers_can_push": false, "developers_can_merge": true},
+                    {"name": "mixed", "protected": true, "commit": {"id": sha('7').as_str()}},
+                ]),
+            )),
+            _ => gitlab_protection(method, path, call),
+        },
+        vec![],
+    );
+    let vouchers = forge.protected_tips(&repo("acme/app")).unwrap();
+    assert!(vouchers.is_empty(), "{vouchers:?}");
+}
+
 #[test]
 fn a_gitlab_rule_that_shows_no_merge_levels_does_not_vouch() {
     let rules = [json!({"name": "keep", "push_access_levels": [{"access_level": 40}]})];
@@ -975,7 +1009,7 @@ fn a_gitlab_forge_whose_rules_cannot_be_read_vouches_for_nothing() {
     let (forge, _, _) = build(
         Kind::GitLab,
         |method, path, call| match path {
-            "projects/acme%2Fapp/protected_branches?per_page=100" => {
+            "projects/acme%2Fapp/protected_branches?per_page=100&page=1" => {
                 Some((403, json!({"message": "403 Forbidden"})))
             }
             _ => gitlab_protection(method, path, call),
@@ -993,7 +1027,7 @@ fn a_gitlab_page_of_a_hundred_protected_branch_rules_vouches_for_nothing() {
     let (forge, _, _) = build(
         Kind::GitLab,
         |method, path, call| match path {
-            "projects/acme%2Fapp/protected_branches?per_page=100" => {
+            "projects/acme%2Fapp/protected_branches?per_page=100&page=1" => {
                 let mut rules = vec![json!({"name": "m75-policy",
                     "push_access_levels": [{"access_level": 40}]})];
                 rules.extend((1..100).map(|n| {
@@ -1007,6 +1041,183 @@ fn a_gitlab_page_of_a_hundred_protected_branch_rules_vouches_for_nothing() {
         vec![],
     );
     assert!(forge.protected_tips(&repo("acme/app")).is_err());
+}
+
+/// **Where GitLab's rules end is its `x-next-page` to say** (#10046): a host may serve fewer
+/// rules a page than the 100 asked. Here it serves `m75-policy`'s own rule, for maintainers,
+/// alone on the first page, and an `m*` wildcard that lets developers push on the second: the
+/// branch does not vouch. A reader that took the short first page as the whole list vouched for
+/// it. The host answers the rules' first page whether or not the read names a page.
+#[test]
+fn a_gitlab_wildcard_on_a_later_page_of_rules_keeps_a_branch_from_vouching() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, call| {
+            let maintainers = json!([{"access_level": 40, "user_id": null, "group_id": null}]);
+            let developers = json!([{"access_level": 30, "user_id": null, "group_id": null}]);
+            let rule = |name: &str, push: &Value| {
+                json!({"name": name, "push_access_levels": push,
+                       "merge_access_levels": maintainers.clone()})
+            };
+            match path {
+                "projects/acme%2Fapp/protected_branches?per_page=100"
+                | "projects/acme%2Fapp/protected_branches?per_page=100&page=1" => {
+                    Some((200, json!([rule("m75-policy", &maintainers)])))
+                }
+                "projects/acme%2Fapp/protected_branches?per_page=100&page=2" => {
+                    Some((200, json!([rule("m*", &developers)])))
+                }
+                "projects/acme%2Fapp/protected_branches?per_page=100&page=3" => {
+                    Some((200, json!([])))
+                }
+                _ => gitlab_protection(method, path, call),
+            }
+        },
+        vec![],
+    );
+    let vouchers = forge.protected_tips(&repo("acme/app")).unwrap();
+    assert!(!vouchers.contains(&sha('5')), "{vouchers:?}");
+}
+
+/// `gitlab_protection`, with acme/app in the subgroup acme/team: acme's protected branch rules
+/// are `top`, acme/team's `team`, each answered on its first page (and an empty second), or
+/// `(status, body)` where it is refused or fails.
+fn in_groups(
+    top: (u16, Value),
+    team: (u16, Value),
+) -> impl Fn(&str, &str, &Call) -> Option<(u16, Value)> + Send + Sync + 'static {
+    move |method, path, call| match path {
+        "projects/acme%2Fapp" => Some((
+            200,
+            json!({"default_branch": "main", "id": 9,
+                   "namespace": {"id": 7, "kind": "group", "full_path": "acme/team"}}),
+        )),
+        "groups/acme/protected_branches?per_page=100&page=1" => Some(top.clone()),
+        "groups/acme%2Fteam/protected_branches?per_page=100&page=1" => Some(team.clone()),
+        p if p.starts_with("groups/") && p.ends_with("&page=2") => Some((200, json!([]))),
+        _ => gitlab_protection(method, path, call),
+    }
+}
+
+fn kept_rule(name: &str) -> Value {
+    let level = json!([{"access_level": 40, "user_id": null, "group_id": null}]);
+    json!({"name": name, "push_access_levels": level, "merge_access_levels": level})
+}
+
+/// **A group's rule GitLab applies beside the project's may grant a named user, a group or a
+/// deploy key** (#10188, item 1) while `developers_can_push` and `developers_can_merge` both
+/// stay false: only the rule's own actors say so. So the rules of every group above the project
+/// are read, and the actor check runs over them and the project's together. Here acme/team's
+/// rule for `m75-policy` lets user 12 push and acme's lets a deploy key merge into `frozen`:
+/// neither vouches. Before, the project's rules alone were read, and both vouched.
+#[test]
+fn a_gitlab_branch_a_group_rule_lets_a_named_actor_push_or_merge_does_not_vouch() {
+    let named = json!({"name": "m75-policy",
+        "push_access_levels": [{"access_level": 40, "user_id": null, "group_id": null},
+                               {"access_level": 40, "user_id": 12, "group_id": null}],
+        "merge_access_levels": [{"access_level": 40, "user_id": null, "group_id": null}]});
+    let deploy = json!({"name": "frozen",
+        "push_access_levels": [{"access_level": 0, "user_id": null, "group_id": null}],
+        "merge_access_levels": [{"access_level": 40, "user_id": null, "group_id": null,
+                                 "deploy_key_id": 3}]});
+    let (forge, seen, _) = build(
+        Kind::GitLab,
+        in_groups((200, json!([deploy])), (200, json!([named]))),
+        vec![],
+    );
+    let vouchers = forge.protected_tips(&repo("acme/app")).unwrap();
+    assert_eq!(vouchers, vec![sha('7')], "{vouchers:?}");
+    let asked: Vec<String> = calls(&seen).into_iter().map(|(_, _, path)| path).collect();
+    assert!(
+        asked.contains(&"groups/acme/protected_branches?per_page=100&page=1".to_owned()),
+        "{asked:?}"
+    );
+}
+
+/// A group's rules that keep a branch to maintainers, beside the project's, leave it vouching:
+/// the group's lists, read whole, add nothing that lets anyone else push.
+#[test]
+fn a_gitlab_branch_its_groups_rules_also_keep_to_maintainers_vouches() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        in_groups(
+            (200, json!([kept_rule("m75-policy")])),
+            (200, json!([kept_rule("frozen")])),
+        ),
+        vec![],
+    );
+    let vouchers = forge.protected_tips(&repo("acme/app")).unwrap();
+    assert_eq!(vouchers, vec![sha('5'), sha('6'), sha('7')]);
+}
+
+/// A group's wildcard rule that lets developers push decides against every branch it matches,
+/// as the project's own wildcard does.
+#[test]
+fn a_gitlab_branch_a_group_wildcard_matches_does_not_vouch() {
+    let developers = json!([{"access_level": 30, "user_id": null, "group_id": null}]);
+    let wide = json!({"name": "m*", "push_access_levels": developers,
+                      "merge_access_levels": developers});
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        in_groups((200, json!([])), (200, json!([wide]))),
+        vec![],
+    );
+    let vouchers = forge.protected_tips(&repo("acme/app")).unwrap();
+    assert_eq!(vouchers, vec![sha('6')], "{vouchers:?}");
+}
+
+/// **A group list unread vouches for nothing** (#10188, item 1): refused to the sign-in (`401`,
+/// `403`, below the role it needs), not there (`404`, a tier or an edition without group rules),
+/// failed, or an answer that is no list. A rule in it may let anyone push, so the hold fails
+/// closed, never reads the project's rules alone.
+#[test]
+fn a_gitlab_group_whose_rules_are_unread_vouches_for_nothing() {
+    let answers = [
+        (403, json!({"message": "403 Forbidden"})),
+        (401, json!({"message": "401 Unauthorized"})),
+        (404, json!({"message": "404 Not found"})),
+        (502, json!({"message": "502 Bad Gateway"})),
+        (200, json!({"message": "not a list"})),
+    ];
+    for answer in answers {
+        let shown = answer.1.to_string();
+        let (forge, _, _) = build(
+            Kind::GitLab,
+            in_groups((200, json!([])), answer.clone()),
+            vec![],
+        );
+        let got = forge.protected_tips(&repo("acme/app"));
+        assert!(got.is_err(), "subgroup {shown}: {got:?}");
+        let (forge, _, _) = build(Kind::GitLab, in_groups(answer, (200, json!([]))), vec![]);
+        let got = forge.protected_tips(&repo("acme/app"));
+        assert!(got.is_err(), "top group {shown}: {got:?}");
+    }
+}
+
+/// A project record whose namespace is missing or of a kind purlis does not know vouches for
+/// nothing: it cannot say which groups' rules apply.
+#[test]
+fn a_gitlab_project_whose_group_cannot_be_told_vouches_for_nothing() {
+    for namespace in [
+        json!(null),
+        json!({"id": 7, "kind": "organization", "full_path": "acme"}),
+        json!({"id": 7, "kind": "group"}),
+    ] {
+        let shown = namespace.to_string();
+        let (forge, _, _) = build(
+            Kind::GitLab,
+            move |method, path, call| match path {
+                "projects/acme%2Fapp" => Some((
+                    200,
+                    json!({"default_branch": "main", "id": 9, "namespace": namespace.clone()}),
+                )),
+                _ => gitlab_protection(method, path, call),
+            },
+            vec![],
+        );
+        let got = forge.protected_tips(&repo("acme/app"));
+        assert!(got.is_err(), "{shown}: {got:?}");
+    }
 }
 
 #[test]

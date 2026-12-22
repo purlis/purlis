@@ -44,6 +44,7 @@ fn a_change_the_watch_tells_is_in_the_sidebars_model_before_the_window_hears_it(
         Arc::default(),
         root.clone(),
         Arc::default(),
+        a_noticed(&root),
         {
             let model = Arc::clone(&model);
             let heard = Arc::clone(&heard);
@@ -84,6 +85,7 @@ fn only_a_change_to_the_instructions_makes_the_chats_read_their_skills_again() {
         Arc::default(),
         root.clone(),
         Arc::clone(&skills_now),
+        a_noticed(&root),
         {
             let skills_now = Arc::clone(&skills_now);
             let heard = Arc::clone(&forgotten_when_told);
@@ -121,6 +123,7 @@ fn a_workspaces_skill_settings_changing_makes_the_chats_read_their_skills_again(
         Arc::default(),
         root.clone(),
         Arc::clone(&skills_now),
+        a_noticed(&root),
         Arc::new(|_, _| {}),
     );
     let plane: PlaneId =
@@ -2221,6 +2224,32 @@ fn the_question_names_each_project_with_something_to_put_back_and_what() {
         "the launch's own project first, then each restored one that holds anything"
     );
     assert!(!asked.after_update);
+}
+
+#[test]
+fn a_project_holding_only_settings_tabs_is_no_question() {
+    // #9996: a launch puts back no Settings tab, so a record holding only those has nothing to
+    // ask about.
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let other = a_plane(&dir.path().join("other"));
+    reopen::write(
+        &other,
+        &reopen::Record {
+            views: vec![reopen::View {
+                view: "settings".to_owned(),
+                key: "you".to_owned(),
+                pinned: true,
+                ..a_persona_view()
+            }],
+            ..reopen::Record::default()
+        },
+    )
+    .expect("the record is written");
+    let planes = planes();
+    resolving_with(&planes, Ok(root.clone()), |_| Ok(root.clone()));
+
+    assert!(planes.relaunch_ask(&[other]).is_none());
 }
 
 #[test]
@@ -12593,3 +12622,86 @@ fn a_close_lets_go_of_the_deciding_lock_before_it_sees_to_its_files_8558() {
         "an ask could not take the lock while the close saw to its files"
     );
 }
+
+// --- a phone's message, as the window takes it (#9764) ------------------------------ //
+
+/// **A phone's message reaches a chat started in this window**: the phone names the chat by the
+/// id the session host lists it by, which the host mints for itself, and never by the chat's own
+/// id, which only the window keeps. A message naming the chat's own id, or a program that is not
+/// the chat's, is for a chat that is gone.
+#[test]
+fn a_phones_message_names_the_chat_by_the_id_its_session_host_lists_it_by() {
+    use purlis_host::Hosting;
+    use purlis_host::standin::StandIns;
+    use purlis_session_protocol::asks::AskOutcome;
+    use purlis_session_protocol::phones::MessageToDeliver;
+
+    let runtime = crate::hostedsessions::tests::a_runtime();
+    let hosting = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+    );
+    let (connection, _window) = crate::hostedsessions::tests::in_memory(hosting.clone(), &runtime);
+    let (planes, _told) = planes_telling();
+    let planes = crate::hostedsessions::chats_in_the_host(planes, &connection);
+    let dir = tempfile::tempdir().expect("a directory");
+    let held = planes
+        .held(&planes.open(&a_plane(dir.path())))
+        .expect("held");
+    let own_id = "01JA9764WNDW0WNDW0WNDW000A";
+    let mut chat = one_chat_on("/nowhere/a-harness").chats.remove(0);
+    chat.identity.id = Some(own_id.to_owned());
+    let number = held.chats().start(&chat, A_PANE).expect("the chat starts");
+    let listed = runtime
+        .block_on(async {
+            let link = crate::hostedsessions::tests::a_bare_link_to(hosting, || {}).await?;
+            let (client, _views, _events) = purlis_session_protocol::session::Client::new(link);
+            client.list().await.map_err(|why| why.to_string())
+        })
+        .expect("the host lists its chats");
+    let [shown] = listed.as_slice() else {
+        panic!("the host lists one chat, not {listed:?}");
+    };
+    assert_ne!(
+        shown.chat, own_id,
+        "the host lists a chat by an id of its own"
+    );
+
+    assert!(
+        held.is_the_chat_a_phone_saw(number, &shown.chat),
+        "the chat the host lists is not the one the phone saw"
+    );
+    assert!(!held.is_the_chat_a_phone_saw(number, own_id));
+    let naming = |program: &str| MessageToDeliver {
+        question: 1,
+        project: String::new(),
+        chat: number,
+        program: program.to_owned(),
+        run: String::new(),
+        by: "phone:a".to_owned(),
+        words: "hello".to_owned(),
+    };
+    let asks = super::AsksOf(
+        Arc::downgrade(&held),
+        crate::phonereads::FirstSeen::default(),
+    );
+    for program in [own_id, "01JA9764WNDW0WNDW0WNDW000B"] {
+        assert_eq!(
+            crate::hostedasks::AsksHere::deliver(&asks, &naming(program)),
+            AskOutcome::Gone {},
+            "a message naming {program} was taken"
+        );
+    }
+    drop(held);
+    drop(planes);
+    drop(runtime);
+}
+
+/// A project's Stuck? and Notices, told to nobody: for [`applying`].
+fn a_noticed(root: &std::path::Path) -> Arc<crate::stuck::Noticed> {
+    Arc::new(crate::stuck::Noticed::new(PlaneId::for_tests(root)))
+}
+
+/// The person's answer to a chat's browser Ask reaches the chat that asked (#10092).
+#[cfg(unix)]
+mod browser_answers;

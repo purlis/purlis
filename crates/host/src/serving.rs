@@ -209,12 +209,22 @@ pub async fn serve_answering(
     // A stop written elsewhere is heard with no window there, as the host starts and every few
     // seconds while it serves; every start looks first too (#2190).
     let heeding = tokio::spawn(hosting.clone().heed_stops_written_elsewhere());
+    // The phones' route (#9759), which listens on nothing until the person turns it on.
+    let routing = hosting.route().map(|route| {
+        tokio::spawn(crate::phones::route::keep(
+            hosting.clone(),
+            Arc::clone(route),
+        ))
+    });
     let answering_links = links
         .map(|(listener, pairing)| tokio::spawn(answer_links(listener, pairing, hosting.clone())));
     ready();
 
     let served = accept(&listener, &credentials, &hosting, until).await;
     heeding.abort();
+    if let Some(routing) = routing {
+        routing.abort();
+    }
     if let Some(answering_links) = answering_links {
         answering_links.abort();
     }

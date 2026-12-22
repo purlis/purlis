@@ -17,9 +17,11 @@ import type {
   PoolsShown,
   RunnerImageOffered,
 } from "../bindings";
-import { doneWithTheAddedPool, stopAddingAPool } from "../pools";
+import { doneWithTheAddedPool, stopAddingAPool, usePools } from "../pools";
 import { forgetThisLaunch } from "../regions";
-import { leftSaid, owedSaid } from "./pools";
+import { SettingGroup, SettingRow } from "./components";
+import type { LiveSetting } from "./groups";
+import { leftSaid, owedSaid, poolsGroup as thePoolsGroup } from "./pools";
 import { GLOBAL } from "../windowprefs";
 import { findGrid } from "../ui/table/table.testkit";
 
@@ -127,6 +129,7 @@ beforeEach(() => {
     draining: 0,
     held: 0,
     named: null,
+    newer: false,
     waiting: 0,
     owed: [],
     owed_why: null,
@@ -191,6 +194,14 @@ beforeEach(() => {
       if (cmd === "set_remote_pool_owned") {
         pools = pools.map((one) =>
           one.name === a.name ? { ...one, owned: a.owned as boolean } : one,
+        );
+        return null;
+      }
+      if (cmd === "set_docker_pool_image_kind") {
+        pools = pools.map((one) =>
+          one.name === a.name
+            ? { ...one, image_kind: a.kind === "dev_lane" ? ("dev_lane" as const) : null }
+            : one,
         );
         return null;
       }
@@ -312,6 +323,48 @@ describe("You › This machine › Pools", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add a pool" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add a pool" })).toBeNull());
+  });
+
+  it("offers Finish setup on a pool whose setup is unfinished, beside Add a pool… (#9925)", async () => {
+    pools = [{ ...a_pool("builds"), unfinished: true }, a_pool("tests")];
+    /** The group as Settings draws it in project `p`, and which pool's setup it asked to open. */
+    function InAProject() {
+      const group = thePoolsGroup("p");
+      const setting = group.settings[0] as LiveSetting;
+      const { control, grouped, error } = setting.useControl();
+      const asked = usePools().setupOf ?? "none";
+      return (
+        <SettingGroup label={group.label} help={group.help}>
+          <SettingRow
+            setting={setting.id}
+            label={setting.label}
+            help={setting.help}
+            grouped={grouped}
+            error={error}
+            control={control}
+          />
+          <p>Asked: {asked}</p>
+        </SettingGroup>
+      );
+    }
+    render(<InAProject />);
+    const group = await screen.findByRole("region", { name: "Pools" });
+    expect(
+      await within(group).findByText(
+        "Its setup isn't finished: no chat has started on builds yet.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(group).getByRole("button", { name: "Open setup of pool tests" }),
+    ).toBeInTheDocument();
+    expect(within(group).queryByRole("button", { name: "Open setup of pool builds" })).toBeNull();
+    expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeInTheDocument();
+
+    await userEvent.click(
+      within(group).getByRole("button", { name: "Finish setup of pool builds" }),
+    );
+
+    expect(await screen.findByText("Asked: builds")).toBeInTheDocument();
   });
 
   it("lists its pools with Add a pool… beside them", async () => {
@@ -986,6 +1039,7 @@ describe("You › This machine › Pools", () => {
       draining: 1,
       held: 0,
       named: null,
+      newer: false,
       waiting: 2,
       owed: [],
       owed_why: null,
@@ -998,7 +1052,7 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
       await within(group).findByText(
-        /Its runner runs purlis 0\.4\.2-dev\.16, and this machine runs 0\.4\.2-dev\.17\. New chats start on a runner of 0\.4\.2-dev\.17 once that version's runner image is published\./,
+        /Its runner runs purlis 0\.4\.2-dev\.16, and this machine runs 0\.4\.2-dev\.17\. The pool stays on its runner, with its sign-ins, until 0\.4\.2-dev\.17 needs a newer one\./,
       ),
     ).toHaveTextContent(
       /1 older runner keeps its chats until they end, then purlis removes it once their work is brought back\./,
@@ -1020,6 +1074,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 0,
       named: true,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1046,6 +1101,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 0,
       named: null,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1171,6 +1227,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 1,
       named: null,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1197,6 +1254,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 0,
       named: null,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1256,6 +1314,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 0,
       named: false,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1273,7 +1332,7 @@ describe("You › This machine › Pools", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the old wording when purlis has said nothing of this version's release", async () => {
+  it("says the pool stays on its runner when purlis has said nothing of this version's release (#10066)", async () => {
     pools = [a_pool("builds")];
     version = {
       runner: "0.4.2-dev.16",
@@ -1283,6 +1342,7 @@ describe("You › This machine › Pools", () => {
       draining: 0,
       held: 0,
       named: null,
+      newer: false,
       waiting: 0,
       owed: [],
       owed_why: null,
@@ -1295,10 +1355,51 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
       await within(group).findByText(
-        /New chats start on a runner of 0\.4\.2-dev\.17 once that version's runner image is published\./,
+        /The pool stays on its runner, with its sign-ins, until 0\.4\.2-dev\.17 needs a newer one\./,
       ),
     ).toBeInTheDocument();
     expect(group).not.toHaveTextContent(/has no runner image/);
+    expect(within(group).queryByRole("button", { name: "Update runner" })).toBeNull();
+  });
+
+  it("says a newer runner image is available, and Update runner asks first, then moves the pool to it (#10066)", async () => {
+    pools = [a_pool("builds")];
+    version = {
+      runner: "0.4.2-dev.16",
+      why: null,
+      desktop: "0.4.2-dev.17",
+      follows: true,
+      draining: 0,
+      held: 0,
+      named: true,
+      newer: true,
+      waiting: 0,
+      owed: [],
+      owed_why: null,
+      left: [],
+      not_checked: [],
+    };
+    render(<App />);
+    const nav = await yourSettings();
+    await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
+    const group = await screen.findByRole("region", { name: "Pools" });
+    expect(
+      await within(group).findByText(
+        /A newer runner image, of purlis 0\.4\.2-dev\.17, is available\. Pool builds's runner still works with this version, so it keeps its sign-ins\./,
+      ),
+    ).toBeInTheDocument();
+    expect(group).not.toHaveTextContent(/until 0\.4\.2-dev\.17 needs a newer one/);
+
+    await userEvent.click(within(group).getByRole("button", { name: "Update runner…" }));
+    const asked = await screen.findByRole("alertdialog", { name: "Replace pool builds's runner?" });
+    expect(asked).toHaveTextContent(/Chats running now carry on on the old runner until they end/);
+    expect(calls).not.toContainEqual({ cmd: "pool_setup_move_runner", args: { pool: "builds" } });
+
+    await userEvent.click(within(asked).getByRole("button", { name: "Replace the runner" }));
+
+    await vi.waitFor(() =>
+      expect(calls).toContainEqual({ cmd: "pool_setup_move_runner", args: { pool: "builds" } }),
+    );
   });
 });
 
@@ -1474,6 +1575,28 @@ describe("A cluster pool (#3292)", () => {
     expect(marks()[0]?.args).toEqual({ name: "build-box", owned: true, pin: PIN });
     await waitFor(() => expect(within(group).getByRole("radio", { name: MINE })).toBeChecked());
     expect(within(group).queryByRole("switch", { name: "This is my own" })).toBeNull();
+  });
+
+  it("changes what a pool runs on a press, to the image that builds code (#9610)", async () => {
+    pools = [a_pool("build-box")];
+    const group = await poolsGroup();
+    const kinds = await within(group).findByRole("radiogroup", {
+      name: "What pool build-box runs",
+    });
+    expect(within(kinds).getByRole("radio", { name: "Runs chats" })).toBeChecked();
+    expect(within(kinds).getByText(/About 2 GB/)).toBeTruthy();
+    await userEvent.click(within(kinds).getByRole("radio", { name: "Runs chats and builds code" }));
+    // Nothing changes until the press: a new runner is made for it.
+    expect(calls.some((call) => call.cmd === "set_docker_pool_image_kind")).toBe(false);
+    await userEvent.click(within(group).getByRole("button", { name: "Change runner" }));
+    await waitFor(() => expect(pools[0]?.image_kind).toBe("dev_lane"));
+    expect(calls.filter((call) => call.cmd === "set_docker_pool_image_kind")[0]?.args).toEqual({
+      name: "build-box",
+      kind: "dev_lane",
+    });
+    await waitFor(() =>
+      expect(within(group).queryByRole("button", { name: "Change runner" })).toBeNull(),
+    );
   });
 
   it("over SSH connects when a project opens until the person turns it off (#7866)", async () => {
@@ -1748,6 +1871,7 @@ describe("owedSaid", () => {
     draining: 1,
     held: 0,
     named: null,
+    newer: false,
     waiting: 0,
     owed: [{ path: "/p/alpha", name: "alpha", opened: opened(secondsAgo), open_now: false }],
     owed_why: null,
@@ -1786,6 +1910,7 @@ describe("leftSaid", () => {
     draining: 1,
     held: 0,
     named: null,
+    newer: false,
     waiting: 0,
     owed: [],
     owed_why: null,

@@ -241,6 +241,8 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "session-host-failing": 1,
     "session-host-not-in-the-background": 1,
     "settings-asked": 1,
+    // A tab window's ⌘, or settings link, shown here by the holder (#10012).
+    "settings-asked-here": 1,
     "smart-close": 1,
     "task-quiet": 1,
     "theme-drafts-close-handed": 1,

@@ -6,7 +6,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands, type CreateProgress, type PlaneId } from "./bindings";
 import { FORGE_NAME, OwnerAndVisibility, StagesShown, useForgeOwners } from "./CreateOnForge";
-import { askSettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { Choice, Field, SettingRow } from "./settings/components";
 import { Button } from "./ui/button/Button";
 import { Dialog } from "./ui/dialog/Dialog";
@@ -71,7 +71,7 @@ export function PublishProject({
   const publishing = doing.kind === "publishing";
   const typed = name.trim();
   const listed = owners.kind === "listed" ? owners.owners : undefined;
-  const ready = !!listed && !!owner && typed !== "" && !publishing;
+  const ready = !!listed && !!owner && typed !== "";
 
   // Closing the dialog while it publishes calls the publish off, so nothing is left half-made.
   useEffect(
@@ -82,7 +82,7 @@ export function PublishProject({
   );
 
   const publish = useCallback(async () => {
-    if (!owner || typed === "") return;
+    if (!owner || typed === "" || publishingNow.current) return;
     const progress = new Channel<CreateProgress>();
     progress.onmessage = (now) =>
       setDoing((was) => (was.kind === "publishing" ? { kind: "publishing", progress: now } : was));
@@ -121,7 +121,17 @@ export function PublishProject({
       main={
         published
           ? undefined
-          : { children: "Publish", isDisabled: !ready, onPress: () => void publish() }
+          : {
+              children: "Publish",
+              isDisabled: !ready,
+              // Unavailable while it publishes, never disabled, so a refusal finds the keyboard
+              // on it (#9953).
+              "aria-disabled": publishing || undefined,
+              "aria-busy": publishing,
+              onPress: () => {
+                if (!publishing) void publish();
+              },
+            }
       }
     >
       {published ? (
@@ -165,7 +175,7 @@ export function PublishProject({
                 in to {forgeName}.{" "}
                 <Button
                   onPress={() => {
-                    askSettingsLink(plane, { group: "you.accounts" });
+                    showSettingsLink({ group: "you.accounts" }, plane);
                     onClose();
                   }}
                 >

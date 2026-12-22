@@ -175,7 +175,7 @@ fn a_press_on_a_repo_with_a_merge_queue_puts_the_request_in_the_queue() {
     exchanges.push(github_pull());
     exchanges.extend(recorded("github", "enqueue_at"));
     let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
-    assert_eq!(merged, Ok(Merged::Queued));
+    assert_eq!(merged, Ok(Merged::Queued { position: Some(1) }));
     assert!(holds.every().is_empty());
     assert_eq!(unspent, Vec::<String>::new(), "no merge past the queue");
 }
@@ -220,7 +220,7 @@ fn a_forge_that_sets_the_request_to_merge_later_is_an_error_and_the_ask_waits() 
         "reply": {"code": 1, "out": "", "err": "HTTP 403"}}));
     let (merged, holds, unspent) = pressed(Kind::GitLab, exchanges);
     match merged {
-        Err(NotMerged::Forge(why)) => assert!(
+        Err(NotMerged::SetToMergeLater(why)) => assert!(
             why.contains("set !12 to merge later") && why.contains("Cancel its auto-merge"),
             "{why}"
         ),
@@ -228,6 +228,57 @@ fn a_forge_that_sets_the_request_to_merge_later_is_an_error_and_the_ask_waits() 
     }
     assert_eq!(holds.every().len(), 1, "the ask waits again");
     assert_eq!(unspent, Vec::<String>::new());
+}
+
+/// **A merge left set to happen later keeps its own words, even where the request now
+/// conflicts** (#9845): the forge may still merge it, so the person is never told "nothing was
+/// done" and the ask is never put away. Its mergeability is not read again.
+#[test]
+fn a_merge_left_set_for_later_keeps_its_warning_when_the_request_then_conflicts() {
+    purlis_core::unsteered!();
+    let mut probe = recorded("gitlab", "lands_through_queue");
+    probe[0]["reply"]["out"] = json!(json!({"id": 3, "merge_trains_enabled": false}).to_string());
+    let mut exchanges = vec![gitlab_request(false)];
+    exchanges.extend(probe);
+    exchanges.push(gitlab_request(false));
+    exchanges.push(rest(
+        Some("PUT"),
+        "projects/acme%2Fapi/merge_requests/12/merge",
+        json!([{"typed": ["squash", "false"]}, {"text": ["sha", HEAD]}]),
+        json!({"iid": 12, "state": "opened", "merge_when_pipeline_succeeds": true}),
+    ));
+    exchanges.push(json!({"call": {"endpoint": {"rest": {"method": "POST",
+            "path": "projects/acme%2Fapi/merge_requests/12/cancel_merge_when_pipeline_succeeds"}},
+            "fields": []},
+        "reply": {"code": 1, "out": "", "err": "HTTP 403"}}));
+    // What a read after the refusal would say: the request now conflicts with its base.
+    let conflicting = rest(
+        None,
+        "projects/acme%2Fapi/merge_requests/12",
+        json!([]),
+        json!({"iid": 12, "sha": HEAD, "target_branch": "main", "squash_on_merge": false,
+               "has_conflicts": true, "detailed_merge_status": "conflict",
+               "title": "Add the parser", "author": {"username": "octo"}}),
+    );
+    exchanges.push(conflicting.clone());
+    let (merged, holds, unspent) = pressed(Kind::GitLab, exchanges);
+    match merged {
+        Err(NotMerged::SetToMergeLater(ref why)) => assert!(
+            why.contains("set !12 to merge later") && why.contains("Cancel its auto-merge"),
+            "{why}"
+        ),
+        other => panic!("a merge left set for later keeps its words: {other:?}"),
+    }
+    assert_eq!(
+        holds.every().len(),
+        1,
+        "the ask waits again, never put away"
+    );
+    assert_eq!(
+        unspent,
+        vec![serde_json::to_string(&conflicting["call"]).unwrap()],
+        "its mergeability is not read again"
+    );
 }
 
 #[test]
@@ -291,7 +342,7 @@ fn a_press_on_gitlab_with_a_merge_train_adds_it_with_no_commit_text() {
     exchanges.push(gitlab_request(false));
     exchanges.extend(recorded("gitlab", "enqueue_at"));
     let (merged, holds, unspent) = pressed(Kind::GitLab, exchanges);
-    assert_eq!(merged, Ok(Merged::Queued));
+    assert_eq!(merged, Ok(Merged::Queued { position: None }));
     assert!(holds.every().is_empty());
     assert_eq!(unspent, Vec::<String>::new(), "no merge past the train");
 }
@@ -413,4 +464,411 @@ fn a_merge_whose_base_cannot_be_read_after_is_not_said_as_merged_as_asked() {
     assert!(why.contains("502"), "the forge's words: {why}");
     assert!(holds.every().is_empty(), "it merged: the ask is answered");
     assert_eq!(unspent, Vec::<String>::new());
+}
+
+/// The pull request as GitHub reads it after a press: it now conflicts with its base.
+fn github_conflicting() -> Value {
+    rest(
+        None,
+        "repos/acme/api/pulls/12",
+        json!([]),
+        json!({"number": 12, "title": "Add the parser", "user": {"login": "octo"},
+               "head": {"sha": HEAD}, "state": "open",
+               "mergeable": false, "mergeable_state": "dirty",
+               "base": {"ref": "main", "repo": {"allow_merge_commit": true}}}),
+    )
+}
+
+/// The merge request as GitLab reads it after a press: it now conflicts with its base.
+fn gitlab_conflicting() -> Value {
+    rest(
+        None,
+        "projects/acme%2Fapi/merge_requests/12",
+        json!([]),
+        json!({"iid": 12, "sha": HEAD, "target_branch": "main", "squash_on_merge": false,
+               "state": "opened", "has_conflicts": true, "detailed_merge_status": "conflict",
+               "title": "Add the parser", "author": {"username": "octo"}}),
+    )
+}
+
+/// GitLab's answer that the repo lands with no merge train.
+fn gitlab_no_train() -> Vec<Value> {
+    let mut probe = recorded("gitlab", "lands_through_queue");
+    probe[0]["reply"]["out"] = json!(json!({"id": 3, "merge_trains_enabled": false}).to_string());
+    probe
+}
+
+/// **A press whose outcome the forge did not make known is never read as a conflict**
+/// (#9949): a queue entry or a merge may exist, so the ask is never put away saying nothing
+/// was done. The request's mergeability is not read again, the ask waits, and the person is
+/// told the forge did not confirm it.
+fn not_read_as_a_conflict(
+    merged: &Result<Merged, NotMerged>,
+    holds: &Holds,
+    unspent: &[String],
+    conflicting: &Value,
+    words: &str,
+) {
+    let Err(why) = merged else {
+        panic!("nothing was confirmed, so it is no success: {merged:?}");
+    };
+    assert!(
+        !matches!(why, NotMerged::Conflicts { .. }),
+        "an unknown outcome is never put away as a conflict: {why:?}"
+    );
+    assert!(
+        matches!(why, NotMerged::Unconfirmed(_)),
+        "said as not confirmed: {why:?}"
+    );
+    assert!(why.to_string().contains(words), "the forge's words: {why}");
+    assert_eq!(holds.every().len(), 1, "the ask waits");
+    assert_eq!(
+        unspent,
+        [serde_json::to_string(&conflicting["call"]).unwrap()],
+        "its mergeability is not read again"
+    );
+}
+
+#[test]
+fn an_enqueue_github_answers_with_no_queue_entry_is_never_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    let mut exchanges = vec![github_pull()];
+    exchanges.extend(recorded("github", "lands_through_queue"));
+    exchanges.push(github_pull());
+    let mut enqueue = recorded("github", "enqueue_at");
+    enqueue[1]["reply"]["out"] =
+        json!(json!({"data": {"enqueuePullRequest": {"mergeQueueEntry": null}}}).to_string());
+    exchanges.extend(enqueue);
+    exchanges.push(github_conflicting());
+    let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
+    not_read_as_a_conflict(
+        &merged,
+        &holds,
+        &unspent,
+        &github_conflicting(),
+        "no merge queue entry",
+    );
+}
+
+#[test]
+fn a_merge_call_that_got_no_answer_is_never_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    let mut exchanges = vec![github_pull()];
+    exchanges.extend(github_no_queue());
+    exchanges.push(github_pull());
+    // The merge call is answered by nobody: the transport got no answer, as on a timeout.
+    exchanges.push(github_conflicting());
+    let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
+    not_read_as_a_conflict(
+        &merged,
+        &holds,
+        &unspent,
+        &github_conflicting(),
+        "nothing recorded this request",
+    );
+}
+
+#[test]
+fn a_merge_gitlab_does_not_confirm_is_never_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    let mut exchanges = vec![gitlab_request(false)];
+    exchanges.extend(gitlab_no_train());
+    exchanges.push(gitlab_request(false));
+    exchanges.push(rest(
+        Some("PUT"),
+        "projects/acme%2Fapi/merge_requests/12/merge",
+        json!([{"typed": ["squash", "false"]}, {"text": ["sha", HEAD]}]),
+        json!({"iid": 12, "state": "opened"}),
+    ));
+    exchanges.push(gitlab_conflicting());
+    let (merged, holds, unspent) = pressed(Kind::GitLab, exchanges);
+    not_read_as_a_conflict(
+        &merged,
+        &holds,
+        &unspent,
+        &gitlab_conflicting(),
+        "GitLab did not confirm a merge",
+    );
+}
+
+#[test]
+fn a_train_answer_naming_no_car_is_never_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    let mut exchanges = vec![gitlab_request(false)];
+    exchanges.extend(recorded("gitlab", "lands_through_queue"));
+    exchanges.push(gitlab_request(false));
+    let mut train = recorded("gitlab", "enqueue_at");
+    train[0]["reply"]["out"] = json!("[]");
+    exchanges.extend(train);
+    exchanges.push(gitlab_conflicting());
+    let (merged, holds, unspent) = pressed(Kind::GitLab, exchanges);
+    not_read_as_a_conflict(
+        &merged,
+        &holds,
+        &unspent,
+        &gitlab_conflicting(),
+        "names no car",
+    );
+}
+
+/// **A refusal the forge made outright is still read again** (#9845, #9949): GitHub refuses
+/// the merge of a request whose conflict it had not worked out when the press read it, and a
+/// read after says it conflicts, so the ask is put away in purlis's words.
+#[test]
+fn a_merge_the_forge_refused_outright_is_still_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    let mut exchanges = vec![github_pull()];
+    exchanges.extend(github_no_queue());
+    exchanges.push(github_pull());
+    let mut refused = github_merge("merge");
+    refused["reply"] = json!({"code": 1, "out": "", "status": 405,
+        "err": "Pull request has merge conflicts and Pull request not in mergeable state (HTTP 405)"});
+    exchanges.push(refused);
+    exchanges.push(github_conflicting());
+    let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
+    assert!(
+        matches!(merged, Err(NotMerged::Conflicts { ref base, .. }) if base == "main"),
+        "{merged:?}"
+    );
+    assert!(holds.every().is_empty(), "the ask is put away");
+    assert_eq!(unspent, Vec::<String>::new());
+}
+
+/// **GitLab's `locked` merge request is no conflict** (#9949): GitLab is merging it, so it is
+/// settled like a closed or merged one, never a request the chat must merge its base into.
+#[test]
+fn a_merge_request_gitlab_has_locked_is_no_conflict() {
+    purlis_core::unsteered!();
+    for (state, conflicts) in [
+        ("locked", false),
+        ("closed", false),
+        ("merged", false),
+        ("opened", true),
+    ] {
+        let mut read = gitlab_conflicting();
+        let mut out: Value = serde_json::from_str(read["reply"]["out"].as_str().unwrap()).unwrap();
+        out["state"] = json!(state);
+        read["reply"]["out"] = json!(out.to_string());
+        let text = json!({"source": "GitLab REST", "exchanges": [read]});
+        let transport = Arc::new(Recorded::parse(&text.to_string()).unwrap());
+        let backend = Forge::default_of(Kind::GitLab).backend_over(transport);
+        let forge = ByForge {
+            backend: backend.as_ref(),
+            caller: Caller::window(),
+            path: "acme/api".to_owned(),
+        };
+        let at = purlis_core::mergehold::MergeForge::at(&forge, &key()).expect("it reads");
+        assert_eq!(at.conflicts, conflicts, "{state}");
+    }
+}
+
+/// **A press that queues the request says where it stands in the queue** (#9949, #9920), as
+/// GitHub's `mergeQueueEntry.position` names it.
+#[test]
+fn a_press_that_queues_on_github_says_its_place_in_the_queue() {
+    purlis_core::unsteered!();
+    let mut exchanges = vec![github_pull()];
+    exchanges.extend(recorded("github", "lands_through_queue"));
+    exchanges.push(github_pull());
+    let mut enqueue = recorded("github", "enqueue_at");
+    let mut out: Value =
+        serde_json::from_str(enqueue[1]["reply"]["out"].as_str().unwrap()).unwrap();
+    out["data"]["enqueuePullRequest"]["mergeQueueEntry"]["position"] = json!(3);
+    enqueue[1]["reply"]["out"] = json!(out.to_string());
+    exchanges.extend(enqueue);
+    let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
+    assert_eq!(merged, Ok(Merged::Queued { position: Some(3) }));
+    assert!(holds.every().is_empty());
+    assert_eq!(unspent, Vec::<String>::new());
+}
+
+/// GitHub's answer to a mutation that failed on its side, a timeout among such failures: GraphQL
+/// errors of no kind, in an HTTP 200 (#10062).
+const GRAPHQL_TIMEOUT: &str = r#"{"data":null,"errors":[{"message":"Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug."}]}"#;
+
+/// The enqueue, answered `reply`, after the reads a press makes first, then a read that says the
+/// request now conflicts.
+fn enqueue_answered(reply: Value) -> Vec<Value> {
+    let mut exchanges = vec![github_pull()];
+    exchanges.extend(recorded("github", "lands_through_queue"));
+    exchanges.push(github_pull());
+    let mut enqueue = recorded("github", "enqueue_at");
+    enqueue[1]["reply"] = reply;
+    exchanges.extend(enqueue);
+    exchanges.push(github_conflicting());
+    exchanges
+}
+
+/// **#10062, item 1: GraphQL errors in a 200 on the enqueue are never read as a refusal.**
+/// GitHub reports a mutation's timeout that way even where the request was queued, so the ask
+/// is not put away as a conflict: it waits, and the person is told the forge did not confirm it.
+/// Over the native transport (a status of 200) and through `gh` (none, its words on stderr).
+#[test]
+fn an_enqueue_answered_with_graphql_errors_of_no_kind_is_never_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    for reply in [
+        json!({"code": 1, "out": GRAPHQL_TIMEOUT, "status": 200,
+               "err": "GraphQL: Something went wrong while executing your query."}),
+        json!({"code": 1, "out": GRAPHQL_TIMEOUT,
+               "err": "GraphQL: Something went wrong while executing your query."}),
+    ] {
+        let (merged, holds, unspent) = pressed(Kind::GitHub, enqueue_answered(reply));
+        not_read_as_a_conflict(
+            &merged,
+            &holds,
+            &unspent,
+            &github_conflicting(),
+            "Something went wrong",
+        );
+    }
+}
+
+/// **#10062, item 1: a GraphQL refusal of a kind that refuses before acting still is one**: GitHub
+/// refused the enqueue as the request's state stands, so a read after that says it conflicts puts
+/// the ask away.
+#[test]
+fn an_enqueue_github_refused_outright_in_graphql_is_still_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    let refused = r#"{"data":null,"errors":[{"type":"UNPROCESSABLE","message":"Pull request is not mergeable"}]}"#;
+    let reply = json!({"code": 1, "out": refused, "status": 200,
+                       "err": "GraphQL: Pull request is not mergeable"});
+    let (merged, holds, unspent) = pressed(Kind::GitHub, enqueue_answered(reply));
+    assert!(
+        matches!(merged, Err(NotMerged::Conflicts { ref base, .. }) if base == "main"),
+        "{merged:?}"
+    );
+    assert!(holds.every().is_empty(), "the ask is put away");
+    assert_eq!(unspent, Vec::<String>::new());
+}
+
+/// The merge, answered `reply`, after the reads a press makes first, then a read that says the
+/// request now conflicts.
+fn merge_answered(reply: Value) -> Vec<Value> {
+    let mut exchanges = vec![github_pull()];
+    exchanges.extend(github_no_queue());
+    exchanges.push(github_pull());
+    let mut merge = github_merge("merge");
+    merge["reply"] = reply;
+    exchanges.push(merge);
+    exchanges.push(github_conflicting());
+    exchanges
+}
+
+/// **#10062, item 2: a merge GitHub answered as done, in words that do not parse, is unconfirmed**:
+/// it said it acted, but not what it did, so the ask is never put away as a conflict.
+#[test]
+fn a_merge_answered_with_a_success_that_does_not_parse_is_never_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    for reply in [
+        json!({"code": 0, "out": "<html>upstream</html>", "status": 200, "err": ""}),
+        json!({"code": 0, "out": "<html>upstream</html>", "err": ""}),
+    ] {
+        let (merged, holds, unspent) = pressed(Kind::GitHub, merge_answered(reply));
+        not_read_as_a_conflict(
+            &merged,
+            &holds,
+            &unspent,
+            &github_conflicting(),
+            "malformed JSON",
+        );
+    }
+}
+
+/// **#10062, item 2: a 5xx `gh` said is read as the same 5xx over HTTP**: the forge failed on its
+/// own side, and may have merged, so the ask is never put away as a conflict.
+#[test]
+fn a_merge_gh_says_failed_on_githubs_side_is_never_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    for err in [
+        "gh: Server Error (HTTP 502)\n",
+        "gh: Gateway Timeout (HTTP 504)",
+    ] {
+        let reply = json!({"code": 1, "out": "", "err": err});
+        let (merged, holds, unspent) = pressed(Kind::GitHub, merge_answered(reply));
+        not_read_as_a_conflict(&merged, &holds, &unspent, &github_conflicting(), "(HTTP 50");
+    }
+}
+
+/// **#10062, item 3: a queue probe that failed sent no enqueue**, so the person is told the forge
+/// refused, never that the request may have been queued. The probe failed on GitHub's side (a
+/// 502), which for a write would read as maybe made.
+#[test]
+fn an_enqueue_whose_queue_probe_failed_is_said_as_refused_not_as_maybe_queued() {
+    purlis_core::unsteered!();
+    let mut exchanges = vec![github_pull()];
+    exchanges.extend(recorded("github", "lands_through_queue"));
+    exchanges.push(github_pull());
+    let mut probe = recorded("github", "enqueue_at")[0].clone();
+    probe["reply"] = json!({"code": 1, "out": "", "status": 502, "err": "Server Error (HTTP 502)"});
+    exchanges.push(probe);
+    // The forge's refusal is read again (#9845): the request does not conflict.
+    exchanges.push(github_pull());
+    let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
+    let Err(NotMerged::Forge(words)) = &merged else {
+        panic!("said as the forge's refusal, not as maybe queued: {merged:?}");
+    };
+    assert!(words.contains("lands through a merge queue"), "{words}");
+    assert_eq!(holds.every().len(), 1, "the ask waits");
+    assert_eq!(unspent, Vec::<String>::new(), "no enqueue was sent");
+}
+
+/// **A 5xx `gh` or `glab` said bare is read as the same 5xx over HTTP** (#10085's review): when the
+/// forge's answer is no JSON (a proxy's HTML 502), the CLI says only `gh: HTTP 502`, and the merge
+/// may still have been made, so the ask is never put away as a conflict.
+#[test]
+fn a_merge_a_cli_said_only_a_bare_5xx_for_is_never_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    let proxy = "<html><body><h1>502 Bad Gateway</h1></body></html>\n";
+    let reply = json!({"code": 1, "out": proxy, "err": "gh: HTTP 502\n"});
+    let (merged, holds, unspent) = pressed(Kind::GitHub, merge_answered(reply));
+    not_read_as_a_conflict(&merged, &holds, &unspent, &github_conflicting(), "HTTP 502");
+
+    let mut exchanges = vec![gitlab_request(false)];
+    exchanges.extend(gitlab_no_train());
+    exchanges.push(gitlab_request(false));
+    let mut merge = rest(
+        Some("PUT"),
+        "projects/acme%2Fapi/merge_requests/12/merge",
+        json!([{"typed": ["squash", "false"]}, {"text": ["sha", HEAD]}]),
+        json!({}),
+    );
+    merge["reply"] = json!({"code": 1, "out": proxy, "err": "glab: HTTP 502\n"});
+    exchanges.push(merge);
+    exchanges.push(gitlab_conflicting());
+    let (merged, holds, unspent) = pressed(Kind::GitLab, exchanges);
+    not_read_as_a_conflict(&merged, &holds, &unspent, &gitlab_conflicting(), "HTTP 502");
+}
+
+/// **An enqueue whose GraphQL answer does not say it was refused is never read as a conflict**
+/// (#10085's review): the mutation gave its entry beside an error on a field inside it (GraphQL
+/// answers partly), `gh api graphql` said an error in words of its own with no answer to read, or
+/// `gh` said only a bare 502. Each may have queued the request, so the ask waits.
+#[test]
+fn an_enqueue_whose_graphql_answer_does_not_say_it_was_refused_is_never_read_as_a_conflict() {
+    purlis_core::unsteered!();
+    let partial = r#"{"data":{"enqueuePullRequest":{"mergeQueueEntry":{"position":1,"pullRequest":null}}},"errors":[{"type":"FORBIDDEN","path":["enqueuePullRequest","mergeQueueEntry","pullRequest"],"message":"Resource not accessible by integration"}]}"#;
+    for (reply, words) in [
+        (
+            json!({"code": 1, "out": partial, "status": 200,
+                   "err": "GraphQL: Resource not accessible by integration"}),
+            "Resource not accessible",
+        ),
+        (
+            json!({"code": 1, "out": partial,
+                   "err": "gh: Resource not accessible by integration\n"}),
+            "Resource not accessible",
+        ),
+        (
+            json!({"code": 1, "out": "",
+                   "err": "gh: Something went wrong while executing your query.\n"}),
+            "Something went wrong",
+        ),
+        (
+            json!({"code": 1, "out": "<html>502 Bad Gateway</html>", "err": "gh: HTTP 502\n"}),
+            "HTTP 502",
+        ),
+    ] {
+        let (merged, holds, unspent) = pressed(Kind::GitHub, enqueue_answered(reply));
+        not_read_as_a_conflict(&merged, &holds, &unspent, &github_conflicting(), words);
+    }
 }

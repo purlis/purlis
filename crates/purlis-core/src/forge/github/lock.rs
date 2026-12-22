@@ -149,6 +149,8 @@ fn protection(
         // GitHub's CI route is not read yet: the lock says nothing of it here.
         ci: None,
         roles_only: false,
+        unread_group_rules: None,
+        nested_tags_unconfirmed: false,
     };
     with_write_keys(&mut protection, || {
         write_deploy_keys(asker, caller, &repo, path).map_err(|e| {
@@ -587,6 +589,8 @@ mod tests {
             sign_in_can_bypass: None,
             ci: None,
             roles_only: false,
+            unread_group_rules: None,
+            nested_tags_unconfirmed: false,
         }
     }
 

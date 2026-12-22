@@ -150,14 +150,8 @@ describe("changing a text size", () => {
     stepText("terminal", 1);
     await vi.waitFor(() => expect(kept).toHaveLength(1));
 
-    const last = kept.at(-1);
-    expect(last?.text).toEqual({ window: 14, terminal: 14 });
-    // Written as version 2 (#1673), the explorer's region by its name now: moved, not lost.
-    expect(last?.version).toBe(2);
-    const navigation = (last?.regions as { id: string; side: string }[]).find(
-      (one) => one.id === "navigation",
-    );
-    expect(navigation?.side).toBe("right");
+    // The sizes alone (#9988): the arrangement beside them is the file's, which the core keeps.
+    expect(kept.at(-1)).toEqual({ version: 2, text: { window: 14, terminal: 14 } });
   });
 
   it("is written once the sizes settle, not once per step of a drag", async () => {

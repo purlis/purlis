@@ -27,6 +27,9 @@
 }
 
 [data-scope="list"][data-part="body"] {
+  /* The width of a row's mark, where a row one step in stands its own (#10100): an icon's in a
+     row's slot (below), which a list whose marks are wider sets here. */
+  --list-mark: var(--font-size-md);
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -282,6 +285,136 @@
 
 [data-scope="list"][data-part="root"][data-size="lg"] {
   min-block-size: calc(var(--size-control) + var(--space-2));
+}
+
+/* **touch** (#9763): a finger's row, at least 44 CSS px whatever the text size and density. */
+[data-scope="list"][data-part="root"][data-size="touch"] {
+  min-block-size: max(44px, var(--size-control));
+  padding-block: var(--space-3);
+  padding-inline: var(--space-5);
+}
+
+/* **A row one step in** (`level={2}`, #10100: a task under the chat that started it): its mark
+   stands under the words of the row it belongs to, which is one mark and one gap in. The mark's
+   width is the list's `--list-mark`, a slot's icon's unless its marks are wider. A dense
+   list's rows stand in and keep apart by its smaller step, a finger's stand in by its larger. */
+[data-scope="list"][data-part="root"]:is([data-level], :has(+ [data-level="2"])) {
+  --list-pad: var(--space-4);
+  --list-gap: var(--space-4);
+}
+
+[data-scope="list"][data-part="root"][data-size="sm"]:is([data-level], :has(+ [data-level="2"])) {
+  --list-pad: var(--space-3);
+  --list-gap: var(--space-3);
+}
+
+[data-scope="list"][data-part="root"][data-size="touch"]:is(
+    [data-level],
+    :has(+ [data-level="2"])
+  ) {
+  --list-pad: var(--space-5);
+}
+
+[data-scope="list"][data-part="root"][data-level="2"] {
+  padding-inline-start: calc(var(--list-pad) + var(--list-mark) + var(--list-gap));
+}
+
+/* **The guide** (#10100), the tree's line in the tree's colour (`tree.guide`): from under the mark
+   of a row with rows one step in, down through each of them, turning into each one's mark; the
+   last one's ends at its mark. It reaches into the hairline between rows, so a block's guide is
+   one line, and takes no pointer. Drawn on the row's own layer, so a press's wash, the chosen
+   row's wash and the keyboard's ring keep their places. */
+[data-scope="list"][data-part="root"]:not([data-level="2"]):has(+ [data-level="2"])::after,
+[data-scope="list"][data-part="root"][data-level="2"]::before,
+[data-scope="list"][data-part="root"][data-level="2"]::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--list-pad) + var(--list-mark) / 2);
+  border-inline-start: 1px solid var(--tree-guide);
+  pointer-events: none;
+}
+
+[data-scope="list"][data-part="root"]:not([data-level="2"]):has(+ [data-level="2"])::after {
+  inset-block: calc(50% + var(--list-mark) / 2) calc(-1 * var(--space-1));
+}
+
+/* Down the whole row, to the next row one step in. */
+[data-scope="list"][data-part="root"][data-level="2"]:has(+ [data-level="2"])::before {
+  inset-block: 0 calc(-1 * var(--space-1));
+}
+
+[data-scope="list"][data-part="root"][data-level="2"]:not(:has(+ [data-level="2"]))::before {
+  display: none;
+}
+
+/* The turn into its own mark: down to the row's middle, then along to just short of the mark. */
+[data-scope="list"][data-part="root"][data-level="2"]::after {
+  inset-block-start: 0;
+  block-size: 50%;
+  inline-size: calc(var(--list-mark) / 2 + var(--list-gap) - var(--space-1));
+  border-block-end: 1px solid var(--tree-guide);
+  border-end-start-radius: var(--radius-md);
+}
+
+/* **A row with actions a swipe runs** (`menuActions`, #10100, `RowSwipe.tsx`): the browser keeps the
+   vertical pan, so a slide across is the row's. While a finger carries it, what it holds slides
+   with the finger over its action's ground, which fills the side it left bare; the row clips
+   both to its own corners. Nothing is drawn at rest, and nothing changes the row's size. */
+[data-scope="list"][data-part="root"][data-swipes] {
+  /* How far a finger has carried it: set on the row while it does. */
+  --row-swipe: 0px;
+  touch-action: pan-y;
+  -webkit-touch-callout: none;
+}
+
+[data-scope="list"][data-part="root"][data-swiping] {
+  overflow: hidden;
+}
+
+[data-scope="list"][data-part="root"][data-swiping]
+  > [role="gridcell"]
+  > :not([data-part="swipe"]) {
+  translate: var(--row-swipe) 0;
+}
+
+[data-scope="list"][data-part="swipe"] {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  padding-inline: var(--space-5);
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--accent-fill-text);
+  background-color: var(--accent-fill);
+  font-weight: var(--font-weight-strong);
+  pointer-events: none;
+}
+
+[data-scope="list"][data-part="swipe"][data-variant="danger"] {
+  color: var(--danger-text);
+  background-color: var(--danger-surface);
+}
+
+/* It fills from the row's side to where the row's words now start: as wide as the slide. */
+[data-scope="list"][data-part="swipe"][data-side="start"] {
+  inset-inline-start: 0;
+  inline-size: max(var(--row-swipe), calc(-1 * var(--row-swipe)));
+  justify-content: flex-start;
+}
+
+[data-scope="list"][data-part="swipe"][data-side="end"] {
+  inset-inline-end: 0;
+  inline-size: max(var(--row-swipe), calc(-1 * var(--row-swipe)));
+  justify-content: flex-end;
+}
+
+[data-scope="list"][data-part="swipe"] > svg {
+  flex: none;
+  inline-size: var(--font-size-md);
+  block-size: var(--font-size-md);
 }
 
 /* **Under the pointer**: the pill, on the list's ground. */

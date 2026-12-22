@@ -425,6 +425,43 @@ fn a_model_that_stands_in_front_of_a_parent_s_profile_is_kept_and_said() {
 }
 
 #[test]
+fn a_parent_s_model_is_left_while_a_child_s_own_model_hides_it() {
+    // #9731. The kid's `model: opus` names no profile, so its chats start on the asking chat's
+    // profile. A `profile: work` line in its parent would move them onto `work`.
+    let p = project();
+    let base = "---\nrole: Base\nmodel: work\n---\n";
+    p.write("personas/base/persona.md", base);
+    let kid = "---\nextends: base\nmodel: opus\n---\n";
+    p.write("personas/kid/persona.md", kid);
+    // A child with no `model:` of its own already starts on `work`: no move for it.
+    p.write("personas/heir/persona.md", "---\nextends: base\n---\n");
+
+    let said = p.fix_where(&["work"], &["work"], &|_| true);
+
+    assert_eq!(p.read("personas/base/persona.md"), base);
+    assert_eq!(p.read("personas/kid/persona.md"), kid);
+    assert!(
+        said.iter().any(|line| line
+            == "• personas/base/persona.md: `model: work` names a profile, and it is left as \
+                it is: `kid` extends this persona and its own `model:` hides this one, so a \
+                `profile:` line here would move its chats onto `work`."),
+        "{said:#?}"
+    );
+
+    // Once the child names its profile, nothing hides the parent's line, and it is carried
+    // over.
+    p.write(
+        "personas/kid/persona.md",
+        "---\nextends: base\nprofile: work\n---\n",
+    );
+    p.fix_where(&["work"], &["work"], &|_| true);
+    assert_eq!(
+        p.read("personas/base/persona.md"),
+        "---\nrole: Base\nprofile: work\n---\n"
+    );
+}
+
+#[test]
 fn a_built_in_profile_this_machine_does_not_offer_is_still_a_profile() {
     // A teammate's machine offers it, so the line is not profile-less.
     let p = project();
@@ -679,4 +716,141 @@ fn a_leftover_that_is_a_link_or_holds_something_else_is_left_and_named() {
                 .to_owned(),
         ]
     );
+}
+
+/// The line a parent `base` holds in the #9841 cases: `model: work`, a profile.
+const BASE: &str = "---\nrole: Base\nmodel: work\n---\n";
+const BASE_CARRIED: &str = "---\nrole: Base\nprofile: work\n---\n";
+
+#[test]
+fn a_persona_called_readme_that_extends_a_parent_is_seen_as_its_descendant() {
+    // #9841. `persona names` leaves a flat README out, but it loads as the persona `readme`, and
+    // a chat can be dispatched to it: its own `model: opus` hides the parent's line.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/readme.md",
+        "---\nextends: base\nmodel: opus\n---\n",
+    );
+
+    let said = p.fix_where(&["work"], &["work"], &|_| true);
+
+    assert_eq!(p.read("personas/base/persona.md"), BASE);
+    assert!(
+        said.iter()
+            .any(|line| line.starts_with("• personas/base/persona.md:")
+                && line.contains("`readme` extends this persona")),
+        "{said:#?}"
+    );
+}
+
+#[test]
+fn a_grandchild_that_inherits_a_middle_persona_s_model_names_the_middle_one() {
+    // #9841. `aaa` sorts first and only inherits `mid`'s line: the note names whose line it is.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/mid/persona.md",
+        "---\nextends: base\nmodel: opus\n---\n",
+    );
+    p.write("personas/aaa/persona.md", "---\nextends: mid\n---\n");
+
+    let said = p.fix_where(&["work"], &["work"], &|_| true);
+
+    assert_eq!(p.read("personas/base/persona.md"), BASE);
+    assert!(
+        said.iter().any(|line| line
+            == "• personas/base/persona.md: `model: work` names a profile, and it is left as \
+                it is: `mid` extends this persona and its own `model:` hides this one, so a \
+                `profile:` line here would move its chats onto `work`."),
+        "{said:#?}"
+    );
+}
+
+#[test]
+fn one_run_settles_a_parent_whether_it_sorts_before_or_after_its_child() {
+    // #9841. The child's `model:` names another profile. Once it is carried over, nothing hides
+    // the parent's line, so a run that decides the child first carries both.
+    for (parent, child) in [("base", "kid"), ("zed", "able")] {
+        let p = project();
+        p.write(&format!("personas/{parent}/persona.md"), BASE);
+        p.write(
+            &format!("personas/{child}/persona.md"),
+            &format!("---\nextends: {parent}\nmodel: codex\n---\n"),
+        );
+
+        p.fix(&["work", "codex"]);
+
+        assert_eq!(
+            p.read(&format!("personas/{parent}/persona.md")),
+            BASE_CARRIED,
+            "{parent} before {child}"
+        );
+        assert_eq!(
+            p.read(&format!("personas/{child}/persona.md")),
+            format!("---\nextends: {parent}\nprofile: codex\n---\n")
+        );
+    }
+}
+
+#[test]
+fn a_child_with_profile_none_does_not_hold_its_parent_s_line() {
+    // Its chain's `profile: none` is read and no `model:` is: the parent's line moves no chat.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/kid/persona.md",
+        "---\nextends: base\nprofile: none\nmodel: opus\n---\n",
+    );
+
+    p.fix(&["work"]);
+
+    assert_eq!(p.read("personas/base/persona.md"), BASE_CARRIED);
+}
+
+#[test]
+fn a_child_whose_own_model_is_its_parent_s_does_not_hold_the_parent_s_line() {
+    // Its chats start on `work` before and after: the rewrite goes ahead.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/kid/persona.md",
+        "---\nextends: base\nmodel: work\n---\n",
+    );
+
+    p.fix(&["work"]);
+
+    assert_eq!(p.read("personas/base/persona.md"), BASE_CARRIED);
+    assert_eq!(
+        crate::personaprofile::named_by(&p.root, "kid")
+            .profile
+            .as_deref(),
+        Some("work")
+    );
+}
+
+#[test]
+fn a_readme_spelled_in_capitals_is_a_descendant_where_the_disk_reads_it_as_readme() {
+    // #9841. On a disk that does not tell case apart, `personas/README.md` loads as `readme`,
+    // a persona a chat can be dispatched to. Elsewhere it is no persona, and holds nothing.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/README.md",
+        "---\nextends: base\nmodel: opus\n---\n",
+    );
+    let case_blind = p.has("personas/readme.md");
+
+    let said = p.fix_where(&["work"], &["work"], &|_| true);
+
+    if case_blind {
+        assert_eq!(p.read("personas/base/persona.md"), BASE);
+        assert!(
+            said.iter()
+                .any(|line| line.contains("`readme` extends this persona")),
+            "{said:#?}"
+        );
+    } else {
+        assert_eq!(p.read("personas/base/persona.md"), BASE_CARRIED);
+    }
 }

@@ -9,15 +9,21 @@
 //! ([`purlis_core::runnerimage::of_this_version`]): signed by the updater's key over its line,
 //! for this version, purlis's own image by digest. Then, on this machine:
 //!
-//! - **each pool of purlis's own image gets a runner of that image beside its old one**
-//!   ([`purlis_core::pools::follow`]): new chats start on it, and the old one drains;
+//! - **each pool of purlis's own image whose runner needs it gets a runner of that image beside
+//!   its old one** ([`purlis_core::pools::follow_when_needed`], #10066): new chats start on it,
+//!   and the old one drains. A runner whose image keeps this build's runner contract is kept, with
+//!   the sign-ins in its home, until the person presses Update runner on its Pool page. Each
+//!   follows the same kind of image ([`follows`], #9610): a pool that builds code follows the
+//!   dev-lane image, and where the release names none it stays on its own, its row saying so;
 //! - **each draining runner with no chat left is removed** ([`purlis_core::pools::drain`]),
-//!   unpaired first over a link of its own, and one that stopped during its drain is held for
-//!   the person ([`purlis_core::pools::DrainLook::Held`]), as is one that had stopped before it
-//!   or was removed outside purlis whose home holds a chat's conversation
-//!   ([`purlis_core::pools::held_for_its_conversations`], #4633). One of those two whose home
-//!   holds none cannot be checked for work a fetch does not bring without being woken, so it stays
-//!   unchecked until it runs again or the person lets it go ([`NotChecked`]);
+//!   unpaired first over a link of its own. **One found stopped has its home read first**, without
+//!   starting it ([`purlis_core::pools::held_for_its_conversations`], #4633): one whose home holds
+//!   a chat's conversation is held for the person, and one whose home holds none is woken, checked
+//!   as a running one is and drained, its sign-ins carried and its home removed (#10093, ruled
+//!   2026-12-21). One that stopped during its drain and was started again since is held
+//!   ([`purlis_core::pools::DrainLook::Held`]). One woken that does not answer, or one removed
+//!   outside purlis whose home holds no conversation, stays unchecked until it runs again or the
+//!   person lets it go ([`NotChecked`]);
 //! - **a pool of a team's own image is never moved**: its row says its runner is behind
 //!   (`crate::dockerpools::docker_pool_version`).
 //!
@@ -28,6 +34,8 @@
 use purlis_core::dockerpool::Image;
 #[cfg(unix)]
 use purlis_core::pools::DrainLook;
+#[cfg(unix)]
+use purlis_core::runnerimage::Kind;
 #[cfg(unix)]
 use tauri::Runtime;
 
@@ -103,7 +111,7 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
     }
 }
 
-/// One look: this version's runner image, then each pool and each draining runner.
+/// One look: this version's two images, then each pool and each draining runner.
 #[cfg(unix)]
 async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
     // Nothing to do on a machine that keeps no pool, and nothing is asked of the network.
@@ -112,29 +120,26 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
     {
         return;
     }
-    let found = runner_image(app).await;
-    note_named(&found);
-    let image = match found {
-        Ok(Found::Named(image)) => Some(image),
-        Ok(Found::NoneNamed | Found::OtherVersion) => None,
-        Err(why) => {
-            tracing::warn!("purlis: this version's runner image could not be read: {why}");
-            None
-        }
-    };
+    let named = release_images(app).await;
     let looked_in = config.to_path_buf();
     let done = crate::off_the_window_background(
         "pools_moved_to_this_version",
         "moving pools to this version",
         move || {
             let machine = Machine::here(&looked_in)?;
-            Ok::<_, String>(follow_and_drain(
+            // Each pool to the same kind of image (#9610), then the draining runners.
+            let mut said = named
+                .as_ref()
+                .map(|named| follow_pools(&machine, named))
+                .unwrap_or_default();
+            said.extend(follow_and_drain(
                 &machine,
-                image.as_ref(),
+                None,
                 &|to| crate::runnerlinks::chats_on(to),
                 &|to| crate::runnerlinks::left_on(to, &machine.config),
                 &crate::runnerlinks::repos_held_on,
-            ))
+            ));
+            Ok::<_, String>(said)
         },
     )
     .await;
@@ -162,14 +167,30 @@ fn links_to_gone_runners_end<R: Runtime>(app: &tauri::AppHandle<R>, config: &std
 #[cfg(unix)]
 static NAMED: std::sync::Mutex<Option<Option<Image>>> = std::sync::Mutex::new(None);
 
-/// **What a look found of this version's runner image** (#2880).
+/// [`NAMED`], of this version's dev-lane image (#9610).
+#[cfg(unix)]
+static NAMED_DEV_LANE: std::sync::Mutex<Option<Option<Image>>> = std::sync::Mutex::new(None);
+
+/// What the last look found of this version's image of `kind`.
+#[cfg(unix)]
+fn named_of(kind: Kind) -> std::sync::MutexGuard<'static, Option<Option<Image>>> {
+    let named = match kind {
+        Kind::Runner => &NAMED,
+        Kind::DevLane => &NAMED_DEV_LANE,
+    };
+    named
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// **What a look found of this version's runner image** (#2880), or of its dev-lane image.
 #[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
     /// The channel's manifest is of another version than this desktop's: one behind or ahead
     /// of its channel. Nothing is said of this version's release.
     OtherVersion,
-    /// This version's manifest names no runner image, as a release whose image failed does.
+    /// This version's manifest names no such image, as a release whose image failed does.
     NoneNamed,
     /// This version's manifest names it.
     Named(Image),
@@ -184,6 +205,17 @@ pub fn found_in(
     pubkey: &str,
     version: &str,
 ) -> Result<Found, String> {
+    found_in_as(Kind::Runner, manifest, pubkey, version)
+}
+
+/// [`found_in`], of the image of `kind` (#9610).
+#[cfg(unix)]
+pub fn found_in_as(
+    kind: Kind,
+    manifest: Option<&serde_json::Value>,
+    pubkey: &str,
+    version: &str,
+) -> Result<Found, String> {
     let Some(manifest) = manifest else {
         return Ok(Found::OtherVersion);
     };
@@ -191,7 +223,7 @@ pub fn found_in(
         return Ok(Found::OtherVersion);
     }
     Ok(
-        match purlis_core::runnerimage::of_this_version(manifest, pubkey, version)? {
+        match purlis_core::runnerimage::of_this_version_as(kind, manifest, pubkey, version)? {
             Some(image) => Found::Named(image),
             None => Found::NoneNamed,
         },
@@ -205,35 +237,33 @@ pub fn found_in(
 /// notes nothing.
 #[cfg(unix)]
 pub fn note_named(found: &Result<Found, String>) {
+    note_named_as(Kind::Runner, found);
+}
+
+/// [`note_named`], of the image of `kind` (#9610): a release that names no dev-lane image leaves
+/// each pool that builds code where it is, and its row says so.
+#[cfg(unix)]
+pub fn note_named_as(kind: Kind, found: &Result<Found, String>) {
     let named = match found {
         Ok(Found::Named(image)) => Some(image.clone()),
         Ok(Found::NoneNamed) => None,
         Ok(Found::OtherVersion) | Err(_) => return,
     };
-    *NAMED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(named);
+    *named_of(kind) = Some(named);
 }
 
-/// **Whether this version's release named a runner image**, as the last look found it: `None`
-/// until a look answered (#2880).
+/// **Whether this version's release named its image of `kind`**, as the last look found it:
+/// `None` until a look answered (#2880, #9610).
 #[cfg(unix)]
-pub fn this_versions_image_named() -> Option<bool> {
-    NAMED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .map(Option::is_some)
+pub fn this_versions_image_named_as(kind: Kind) -> Option<bool> {
+    named_of(kind).as_ref().map(Option::is_some)
 }
 
-/// **The runner image the last look found named for this version**: none until one did.
+/// **The image of `kind` the last look found named for this version** (#9610): none until one
+/// did.
 #[cfg(unix)]
-pub fn this_versions_image_noted() -> Option<Image> {
-    NAMED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-        .flatten()
+pub fn this_versions_image_noted_as(kind: Kind) -> Option<Image> {
+    named_of(kind).clone().flatten()
 }
 
 /// **What the Add a pool dialog is told of what the manifest offers** (the person's ruling of
@@ -303,47 +333,76 @@ pub fn scenario_image(var: impl FnOnce(&str) -> Option<String>) -> Option<Runner
 /// Every image offered is checked as a look checks this version's
 /// ([`purlis_core::runnerimage::offered`]): signed by the updater's key over its line, for the
 /// version the manifest names, purlis's own image by digest.
+///
+/// **Of the image of `kind`** (#9610): a pool that builds code is offered this version's dev-lane
+/// image, or a newer one's, and none where the release names none. The scenario run names only
+/// a runner image.
 #[cfg(unix)]
-pub async fn image_offered<R: Runtime>(
+pub async fn image_offered_as<R: Runtime>(
     app: &tauri::AppHandle<R>,
+    kind: Kind,
 ) -> Result<RunnerImageOffered, String> {
-    if let Some(image) = scenario_image(purlis_core::envvar::var) {
+    if kind == Kind::Runner
+        && let Some(image) = scenario_image(purlis_core::envvar::var)
+    {
         return Ok(image);
     }
     if !purlis_core::updates::checks_on_its_own(purlis_core::fence::FENCED, cfg!(debug_assertions))
     {
         return Ok(RunnerImageOffered::LocalBuild);
     }
-    if let Some(image) = this_versions_image_noted() {
+    if let Some(image) = this_versions_image_noted_as(kind) {
         return Ok(RunnerImageOffered::Ours {
             image: image.as_str().to_owned(),
         });
     }
     let ours = app.package_info().version.to_string();
     let manifest = crate::updates::manifest_for_a_new_pool(app).await?;
-    let offered = purlis_core::runnerimage::offered(
+    let offered = purlis_core::runnerimage::offered_as(
+        kind,
         &manifest,
         &crate::updates::configured_pubkey(app),
         &ours,
     );
     if let Ok(purlis_core::runnerimage::Offered::Ours(image)) = &offered {
-        note_named(&Ok(Found::Named(image.clone())));
+        note_named_as(kind, &Ok(Found::Named(image.clone())));
     }
     said(offered)
 }
 
-/// **The runner image the update manifest names for this version**, or none where this
-/// version's manifest cannot be found or names none (a release from before #2749).
-/// One updater read ([`crate::updates::this_versions_manifest`]).
+/// **The images the update manifest names for this version, as one look reads them** (#2749,
+/// #9610): one updater read ([`crate::updates::this_versions_manifest`]), each kind noted for the
+/// Pools group ([`note_named_as`]). `None` where it names no runner image, or could not be read:
+/// no pool moves. A dev-lane image that could not be read is none, so a pool that builds code
+/// stays on its own.
 #[cfg(unix)]
-async fn runner_image<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<Found, String> {
+async fn release_images<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<Named> {
     let ours = app.package_info().version.to_string();
-    let manifest = crate::updates::this_versions_manifest(app).await?;
-    found_in(
-        manifest.as_ref(),
-        &crate::updates::configured_pubkey(app),
-        &ours,
-    )
+    let manifest = match crate::updates::this_versions_manifest(app).await {
+        Ok(manifest) => manifest,
+        Err(why) => {
+            tracing::warn!("purlis: this version's runner image could not be read: {why}");
+            return None;
+        }
+    };
+    let pubkey = crate::updates::configured_pubkey(app);
+    let runner = found_in(manifest.as_ref(), &pubkey, &ours);
+    let dev_lane = found_in_as(Kind::DevLane, manifest.as_ref(), &pubkey, &ours);
+    note_named(&runner);
+    note_named_as(Kind::DevLane, &dev_lane);
+    let image = |kind: Kind, found: Result<Found, String>| match found {
+        Ok(Found::Named(image)) => Some(image),
+        Ok(Found::NoneNamed | Found::OtherVersion) => None,
+        Err(why) => {
+            let said = kind.said();
+            tracing::warn!("purlis: this version's {said} could not be read: {why}");
+            None
+        }
+    };
+    Some(Named {
+        runner: image(Kind::Runner, runner)?,
+        dev_lane: image(Kind::DevLane, dev_lane),
+    })
 }
 
 /// **How many chats each pool's draining runners still keep, as the last look found them**
@@ -520,8 +579,8 @@ pub fn let_go(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum NotChecked {
-    /// Its container had stopped before its drain, and has not run since: it is there, stopped,
-    /// and is checked once it runs again.
+    /// Its container was found stopped, and did not answer once woken to be checked (#10093): it
+    /// is there, and is checked once it runs again.
     Stopped,
     /// Its container was removed outside purlis, and only its home volume is left, which nothing
     /// can check.
@@ -664,10 +723,107 @@ fn lock_waiting() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<W
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// **Moves each pool of purlis's own image on `machine` to `image`, and removes each draining
+/// **The images this version's release names** (#9610): its runner image, and its dev-lane image
+/// where it names one.
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub runner: Image,
+    pub dev_lane: Option<Image>,
+}
+
+/// **What an update does with a pool** (#9610).
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Follows<'a> {
+    /// It moves to this image, of its own kind, where its runner needs it.
+    To(&'a Image),
+    /// It stays: it is on that image already, or on a team's own, which never moves.
+    Stays,
+    /// It builds code, and the release names no dev-lane image: it stays on the one it has, and
+    /// never drops to the image with no tools.
+    NoDevLane,
+}
+
+/// **What an update to the images `named` does with `pool`** (#9610): it follows the same kind of
+/// image it is on.
+#[cfg(unix)]
+pub fn follows<'a>(pool: &purlis_core::runners::Pool, named: &'a Named) -> Follows<'a> {
+    if !pool.image().is_purlis_own() {
+        return Follows::Stays;
+    }
+    let to = match pool.image_kind() {
+        Kind::Runner => &named.runner,
+        Kind::DevLane => match &named.dev_lane {
+            Some(image) => image,
+            None => return Follows::NoDevLane,
+        },
+    };
+    if pool.image() == to {
+        Follows::Stays
+    } else {
+        Follows::To(to)
+    }
+}
+
+/// **Moves each pool of purlis's own image on `machine` whose runner needs it to the image of its
+/// own kind `named` names** ([`follows`], [`purlis_core::pools::follow_when_needed`]): what was
+/// done, what failed, and each pool that builds code left where it is, a line each.
+#[cfg(unix)]
+pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
+    let mut said = Vec::new();
+    let pools = purlis_core::runners::pools(&machine.config).unwrap_or_default();
+    let desktop = machine.desktop().map(|desktop| desktop.pinned());
+    for pool in &pools {
+        let image = match follows(pool, named) {
+            Follows::To(image) => image,
+            Follows::Stays => continue,
+            Follows::NoDevLane => {
+                said.push(format!(
+                    "pool {} stays on its runner: this version's release has no image that \
+                     builds code",
+                    pool.name()
+                ));
+                continue;
+            }
+        };
+        let moved = desktop.clone().and_then(|desktop| {
+            // A pool on another machine follows on its own engine (ADR 0123 §1).
+            let docker = machine.for_pool(pool.name())?.docker;
+            // Only where its runner needs it (#10066): one that keeps this build's runner
+            // contract is kept, with the sign-ins in its home.
+            purlis_core::pools::follow_when_needed(
+                &machine.config,
+                &docker,
+                pool.name(),
+                image,
+                &desktop,
+            )
+            .map_err(|why| why.to_string())
+        });
+        said.push(match moved {
+            Ok(Some(kept)) => format!(
+                "pool {} starts its new chats on runner {}, of this version; its older \
+                 runner keeps its chats until they end",
+                pool.name(),
+                kept.name()
+            ),
+            Ok(None) => continue,
+            Err(why) => format!(
+                "pool {} stays on its runner, which is not of this version: {why}",
+                pool.name()
+            ),
+        });
+    }
+    said
+}
+
+/// **Moves each pool of purlis's own image on `machine` whose runner needs it to `image`
+/// ([`follow_pools`]), and removes each draining
 /// runner `chats_on` says no chat is left on**: what was done, and what failed, a line each.
 /// With no `image`, only the draining runners. How many chats each one still keeps is noted for
-/// the Pools group ([`waiting_on`]).
+/// the Pools group ([`waiting_on`]). A pool that builds code is not moved to `image`, which is the
+/// runner image: a look moves it with [`follow_pools`] (#9610).
 #[cfg(unix)]
 pub fn follow_and_drain(
     machine: &Machine,
@@ -678,32 +834,11 @@ pub fn follow_and_drain(
 ) -> Vec<String> {
     let mut said = Vec::new();
     if let Some(image) = image {
-        let pools = purlis_core::runners::pools(&machine.config).unwrap_or_default();
-        let desktop = machine.desktop().map(|desktop| desktop.pinned());
-        for pool in pools
-            .iter()
-            .filter(|pool| pool.image() != image && pool.image().is_purlis_own())
-        {
-            let moved = desktop.clone().and_then(|desktop| {
-                // A pool on another machine follows on its own engine (ADR 0123 §1).
-                let docker = machine.for_pool(pool.name())?.docker;
-                purlis_core::pools::follow(&machine.config, &docker, pool.name(), image, &desktop)
-                    .map_err(|why| why.to_string())
-            });
-            said.push(match moved {
-                Ok(Some(kept)) => format!(
-                    "pool {} starts its new chats on runner {}, of this version; its older \
-                     runner keeps its chats until they end",
-                    pool.name(),
-                    kept.name()
-                ),
-                Ok(None) => continue,
-                Err(why) => format!(
-                    "pool {} stays on its runner, which is not of this version: {why}",
-                    pool.name()
-                ),
-            });
-        }
+        let named = Named {
+            runner: image.clone(),
+            dev_lane: None,
+        };
+        said.extend(follow_pools(machine, &named));
     }
     for kept in purlis_core::runners::draining(&machine.config).unwrap_or_default() {
         // A runner of a pool on another machine that can't be reached now is looked at next
@@ -796,7 +931,32 @@ pub fn follow_and_drain(
             });
             continue;
         }
-        let to = match ToARunner::of_kept(machine, &kept) {
+        let at = (
+            machine.config.clone(),
+            kept.pool().to_owned(),
+            kept.name().to_owned(),
+        );
+        // One Docker no longer lists is not taken as idle on its own (#4149): Docker may only be
+        // pointing at another engine, and its chats run on where it is. One that answered its
+        // unpairing cannot be asked, and takes no chat (#4146): only its removal is left.
+        let ran = machine.ran(&kept);
+        let stopped = matches!(&ran, Ok(ran) if !ran.running);
+        let look = ran.map(|ran| purlis_core::pools::drain_look(&kept, ran));
+        // **A stopped one is woken to be checked once its home is read** (#10093, ruled
+        // 2026-12-21): with no chat's conversation there, nothing its stop ended is left to keep,
+        // so its link starts it and it is checked as a running one is. Otherwise a stopped
+        // draining runner kept its container and home after every update.
+        let wakes = !kept.unpaired
+            && stopped
+            && matches!(look, Ok(DrainLook::Held | DrainLook::StoppedBefore));
+        // Only a runner that runs, or is woken, is asked what it holds.
+        let runs = wakes || matches!(look, Ok(DrainLook::Ask) | Err(_));
+        let linked = if wakes {
+            ToARunner::of_kept_waking(machine, &kept)
+        } else {
+            ToARunner::of_kept(machine, &kept)
+        };
+        let to = match linked {
             Ok(to) => to,
             Err(why) => {
                 said.push(format!(
@@ -806,24 +966,56 @@ pub fn follow_and_drain(
                 continue;
             }
         };
-        let at = (
-            machine.config.clone(),
-            kept.pool().to_owned(),
-            kept.name().to_owned(),
-        );
-        // Nothing is woken to be asked (#2051). One Docker no longer lists is not taken as idle
-        // on its own (#4149): Docker may only be pointing at another engine, and its chats run
-        // on where it is. One that answered its unpairing cannot be asked, and takes no chat
-        // (#4146): only its removal is left.
-        let look = machine
-            .ran(&kept)
-            .map(|ran| purlis_core::pools::drain_look(&kept, ran));
-        // Only a runner that runs is asked what it holds: one stopped is not woken to be asked.
-        let runs = matches!(look, Ok(DrainLook::Ask) | Err(_));
-        let stopped_before = matches!(look, Ok(DrainLook::StoppedBefore));
         let chats = match look {
             _ if kept.unpaired => Ok(0),
-            Ok(DrainLook::Held) => {
+            Ok(DrainLook::Held | DrainLook::StoppedBefore) if wakes => {
+                let how = if matches!(look, Ok(DrainLook::StoppedBefore)) {
+                    "had stopped before its drain"
+                } else {
+                    "stopped during its drain"
+                };
+                if let Some(line) = kept_for_its_conversations(machine, &kept, how) {
+                    lock_waiting().remove(&at);
+                    lock_left().remove(&at);
+                    said.push(line);
+                    continue;
+                }
+                if let Err(why) = purlis_core::pools::note_before_its_wake(
+                    &machine.config,
+                    &machine.docker,
+                    kept.name(),
+                ) {
+                    said.push(format!(
+                        "draining runner {} {how} and was not woken to be checked, so it stays \
+                         until it runs again or is let go in Devices: {why}",
+                        kept.name()
+                    ));
+                    lock_left().insert(at, Left::NotChecked(NotChecked::Stopped));
+                    continue;
+                }
+                if stays_for_what_it_owes(machine, &kept, &at, &mut said) {
+                    lock_waiting().remove(&at);
+                    continue;
+                }
+                match chats_on(&to) {
+                    Ok(chats) => Ok(chats),
+                    // Woken or not, it did not answer: it stays unchecked, as before its wake.
+                    Err(why) => {
+                        lock_waiting().remove(&at);
+                        said.push(format!(
+                            "draining runner {} {how} and did not answer once woken, so it is \
+                             not checked and stays until it runs again or is let go in Devices: \
+                             {why}",
+                            kept.name()
+                        ));
+                        lock_left().insert(at, Left::NotChecked(NotChecked::Stopped));
+                        continue;
+                    }
+                }
+            }
+            // Stopped during its drain and started again since: what it lists says nothing of
+            // what the stop ended.
+            Ok(DrainLook::Held | DrainLook::StoppedBefore) => {
                 lock_waiting().remove(&at);
                 said.push(match purlis_core::pools::hold(&machine.config, kept.name()) {
                     Ok(()) => format!(
@@ -836,17 +1028,6 @@ pub fn follow_and_drain(
                 continue;
             }
             Ok(DrainLook::NoChat) => Ok(0),
-            Ok(DrainLook::StoppedBefore) => {
-                if let Some(line) =
-                    kept_for_its_conversations(machine, &kept, "had stopped before its drain")
-                {
-                    lock_waiting().remove(&at);
-                    lock_left().remove(&at);
-                    said.push(line);
-                    continue;
-                }
-                Ok(0)
-            }
             // **What it owes is read before it is asked anything** (2026-11-26): a runner that
             // stays for it stays whatever runs there, so it is not linked to. How many chats run
             // there is then not known, so an older look's count is not said for it.
@@ -884,18 +1065,7 @@ pub fn follow_and_drain(
         // **Nor with work no fetch brings** (ruled 2026-11-07): a fetch brings the branches of the
         // clones that are here, so the runner lists every repository it holds, and each is proved
         // home as a fresh runner's is. What is not stays on it, with the runner, and the Pools
-        // group says so.
-        // One that had stopped before its drain is not woken to list it (#2051): it stays,
-        // unchecked, until it runs again or the person lets it go.
-        if !kept.unpaired && stopped_before {
-            said.push(format!(
-                "draining runner {} had stopped before its drain and is not checked, so it stays \
-                 until it runs again or is let go in Devices",
-                kept.name()
-            ));
-            lock_left().insert(at, Left::NotChecked(NotChecked::Stopped));
-            continue;
-        }
+        // group says so. One stopped was woken to list it (#10093).
         if !kept.unpaired && runs {
             let left = match left_on(&to) {
                 Ok(left) => left,

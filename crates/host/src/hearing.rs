@@ -51,6 +51,26 @@ pub trait Hear: Send + Sync + 'static {
     }
 }
 
+/// **How a chat starts in a branch folder this host made for it** (#9608, #9923): what its
+/// channel needs to commit and update there for it.
+#[derive(Debug, Clone, Copy)]
+pub struct InABranchFolder<'a> {
+    /// The app's number for the chat.
+    pub number: u32,
+    /// The branch folder it stands in.
+    pub folder: &'a Path,
+    /// The persona it runs as, and its stable id.
+    pub persona: Option<&'a str>,
+    pub chat: Option<&'a str>,
+    /// What its program is started with, which holds the forge route its start wired, if any.
+    pub env: &'a [(std::ffi::OsString, std::ffi::OsString)],
+    /// The person's commit name and email its start carried.
+    pub name: Option<&'a str>,
+    pub email: Option<&'a str>,
+    /// Whether this host runs it sandboxed, as it applies the sandbox to what it starts.
+    pub sandboxed: bool,
+}
+
 /// A held project's hook channel, while the host holds the project.
 pub trait Channel: Send + Sync + 'static {
     /// Where chat `number`'s hooks report, and a fresh token for it, replacing any it had: what
@@ -63,17 +83,10 @@ pub trait Channel: Send + Sync + 'static {
     fn ended(&self, number: u32, pid: u32);
     /// Chat `number` is closed: a line for it is not read from now on.
     fn forget(&self, number: u32);
-    /// **Chat `number` stands in `folder`, a branch folder this host made for it** (#9608), as
-    /// persona `persona` with the id `chat`: its commits are made here, not asked of the window.
-    /// A channel that makes none ignores it.
-    fn commits_in(
-        &self,
-        _number: u32,
-        _folder: &Path,
-        _persona: Option<&str>,
-        _chat: Option<&str>,
-    ) {
-    }
+    /// **A chat starts in a branch folder this host made for it** (#9608, #9923): its commits
+    /// and its branch folder's updates are made here, not asked of the window. A channel that
+    /// makes none ignores it.
+    fn commits_in(&self, _starts: &InABranchFolder<'_>) {}
     /// What the window replied to line `id`.
     fn replied(&self, id: u64, reply: serde_json::Value);
     /// The window made `moved` of chat `number` on its board: the board this channel keeps
@@ -91,6 +104,10 @@ pub trait Channel: Send + Sync + 'static {
     /// No window holds the project now: its last link ended (#2006). A line handed on that
     /// waits for that window's reply is let go of, and heard by the board this channel keeps.
     fn no_window(&self) {}
+    /// **A link holds the project now** (#10009), told each time one does, outside the host's
+    /// hold: what the channel kept for a window while none held it is handed on to it now. A
+    /// channel that keeps nothing for a window ignores it.
+    fn window_holds(&self) {}
     /// **Which processes are windows this host links now**: `is_one` answers for a pid each time
     /// it is asked, and never once the host has gone. Told once, as the channel is opened. A
     /// channel that hands a window nothing over a socket of the window's own ignores it.
@@ -100,6 +117,12 @@ pub trait Channel: Send + Sync + 'static {
     /// records no turns refuses it.
     fn undo_turn(&self, _turn: &TurnToUndo) -> Result<Answer, Refusal> {
         Err(crate::hosting::records_no_turns())
+    }
+    /// **How many turns chat `number` has begun**, by its own hooks, since this channel was
+    /// opened or the number was last let go of (#9764): what a phone's message names as the last
+    /// turn it saw. None where the channel counts none.
+    fn turns_begun(&self, _number: u32) -> Option<u64> {
+        None
     }
 }
 

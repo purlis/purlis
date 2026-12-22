@@ -12,8 +12,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, screen, waitFor, within } from "storybook/test";
+import { Search } from "lucide-react";
 import { expectFocusInSight, untilFocused } from "../../stories.testkit";
 import { Button } from "../button/Button";
+import { TextField } from "../field/Field";
 import { ComboBox } from "./ComboBox";
 import { FILTERED_FROM, SELECT_SIZES, Select, type SelectOption, type SelectProps } from "./Select";
 
@@ -220,7 +222,7 @@ export const Grouped: Story = {
   },
 };
 
-/** Each size, one select to a row: sm 24, md 28, lg 32. */
+/** Each size, one select to a row: sm 24, md 28, lg 32 and touch, at least 44 (#10100). */
 export const Sizes: Story = {
   render: () => (
     <div style={{ display: "grid", gap: "var(--space-4)", justifyItems: "start" }}>
@@ -241,6 +243,78 @@ export const Sizes: Story = {
       await untilFocused(() => theSelect(canvas, `Harness, ${size}`), `Sizes: Tab onto ${size}`);
       expectFocusInSight();
     }
+  },
+};
+
+/** **The phone's search and its filter** (#10100): a touch search over the whole width, then a
+ *  touch select under it, each at least 44 CSS px tall and of one height. */
+function SearchAndFilter() {
+  const [query, setQuery] = useState("");
+  const [project, setProject] = useState("");
+  return (
+    <div role="search" style={{ display: "grid", gap: "var(--space-3)", inlineSize: "22rem" }}>
+      <TextField
+        type="search"
+        size="touch"
+        aria-label="Search chats"
+        placeholder="Search chats"
+        icon={<Search aria-hidden="true" />}
+        value={query}
+        onChange={setQuery}
+      />
+      <Select
+        size="touch"
+        aria-label="Project"
+        value={project}
+        onValueChange={setProject}
+        options={[
+          { value: "", label: "All projects" },
+          { value: "shop", label: "shop" },
+          { value: "website", label: "website" },
+        ]}
+      />
+      <p role="status" style={{ margin: 0 }}>
+        Shows {project === "" ? "every project" : project}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * **A touch select under a touch search** (#10100): both a finger's height, one height; Tab goes
+ * from the search to the select, Enter opens its list on what it holds, ↓ and Enter pick, and the
+ * list closes with the pick made.
+ */
+export const TouchUnderASearch: Story = {
+  render: () => <SearchAndFilter />,
+  play: async ({ canvas, userEvent }) => {
+    const search = canvas.getByRole("searchbox", { name: "Search chats" });
+    const box = search.parentElement as HTMLElement;
+    const select = theSelect(canvas, "Project");
+    await expect(select).toHaveAttribute("data-size", "touch");
+    await expect(select.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await expect(select.getBoundingClientRect().height).toBe(box.getBoundingClientRect().height);
+    await userEvent.tab();
+    await untilFocused(() => search, "TouchUnderASearch: Tab into the search");
+    expectFocusInSight();
+    await userEvent.tab();
+    await untilFocused(() => select, "TouchUnderASearch: Tab onto the select");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    const list = await screen.findByRole("listbox");
+    await untilFocused(
+      () => within(list).getByRole("option", { name: "All projects" }),
+      "TouchUnderASearch: Enter opens it on what it holds",
+    );
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(
+      () => within(list).getByRole("option", { name: "shop" }),
+      "TouchUnderASearch: ↓ moves to the next project",
+    );
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull(), CLOSES);
+    await expect(canvas.getByRole("status")).toHaveTextContent("Shows shop");
   },
 };
 
@@ -362,6 +436,57 @@ export const InASettingsRow: Story = {
     await userEvent.tab();
     await untilFocused(() => select, "In a settings row: Tab onto the select");
     expectFocusInSight();
+  },
+};
+
+/** **A required select** (#9812): the button says it must be picked in its description, after
+ *  its row's help, and draws nothing more. Tab reaches it, Enter opens it, the arrows move and
+ *  Enter picks. */
+export const Required: Story = {
+  render: () => (
+    <div style={{ display: "grid", gap: "var(--space-2)", inlineSize: "20rem" }}>
+      <p id="repo-help" style={{ margin: 0, color: "var(--text-quiet)" }}>
+        Cut from the branch its remote names as the default.
+      </p>
+      <Held
+        aria-label="Repo"
+        aria-describedby="repo-help"
+        placeholder="Choose a repo"
+        options={[
+          { value: "purlis", label: "purlis" },
+          { value: "runner-image", label: "runner-image" },
+        ]}
+        isRequired
+      />
+    </div>
+  ),
+  play: async ({ canvas, userEvent }) => {
+    const select = theSelect(canvas, "Repo");
+    await expect(select).toHaveAccessibleDescription(
+      "Cut from the branch its remote names as the default. Required",
+    );
+    await userEvent.tab();
+    await untilFocused(() => select, "Required: Tab onto the select");
+    await userEvent.keyboard("{Enter}");
+    const list = await screen.findByRole("listbox");
+    await untilFocused(
+      () => within(list).getByRole("option", { name: "purlis" }),
+      "Required: Enter opens it on its first option, as it holds none",
+    );
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(
+      () => within(list).getByRole("option", { name: "runner-image" }),
+      "Required: the arrows move in its list",
+    );
+    await userEvent.keyboard("{ArrowUp}");
+    await untilFocused(
+      () => within(list).getByRole("option", { name: "purlis" }),
+      "Required: back on the first option",
+    );
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull(), CLOSES);
+    await expect(canvas.getByRole("status")).toHaveTextContent("Holds purlis");
+    await untilFocused(() => select, "Required: the keyboard is back on the select");
   },
 };
 

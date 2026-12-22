@@ -291,3 +291,246 @@ fn a_board_too_large_for_the_link_with_what_chats_said_is_still_taken_without_it
     assert!(next.said_of(1).is_empty());
     assert_eq!(next.chats().count(), 400);
 }
+
+/// A reopen record holding `chats`, each as its number and, for a task, the chat that dispatched
+/// it and whether the person asked for it from that chat's tab, its report still due: the
+/// records a window keeps of what a chat waits on (#2244).
+pub(crate) fn a_record_holding(chats: &[(u32, Option<(u32, bool)>)]) -> crate::reopen::Record {
+    use crate::reopen::{Chat, HandedFrom, Mode, Owed, Record};
+    Record {
+        chats: chats
+            .iter()
+            .map(|&(number, from)| Chat {
+                program: "claude".into(),
+                number: Some(number),
+                from: from.map(|(asker, by_person)| HandedFrom {
+                    chat: asker,
+                    id: None,
+                    name: format!("chat {asker}"),
+                    workspace: crate::active::Place::Workspace("alpha".to_owned()),
+                    report: Owed::Due,
+                    mode: Mode::Task,
+                    depth: 1,
+                    root: None,
+                    above: None,
+                    by_person,
+                    long: false,
+                    policy: None,
+                }),
+                ..Default::default()
+            })
+            .collect(),
+        dealt: chats.iter().map(|&(number, _)| number).max().unwrap_or(0),
+        ..Default::default()
+    }
+}
+
+/// A board with `chats` open on it, as the host keeps one a window has left.
+fn a_board_with(chats: &[u32]) -> Board {
+    let mut board = Board::new();
+    for &chat in chats {
+        board.make(
+            chat,
+            Move::Opened {
+                reports_its_process: true,
+                conversation: Some(CONVERSATION.into()),
+                kept_from_the_window: false,
+            },
+        );
+    }
+    board
+}
+
+/// Whether the host runs chat `number`'s program: every one, for a board whose chats all run
+/// on its own machine.
+fn every_chat_runs_here(_number: u32) -> bool {
+    true
+}
+
+/// What says what a chat waits on by `record`, every chat's program run by the host.
+fn on_this_host(record: &crate::reopen::Record) -> ByTheRecord<'_> {
+    ByTheRecord {
+        record,
+        runs_here: &every_chat_runs_here,
+    }
+}
+
+/// Chat `chat`'s turn, begun and ended, heard with no window there by `record`.
+fn a_turn_by(board: &mut Board, record: &crate::reopen::Record, chat: u32) {
+    for event in [Event::UserPromptSubmit, Event::Stop] {
+        heard_by(board, record, chat, event);
+    }
+}
+
+/// Chat `chat`'s program ended with no window there, as the host's board is told it.
+fn ended_by(board: &mut Board, record: &crate::reopen::Record, chat: u32) {
+    board.exited(chat, Some(0));
+    board.settle_by_the_record(&on_this_host(record));
+}
+
+#[test]
+fn by_the_record_a_turn_that_ends_while_its_task_works_is_held_until_the_task_ends() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    let mut board = a_board_with(&[1, 2]);
+
+    a_turn_by(&mut board, &record, 1);
+
+    assert_eq!(board.state(1), State::Waiting);
+    assert!(board.held(1), "{}", seen(&board, 1));
+    assert!(board.needs_you().is_empty(), "{}", seen(&board, 1));
+
+    ended_by(&mut board, &record, 2);
+
+    assert!(!board.held(1));
+    assert_eq!(board.needs_you(), [1], "nothing is left for it to wait on");
+}
+
+#[test]
+fn a_window_that_comes_back_takes_the_held_end_and_no_item_while_the_task_works() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    let mut host = a_board_with(&[1, 2]);
+    a_turn_by(&mut host, &record, 1);
+
+    // The window's board, as it holds the project again: its own records then say when the
+    // task ends, and only its settle, on that end, makes the held end the person's.
+    let mut window = Board::new();
+    window.keep(host.kept());
+
+    assert!(window.held(1));
+    assert!(window.needs_you().is_empty(), "{}", seen(&window, 1));
+    window.exited(2, Some(0));
+    assert!(window.needs_you().is_empty(), "{}", seen(&window, 1));
+    assert!(window.rested(1));
+    assert_eq!(window.needs_you(), [1]);
+}
+
+#[test]
+fn by_the_record_a_tasks_turn_is_held_while_the_chat_that_dispatched_it_is_mid_turn() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    let mut board = a_board_with(&[1, 2]);
+    heard_by(&mut board, &record, 1, Event::UserPromptSubmit);
+
+    a_turn_by(&mut board, &record, 2);
+
+    assert!(board.held(2), "its next move is its dispatcher's");
+    assert!(board.needs_you().is_empty(), "{}", seen(&board, 2));
+
+    ended_by(&mut board, &record, 1);
+
+    assert_eq!(board.needs_you(), [2]);
+}
+
+#[test]
+fn by_the_record_a_task_the_person_asked_for_holds_nothing() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, true)))]);
+    let mut board = a_board_with(&[1, 2]);
+
+    a_turn_by(&mut board, &record, 1);
+    a_turn_by(&mut board, &record, 2);
+
+    let mut raised = board.needs_you();
+    raised.sort_unstable();
+    assert_eq!(raised, [1, 2]);
+}
+
+#[test]
+fn by_the_record_a_task_whose_program_ended_holds_nothing() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    let mut board = a_board_with(&[1, 2]);
+    ended_by(&mut board, &record, 2);
+
+    a_turn_by(&mut board, &record, 1);
+
+    assert_eq!(board.needs_you(), [1]);
+}
+
+#[test]
+fn by_the_record_a_task_further_down_still_at_work_holds_the_turn() {
+    // 3 was dispatched by 2, which was dispatched by 1: 2 has ended, 3 still works.
+    let record = a_record_holding(&[(1, None), (2, Some((1, false))), (3, Some((2, false)))]);
+    let mut board = a_board_with(&[1, 2, 3]);
+    ended_by(&mut board, &record, 2);
+
+    a_turn_by(&mut board, &record, 1);
+
+    assert!(board.held(1), "{}", seen(&board, 1));
+    ended_by(&mut board, &record, 3);
+    assert_eq!(board.needs_you(), [1]);
+}
+
+#[test]
+fn with_no_record_every_end_of_turn_is_the_persons() {
+    let mut board = a_board_with(&[1, 2]);
+
+    board.hear(&crate::hookwire::relay::Heard::Report(its_own(
+        1,
+        Event::UserPromptSubmit,
+    )));
+    board.hear(&crate::hookwire::relay::Heard::Report(its_own(
+        1,
+        Event::Stop,
+    )));
+
+    assert_eq!(board.needs_you(), [1]);
+}
+
+/// Chat `chat`'s report of `event`, heard with no window there by `record`.
+fn heard_by(board: &mut Board, record: &crate::reopen::Record, chat: u32, event: Event) {
+    board.hear_by(
+        &crate::hookwire::relay::Heard::Report(its_own(chat, event)),
+        0,
+        Some(&on_this_host(record)),
+    );
+}
+
+#[test]
+fn a_task_held_on_its_dispatcher_is_raised_once_the_dispatchers_own_end_is_held_on_it() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    let mut board = a_board_with(&[1, 2]);
+    heard_by(&mut board, &record, 1, Event::UserPromptSubmit);
+
+    // The task ends its turn without its report while its dispatcher is mid-turn.
+    a_turn_by(&mut board, &record, 2);
+    assert!(board.held(2), "{}", seen(&board, 2));
+
+    // Then the dispatcher's turn ends while the task still owes: nothing moves either again.
+    heard_by(&mut board, &record, 1, Event::Stop);
+
+    assert!(board.held(1), "its task still owes: {}", seen(&board, 1));
+    assert!(!board.held(2), "{}", seen(&board, 2));
+    assert_eq!(board.needs_you(), [2], "one of the two is the person's");
+}
+
+#[test]
+fn a_tasks_end_is_the_persons_while_its_dispatchers_own_end_is_held_on_it() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    let mut board = a_board_with(&[1, 2]);
+
+    // The dispatcher ends its turn first, held on the task that still owes.
+    a_turn_by(&mut board, &record, 1);
+    assert!(board.held(1), "{}", seen(&board, 1));
+
+    // Then the task ends its turn without its report.
+    a_turn_by(&mut board, &record, 2);
+
+    assert!(board.held(1), "{}", seen(&board, 1));
+    assert!(!board.held(2), "{}", seen(&board, 2));
+    assert_eq!(board.needs_you(), [2], "one of the two is the person's");
+}
+
+#[test]
+fn by_the_record_a_task_held_on_its_dispatcher_is_raised_whatever_ends_the_dispatchers_turn() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    let mut board = a_board_with(&[1, 2]);
+    heard_by(&mut board, &record, 1, Event::UserPromptSubmit);
+    a_turn_by(&mut board, &record, 2);
+    assert!(board.held(2), "{}", seen(&board, 2));
+
+    // An API error ends the dispatcher's turn, in place of its `Stop`.
+    heard_by(&mut board, &record, 1, Event::StopFailure);
+
+    assert!(!board.held(2), "{}", seen(&board, 2));
+    let mut raised = board.needs_you();
+    raised.sort_unstable();
+    assert_eq!(raised, [1, 2]);
+}

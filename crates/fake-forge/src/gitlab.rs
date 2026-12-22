@@ -64,7 +64,9 @@ use crate::{Change, FakeForge, RefEvent, Reply, git_ok};
 mod git;
 pub(crate) mod model;
 
-use model::{Job, MrState, Note, PATH, PROJECT_ID, Pipeline, Protected, WEB, stamp, user};
+use model::{
+    GROUP, GROUP_ID, Job, MrState, Note, PATH, PROJECT_ID, Pipeline, Protected, WEB, stamp, user,
+};
 
 const API: &str = "gitlab.com/api/v4/";
 
@@ -203,7 +205,9 @@ struct Req<'a> {
     path: &'a str,
     url: &'a str,
     method: &'a str,
-    /// The path below `projects/{id}/`.
+    /// What the path is below: `projects/{id}` or `groups/{id}`, by id, for a page's `Link`.
+    owner: String,
+    /// The path below [`Self::owner`].
     rest: String,
     params: Params,
 }
@@ -238,8 +242,8 @@ impl Req<'_> {
         let link = |n: usize, rel: &str| {
             let sep = if kept.is_empty() { "" } else { "&" };
             format!(
-                "<https://{API}projects/{PROJECT_ID}/{}?{kept}{sep}page={n}>; rel=\"{rel}\"",
-                self.rest
+                "<https://{API}{}/{}?{kept}{sep}page={n}>; rel=\"{rel}\"",
+                self.owner, self.rest
             )
         };
         let mut links = Vec::new();
@@ -320,10 +324,14 @@ impl FakeForge {
                 path,
                 url,
                 method,
+                owner: String::new(),
                 rest: String::new(),
                 params,
             };
             return Some(req.unmodelled(self).unwrap_or_else(|| answer(200, &me)));
+        }
+        if let Some(after) = below.strip_prefix("groups/") {
+            return self.group_rest(method, path, url, after, params);
         }
         let after = below.strip_prefix("projects/")?;
         let (project, rest) = after.split_once('/').unwrap_or((after, ""));
@@ -336,6 +344,7 @@ impl FakeForge {
             path,
             url,
             method,
+            owner: format!("projects/{PROJECT_ID}"),
             rest: rest.to_owned(),
             params,
         };
@@ -397,13 +406,44 @@ impl FakeForge {
             ("GET", ["repository", "branches", name]) => self.branch(&decode(name)),
             ("GET", ["repository", "tags"]) => self.tags(&req),
             ("GET", ["repository", "tags", name]) => self.tag(&decode(name)),
-            ("GET", ["protected_branches"]) => self.protected_list(&req),
+            ("GET", ["protected_branches"]) => self.protected_list(&req, Rules::Project),
             ("GET", ["protected_branches", name]) => self.protected_get(&decode(name)),
-            ("POST", ["protected_branches"]) => self.protected_create(&req),
+            ("POST", ["protected_branches"]) => self.protected_create(&req, Rules::Project),
             ("DELETE", ["protected_branches", name]) => self.protected_delete(&decode(name)),
             _ => return None,
         };
         // A key GitLab would act on and the fake ignored is the unknown-path rule's.
+        Some(req.unmodelled(self).unwrap_or(reply))
+    }
+
+    /// GitLab's REST below `groups/`: the protected branch rules of `group/proj`'s group (id 7,
+    /// path `group`), which GitLab Premium keeps for every project of the group (#10084). Any
+    /// other group is not found; any other path of the group is left to the unknown-path rule.
+    fn group_rest(
+        &self,
+        method: &str,
+        path: &str,
+        url: &str,
+        after: &str,
+        params: Params,
+    ) -> Option<Reply> {
+        let (group, rest) = after.split_once('/').unwrap_or((after, ""));
+        if group != GROUP_ID.to_string() && crate::github::decode(group) != GROUP {
+            return Some(message(404, "404 Group Not Found"));
+        }
+        let req = Req {
+            path,
+            url,
+            method,
+            owner: format!("groups/{GROUP_ID}"),
+            rest: rest.to_owned(),
+            params,
+        };
+        let reply = match (method, rest) {
+            ("GET", "protected_branches") => self.protected_list(&req, Rules::Group),
+            ("POST", "protected_branches") => self.protected_create(&req, Rules::Group),
+            _ => return None,
+        };
         Some(req.unmodelled(self).unwrap_or(reply))
     }
 
@@ -509,7 +549,7 @@ impl FakeForge {
             "web_url": WEB,
             "http_url_to_repo": format!("{WEB}.git"),
             "ssh_url_to_repo": "git@gitlab.com:group/proj.git",
-            "namespace": {"id": 7, "name": "group", "path": "group", "kind": "group", "full_path": "group", "web_url": "https://gitlab.com/groups/group"},
+            "namespace": {"id": GROUP_ID, "name": GROUP, "path": GROUP, "kind": "group", "full_path": GROUP, "web_url": format!("https://gitlab.com/groups/{GROUP}")},
             "created_at": stamp(Duration::ZERO),
             "last_activity_at": stamp(self.clock.now()),
             "archived": false,
@@ -1788,15 +1828,16 @@ impl FakeForge {
     fn branch_json(&self, name: &str, tip: &str, default_tip: &str) -> Value {
         let model = self.model();
         let project = &model.gitlab;
-        let protection = project.protection(name);
+        // GitLab works these out from every rule that applies, the group's included, and grants
+        // the most permissive.
         let level_open = |l: u64| l != model::NO_ONE && l <= model::DEVELOPER;
         json!({
             "name": name,
             "merged": name != "main" && crate::github::git::is_ancestor(&self.bare, tip, default_tip),
-            "protected": protection.is_some(),
+            "protected": project.protections(name).next().is_some(),
             "default": name == "main",
-            "developers_can_push": protection.is_some_and(|p| level_open(p.push)),
-            "developers_can_merge": protection.is_some_and(|p| level_open(p.merge)),
+            "developers_can_push": project.protections(name).any(|p| level_open(p.push)),
+            "developers_can_merge": project.protections(name).any(|p| level_open(p.merge)),
             "can_push": project.can_push(name),
             "web_url": format!("{WEB}/-/tree/{name}"),
             "commit": git::commit(&self.bare, tip),
@@ -1856,12 +1897,11 @@ impl FakeForge {
             )
     }
 
-    fn protected_list(&self, req: &Req) -> Reply {
+    fn protected_list(&self, req: &Req, rules: Rules) -> Reply {
         let search = req.params.str("search");
-        let list: Vec<Value> = self
-            .model()
-            .gitlab
-            .protected
+        let mut model = self.model();
+        let list: Vec<Value> = rules
+            .of(&mut model.gitlab)
             .iter()
             .filter(|p| search.as_deref().is_none_or(|s| p.name.contains(s)))
             .map(Protected::json)
@@ -1878,7 +1918,7 @@ impl FakeForge {
             .map_or_else(not_found, |p| answer(200, &p.json()))
     }
 
-    fn protected_create(&self, req: &Req) -> Reply {
+    fn protected_create(&self, req: &Req, rules: Rules) -> Reply {
         let p = &req.params;
         let levels = ["0", "30", "40", "60"];
         let name = p.str("name");
@@ -1894,7 +1934,7 @@ impl FakeForge {
         let level = |v: Option<String>| v.and_then(|v| v.parse().ok()).unwrap_or(model::MAINTAINER);
         let mut model = self.model();
         let project = &mut model.gitlab;
-        if project.protected.iter().any(|p| p.name == name) {
+        if rules.of(project).iter().any(|p| p.name == name) {
             return message(409, &format!("Protected branch '{name}' already exists"));
         }
         let id = project.id();
@@ -1906,7 +1946,7 @@ impl FakeForge {
             allow_force_push: force,
         };
         let json = rule.json();
-        project.protected.push(rule);
+        rules.of(project).push(rule);
         answer(201, &json)
     }
 
@@ -1919,6 +1959,24 @@ impl FakeForge {
             return not_found();
         }
         Reply::new(204, "application/json", Vec::new())
+    }
+}
+
+/// Whose protected branch rules a route reads or adds to.
+#[derive(Clone, Copy)]
+enum Rules {
+    /// The project's own (`projects/{id}/protected_branches`).
+    Project,
+    /// Its group's (`groups/{id}/protected_branches`).
+    Group,
+}
+
+impl Rules {
+    fn of(self, project: &mut model::Project) -> &mut Vec<Protected> {
+        match self {
+            Self::Project => &mut project.protected,
+            Self::Group => &mut project.group_protected,
+        }
     }
 }
 

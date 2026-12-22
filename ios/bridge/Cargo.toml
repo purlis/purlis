@@ -1,0 +1,51 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "purlis-phone-bridge"
+version = "0.1.0"
+description = "What the iPhone app's Swift calls of purlis's client protocol"
+edition = "2024"
+rust-version = "1.98"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "purlis_phone"
+crate-type = ["staticlib", "cdylib", "lib"]
+
+# Writes the Swift for this crate, on the Mac that builds the app. Never shipped.
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+purlis-client-protocol = { path = "../../crates/client-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uniffi = "0.33"
+# The phone's own copy of the pairing link (ADR 0136 §3 and §4): the crates and versions the
+# home's end links (`purlis-session-protocol`'s `hostlink::phone`, `purlis-host`'s `websocket`),
+# so both ends read the same bytes the same way.
+snow = { version = "0.10", default-features = false, features = ["use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
+sha2 = "0.11"
+sha1 = "0.11"
+base64 = "0.23"
+getrandom = "0.4"
+zeroize = "1"
+httparse = "1"
+tungstenite = { version = "0.30", default-features = false }
+
+[dev-dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+# The home's own end of the pairing link, which the phone's copy is tested against. A
+# dev-dependency is in no build of the app.
+purlis-session-protocol = { path = "../../crates/session-protocol" }
+tokio = { version = "1", features = ["io-util", "macros", "rt"] }
+
+[lints]
+workspace = true

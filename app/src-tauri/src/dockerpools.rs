@@ -66,6 +66,34 @@ pub struct PoolRow {
     /// has it; left out for the rest, which have no forward to open.
     #[specta(optional)]
     pub warms_on_open: Option<bool>,
+    /// **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
+    /// Finish setup. Left out once one has.
+    #[specta(optional)]
+    pub unfinished: Option<bool>,
+    /// **Which of purlis's two images it uses** (#9610): left out for the runner image, which
+    /// runs chats, as a team's own image is.
+    #[specta(optional)]
+    pub image_kind: Option<PoolImageKind>,
+}
+
+/// **Which of purlis's two images a pool uses** (#9610), as the window says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PoolImageKind {
+    /// purlis's runner image: it runs chats.
+    Runner,
+    /// purlis's dev-lane image: it runs chats and builds code.
+    DevLane,
+}
+
+#[cfg(unix)]
+impl From<PoolImageKind> for purlis_core::runnerimage::Kind {
+    fn from(kind: PoolImageKind) -> Self {
+        match kind {
+            PoolImageKind::Runner => Self::Runner,
+            PoolImageKind::DevLane => Self::DevLane,
+        }
+    }
 }
 
 /// What the Pools group draws: the pools, and the limits a new pool gets by default.
@@ -115,6 +143,9 @@ pub struct PoolAdding {
     /// The fingerprint of the host key trusted at Connect for that machine (#6266).
     #[serde(default)]
     pub trust: Option<String>,
+    /// **Which of purlis's two images it is of** (#9610): none is the runner image.
+    #[serde(default)]
+    pub image_kind: Option<PoolImageKind>,
 }
 
 impl PoolAdding {
@@ -139,6 +170,7 @@ impl PoolAdding {
             tls: None,
             // The Docker context Connect read the machine from is the one it kept (#6268).
             docker_context: None,
+            kind: self.image_kind.map(Into::into).unwrap_or_default(),
         }
     }
 }
@@ -320,6 +352,11 @@ pub struct PoolVersion {
     /// one that named none leaves the pool where it is, not moving to this version; `None` until purlis has
     /// looked.
     pub named: Option<bool>,
+    /// **A newer runner image is available** (#10066): this version's release names an image of
+    /// purlis's own other than the pool's. An update keeps a runner that still keeps this build's
+    /// runner contract, with its sign-ins, so the pool stays on it until the person presses
+    /// Update runner.
+    pub newer: bool,
     /// How many chats those older runners still keep, as purlis last found them (#2865).
     pub waiting: u32,
     /// How its runner was made to suspend itself, as its container's command says (#3717): a
@@ -416,8 +453,9 @@ pub(crate) fn shown(limits: Limits) -> PoolLimitsShown {
 }
 
 #[cfg(unix)]
-fn row(pool: &Pool) -> PoolRow {
+fn row(pool: &Pool, unfinished: &std::collections::BTreeSet<String>) -> PoolRow {
     PoolRow {
+        unfinished: unfinished.contains(pool.name()).then_some(true),
         name: pool.name().to_owned(),
         image: pool.image().as_str().to_owned(),
         limits: shown(pool.limits()),
@@ -435,6 +473,8 @@ fn row(pool: &Pool) -> PoolRow {
             .remote_engine()
             .map(|remote| remote.pin_json().to_string()),
         warms_on_open: pool.over_ssh().then(|| pool.warms_on_open()),
+        image_kind: (pool.image_kind() == purlis_core::runnerimage::Kind::DevLane)
+            .then_some(PoolImageKind::DevLane),
     }
 }
 
@@ -519,11 +559,13 @@ fn config_root() -> Result<std::path::PathBuf, String> {
 #[cfg(unix)]
 /// The pools on `config`.
 pub fn pools_on(config: &std::path::Path) -> Result<PoolsShown, String> {
+    // What can't be read offers no Finish: the rows still draw.
+    let unfinished = purlis_core::poolsetup::unfinished(config).unwrap_or_default();
     Ok(PoolsShown {
         pools: purlis_core::runners::pools(config)
             .map_err(|why| why.to_string())?
             .iter()
-            .map(row)
+            .map(|pool| row(pool, &unfinished))
             .collect(),
         defaults: shown(Limits::default()),
         suspend_after: after_shown(purlis_core::dockerpool::SUSPEND_AFTER),
@@ -586,7 +628,11 @@ pub fn add_on(machine: &Machine, pool: &Pool) -> Result<PoolRow, String> {
         .map_err(|finding| purlis_core::poolsetup::connect_said(&finding))?;
     purlis_core::pools::add(&machine.config, &docker, pool, &desktop)
         .map_err(|why| refused_said(&why.to_string()))?;
-    Ok(row(pool))
+    // A pool just added has had no chat yet: its setup is unfinished.
+    Ok(row(
+        pool,
+        &std::collections::BTreeSet::from([pool.name().to_owned()]),
+    ))
 }
 
 /// **What a pool's Remove came to**: removed, with what could not be removed where something
@@ -1381,20 +1427,84 @@ pub async fn docker_pool_version(
 /// a pool dialog's Image box shows, and what a pool added with the box empty is made from.
 /// Refused, in the updater's words, where it could not be read or was not signed as a release
 /// signs it.
+/// `kind` is which of purlis's two images (#9610): a pool that builds code is offered the dev-lane
+/// image, and none where the release names none.
 #[tauri::command]
 #[specta::specta]
 pub async fn runner_image_of_this_version(
     app: tauri::AppHandle,
+    kind: PoolImageKind,
 ) -> Result<RunnerImageOffered, String> {
     #[cfg(unix)]
     {
-        crate::poolfollow::image_offered(&app).await
+        crate::poolfollow::image_offered_as(&app, kind.into()).await
     }
     #[cfg(not(unix))]
     {
-        let _ = app;
+        let _ = (app, kind);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// **The person changes which of purlis's two images pool `name` uses** (#9610): a runner of
+/// this version's image of `kind` is made beside its runner, new chats start there, and the old
+/// runner keeps its chats until they end, then drains as after an update
+/// ([`purlis_core::pools::change_kind`]). Refused where the release names no such image, and
+/// for a team's own image. The window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_docker_pool_image_kind(
+    app: tauri::AppHandle,
+    name: String,
+    kind: PoolImageKind,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let image = match crate::poolfollow::image_offered_as(&app, kind.into()).await? {
+            RunnerImageOffered::Ours { image } | RunnerImageOffered::Newer { image, .. } => image,
+            RunnerImageOffered::NoneNamed | RunnerImageOffered::LocalBuild => {
+                return Err(image_kind_not_named(kind));
+            }
+        };
+        crate::answer(
+            "set_docker_pool_image_kind",
+            "changing the pool's image",
+            move || {
+                let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
+                let machine = Machine::here(&config_root()?)?;
+                let desktop = machine.desktop()?.pinned();
+                let docker = machine.for_pool(&name)?.docker;
+                purlis_core::pools::change_kind(
+                    &machine.config,
+                    &docker,
+                    &name,
+                    kind.into(),
+                    &image,
+                    &desktop,
+                )
+                .map(|_| ())
+                .map_err(|why| refused_said(&why.to_string()))
+            },
+        )
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, name, kind);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// Why a pool can't be moved to the image of `kind`: this build's release names none.
+#[cfg(unix)]
+fn image_kind_not_named(kind: PoolImageKind) -> String {
+    let said = match kind {
+        PoolImageKind::Runner => "This release has no runner image, so the pool stays as it is.",
+        PoolImageKind::DevLane => {
+            "This release has no image that builds code, so the pool stays as it is."
+        }
+    };
+    said.to_owned()
 }
 
 #[cfg(unix)]
@@ -1437,7 +1547,11 @@ pub fn version_on(
         follows: pool.image().is_purlis_own(),
         draining: u32::try_from(draining).unwrap_or(u32::MAX),
         held: u32::try_from(held).unwrap_or(u32::MAX),
-        named: crate::poolfollow::this_versions_image_named(),
+        // Of the image of its own kind (#9610): one that builds code follows the dev-lane image.
+        named: crate::poolfollow::this_versions_image_named_as(pool.image_kind()),
+        newer: pool.image().is_purlis_own()
+            && crate::poolfollow::this_versions_image_noted_as(pool.image_kind())
+                .is_some_and(|image| &image != pool.image()),
         waiting: crate::poolfollow::waiting_on(&machine.config, name),
         suspends: machine
             .for_pool(name)
@@ -1839,14 +1953,19 @@ pub async fn send_leaves_out(
 
 /// **Sets what a workspace's sends to a pool's runner leave out** (#2046): the person's list in
 /// its settings, one file or folder in a clone per entry. Answers what it holds after.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_send_leaves_out(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
     entries: Vec<String>,
 ) -> Result<Vec<String>, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer(
         "set_send_leaves_out",
@@ -1883,14 +2002,19 @@ pub async fn send_from_forge(
 
 /// **Sets whether a pool's runners may take a workspace's history from the forge** (#9364): the
 /// person's choice in its settings, which only ever asks for less. Answers what it holds after.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_send_from_forge(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
     allow: bool,
 ) -> Result<bool, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer(
         "set_send_from_forge",
@@ -1901,13 +2025,18 @@ pub async fn set_send_from_forge(
 }
 
 /// **Sets a workspace to follow its project** (#4536): the person's choice in its settings.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn follow_project_chats_run_on(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
 ) -> Result<ChatsRunOn, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
@@ -1950,13 +2079,18 @@ pub async fn project_chats_run_on(
 }
 
 /// **Sets where a project's workspaces run their chats by default** (#4536).
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_project_chats_run_on(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     pool: Option<String>,
 ) -> Result<ProjectChatsRunOn, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
@@ -2053,14 +2187,19 @@ pub async fn pool_held_runners(name: String) -> Result<Vec<String>, String> {
 }
 
 /// **Sets where a workspace's chats run** (#2046): the person's choice in its settings.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_chats_run_on(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
     pool: Option<String>,
 ) -> Result<ChatsRunOn, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {

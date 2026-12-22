@@ -167,6 +167,7 @@ jobs:
       web: ${{ steps.scope.outputs.web }}
       app: ${{ steps.scope.outputs.app }}
       scenario: ${{ steps.scope.outputs.scenario }}
+      ios: ${{ steps.scope.outputs.ios }}
       web-parts: ${{ steps.scope.outputs.web-parts }}
       listen-shim: ${{ steps.scope.outputs.listen-shim }}
       browser-engine: ${{ steps.scope.outputs.browser-engine }}
@@ -1918,14 +1919,14 @@ jobs:
       - name: Nothing Rust reads has changed
         if: needs.changes.outputs.rust == 'false'
         run: echo "::notice::nothing Rust reads has changed; the licences and advisories are not checked"
-      - if: needs.changes.outputs.rust != 'false'
+      - if: needs.changes.outputs.rust != 'false' || needs.changes.outputs.ios != 'false'
         uses: ./.github/actions/rust-toolchain
       # cargo-deny itself, checked against its published SHA-256, from main's cache or its
       # release (`.github/actions/cargo-deny`, #5936). Run here rather than in
       # `EmbarkStudios/cargo-deny-action`'s container so its findings can be read: each is an
       # annotation on `Cargo.lock` (qw390), the one place a failure shows without the job's log.
       - name: Install cargo-deny
-        if: needs.changes.outputs.rust != 'false'
+        if: needs.changes.outputs.rust != 'false' || needs.changes.outputs.ios != 'false'
         uses: ./.github/actions/cargo-deny
       - name: cargo deny check
         if: needs.changes.outputs.rust != 'false'
@@ -1936,6 +1937,19 @@ jobs:
           cat deny.jsonl >&2
           if [ "$status" -ne 0 ]; then
             node tools/deny-annotations.mjs deny.jsonl
+          fi
+          exit "$status"
+      # The iPhone app's own Cargo workspace (#9910), against the same rules (cargo-deny finds
+      # the root's deny.toml above ios/): its lockfile is not the workspace's, so the check above
+      # never reads it.
+      - name: cargo deny check, the iPhone app's crates
+        if: needs.changes.outputs.ios != 'false'
+        run: |
+          status=0
+          cargo deny --manifest-path ios/Cargo.toml --format json --log-level warn --all-features check 2> deny-ios.jsonl || status=$?
+          cat deny-ios.jsonl >&2
+          if [ "$status" -ne 0 ]; then
+            node tools/deny-annotations.mjs deny-ios.jsonl
           fi
           exit "$status"
 
@@ -1996,7 +2010,7 @@ jobs:
           npm test -- \
             e2e/dialogs.test.ts e2e/fakeGitLab.test.ts e2e/fence.test.ts e2e/gitAnswer.test.ts e2e/recordedForge.test.ts \
             e2e/standInForge.test.ts e2e/upgrade.test.ts src/LoopPauseAsk.window.test.tsx src/PersonaMark.test.tsx src/StripMarks.test.tsx \
-            src/allowLabels.test.ts src/artifactPage.test.ts src/askLabels.guard.test.ts src/copy.rust.test.ts src/layoutProjects.test.ts src/settings/linkedGroups.test.ts \
+            src/allowLabels.test.ts src/artifactPage.test.ts src/askLabels.guard.test.ts src/copy.rust.test.ts src/layoutProjects.test.ts src/phone/home.test.ts src/settings/linkedGroups.test.ts \
             src/specimen/Specimen.test.tsx src/theme/consentToggles.test.ts src/theme/contrast.test.ts src/theme/core.test.ts \
             src/theme/forced-colors.test.ts src/theme/grounds.test.ts src/theme/railIcons.vendor.test.ts src/theme/registry.test.ts \
             src/theme/theme.test.ts src/theme/themeIds.test.ts src/theme/tint.test.ts src/ui/buildingDoc.test.ts src/ui/field/fieldHelp.guard.test.ts \
@@ -2618,6 +2632,47 @@ jobs:
         continue-on-error: true
         run: node tools/slowest-tests.mjs target/nextest/ci/junit.xml
 
+  # **The iPhone app** (#9910): `ios/test.sh`, which runs the launch screen's script's tests and
+  # the bridge's Rust tests, builds the page, the Rust library and the app for the simulator, and
+  # runs the app's unit and UI tests on a simulator of its own. On a pull request that touches
+  # `ios/` or what it is built from (`ios` in `tools/ci-scope.mjs`), and in the queue. Simulator
+  # only, with no team and nothing from the repository's settings: signing is #9762. No required
+  # check names it yet, and a push to main does not run it, so its red is the pull request's and
+  # the queue's alone.
+  ios:
+    name: iphone app (simulator)
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.ios != 'false' && !github.event.pull_request.draft }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: ./.github/actions/npm-ci
+        with:
+          directory: app
+      - uses: ./.github/actions/rust-toolchain
+      - name: The Rust target for the simulator
+        run: rustup target add aarch64-apple-ios-sim
+      - name: The machine
+        run: |
+          sysctl hw.ncpu hw.memsize machdep.cpu.brand_string
+          xcodebuild -version
+      - name: The app's tests
+        run: sh ios/test.sh
+      - name: The test results
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-test-results
+          path: ios/dist/results
+          retention-days: 7
+
   # The browser engine's tests on macOS, against the runner's own Chrome, on a pull request
   # that changes the engine's crate (#2009). macOS has no parent-death signal, so an engine
   # outliving its host would show here first; the Linux `rust` job runs the same tests on every
@@ -2908,6 +2963,8 @@ jobs:
           no_tracked_file_is_one_a_sandboxed_chat_may_not_write::
           a_no_seed_mark_is_made_only_in_the_window::
           only_attendance_compares_permission_mode_with_bypass::
+          seven_unsafe_blocks::
+          the_runner_image_and_its_plugin_change_only_with_the_runner_contract::
           no_old_name_is_spelled_in_the_window_or_its_assets::
           every_deferral_names_its_ticket::
           every_repo_path_comes_from_the_resolver::

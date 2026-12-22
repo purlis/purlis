@@ -33,8 +33,34 @@ own, as long as it keeps the contract below.
   version it publishes, so the image's `purlis --version` says the version its app announces,
   a dev build's `<version>-dev.<run>` included (`PURLIS_VERSION_STAMP`). The release's update
   manifest names the image by digest as `runnerImage`, signed with the updater's key (see
-  [Updating](updating.md#the-runner-image-a-release-names)). After an update, a Docker pool of
-  this image gets a runner of the new version beside its old one: new chats start on it, and
+  [Updating](updating.md#the-runner-image-a-release-names)).
+- **Its runner contract** (#10066): the image carries the label `dev.purlis.runner-contract`,
+  such as `session-1.link-1.runner-1`. It holds the session protocol's major, the host link's
+  major and the runner contract's own number, which goes up whenever a desktop needs something
+  an older runner cannot do. After an update, a Docker pool of this image keeps its runner while
+  that runner's image has the same label as the desktop's build, so the runner's home and the
+  sign-ins in it stay. The Pool page then says a newer runner image is available and offers
+  **Update runner**. An image with another label, or none (one built before the label), is
+  moved as below. The dev-lane image, built on this one, has the same label. A kept runner of
+  an older purlis signs profiles in and out as one of the desktop's own version does.
+- **When the runner contract rises** (#10066): raising `RUNNER_CONTRACT`
+  (`crates/purlis-core/src/runnerimage.rs`) is the only way a release reaches the runners that
+  updates keep. Raise it, and the Dockerfile's label with it, for:
+  - a fix of the image's own security: a CVE in its base, or the base's weekly pin
+    (`runner-image/base.json`), which carries those fixes;
+  - any fix of the runner's security in the `purlis` it runs;
+  - any change to the plugin at `/usr/local/lib/purlis/plugin` (`app/src-tauri/plugin`), whose
+    skills and hooks would otherwise go stale on kept runners;
+  - anything else a desktop needs that an older runner cannot do.
+
+  A test fails at each change to `runner-image/Dockerfile` or the plugin until
+  `runner-image/contract.sha256` is written again, with the line the test prints, so each such
+  change is a decision about the contract. The weekly re-pin of the base changes only
+  `base.json`, which the test does not read: whoever lands the weekly pin raises the contract
+  by hand, in that same pull request, when the pin changes the runner's base.
+- **When it moves:** after an update past its runner contract, or when the person presses
+  Update runner, a Docker pool of this image gets a runner of the new version beside its old
+  one: new chats start on it, and
   the old runner keeps its chats until they end, then is removed, or is held with its home if it
   stops during that. One that had stopped already, or whose container was removed outside
   purlis, is held only where its home holds a chat's conversation, read by a short-lived
@@ -182,7 +208,8 @@ It adds:
   **`curl`**.
 - **Node.js and npm**, at the major version `.nvmrc` names, from Node's own release, pinned by
   version and checked by SHA-256, as rustup-init is. The app (`app/`) installs with npm, from
-  its `package-lock.json`. Corepack comes with Node.
+  its `package-lock.json`. Corepack, which comes with Node, is removed, so no other package
+  manager is reached through it.
 
 **Caches stay on the pool's volume.** `CARGO_HOME` is not set, so cargo keeps its registry in
 the runner's home, which is the runner's own volume. A sandboxed chat's caches are in its
@@ -200,9 +227,30 @@ image as a Docker pool runs a runner, with no network and with only `PATH` and `
 environment. It asks for each program at the repository's versions and compiles a C program and
 a crate. Then a second runner on the same home volume has to find that build fresh.
 
-**Not yet:** nothing publishes the dev-lane image, so a pool cannot follow it to the desktop's
-version, and Pool setup does not offer it. Until then, a team builds it as above, pushes it, and
-names it by digest, as a team's own image.
+**Published with each release** (#9610). `release.yml` calls `runner-image-dev-lane.yml` on the
+runner image the release built and checked. It builds the dev-lane image on each architecture,
+checks it with the contract and the dev check, and pushes it by digest into the runner image's
+own package, tagged `dev-lane-sha-<commit>`. It then signs it, attests its provenance and an
+SBOM of each architecture, and pulls and checks it with no sign-in. `dev-lane` moves last, and
+only forward. The update manifest names it as `devLaneImage`
+([Updating](updating.md#the-dev-lane-image-beside-it)). A dev-lane image that fails never holds
+a release back: its manifest then names none. It is checked as the runner image is, with its
+own workflow as the identity (`@refs/tags/v<version>` for a stable release):
+
+```bash
+cosign verify ghcr.io/purlis/purlis-runner@sha256:<digest> \
+  --certificate-identity https://github.com/purlis/purlis/.github/workflows/runner-image-dev-lane.yml@refs/heads/main \
+  --certificate-github-workflow-repository purlis/purlis \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+**A pool picks it, and follows it** (#9610). Pool setup's Options and the pool's row in Settings ›
+Pools offer *Runs chats* (the runner image) and *Runs chats and builds code* (this one); `purlis
+pool add --builds-code` is the same choice. The pool's row in `runners.json` keeps it as
+`imageKind`. Each update moves the pool to the release's image of the same kind. Where a release
+names no dev-lane image, the pool stays on the one it has and its row says so: it never drops to
+the image with no tools. Changing the choice on a pool makes a runner of the other image beside
+its own, and the old one drains, as after an update.
 
 ## The contract
 

@@ -5,10 +5,11 @@
 //! its runners with, minted with its first runner and kept in the Keyring tier, one item,
 //! `purlis/@link-key/<device>` ([`SERVICE`]), its private half as 64 lower-case hex.
 //!
-//! - **Made once, under a lock, and only as a pool is added** ([`desktop`]): the first add on a
-//!   device that keeps none makes the key from the operating system's generator and keeps it,
-//!   under `link-key.lock` beside the machine store, so a window and its session host asking at
-//!   once make one key between them. A link reads it and never makes one ([`kept`]).
+//! - **Made once, under a lock, and only as a pool is added or phones are let connect**
+//!   ([`desktop`]; #9759, ADR 0136 §3): the first of them on a device that keeps none
+//!   makes the key from the operating system's generator and keeps it, under `link-key.lock`
+//!   beside the machine store, so a window and its session host asking at once make one key
+//!   between them. A link reads it and never makes one ([`kept`]).
 //! - **What every runner pins**: a pairing hands a runner this key's public half with the
 //!   device's id ([`Desktop::pinned`]), and the desktop's host presents the key on every link.
 //!   Losing it unpairs every runner, which is made and paired again (ADR 0066, amended).
@@ -85,7 +86,8 @@ pub fn desktop(config_root: &Path, store: &dyn keyring::Store) -> Result<Desktop
 
 /// **This desktop's device id and link key, as they are kept**, for a link to a runner it
 /// paired: read and never made, so a key the keyring does not give is said, and no new key is
-/// made in its place, which no runner pinned. Only adding a pool makes one ([`desktop`]).
+/// made in its place, which no runner pinned. Only adding a pool and turning on the
+/// route phones come in on make one ([`desktop`]).
 pub fn kept(config_root: &Path, store: &dyn keyring::Store) -> Result<Desktop, String> {
     let device = crate::machine::known_device_id(config_root).ok_or_else(|| {
         "this machine has no device id, so it has paired no runner to link to".to_owned()

@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { commands, type PlaneId, type SecretAt } from "./bindings";
 import { Notice } from "./Notice";
-import { askSettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { CHOOSE_EDITOR, NO_EDITOR, yourEditor } from "./yourEditor";
 
 /** How many findings get a Notice each; the rest are counted in one line under them. */
@@ -75,7 +75,7 @@ export function SaveBlockedBySecret({
               trouble === NO_EDITOR
                 ? {
                     label: "Choose your editor",
-                    onPress: () => askSettingsLink(plane, CHOOSE_EDITOR),
+                    onPress: () => showSettingsLink(CHOOSE_EDITOR, plane),
                   }
                 : undefined
             }

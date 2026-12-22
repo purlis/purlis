@@ -41,6 +41,9 @@ struct Kept {
     hand_on: Arc<Mutex<Option<HandOn>>>,
     /// Its board is more than one answer carries, for this reason.
     too_large: Arc<Mutex<Option<String>>>,
+    /// Each time it was told a window holds the project, whether a line handed on then was
+    /// taken.
+    holds: Arc<Mutex<Vec<bool>>>,
 }
 
 impl Kept {
@@ -115,6 +118,11 @@ impl Channel for KeepingChannel {
 
     fn no_window(&self) {
         self.0.say("no window".into());
+    }
+
+    fn window_holds(&self) {
+        let taken = self.0.hands_on(7, json!({"doing": {}}));
+        self.0.holds.lock().unwrap().push(taken);
     }
 }
 
@@ -233,6 +241,19 @@ impl Window {
             .await
             .expect("it starts")
     }
+}
+
+/// **A window that holds the project is told to its channel at once** (#10009), and a line the
+/// channel hands on then reaches it: what waited for a window is not left for some chat's next
+/// line. Each hold tells it again.
+#[tokio::test]
+async fn a_window_holding_the_project_is_told_to_its_channel_and_takes_a_line_handed_on_then() {
+    let host = a_host();
+    let _window = host.holding().await;
+    assert_eq!(*host.kept.holds.lock().unwrap(), [true]);
+
+    let _another = host.holding().await;
+    assert_eq!(*host.kept.holds.lock().unwrap(), [true, true]);
 }
 
 #[tokio::test]

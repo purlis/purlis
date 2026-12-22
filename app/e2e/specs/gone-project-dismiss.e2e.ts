@@ -9,6 +9,7 @@ import { anEmptyRecord, copyFixturePlane } from "../harness.js";
 import { closeProject } from "../opening.js";
 import { PROJECTS, ask, inFront, openFromTheStrip } from "../switching.js";
 import { ALL_WORKSPACES } from "../titleBarWorkspaces.js";
+import { leaveSettings, pressCommandComma, untilSettingsShows, untilLevel } from "../settings.js";
 
 /**
  * **A dismissed "project gone" line stays dismissed for the run, and Locate… lets it go**
@@ -32,12 +33,10 @@ import { ALL_WORKSPACES } from "../titleBarWorkspaces.js";
  * one list of dismissals (`GoneProjectNotice.tsx`), which is what the opener half pins here.
  *
  * **Nothing left behind**: one app process serves the whole run, so every project this spec
- * opened is closed, the Settings tab closed by its own ×, an unused folder answer taken back,
+ * opened is closed, Settings left with Done, an unused folder answer taken back,
  * the store's entries forgotten, and the launch's project put back in front.
  */
 
-const TABS = '[data-strip="Tabs"]';
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 const OPEN_ONE = `${PROJECTS} button[aria-label="Open a project…"]`;
 const PATH_BOX = '[data-setting="open-by-path"] input';
 
@@ -184,13 +183,7 @@ describe("a dismissed project-gone line", function () {
 
   after(async () => {
     noAnswerWaits();
-    // Each Settings tab this spec opened, closed by its own ×.
-    await browser.execute((strip: string) => {
-      for (const closer of document.querySelectorAll<HTMLElement>(
-        `${strip} button[aria-label^="Close Settings"]`,
-      ))
-        closer.click();
-    }, TABS);
+    await leaveSettings();
     // Anything the window could not close is let go of in the core all the same.
     for (const plane of (await ask<string[]>("open_planes")).filter((one) => one !== first))
       await ask("close_plane", { plane });
@@ -246,27 +239,9 @@ describe("a dismissed project-gone line", function () {
     await backTo(first);
 
     // Located in Settings › You › This machine, with the launch's project in front.
-    await browser.executeAsync((done: () => void) => {
-      void window.__TAURI__.event.emit("settings-asked").then(done, done);
-    });
-    await $(LEVEL).waitForExist({ timeout: 30_000 });
-    await browser.execute((selector: string) => {
-      [...document.querySelectorAll<HTMLElement>(`${selector} input[type="radio"]`)]
-        .find((one) => one.closest("label")?.textContent?.trim() === "You")
-        ?.click();
-    }, LEVEL);
-    await browser.waitUntil(
-      async () =>
-        browser.execute(
-          (selector: string) =>
-            document
-              .querySelector(`${selector} input[type="radio"]:checked`)
-              ?.closest("label")
-              ?.textContent?.trim() === "You",
-          LEVEL,
-        ),
-      { timeout: 30_000, timeoutMsg: "Settings never came to the You level" },
-    );
+    await pressCommandComma();
+    await untilSettingsShows();
+    await untilLevel("you", { pick: true });
     await browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>('nav[aria-label="Groups"] button')]
         .find((one) => one.textContent?.trim() === "This machine")
@@ -289,12 +264,7 @@ describe("a dismissed project-gone line", function () {
           `Locate… never re-pointed ${gone}; the folder pick's answer was ${anAnswerIsWaiting() ? "never read" : "read"}; the window says: ${await windowSays()}`,
         );
       });
-    await browser.execute((strip: string) => {
-      for (const closer of document.querySelectorAll<HTMLElement>(
-        `${strip} button[aria-label^="Close Settings"]`,
-      ))
-        closer.click();
-    }, TABS);
+    await leaveSettings();
 
     // The old place made a project again, remembered, and gone once more. Opening it draws the
     // opener, which reads the store after the Locate: the old place is not in it, so its

@@ -103,10 +103,19 @@ fn listed_status(answer: &Result<Reply, NoAnswer>) -> Option<u16> {
 /// The status `gh` or `glab` said on its standard error: `gh: Not Found (HTTP 404)`, `glab:
 /// 404 Group Not Found (HTTP 404)`. The CLI puts it last on the line that says why, after the
 /// forge's own message, so only a line that ends with it counts, and the last such line; a
-/// number HTTP has no status for is none.
-fn status_said(err: &str) -> Option<u16> {
+/// number HTTP has no status for is none. An answer whose body names no message (a proxy's
+/// HTML 502, say) is said bare, as a line that is exactly `gh: HTTP 502` or `glab: HTTP 502`
+/// (#10062).
+pub(super) fn status_said(err: &str) -> Option<u16> {
     err.lines().rev().find_map(|line| {
-        let digits = line.trim_end().strip_suffix(')')?.rsplit_once("(HTTP ")?.1;
+        let line = line.trim();
+        let bare = ["gh: HTTP ", "glab: HTTP "]
+            .iter()
+            .find_map(|cli| line.strip_prefix(cli));
+        let digits = match bare {
+            Some(digits) => digits,
+            None => line.strip_suffix(')')?.rsplit_once("(HTTP ")?.1,
+        };
         if digits.len() != 3 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
@@ -229,6 +238,7 @@ impl Transport for Cli {
             }
             Err(
                 NoAnswer::Missing(why)
+                | NoAnswer::Unsent(why)
                 | NoAnswer::Refused(why)
                 | NoAnswer::HeldBack { said: why, .. },
             ) => {
@@ -434,6 +444,11 @@ mod tests {
             Some(422)
         );
         assert_eq!(status_said("  gh: Server Error (HTTP 502)\n"), Some(502));
+        // A body with no message (a proxy's HTML page) is said bare (#10062).
+        assert_eq!(status_said("gh: HTTP 502\n"), Some(502));
+        assert_eq!(status_said("glab: HTTP 504"), Some(504));
+        assert_eq!(status_said("gh: HTTP 502 and more"), None);
+        assert_eq!(status_said("said gh: HTTP 502"), None);
         // The forge's own message is what comes first, and never decides it: the CLI's
         // status is the one that ends the line.
         assert_eq!(

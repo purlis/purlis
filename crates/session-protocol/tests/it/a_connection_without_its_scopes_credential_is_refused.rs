@@ -336,3 +336,26 @@ fn remote_link_has_no_credential_file_to_read() {
     assert!(!dir.path().join("remote-link").exists(), "none is minted");
     assert!(Credential::read(dir.path(), Scope::RemoteLink).is_err());
 }
+
+#[tokio::test]
+async fn charterd_sock_refuses_an_admission_that_names_phone() {
+    // A phone is proved by its own keys on the route (ADR 0136 §2): no credential makes one.
+    let (a, b) = duplex(1 << 16);
+    let (client, host) = tokio::join!(
+        link::connect(a, v1(), Scope::Phone, HELD.of(Scope::Phone)),
+        link::serve_any(b, v1(), &HELD)
+    );
+    assert!(
+        matches!(host, Err(LinkError::Refused(Refused::Unauthenticated))),
+        "the host admitted phone"
+    );
+    assert!(client.is_err());
+}
+
+#[test]
+fn phone_has_no_credential_file_to_read() {
+    let dir = tempfile::tempdir().unwrap();
+    Credentials::mint_into(dir.path()).unwrap();
+    assert!(!dir.path().join("phone").exists(), "none is minted");
+    assert!(Credential::read(dir.path(), Scope::Phone).is_err());
+}

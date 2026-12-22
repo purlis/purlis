@@ -662,7 +662,14 @@ builds behind still finds its own image (#8650). Where its own is gone, the app 
 channel's. A pool made in Pool setup is offered the same image, so it starts on the desktop's
 version. Where a sign-in is refused because a pool's runner runs another version, the sign-in
 offers **Replace the runner…**, which asks first, as everywhere a runner is replaced, then
-moves the pool as below and signs in again. A Docker pool of
+moves the pool as below and signs in again.
+
+**A pool's runner moves only when it needs to** (#10066, ruled 2026-12-20). While its runner's
+image has the same runner contract as the desktop's build (its `dev.purlis.runner-contract`
+label, [runner-image.md](runner-image.md#purliss-own-image)), an update keeps the runner, with
+its home and the sign-ins in it. The pool's row then says a newer runner image is available and
+offers **Update runner**. The pool moves after an update past that contract, or when the person
+presses Update runner or Replace the runner…. A Docker pool of
 purlis's own image then gets a runner of that image beside its old one. New chats start on the
 new runner, and the old one keeps its chats until they end, then is removed once every project its
 chats ran for has brought back what they did there. Only a project open in a window does, so the
@@ -680,6 +687,31 @@ publish jobs ask for the jobs the desktop needs by name, so a release whose runn
 not be built or signed still ships the desktop, with no `runnerImage` in its manifest. Every
 pool then stays on the runner it has, and the Pools group says a pool of purlis's own image does
 not move to that version.
+
+### The dev-lane image beside it
+
+Each release also builds the **dev-lane image** on its runner image (`runner-image-dev-lane.yml`,
+#9610): the same image with a build toolchain, in the same package. The manifest names it under
+a key of its own, beside `runnerImage`:
+
+```json
+"devLaneImage": {
+  "image": "ghcr.io/purlis/purlis-runner@sha256:<digest>",
+  "signature": "<base64 minisign signature>"
+}
+```
+
+Its line is signed the same way, by `runner-image-dev-lane-signature`, and the trusted comment
+names which image it is: `file:dev-lane-image`, where the runner image's says
+`file:runner-image`. Both lines are of one package, so only that says which a line is: the app
+takes a line only under the key its signature names (`purlis_core::runnerimage::Kind`), so
+neither image can stand in for the other.
+
+**A dev-lane image that fails never holds the release back.** Nothing the desktop or the runner
+image waits on waits on it. A release whose dev-lane image could not be built, checked or signed
+ships with no `devLaneImage`, and so does one whose line the app would not take:
+`release-manifest` leaves it out with a warning rather than refusing the release. The run's
+summary says which images the manifest names.
 
 ## Counting weekly users, without an identifier
 
