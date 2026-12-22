@@ -13432,10 +13432,10 @@ fn a_chat_on_no_profile_cannot_hand_off_to_a_persona_that_names_none() {
 
 /// A task that did not start is a failed row under the chat that asked (#1497).
 mod did_not_start;
-/// A start that takes a while goes on behind its command's answer (#10245).
-mod starts_behind;
 /// A task ends at its report, stays as a finished row, and can be reopened (#1485).
 mod ends_at_report;
+/// A start that takes a while goes on behind its command's answer (#10245).
+mod starts_behind;
 
 /// A session waiting on its tasks is not a needs-you item, and is flagged only for what
 /// matters (#1491).

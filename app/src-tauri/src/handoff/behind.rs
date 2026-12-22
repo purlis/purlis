@@ -120,7 +120,11 @@ impl Drop for Over {
 /// [`ANSWERED_WITHIN`] for.
 pub(super) fn dispatched(held: &Held, plane: &PlaneId, wanted: &Wanted) -> Outcome {
     let here = || Outcome::Decided(dispatch_it(held, plane, wanted, STARTING));
-    let Some(owned) = held.weak().upgrade().filter(|_| takes_a_while(held, wanted)) else {
+    let Some(owned) = held
+        .weak()
+        .upgrade()
+        .filter(|_| takes_a_while(held, wanted))
+    else {
         return here();
     };
     let shared = Arc::new(Shared::default());

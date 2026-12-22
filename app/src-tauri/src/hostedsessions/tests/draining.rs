@@ -4180,10 +4180,8 @@ fn a_start_nobody_can_cancel_ends_at_its_pools_answer_wait_when_the_runner_never
 fn a_start_told_as_it_moves_waits_on_a_busy_runner_and_says_so() {
     use purlis_session_protocol::steps::{StartId, starting, under_way_for};
     let runtime = a_runtime();
-    let pool = Pool::whose_old_runner_starts_after(
-        Duration::from_secs(LEAST_ANSWER_WAIT + 3),
-        &runtime,
-    );
+    let pool =
+        Pool::whose_old_runner_starts_after(Duration::from_secs(LEAST_ANSWER_WAIT + 3), &runtime);
     answers_awaited_for(pool.config.path(), LEAST_ANSWER_WAIT);
     let (_dir, root) = a_project();
     let sessions = Arc::new(routed(&pool, &root));
