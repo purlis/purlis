@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797940950144,
+  "lastUpdate": 1797941506615,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83790,6 +83790,48 @@ window.BENCHMARK_DATA = {
             "value": 101.849067,
             "unit": "ms",
             "extra": "median of 5 runs: 100.475, 101.093, 101.849, 102.367, 103.067 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1fd84d6bc0b7b0e0a7679258cada16f83ac040ab",
+          "message": "A put-back chat's forge route is kept only while its session host says its program runs (#10201) (#10223)\n\nA chat program that exited before its reattach start, with no start\npending, left no exit for any start to be stopped by, so the route made\nfor it could outlive it. The session host now answers whether a chat's\nprogram still runs (ProgramsOf), and a put-back chat's guard is\ncommitted only on a yes: an ended program, or no answer, stops the\nroute (fail closed). The answer is asked while the route is held, so an\nexit after it is kept for the start and stops it at the commit.\n\nAlso from #10210's review: forget_stale_exits's doc names a put-back\nstart, and the changelog says \"the same session number\".\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAE7VJZ62XG4EX3P33YS4MWZ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T11:23:12Z",
+          "tree_id": "eac58d8fdc697e92ab07921dac80e6c4ffaf511e",
+          "url": "https://github.com/purlis/purlis/commit/1fd84d6bc0b7b0e0a7679258cada16f83ac040ab"
+        },
+        "date": 1797941495778,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.575742,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.565, 0.573, 0.576, 0.578, 0.587 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.268004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.241, 16.264, 16.268, 16.308, 16.355 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.9845225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.167, 100.953, 100.985, 102.046, 102.757 ms"
           }
         ]
       }
