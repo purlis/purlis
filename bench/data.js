@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797978638236,
+  "lastUpdate": 1797979253924,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84126,6 +84126,48 @@ window.BENCHMARK_DATA = {
             "value": 101.038691,
             "unit": "ms",
             "extra": "median of 5 runs: 100.579, 100.667, 101.039, 102.313, 103.631 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c828e9dd98a27851e18b8726b7c6534dc610c92c",
+          "message": "GitLab: a refusal is read by its status over glab too, and the lock refuses a grant it does not know (#10232) (#10259)\n\n* GitLab: a refusal is read by its status over glab too, and the lock refuses a grant it does not know (#10232)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF180GRHF75WMBMZGJX20EP\nPurlis-Persona: steward\n\n* The stand-in glab says a missing group as glab does, its status last (#10232)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF180GRHF75WMBMZGJX20EP\nPurlis-Persona: steward\n\n* The rest of that listing test's stand-ins say a refusal as glab does (#10232)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF180GRHF75WMBMZGJX20EP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T21:50:07Z",
+          "tree_id": "2c0f88593aeb4346b26bce747e0e05a6bf7b775c",
+          "url": "https://github.com/purlis/purlis/commit/c828e9dd98a27851e18b8726b7c6534dc610c92c"
+        },
+        "date": 1797979234532,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3886495,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.381, 0.388, 0.389, 0.409, 0.416 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.644432000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.453, 16.542, 16.644, 16.682, 16.751 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0471765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.225, 100.400, 101.047, 101.943, 102.066 ms"
           }
         ]
       }
