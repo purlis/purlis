@@ -220,6 +220,28 @@ pub fn push(piece: &Piece, reach: &Reach, say: &mut dyn FnMut(Say)) -> u8 {
     push_told(piece, reach, say).0
 }
 
+/// **A branch of a pool's runner, as this machine fetched it** (#10175): `refs/remotes/<pool>/
+/// <branch>` of the clone of `repo` in workspace `ws` of the project at `root`.
+#[derive(Debug, Clone, Copy)]
+pub struct FromARunner<'a> {
+    pub root: &'a Path,
+    pub ws: &'a str,
+    pub repo: &'a str,
+    pub pool: &'a str,
+    pub branch: &'a str,
+}
+
+/// **A runner's branch pushed from this machine** (#10175): not built yet.
+pub fn push_from_a_runner(
+    from: &FromARunner,
+    reach: &Reach,
+    say: &mut dyn FnMut(Say),
+) -> (u8, Option<String>) {
+    let _ = (from, reach);
+    say(Say::Fail("not built yet".into()));
+    (1, None)
+}
+
 /// **A push the forge refused because the branch's commits aren't signed** (#5630): which
 /// forge, where, and what was refused. The chat is told it in [`crate::signingsetup::retry`]'s
 /// words.
