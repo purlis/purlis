@@ -212,6 +212,131 @@ fn until_typed(held: &Held, chat: u32) {
 }
 
 #[test]
+fn a_message_taken_back_after_a_turn_began_does_not_read_as_delivered() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+
+    std::thread::scope(|scope| {
+        let sending =
+            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned()));
+        until_typed(&held, chat);
+        // A turn that never hands the message over has it down as delivered.
+        let run = held.chats().run_of(chat).expect("a run");
+        held.tasks()
+            .ledger()
+            .keep_turns(|turns| turns.turn_began(chat, &run));
+        assert_eq!(
+            kept(&held, chat),
+            [from_the_phone("go on", Delivery::Delivered)]
+        );
+        crate::dispatched::line_not_taken(&held, chat);
+        let came_to = sending.join().expect("answered");
+        assert!(matches!(came_to, AskOutcome::Refused { .. }), "{came_to:?}");
+    });
+    assert_eq!(kept(&held, chat), []);
+}
+
+#[test]
+fn a_value_remembered_after_a_long_question_was_asked_shows_no_part_of_it() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    // Built from parts so no line of this file holds the value whole. It stands across where a
+    // report's text of this length has its middle cut out, a quarter of the way in.
+    let head = "Tq remembered later";
+    let value = format!("{head}{}", " and its many words".repeat(4));
+    let before = purlis_core::handoff::MOST_REPORT_BYTES / 4 - 30;
+    let question = format!("{}{value}{}", "a".repeat(before), " or b".repeat(1000));
+    let summary = purlis_core::handback::last_message_summary(Some(&question));
+    assert!(
+        summary.contains(head) && !summary.contains(&value),
+        "a cut in the middle parts the value"
+    );
+
+    puts_out(&held, chat, Output::asking(&question));
+    // As a server of before an update sent it.
+    puts_out(&held, chat, Output::Asking { question: summary });
+    let titles = |held: &Held| -> Vec<Option<String>> {
+        kept(held, chat)
+            .into_iter()
+            .map(|kind| match kind {
+                Kind::Ask { title, .. } => Some(title),
+                Kind::Withheld => None,
+                other => panic!("an ask, not {other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(titles(&held).len(), 2, "both are kept");
+    purlis_core::secrets::seen::remember(&value);
+    for title in titles(&held).into_iter().flatten() {
+        assert!(!title.contains(head), "the value's head is shown");
+    }
+}
+
+/// Chat `chat` runs as one a phone may read: in a sandbox that holds its whole program and keeps
+/// the vaults out.
+fn a_phone_may_read(held: &Held, chat: u32) {
+    use purlis_core::sandbox::{Access, Class, Confines, Denial, Reach};
+    let vaults = Denial {
+        class: Class::Vaults,
+        path: held.root().join("vaults"),
+        access: Access::ReadWrite,
+        named: None,
+        reach: Reach::AndBelow,
+        any_case: false,
+    };
+    held.chats().runs_as_recorded(
+        chat,
+        Some(Confines {
+            whole: true,
+            denied: vec![vaults],
+            ..Confines::default()
+        }),
+        Some(purlis_session_protocol::session::RunSandbox::By(
+            "seatbelt".to_owned(),
+        )),
+    );
+    assert!(may_read(held, chat), "a phone may read it");
+}
+
+/// Whether a phone may read chat `chat` in the run it is in.
+fn may_read(held: &Held, chat: u32) -> bool {
+    crate::phonereads::may_show(held.chats().how_it_runs_for_a_phone(chat).as_ref())
+}
+
+#[test]
+fn a_task_a_phone_may_not_read_is_kept_without_its_first_line_though_its_asker_may_be_read() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let task = a_task_of(&held, &id, steward, "check prod");
+    a_phone_may_read(&held, steward);
+    assert!(!may_read(&held, task), "the task itself is not read");
+
+    reports(&held, &id, task);
+    let ended = TaskEnded {
+        outcome: "done".to_owned(),
+        says: None,
+    };
+    let kept = kept(&held, steward);
+    assert!(
+        matches!(&kept[..], [Kind::Task { ended: Some(one), .. }] if *one == ended),
+        "its outcome alone: {:?}",
+        kept.iter()
+            .map(|kind| match kind {
+                Kind::Task { ended, .. } => ended.as_ref().map(|one| one.says.is_some()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_task_is_kept_as_started_and_with_the_first_line_of_its_report() {
     let plane = a_plane_with_personas();
     let host = Pretend::default();
@@ -225,12 +350,61 @@ fn a_task_is_kept_as_started_and_with_the_first_line_of_its_report() {
     let (chat, name, ended) = the_task(&held);
     assert_eq!((chat, ended), (task, None));
     assert!(name.contains("check prod"), "{name}");
+    a_phone_may_read(&held, task);
 
     reports(&held, &id, task);
     let (_, _, ended) = the_task(&held);
     let TaskEnded { outcome, says } = ended.expect("it reported");
     assert_eq!(outcome, "done");
     assert!(says.is_some_and(|says| !says.is_empty() && !says.contains('\n')));
+}
+
+#[test]
+fn an_open_ask_still_waits_though_a_teller_that_read_none_tells_after_it_was_kept() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let asks_now = || held.asks();
+    let outcomes = || -> Vec<Option<String>> {
+        kept(&held, chat)
+            .into_iter()
+            .map(|kind| match kind {
+                Kind::Ask { outcome, .. } => outcome,
+                other => panic!("an ask, not {other:?}"),
+            })
+            .collect()
+    };
+    let none_yet = asks_now();
+    let payload = serde_json::json!({
+        "session_id": "s",
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "Bash",
+        "tool_input": {"command": "cargo publish"},
+    });
+    let raised = held
+        .hooks()
+        .asks()
+        .raise(
+            &chat.to_string(),
+            purlis_core::harness::hooked::Source::ClaudeCode,
+            &payload,
+            std::time::Instant::now(),
+        )
+        .expect("it is held")
+        .raised;
+    held.hooks().asks_teller()();
+    assert_eq!(outcomes(), [None], "it is kept as open");
+    let one_open = asks_now();
+    assert_eq!((none_yet.asks.len(), one_open.asks.len()), (0, 1));
+
+    held.hooks().tells_late(none_yet);
+    assert_eq!(outcomes(), [None], "it waits still");
+
+    // Nor is one that is over open again, told of by a teller that read it while it waited.
+    assert!(held.hooks().asks().withdraw(&raised.id));
+    held.hooks().tells_late(one_open);
+    assert_eq!(outcomes(), [Some("no longer waiting".to_owned())]);
 }
 
 #[test]

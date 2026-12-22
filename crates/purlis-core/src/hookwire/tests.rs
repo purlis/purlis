@@ -3781,6 +3781,16 @@ fn a_prompt_is_read_from_the_payload_and_a_text_a_hook_cut_is_known_as_cut() {
 }
 
 #[test]
+fn a_question_past_the_bound_is_cut_at_its_end_and_known_as_cut() {
+    let Output::Asking { question } = Output::asking(&"é".repeat(Output::MOST_BYTES)) else {
+        panic!("a question");
+    };
+    assert!(question.len() <= Output::MOST_BYTES);
+    assert!(question.chars().all(|one| one == 'é'), "cut at its end");
+    assert!(Output::may_be_cut(&question));
+}
+
+#[test]
 fn no_debug_print_of_what_a_turn_put_out_shows_its_words() {
     let words = || "words of the chat".to_owned();
     for output in [

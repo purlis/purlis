@@ -145,6 +145,9 @@ pub struct Tasks {
     /// The project's running dispatch records, read again only once the store has changed
     /// (#3932): what a turn's roster finds tasks orphaned by a restart in.
     running: Mutex<purlis_core::dispatchrecord::Running>,
+    /// Held while the turn record is brought up to the asks that wait now, by one teller at a
+    /// time (`crate::turnfeed::asks_waiting`).
+    feeding_asks: Mutex<()>,
     /// Whether a reported task's end runs on the clock in a test ([`Tasks::on_the_clock`]).
     #[cfg(test)]
     clocked: std::sync::atomic::AtomicBool,
@@ -178,6 +181,11 @@ pub const MOST_WAITS_A_CHAT: usize = 16;
 impl Tasks {
     pub fn ledger(&self) -> MutexGuard<'_, Ledger> {
         self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What one teller at a time brings the turn record up to the asks under.
+    pub(crate) fn feeding_asks(&self) -> &Mutex<()> {
+        &self.feeding_asks
     }
 
     fn changed(&self) {
@@ -3636,8 +3644,17 @@ pub fn told_or_settled(held: &Held, chat: u32) {
 /// had something open that no hook reports. The chat is no longer about to work, and is
 /// looked at as one nothing will prompt ([`settle`]). Nothing where a turn did begin.
 pub fn line_not_taken(held: &Held, chat: u32) {
-    if held.tasks().ledger().line_not_taken(chat) {
-        crate::turnfeed::none_sent(held, chat);
+    // One hold of the ledger for both, so no turn begins in between and takes what was let go of
+    // for delivered.
+    let waited = {
+        let mut ledger = held.tasks().ledger();
+        let waited = ledger.line_not_taken(chat);
+        if waited {
+            ledger.keep_turns(|turns| turns.none_sent(chat));
+        }
+        waited
+    };
+    if waited {
         settle_above(held, chat);
     }
 }
@@ -3901,10 +3918,19 @@ fn heard_now(held: &Held, report: &Report) {
             // the board has taken this report already, and says whether it is one.
             let background = held.hooks().board().background_turn(report.chat);
             // A helper's prompt is no turn of the chat's.
-            if report.agent.is_none() {
-                crate::turnfeed::turn_began(held, report.chat);
+            let run = report
+                .agent
+                .is_none()
+                .then(|| held.chats().run_of(report.chat))
+                .flatten();
+            {
+                // One hold of the ledger for both, as `line_not_taken` has.
+                let mut ledger = held.tasks().ledger();
+                ledger.turn_began_as(report.chat, background);
+                if let Some(run) = run {
+                    ledger.keep_turns(|turns| turns.turn_began(report.chat, &run));
+                }
             }
-            held.tasks().ledger().turn_began_as(report.chat, background);
             said_kept(held, report.chat);
         }
         Event::Stop => {

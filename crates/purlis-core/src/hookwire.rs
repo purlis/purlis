@@ -3543,7 +3543,7 @@ pub enum Output {
     /// the prompt it waits on, so the waiting strip, the Inbox card and the quiz show the ask as
     /// asked. Never recorded: no audit entry or telemetry holds a question's words (ADR 0075).
     Asking {
-        /// The question, cut to [`Output::MOST_BYTES`] by the server.
+        /// The question, cut to [`Output::MOST_BYTES`] by the server ([`Output::asking`]).
         question: String,
     },
     /// The question the server said it asks is answered, refused or let go of (#4710).
@@ -3648,6 +3648,15 @@ impl Output {
             exit,
             failed: failure || exit.is_some_and(|code| code != 0),
         })
+    }
+
+    /// **The question purlis's MCP server asks the person**, as it sends it: masked whole as tool
+    /// output is, then cut at its end as a message is, never in its middle, so
+    /// [`Self::may_be_cut`] says of it what it says of a message.
+    pub fn asking(question: &str) -> Self {
+        Self::Asking {
+            question: crate::handback::last_message_summary(Some(question)),
+        }
     }
 
     /// The last message `text` of a turn, cut on a character to [`Self::MOST_BYTES`], or none

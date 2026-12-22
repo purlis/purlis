@@ -429,7 +429,7 @@ fn named(open: impl IntoIterator<Item = (u32, Option<String>)>) -> Vec<ChatNamed
 }
 
 /// Whether a phone may be shown what the chat that runs as `how` said or changed, in its own run.
-fn may_show(how: Option<&HowItRuns>) -> bool {
+pub(crate) fn may_show(how: Option<&HowItRuns>) -> bool {
     how.is_some_and(|how| {
         how.run
             .as_deref()

@@ -418,11 +418,26 @@ fn weight(event: &Event) -> usize {
 ///
 /// The count is the one that stood as the event was sent, so a hole is known exactly where it
 /// is: the first event sent after a dropped one carries a higher count than the one before it.
+///
+/// **Only this crate makes one**, so nothing that feeds the record can say that nothing was
+/// dropped:
+///
+/// ```compile_fail
+/// let event = purlis_core::acp::Event::Ended;
+/// let heard = purlis_core::acp::Heard { event, dropped: 0 };
+/// ```
 #[derive(Clone, PartialEq, Eq)]
 pub struct Heard {
     pub event: Event,
     /// How many of the chat's events had been dropped when this one was sent.
     pub dropped: u64,
+}
+
+impl Heard {
+    /// The event.
+    pub fn event(&self) -> &Event {
+        &self.event
+    }
 }
 
 /// Its count alone: an event holds the agent's words, which are never printed from here.

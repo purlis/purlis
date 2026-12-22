@@ -756,13 +756,21 @@ fn events_nobody_reads_are_dropped_past_the_bound_and_the_chat_goes_on() {
     assert_eq!(turn(&chat, "hello"), Ok(Stop::EndTurn));
 }
 
+/// Feeds `heard` to chat 7's turn record, as whoever feeds it does: what it answers is masked
+/// apart from it, then handed back.
+fn feed(turns: &mut Turns, at: u64, heard: &acp::Heard) {
+    if let Some(words) = turns.heard_over_acp(7, "run-a", at, heard) {
+        turns.keep_heard(words.masked());
+    }
+}
+
 /// What chat 7's turn record holds of its run but the tool calls the fake makes, fed every event
 /// `events` has until the turn that is under way has ended.
 fn fed_to_the_turns_end(turns: &mut Turns, events: &acp::Events) -> Vec<Kind> {
     loop {
         let heard = events.heard_within(PATIENCE).expect("the turn's events");
-        turns.heard_over_acp(7, "run-a", 1, &heard);
-        if heard.event == Event::Said(Said::Turn(Turn::Ended)) {
+        feed(turns, 1, &heard);
+        if *heard.event() == Event::Said(Said::Turn(Turn::Ended)) {
             break;
         }
     }
@@ -796,7 +804,7 @@ fn a_reply_with_events_dropped_from_it_is_withheld_in_the_turn_record_and_the_ne
     // The end of the turn that lost events was lost too: what is left of it is read, and the
     // next turn's first event says that something before it is missing.
     while let Ok(heard) = events.heard_within(Duration::from_millis(200)) {
-        turns.heard_over_acp(7, "run-a", 2, &heard);
+        feed(&mut turns, 2, &heard);
     }
     assert_eq!(turn(&chat, "hello"), Ok(Stop::EndTurn));
     assert_eq!(
@@ -827,7 +835,7 @@ fn a_reply_with_a_hole_in_it_is_withheld_though_its_turn_began_and_ended_unbroke
         std::thread::sleep(Duration::from_millis(5));
     }
     while let Ok(heard) = events.heard_within(Duration::from_millis(200)) {
-        turns.heard_over_acp(7, "run-a", 1, &heard);
+        feed(&mut turns, 1, &heard);
     }
     chat.cancel();
     assert_eq!(ended(&working), Ok(Stop::Cancelled));
