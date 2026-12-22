@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797901205478,
+  "lastUpdate": 1797904734851,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83244,6 +83244,48 @@ window.BENCHMARK_DATA = {
             "value": 102.6992435,
             "unit": "ms",
             "extra": "median of 5 runs: 100.718, 100.847, 102.699, 103.385, 103.555 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f713a120b4f6c7df85c63813f4a58bf1e9fde69c",
+          "message": "Settings drafts and the running pool sign-in are never lost (#10005) (#10202)\n\n* Settings raw drafts are kept by the window and asked about as unsaved work (#10005)\n\nDrafts of a project's TOML and a workspace's JSON move to a window-level\nstore keyed by project and file, so they survive Done, a retarget and\nBack. A draft not saved joins the unsaved-work registry: a quit, a\nproject's close and a workspace's removal ask about it, a move carries\nit, Keep editing opens Settings at its editor, and on a file changed on\ndisk the question offers only Keep editing or Discard and leave. The\npalette's Quit runs in place under Settings.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1S6NF4NVEV6Y5XSYQAG7A\nPurlis-Persona: steward\n\n* The draft mark: the rail's dot, the switcher's row and the raw file's nav item (#10005)\n\nA project with a Settings draft not saved shares its rail icon's dot\nwith uncommitted files; the dot's words say \"uncommitted files\", \"a\nsettings draft not saved\" or both, and the tooltip adds the draft after\nwhat the Saving tab says. The same mark shows on the title bar\nswitcher's project row and next to the raw file's entry in Settings.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1S6NF4NVEV6Y5XSYQAG7A\nPurlis-Persona: steward\n\n* A running pool sign-in asks before Settings is left (#10005)\n\nThe inline pool sign-in registers as unsaved work while it runs, in no\nproject. Every way out of Settings (Done, Esc, the app menu's Settings\nitem, the hand, Back, an ask that leaves) now goes through one leave\nthat asks about such work first: Keep editing keeps Settings and the\nsign-in, Discard and leave closes Settings, which ends it. A quit asks\nabout it too. The question offers no Save and leave for work that runs.\n\nAlso window tests for the on-disk Keep my edit and Discard on a draft\nkept by the window.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1S6NF4NVEV6Y5XSYQAG7A\nPurlis-Persona: steward\n\n* Review fixes: pins wait for the leave's answer, one editor ask, a fresh question per ask (#10005)\n\n- A pin from under Settings runs only once Settings is left: Keep\n  editing on a running sign-in's question pins nothing.\n- The question answers each ask once, and a next ask drawn in its place\n  is answered afresh.\n- drafts.ts keeps one ask for a draft's editor, read through its\n  snapshot; useDraft takes no draft.\n- The switcher's dot keeps a blocked save's failed colour.\n- A window test for Esc while a sign-in runs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1S6NF4NVEV6Y5XSYQAG7A\nPurlis-Persona: steward\n\n* Changelog fragment for kept Settings drafts and the pool sign-in (#10005)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1S6NF4NVEV6Y5XSYQAG7A\nPurlis-Persona: steward\n\n* Settings drafts follow a renamed workspace, and a pool sign-in outlives its page (#10005)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAD7VVDSTQJ1K6031GGEQ26S\nPurlis-Persona: steward\n\n* Window tests: a workspace's draft typed after its file's text, and a project level that reads (#10005)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAD7VVDSTQJ1K6031GGEQ26S\nPurlis-Persona: steward\n\n* The window-draw guard lists the held sign-in's portal, into its own place on the page (#10005)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADAVB1NGJ5R8K2AHQG80XYR\nPurlis-Persona: steward\n\n* Discard and leave cancels a running pool sign-in; a strip that only goes hands it over (#10005, #10179)\n\nMain brought #10179, whose PoolSignIn hands its login to the core when the\nstrip unmounts (pool_sign_in_leave), so a sign-in that succeeded is saved\nafter Settings closes. #10005's Discard and leave ended the held sign-in\nonly by unmounting it, so it was handed over too, not cancelled.\n\nSettings' leave now lets go of the work that goes with it on Discard\n(discardGoingWithSettings), and the held strip's discard cancels its login\nthrough a handle PoolSignIn exposes, then lets it go. Any other unmount\nstill hands over. The window test's fake records pool_sign_in_leave, so\nthe Discard tests also prove nothing is handed over.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MADG1V617DVV6B6MHJHDXVH3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T01:10:44Z",
+          "tree_id": "0555715ff093c5d950e92066f44aa33fc07bb16f",
+          "url": "https://github.com/purlis/purlis/commit/f713a120b4f6c7df85c63813f4a58bf1e9fde69c"
+        },
+        "date": 1797904716500,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.485852,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.472, 0.480, 0.486, 0.489, 0.499 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3650915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.283, 16.310, 16.365, 16.431, 16.445 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.304502,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.996, 101.201, 101.305, 101.962, 104.642 ms"
           }
         ]
       }
