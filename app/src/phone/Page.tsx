@@ -118,7 +118,8 @@ function useEdgeSwipe(back: Back | undefined) {
       back === undefined
         ? {}
         : {
-            onPointerDown: down,
+            // On the way down: a pressed row or button lets no one above it hear the finger.
+            onPointerDownCapture: down,
             onPointerMove: move,
             onPointerUp: up,
             onPointerCancel: up,
