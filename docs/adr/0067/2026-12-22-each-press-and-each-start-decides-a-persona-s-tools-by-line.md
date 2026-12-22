@@ -33,7 +33,7 @@ A desktop takes both words a start carries from one read of what is allowed
 
 ## A line that is not listed now
 
-A line's answer is kept while its program is one no tool may run here, and while the project's
-chats are not sandboxed or its file does not list the persona. The Allowed list shows each such
+A line's answer is kept while its program is one no tool may run here, and while the project
+has not turned the sandbox on or its file does not list the persona. The Allowed list shows each such
 answer by the line's name, says that no chat gets the tool now, and offers Remove. Revoke works by
 the line's name, listed or not. The line then waits when it is listed again.

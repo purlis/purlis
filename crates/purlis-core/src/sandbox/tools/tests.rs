@@ -1459,9 +1459,11 @@ fn a_start_from_a_desktop_arms_each_line_by_its_answer_here_and_then_by_the_desk
     use super::super::persona::{DesktopAllowed, Press, arming, keep_line};
 
     let system = outside_temp("by-line-system");
-    program(&system, "gh");
+    program(&system, "sentry-cli");
     program(&system, "kubectl");
-    let personas = devops_declaring(vec![gh(), kubectl()]);
+    // Not a forge's CLI, which takes no value from a vault whatever is allowed (ADR 0128).
+    let sentry = Tool::one("sentry-cli", "devops", "SENTRY_TOKEN", Handed::Env, "token");
+    let personas = devops_declaring(vec![sentry, kubectl()]);
     let shown = |root: &Path| {
         arming(root, &personas, "devops", &Locks::none(), true).expect("devops is declared")
     };
@@ -1502,21 +1504,34 @@ fn a_start_from_a_desktop_arms_each_line_by_its_answer_here_and_then_by_the_desk
     };
     let both = DesktopAllowed {
         whole: None,
-        lines: Some(vec![digest("gh"), digest("kubectl")]),
+        lines: Some(vec![digest("sentry-cli"), digest("kubectl")]),
     };
     let whole = DesktopAllowed::whole(&there.digest);
     let nothing = DesktopAllowed::default();
 
     for said in [&both, &whole] {
-        assert_eq!(armed(&[], said), ["gh", "kubectl"], "no answer here");
-        assert_eq!(armed(&[("gh", Press::Refuse)], said), ["kubectl"]);
-        assert_eq!(armed(&[("gh", Press::Allow)], said), ["gh", "kubectl"]);
         assert_eq!(
-            armed(&[("gh", Press::Allow), ("kubectl", Press::Refuse)], said),
-            ["gh"]
+            armed(&[], said),
+            ["sentry-cli", "kubectl"],
+            "no answer here"
+        );
+        assert_eq!(armed(&[("sentry-cli", Press::Refuse)], said), ["kubectl"]);
+        assert_eq!(
+            armed(&[("sentry-cli", Press::Allow)], said),
+            ["sentry-cli", "kubectl"]
+        );
+        assert_eq!(
+            armed(
+                &[("sentry-cli", Press::Allow), ("kubectl", Press::Refuse)],
+                said
+            ),
+            ["sentry-cli"]
         );
     }
-    assert_eq!(armed(&[("gh", Press::Allow)], &nothing), ["gh"]);
+    assert_eq!(
+        armed(&[("sentry-cli", Press::Allow)], &nothing),
+        ["sentry-cli"]
+    );
     assert_eq!(armed(&[], &nothing), Vec::<String>::new());
 }
 

@@ -4410,26 +4410,26 @@ fn a_persona_s_tool_line_is_allowed_alone_listed_as_its_own_row_and_revoked_from
     );
 }
 
-/// An answer kept for a tool line that is not listed now, here because the project's chats are not
-/// sandboxed, has its row in the Allowed list, and its Remove takes it away by the line's name.
+/// An answer kept for a tool line that is not listed now, here because the project's file no longer
+/// lists the persona, has its row in the Allowed list, and its Remove takes it away by the line's
+/// name.
 #[test]
 fn an_answer_kept_for_an_unlisted_tool_line_has_a_row_and_is_revoked_by_name() {
     let project = tempfile::tempdir().expect("a project");
     let root = project.path();
-    let sandbox_is = |mode: &str| {
+    let personas_are = |personas: &str| {
         std::fs::write(
             root.join("charter.toml"),
-            format!(
-                "schema = 1\n\n[sandbox]\nmode = \"{mode}\"\n\n[sandbox.personas.devops]\n\
-                 tools = {{ sentry-read = {{ program = \"sentry-cli\", vault = \"devops\", as = \
-                 \"SENTRY_TOKEN env\", key = \"read\" }}, sentry-write = {{ program = \
-                 \"sentry-cli\", vault = \"devops\", as = \"SENTRY_TOKEN env\", key = \
-                 \"write\" }} }}\n"
-            ),
+            format!("schema = 1\n\n[sandbox]\nmode = \"on\"\n{personas}"),
         )
         .expect("toml");
     };
-    sandbox_is("on");
+    let devops = "\n[sandbox.personas.devops]\n\
+                  tools = { sentry-read = { program = \"sentry-cli\", vault = \"devops\", as = \
+                  \"SENTRY_TOKEN env\", key = \"read\" }, sentry-write = { program = \
+                  \"sentry-cli\", vault = \"devops\", as = \"SENTRY_TOKEN env\", key = \
+                  \"write\" } }\n";
+    personas_are(devops);
     let chats = crate::chats::Chats::new();
     let browsers = crate::chatbrowsers::ChatBrowsers::default();
     let audited = std::cell::RefCell::new(Vec::new());
@@ -4461,7 +4461,8 @@ fn an_answer_kept_for_an_unlisted_tool_line_has_a_row_and_is_revoked_by_name() {
     }
     audited.borrow_mut().clear();
 
-    sandbox_is("off");
+    personas_are("");
+    assert!(state_of(root).persona_hosts.is_empty(), "not listed");
     let rows = grants_of(root, &chats, &browsers);
     let named: Vec<(&str, &str)> = rows
         .iter()
@@ -4508,7 +4509,7 @@ fn an_answer_kept_for_an_unlisted_tool_line_has_a_row_and_is_revoked_by_name() {
     assert!(again.contains("has no tool sentry-read"), "{again}");
     assert_eq!(audited.borrow().len(), 2, "a press refused is not audited");
 
-    sandbox_is("on");
+    personas_are(devops);
     assert!(
         lines()
             .iter()

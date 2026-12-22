@@ -1162,7 +1162,7 @@ pub fn keep_line(
 
 /// **The answers in `kept` for tool lines `shown` does not list**: of a line whose program runs
 /// nothing here now, or, with no `shown`, of a persona that is asked about nothing now (its
-/// project's chats are not sandboxed, or its file no longer lists the persona). Such a line arms
+/// project has not turned the sandbox on, or its file no longer lists the persona). Such a line arms
 /// nothing meanwhile, and its answer stands for when it is listed again, so it is shown and can be
 /// taken back ([`revoke_unlisted`]).
 pub fn unlisted<'a>(

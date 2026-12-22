@@ -11,6 +11,7 @@
 ### Fixed
 
 - **Your answer to a persona's tool line can be taken back while the line is not listed**, such as
-  while the project's sandbox is off. The Allowed list shows it by the tool's name, with Remove.
+  while the project's file does not list the persona. The Allowed list shows it by the tool's name,
+  with Remove.
 - **Allowing a persona's tools while a policy locks its hosts keeps your Allow of the hosts**, so
   they do not ask again when the policy lifts (#10208).
