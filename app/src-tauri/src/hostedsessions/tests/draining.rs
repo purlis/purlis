@@ -4174,6 +4174,39 @@ fn a_start_nobody_can_cancel_ends_at_its_pools_answer_wait_when_the_runner_never
     );
 }
 
+/// **A start told as it moves waits its turn on a busy runner** (#10245): past the pool's answer
+/// wait it says the runner is busy, and starts once the runner answers. Waits that long, for real.
+#[test]
+fn a_start_told_as_it_moves_waits_on_a_busy_runner_and_says_so() {
+    use purlis_session_protocol::steps::{StartId, starting, under_way_for};
+    let runtime = a_runtime();
+    let pool = Pool::whose_old_runner_starts_after(
+        Duration::from_secs(LEAST_ANSWER_WAIT + 3),
+        &runtime,
+    );
+    answers_awaited_for(pool.config.path(), LEAST_ANSWER_WAIT);
+    let (_dir, root) = a_project();
+    let sessions = Arc::new(routed(&pool, &root));
+    let start = StartId::mint();
+
+    let begun = std::thread::spawn({
+        let (sessions, start) = (Arc::clone(&sessions), start.clone());
+        move || {
+            let _named = starting(start);
+            waits_on_a_busy_runner(|| started(sessions.as_ref()))
+        }
+    });
+
+    until("the start says the runner is busy", || {
+        under_way_for(&start) == Some("runner_busy")
+    });
+    begun
+        .join()
+        .unwrap()
+        .unwrap_or_else(|why| panic!("it starts once the runner answers: {why}"));
+    assert_eq!(pool.old.ran().len(), 1, "once, and never asked twice");
+}
+
 /// **A start the window gave up on at its pool's answer wait stays one that may have run**
 /// (#8446): the runner was asked and may start it yet, so, as with a Cancel, its mark (#4781)
 /// stays and a fresh runner it made goes only on proof. Waits that long, for real.

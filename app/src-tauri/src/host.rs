@@ -2294,6 +2294,10 @@ pub(crate) mod pretend {
             while self.seen.held_once_announced.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(2));
             }
+            // Told to refuse while it held the start: refused late, as a busy runner may.
+            if let Some(why) = lock(&self.seen.refusing).clone() {
+                return Err(why);
+            }
             let program = opening.program.clone().unwrap_or_default();
             // Under one hold: starts come several at once (`restoring.rs`), and a test reads
             // an opening by its place among the ones asked.
