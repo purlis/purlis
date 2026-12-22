@@ -3654,6 +3654,9 @@ impl Hooks {
             Some(None) => {}
             held => drain_at_open(socket, self.plane.root(), held.flatten().map(Arc::as_ref)),
         }
+        // Once the ended chats' keys went, so none of what goes could still be checked.
+        #[cfg(unix)]
+        crate::vaults::read_here_left_behind(self.plane.root(), socket);
     }
 
     /// Chat `chat` has ended, by its close or by another start taking its place: what its hooks
@@ -3692,16 +3695,30 @@ impl Hooks {
         }
     }
 
-    /// **No session of the chat whose id is `id` is open any more**, after [`Self::chat_ended`]: its
-    /// read-here folders go (#9961), and not before, since a chat started again in its own place
-    /// keeps its id and ends its old run while the new one goes on.
-    pub fn read_here_goes(&self, id: &str) {
+    /// The read-here folders of the chat whose id is `id`, just before it closes (#9961): what
+    /// [`Self::read_here_goes`] takes. One a later start of the same chat makes is not among them.
+    pub fn read_here_folders(&self, id: &str) -> Vec<String> {
         #[cfg(unix)]
-        if let Some(socket) = &self.socket {
-            crate::vaults::read_here_ended(self.plane.root(), socket, id);
+        if self.socket.is_some() {
+            return crate::vaults::read_here_folders(self.plane.root(), id);
+        }
+        let _ = id;
+        Vec::new()
+    }
+
+    /// **No session of the chat these read-here folders are of was open as they were read**
+    /// ([`Self::read_here_folders`]), after [`Self::chat_ended`]: they go (#9961), and not before,
+    /// since a chat started again in its own place keeps its id and ends its old run while the new
+    /// one goes on.
+    pub fn read_here_goes(&self, folders: &[String]) {
+        #[cfg(unix)]
+        if let Some(socket) = &self.socket
+            && !folders.is_empty()
+        {
+            crate::vaults::read_here_ended(self.plane.root(), socket, folders);
         }
         #[cfg(not(unix))]
-        let _ = id;
+        let _ = folders;
     }
 
     /// Stops listening and releases the socket. The plane on disk is untouched.

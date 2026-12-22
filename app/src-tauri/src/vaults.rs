@@ -534,6 +534,16 @@ static KEPT_READS: PerChat<(std::path::PathBuf, u32, String)> =
 #[cfg(unix)]
 static NOT_LINES: PerChat<String> = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
 
+/// What was no chat's folder in a project's folder of the read-here spool (#9961), limited for each
+/// project, by its root.
+#[cfg(unix)]
+static NO_CHATS: PerChat<std::path::PathBuf> = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
+
+/// A read-here spool that could not be read (#9961), limited for each project, by its root: it is
+/// tried at every line a chat sends.
+#[cfg(unix)]
+static NOT_READ: PerChat<std::path::PathBuf> = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
+
 /// **A log line limited per chat**, or per whatever else of one `K` names: at most one each
 /// `every`, the ones between counted.
 struct PerChat<K> {
@@ -570,7 +580,7 @@ impl<K: Ord> PerChat<K> {
         let held = chats.insert(chat, (now, 0)).map_or(0, |(_, held)| held);
         Some(match held {
             0 => String::new(),
-            n => format!(" ({n} more such lines from this chat since its last, not written)"),
+            n => format!(" ({n} more such lines since the last, not written)"),
         })
     }
 }
@@ -597,23 +607,79 @@ pub(crate) fn read_here_spool() -> Option<std::path::PathBuf> {
 /// worded as what the chat reported, never as something this app saw.
 ///
 /// **Bounded for whatever a chat put in its folder**: one line for each chat and vault of a read,
-/// naming the keys of all its lines together, and one for each chat whose folder held something
-/// else; and each of those at most once each [`A_READ_HERE_IS_LOGGED_EVERY`], the ones between
+/// naming the keys of all its lines together, one for each chat whose folder held something else,
+/// and one for what was no chat's folder; and each of those at most once each [`A_READ_HERE_IS_LOGGED_EVERY`], the ones between
 /// counted.
 #[cfg(unix)]
 pub(crate) fn read_here_kept(root: &std::path::Path, socket: &std::path::Path) {
     read_here_drained(root, socket, None);
 }
 
-/// **[`read_here_kept`] as the chat whose id is `chat` ends, and then its folders go**: once no
-/// session of that chat is open.
+/// The names of the read-here folders of the chat whose id is `chat`
+/// ([`purlis_core::secrets::readherespool::folders_of`]). None where they do not read: they go as
+/// ones left behind ([`read_here_left_behind`]).
 #[cfg(unix)]
-pub(crate) fn read_here_ended(root: &std::path::Path, socket: &std::path::Path, chat: &str) {
-    read_here_drained(root, socket, Some(chat));
+pub(crate) fn read_here_folders(root: &std::path::Path, chat: &str) -> Vec<String> {
+    use purlis_core::secrets::readherespool;
+    read_here_spool()
+        .and_then(|spool| {
+            readherespool::folders_of(&readherespool::project_in(&spool, root), chat).ok()
+        })
+        .unwrap_or_default()
+}
+
+/// **[`read_here_kept`] as a chat ends, and then its folders, `folders`, go**: once no session of
+/// that chat is open.
+#[cfg(unix)]
+pub(crate) fn read_here_ended(
+    root: &std::path::Path,
+    socket: &std::path::Path,
+    folders: &[String],
+) {
+    read_here_drained(root, socket, Some(folders));
+}
+
+/// **As the project opens, the read-here folders of chats that ended while no app was there go**
+/// ([`purlis_core::secrets::readherespool::left_behind`]): of every chat the reopen record does not
+/// hold. None goes where that record or the chats' keys do not read, or where a key is kept for a
+/// chat the record does not hold, since that chat may still run and its lines still be checked.
+#[cfg(unix)]
+pub(crate) fn read_here_left_behind(root: &std::path::Path, socket: &std::path::Path) {
+    use purlis_core::{hookwire::spool, reopen, secrets::readherespool};
+    let Some(folders) = read_here_spool() else {
+        return;
+    };
+    let chats = if reopen::path(root).is_file() {
+        let Ok(record) = reopen::read_or_refusal(root) else {
+            return;
+        };
+        record.chats
+    } else {
+        Vec::new()
+    };
+    let keys = spool::dir_for(socket);
+    let on_record = |number: &u32| chats.iter().any(|chat| chat.number == Some(*number));
+    if !spool::chats_with_keys(&keys).is_ok_and(|kept| kept.iter().all(on_record)) {
+        return;
+    }
+    let known = |id: &str| {
+        chats
+            .iter()
+            .any(|chat| chat.identity.id.as_deref() == Some(id))
+    };
+    if let Err(why) =
+        readherespool::left_behind(&readherespool::project_in(&folders, root), &keys, &known)
+    {
+        tracing::warn!(
+            target: "purlis::vaults",
+            "purlis could not clear the read-here folders of ended chats ({why}); it tries again \
+             as the project next opens",
+        );
+    }
 }
 
 #[cfg(unix)]
-fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Option<&str>) {
+fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Option<&[String]>) {
     use purlis_core::secrets::readherespool::{self, Heard};
     let Some(spool) = read_here_spool() else {
         return;
@@ -635,16 +701,28 @@ fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Op
                 );
             }
         }
+        Heard::NoChats { count } => {
+            if let Some(also) = NO_CHATS.say(root.to_owned(), std::time::Instant::now()) {
+                tracing::warn!(
+                    target: "purlis::vaults",
+                    count,
+                    "this project's read-here folder held {count} things that are no chat's \
+                     folder; purlis removes them{also}",
+                );
+            }
+        }
     };
     let read = match ended {
-        Some(chat) => readherespool::ended(&project, &keys, chat, &mut hear),
+        Some(folders) => readherespool::ended(&project, &keys, folders, &mut hear),
         None => readherespool::drain(&project, &keys, &mut hear),
     };
-    if let Err(why) = read {
+    if let Err(why) = read
+        && let Some(also) = NOT_READ.say(root.to_owned(), std::time::Instant::now())
+    {
         tracing::warn!(
             target: "purlis::vaults",
             "purlis could not read the chats' read-here spool ({why}); it is read again as it \
-             next hears from a chat or the project opens",
+             next hears from a chat or the project opens{also}",
         );
     }
     if claims.is_empty() {

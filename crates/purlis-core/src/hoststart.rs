@@ -191,8 +191,9 @@ pub fn read_here_in(data: &Path) -> PathBuf {
 /// (whose own disk no app reads), and where the folder could not be made, which is logged.
 ///
 /// `persona` is the one the chat runs as, kept beside the keys the host checks its lines under and
-/// never in the folder the chat writes (`readherespool::keep_started_as`). Where it could not be
-/// kept, which is logged, the app takes the chat's persona as not known.
+/// never in the folder the chat writes, with the key of this start, which its lines are checked under
+/// (`readherespool::keep_started_as`). Where that could not be kept, which is logged, no line of the
+/// chat's would count, so it starts without the folder.
 #[cfg(unix)]
 pub fn read_here_folder(
     spool: Option<&Path>,
@@ -217,11 +218,13 @@ pub fn read_here_folder(
             );
         })
         .ok()?;
-    if let Err(why) = readherespool::keep_started_as(&keys, &folder, persona) {
+    if let Err(why) = readherespool::keep_started_as(&keys, &folder, key, persona) {
         tracing::warn!(
-            "purlis: chat {chat}'s persona was not kept beside its spool key ({why}); a line it \
-             keeps while no app listens is logged with no key named"
+            "purlis: chat {chat}'s start was not kept beside its spool key ({why}), so it has no \
+             read-here folder; a vault read it makes in its own process while no app listens leaves \
+             no line"
         );
+        return None;
     }
     Some(folder)
 }
@@ -1484,19 +1487,21 @@ pub fn compose_ready(
         .reporting
         .map(|reporting| PathBuf::from(&reporting.socket));
     // Its own read-here folder (#9961), as the window's own start makes one.
-    let read_here = sandbox.and_then(|_| {
-        read_here_folder(
-            kit.read_here.as_deref(),
-            root,
-            start.program.as_deref(),
-            starting
-                .prompt_key
-                .and_then(crate::skillspan::PromptSalt::answered)
-                .as_ref(),
-            socket.as_deref(),
-            persona.as_deref(),
-        )
-    });
+    let read_here = sandbox
+        .filter(|applied| applied.keeps_reads_here())
+        .and_then(|_| {
+            read_here_folder(
+                kit.read_here.as_deref(),
+                root,
+                start.program.as_deref(),
+                starting
+                    .prompt_key
+                    .and_then(crate::skillspan::PromptSalt::answered)
+                    .as_ref(),
+                socket.as_deref(),
+                persona.as_deref(),
+            )
+        });
     let (program, args, wrapped) = match sandbox {
         Some(applied) => {
             let line = applied.line(

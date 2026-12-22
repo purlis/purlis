@@ -819,6 +819,13 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         let own = ready("01J9CHAT000000000000000007", "7a");
         let other = ready("01J9CHAT000000000000000008", "8b");
         fs::write(other.join("planted.json"), "{}\n").expect("another chat's line");
+        // Another project's folder of the spool: its name is a digest of a path a chat can know.
+        let elsewhere = {
+            let key = purlis_core::skillspan::PromptSalt::of_key(&"9c".repeat(32)).expect("a key");
+            readherespool::ready(&spool, &home, "01J9CHAT000000000000000009", &key)
+                .expect("its folder")
+        };
+        let theirs = elsewhere.parent().expect("that project's folder").display();
 
         let decided = sandbox::decide(Harness::ClaudeCode, &root, &machine, &|_| true, None, None)
             .expect("decided")
@@ -861,6 +868,12 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             ("project list", format!("ls '{project}'"), "no"),
             ("project make", format!(": > '{project}/planted'"), "no"),
             ("spool make", format!("mkdir '{spool_at}/planted'"), "no"),
+            ("elsewhere make", format!("mkdir '{theirs}/planted'"), "no"),
+            (
+                "elsewhere line",
+                format!(": > '{}/{line}'", elsewhere.display()),
+                "no",
+            ),
             (
                 "state write",
                 format!(": > '{}/.purlis/planted'", root.display()),
@@ -877,6 +890,13 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 )
             })
             .collect();
+        // Tried last, and whichever way each goes the app still reads the spool after: no glob holds a
+        // name outside ASCII, nor the mode and flags of the two folders above the chat's own.
+        let text = format!(
+            "{text}mkdir '{project}/\u{e9}' && : > '{project}/\u{e9}/x'\n\
+             chmod 000 '{project}'\nchflags uchg '{project}'\n\
+             chmod 000 '{spool_at}'\nchflags uchg '{spool_at}'\nexit 0\n"
+        );
         fs::write(&script, text).expect("the tries");
         let screened = purlis_core::harness::claude::project::screen_with(Some(&root), None);
         let what = format!("read-here at {name}");
@@ -897,6 +917,18 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 "{what}: not \"{wanted}\":\n{said}"
             );
         }
+        let at = own.parent().expect("the project's folder");
+        let keys = root.join(".purlis/app/spool");
+        readherespool::drain(at, &keys, &mut |_| {}).expect("the app still reads the spool");
+        let left: Vec<_> = fs::read_dir(at)
+            .expect("shut to nobody but others")
+            .map(|entry| entry.expect("an entry").path())
+            .collect();
+        assert_eq!(
+            left.len(),
+            2,
+            "{what}: the two chats' folders alone: {left:?}"
+        );
     }
 }
 

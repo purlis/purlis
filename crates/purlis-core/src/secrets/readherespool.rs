@@ -31,12 +31,20 @@
 //! # What a line holds, and its bounds
 //!
 //! A `VaultReadHereAsk`: the chat's number, the vault and the keys its `secret exec` read, never
-//! a value. Each is signed with the chat's spool key over a label of its own ([`LABEL`]), so it is
-//! never taken for a hook line or a queued message, and the app checks it under the key it issued
-//! that chat ([`crate::hookwire::spool::checks_as`]): the folder a line is in never says whose it
-//! is. It says only which start of a chat could write there, and so which persona that start runs
-//! as, by the app's own record ([`keep_started_as`]), kept where no sandboxed chat reads or
-//! writes. A chat keeps at most [`A_CHAT_KEEPS_AT_MOST`] lines, each at most [`A_LINE_IS_AT_MOST`] bytes.
+//! a value. **Each is signed twice**, over a label of its own ([`LABEL`]), so it is never taken for a
+//! hook line or a queued message:
+//!
+//! - under the chat's spool key, which the app issued it ([`crate::hookwire::spool::checks_as`]):
+//!   whose number the line may give;
+//! - under the key of its start ([`StartKey`]), whose own HMAC is the name of the folder. The app
+//!   keeps that key, with the persona the start runs as, where no sandboxed chat reads or writes
+//!   ([`keep_started_as`]).
+//!
+//! So a line counts only in the folder of the start that signed it, and its persona is the one kept
+//! for that key. **What the sandbox lets a chat write is no part of this**: a line another chat got
+//! into the folder checks under no key of its start, and is dropped and counted. The folder's name
+//! is no secret, since a Claude Code chat's stands in its settings. A chat keeps at most
+//! [`A_CHAT_KEEPS_AT_MOST`] lines, each at most [`A_LINE_IS_AT_MOST`] bytes.
 //!
 //! **The reader trusts nothing a chat put there.** It opens `read-here` and every folder below it
 //! once, as a folder itself and never through a link, and lists, reads and removes relative to
@@ -46,6 +54,7 @@
 //! **A line read from here is the chat's claim**: the app writes it as what the chat said, never
 //! as something the app saw.
 
+use std::ffi::{CStr, CString};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -53,6 +62,7 @@ use std::time::Duration;
 
 use rustix::fs::{AtFlags, FileType, FlockOperation, Mode, OFlags};
 
+use crate::hookwire::spool::mac_over;
 use crate::hookwire::{A_READ_HERE_NAMES_AT_MOST, ChatToken, VaultReadHereAsk, spool};
 use crate::skills::at;
 use crate::skillspan::PromptSalt;
@@ -70,8 +80,16 @@ pub const A_LINE_IS_AT_MOST: u64 = 16 * 1024;
 /// files there, and what is past this waits for the next read, unlisted. A boundary, never raised.
 pub const LOOKED_AT_IN_A_FOLDER: usize = 2 * A_CHAT_KEEPS_AT_MOST;
 
-/// The most names one read looks at in the project's folder of chats' folders.
+/// The most chats' folders one read looks in, of the project's folder.
 const FOLDERS_LOOKED_AT: usize = 4096;
+
+/// The most names one read goes past in the project's folder to find them: what is no chat's folder
+/// there takes none of [`FOLDERS_LOOKED_AT`].
+const NAMES_LOOKED_AT: usize = 256 * 1024;
+
+/// The most names one read takes out of the project's folder that are no chat's folder, with what
+/// they hold: the rest goes over the reads after it.
+const NO_CHATS_TAKEN_OUT_AT_ONCE: usize = 4096;
 
 /// The most names one read takes out of what a chat's folder holds that is no line, folders in it
 /// counted with what they hold.
@@ -81,8 +99,13 @@ const TAKEN_OUT_AT_ONCE: usize = 256;
 /// the reads after it.
 const TAKEN_OUT_AT_AN_END: usize = 16 * 1024;
 
-/// How many folders deep what is no line is taken out: deeper, it is left where it is.
+/// How many folders deep what is no line is gone into: one deeper is first moved up to the top of
+/// what is being taken out, so a tree of any depth goes, with this many folders open at most.
 const DEEPEST: usize = 16;
+
+/// How long a folder of a chat the app has no record of is left before it is taken for one left
+/// behind ([`left_behind`]): a start made elsewhere may not be on the record yet.
+const LEFT_BEHIND_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The folder of the project's hook spool that keeps which persona each start of a chat runs as, one
 /// file for each read-here folder by its name ([`keep_started_as`]).
@@ -95,8 +118,11 @@ const VERSION: u32 = 1;
 /// message's MAC is ever one of these, or the other way round.
 const LABEL: &str = "purlis read-here line v1\n";
 
-/// What the name of a chat's folder is derived from its prompt key under: a label of its own.
-const FOLDER_LABEL: &[u8] = b"purlis read-here folder v1";
+/// What a start's key is derived from its prompt key under: a label of its own.
+const START_LABEL: &[u8] = b"purlis read-here start v1";
+
+/// What the name of a start's folder is derived from its key under: a label of its own.
+const FOLDER_LABEL: &str = "purlis read-here folder v1\n";
 
 /// The hex digits of a folder's name after the chat's id: 128 bits.
 const NAME_DIGITS: usize = 32;
@@ -111,16 +137,63 @@ const A_LINE_IS_WRITTEN_WITHIN: Duration = Duration::from_secs(60);
 /// How long a read waits for another read of the same project's folder to finish.
 const ANOTHER_READ_IS_WAITED_FOR: Duration = Duration::from_secs(2);
 
+/// **The key of one start of a chat**: an HMAC-SHA256 under the start's prompt key, which the chat and
+/// whoever composed its start hold. It names the start's folder ([`Self::folder_of`]) and signs each
+/// line kept there, so the two are one start's or the line is no line. It says nothing of the prompt
+/// key.
+struct StartKey([u8; 32]);
+
+impl StartKey {
+    fn of(key: &PromptSalt) -> Self {
+        Self(mac_over(key.expose().as_bytes(), &[START_LABEL]))
+    }
+
+    /// The key `text` holds as hex, as a start's record keeps it.
+    fn read(text: &str) -> Option<Self> {
+        let mut key = [0; 32];
+        if text.len() != 2 * key.len() || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        for (at, byte) in key.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(text.get(2 * at..2 * at + 2)?, 16).ok()?;
+        }
+        Some(Self(key))
+    }
+
+    /// The name of the folder of this start of chat `chat`, an id as [`crate::reopen::a_ulid`]
+    /// answers it.
+    fn folder_of(&self, chat: &str) -> String {
+        let name = crate::extension::hex(&mac_over(
+            &self.0,
+            &[FOLDER_LABEL.as_bytes(), chat.as_bytes()],
+        ));
+        format!("{chat}.{}", &name[..NAME_DIGITS])
+    }
+
+    /// Whether the folder named `name` is this start's.
+    fn names(&self, name: &str) -> bool {
+        chat_of(name).is_some_and(|chat| self.folder_of(&chat) == name)
+    }
+
+    /// The MAC of `body`, line `seq` of this start.
+    fn sign(&self, seq: u64, body: &str) -> String {
+        let head = format!("{LABEL}{seq}\n");
+        crate::extension::hex(&mac_over(&self.0, &[head.as_bytes(), body.as_bytes()]))
+    }
+
+    /// Whether `mac` is [`Self::sign`]'s, compared in constant time.
+    fn checks(&self, seq: u64, body: &str, mac: &str) -> bool {
+        use subtle::ConstantTimeEq;
+        bool::from(self.sign(seq, body).as_bytes().ct_eq(mac.as_bytes()))
+    }
+}
+
 /// **The name of chat `chat`'s folder for the start `key` was minted for**: `<chat id>.<name>`,
-/// `<name>` the first 32 hex digits of an HMAC-SHA256 under the key, so no other chat can work it
-/// out and it says nothing of the key. `None` for an id that is no chat's.
+/// `<name>` the first 32 hex digits of an HMAC-SHA256 under that start's key ([`StartKey`]), so it
+/// cannot be guessed and says nothing of the key. `None` for an id that is no chat's.
 pub fn folder_name(chat: &str, key: &PromptSalt) -> Option<String> {
-    use hmac::{KeyInit, Mac};
     let chat = crate::reopen::a_ulid(chat)?;
-    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key.expose().as_bytes()).ok()?;
-    mac.update(FOLDER_LABEL);
-    let name = crate::extension::hex(&mac.finalize().into_bytes());
-    Some(format!("{chat}.{}", &name[..NAME_DIGITS]))
+    Some(StartKey::of(key).folder_of(&chat))
 }
 
 /// The id of the chat a folder named `name` is of, where it is named as one ([`folder_name`]).
@@ -152,12 +225,78 @@ fn private_in(dir: impl AsFd, name: &str) -> io::Result<OwnedFd> {
     Ok(folder)
 }
 
-/// `name` in `dir`, made owner-only where nothing is there, and opened as [`private_in`] does.
-fn made_in(dir: impl AsFd, name: &str) -> io::Result<OwnedFd> {
-    match rustix::fs::mkdirat(&dir, name, Mode::RWXU) {
-        Ok(()) | Err(rustix::io::Errno::EXIST) => private_in(dir, name),
+/// `name` in `dir`, made owner-only where nothing is there.
+fn make_in(dir: impl AsFd, name: &str) -> io::Result<()> {
+    match rustix::fs::mkdirat(dir, name, Mode::RWXU) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => Ok(()),
         Err(why) => Err(why.into()),
     }
+}
+
+/// `name` in `dir`, one of the app's own two folders of the spool, at `path`: opened as a folder
+/// itself, refused where another user owns it, and **shut again where only its mode or its flags are
+/// not as the app made it**. A Claude Code chat at the floor can change those two, which hold no
+/// chat's lines themselves; refused for it, every chat's lines would go unread from then on.
+fn apps_own_in(dir: impl AsFd, name: &str, path: &Path) -> io::Result<OwnedFd> {
+    let mine = |stat: &rustix::fs::Stat| stat.st_uid == rustix::process::geteuid().as_raw();
+    let folder = match at::folder_in(&dir, name) {
+        Err(why) if why.kind() == io::ErrorKind::PermissionDenied => {
+            // Shut to its owner too. Never through a link; where the system cannot say that, it
+            // refuses, and so does this.
+            let stat = rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            if !mine(&stat) || !is_a_folder(&stat) {
+                return Err(why);
+            }
+            unflagged(&stat, path)?;
+            rustix::fs::chmodat(&dir, name, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)?;
+            at::folder_in(&dir, name)?
+        }
+        opened => opened?,
+    };
+    let stat = rustix::fs::fstat(&folder)?;
+    if !mine(&stat) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "a folder of the read-here spool is another user's",
+        ));
+    }
+    unflagged(&stat, path)?;
+    let mode = Mode::from_raw_mode(stat.st_mode as rustix::fs::RawMode);
+    if mode & (Mode::RWXU | Mode::RWXG | Mode::RWXO) != Mode::RWXU {
+        rustix::fs::fchmod(&folder, Mode::RWXU)?;
+    }
+    Ok(folder)
+}
+
+/// Takes the flags that hold the folder at `path`, read as `stat`, from every change off it.
+#[cfg(target_os = "macos")]
+fn unflagged(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
+    use nix::sys::stat::FileFlag;
+    use std::os::unix::fs::MetadataExt;
+    let held = (FileFlag::UF_IMMUTABLE | FileFlag::UF_APPEND).bits();
+    if stat.st_flags & held == 0 {
+        return Ok(());
+    }
+    // The call goes by the path: only where that still names the folder opened.
+    let there = std::fs::symlink_metadata(path)?;
+    if there.ino() != stat.st_ino || !there.is_dir() {
+        return Err(io::Error::other(
+            "a folder of the read-here spool was moved",
+        ));
+    }
+    nix::unistd::chflags(path, FileFlag::from_bits_retain(stat.st_flags & !held))
+        .map_err(io::Error::from)
+}
+
+/// Only macOS lets a file's owner hold it so.
+#[cfg(not(target_os = "macos"))]
+fn unflagged(_stat: &rustix::fs::Stat, _path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Whether `stat` is a folder's.
+fn is_a_folder(stat: &rustix::fs::Stat) -> bool {
+    FileType::from_raw_mode(stat.st_mode as rustix::fs::RawMode) == FileType::Directory
 }
 
 /// The folder above `spool`, opened as named, and `spool`'s own name in it.
@@ -175,7 +314,7 @@ fn above(spool: &Path) -> io::Result<(OwnedFd, &str)> {
 /// **Makes chat `chat`'s read-here folder for the start `key` was minted for**, in `spool` for the
 /// project at `root`, and answers its path: by whoever composes the start, before the chat runs,
 /// since the chat may make nothing above it. Each level is made owner-only in the one above it,
-/// through its handle, and refused where it is a link or open to others. The folder of an earlier
+/// through its handle, and refused where it is a link. The folder of an earlier
 /// start of the same chat is left: that run may go on until this one has taken its place, and
 /// both go as the chat ends ([`ended`]).
 pub fn ready(spool: &Path, root: &Path, chat: &str, key: &PromptSalt) -> io::Result<PathBuf> {
@@ -187,8 +326,12 @@ pub fn ready(spool: &Path, root: &Path, chat: &str, key: &PromptSalt) -> io::Res
     let (parent, spool_name) = above(spool)?;
     let project = project_in(spool, root);
     let clone = crate::plane::CloneKey::of(root);
-    let held = made_in(made_in(parent, spool_name)?, clone.as_str())?;
-    made_in(&held, &name)?;
+    make_in(&parent, spool_name)?;
+    let opened = apps_own_in(&parent, spool_name, spool)?;
+    make_in(&opened, clone.as_str())?;
+    let held = apps_own_in(&opened, clone.as_str(), &project)?;
+    make_in(&held, &name)?;
+    private_in(&held, &name)?;
     Ok(project.join(name))
 }
 
@@ -207,6 +350,8 @@ pub enum StartedAs {
 struct StartedAsFile {
     v: u32,
     persona: Option<String>,
+    /// The start's key ([`StartKey`]), in hex.
+    key: String,
 }
 
 /// Where the hook spool `keys` keeps the record of the start whose folder is named `name`.
@@ -214,14 +359,19 @@ fn started_as_file(keys: &Path, name: &str) -> PathBuf {
     keys.join(STARTED_AS).join(format!("{name}.json"))
 }
 
-/// **Keeps that the start whose read-here folder is `folder` runs as `persona`**, beside the keys
-/// its lines are checked under: in the project's hook spool `keys`, which every sandboxed chat is
-/// denied, and never in the folder the chat writes. By whoever made the folder, before the chat
-/// runs. Refused where `keys` is no spool that denial reaches, or `folder` is not named as a
-/// chat's.
-pub fn keep_started_as(keys: &Path, folder: &Path, persona: Option<&str>) -> io::Result<()> {
+/// **Keeps that the start `key` was minted for, whose read-here folder is `folder`, runs as
+/// `persona`**, with the start's key its lines are checked under ([`StartKey`]): in the project's
+/// hook spool `keys`, which every sandboxed chat is denied, and never in the folder the chat writes. By whoever made the folder, before the chat
+/// runs. Refused where `keys` is no spool that denial reaches, or `folder` is not that start's.
+pub fn keep_started_as(
+    keys: &Path,
+    folder: &Path,
+    key: &PromptSalt,
+    persona: Option<&str>,
+) -> io::Result<()> {
+    let start = StartKey::of(key);
     let name = folder.file_name().and_then(|name| name.to_str());
-    let Some(name) = name.filter(|name| spool::covered(keys) && chat_of(name).is_some()) else {
+    let Some(name) = name.filter(|name| spool::covered(keys) && start.names(name)) else {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "there is no record a sandboxed chat is denied to keep its persona in",
@@ -231,6 +381,7 @@ pub fn keep_started_as(keys: &Path, folder: &Path, persona: Option<&str>) -> io:
     let bytes = serde_json::to_vec(&StartedAsFile {
         v: VERSION,
         persona: persona.map(str::to_owned),
+        key: crate::extension::hex(&start.0),
     })?;
     purlis_same_user::PrivateDirectory::open(&keys.join(STARTED_AS))?
         .replace_file(&format!("{name}.json"), &bytes)
@@ -239,23 +390,35 @@ pub fn keep_started_as(keys: &Path, folder: &Path, persona: Option<&str>) -> io:
 /// The persona the start whose read-here folder is named `name` runs as, by the record in `keys`
 /// ([`keep_started_as`]).
 pub fn started_as(keys: &Path, name: &str) -> StartedAs {
-    crate::contain::read_no_link(keys, &started_as_file(keys, name))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<StartedAsFile>(&bytes).ok())
-        .filter(|kept| kept.v == VERSION)
-        .map_or(StartedAs::Unknown, |kept| StartedAs::As(kept.persona))
+    start_kept(keys, name).map_or(StartedAs::Unknown, |start| StartedAs::As(start.persona))
 }
 
-/// The first `most` names in the folder open at `dir`, but `.` and `..`, that are text; what is
-/// past them is not listed.
-fn names_in(dir: &OwnedFd, most: usize) -> io::Result<Vec<String>> {
+/// A start as the app's record holds it.
+struct Start {
+    key: StartKey,
+    persona: Option<String>,
+}
+
+/// The start whose folder is named `name`, by the record in `keys`: none where the key it holds is
+/// not the one whose HMAC is that name.
+fn start_kept(keys: &Path, name: &str) -> Option<Start> {
+    let bytes = crate::contain::read_no_link(keys, &started_as_file(keys, name)).ok()?;
+    let kept: StartedAsFile = serde_json::from_slice(&bytes).ok()?;
+    let key = StartKey::read(&kept.key).filter(|key| kept.v == VERSION && key.names(name))?;
+    Some(Start {
+        key,
+        persona: kept.persona,
+    })
+}
+
+/// The first `most` names in the folder open at `dir`, but `.` and `..`, each as the disk has it,
+/// text or not; what is past them is not listed.
+fn names_in(dir: &OwnedFd, most: usize) -> io::Result<Vec<CString>> {
     let mut names = Vec::new();
     for entry in rustix::fs::Dir::read_from(dir)? {
         let entry = entry?;
-        if let Ok(name) = entry.file_name().to_str()
-            && name != "."
-            && name != ".."
-        {
+        let name = entry.file_name();
+        if name != c"." && name != c".." {
             names.push(name.to_owned());
             if names.len() == most {
                 break;
@@ -263,6 +426,33 @@ fn names_in(dir: &OwnedFd, most: usize) -> io::Result<Vec<String>> {
         }
     }
     Ok(names)
+}
+
+/// What the project's folder, open at `held`, holds.
+#[derive(Default)]
+struct Project {
+    /// The chats' folders, each by its name with its chat's id, at most [`FOLDERS_LOOKED_AT`].
+    chats: Vec<(String, String)>,
+    /// What is named as no chat's folder, at most [`NO_CHATS_TAKEN_OUT_AT_ONCE`] of it.
+    others: Vec<CString>,
+}
+
+fn project_held(held: &OwnedFd) -> io::Result<Project> {
+    let mut found = Project::default();
+    for name in names_in(held, NAMES_LOOKED_AT)? {
+        let chats = name
+            .to_str()
+            .ok()
+            .and_then(|text| Some((text.to_owned(), chat_of(text)?)));
+        if let Some(one) = chats {
+            if found.chats.len() < FOLDERS_LOOKED_AT {
+                found.chats.push(one);
+            }
+        } else if found.others.len() < NO_CHATS_TAKEN_OUT_AT_ONCE {
+            found.others.push(name);
+        }
+    }
+    Ok(found)
 }
 
 /// The name of line `seq`'s file.
@@ -287,26 +477,53 @@ struct LineFile {
     seq: u64,
     key: String,
     line: String,
+    /// Its MAC under the chat's spool key, whose id is `key`.
     mac: String,
+    /// Its MAC under the key of the start it was kept by ([`StartKey`]).
+    start: String,
 }
 
-/// **Keeps `read` in `folder`, signed with `token`'s key, for the app to log on its next read**,
-/// and answers its number: where no app heard it. Refused, with nothing written, for a folder that
-/// is not named as a chat's, more key names than a line carries or one that is not a key name,
-/// where the folder holds [`A_CHAT_KEEPS_AT_MOST`] names already, or where the line would be
-/// longer than [`A_LINE_IS_AT_MOST`].
+/// Line `seq`'s file for `read`: signed under `token`'s spool key and `start`'s.
+fn signed(
+    token: &ChatToken,
+    start: &StartKey,
+    seq: u64,
+    read: &VaultReadHereAsk,
+) -> io::Result<Vec<u8>> {
+    let line = serde_json::to_string(read)?;
+    let (key, mac) = spool::sign_as(token, read.chat, seq, &format!("{LABEL}{line}"));
+    let start = start.sign(seq, &line);
+    let mut bytes = serde_json::to_vec(&LineFile {
+        v: VERSION,
+        seq,
+        key,
+        line,
+        mac,
+        start,
+    })?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+/// **Keeps `read` in `folder`, signed with `token`'s key and that of the start `key` was minted for,
+/// for the app to log on its next read**, and answers its number: where no app heard it. Refused,
+/// with nothing written, for a folder that is not that start's, more key names than a line carries
+/// or one that is not a key name, where the folder holds [`A_CHAT_KEEPS_AT_MOST`] names already, or
+/// where the line would be longer than [`A_LINE_IS_AT_MOST`].
 ///
 /// Each line is a file of its own, made exclusively and written once: a sandbox that grants
 /// making and writing a file but not removing one is all it needs.
-pub fn append(folder: &Path, token: &ChatToken, read: &VaultReadHereAsk) -> io::Result<u64> {
+pub fn append(
+    folder: &Path,
+    token: &ChatToken,
+    key: &PromptSalt,
+    read: &VaultReadHereAsk,
+) -> io::Result<u64> {
     let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
-    if folder
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(chat_of)
-        .is_none()
-    {
-        return Err(refused("it is not a chat's read-here folder".to_owned()));
+    let start = StartKey::of(key);
+    let name = folder.file_name().and_then(|name| name.to_str());
+    if !name.is_some_and(|name| start.names(name)) {
+        return Err(refused("it is not this chat's read-here folder".to_owned()));
     }
     if read.keys.len() > A_READ_HERE_NAMES_AT_MOST {
         return Err(refused(format!(
@@ -339,19 +556,10 @@ pub fn append(folder: &Path, token: &ChatToken, read: &VaultReadHereAsk) -> io::
             ));
         }
     }
-    let line = serde_json::to_string(read)?;
     // Another process of the same chat may take a number at once: the next one is tried. A
     // number past the last there is, which only a planted name leads to, is none.
     for seq in (1..=A_CHAT_KEEPS_AT_MOST as u64).filter_map(|next| highest.checked_add(next)) {
-        let (key, mac) = spool::sign_as(token, read.chat, seq, &format!("{LABEL}{line}"));
-        let mut bytes = serde_json::to_vec(&LineFile {
-            v: VERSION,
-            seq,
-            key,
-            line: line.clone(),
-            mac,
-        })?;
-        bytes.push(b'\n');
+        let bytes = signed(token, &start, seq, read)?;
         if bytes.len() as u64 > A_LINE_IS_AT_MOST {
             return Err(refused(format!(
                 "a read-here line is at most {A_LINE_IS_AT_MOST} bytes"
@@ -378,8 +586,9 @@ pub fn append(folder: &Path, token: &ChatToken, read: &VaultReadHereAsk) -> io::
 /// What a read of the read-here spool found, each item handed on as it is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heard {
-    /// A line that checks under the key the host issued chat `read.chat`: that chat's claim, and
-    /// the persona the start it was kept by runs as, which is the app's own record.
+    /// A line that checks under the key the host issued chat `read.chat`, and under the key of the
+    /// start whose folder it was in: that chat's claim, and the persona the app's own record holds
+    /// for that start's key, which is never [`StartedAs::Unknown`].
     Claim(VaultReadHereAsk, StartedAs),
     /// The folder of the chat whose id is `chat` held `count` things that were not its lines, or
     /// did not open: said once for the folder, with why of the first. Never a path, nor anything
@@ -389,6 +598,9 @@ pub enum Heard {
         count: usize,
         why: &'static str,
     },
+    /// The project's folder held `count` things that are no chat's folder, which this read took
+    /// out as far as it goes in one: said once for the read.
+    NoChats { count: usize },
 }
 
 /// What [`drain`] did, counted.
@@ -401,8 +613,8 @@ pub struct Drained {
 }
 
 /// `project`, the folder of one project's chats, opened with no link followed below the app's data
-/// folder, and held by this read alone until it is let go of. `None` where it is not there.
-fn held(project: &Path) -> io::Result<Option<OwnedFd>> {
+/// folder. `None` where it is not there.
+fn opened(project: &Path) -> io::Result<Option<OwnedFd>> {
     let (Some(spool), Some(clone)) = (
         project.parent(),
         project.file_name().and_then(|name| name.to_str()),
@@ -410,12 +622,19 @@ fn held(project: &Path) -> io::Result<Option<OwnedFd>> {
         return Ok(None);
     };
     let opened = above(spool)
-        .and_then(|(parent, name)| private_in(parent, name))
-        .and_then(|spool| private_in(spool, clone));
-    let folder = match opened {
-        Ok(folder) => folder,
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(why) => return Err(why),
+        .and_then(|(parent, name)| apps_own_in(parent, name, spool))
+        .and_then(|spool| apps_own_in(spool, clone, project));
+    match opened {
+        Ok(folder) => Ok(Some(folder)),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// [`opened`], and held by this read alone until it is let go of.
+fn held(project: &Path) -> io::Result<Option<OwnedFd>> {
+    let Some(folder) = opened(project)? else {
+        return Ok(None);
     };
     let until = std::time::Instant::now() + ANOTHER_READ_IS_WAITED_FOR;
     loop {
@@ -437,37 +656,38 @@ fn held(project: &Path) -> io::Result<Option<OwnedFd>> {
 ///
 /// One read at a time, so a line is handed on once. Of a folder, [`LOOKED_AT_IN_A_FOLDER`] names
 /// are looked at and [`A_CHAT_KEEPS_AT_MOST`] lines read, each at most [`A_LINE_IS_AT_MOST`]
-/// bytes; anything else among them is taken out, and the rest waits for the next read. A folder
-/// that does not read is said and passed over, and no other folder waits on it. No folder is
-/// removed here: a chat's goes as the chat ends ([`ended`]).
+/// bytes; anything else among them is taken out, and the rest waits for the next read. A line counts
+/// only where it checks under the keys of the start whose folder it is in; every other, and each in
+/// a folder of a start the app kept no record of, is dropped and counted. A folder that does not
+/// read is said and passed over, and no other folder waits on it. No chat's folder is removed here: it
+/// goes as the chat ends ([`ended`]). What is no chat's folder is, after the chats' lines are read,
+/// [`NO_CHATS_TAKEN_OUT_AT_ONCE`] names of it in one read.
 pub fn drain(project: &Path, keys: &Path, each: &mut dyn FnMut(Heard)) -> io::Result<Drained> {
     let mut drained = Drained::default();
     let Some(held) = held(project)? else {
         return Ok(drained);
     };
-    for name in names_in(&held, FOLDERS_LOOKED_AT)? {
-        let Some(chat) = chat_of(&name) else {
-            // No chat's folder: only a chat no sandbox keeps out could have put it here.
-            take_out(&held, &name, &mut 1, 0);
-            continue;
-        };
+    let Project { chats, others } = project_held(&held)?;
+    for (name, chat) in chats {
         let mut found = Found::default();
+        let start = start_kept(keys, &name);
         match private_in(&held, &name) {
-            Ok(folder) => found.read(&folder, keys),
+            Ok(folder) => found.read(&folder, keys, start.as_ref()),
             Err(why) if why.kind() == io::ErrorKind::NotFound => {}
             Err(why) => {
                 if at::not_a_folder(&why) {
-                    take_out(&held, &name, &mut 1, 0);
+                    let _ = at::remove_file_in(&held, name.as_str());
                 }
                 found.reject("the folder itself could not be opened as this chat's");
             }
         }
-        if !found.claims.is_empty() {
-            let runs_as = started_as(keys, &name);
-            for claim in found.claims {
-                drained.claims += 1;
-                each(Heard::Claim(claim, runs_as.clone()));
-            }
+        for claim in found.claims {
+            // Read under the start's key, so there is a start.
+            let runs_as = start.as_ref().map_or(StartedAs::Unknown, |start| {
+                StartedAs::As(start.persona.clone())
+            });
+            drained.claims += 1;
+            each(Heard::Claim(claim, runs_as));
         }
         if let Some(why) = found.why {
             drained.rejected += found.rejected;
@@ -478,16 +698,38 @@ pub fn drain(project: &Path, keys: &Path, each: &mut dyn FnMut(Heard)) -> io::Re
             });
         }
     }
+    // Only a chat no sandbox keeps out could have put these here.
+    if !others.is_empty() {
+        let mut most = NO_CHATS_TAKEN_OUT_AT_ONCE;
+        for name in &others {
+            take_out(&held, name, &mut most, None);
+        }
+        each(Heard::NoChats {
+            count: others.len(),
+        });
+    }
     Ok(drained)
 }
 
-/// **Chat `chat`, by its id, has ended: its folders go**, each with the record of the persona it
-/// started as, after a last [`drain`]. A line it writes
-/// after that has nowhere to go and is lost, as a hook line of an ended chat is.
+/// The names of chat `chat`'s folders in `project` now, one for each of its starts: what a close
+/// takes with it, read before the chat closes, so a folder a later start makes is not among them.
+pub fn folders_of(project: &Path, chat: &str) -> io::Result<Vec<String>> {
+    let Some(opened) = opened(project)? else {
+        return Ok(Vec::new());
+    };
+    let chats = project_held(&opened)?.chats.into_iter();
+    Ok(chats
+        .filter_map(|(name, of)| (of == chat).then_some(name))
+        .collect())
+}
+
+/// **The folders named `folders` ([`folders_of`]), of a chat that has ended, go**, each with the
+/// record of its start, after a last [`drain`]. A line written after that has nowhere to go and is
+/// lost, as a hook line of an ended chat is.
 pub fn ended(
     project: &Path,
     keys: &Path,
-    chat: &str,
+    folders: &[String],
     each: &mut dyn FnMut(Heard),
 ) -> io::Result<Drained> {
     let drained = drain(project, keys, each)?;
@@ -495,12 +737,45 @@ pub fn ended(
         return Ok(drained);
     };
     let mut most = TAKEN_OUT_AT_AN_END;
-    for name in names_in(&held, FOLDERS_LOOKED_AT)? {
-        if chat_of(&name).as_deref() == Some(chat) && take_out(&held, &name, &mut most, 0) {
-            let _ = std::fs::remove_file(started_as_file(keys, &name));
-        }
+    for name in folders.iter().filter(|name| chat_of(name).is_some()) {
+        goes(&held, keys, name, &mut most);
     }
     Ok(drained)
+}
+
+/// The folder `name` of the project's folder open at `held`, and then the record of its start. One
+/// that holds more than `most` names is emptied that far, and goes as one [`left_behind`].
+fn goes(held: &OwnedFd, keys: &Path, name: &str, most: &mut usize) {
+    if let Ok(raw) = CString::new(name)
+        && take_out(held, &raw, most, None)
+    {
+        let _ = std::fs::remove_file(started_as_file(keys, name));
+    }
+}
+
+/// **The folders of chats that ended while no app was there to hear it go**, each with the record of
+/// its start: every one whose chat's id `known` does not answer for, and which nothing was made in or
+/// taken from for [`LEFT_BEHIND_AFTER`]. As a project opens, after its last lines were read.
+pub fn left_behind(project: &Path, keys: &Path, known: &dyn Fn(&str) -> bool) -> io::Result<()> {
+    let Some(held) = held(project)? else {
+        return Ok(());
+    };
+    let now = std::time::SystemTime::now();
+    let mut most = TAKEN_OUT_AT_AN_END;
+    for (name, chat) in project_held(&held)?.chats {
+        if known(&chat) {
+            continue;
+        }
+        let modified = at::entry_in(&held, &name)?.and_then(|entry| entry.modified);
+        // A time still to come is no start's: a chat may set its own folder's.
+        let lately = modified
+            .and_then(|at| now.duration_since(at).ok())
+            .is_some_and(|age| age < LEFT_BEHIND_AFTER);
+        if !lately {
+            goes(&held, keys, &name, &mut most);
+        }
+    }
+    Ok(())
 }
 
 /// What one read found in a chat's folder.
@@ -517,18 +792,18 @@ impl Found {
         self.why.get_or_insert(why);
     }
 
-    /// Reads the chat's folder open at `folder`, as [`drain`] says.
-    fn read(&mut self, folder: &OwnedFd, keys: &Path) {
+    /// Reads the folder of `start`, open at `folder`, as [`drain`] says.
+    fn read(&mut self, folder: &OwnedFd, keys: &Path, start: Option<&Start>) {
         let Ok(names) = names_in(folder, LOOKED_AT_IN_A_FOLDER) else {
             return self.reject("the folder could not be listed");
         };
         let mut most = TAKEN_OUT_AT_ONCE;
         let mut lines = Vec::new();
         for name in names {
-            match number_in(&name) {
+            match name.to_str().ok().and_then(number_in) {
                 Some(seq) => lines.push((seq, name)),
                 None => {
-                    take_out(folder, &name, &mut most, 0);
+                    take_out(folder, &name, &mut most, None);
                     self.reject("it is not named as a read-here line");
                 }
             }
@@ -536,20 +811,23 @@ impl Found {
         lines.sort();
         for (at, (seq, name)) in lines.iter().enumerate() {
             if at >= A_CHAT_KEEPS_AT_MOST {
-                take_out(folder, name, &mut most, 0);
+                take_out(folder, name, &mut most, None);
                 self.reject("it is past the lines a chat keeps, so it was not read");
                 continue;
             }
-            match line_in(folder, name, *seq, keys) {
+            let line = start
+                .ok_or("purlis kept no record of the start whose folder this is")
+                .and_then(|start| line_in(folder, name, *seq, keys, &start.key));
+            match line {
                 // Handed on only once it is gone, so it is never handed on twice.
-                Ok(Some(claim)) => match at::remove_file_in(folder, name) {
+                Ok(Some(claim)) => match at::remove_file_in(folder, name.as_c_str()) {
                     Ok(()) => self.claims.push(claim),
                     Err(_) => self.reject("it could not be removed, so it was not logged"),
                 },
                 // Still being written.
                 Ok(None) => {}
                 Err(why) => {
-                    take_out(folder, name, &mut most, 0);
+                    take_out(folder, name, &mut most, None);
                     self.reject(why);
                 }
             }
@@ -558,29 +836,43 @@ impl Found {
 }
 
 /// Takes `name` out of the folder open at `dir`, with what it holds where it is a folder, each
-/// name through the handle of the folder it is in and none through a link, at most `most` names
-/// and [`DEEPEST`] folders deep. Whether it is gone.
-fn take_out(dir: &OwnedFd, name: &str, most: &mut usize, depth: usize) -> bool {
+/// name through the handle of the folder it is in and none through a link, at most `most` names.
+/// `above` is the folder at the top of what is being taken out and how deep below it `dir` is, none at
+/// the top itself: a folder [`DEEPEST`] down is moved up there, where the next look at it finds it.
+/// Whether it is gone from `dir`.
+fn take_out(
+    dir: &OwnedFd,
+    name: &CStr,
+    most: &mut usize,
+    above: Option<(&OwnedFd, usize)>,
+) -> bool {
     if *most == 0 {
         return false;
     }
     *most -= 1;
-    let is_a_folder = rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|stat| {
-        FileType::from_raw_mode(stat.st_mode as rustix::fs::RawMode) == FileType::Directory
-    });
-    if !is_a_folder {
+    let stat = rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW);
+    if !stat.is_ok_and(|stat| is_a_folder(&stat)) {
         return at::remove_file_in(dir, name).is_ok();
     }
-    if depth < DEEPEST
-        && let Ok(folder) = at::folder_in(dir, name)
+    if let Some((top, depth)) = above
+        && depth >= DEEPEST
     {
+        return rustix::fs::renameat(dir, name, top, format!("deep-{most}")).is_ok();
+    }
+    let folder = at::folder_in(dir, name).or_else(|_| {
+        // One shut to its owner, opened up where the system changes no link's target for it.
+        rustix::fs::chmodat(dir, name, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)?;
+        at::folder_in(dir, name)
+    });
+    if let Ok(folder) = folder {
+        let (top, depth) = above.unwrap_or((&folder, 0));
         while *most > 0 {
             let Ok(names) = names_in(&folder, (*most).min(TAKEN_OUT_AT_ONCE)) else {
                 break;
             };
             let mut some = false;
             for inner in &names {
-                some |= take_out(&folder, inner, most, depth + 1);
+                some |= take_out(&folder, inner, most, Some((top, depth + 1)));
             }
             if !some {
                 break;
@@ -590,14 +882,15 @@ fn take_out(dir: &OwnedFd, name: &str, most: &mut usize, depth: usize) -> bool {
     at::remove_empty_folder_in(dir, name).is_ok()
 }
 
-/// The claim line `seq`'s file `name` in the folder open at `folder` holds, checked against the
-/// keys in `keys`: `Ok(None)` for one still being written, which does not parse and was made
-/// within [`A_LINE_IS_WRITTEN_WITHIN`], and why it is no chat's line otherwise.
+/// The claim line `seq`'s file `name` in the folder open at `folder` holds, checked under the key of
+/// the start whose folder it is, `start`, and against the keys in `keys`: `Ok(None)` for one still
+/// being written, which does not parse and was made within [`A_LINE_IS_WRITTEN_WITHIN`], and why it is no chat's line otherwise.
 fn line_in(
     folder: &OwnedFd,
-    name: &str,
+    name: &CStr,
     seq: u64,
     keys: &Path,
+    start: &StartKey,
 ) -> Result<Option<VaultReadHereAsk>, &'static str> {
     // Never waited on, whatever it is: a pipe opens at once, and is no plain file.
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
@@ -618,8 +911,10 @@ fn line_in(
         .read_to_end(&mut bytes)
         .map_err(|_| "it could not be read")?;
     let Ok(kept) = serde_json::from_slice::<LineFile>(&bytes) else {
+        // By when it was made, where the disk says: a chat can touch a file for ever.
         let young = meta
-            .modified()
+            .created()
+            .or_else(|_| meta.modified())
             .ok()
             .and_then(|at| at.elapsed().ok())
             .is_some_and(|age| age < A_LINE_IS_WRITTEN_WITHIN);
@@ -631,6 +926,9 @@ fn line_in(
     };
     if kept.v != VERSION || kept.seq != seq {
         return Err("it is no read-here line of this build");
+    }
+    if !start.checks(seq, &kept.line, &kept.start) {
+        return Err("it was not signed by the start whose folder it is in");
     }
     let read: VaultReadHereAsk =
         serde_json::from_str(&kept.line).map_err(|_| "it holds no read-here line")?;

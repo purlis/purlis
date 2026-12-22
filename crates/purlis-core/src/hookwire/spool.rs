@@ -266,7 +266,8 @@ impl std::fmt::Debug for SpoolKey {
     }
 }
 
-fn mac_over(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+/// HMAC-SHA256 of `parts`, one after another, under `key`.
+pub(crate) fn mac_over(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     use hmac::{KeyInit, Mac};
     let mut mac =
         hmac::Hmac::<sha2::Sha256>::new_from_slice(key).expect("HMAC takes a key of any length");
@@ -1052,6 +1053,11 @@ pub fn checks_as(dir: &Path, chat: u32, seq: u64, id: &str, body: &str, mac: &st
         .filter(|held| held.chat == chat && held.id == id)
         .filter_map(|held| key_of(&held.key))
         .any(|key| key.checks(chat, seq, id, body, mac))
+}
+
+/// The chats `keys.json` in `dir` holds a key for: each may still have a line to be checked.
+pub fn chats_with_keys(dir: &Path) -> io::Result<Vec<u32>> {
+    Ok(read_keys(dir)?.keys.iter().map(|held| held.chat).collect())
 }
 
 /// The id of the key the host keeps for chat `chat` now, the last it issued it: `None` where it

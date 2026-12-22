@@ -4097,7 +4097,7 @@ fn a_read_here_folder_of_a_chat_that_ended_while_no_app_ran_goes_as_the_project_
     let made = |chat: &str| {
         let key = purlis_core::skillspan::PromptSalt::of_key(&"7a".repeat(32)).expect("a key");
         let folder = readherespool::ready(&spool, held.root(), chat, &key).expect("made");
-        readherespool::keep_started_as(&keys, &folder, Some("devops")).expect("kept");
+        readherespool::keep_started_as(&keys, &folder, &key, Some("devops")).expect("kept");
         folder
     };
     let (left, lately) = (

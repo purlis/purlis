@@ -2202,7 +2202,9 @@ fn a_sandboxed_chat_the_window_starts_is_given_its_own_read_here_folder_and_the_
     );
     crate::vaults::read_here_kept(&no_project(), &socket);
     assert!(folder.is_dir(), "it lives as long as its chat");
-    crate::vaults::read_here_ended(&no_project(), &socket, &id);
+    let folders = crate::vaults::read_here_folders(&no_project(), &id);
+    assert_eq!(folders, [name.to_string()]);
+    crate::vaults::read_here_ended(&no_project(), &socket, &folders);
     assert!(!folder.exists());
 }
 

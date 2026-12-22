@@ -261,6 +261,9 @@ struct Away {
     _data: tempfile::TempDir,
 }
 
+/// What chat 7's prompt key repeats.
+const PROMPT_KEY: &str = "9c";
+
 fn no_app_listening(root: &Path) -> Away {
     use crate::hookwire::{ChatToken, spool};
     use crate::secrets::readherespool;
@@ -272,7 +275,7 @@ fn no_app_listening(root: &Path) -> Away {
     spool::remember(&keys, 7, &token).unwrap();
     let data = tempfile::tempdir().unwrap();
     let spool = crate::hoststart::read_here_in(data.path());
-    let prompt_key = crate::skillspan::PromptSalt::of_key(&"9c".repeat(32));
+    let prompt_key = crate::skillspan::PromptSalt::of_key(&PROMPT_KEY.repeat(32));
     let folder = crate::hoststart::read_here_folder(
         Some(&spool),
         root,
@@ -293,6 +296,10 @@ fn no_app_listening(root: &Path) -> Away {
         (
             crate::hookwire::TOKEN_ENV.to_owned(),
             token.expose().to_owned(),
+        ),
+        (
+            crate::hookwire::PROMPT_KEY_ENV.to_owned(),
+            PROMPT_KEY.repeat(32),
         ),
         (
             crate::hookwire::READ_HERE_ENV.to_owned(),
@@ -372,6 +379,10 @@ fn a_line_the_session_host_hears_with_no_window_there_is_kept_as_one_nobody_hear
             Arc::new(AtomicBool::new(false)),
         );
         let mut env = host;
+        env.push((
+            crate::hookwire::PROMPT_KEY_ENV.to_owned(),
+            PROMPT_KEY.repeat(32),
+        ));
         env.push((
             crate::hookwire::READ_HERE_ENV.to_owned(),
             away.folder.display().to_string(),
@@ -491,6 +502,10 @@ fn an_app_that_listens_and_refuses_the_line_has_nothing_kept() {
         Arc::new(AtomicBool::new(false)),
     );
     let away = no_app_listening(project.path());
+    env.push((
+        crate::hookwire::PROMPT_KEY_ENV.to_owned(),
+        PROMPT_KEY.repeat(32),
+    ));
     env.push((
         crate::hookwire::READ_HERE_ENV.to_owned(),
         away.folder.display().to_string(),

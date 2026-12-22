@@ -388,11 +388,12 @@ pub struct Unheard {
     line: Option<Line>,
 }
 
-/// The line, the chat's token that signs it, and the folder it goes in.
+/// The line, the chat's token and prompt key that sign it, and the folder it goes in.
 #[cfg(unix)]
 struct Line {
     folder: PathBuf,
     token: crate::hookwire::ChatToken,
+    key: crate::skillspan::PromptSalt,
     read: crate::hookwire::VaultReadHereAsk,
 }
 
@@ -417,7 +418,7 @@ impl Drop for Unheard {
     /// is the command's, and nothing about it waits on the log.
     fn drop(&mut self) {
         if let Some(line) = self.line.take() {
-            let _ = super::readherespool::append(&line.folder, &line.token, &line.read);
+            let _ = super::readherespool::append(&line.folder, &line.token, &line.key, &line.read);
         }
     }
 }
@@ -484,11 +485,15 @@ pub(crate) fn read_here_where(
             // What it typed for a key may be a value: a file names only what was resolved.
             read.keys.clear();
             ReadHere::Unheard(Unheard {
-                line: folder.zip(token).map(|(folder, token)| Line {
-                    folder: PathBuf::from(folder),
-                    token,
-                    read,
-                }),
+                line: folder
+                    .zip(token)
+                    .zip(crate::skillspan::PromptSalt::read(&env))
+                    .map(|((folder, token), key)| Line {
+                        folder: PathBuf::from(folder),
+                        token,
+                        key,
+                        read,
+                    }),
             })
         }
         Ok(_) => ReadHere::Nobody,

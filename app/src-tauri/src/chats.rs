@@ -7064,7 +7064,7 @@ impl Chats {
         };
         // Its own read-here folder (#9961), as the host makes one for a start it composes.
         let read_here = sandbox
-            .filter(|_| !reattaching && !on_the_runner)
+            .filter(|applied| !reattaching && !on_the_runner && applied.keeps_reads_here())
             .and_then(|_| {
                 purlis_core::hoststart::read_here_folder(
                     self.kit(harness).read_here.as_deref(),

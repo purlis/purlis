@@ -5077,6 +5077,9 @@ pub struct Applied {
     /// What [`Self::answered`] found to say once about an older Claude Code, and the version it
     /// names, marked said once a tab shows it ([`older_shown`]).
     older: Option<(String, ClaudeCodeVersion)>,
+    /// The version its Claude Code answered ([`Self::answered`]); none until then, or where the
+    /// answer held none.
+    claude_code: Option<ClaudeCodeVersion>,
     /// The hosts its project or person listed that it was not given
     /// ([`Compiled::hosts_not_given`]).
     hosts_not_given: Vec<String>,
@@ -5099,6 +5102,13 @@ pub struct Applied {
 /// The first Claude Code whose sandbox takes a proxy's ports from `--settings` (#1665):
 /// `sandbox.network.httpProxyPort` and `socksProxyPort`.
 pub const CLAUDE_CODE_TAKES_PROXY_PORTS: (u32, u32, u32) = (2, 1, 285);
+
+/// **The newest Claude Code whose reading of a `denyWrite` glob was measured** (#9961): at the floor
+/// those globs are all that keeps a chat from writing in another's read-here folder
+/// ([`claude::Settings::spooling_reads_here`]), so a newer one is given no folder there and the whole
+/// spool stays denied ([`Applied::keeps_reads_here`]). Raised with the version purlis supports
+/// (`tests/fixtures/harness-versions/claude.txt`), whose own sandbox CI runs on those settings.
+pub const CLAUDE_CODE_GLOBS_MEASURED_ON: (u32, u32, u32) = (2, 1, 300);
 
 /// A Claude Code version, as `--version` answers it: (0, 0, 0) for an answer with none.
 pub type ClaudeCodeVersion = (u32, u32, u32);
@@ -5139,6 +5149,7 @@ impl Applied {
             return;
         }
         let version = program::claude_code_version(answer);
+        self.claude_code = version;
         self.through_proxy = version.is_some_and(|it| it >= CLAUDE_CODE_TAKES_PROXY_PORTS);
         self.older = None;
         if self.through_proxy {
@@ -5163,6 +5174,17 @@ impl Applied {
             ),
             key,
         ));
+    }
+
+    /// **Whether this chat may be given a read-here folder of its own** (#9961): not at the floor in
+    /// Claude Code's own sandbox on a version newer than [`CLAUDE_CODE_GLOBS_MEASURED_ON`], or one
+    /// that did not say which it is.
+    pub fn keeps_reads_here(&self) -> bool {
+        !matches!(*self.form, Form::ClaudeCode(_))
+            || self.level() != Level::Floor
+            || self
+                .claude_code
+                .is_some_and(|it| it <= CLAUDE_CODE_GLOBS_MEASURED_ON)
     }
 
     /// The sentence a chat on a Claude Code older than [`CLAUDE_CODE_TAKES_PROXY_PORTS`] says as
@@ -5604,6 +5626,7 @@ impl Applied {
         let at = &At {
             no_opt_out: locked.is_some(),
             cwd: Some(cwd),
+            read_here: at.read_here.filter(|_| self.keeps_reads_here()),
             ..*at
         };
         // A chat whose network goes through purlis's proxy is never started without it (#1665):
@@ -8415,6 +8438,7 @@ pub(crate) fn applied_of(
         // Claude Code on its own sandbox waits for its program's answer ([`Applied::answered`]).
         through_proxy: harness != Harness::ClaudeCode || wrapped,
         older: None,
+        claude_code: None,
         hosts_not_given: compiled.hosts_not_given.clone(),
         usual_folders: usual_home_folders(compiled.level, machine),
         forge_relative: forge_folders_relative(machine),
