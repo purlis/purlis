@@ -512,6 +512,12 @@ struct OnDisk {
     /// here, where no chat writes, never read from the clone's own refs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     upstream_fetched: Option<String>,
+    /// The name of the file this one took the place of because it could not be read (#10239),
+    /// beside this one as it was; the newest where there were several. What it held is not known,
+    /// a refusal of a persona's tool line among it, so while this is here a line with no answer
+    /// is never armed on another machine's word ([`answers_unread`]). Nothing takes it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answers_set_aside: Option<String>,
 }
 
 /// One dispatch grant that holds in one workspace only (#1505), as this file keeps it.
@@ -741,7 +747,7 @@ fn read(root: &Path) -> OnDisk {
 /// **Whether what this machine keeps for the project at `root` can be read**: for a judge that must
 /// not take an answer it cannot read as none given. No file yet, or no config home to keep one in,
 /// holds no answer and reads.
-pub fn reads(root: &Path) -> bool {
+fn reads(root: &Path) -> bool {
     let file = path(root);
     if file.as_os_str().is_empty() {
         return true;
@@ -752,6 +758,14 @@ pub fn reads(root: &Path) -> bool {
     }
 }
 
+/// **Whether answers were kept for the project at `root` that this machine cannot read** (#10239):
+/// its file does not read now, or a write set aside one that did not ([`write_new`]). Then a
+/// persona's tool line with no answer here may be one the person refused: it waits until it is
+/// answered here, and no desktop's word arms it ([`super::persona::tools_its_desktop_allowed`]).
+pub fn answers_unread(root: &Path) -> bool {
+    !reads(root) || read(root).answers_set_aside.is_some()
+}
+
 /// What a write keeps of this machine's file where the whole does not read (#5906): **the vault
 /// grants alone**, where they read on their own as [`try_granted_vaults`] reads them, so the next
 /// write never takes away a grant the window shows and `authorise` honours. Nothing else is kept:
@@ -760,16 +774,8 @@ pub fn reads(root: &Path) -> bool {
 /// back in force what the other kept out (review of #5934). The nevers an earlier build left are
 /// carried as before.
 fn salvaged(text: &str) -> OnDisk {
-    let whole = serde_json::from_str::<serde_json::Value>(text).ok();
-    // Said only of an object with a field off its shape: an empty or cut-short file starts again
-    // quietly, as it always did.
-    if whole.as_ref().is_some_and(serde_json::Value::is_object) {
-        tracing::warn!(
-            "purlis: this machine's sandbox file has a field off its shape; it starts again, \
-             keeping its vault grants"
-        );
-    }
-    let vaults_mine = whole
+    let vaults_mine = serde_json::from_str::<serde_json::Value>(text)
+        .ok()
         .and_then(|held| held.get("vaults_mine").cloned())
         .and_then(|grants| serde_json::from_value(grants).ok())
         .unwrap_or_default();
@@ -817,6 +823,12 @@ fn change_sealing(
 }
 
 /// [`change`] on `file`, which this machine keeps: its folder made `0700`.
+///
+/// **A file that cannot be read is set aside, never written over** (#10239): the bytes are not
+/// this shape, or this user may not read them. A new one starts in its place, so the count starts
+/// again rather than refusing every chat start that would add to it, with its vault grants kept
+/// (#5906) and the name of the file set aside in it ([`OnDisk::answers_set_aside`]). Any other
+/// failure to read, such as the disk's, writes nothing.
 fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io::Result<()> {
     let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
     #[cfg(unix)]
@@ -829,20 +841,93 @@ fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io
     }
     #[cfg(not(unix))]
     std::fs::create_dir_all(&dir)?;
-    update_kept(&dir, file, |now| {
-        // A file that is not this shape starts again, as [`read`] reads it: the count starts
-        // again rather than refusing every chat start that would add to it. Its vault grants are
-        // kept (#5906).
-        let mut held: OnDisk = match now {
-            Some(text) => serde_json::from_str(text).unwrap_or_else(|_| salvaged(text)),
-            None => OnDisk::default(),
-        };
-        how(&mut held)?;
-        serde_json::to_string_pretty(&held)
-            .map(|text| Some(format!("{text}\n")))
-            .map_err(io::Error::other)
-    })
-    .map(|_| ())
+    let _held = config_home().map(|home| crate::machine::Lock::named(&home, MACHINE_GRANTS_LOCK));
+    let (mut held, unread) = match std::fs::read(file) {
+        Ok(bytes) => {
+            // Bytes that are not text hold no vault grant that reads either.
+            let text = String::from_utf8(bytes).unwrap_or_default();
+            match serde_json::from_str::<OnDisk>(&text) {
+                Ok(held) => (held, false),
+                Err(_) => (salvaged(&text), true),
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (OnDisk::default(), false),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => (OnDisk::default(), true),
+        Err(e) => return Err(e),
+    };
+    how(&mut held)?;
+    if !unread {
+        return put(&dir, file, &held, crate::rewrite::Mode::Kept);
+    }
+    let aside = set_aside(file)?;
+    held.answers_set_aside = aside
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    // Private: the file it replaces may be one nobody can read, and its mode must not carry over.
+    if let Err(why) = put(&dir, file, &held, crate::rewrite::Mode::Private) {
+        put_back(&aside, file);
+        return Err(why);
+    }
+    tracing::warn!(
+        "purlis: this machine's sandbox file could not be read; it was set aside as {} and starts \
+         again, keeping the vault grants that read",
+        aside.display()
+    );
+    Ok(())
+}
+
+/// Writes `held` as `file` in `dir`, whole.
+fn put(dir: &Path, file: &Path, held: &OnDisk, mode: crate::rewrite::Mode) -> io::Result<()> {
+    let text = serde_json::to_string_pretty(held).map_err(io::Error::other)?;
+    crate::rewrite::replace(dir, file, format!("{text}\n").as_bytes(), mode)
+}
+
+/// How many names [`set_aside`] tries for files set aside in one second.
+const MOST_SET_ASIDE_A_SECOND: u32 = 100;
+
+/// **Gives `file` a second name beside it**, `<its name>.unread-<seconds since 1970>`, that no file
+/// has yet: the write that follows takes the first one away. On a file system with no second names
+/// it is moved there instead. Never over a file already set aside.
+fn set_aside(file: &Path) -> io::Result<PathBuf> {
+    let name = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    for nth in 1..=MOST_SET_ASIDE_A_SECOND {
+        let aside = file.with_file_name(if nth == 1 {
+            format!("{name}.unread-{at}")
+        } else {
+            format!("{name}.unread-{at}-{nth}")
+        });
+        // Asked first, since a move takes the place of a file already there. Every writer holds
+        // the lock, so none is made in between.
+        if std::fs::symlink_metadata(&aside).is_ok() {
+            continue;
+        }
+        if std::fs::hard_link(file, &aside).is_err() {
+            std::fs::rename(file, &aside)?;
+        }
+        return Ok(aside);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "purlis found no free name to set this machine's sandbox file aside under",
+    ))
+}
+
+/// Undoes [`set_aside`] where the new file was not written: `file` is as it was.
+fn put_back(aside: &Path, file: &Path) {
+    let undone = if std::fs::symlink_metadata(file).is_ok() {
+        std::fs::remove_file(aside)
+    } else {
+        std::fs::rename(aside, file)
+    };
+    if let Err(why) = undone {
+        tracing::warn!("purlis: {} was not put back ({why})", aside.display());
+    }
 }
 
 // ---- the one-time offer ----------------------------------------------------------------------

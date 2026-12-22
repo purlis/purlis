@@ -874,9 +874,10 @@ impl DesktopAllowed {
 /// can answer an Allow. Where the word names lines, it names each line whose digest here it holds:
 /// one declared otherwise here than there is not named. Where it is the whole list's digest alone,
 /// as from a desktop before 1.122, it names every line where that is the digest of the list as
-/// read here, and none otherwise. A line a policy locks is never armed. Where the answers kept on
-/// this machine cannot be read ([`super::local::reads`]), a line with no answer is not known from
-/// one refused, so the word is not taken. Its tools alone: its hosts
+/// read here, and none otherwise. A line a policy locks is never armed. Where answers kept on
+/// this machine cannot be read, or could not be and were set aside
+/// ([`super::local::answers_unread`]), a line with no answer is not known from one refused, so the
+/// word is not taken, until the line is answered here. Its tools alone: its hosts
 /// stay [`in_force_here`]'s, which this never widens. Nothing of the word is kept. A tool armed by
 /// it is still sent nothing unless the desktop's gate passes and the person allows that run.
 pub fn tools_its_desktop_allowed(
@@ -889,9 +890,9 @@ pub fn tools_its_desktop_allowed(
     let Some(shown) = arming(root, personas, persona, locks, true) else {
         return Vec::new();
     };
-    let reads = super::local::reads(root);
+    let unread = super::local::answers_unread(root);
     let named = |line: &Line| match (&said.lines, &said.whole) {
-        _ if !reads => false,
+        _ if unread => false,
         (Some(lines), _) => lines.contains(&line.digest),
         (None, Some(whole)) => *whole == shown.digest,
         (None, None) => false,
