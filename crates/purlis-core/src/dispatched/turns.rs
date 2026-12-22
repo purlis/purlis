@@ -501,8 +501,8 @@ impl Taken {
                 .held
                 .into_iter()
                 .map(|(entry, cut_under)| {
-                    let kind = entry.kind;
-                    let vouched = cut_under.is_none_or(|under| under <= generation());
+                    let kind = entry.kind.masked();
+                    let vouched = cut_under.is_none_or(|under| under == generation());
                     Entry {
                         kind: if vouched { kind } else { Kind::Withheld },
                         ..entry
@@ -771,11 +771,11 @@ impl Turns {
         let mut left = most_bytes;
         let mut fits = |at: &usize| {
             let bytes = ring.held[*at].entry.kind.clone().bytes();
-            let fits = bytes <= left || most_bytes == PAGE_MOST_BYTES;
+            let fits = bytes <= left;
             left = left.saturating_sub(bytes);
             fits
         };
-        let (first, last) = if matches!(page, Page::After(0)) {
+        let (first, last) = if matches!(page, Page::After(_)) {
             let taken = (from..to).take(most_entries).take_while(&mut fits).count();
             (from, from + taken)
         } else {
@@ -792,7 +792,7 @@ impl Turns {
                 .range(first..last)
                 .map(|held| (held.entry.clone(), held.cut_under))
                 .collect(),
-            older_held: first > 100,
+            older_held: first > 0,
             from_start: !ring.dropped,
         })
     }

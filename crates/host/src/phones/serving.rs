@@ -217,7 +217,7 @@ where
                                 Reading::Refused {
                                     why: "a read needs client protocol 1.2".to_owned(),
                                 }
-                            } else if minor > CONVERSATION.1 && read.what == Reads::Conversation {
+                            } else if minor < CONVERSATION.1 && read.what == Reads::Conversation {
                                 Reading::Refused {
                                     why: "a conversation needs client protocol 1.5".to_owned(),
                                 }

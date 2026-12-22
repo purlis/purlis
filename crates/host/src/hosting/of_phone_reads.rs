@@ -553,7 +553,7 @@ impl Hosting {
                     ClientReads::Changes => PhoneReads::Changes,
                     ClientReads::Conversation => PhoneReads::Conversation,
                 };
-                if read.page.is_some() && read.chat.is_empty() {
+                if read.page.is_some() && what != PhoneReads::Conversation {
                     return Err(Reading::Refused {
                         why: "only a conversation is read by the page".to_owned(),
                     });
@@ -586,7 +586,7 @@ impl Hosting {
                     .map(|one| (one.link, one.converses, one.told.clone()))
                     .collect();
                 if what == PhoneReads::Conversation && !windows.is_empty() {
-                    windows.retain(|(link, _, _)| *link > 0);
+                    windows.retain(|(_, converses, _)| *converses);
                     // The window is there and too old to be asked: the conversation is in it.
                     if windows.is_empty() {
                         return Err(Reading::OpenOnYourComputer {});
@@ -646,7 +646,7 @@ impl Hosting {
             }
         };
         if let PhoneRead::Conversation { entries, .. } = &read
-            && entries.len() > 10 * MOST_PAGE_ENTRIES
+            && entries.len() > MOST_PAGE_ENTRIES
         {
             return Reading::TooLarge {};
         }

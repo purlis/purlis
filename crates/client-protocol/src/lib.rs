@@ -170,8 +170,8 @@ fn entries_known<'de, D: serde::Deserializer<'de>>(said: D) -> Result<Vec<EntryS
     let said = Vec::<serde_json::Value>::deserialize(said)?;
     Ok(said
         .into_iter()
-        .map(|one| serde_json::from_value(one).map_err(serde::de::Error::custom))
-        .collect::<Result<_, _>>()?)
+        .filter_map(|one| serde_json::from_value(one).ok())
+        .collect())
 }
 
 /// **One entry of a conversation** (1.5): what the home heard, as itself and not as any
@@ -368,7 +368,8 @@ impl FromHome {
             }
             // Refused before it is read (the home's serving), and never sent if it came so far.
             Self::ReadAnswer { id, read }
-                if minor < 1 && matches!(*read, Reading::Shown(ReadShown::Conversation { .. })) =>
+                if minor < CONVERSATION.1
+                    && matches!(*read, Reading::Shown(ReadShown::Conversation { .. })) =>
             {
                 Self::ReadAnswer {
                     id,

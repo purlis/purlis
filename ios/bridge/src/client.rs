@@ -732,7 +732,7 @@ impl State {
         // A home before 1.5 cannot read the frame at all, and would end the link.
         let since = match what {
             Reads::Report | Reads::Changes => protocol::READS,
-            Reads::Conversation => protocol::READS,
+            Reads::Conversation => protocol::CONVERSATION,
         };
         if (protocol::VERSION.0, connection.minor) < since {
             return Err(open_on_your_computer());

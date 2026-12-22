@@ -518,7 +518,7 @@ fn not_read(how: Option<&HowItRuns>, run: &str) -> Option<PhoneRead> {
         Some(how) if how.run.as_deref() == Some(run) => how,
         _ => return Some(PhoneRead::Gone {}),
     };
-    (!forphone::may_read(how, run) && !how.sandboxed).then_some(PhoneRead::OpenOnYourComputer {})
+    (!forphone::may_read(how, run)).then_some(PhoneRead::OpenOnYourComputer {})
 }
 
 /// **The page `page` of what this process heard of chat `chat` in its run `run`**: none where it
