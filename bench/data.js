@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797921837393,
+  "lastUpdate": 1797924992091,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83454,6 +83454,48 @@ window.BENCHMARK_DATA = {
             "value": 102.109798,
             "unit": "ms",
             "extra": "median of 5 runs: 101.564, 101.738, 102.110, 102.388, 102.792 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "90fa36f66bc1e4940dd972e18be3a0169c230142",
+          "message": "Settings from tab windows: wait for a dialog, never close, Back raises; your theme over the window (#10007) (#10212)\n\n* Settings from a tab window waits for a dialog in the holder, never closes, Back raises the chat's tab window (#10007)\n\nA holder ask made while something is open over the project's window now\nshows Settings once it is closed, however long that takes. Pinned: a\nsecond ask from a tab window keeps Settings shown, and Back from a chat\nin a tab window raises that tab window through press_elsewhere.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1KPBR8FB6VW1SQC25CCM4\nPurlis-Persona: steward\n\n* While Settings shows, the window is drawn in your own theme (#10007)\n\nThe window's theme choice moves into useWindowTheme (windowTheme.ts):\nthe project in front's theme, or, while Settings covers the window, the\nperson's own, as with no project in front. A story pictures Settings,\nthe title bar and the rail under a project's pick, in the cell's theme.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1KPBR8FB6VW1SQC25CCM4\nPurlis-Persona: steward\n\n* Review round: a plain ⌘, from a tab window keeps what Settings shows; the workspace tint is off while it shows (#10007)\n\nFrom the two-axis review: a second ask with no link and no origin\nraises the holder and changes nothing, so Back to a chat stays (story\n69). The workspace colour comes off the window's accent while Settings\nshows (story 27: the whole window in your theme). The ⌘, test now checks\nthe same region stays, the hook's condition reads plainly, a comment is\nrewrapped, and the story's empty extension set is named for what it is.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1KPBR8FB6VW1SQC25CCM4\nPurlis-Persona: steward\n\n* Review round: a tab window's ⌘, shows its own project's Settings; the unread extensions notice stays while Settings shows (#10007)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAD5ZPR38FDD0MS1CXCW0GYP\nPurlis-Persona: steward\n\n* The CoverTheme story's core answers the project's settings, so its page is drawn (#10007)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAD5ZPR38FDD0MS1CXCW0GYP\nPurlis-Persona: steward\n\n* The CoverTheme story names the project's files as purlis does (#10007)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAD5ZPR38FDD0MS1CXCW0GYP\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image\n\nBy the update-baselines label (.github/workflows/stories-baselines.yml).\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-22T06:52:33Z",
+          "tree_id": "b53ef2614232267f5ccd62af979d1434bd58e99d",
+          "url": "https://github.com/purlis/purlis/commit/90fa36f66bc1e4940dd972e18be3a0169c230142"
+        },
+        "date": 1797924973689,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.575728,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.565, 0.567, 0.576, 0.584, 0.587 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.364365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.234, 16.244, 16.364, 16.426, 16.501 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.805856,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.938, 101.526, 101.806, 101.889, 104.022 ms"
           }
         ]
       }
