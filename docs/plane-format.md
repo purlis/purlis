@@ -9066,7 +9066,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   an app that is gone (`kill(pid, 0)` says no such process; a pid this process may not signal, or cannot see, counts as running) are removed, never a link's target and never a
   name this does not make. **purlis only.**
 - **Tier:** Machine, device-bound, transient — it lasts as long as the run; the app sweeps it.
-- **Written by:** `forgeroute::ForgeRoutes::start` makes the folder and removes it
+- **Written by:** `forgeroute::ForgeRoutes::start_scoped`, which `ForgeRoutes::guard` and a
+  runner's forward start a route through, makes the folder, and the route's end removes it
   (`app/src-tauri/src/forgeroute/`); the listener binds the socket and writes the CA in it.
 - **Git:** not in a repository.
 
