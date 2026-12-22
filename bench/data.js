@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797974668902,
+  "lastUpdate": 1797975213300,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84000,6 +84000,48 @@ window.BENCHMARK_DATA = {
             "value": 101.736943,
             "unit": "ms",
             "extra": "median of 5 runs: 100.588, 101.489, 101.737, 102.508, 102.659 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0c26b25fe6d4ce446735aec8ac3f63f00048c73e",
+          "message": "The guards' kept readings replay every reading's report on a hit (#10072) (#10229)\n\n* Guard oracle: the whole-list marker (#10072)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAENNFDT85YWEFPAMBEWCJNY\nPurlis-Persona: steward\n\n* Tests: the guards' kept readings replay every reading's report on a hit (#10072)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAENNFDT85YWEFPAMBEWCJNY\nPurlis-Persona: steward\n\n* The guards' kept readings replay every reading's report on a hit (#10072)\n\nMet, what a kept reading keeps of its reports, holds a word split inside its braces too: met_within measures it on a fresh reading and Met::report reports it on a hit. The floor's own split field is gone, since Met holds it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAENNFDT85YWEFPAMBEWCJNY\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (#10072)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAENNFDT85YWEFPAMBEWCJNY\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker, for the layout's kept report (#10072)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAENNFDT85YWEFPAMBEWCJNY\nPurlis-Persona: steward\n\n* Tests: a kept layout reports why a text was not read whole, and hits are counted (#10072)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAENNFDT85YWEFPAMBEWCJNY\nPurlis-Persona: steward\n\n* A kept heredoc layout reports why a text was not read whole (#10072)\n\nThe layout keeps the reason, as the segment readings do, in place of a yes or no, so a hit reports the same one as the first reading.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAENNFDT85YWEFPAMBEWCJNY\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker, the layout's list is green (#10072)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAENNFDT85YWEFPAMBEWCJNY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T20:44:07Z",
+          "tree_id": "857d0a5d524522ab016e437545ce58617ba37444",
+          "url": "https://github.com/purlis/purlis/commit/0c26b25fe6d4ce446735aec8ac3f63f00048c73e"
+        },
+        "date": 1797975201112,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.560654,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.544, 0.550, 0.561, 0.576, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.627627,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.519, 16.584, 16.628, 16.642, 16.684 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.793093,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.126, 102.616, 102.793, 103.443, 103.465 ms"
           }
         ]
       }
