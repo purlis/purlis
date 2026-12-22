@@ -474,7 +474,7 @@ export function personaSaid(one: PersonaHosts): string {
  *  (#10139). */
 function PersonaHostsAllow({
   plane,
-  one,
+  one: read,
   ids,
   hostsLocked,
 }: {
@@ -484,6 +484,10 @@ function PersonaHostsAllow({
   hostsLocked: boolean;
 }) {
   const [said, setSaid] = useState<string>();
+  // What the core said of the persona after a press here, until the page reads it again: the page
+  // reads the sandbox once, so without this a line pressed would stand as it did (#10177).
+  const [pressed, setPressed] = useState<{ read: PersonaHosts; now: PersonaHosts }>();
+  const one = pressed?.read === read ? pressed.now : read;
   // Nothing an Allow would allow (a policy locks it all, #10177): none is offered.
   const asks = hasAnyToAllow(one, hostsLocked);
   return (
@@ -515,6 +519,8 @@ function PersonaHostsAllow({
         hostsLocked={hostsLocked}
         revoke
         onPressed={(now) => {
+          const mine = now.persona_hosts.find((other) => other.persona === read.persona);
+          if (mine !== undefined) setPressed({ read, now: mine });
           wroteThrough(READS.sandboxState(plane), now);
           sandboxCommandReturned();
         }}

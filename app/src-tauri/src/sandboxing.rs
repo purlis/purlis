@@ -596,7 +596,9 @@ impl From<sandbox::persona::LineState> for PersonaLineState {
 pub enum PersonaHostsHeld {
     /// The hosts the persona lists now.
     AsListed,
-    /// Other hosts than it lists now.
+    /// The hosts it lists now, before it became the project's default persona or stopped being it.
+    DefaultChanged,
+    /// Not the list as it is now: the project's file changed since, or a policy had narrowed it.
     OfAnotherList,
 }
 
@@ -605,6 +607,7 @@ impl From<sandbox::persona::HostsHeld> for PersonaHostsHeld {
         use sandbox::persona::HostsHeld;
         match held {
             HostsHeld::AsListed => Self::AsListed,
+            HostsHeld::DefaultChanged => Self::DefaultChanged,
             HostsHeld::OfAnotherList => Self::OfAnotherList,
         }
     }
@@ -616,8 +619,10 @@ fn hosts_said(one: &sandbox::persona::Shown) -> String {
     use sandbox::persona::HostsHeld;
     match one.hosts_held {
         None => hosts_and_tools(&one.hosts, &[]),
-        Some(HostsHeld::AsListed) => hosts_and_tools(&one.listed, &[]),
-        Some(HostsHeld::OfAnotherList) => "another list of hosts".to_owned(),
+        Some(HostsHeld::AsListed | HostsHeld::DefaultChanged) => hosts_and_tools(&one.listed, &[]),
+        Some(HostsHeld::OfAnotherList) => {
+            "a list of hosts that is not the one listed now".to_owned()
+        }
     }
 }
 
@@ -1536,8 +1541,8 @@ pub(crate) fn press_line(
 }
 
 /// **Records that `persona`'s hosts were allowed at `at`, or forgets it once they are revoked**
-/// (`None`, #10177), for the Allowed list. A tool line's own state holds its time. One that cannot be written only
-/// loses the "when": the press stands, and is audited.
+/// (`None`, #10177), for the Allowed list. A tool line's own state holds its time. One that cannot
+/// be written only loses the "when": the press stands, and is audited.
 fn hosts_pressed(root: &std::path::Path, persona: &str, at: Option<u64>) {
     let level = sandbox::grant::Level::You.word();
     let told = if let Some(at) = at {
@@ -3277,6 +3282,7 @@ fn grants_of(
     browsers: &crate::chatbrowsers::ChatBrowsers,
 ) -> Vec<SandboxGrant> {
     use sandbox::grant::Level;
+    use sandbox::persona::HostsHeld;
     let made = sandbox::local::made(root);
     let when = |what: GrantWhat, target: &str, level: Level| {
         made.iter()
@@ -3452,7 +3458,13 @@ fn grants_of(
                      you allow it again"
                         .to_owned()
                 }),
-                for_no_persona: hosts_in_force && now.is_some_and(|one| one.default),
+                // Every chat that names no persona too, where the Allow was given for them.
+                for_no_persona: now.is_some_and(|one| match one.hosts_held {
+                    None => hosts_in_force && one.default,
+                    Some(HostsHeld::AsListed) => one.default,
+                    Some(HostsHeld::DefaultChanged) => !one.default,
+                    Some(HostsHeld::OfAnotherList) => false,
+                }),
                 persona: Some(kept.persona.clone()),
                 locked: hosts_held,
                 ..row(
@@ -3874,21 +3886,29 @@ fn revoke_persona(root: &std::path::Path, persona: &str, audit: Audit<'_>) -> Re
     {
         return Err(gone());
     }
+    let shown = sandbox::persona::shown(root)
+        .into_iter()
+        .find(|one| one.persona == persona);
+    // With the hosts it was given for, as Revoke in Settings is (#10177). The persona alone where
+    // they are not the ones listed now, or it lists none.
+    let target = shown
+        .as_ref()
+        .filter(|one| one.standing != sandbox::persona::Standing::Waiting)
+        .map(hosts_said)
+        .filter(|hosts| !hosts.is_empty())
+        .map_or_else(|| persona.to_owned(), |hosts| format!("{persona}: {hosts}"));
     audit(
         None,
         &sandbox::grant::Audited {
             granted: false,
             what: sandbox::local::PERSONA_HOSTS,
-            target: persona,
+            target: &target,
             level: sandbox::grant::Level::You,
         },
     )?;
     // Its hosts alone, where the persona is still listed: each tool line has its own row and
     // its own Revoke (#10139). Gone from the project, everything kept for it goes.
-    if let Some(shown) = sandbox::persona::shown(root)
-        .into_iter()
-        .find(|one| one.persona == persona)
-    {
+    if let Some(shown) = shown {
         sandbox::persona::keep_hosts(root, &shown, "", false)?;
         return sandbox::local::forget_made(
             root,

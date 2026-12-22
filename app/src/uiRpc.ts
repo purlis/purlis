@@ -11724,7 +11724,9 @@ export type PersonaHosts = {
 export type PersonaHostsHeld = 
 /**  The hosts the persona lists now. */
 "as-listed" | 
-/**  Other hosts than it lists now. */
+/**  The hosts it lists now, before it became the project's default persona or stopped being it. */
+"default-changed" | 
+/**  Not the list as it is now: the project's file changed since, or a policy had narrowed it. */
 "of-another-list";
 
 /**

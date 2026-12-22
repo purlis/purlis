@@ -7324,9 +7324,9 @@ down rather than read off the code.
   true` refused, bound to the SHA-256 of the line `purlis persona tool line 1`, the default line,
   then the tool whole as above. A line with no entry, or whose digest no longer matches, waits;
   only allowed lines are armed. `at` is when the line was pressed, in seconds since 1970, for the
-  Allowed list alone: it decides nothing (#10177). An entry without `lines` is the shape before, read as every line
-  allowed while its one digest matches, and written back by line. A grant made here is also listed in
-  `granted` with `"what": "persona-hosts"` and `"target": "<persona>"`;
+  Allowed list alone: it decides nothing (#10177). An entry without `lines` is the shape before,
+  read as every line allowed while its one digest matches, and written back by line. A grant made
+  here is also listed in `granted` with `"what": "persona-hosts"` and `"target": "<persona>"`;
   `dispatch_seen` — the project's `[dispatch.grants]` pairs someone at this machine allowed,
   each as `<asking> -> <target>`, absent before the first. **Only a pair in both the committed
   file and this list is in force here.** Accept on the Notice that says a grant arrived, Accept

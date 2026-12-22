@@ -648,26 +648,34 @@ fn kept_line(
 }
 
 /// **The Allow of `persona`'s hosts kept here that a policy holds back whole** (#10177): one of
-/// some hosts, not marked changed, and whether it is of the hosts `grants` lists now. The caller
-/// has found that the persona lists hosts and a chat would reach none of them. It arms nothing
-/// while the policy stands.
+/// some hosts, not marked changed, and how it stands to the hosts it lists now (`listed`; `tools`
+/// are its lines). The caller has found that it lists hosts and a chat would reach none of them.
+/// It arms nothing while the policy stands.
+///
+/// Only a digest is kept, and whether the persona was the project's default is part of it. So it
+/// is looked for under either answer: an Allow of no hosts never becomes one of some, and the
+/// same hosts are never said to be others, because the default persona changed.
 fn hosts_allow_kept(
     root: &Path,
     persona: &str,
-    grants: &Grants,
+    listed: &[Host],
+    tools: &[super::tools::Tool],
     default: bool,
 ) -> Option<HostsHeld> {
     let kept = super::local::allowed_persona_hosts(root)
         .into_iter()
         .find(|one| one.persona == persona)?;
-    if kept.changed || kept.digest.is_empty() || kept.digest == digest(&[], default) {
+    // An Allow kept before lines had their own is of its hosts and tools together.
+    let is_of = |hosts: &[Host], default: bool| {
+        kept.digest == digest(hosts, default) || kept.digest == digest_of(hosts, tools, default)
+    };
+    if kept.changed || kept.digest.is_empty() || is_of(&[], default) || is_of(&[], !default) {
         return None;
     }
-    // An Allow kept before lines had their own is of its hosts and tools together.
-    let as_listed = kept.digest == digest(&grants.hosts, default)
-        || kept.digest == digest_of(&grants.hosts, &grants.tools, default);
-    Some(if as_listed {
+    Some(if is_of(listed, default) {
         HostsHeld::AsListed
+    } else if is_of(listed, !default) {
+        HostsHeld::DefaultChanged
     } else {
         HostsHeld::OfAnotherList
     })
@@ -704,7 +712,7 @@ pub fn arming(
         default,
         judged && asked,
     );
-    let lines = grants
+    let lines: Vec<Line> = grants
         .tools
         .iter()
         .filter_map(|tool| {
@@ -727,7 +735,10 @@ pub fn arming(
         })
         .collect();
     let hosts_held = (hosts.is_empty() && !grants.hosts.is_empty())
-        .then(|| hosts_allow_kept(root, persona, grants, default))
+        .then(|| {
+            let tools: Vec<_> = lines.iter().map(|line| line.tool.clone()).collect();
+            hosts_allow_kept(root, persona, &grants.hosts, &tools, default)
+        })
         .flatten();
     Some(Shown {
         persona: persona.to_owned(),
@@ -1162,6 +1173,20 @@ pub fn keep_hosts(
     allow: bool,
 ) -> Result<(), String> {
     check_hosts(shown, digest_shown, allow)?;
+    if !allow && shown.hosts_held == Some(HostsHeld::AsListed) {
+        // One kept before lines had their own, which no start judged under a policy that locks
+        // it whole: its tool lines are written as their own first, so only the hosts go.
+        let tools: Vec<_> = shown.lines.iter().map(|line| line.tool.clone()).collect();
+        carry_over(
+            root,
+            &shown.persona,
+            &digest_of(&shown.listed, &tools, shown.default),
+            &shown.listed,
+            &tools,
+            shown.default,
+        )
+        .map_err(|why| format!("purlis could not keep it, so nothing changed: {why}"))?;
+    }
     let hosts = if allow {
         (digest(&shown.hosts, shown.default), false)
     } else {
@@ -1275,7 +1300,12 @@ pub struct Shown {
 pub enum HostsHeld {
     /// The hosts the persona lists now.
     AsListed,
-    /// Other hosts than it lists now: an Allow keeps only a digest, so which is not known.
+    /// The hosts it lists now, and since then it became the project's default persona or stopped
+    /// being it, so an Allow of them is of other chats too ([`Shown::default`] says which now).
+    DefaultChanged,
+    /// Not the list as it is now: the project's file changed since, or a policy let only some of
+    /// it through then. An Allow keeps only a digest, so which it was, and of which hosts, is not
+    /// known.
     OfAnotherList,
 }
 

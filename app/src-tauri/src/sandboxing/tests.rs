@@ -4595,3 +4595,27 @@ fn locked_hosts_allowed_while_a_policy_narrowed_them_are_said_as_not_the_list_no
         "devops: a list of hosts that is not the one listed now"
     );
 }
+
+/// A default persona's locked hosts still say that every chat naming no persona was allowed them
+/// too, as before the lock and as a locked tool line does (#10177), whichever persona is the
+/// default now.
+#[test]
+fn a_default_persona_s_locked_hosts_say_who_else_they_were_allowed_for() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    two_hosts_of_devops(root, true);
+    allow_the_hosts_of_devops(root);
+    let _under = Under::policy(NO_PERSONA_HOSTS);
+    let chats = crate::chats::Chats::new();
+    let browsers = crate::chatbrowsers::ChatBrowsers::default();
+    let for_no_persona = || {
+        grants_of(root, &chats, &browsers)
+            .into_iter()
+            .find(|one| one.what == GrantWhat::PersonaHosts)
+            .expect("the row stays")
+            .for_no_persona
+    };
+    assert!(for_no_persona());
+    two_hosts_of_devops(root, false);
+    assert!(for_no_persona(), "the Allow was given for them");
+}

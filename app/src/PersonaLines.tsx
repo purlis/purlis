@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   commands,
   type PersonaHosts,
@@ -45,6 +45,27 @@ export async function pressPersonaLine(
   }
 }
 
+/** Which Allow of `one`'s hosts is kept while a policy locks them all out (#10177): of the hosts
+ *  listed now, or why not. What is kept is a digest, so a list that differs has two reasons. */
+function heldSaid(one: PersonaHosts): string {
+  if (one.hosts_held === "as-listed") return "Your Allow is kept.";
+  if (one.hosts_held === "default-changed")
+    return one.default
+      ? `Your Allow is kept, from before ${one.persona} became this project's default persona.`
+      : `Your Allow is kept, from when ${one.persona} was this project's default persona.`;
+  return "Your Allow is kept, for a different list: the project's file changed since, or a policy had narrowed it.";
+}
+
+/** What a press that was kept did, as Settings says it: `tool` is null for the hosts. */
+function pressSaid(persona: string, tool: string | null, how: PersonaLinePress): string {
+  const what = `${persona}'s ${tool ?? "hosts"}`;
+  if (how === "allow") return `You allowed ${what} on this machine.`;
+  if (how === "refuse") return `You refused ${what} on this machine.`;
+  return tool === null
+    ? `You took back your Allow of ${what} on this machine.`
+    : `You took back your answer on ${what} on this machine.`;
+}
+
 /**
  * **A persona's hosts and each of its tool lines, each answered on its own** (#10139, spec
  * #10133): the arrival Notice and Settings › Sandbox draw the same rows. Hosts keep one Allow.
@@ -55,7 +76,8 @@ export async function pressPersonaLine(
  *
  * Hosts a policy locks out whole, whose Allow is still kept, keep their row in Settings with
  * Revoke alone (#10177). Why a press changed nothing is announced, in the notice family's live
- * message, which stands from the start so its words are read as they come.
+ * message, which stands from the start so its words are read as they come. In Settings, what a
+ * press did is announced there too, and stays once its row has gone.
  */
 export function PersonaLines({
   plane,
@@ -74,12 +96,25 @@ export function PersonaLines({
   onPressed: (state: SandboxState) => void;
 }) {
   const [said, setSaid] = useState<string>();
+  /** How many presses here were kept. */
+  const [kept, setKept] = useState(0);
+  const holder = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The button pressed goes with what it answered, and the keyboard's place with it: the rows
+    // take it, so Tab goes on from here (#10177). Never from something else that has it.
+    if (kept > 0 && (document.activeElement ?? document.body) === document.body)
+      holder.current?.focus();
+  }, [kept]);
   const press = (tool: string | null, digest: string, how: PersonaLinePress) => {
     // Taken off first, so the same words said twice are a change, and are read twice.
     setSaid(undefined);
     void pressPersonaLine(plane, one.persona, tool, digest, how).then((answer) => {
       if ("state" in answer) {
         onPressed(answer.state);
+        if (revoke) {
+          setSaid(pressSaid(one.persona, tool, how));
+          setKept((n) => n + 1);
+        }
         return;
       }
       setSaid(answer.refused);
@@ -89,91 +124,95 @@ export function PersonaLines({
   const hostsDigest = one.hosts_digest ?? "";
   const held = revoke && one.hosts_held != null;
   const lines = one.lines ?? [];
-  if (!hosts && !held && lines.length === 0) return null;
+  const rows = hosts || held || lines.length > 0;
+  // What the last press did outlives the row it took away.
+  if (!rows && said === undefined) return null;
   return (
-    <>
-      <ul aria-label={`${one.persona}'s hosts and tools, one by one`}>
-        {hosts && (
-          <li>
-            <span>
-              {/* Punctuated as each tool line is (#10157). */}
-              {`Hosts: ${listedHosts(one.reached)}. ${STATE_SAID[one.hosts_allowed ? "allowed" : "waiting"]}.`}
-            </span>
-            <ButtonRow size="sm">
-              {!one.hosts_allowed && (
-                <Button
-                  variant="grants"
-                  aria-label={`Allow ${one.persona}'s hosts`}
-                  onPress={() => press(null, hostsDigest, "allow")}
-                >
-                  Allow
-                </Button>
-              )}
-              {one.hosts_allowed && revoke && (
+    <div ref={holder} role="group" tabIndex={-1} aria-label={`${one.persona}'s hosts and tools`}>
+      {rows && (
+        <ul aria-label={`${one.persona}'s hosts and tools, one by one`}>
+          {hosts && (
+            <li>
+              <span>
+                {/* Punctuated as each tool line is (#10157). */}
+                {`Hosts: ${listedHosts(one.reached)}. ${STATE_SAID[one.hosts_allowed ? "allowed" : "waiting"]}.`}
+              </span>
+              <ButtonRow size="sm">
+                {!one.hosts_allowed && (
+                  <Button
+                    variant="grants"
+                    aria-label={`Allow ${one.persona}'s hosts`}
+                    onPress={() => press(null, hostsDigest, "allow")}
+                  >
+                    Allow
+                  </Button>
+                )}
+                {one.hosts_allowed && revoke && (
+                  <Button
+                    aria-label={`Revoke ${one.persona}'s hosts`}
+                    onPress={() => press(null, hostsDigest, "revoke")}
+                  >
+                    Revoke
+                  </Button>
+                )}
+              </ButtonRow>
+            </li>
+          )}
+          {held && (
+            <li>
+              <span>{`Hosts: ${listedHosts(one.hosts)}. Locked by policy: no chat reaches them. ${heldSaid(one)}`}</span>
+              <ButtonRow size="sm">
                 <Button
                   aria-label={`Revoke ${one.persona}'s hosts`}
-                  onPress={() => press(null, hostsDigest, "revoke")}
+                  onPress={() => press(null, "", "revoke")}
                 >
                   Revoke
                 </Button>
-              )}
-            </ButtonRow>
-          </li>
-        )}
-        {held && (
-          <li>
-            <span>{`Hosts: ${listedHosts(one.hosts)}. Locked by policy: no chat reaches them. ${one.hosts_held === "as-listed" ? "Your Allow is kept" : "Your Allow of another list is kept"}.`}</span>
-            <ButtonRow size="sm">
-              <Button
-                aria-label={`Revoke ${one.persona}'s hosts`}
-                onPress={() => press(null, "", "revoke")}
-              >
-                Revoke
-              </Button>
-            </ButtonRow>
-          </li>
-        )}
-        {lines.map((line) => (
-          <li key={line.name}>
-            <span>
-              <code className="ui-text-code">{line.line}</code>
-              {`. ${STATE_SAID[line.state]}.`}
-              {/* T-4: the core's sentence for this line's general-purpose program. */}
-              {line.caution ? ` ${line.caution}` : ""}
-            </span>
-            <ButtonRow size="sm">
-              {(line.state === "waiting" || (revoke && line.state === "refused")) && (
-                <Button
-                  variant="grants"
-                  aria-label={`Allow ${one.persona}'s ${line.name}`}
-                  onPress={() => press(line.name, line.digest, "allow")}
-                >
-                  Allow
-                </Button>
-              )}
-              {(line.state === "waiting" || (revoke && line.state === "allowed")) && (
-                <Button
-                  aria-label={`Refuse ${one.persona}'s ${line.name}`}
-                  onPress={() => press(line.name, line.digest, "refuse")}
-                >
-                  Refuse
-                </Button>
-              )}
-              {revoke && (line.state === "allowed" || line.state === "refused") && (
-                <Button
-                  aria-label={`Revoke ${one.persona}'s ${line.name}`}
-                  onPress={() => press(line.name, line.digest, "revoke")}
-                >
-                  Revoke
-                </Button>
-              )}
-            </ButtonRow>
-          </li>
-        ))}
-      </ul>
+              </ButtonRow>
+            </li>
+          )}
+          {lines.map((line) => (
+            <li key={line.name}>
+              <span>
+                <code className="ui-text-code">{line.line}</code>
+                {`. ${STATE_SAID[line.state]}.`}
+                {/* T-4: the core's sentence for this line's general-purpose program. */}
+                {line.caution ? ` ${line.caution}` : ""}
+              </span>
+              <ButtonRow size="sm">
+                {(line.state === "waiting" || (revoke && line.state === "refused")) && (
+                  <Button
+                    variant="grants"
+                    aria-label={`Allow ${one.persona}'s ${line.name}`}
+                    onPress={() => press(line.name, line.digest, "allow")}
+                  >
+                    Allow
+                  </Button>
+                )}
+                {(line.state === "waiting" || (revoke && line.state === "allowed")) && (
+                  <Button
+                    aria-label={`Refuse ${one.persona}'s ${line.name}`}
+                    onPress={() => press(line.name, line.digest, "refuse")}
+                  >
+                    Refuse
+                  </Button>
+                )}
+                {revoke && (line.state === "allowed" || line.state === "refused") && (
+                  <Button
+                    aria-label={`Revoke ${one.persona}'s ${line.name}`}
+                    onPress={() => press(line.name, line.digest, "revoke")}
+                  >
+                    Revoke
+                  </Button>
+                )}
+              </ButtonRow>
+            </li>
+          ))}
+        </ul>
+      )}
       <NoticeMessage live cause={`persona-line-press:${one.persona}`}>
         {said}
       </NoticeMessage>
-    </>
+    </div>
   );
 }

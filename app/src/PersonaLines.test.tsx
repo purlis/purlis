@@ -136,7 +136,7 @@ describe("a persona's hosts a policy locks out whole (#10177)", () => {
     render(
       <PersonaLines
         plane={PLANE}
-        one={{ ...held, default: now, hosts_held: "default-changed" as PersonaHosts["hosts_held"] }}
+        one={{ ...held, default: now, hosts_held: "default-changed" }}
         revoke
         onPressed={vi.fn()}
       />,

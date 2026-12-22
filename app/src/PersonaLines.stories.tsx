@@ -6,6 +6,7 @@
  * #10133): the rows the arrival Notice and Settings › Sandbox draw. The core is faked at its
  * command boundary, and each press it is sent is kept for the story to read.
  */
+import { useState, type ComponentProps } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -244,11 +245,49 @@ export const HostsLockedByPolicyKeepRevoke: Story = {
       "the keyboard reaches Revoke",
     );
     expectFocusInSight();
+  },
+};
+
+/** The rows as Settings holds them: drawn from what the core answers a press with. */
+function AsSettingsHoldsThem(args: ComponentProps<typeof PersonaLines>) {
+  const [one, setOne] = useState(args.one);
+  return (
+    <PersonaLines {...args} one={one} onPressed={(now) => setOne(now.persona_hosts[0] ?? one)} />
+  );
+}
+
+/**
+ * That Revoke takes its row away (#10177): what it did is said where the row was, and the
+ * keyboard keeps its place there.
+ */
+export const ARevokeOfLockedHostsSaysWhatItDid: Story = {
+  args: HostsLockedByPolicyKeepRevoke.args,
+  render: (args) => <AsSettingsHoldsThem {...args} />,
+  beforeEach: () => {
+    mockIPC((cmd, args) => {
+      if (cmd !== "press_persona_line") return null;
+      pressed.push(args);
+      const gone = { ...DEVOPS, reached: [], tools: [], lines: null, hosts_digest: null };
+      return { ...STATE, persona_hosts: [gone] };
+    });
+  },
+  play: async ({ canvas }) => {
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Revoke devops's hosts" }),
+      "the keyboard reaches Revoke",
+    );
     await userEvent.keyboard("{Enter}");
-    await waitFor(() =>
-      expect(pressed).toEqual([
-        { plane: PLANE, persona: "devops", tool: null, digest: "", press: "revoke" },
-      ]),
+    await expect(
+      await canvas.findByText("You took back your Allow of devops's hosts on this machine."),
+    ).toBeVisible();
+    await expect(canvas.queryByRole("button")).toBeNull();
+    await expect(pressed).toEqual([
+      { plane: PLANE, persona: "devops", tool: null, digest: "", press: "revoke" },
+    ]);
+    await untilFocused(
+      () => canvas.getByRole("group", { name: "devops's hosts and tools" }),
+      "the keyboard keeps its place",
     );
   },
 };
