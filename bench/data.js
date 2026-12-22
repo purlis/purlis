@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797913979099,
+  "lastUpdate": 1797920998686,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83328,6 +83328,48 @@ window.BENCHMARK_DATA = {
             "value": 102.110678,
             "unit": "ms",
             "extra": "median of 5 runs: 99.928, 101.086, 102.111, 102.318, 103.146 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4d289de746342776c0cbd4ab95acfaeb48a8e37f",
+          "message": "A stopped draining runner with no conversation is woken and drained (#10093) (#10182)\n\n* Stopped draining runners with no conversation are woken and drained: tests (#10093)\n\nRed on purpose: note_before_its_wake is a stub, and a look still keeps a\nstopped draining runner unchecked or holds it without reading its home.\nToARunner says whether its link wakes a suspended runner, for the tests.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* A stopped draining runner whose home holds no conversation is woken and drained (#10093)\n\nA look kept a stopped draining runner for good: one that stopped during\nits drain was held without its home being read, and one that had\nstopped before it stayed unchecked, never woken (#2051). A VM crash, a\nDocker restart or a suspend while the app was quit was enough, so each\nupdate left the old runner's container and home behind.\n\nNow a stopped draining runner not held has its home read without being\nstarted. One that holds a conversation is held as before. One that holds\nnone has its last stop noted as one from before (note_before_its_wake),\nis woken by its link, checked as a running one and drained: sign-ins\ncarried, home removed. One that does not answer stays unchecked for the\nperson to let go. Ruled by the person 2026-12-21; ADR 0089 amended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* rustfmt the drain tests (#10093)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACYW6B3078PWXR7XFA0PQJQ\nPurlis-Persona: steward\n\n* The held runner's test refuses a removal, not the home read's run --rm (#10093)\n\nThe stopped-runner test asserted no \"rm \" in docker's log, which the new\nread of the home without starting it (a throwaway run --rm on a read-only\nmount) now matches. It asserts the read ran and that no container rm or\nvolume rm did: the runner is held with its home, as ruled.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACYW6B3078PWXR7XFA0PQJQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T05:44:54Z",
+          "tree_id": "9c26f44797b001cb364a5a8ed7a374a998859d9b",
+          "url": "https://github.com/purlis/purlis/commit/4d289de746342776c0cbd4ab95acfaeb48a8e37f"
+        },
+        "date": 1797920984666,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.509473,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.493, 0.494, 0.509, 0.510, 0.528 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3340995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.271, 16.298, 16.334, 16.452, 16.556 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4472715,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.781, 100.965, 101.447, 102.666, 104.060 ms"
           }
         ]
       }
