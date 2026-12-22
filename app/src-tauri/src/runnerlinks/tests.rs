@@ -987,6 +987,7 @@ fn a_runner_running(program: &str, args: &[&str], check: Duration, answer: Durat
         pool: "docker".to_owned(),
         answer,
         limits: purlis_core::poollimits::Chosen::default(),
+        wakes: false,
     }
 }
 

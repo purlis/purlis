@@ -10643,8 +10643,8 @@ export type NotASkill = {
  */
 export type NotChecked = 
 /**
- *  Its container had stopped before its drain, and has not run since: it is there, stopped,
- *  and is checked once it runs again.
+ *  Its container was found stopped, and did not answer once woken to be checked (#10093): it
+ *  is there, and is checked once it runs again.
  */
 "stopped" | 
 /**
