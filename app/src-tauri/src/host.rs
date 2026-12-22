@@ -1500,6 +1500,9 @@ pub(crate) mod pretend {
         seen: Arc<Seen>,
     }
 
+    /// What a test answers for whether a chat's program runs ([`Pretend::says_whether_it_runs`]).
+    type SaysWhetherItRuns = Box<dyn Fn(u32) -> Option<bool> + Send>;
+
     #[derive(Default)]
     struct Seen {
         /// The switch that stops every agent, where one was handed over: a start is refused
@@ -1636,7 +1639,7 @@ pub(crate) mod pretend {
         proofs: AtomicU32,
         /// What it says of whether a chat's program runs, where a test said
         /// ([`Pretend::says_whether_it_runs`], #10230).
-        says_whether_it_runs: Mutex<Option<Box<dyn Fn(u32) -> Option<bool> + Send>>>,
+        says_whether_it_runs: Mutex<Option<SaysWhetherItRuns>>,
         /// Why its programs have not ended, while a test says so ([`Pretend::program_still_runs`]).
         still_runs: Mutex<Option<String>>,
         /// The draining runner its link reaches, where a test said ([`Pretend::reaches`]).
