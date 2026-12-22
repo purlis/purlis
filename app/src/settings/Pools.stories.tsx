@@ -181,8 +181,8 @@ export const NoPoolYet: Story = {
 /**
  * **A pool kept** (#6301): a table of controls, the pool's heading row with its Remove at its
  * end, then the row about it with its profiles, rows of the list family; Add a pool… after the
- * table. Tab goes from Remove into the profiles, one Tab stop, and → reaches a profile's own
- * buttons.
+ * table. Tab goes from Remove to what the pool runs (#9610), one Tab stop, then into the
+ * profiles, one Tab stop, and → reaches a profile's own buttons.
  */
 export const WithAPool: Story = {
   parameters: { pools: [BUILDS] },
@@ -196,6 +196,11 @@ export const WithAPool: Story = {
     const profiles = await within(group).findByRole("grid", { name: "Profiles on pool builds" });
     remove.focus();
     await untilFocused(() => remove, "the pool's Remove");
+    await userEvent.tab();
+    await untilFocused(
+      () => within(group).getByRole("radio", { name: /^Runs chats\b(?! and)/ }),
+      "Tab goes on to what the pool runs",
+    );
     await userEvent.tab();
     const work = within(profiles).getByRole("row", { name: "work" });
     await untilFocused(() => work, "Tab goes on to the pool's profiles");

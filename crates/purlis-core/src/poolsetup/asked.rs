@@ -41,6 +41,8 @@ pub struct Asked {
     pub tls: Option<crate::tlsroute::Files>,
     /// **The Docker context `on` and `tls` were read from** (#6268), kept with the pool by name.
     pub docker_context: Option<String>,
+    /// **Which of purlis's two images it is of** (#9610): the runner image, unless it builds code.
+    pub kind: crate::runnerimage::Kind,
 }
 
 impl Asked {
@@ -165,7 +167,9 @@ impl Asked {
                 .transpose()?,
             chosen: Default::default(),
         };
-        Pool::new(self.name.trim(), image, set).map_err(|why| why.to_string())
+        Pool::new(self.name.trim(), image, set)
+            .map(|pool| pool.of_kind(self.kind))
+            .map_err(|why| why.to_string())
     }
 
     /// **The command that does what the button does**: only what the person changed, and only
@@ -246,6 +250,9 @@ impl Asked {
                     with("--tls-key-in", Some(format!("{vault}/{key}")));
                 }
             }
+        }
+        if self.kind == crate::runnerimage::Kind::DevLane {
+            words.push("--builds-code".to_owned());
         }
         words.join(" ")
     }

@@ -5135,8 +5135,10 @@ export const commands = {
 	 *  a pool dialog's Image box shows, and what a pool added with the box empty is made from.
 	 *  Refused, in the updater's words, where it could not be read or was not signed as a release
 	 *  signs it.
+	 *  `kind` is which of purlis's two images (#9610): a pool that builds code is offered the dev-lane
+	 *  image, and none where the release names none.
 	 */
-	runnerImageOfThisVersion: () => typedError<RunnerImageOffered, string>(__TAURI_INVOKE("runner_image_of_this_version")),
+	runnerImageOfThisVersion: (kind: PoolImageKind) => typedError<RunnerImageOffered, string>(__TAURI_INVOKE("runner_image_of_this_version", { kind })),
 	/**  **The contexts of the kubeconfig `kubeconfig` names** (#3292), as kubectl lists them. */
 	clusterContexts: (kubeconfig: string | null) => typedError<ClusterContexts, string>(__TAURI_INVOKE("cluster_contexts", { kubeconfig })),
 	/**
@@ -5186,6 +5188,14 @@ export const commands = {
 	 *  machine until a chat needs it. The window's alone: no chat reaches it.
 	 */
 	setPoolWarmsOnOpen: (name: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("set_pool_warms_on_open", { name, on })),
+	/**
+	 *  **The person changes which of purlis's two images pool `name` uses** (#9610): a runner of
+	 *  this version's image of `kind` is made beside its runner, new chats start there, and the old
+	 *  runner keeps its chats until they end, then drains as after an update
+	 *  ([`purlis_core::pools::change_kind`]). Refused where the release names no such image, and
+	 *  for a team's own image. The window's alone: no chat reaches it.
+	 */
+	setDockerPoolImageKind: (name: string, kind: PoolImageKind) => typedError<null, string>(__TAURI_INVOKE("set_docker_pool_image_kind", { name, kind })),
 	/**
 	 *  **The cluster pools whose Pool began minting without asking, for the person to be told** (#4442,
 	 *  the person's ruling of 2026-11-01): one Notice for each change. It holds and refuses nothing, as
@@ -16355,6 +16365,8 @@ export type PoolAdding = {
 	on?: string | null,
 	/**  The fingerprint of the host key trusted at Connect for that machine (#6266). */
 	trust?: string | null,
+	/**  **Which of purlis's two images it is of** (#9610): none is the runner image. */
+	image_kind?: PoolImageKind | null,
 };
 
 /**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
@@ -16426,6 +16438,13 @@ export type PoolDisk = {
 	 */
 	not_listed: number,
 };
+
+/**  **Which of purlis's two images a pool uses** (#9610), as the window says it. */
+export type PoolImageKind = 
+/**  purlis's runner image: it runs chats. */
+"runner" | 
+/**  purlis's dev-lane image: it runs chats and builds code. */
+"dev_lane";
 
 /**  One pool as the chat picker offers it (#4484, D on #4469). */
 export type PoolInPicker = {
@@ -16770,6 +16789,11 @@ export type PoolRow = {
 	 *  Finish setup. Left out once one has.
 	 */
 	unfinished?: boolean | null,
+	/**
+	 *  **Which of purlis's two images it uses** (#9610): left out for the runner image, which
+	 *  runs chats, as a team's own image is.
+	 */
+	image_kind?: PoolImageKind | null,
 };
 
 /**  One step's next action. */

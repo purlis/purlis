@@ -677,7 +677,7 @@ fn a_release_with_no_runner_image_leaves_the_pools_where_they_are() {
     let pools = runners::pools(&machine.config).unwrap();
 
     note_named(&Ok(Found::NoneNamed));
-    assert_eq!(this_versions_image_named(), Some(false));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(false));
     follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
 
     assert_eq!(runners::read(&machine.config).unwrap(), before);
@@ -691,16 +691,16 @@ fn a_release_with_no_runner_image_leaves_the_pools_where_they_are() {
     // A look that could not be made, or one of another version, notes nothing; one that found
     // this version's image notes it.
     note_named(&Err("offline".into()));
-    assert_eq!(this_versions_image_named(), Some(false));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(false));
     note_named(&Ok(Found::OtherVersion));
-    assert_eq!(this_versions_image_named(), Some(false));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(false));
     note_named(&Ok(Found::Named(Image::pinned(NEW).unwrap())));
-    assert_eq!(this_versions_image_named(), Some(true));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(true));
     note_named(&Ok(Found::OtherVersion));
-    assert_eq!(this_versions_image_named(), Some(true));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(true));
     // The image found is kept, for a new pool's Image box: it is not read again.
     assert_eq!(
-        this_versions_image_noted(),
+        this_versions_image_noted_as(Kind::Runner),
         Some(Image::pinned(NEW).unwrap())
     );
 }
@@ -1729,4 +1729,93 @@ fn the_scenario_build_offers_the_image_its_run_names() {
         None
     );
     assert_eq!(scenario_image(|_| None), None);
+}
+
+const DEV_OLD: &str = "ghcr.io/purlis/purlis-runner@sha256:1111111111111111111111111111111111111111111111111111111111111111";
+const DEV_NEW: &str = "ghcr.io/purlis/purlis-runner@sha256:2222222222222222222222222222222222222222222222222222222222222222";
+
+fn pool_of(name: &str, image: &str, kind: purlis_core::runnerimage::Kind) -> Pool {
+    Pool::new(name, Image::pinned(image).unwrap(), Set::default())
+        .unwrap()
+        .of_kind(kind)
+}
+
+/// **A pool follows the same kind of image it is on** (#9610): one that runs chats moves to the
+/// release's runner image, one that builds code to its dev-lane image, and a team's own moves
+/// to neither.
+#[test]
+fn a_pool_follows_the_same_kind_of_image_at_each_update() {
+    use purlis_core::runnerimage::Kind;
+    let named = Named {
+        runner: Image::pinned(NEW).unwrap(),
+        dev_lane: Some(Image::pinned(DEV_NEW).unwrap()),
+    };
+    assert_eq!(
+        follows(&pool_of("chats", OLD, Kind::Runner), &named),
+        Follows::To(&named.runner)
+    );
+    assert_eq!(
+        follows(&pool_of("builds", DEV_OLD, Kind::DevLane), &named),
+        Follows::To(named.dev_lane.as_ref().unwrap())
+    );
+    assert_eq!(
+        follows(&pool_of("chats", NEW, Kind::Runner), &named),
+        Follows::Stays
+    );
+    assert_eq!(
+        follows(&pool_of("builds", DEV_NEW, Kind::DevLane), &named),
+        Follows::Stays
+    );
+    let team = "registry.example/team/runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    assert_eq!(
+        follows(&pool_of("team", team, Kind::Runner), &named),
+        Follows::Stays
+    );
+}
+
+/// **A pool that builds code never drops to the image with no tools** (#9610): where the release
+/// names no dev-lane image, it stays on the one it has, nothing is made, and a line says why.
+#[test]
+fn a_pool_that_builds_code_stays_where_the_release_names_no_dev_lane_image() {
+    use purlis_core::runnerimage::Kind;
+    let named = Named {
+        runner: Image::pinned(NEW).unwrap(),
+        dev_lane: None,
+    };
+    let builds = pool_of("builds", DEV_OLD, Kind::DevLane);
+    assert_eq!(follows(&builds, &named), Follows::NoDevLane);
+
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    runners::record_pool(&machine.config, &builds).unwrap();
+
+    let said = follow_pools(&machine, &named);
+
+    assert_eq!(runners::pools(&machine.config).unwrap(), vec![builds]);
+    assert!(
+        only_looked(config.path()),
+        "docker was asked to make something"
+    );
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("builds code"), "{said:?}");
+}
+
+/// **What a look found of the dev-lane image is noted apart from the runner image** (#9610): the
+/// row of a pool that builds code says whether its own kind was named.
+#[test]
+fn a_release_with_no_dev_lane_image_is_noted_for_the_pools_that_build_code() {
+    use purlis_core::runnerimage::Kind;
+    note_named_as(Kind::DevLane, &Ok(Found::NoneNamed));
+    assert_eq!(this_versions_image_named_as(Kind::DevLane), Some(false));
+    assert_eq!(this_versions_image_noted_as(Kind::DevLane), None);
+
+    note_named_as(
+        Kind::DevLane,
+        &Ok(Found::Named(Image::pinned(DEV_NEW).unwrap())),
+    );
+    assert_eq!(this_versions_image_named_as(Kind::DevLane), Some(true));
+    assert_eq!(
+        this_versions_image_noted_as(Kind::DevLane),
+        Some(Image::pinned(DEV_NEW).unwrap())
+    );
 }

@@ -589,6 +589,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "set_chats_run_on",
             "set_cluster_pool_owned",
             "set_dispatch_workspace",
+            "set_docker_pool_image_kind",
             "set_hibernate_after",
             "set_phone_route",
             "set_pool_warms_on_open",

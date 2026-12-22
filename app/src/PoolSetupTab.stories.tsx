@@ -290,10 +290,13 @@ export const OptionsOpen: Story = {
   play: async ({ canvasElement }) => {
     await fold(canvasElement, "Options");
     const canvas = within(canvasElement);
-    const ours = await canvas.findByRole("radio", { name: /purlis's image/ });
+    const ours = await canvas.findByRole("radio", { name: /^Runs chats(?! and)/ });
     ours.focus();
     await expect(ours).toHaveFocus();
     await expectFocusInSight();
+    // The image that builds code too (#9610), then a team's own.
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(canvas.getByRole("radio", { name: "Runs chats and builds code" })).toBeChecked();
     await userEvent.keyboard("{ArrowDown}");
     await expect(canvas.getByRole("radio", { name: /My team's own image/ })).toBeChecked();
     await expect(canvas.getByRole("textbox", { name: /Image, by digest/ })).toBeTruthy();
@@ -325,7 +328,7 @@ export const TheImagesDigestToCopy: Story = {
     pasted = undefined;
     await fold(canvasElement, "Options");
     const canvas = within(canvasElement);
-    const ours = await canvas.findByRole("radio", { name: /purlis's image/ });
+    const ours = await canvas.findByRole("radio", { name: /^Runs chats(?! and)/ });
     ours.focus();
     await userEvent.tab();
     const copy = canvas.getByRole("button", { name: /^Copy digest/ });
