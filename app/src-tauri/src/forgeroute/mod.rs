@@ -1577,6 +1577,7 @@ impl ForgeRoutes {
             armed: true,
             unhanded: false,
             began,
+            put_back: false,
         }
     }
 
@@ -1737,6 +1738,7 @@ impl ForgeRoutes {
                 armed: false,
                 unhanded: false,
                 began: None,
+                put_back: true,
             };
         }
         // Its program ran before this start began, so any exit kept for its session may be its
@@ -1744,6 +1746,7 @@ impl ForgeRoutes {
         let mut guard = self.guard_from(chat, run, project, chain, true);
         guard.params = None;
         guard.unhanded = true;
+        guard.put_back = true;
         guard
     }
 
@@ -1862,8 +1865,9 @@ impl ForgeRoutes {
         [routes, kept, reading].into_iter().flatten().min()
     }
 
-    /// An exit is kept only while a start that began before it is still pending (#10047): one
-    /// kept longer could stop a later start whose chat is dealt the same session number again.
+    /// An exit is kept only while a start that began before it is still pending (#10047), or
+    /// while a put-back chat's start (no number) is pending (#10116): one kept longer could stop
+    /// a later start whose chat is dealt the same session number again.
     fn forget_stale_exits(&self, sessions: &mut Sessions) {
         if sessions.exited.is_empty() {
             return;
@@ -2117,6 +2121,7 @@ impl ForgeRoutes {
                 armed: true,
                 unhanded: false,
                 began: None,
+                put_back: false,
             }),
             RunnerForward::TokenConnections | RunnerForward::Refused => None,
             RunnerForward::Pinned => return Err(RUNNER_CHAT_PINNED.to_owned()),
@@ -2173,6 +2178,7 @@ impl ForgeRoutes {
                 armed: false,
                 unhanded: false,
                 began: None,
+                put_back: false,
             });
         }
         let mut guard = self.guard_runner_of(peer, chat, run, sandbox, of).ok()??;
@@ -2429,6 +2435,11 @@ pub struct RouteGuard<'a> {
     /// its chat (#10047). `None` where it made no start of its own, or its program was running
     /// before it (a put-back chat's), so any exit kept for its session stops it.
     began: Option<u64>,
+    /// **A desktop chat put back from the session host** ([`ForgeRoutes::guard_reattached`]):
+    /// its program may have ended before this start began, with nothing pending to keep that
+    /// exit (#10201), so it is committed only once its host says the program still runs
+    /// ([`Self::commit_while_it_runs`]).
+    put_back: bool,
 }
 
 impl RouteGuard<'_> {
@@ -2447,9 +2458,33 @@ impl RouteGuard<'_> {
         self.unhanded && self.routes.is_live(&self.run)
     }
 
+    /// [`Self::commit`], for a start that may be a put-back chat's: **its route is kept only
+    /// where `runs` says its program still runs** (#10201). An exit that came before this start
+    /// began, with no start pending then, was kept for none ([`ForgeRoutes::stop_session`]), so
+    /// nothing else stops a route made for a program already gone. `runs` is asked once the
+    /// route is held and before the commit, so an exit after the answer is kept for this start
+    /// and stops it at the commit. Where `runs` says the program has ended, or cannot say, the
+    /// run's route stops now and nothing is committed (fail closed). Any other start is
+    /// committed as [`Self::commit`] commits it, and `runs` is not asked. Answers `false` where
+    /// it stopped the route for want of that word, and `true` where it committed.
+    pub fn commit_while_it_runs(
+        mut self,
+        session: u32,
+        runs: impl FnOnce(u32) -> Option<bool>,
+    ) -> bool {
+        if self.put_back && runs(session) != Some(true) {
+            self.armed = false;
+            self.routes.stop(&self.run);
+            return false;
+        }
+        self.commit(session);
+        true
+    }
+
     /// The chat is open as `session`: the route, or what its start left out where it made none
     /// (#10047), now stops with that session, by its close, its program's end or its project's.
-    /// A run that holds neither commits nothing.
+    /// A run that holds neither commits nothing. A start that may be a put-back chat's commits
+    /// with [`Self::commit_while_it_runs`].
     pub fn commit(mut self, session: u32) {
         self.armed = false;
         let ended = {
