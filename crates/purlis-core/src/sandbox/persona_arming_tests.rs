@@ -750,3 +750,59 @@ fn hosts_a_policy_locks_out_whole_say_their_allow_is_still_kept_and_arm_nothing(
     // The policy lifted, the revoked hosts wait: nothing was armed by it.
     assert!(shown(root.path(), SENTRY).armed_hosts().is_empty());
 }
+
+#[test]
+fn an_allow_of_no_hosts_is_never_said_as_kept_once_the_default_persona_changes() {
+    let forbidding = Locks::parse(
+        r#"{"sandbox": {"persona-hosts": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    );
+    let root = tempfile::tempdir().expect("a project");
+    let under = || {
+        arming(
+            root.path(),
+            &policy(SENTRY).personas,
+            "devops",
+            &forbidding,
+            false,
+        )
+        .expect("declared")
+    };
+    // The one Allow, pressed while the policy locks the hosts, is of the tool lines alone.
+    allow_all(root.path(), &under()).expect("kept");
+    assert_eq!(under().hosts_held, None);
+    std::fs::write(
+        crate::names::manifest(root.path()),
+        "[persona]\ndefault = \"devops\"\n",
+    )
+    .expect("the project file");
+    assert_eq!(under().hosts_held, None, "no host was ever allowed");
+}
+
+/// An Allow kept before lines had their own is of the hosts and the tools together (#10138): its
+/// hosts revoked under a policy that locks both leave the tools allowed, as the Revoke says.
+#[test]
+fn revoking_locked_hosts_of_an_allow_kept_whole_keeps_its_tool_lines() {
+    let forbidding = Locks::parse(
+        r#"{"sandbox": {"persona-hosts": false, "persona-tools": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    );
+    let root = tempfile::tempdir().expect("a project");
+    allow_whole(root.path(), SENTRY, "devops", false);
+    let held = arming(
+        root.path(),
+        &policy(SENTRY).personas,
+        "devops",
+        &forbidding,
+        true,
+    )
+    .expect("declared");
+    assert_eq!(held.hosts_held, Some(HostsHeld::AsListed));
+    assert!(held.armed_tools().is_empty() && held.armed_hosts().is_empty());
+    super::persona::keep_hosts(root.path(), &held, "", false).expect("revoked");
+    // The policy lifted: the hosts wait, and the tools the person allowed are as they were.
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&[], &["sentry-read", "sentry-write"])
+    );
+}

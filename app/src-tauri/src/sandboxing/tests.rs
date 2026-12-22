@@ -4489,3 +4489,109 @@ fn a_revoke_of_a_persona_s_locked_hosts_is_audited_with_the_hosts() {
     );
     assert_eq!(state_of(root).persona_hosts[0].hosts_held, None);
 }
+
+/// A project whose devops lists two hosts of its own, and `default` as its default persona where
+/// it is named.
+fn two_hosts_of_devops(root: &std::path::Path, default: bool) {
+    let default = if default {
+        "[persona]\ndefault = \"devops\"\n\n"
+    } else {
+        ""
+    };
+    std::fs::write(
+        root.join("charter.toml"),
+        format!(
+            "schema = 1\n\n{default}[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\n\
+             hosts = [\"10.0.0.5:6443\", \"db.corp.example\"]\n"
+        ),
+    )
+    .expect("toml");
+}
+
+/// devops's hosts allowed in Settings, as they stand.
+fn allow_the_hosts_of_devops(root: &std::path::Path) {
+    let digest = state_of(root).persona_hosts[0]
+        .hosts_digest
+        .clone()
+        .expect("hosts to allow");
+    press_line(
+        root,
+        "devops",
+        None,
+        &digest,
+        PersonaLinePress::Allow,
+        &|_, _| Ok(()),
+    )
+    .expect("allowed");
+}
+
+/// What Remove on the Allowed list's row of devops's hosts is audited as.
+fn removed_from_the_allowed_list(root: &std::path::Path) -> String {
+    let chats = crate::chats::Chats::new();
+    let browsers = crate::chatbrowsers::ChatBrowsers::default();
+    let row = grants_of(root, &chats, &browsers)
+        .into_iter()
+        .find(|one| one.what == GrantWhat::PersonaHosts)
+        .expect("the row stays");
+    let audited = std::cell::RefCell::new(Vec::new());
+    revoke(root, &chats, &row.id, &|_, one| {
+        audited.borrow_mut().push(one.target.to_owned());
+        Ok(())
+    })
+    .expect("revoked");
+    let audited = audited.into_inner();
+    assert_eq!(audited.len(), 1, "{audited:?}");
+    audited[0].clone()
+}
+
+const NO_PERSONA_HOSTS: &str = r#"{"owner": "IT", "sandbox": {"persona-hosts": false}}"#;
+
+/// Remove on the Allowed list audits the hosts a policy locks out by name, as Revoke in Settings
+/// does (#10177).
+#[test]
+fn removing_a_persona_s_locked_hosts_from_the_allowed_list_is_audited_with_the_hosts() {
+    let project = tempfile::tempdir().expect("a project");
+    two_hosts_of_devops(project.path(), false);
+    allow_the_hosts_of_devops(project.path());
+    let _under = Under::policy(NO_PERSONA_HOSTS);
+    assert_eq!(
+        removed_from_the_allowed_list(project.path()),
+        "devops: 10.0.0.5:6443, db.corp.example"
+    );
+}
+
+/// The hosts did not change when the persona became the project's default: the Allow kept is still
+/// said, and audited, as one of those hosts, and never of another list (#10177).
+#[test]
+fn locked_hosts_allowed_before_the_persona_became_the_default_are_still_named() {
+    let project = tempfile::tempdir().expect("a project");
+    two_hosts_of_devops(project.path(), false);
+    allow_the_hosts_of_devops(project.path());
+    let _under = Under::policy(NO_PERSONA_HOSTS);
+    two_hosts_of_devops(project.path(), true);
+    assert_eq!(
+        removed_from_the_allowed_list(project.path()),
+        "devops: 10.0.0.5:6443, db.corp.example"
+    );
+}
+
+/// An Allow of the one host a policy let through is never said to be of both hosts listed, nor of
+/// a list that changed (#10177): only that it is not the list as it is now.
+#[test]
+fn locked_hosts_allowed_while_a_policy_narrowed_them_are_said_as_not_the_list_now() {
+    let project = tempfile::tempdir().expect("a project");
+    two_hosts_of_devops(project.path(), false);
+    {
+        let _under = Under::policy(r#"{"owner": "IT", "sandbox": {"hosts": ["*.corp.example"]}}"#);
+        assert_eq!(
+            state_of(project.path()).persona_hosts[0].reached,
+            ["db.corp.example"]
+        );
+        allow_the_hosts_of_devops(project.path());
+    }
+    let _under = Under::policy(NO_PERSONA_HOSTS);
+    assert_eq!(
+        removed_from_the_allowed_list(project.path()),
+        "devops: a list of hosts that is not the one listed now"
+    );
+}

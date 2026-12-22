@@ -122,7 +122,25 @@ describe("a persona's hosts a policy locks out whole (#10177)", () => {
         onPressed={vi.fn()}
       />,
     );
-    expect(screen.getByRole("listitem")).toHaveTextContent("Your Allow of another list is kept.");
+    // Why it differs is not known from what is kept: both ways it can are said (#10177).
+    expect(screen.getByRole("listitem")).toHaveTextContent(
+      "Your Allow is kept, for a different list: the project's file changed since, or a policy had narrowed it.",
+    );
     expect(screen.getByRole("button", { name: "Revoke devops's hosts" })).toBeVisible();
+  });
+
+  it.each([
+    [true, "Your Allow is kept, from before devops became this project's default persona."],
+    [false, "Your Allow is kept, from when devops was this project's default persona."],
+  ])("say that the default persona changed, and not the list (default now: %s)", (now, words) => {
+    render(
+      <PersonaLines
+        plane={PLANE}
+        one={{ ...held, default: now, hosts_held: "default-changed" as PersonaHosts["hosts_held"] }}
+        revoke
+        onPressed={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("listitem")).toHaveTextContent(words);
   });
 });
