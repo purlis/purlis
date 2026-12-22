@@ -33,9 +33,10 @@
 // a record holding a studio chat brings it back with the chip on its pane foot that names its
 // skill and its job, and the record the app writes again still holds the link and its start.
 //
-// **And old tabs of Settings in the record come back as nothing** (#9998, spec #9987): Settings covers
-// the window and is never a tab, so a record from before holding tabs of Settings (pinned, in front,
-// under its old keys, alone in a tab window) puts back the rest, with no empty strip or window.
+// **And old tabs of Settings in the record come back as nothing** (#9998, spec #9987): Settings
+// covers the window and is never a tab, so a record from before holding tabs of Settings (pinned,
+// in front, under its old keys, alone in a tab window) puts back the rest, with no empty strip or
+// window.
 //
 // **And every launch runs its chats in the session host** (#2004, #2005): there is no other place
 // a chat runs, so the second launch has to bring the chat the first ran back on its conversation.
