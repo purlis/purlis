@@ -1223,6 +1223,7 @@ families](#the-select-and-combobox-families)).
 | `HeldPopover` | The same, held open by its owner beside a roving row |
 | `AnchoredPopover` | A popover that says something beside an element (a card beside a row, a refusal under a field): it takes no keyboard, and its owner says when it is up |
 | `HungPopover` | A card of notices hung from what they are about (a title-bar chip's, #3648): the `notice` surface centred under it with its `point` (a part of its own, never a held popover's `arrow`), shifted only at the window's edge, and following what it hangs from as that scrolls; it comes only on its dot's press, which hands it the keyboard, never by itself (ADR 0121 decision 1, #6004: what it holds waits behind the dot, with a "new" pip until seen); a press anywhere else hides it, and its owner's Esc dismisses what it says. No timer |
+| `WindowNote` | A line at the window's foot about what is open over the window (Settings waiting for it to close, #10250), over a dialog and its scrim. It takes no keyboard, no Esc and no press, so it is not on React Aria's `Popover`: what is under it stays the person's to close |
 | `PopoverFilter`, `PopoverRule`, `PopoverList`, `PopoverFooter` | A popover laid out as a list (R165, `layout="list"`): the filter row with its rule under it, the list that scrolls while they stay in view, and the footer that says its keys, "↑↓ move · ⏎ go · esc close", each key in a mono cap |
 
 - **Placed under its trigger, lined up with its start or its end** (`align`), and never nearer
@@ -2923,7 +2924,7 @@ A part of a project's view is therefore mounted while nobody can see it. What th
   dialog does to the document as it mounts happens either, and what opened it is there when
   the person is back. `projectShown.guard.test.tsx` fails for a new `createPortal`, and
   `radixGone.guard.test.ts` for a Radix package. Behind that
-  stands one backstop: a project that leaves the front with anything still over the window once
+  stands one backstop: a project that leaves the front with anything still drawn over the window once
   the press is over (`drawnOverTheWindow`) is not kept.
 - **A prop that says the project is in front** is the last one the part was drawn with while
   its project is behind. A part that acts on one outside its own drawing, such as a key held on
