@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797932154742,
+  "lastUpdate": 1797932519463,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83538,6 +83538,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8232575,
             "unit": "ms",
             "extra": "median of 5 runs: 101.010, 101.431, 101.823, 101.883, 101.953 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ed4de69e52dcd452440c0695aa25bdbec4019d7f",
+          "message": "A runner's failed push is made from this machine, as the task's own (#10175) (#10213)\n\n* Red: a runner's failed push is handed home, and pushed from this machine's fetched copy (#10175)\n\nThe runner's host hands a push it cannot make to the window, and the chat\nhears both answers. A runner's branch, as this machine fetched it under\nrefs/remotes/<pool>/, is pushed to the forge under its name with the\nusual scan: never over the forge's own commits, never as the default\nbranch, never a branch that was not fetched. push_from_a_runner is a\nstub here.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACFT8ZQ99MR0AN73YMHZF69\nPurlis-Persona: steward\n\n* A runner's failed push is made from this machine, as the task's own (#10175)\n\nThe runner's host hands a push it could not make to the window, and the\nchat hears both answers. The window takes that one ask for a chat on a\npool, only for the branch folder the task's dispatch record names. It\npushes refs/remotes/<pool>/<branch>, as this machine fetched it, through\nthe task's own forge route (the ruling on #10175), with the usual scan,\nnever over the forge's own commits and never as the default branch.\nThe route records the branch as the task's, so its gh pr create passes.\nThe chat that dispatched the task is told the branch and the commit on\nits next turn (handback answered: pushed_from_here).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACFT8ZQ99MR0AN73YMHZF69\nPurlis-Persona: steward\n\n* Test: the runner's checkout takes a branch named as the forge's default (#10175)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MACFT8ZQ99MR0AN73YMHZF69\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T08:53:37Z",
+          "tree_id": "c110b5c1c82b699656c5f6f1a7ed8d3e8ba80fc9",
+          "url": "https://github.com/purlis/purlis/commit/ed4de69e52dcd452440c0695aa25bdbec4019d7f"
+        },
+        "date": 1797932501208,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5618265,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.553, 0.562, 0.562, 0.579, 0.583 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4057345,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.334, 16.392, 16.406, 16.491, 16.503 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7850565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.652, 101.552, 101.785, 101.996, 102.397 ms"
           }
         ]
       }
