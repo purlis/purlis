@@ -6195,7 +6195,7 @@ fn an_update_whose_runners_name_was_left_behind_makes_it_under_another_name() {
         config.path(),
         &fake.docker(),
         "first",
-        &new_image,
+        To::Same(crate::runnerimage::Kind::Runner, &new_image),
         &ours,
         &drawn,
     )

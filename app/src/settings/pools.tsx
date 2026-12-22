@@ -5,6 +5,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { useNow } from "../stateClock";
 import type {
   ClusterPoolRow,
+  PoolChange,
   PoolImageKind,
   PoolLink,
   PoolRow,
@@ -23,6 +24,7 @@ import {
   moveRunnerToThisVersion,
   removedSaid,
   removePool,
+  putAwayChange,
   setPoolImageKind,
   setPoolWarmsOnOpen,
   forgetPool,
@@ -32,6 +34,8 @@ import {
   useHeldRunners,
   useNamedBy,
   usePools,
+  useRunnerChange,
+  underWay,
   type HeldRunners,
   type NamedBy,
   type Unreachable,
@@ -522,20 +526,31 @@ export function WarmsOnOpen({
 export function PoolImageChoice({
   name,
   builds,
+  change,
   onSet,
 }: {
   name: string;
   builds: boolean;
+  /** The change of its runner that runs, or how the last one ended (#10241). */
+  change?: PoolChange | undefined;
   onSet: (kind: PoolImageKind) => Promise<string | undefined>;
 }) {
   const now: PoolImageKind = builds ? "dev_lane" : "runner";
-  const [wanted, setWanted] = useState<PoolImageKind>(now);
-  const [changing, setChanging] = useState(false);
+  const runs = underWay(change);
+  const [wanted, setWanted] = useState<PoolImageKind>((runs ? change?.kind : undefined) ?? now);
+  // What the pool runs changed, here or in another window: the choice is what it runs now.
+  const [was, setWas] = useState(now);
+  if (was !== now) {
+    setWas(now);
+    setWanted(now);
+  }
+  const [asking, setAsking] = useState(false);
+  const changing = asking || runs;
   const [refused, setRefused] = useState<string>();
-  const change = () => {
-    setChanging(true);
+  const start = () => {
+    setAsking(true);
     void onSet(wanted).then((why) => {
-      setChanging(false);
+      setAsking(false);
       setRefused(why);
     });
   };
@@ -564,7 +579,7 @@ export function PoolImageChoice({
             <Button
               variant="primary"
               aria-disabled={changing}
-              onPress={changing ? undefined : change}
+              onPress={changing ? undefined : start}
             >
               {changing ? "Changing…" : "Change runner"}
             </Button>
@@ -580,7 +595,45 @@ export function PoolImageChoice({
           {`purlis couldn't change pool ${name}'s runner: ${refused}`}
         </Notice>
       )}
+      {change !== undefined && <RunnerChangeSaid name={name} change={change} />}
     </>
+  );
+}
+
+/** What a pool's row says of the change of its runner that runs (#10241). */
+export function changeRunsSaid(name: string, { kind, at }: PoolChange): string {
+  const image =
+    kind === "dev_lane"
+      ? "the image that builds code, about 2 GB"
+      : "the image that runs chats, about 0.5 GB";
+  const step =
+    at.state === "pulling"
+      ? `getting ${image}. This can take a few minutes.`
+      : "making the new runner.";
+  return `Changing pool ${name}'s runner: ${step} It goes on if you close Settings. Update runner waits until it ends.`;
+}
+
+/**
+ * **Where the change of a pool's runner has got to, and how it ended** (#10241): the image being
+ * pulled, with its size, then the runner being made, then a Notice that it is done, or why it is
+ * not, until the person puts it away.
+ */
+function RunnerChangeSaid({ name, change }: { name: string; change: PoolChange }) {
+  if (underWay(change))
+    return (
+      <p className="ui-setting-help ui-text-secondary" role="status">
+        {changeRunsSaid(name, change)}
+      </p>
+    );
+  const putAway = () => putAwayChange(name, change.id);
+  return change.at.state === "failed" ? (
+    <Notice cause={`pool-image-not-changed:${name}`} tone="trouble" onDismiss={putAway}>
+      {`purlis couldn't change pool ${name}'s runner: ${change.at.why}`}
+    </Notice>
+  ) : (
+    <Notice cause={`pool-image-changed:${name}`} tone="news" onDismiss={putAway}>
+      {`Pool ${name} now ${change.kind === "dev_lane" ? "runs chats and builds code" : "runs chats"}. New chats start on its new runner, where they ask you to sign in.`}
+    </Notice>
   );
 }
 
@@ -679,6 +732,7 @@ function PoolEntry({
   const pinChanged = typeof link === "object" && link.state === "pin_changed";
   const left = leftSaid(version);
   const builds = pool.image_kind === "dev_lane";
+  const change = useRunnerChange(pool, plane);
   return (
     <ControlBody>
       <ControlRow>
@@ -739,6 +793,7 @@ function PoolEntry({
               <PoolImageChoice
                 name={pool.name}
                 builds={builds}
+                change={change}
                 onSet={(kind) => setPoolImageKind(pool.name, kind)}
               />
             )}
@@ -808,7 +863,12 @@ function PoolEntry({
             {versionSaid(version, builds) !== undefined && (
               <p className="ui-setting-help ui-text-secondary">{versionSaid(version, builds)}</p>
             )}
-            <NewerRunnerNotice name={pool.name} version={version} plane={plane} />
+            <NewerRunnerNotice
+              name={pool.name}
+              version={version}
+              plane={plane}
+              changing={underWay(change)}
+            />
             {owed !== undefined && <p className="ui-setting-help ui-text-secondary">{owed}</p>}
             {left !== undefined && <p className="ui-setting-help ui-text-secondary">{left}</p>}
             {version?.not_checked.map((one) => (
@@ -837,10 +897,13 @@ export function NewerRunnerNotice({
   name,
   version,
   plane,
+  changing = false,
 }: {
   name: string;
   version: PoolVersion | undefined;
   plane: string | undefined;
+  /** Its runner is being changed already, so Update runner waits; the row says so (#10241). */
+  changing?: boolean;
 }) {
   const [asking, setAsking] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -859,7 +922,7 @@ export function NewerRunnerNotice({
       <Notice
         cause={`pool-newer-runner:${name}`}
         tone={refused === undefined ? "news" : "trouble"}
-        fixes={[{ label: "Update runner…", onPress: () => setAsking(true), busy: updating }]}
+        fixes={[{ label: "Update runner…", onPress: () => setAsking(true), busy: updating || changing }]}
       >
         {refused === undefined
           ? `A newer runner image, of purlis ${version.desktop}, is available. Pool ${name}'s runner still works with this version, so it keeps its sign-ins. Update runner starts new chats on a runner of ${version.desktop}, where they ask you to sign in until the chats running now end.`
