@@ -142,7 +142,9 @@ pub fn peer_reached(config: &Path, reached: &str) -> Option<RunnerPeer> {
 /// chat's route on a pool's runner is made for it. None where the pool keeps none, this desktop
 /// is out of its peers, or the store cannot be read.
 pub fn pool_runner_of(config: &Path, pool: &str) -> Option<RunnerPeer> {
-    let reached = crate::runnerlinks::reaches(config, pool).ok()?.reached();
+    let here = crate::runnerlinks::here_in(config);
+    let (_, place) = purlis_core::driver::reach(&here, pool).ok()?;
+    let reached = place.reached();
     pool_runner_reached(config, &reached)
 }
 

@@ -695,7 +695,7 @@ impl Kept {
 
 /// `<pool>/<runner>@<key>`: what a link to a runner reports, with the key it was pinned with
 /// ([`Kept::reached`], [`ClusterKept::reached`]).
-fn reached_name(pool: &str, runner: &str, pinned: &Pinned) -> String {
+pub(crate) fn reached_name(pool: &str, runner: &str, pinned: &Pinned) -> String {
     format!(
         "{pool}/{runner}@{key}",
         key = crate::runnerlink::hex_of(pinned.key.as_bytes())

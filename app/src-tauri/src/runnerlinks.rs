@@ -23,12 +23,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use purlis_core::clusterpool::Kubectl;
-use purlis_core::dockerpool::{Docker, Missing};
-use purlis_core::pools::VOUCHED_NOW_WITHIN;
+use purlis_core::dockerpool::Docker;
+use purlis_core::driver::{self, Asleep, Attachment, Driver, Here, OnACluster, OnDocker, Place};
+use purlis_core::driver::{CHECK_WITHIN, Starting, State, hours_seen};
 use purlis_core::profilestore::sign_in::callback::CARRIED_WITHIN;
 use purlis_core::runners::{ClusterKept, ClusterPool, Kept};
-use purlis_host::{CommandConnector, NotChecked};
+use purlis_host::CommandConnector;
 use purlis_session_protocol::hostlink::{self, Handshake, Identity, LinkKey, Liveness, Pinned};
+
+pub use purlis_core::driver::checked_or_woken;
+#[cfg(test)]
+pub(crate) use purlis_core::driver::{
+    a_cluster_runner_runs, a_remote_docker_runner_runs, cluster_reached, not_checked,
+    not_checked_as,
+};
 
 /// What a link to one kept runner needs: its connector, this desktop's device id and key, and
 /// the runner as it was pinned.
@@ -114,41 +122,25 @@ impl Machine {
             ..self.clone()
         })
     }
-}
 
-/// **`kept`'s container checked as it was made, and started again first where `wakes`** (#2051):
-/// one whose sign-ins were carried off, or kept no more, is never started again, and when it ran
-/// is written as it is read before its start, then its start (#3492). What a link and Pool setup's
-/// Wake the runner both do.
-pub fn checked_or_woken(
-    docker: &Docker,
-    config: &Path,
-    kept: &Kept,
-    wakes: bool,
-) -> Result<(), purlis_core::dockerpool::Refused> {
-    let wakes = wakes
-        && purlis_core::runners::named(config, kept.name())
-            .ok()
-            .flatten()
-            .is_some_and(|now| !now.carried);
-    if !wakes {
-        return docker.check(&kept.made);
-    }
-    docker.resumed(&kept.made).map(|resumed| {
-        hours_seen(config, kept, resumed.before);
-        if resumed.started
-            && let Ok(ran) = docker.ran(&kept.made)
-        {
-            hours_seen(config, kept, ran);
+    /// This machine, as a driver of where chats run finds what it needs.
+    pub(crate) fn for_drivers(&self) -> Here {
+        let docker = self.docker.clone();
+        Here {
+            docker: Arc::new(move || Ok(docker.clone())),
+            ..here_in(&self.config)
         }
-    })
+    }
 }
 
-/// Writes when `kept` ran, as Docker's `ran` says (#3492); what could not be written is said.
-fn hours_seen(config: &Path, kept: &Kept, ran: purlis_core::dockerpool::Ran) {
-    let now = crate::sandboxing::now_secs();
-    if let Err(why) = purlis_core::runnerhours::seen(config, kept.pool(), kept.name(), ran, now) {
-        tracing::warn!("purlis: {why}");
+/// **This machine as a driver finds what it needs** (#10264), its config home at `config`: its
+/// `docker` and its `kubectl` each looked for only where a call needs it.
+pub(crate) fn here_in(config: &Path) -> Here {
+    let of = config.to_path_buf();
+    Here {
+        config: config.to_path_buf(),
+        docker: Arc::new(docker),
+        kubectl: Arc::new(move || crate::clusterpools::kubectl(&of)),
     }
 }
 
@@ -169,7 +161,7 @@ impl ToARunner {
     /// never wakes one; only the window's relayed link does ([`Self::of_kept_waking`]).
     pub fn of_kept(machine: &Machine, kept: &Kept) -> Result<ToARunner, String> {
         let desktop = machine.desktop()?;
-        ToARunner::kept(kept, machine, desktop.into_identity(), false)
+        ToARunner::kept(kept, machine, desktop.into_identity(), Asleep::Leave)
     }
 
     /// [`Self::of_kept`], **a suspended runner started again** as it is linked to (#2051): one a
@@ -177,7 +169,7 @@ impl ToARunner {
     /// starts. The window's relayed link alone: its chats are what the person asked for.
     pub fn of_kept_waking(machine: &Machine, kept: &Kept) -> Result<ToARunner, String> {
         let desktop = machine.desktop()?;
-        ToARunner::kept(kept, machine, desktop.into_identity(), true)
+        ToARunner::kept(kept, machine, desktop.into_identity(), Asleep::Wake)
     }
 
     /// Whether its link starts a suspended runner again ([`Self::of_kept_waking`]).
@@ -190,93 +182,20 @@ impl ToARunner {
         kept: &Kept,
         machine: &Machine,
         desktop: Identity,
-        resumes: bool,
+        asleep: Asleep,
     ) -> Result<ToARunner, String> {
-        // A pool on another machine is reached through its own SSH forward (#6266): each run of
-        // `docker` for it is pointed at the forward's socket, which the check before every
-        // connection opens again where it dropped, its engine checked against the pin first
-        // (ADR 0123 §8). A dropped forward drops the link, and the reconnect comes back here.
-        // A Podman pool's runs are Podman's own client's, and its check reads its runtime config
-        // there over the pinned SSH (#6269); a pool over Docker's TLS API is pointed at its route
-        // (#6267): the same `docker` the pool's other runs are given.
-        // Where it can't be pointed there the link is refused: never this machine's engine.
-        let remote = purlis_core::sshroute::pool::is_remote(&machine.config, kept.pool());
-        let local = machine.docker.clone();
-        let docker = purlis_core::sshroute::pool::docker_for_kept_link(
-            &machine.config,
-            &local,
-            kept.pool(),
+        let to = OnDocker::of(machine.for_drivers(), kept.pool()).attach_kept(
+            kept,
+            asleep,
+            &desktop.device,
         )?;
-        // A runner made before names carried a desktop's tag is adopted at its next link (#7192):
-        // its container renamed, so another desktop on the engine takes a name of its own. A
-        // refusal leaves it as it is, and the link goes on by the container's id.
-        let adopted =
-            purlis_core::pools::adopt_at_link(&machine.config, &docker, kept, &desktop.device)
-                .unwrap_or_else(|why| {
-                    tracing::warn!("purlis: runner {} was not adopted: {why}", kept.name());
-                    kept.clone()
-                });
-        let kept = &adopted;
-        let made = kept.made.clone();
-        let checking = docker.clone();
-        let preparing = docker.clone();
-        let forwarding = remote.then(|| (local, kept.pool().to_owned()));
-        let (config, of) = (machine.config.clone(), kept.clone());
-        let connector = CommandConnector::checked(
-            docker.program().to_path_buf(),
-            made.connect_args(),
-            // The container is checked as it was made before every connection (ADR 0078 as
-            // amended 2026-10-17, item 2): anything else refuses the link and runs nothing.
-            Arc::new(move || {
-                // The `docker` the engine's check went through checks the container too: on a
-                // cold link it hands on the daemon's options its `docker info` read (#7862).
-                let through;
-                let checking = match &forwarding {
-                    Some((local, pool)) => {
-                        // A machine that answers and refuses is not dialled again on a timer
-                        // (#7187): the link says why once, and Check pool says what changed.
-                        through = purlis_core::sshroute::pool::docker_of_named_in_state(
-                            &config, local, pool,
-                        )
-                        .map_err(|(why, state)| not_checked_as(why, state))?;
-                        &through
-                    }
-                    None => &checking,
-                };
-                let checked = checked_or_woken(checking, &config, &of, resumes);
-                // A refusal of a container Docker no longer lists is a runner removed outside
-                // purlis, never linked to again on its own (#4149).
-                // On another engine it may be there still: the link keeps trying, so it comes
-                // back once Docker points back (#4166).
-                checked.map_err(|why| match checking.missing(&made, of.engine.as_deref()) {
-                    Ok(Some(Missing::Removed(gone))) => NotChecked::Gone(gone_said(&of, gone)),
-                    Ok(Some(Missing::OnAnotherEngine)) => {
-                        NotChecked::Unreachable(on_another_engine_said(&of))
-                    }
-                    _ => NotChecked::Unreachable(why.0),
-                })
-            }),
-        )
-        // Each run of `docker exec` is given what every run of `docker` is: a checked copy of
-        // Docker's settings and the engine pinned (#2752).
-        .preparing(Arc::new(move || {
-            let (env, cleared, held) = preparing.prepared().map_err(|why| why.0)?.into_parts();
-            Ok(purlis_host::Prepared { env, cleared, held })
-        }))
-        .within(CHECK_WITHIN);
-        let limits = purlis_core::runners::chosen_limits_of(&machine.config, kept.pool())
-            .unwrap_or_default();
-        Ok(ToARunner {
-            connector,
-            device: desktop.device,
-            key: desktop.key,
-            pinned: kept.pinned.clone(),
-            pool: kept.pool().to_owned(),
-            answer: purlis_core::runners::answer_wait_in(&limits),
-            limits,
-            #[cfg(test)]
-            wakes: resumes,
-        })
+        let to = ToARunner::through(to, &machine.config, kept.pool(), desktop);
+        #[cfg(test)]
+        let to = ToARunner {
+            wakes: asleep == Asleep::Wake,
+            ..to
+        };
+        Ok(to)
     }
 
     /// **The cluster pool `pool`'s runner `kept`**, as this machine keeps it under `config`,
@@ -290,53 +209,47 @@ impl ToARunner {
     ) -> Result<ToARunner, String> {
         let keyring = purlis_core::linkkey::this_builds_keyring(config);
         let desktop = purlis_core::linkkey::kept(config, &*keyring)?.into_identity();
-        let checking = (
-            config.to_path_buf(),
-            kubectl.clone(),
-            kept.link_name(),
-            kept.reached(),
-        );
-        let kubectl = pool.kubectl(kubectl);
-        let preparing = kubectl.clone();
-        let connector = CommandConnector::checked(
-            kubectl.program().to_path_buf(),
-            // In its requester's own runner namespace, which every statement it is linked on
-            // names (#2055).
-            kubectl.connect_args(
-                &purlis_core::clusterpool::runner_namespace(&kept.claimed.requester),
-                &kept.pod,
-            ),
-            // Before every connection: the pin as it is kept now, followed through a roll and
-            // kept again, and the runner vouched for (#3305), still the one this link is for.
-            Arc::new(move || {
-                let (config, kubectl, name, reached) = &checking;
-                let now = crate::sandboxing::now_secs();
-                purlis_core::pools::before_cluster_link_to(config, kubectl, name, reached, now)
-                    .map_err(not_checked)
-            }),
-        )
-        // Each run of `kubectl exec` is given what every run of this kubectl is (#3292).
-        .preparing(Arc::new(move || {
-            let (env, cleared) = preparing.environment();
-            Ok(purlis_host::Prepared {
-                env,
-                cleared,
-                held: Box::new(()),
-            })
-        }));
-        let limits =
-            purlis_core::runners::chosen_limits_of(config, pool.name()).unwrap_or_default();
-        Ok(ToARunner {
+        let kubectl = kubectl.clone();
+        let here = Here {
+            kubectl: Arc::new(move || Ok(kubectl.clone())),
+            ..here_in(config)
+        };
+        let to = OnACluster::of(here, pool.name()).attach_kept(pool, kept)?;
+        Ok(ToARunner::through(to, config, pool.name(), desktop))
+    }
+
+    /// **The place `place` of `driver`**, whichever driver that is (#10264).
+    fn at(
+        driver: &dyn Driver,
+        place: &Place,
+        asleep: Asleep,
+        config: &Path,
+        keyring: &dyn purlis_core::secrets::keyring::Store,
+    ) -> Result<ToARunner, String> {
+        let desktop = purlis_core::linkkey::kept(config, keyring)?.into_identity();
+        let to = driver.attach(place, asleep, &desktop.device)?;
+        Ok(ToARunner::through(to, config, &place.pool, desktop))
+    }
+
+    /// What a link of `desktop`'s to a runner of `pool` needs, reached as `to` says.
+    fn through(to: Attachment, config: &Path, pool: &str, desktop: Identity) -> ToARunner {
+        let mut connector =
+            CommandConnector::checked(to.program, to.args, to.check).preparing(to.prepare);
+        if let Some(within) = to.within {
+            connector = connector.within(within);
+        }
+        let limits = purlis_core::runners::chosen_limits_of(config, pool).unwrap_or_default();
+        ToARunner {
             connector,
             device: desktop.device,
             key: desktop.key,
-            pinned: kept.pinned.clone(),
-            pool: pool.name().to_owned(),
+            pinned: to.pinned,
+            pool: pool.to_owned(),
             answer: purlis_core::runners::answer_wait_in(&limits),
             limits,
             #[cfg(test)]
             wakes: false,
-        })
+        }
     }
 
     /// A link kept to the runner for as long as what it answers is held
@@ -363,158 +276,12 @@ impl ToARunner {
     }
 }
 
-/// **A runner removed outside purlis, in words a person reads** (#4149): and whether its home
-/// volume, and with it its sign-ins and kept work, went too.
-pub fn gone_said(kept: &Kept, gone: purlis_core::dockerpool::Gone) -> String {
-    let home = if gone.home_kept {
-        "its home volume is still there, and a runner made again takes its sign-ins"
-    } else {
-        "its home volume went too, and with it the sign-ins kept there"
-    };
-    format!(
-        "pool {}'s runner {} was removed outside purlis: Docker has no container {}; {home}",
-        kept.pool(),
-        kept.name(),
-        kept.made.container.short()
-    )
-}
-
-/// **A runner made on another engine than Docker reaches now, in words a person reads** (#4166).
-pub fn on_another_engine_said(kept: &Kept) -> String {
-    format!(
-        "Docker points at another engine than the one pool {}'s runner {} was made on; point \
-         Docker back at that engine",
-        kept.pool(),
-        kept.name()
-    )
-}
-
-/// **A forward's failure, said to the link by the state it puts the pool in** (#7187): a
-/// machine that does not answer is tried again; one that answers and refuses, or whose key or
-/// engine changed, is not.
-pub fn not_checked_as(
-    why: String,
-    state: purlis_core::sshroute::connect::RemoteState,
-) -> NotChecked {
-    use purlis_core::sshroute::connect::RemoteState;
-    match state {
-        RemoteState::HostKeyChanged => NotChecked::HostKeyChanged(why),
-        state if state.retries() => NotChecked::Unreachable(why),
-        _ => NotChecked::Refused(why),
-    }
-}
-
-/// **A cluster runner's check, said to the link** (#3292): a changed runner key or a changed
-/// cluster operator key is a changed key, which the window asks the person about.
-pub fn not_checked(why: purlis_core::clusterpool::Refused) -> NotChecked {
-    use purlis_core::clusterpool::Refused;
-    match why {
-        Refused::KeyChanged { .. } | Refused::OperatorKeyChanged { .. } => {
-            NotChecked::KeyChanged(why.to_string())
-        }
-        Refused::NotVouched(_) | Refused::WaitRanOut(_) | Refused::Other(_) => {
-            NotChecked::Unreachable(why.to_string())
-        }
-    }
-}
-
-/// **The cluster runner a link that names `name` reaches** (#3292): the runner of the cluster
-/// pool `name`, or `<pool>/<runner>` naming that same one. `None` where no cluster pool is
-/// called so, for a Docker pool's name to be looked up instead.
-pub fn cluster_reached(
-    config: &Path,
-    name: &str,
-) -> Result<Option<(ClusterPool, ClusterKept)>, String> {
-    let (pool, runner) = name.split_once('/').unwrap_or((name, name));
-    // A chat's own fresh runner, named whole (#3709).
-    if runner.starts_with("fresh-") {
-        return purlis_core::runners::cluster_runner_for(config, name)
-            .map_err(|why| why.to_string());
-    }
-    match purlis_core::runners::cluster_runner_for(config, pool).map_err(|why| why.to_string())? {
-        Some((pool, kept)) if kept.name == runner => Ok(Some((pool, kept))),
-        Some(_) => Err(format!(
-            "cluster pool {pool} has no runner {runner} on this machine, so nothing was reached"
-        )),
-        None => Ok(None),
-    }
-}
-
 /// **Whether pool `pool`'s runner runs now**, read without waking it (#8485): a Docker runner's
 /// container runs, or a cluster runner is not idle. A restart asks a pool no chat came back on
 /// only where it does, since a link starts a suspended runner (#2051) and waits on an idle one.
-/// `false` where that cannot be read.
+/// `false` where that cannot be read, or not in time ([`Driver::runs`]).
 pub fn runs_now(config: &Path, pool: &str) -> bool {
-    match cluster_reached(config, pool) {
-        Ok(Some((cluster, kept))) => {
-            return crate::clusterpools::kubectl(config).is_ok_and(|kubectl| {
-                a_cluster_runner_runs(
-                    &cluster.kubectl(&kubectl),
-                    &kept.claimed.namespace,
-                    &kept.claimed.name,
-                )
-            });
-        }
-        Ok(None) => {}
-        Err(_) => return false,
-    }
-    let Ok(kept) = purlis_core::runners::runner_for(config, pool) else {
-        return false;
-    };
-    // A pool on this machine asks its own engine, whose inspect is held to `READS_WITHIN`: a
-    // Docker still starting after the restart is waited for, as it always was.
-    if !purlis_core::sshroute::pool::is_remote(config, pool) {
-        return docker()
-            .and_then(|here| purlis_core::sshroute::pool::docker_of_named(config, &here, pool))
-            .is_ok_and(|docker| matches!(docker.running(&kept.made), Ok(true)));
-    }
-    let (config, pool) = (config.to_path_buf(), pool.to_owned());
-    a_remote_docker_runner_runs(
-        move || {
-            docker().and_then(|here| {
-                purlis_core::sshroute::pool::docker_of_named(&config, &here, &pool)
-            })
-        },
-        kept.made,
-    )
-}
-
-/// [`runs_now`] for the Docker runner made as `made` on another machine, on the engine `reach`
-/// answers: **held to [`VOUCHED_NOW_WITHIN`]** (#8519), as a cluster runner's check is
-/// ([`a_cluster_runner_runs`]). Its pool is reached through its forward, which opens, checks the
-/// pin and looks for why it failed, each with a wait of its own, so the whole check is held to
-/// one time rather than each step. An engine that does not answer in it counts as a runner that
-/// does not run, so it is not asked, and a restart's put back does not wait on it.
-///
-/// **The check is let go of, not ended**, once its time is up: it goes on, on a thread of its
-/// own, until its own waits end. A forward it opens late is the pool's one forward, held as any
-/// reach's is, so the pool's next reach uses it rather than opening another.
-pub(crate) fn a_remote_docker_runner_runs(
-    reach: impl FnOnce() -> Result<Docker, String> + Send + 'static,
-    made: purlis_core::dockerpool::Made,
-) -> bool {
-    let (answer, answered) = std::sync::mpsc::channel();
-    let asked = std::thread::Builder::new()
-        .name("purlis-runs-now".into())
-        .spawn(move || {
-            let runs = reach().is_ok_and(|docker| matches!(docker.running(&made), Ok(true)));
-            let _ = answer.send(runs);
-        });
-    if let Err(why) = asked {
-        tracing::warn!("purlis: whether a runner runs could not be checked: {why}");
-        return false;
-    }
-    answered.recv_timeout(VOUCHED_NOW_WITHIN).unwrap_or(false)
-}
-
-/// [`runs_now`] for the cluster runner of Claim `namespace`/`name`, through `kubectl`: **held to
-/// [`VOUCHED_NOW_WITHIN`]** (#8508), as every kubectl read before a link is, and as a remote
-/// Docker runner's whole check is ([`a_remote_docker_runner_runs`]). A cluster that does not
-/// answer in it counts as a runner that does not run, so it is not asked, and a restart's put
-/// back does not wait on it.
-pub(crate) fn a_cluster_runner_runs(kubectl: &Kubectl, namespace: &str, name: &str) -> bool {
-    let kubectl = kubectl.clone().within(VOUCHED_NOW_WITHIN);
-    matches!(kubectl.is_idle(namespace, name), Ok(false))
+    driver::reach(&here_in(config), pool).is_ok_and(|(driver, place)| driver.runs(&place))
 }
 
 /// **The draining runners of `pool` a window's restart asks for the chats it left** (#4271), each
@@ -587,155 +354,117 @@ pub fn docker() -> Result<Docker, String> {
 
 /// **What the session host the window starts relays a window's link with** (`relay_to`, 1.33):
 /// a link kept to the runner of the pool the window names, read from `config_root` as each
-/// `relay_to` is taken, so a pool added or removed since is as it is now.
+/// `relay_to` is taken, so a pool added or removed since is as it is now. The runner is a Docker
+/// pool's or a cluster pool's (#3292), and its driver says how it is reached (#10264).
 pub fn relays_to(config_root: PathBuf) -> purlis_host::RelaysTo {
-    let docker = {
-        let config_root = config_root.clone();
-        relaying(move || Machine::here(&config_root))
-    };
-    // A cluster pool's runner, through kubectl (#3292); a Docker pool's otherwise.
     Arc::new(move |pool: &str| {
-        let (cluster, kept) = match reaches(&config_root, pool)? {
-            Reaches::Cluster(cluster) => *cluster,
-            Reaches::Docker(_) => return docker(pool),
-        };
-        let to = ToARunner::of_cluster(
-            &config_root,
-            &crate::clusterpools::kubectl(&config_root)?,
-            &cluster,
-            &kept,
-        )?;
-        let resolved = kept.reached();
-        Ok((Arc::new(move || to.keep()) as purlis_host::Keep, resolved))
+        let keyring = purlis_core::linkkey::this_builds_keyring(&config_root);
+        relayed(&here_in(&config_root), &Arc::from(keyring), pool)
     })
 }
 
-/// **The runner a link that names `name` reaches** (#3292, #2865, #8734): a cluster pool's
-/// runner, or a chat's own, where one is kept under that name, and a Docker pool's runner
-/// otherwise ([`purlis_core::runners::reachable`]). What [`relays_to`] relays a link to, and what
-/// a chat's forge route on that runner is made for (`forgeroute::pairings::pool_runner_of`), so
-/// the two never disagree.
-pub fn reaches(config: &Path, name: &str) -> Result<Reaches, String> {
-    match cluster_reached(config, name)? {
-        Some((cluster, kept)) => Ok(Reaches::Cluster(Box::new((cluster, kept)))),
-        None => docker_reaches(config, name).map(|kept| Reaches::Docker(Box::new(kept))),
-    }
-}
-
-/// What [`reaches`] answers.
-pub enum Reaches {
-    Cluster(Box<(ClusterPool, ClusterKept)>),
-    Docker(Box<Kept>),
-}
-
-impl Reaches {
-    /// The name a link to it reports, with the key it was pinned with.
-    pub fn reached(&self) -> String {
-        match self {
-            Reaches::Cluster(cluster) => cluster.1.reached(),
-            Reaches::Docker(kept) => kept.reached(),
-        }
-    }
-}
-
-/// A Docker pool's runner a link that names `name` reaches ([`reaches`]).
-fn docker_reaches(config: &Path, name: &str) -> Result<Kept, String> {
-    purlis_core::runners::reachable(config, name)
-        .map(|(kept, _)| kept)
-        .map_err(|why| why.to_string())
-}
-
 /// [`relays_to`], on the machine `machine` answers as each `relay_to` is taken.
+#[cfg(test)]
 pub fn relaying(
     machine: impl Fn() -> Result<Machine, String> + Send + Sync + 'static,
 ) -> purlis_host::RelaysTo {
     Arc::new(move |pool: &str| {
         let machine = machine()?;
-        // A pool's runner, or one of its runners that drains (`<pool>/<runner>`, #2865).
-        let kept = docker_reaches(&machine.config, pool)?;
-        // A runner of another version than this desktop's is said, every time (#2749), unless it
-        // keeps this build's runner contract, as a runner an update kept does (#10066).
-        if let Some(behind) = behind(&machine, &kept) {
-            tracing::warn!("purlis: pool {pool}: {behind}");
-        }
-        // With the key the link is pinned to, so the window knows the runner by the key it was
-        // proved with (#8734).
-        let resolved = kept.reached();
-        let to = ToARunner::of_kept_waking(&machine, &kept)?;
-        // Only ever this runner: a pool moved after an update, or a runner made again, leaves this
-        // link where it was until it ends (#4168), and what comes next is relayed anew to the
-        // runner kept then.
-        Ok((Arc::new(move || to.keep()) as purlis_host::Keep, resolved))
+        relayed(&machine.for_drivers(), &machine.keyring, pool)
     })
 }
 
-/// **Asks for a cluster pool's idle runner to run again** (#3980), as a chat starts on it, and
-/// answers how long that start waits for it (#4403). A Docker pool's runner is started by its link,
-/// and asks nothing here: its link's own check waits for its start.
+/// The link to the runner a window names `name`: a pool's runner, one of its runners that drains
+/// (`<pool>/<runner>`, #2865), or a chat's own.
+fn relayed(
+    here: &Here,
+    keyring: &Arc<dyn purlis_core::secrets::keyring::Store>,
+    name: &str,
+) -> Result<(purlis_host::Keep, String), String> {
+    let (driver, place) = driver::reach(here, name)?;
+    // A runner of another version than this desktop's is said, every time (#2749), unless it
+    // keeps this build's runner contract, as a runner an update kept does (#10066). A cluster's
+    // is its admin's to move, so no row of one is found here.
+    if let Ok(Some(kept)) = purlis_core::runners::named(&here.config, &place.runner)
+        && kept.pinned == place.pinned
+        && let Ok(docker) = (here.docker)()
+        && let Some(behind) = behind(
+            &Machine {
+                config: here.config.clone(),
+                docker,
+                keyring: Arc::clone(keyring),
+            },
+            &kept,
+        )
+    {
+        tracing::warn!("purlis: pool {}: {behind}", place.pool);
+    }
+    // With the key the link is pinned to, so the window knows the runner by the key it was
+    // proved with (#8734).
+    let resolved = place.reached();
+    let to = ToARunner::at(&*driver, &place, Asleep::Wake, &here.config, &**keyring)?;
+    // Only ever this runner: a pool moved after an update, or a runner made again, leaves this
+    // link where it was until it ends (#4168), and what comes next is relayed anew to the
+    // runner kept then.
+    Ok((Arc::new(move || to.keep()) as purlis_host::Keep, resolved))
+}
+
+/// **Asks for a pool's idle runner to run again** (#3980), as a chat starts on it, and answers
+/// how long that start waits for it (#4403). A Docker pool's runner is started by its link, and
+/// asks nothing here: its link's own check waits for its start.
 pub fn runs_again(config_root: PathBuf) -> purlis_host::RunsAgain {
+    let here = here_in(&config_root);
     Arc::new(move |pool: &str| {
-        let Ok(Some((_, kept))) = cluster_reached(&config_root, pool) else {
-            return None;
-        };
-        let kubectl = crate::clusterpools::kubectl(&config_root).ok()?;
-        purlis_core::pools::run_cluster_runner_again(&config_root, &kubectl, &kept.link_name())
+        let (driver, place) = driver::reach(&here, pool).ok()?;
+        driver.start(&Starting::At(&place)).ok()?.waits
     })
 }
 
 /// **Every runner this machine keeps, as the session host's kill switch reaches them** (#2051,
-/// ADR 0078 §7): each `<pool>/<runner>` kept under `config_root`, a draining one among them, with
-/// a link kept to it as a relayed window's is, or why there is none. Read as each stop is sent.
+/// ADR 0078 §7): each `<pool>/<runner>` kept under `config_root`, a draining one and each chat's
+/// own (#3818) among them, with a link kept to it as a relayed window's is, or why there is none.
+/// Read as each stop is sent.
 pub fn every_runner(config_root: PathBuf) -> purlis_host::EveryRunner {
+    let here = here_in(&config_root);
     Arc::new(move || {
-        let kept = match purlis_core::runners::read(&config_root) {
-            Ok(kept) => kept,
+        let listed = driver::every(&here).and_then(|drivers| {
+            let mut listed = Vec::new();
+            for driver in drivers {
+                let places = driver.list()?;
+                listed.push((driver, places));
+            }
+            Ok(listed)
+        });
+        let listed = match listed {
+            Ok(listed) => listed,
             Err(why) => {
                 tracing::warn!("purlis: the runners this machine keeps could not be read: {why}");
                 return Vec::new();
             }
         };
-        let machine = Machine::here(&config_root);
-        // A cluster pool's runner, through kubectl (#3292): nothing of it is suspended here.
-        let clusters = cluster_runners_to_stop(&config_root);
-        kept.iter()
-            .filter_map(|kept| {
-                let name = format!("{}/{}", kept.pool(), kept.name());
-                let keep = match &machine {
-                    Err(why) => Err(why.clone()),
-                    Ok(machine) => match machine.running(kept) {
-                        // Suspended: nothing runs there, and it is not woken to be stopped. A
-                        // link made to it later carries the stop first while this machine is
-                        // stopped.
-                        Ok(false) => return None,
-                        Ok(true) => ToARunner::of_kept(machine, kept),
-                        Err(why) => Err(why.0),
-                    },
-                }
-                .map(|to| Arc::new(move || to.keep()) as purlis_host::Keep);
-                Some((name, keep))
-            })
-            .chain(clusters)
-            .collect()
+        let keyring = purlis_core::linkkey::this_builds_keyring(&here.config);
+        let mut every = Vec::new();
+        for (driver, places) in &listed {
+            for one in places {
+                let to = match &one.state {
+                    // Suspended: nothing runs there, and it is not woken to be stopped. A link
+                    // made to it later carries the stop first while this machine is stopped.
+                    State::Asleep => continue,
+                    State::Unknown(why) => Err(why.clone()),
+                    State::Runs | State::NotAsked => ToARunner::at(
+                        &**driver,
+                        &one.place,
+                        Asleep::Leave,
+                        &here.config,
+                        &*keyring,
+                    ),
+                };
+                let keep = to.map(|to| Arc::new(move || to.keep()) as purlis_host::Keep);
+                every.push((one.place.name(), keep));
+            }
+        }
+        every
     })
-}
-
-/// Every cluster pool's runner kept under `config_root`, as the kill switch reaches it (#3292).
-fn cluster_runners_to_stop(config_root: &Path) -> Vec<(String, Result<purlis_host::Keep, String>)> {
-    let pools = purlis_core::runners::cluster_pools(config_root).unwrap_or_default();
-    let mut kept = purlis_core::runners::cluster_runners(config_root).unwrap_or_default();
-    // Each chat's own runner too (#3818).
-    kept.extend(purlis_core::runners::fresh_runners(config_root).unwrap_or_default());
-    let kubectl = crate::clusterpools::kubectl(config_root);
-    kept.iter()
-        .filter_map(|kept| {
-            let pool = pools.iter().find(|pool| pool.name() == kept.name)?;
-            let keep = kubectl
-                .clone()
-                .and_then(|kubectl| ToARunner::of_cluster(config_root, &kubectl, pool, kept))
-                .map(|to| Arc::new(move || to.keep()) as purlis_host::Keep);
-            Some((format!("{}/{}", pool.name(), kept.runner_name()), keep))
-        })
-        .collect()
 }
 
 /// **Which runner the session host the window starts relays to drains** (#2865): one reached as
@@ -1836,11 +1565,6 @@ pub fn listed(
     }
 }
 
-/// **How long the check before each link to a Docker runner may take** (ADR 0078, amended
-/// 2026-11-17): its runs of `docker` (over the pool's SSH forward, for a pool on another machine,
-/// which may be opened again) and the start of a runner stopped or suspended. One that takes
-/// longer refuses the link, saying so.
-const CHECK_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// **How long a link made anew waits for its first word**, up or down and why: longer than the
 /// check before it and the hello, handshake and session proof after it, each held to its own

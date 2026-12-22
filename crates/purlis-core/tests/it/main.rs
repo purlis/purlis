@@ -352,6 +352,7 @@ mod dispatch_reads_the_attendance_fact;
 mod each_backend_lists_a_merged_request;
 mod each_repos_model_type_is_defined_once_in_core;
 mod every_deferral_names_its_ticket;
+mod every_driver_passes_one_conformance_suite;
 mod every_ending_of_a_held_ci_push_reaches_its_chat;
 mod every_first_party_source_file_carries_its_licence_header;
 mod every_git_call_goes_through_the_runner;

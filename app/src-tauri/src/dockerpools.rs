@@ -640,11 +640,15 @@ pub async fn add_docker_pool(adding: PoolAdding) -> Result<PoolRow, String> {
 #[cfg(unix)]
 /// [`add_docker_pool`], on `machine`.
 pub fn add_on(machine: &Machine, pool: &Pool) -> Result<PoolRow, String> {
+    use purlis_core::driver::{Driver as _, OnDocker};
+
     let desktop = machine.desktop_made()?.pinned();
-    // A pool on another machine is made there, through its own forward (#6266).
-    let docker = purlis_core::sshroute::pool::docker_of(&machine.docker, pool)
+    // A pool on another machine is made there, through its own forward (#6266): one that is not
+    // reached is said in Pool setup's own words, whole.
+    purlis_core::sshroute::pool::docker_of(&machine.docker, pool)
         .map_err(|finding| purlis_core::poolsetup::connect_said(&finding))?;
-    purlis_core::pools::add(&machine.config, &docker, pool, &desktop)
+    OnDocker::adding(machine.for_drivers(), pool.clone())
+        .prepare(&desktop)
         .map_err(|why| refused_said(&why.to_string()))?;
     // A pool just added has had no chat yet: its setup is unfinished.
     Ok(row(
