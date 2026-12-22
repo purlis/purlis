@@ -19,8 +19,9 @@ import { showSettings } from "./show";
 /**
  * **Leaving Settings while a pool's inline sign-in runs asks first** (#10005, spec #9987 story
  * 65): the sign-in is unsaved work while it runs, so Done, Esc, ⌘, and every way out ask before
- * it is ended; Keep editing keeps Settings and the sign-in, Discard and leave ends it. The window
- * drawn whole, the core faked at its command boundary.
+ * it is ended; Keep editing keeps Settings and the sign-in, Discard and leave ends it: cancelled,
+ * never handed over to finish, which is for a strip that goes without the person ending it
+ * (#10170). The window drawn whole, the core faked at its command boundary.
  */
 
 vi.mock("../SessionPane", () => ({
@@ -89,6 +90,11 @@ function answers(sent: string[]): Answers {
     pool_sign_in_next: () => new Promise(() => undefined),
     pool_sign_in_cancel: () => {
       sent.push("pool_sign_in_cancel");
+      return null;
+    },
+    // Handed over: the strip went without the person ending it, and the core follows it (#10170).
+    pool_sign_in_leave: () => {
+      sent.push("pool_sign_in_leave");
       return null;
     },
   };

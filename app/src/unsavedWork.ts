@@ -141,6 +141,13 @@ export function discardUnsavedIn(plane: string): void {
   told();
 }
 
+/** **Settings is left by Discard and leave**: the work that goes with it is let go of, so work
+ *  that runs (a pool's sign-in) is ended, not handed on to finish as a view that only goes is
+ *  (#10005, #10170). */
+export function discardGoingWithSettings(): void {
+  for (const one of now) if (one.goesWithSettings === true) one.discard();
+}
+
 /** The view keys every tab of `tabs` shows. */
 function shown(tabs: Tabs): Set<string> {
   const keys = new Set<string>();

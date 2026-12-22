@@ -5,9 +5,10 @@
  * **The pool sign-ins under way, held above the pages that show them** (#10005, spec #9987 story
  * 65). Settings' cover holds them, so moving around inside Settings (another level, another group,
  * a search, a file's text) ends no sign-in: its strip leaves the document with its page, runs on,
- * and is there again when the page is. Leaving Settings takes the cover down and ends them, asked
- * first as unsaved work. Drawn outside Settings, a pool's profiles hold their own
- * (`PoolProfiles.tsx`), which end with them.
+ * and is there again when the page is. Leaving Settings asks first, as unsaved work: Discard and
+ * leave ends them on the runner; a strip that goes without that ends nothing, as the core follows
+ * its login to the end (#10170). Drawn outside Settings, a pool's profiles hold their own
+ * (`PoolProfiles.tsx`), which go with them.
  *
  * Each strip is drawn once, here, into an element of its own, which {@link SignInSlot} puts on
  * the page: so its login, its steps and its terminal are the same ones throughout.
@@ -28,7 +29,7 @@ import type { PoolProfileRow, PoolProfiles } from "../bindings";
 import { askProfiles } from "../pools";
 import { keepUnsaved } from "../unsavedWork";
 import { askProfileSignIn } from "./links";
-import { PoolSignIn, approvesIn, type SignInStanding } from "./PoolSignIn";
+import { PoolSignIn, approvesIn, type PoolSignInHandle, type SignInStanding } from "./PoolSignIn";
 
 /** **One pool's sign-in under way**: one a pool. */
 export type HeldSignIn = {
@@ -130,12 +131,14 @@ function HeldStrip({
 }) {
   const { row, plan, strip } = one;
   const onStanding = useCallback((now: SignInStanding) => stands(pool, now), [pool, stands]);
+  const drawn = useRef<PoolSignInHandle>(null);
   /**
    * **A sign-in that runs is unsaved work** (#10005, spec #9987 story 65): leaving Settings, or
    * quitting, asks before it is ended, whichever page is shown. It is no project's, so a project's
    * close or move does not ask about it; nor is it saved, so the question offers no Save and
-   * leave. Its Discard ends it here, as closing its strip does; leaving Settings ends it anyway,
-   * as what holds it goes.
+   * leave. Its Discard ends the login on the runner, as the strip's Cancel does, and lets the
+   * strip go. The strip going any other way ends nothing: the core follows the login to its end
+   * and saves what it signed in (#10170), so only the person's Discard cancels it.
    */
   const running = strip === "signing-in" || strip === "in-the-terminal";
   useEffect(() => {
@@ -147,7 +150,10 @@ function HeldStrip({
       name: `the sign-in of ${row.name} on pool ${pool}`,
       kind: "pool-sign-in",
       handOver: () => null,
-      discard: () => letGo(pool),
+      discard: () => {
+        drawn.current?.cancel();
+        letGo(pool);
+      },
       goesWithSettings: true,
     });
     return () => keepUnsaved(key, undefined);
@@ -161,6 +167,7 @@ function HeldStrip({
   };
   return createPortal(
     <PoolSignIn
+      ref={drawn}
       pool={pool}
       profile={row.name}
       kind={row.kind}

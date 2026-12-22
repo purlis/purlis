@@ -156,7 +156,7 @@ import { placeOf, scopeLadder } from "./fileFind";
 import { useJumpAsks, type Pending } from "./fileJump";
 import type { Place } from "./pieceViews";
 import { ClosingProject } from "./ClosingProject";
-import { discardUnsavedIn, unsavedIn, unsavedNow } from "./unsavedWork";
+import { discardGoingWithSettings, discardUnsavedIn, unsavedIn, unsavedNow } from "./unsavedWork";
 import { carriedBack, carryOut, useUnsavedAcrossWindows } from "./unsavedWindows";
 import { UnsavedWorkQuestion, type UnsavedAsk } from "./UnsavedWorkQuestion";
 import { QuitWarning, type Ending } from "./QuitWarning";
@@ -1483,7 +1483,9 @@ function App() {
    * **Leaves Settings**, then does `then`: closed at once, unless work that goes with Settings is
    * registered (a pool's sign-in that runs, #10005, spec #9987 story 65), which is asked about
    * first. Every way out comes here: Done, Esc, ⌘,, the hand, Back and each ask that leaves.
-   * Keep editing leaves nothing, does nothing of `then`, and is told to `kept`.
+   * Keep editing leaves nothing, does nothing of `then`, and is told to `kept`. Discard and leave
+   * lets that work go before Settings closes, so a sign-in the person chose to end is cancelled,
+   * not handed to the core to finish as one whose strip only went is (#10170).
    */
   const leaveSettings = useCallback(
     (then?: () => void, kept?: () => void) => {
@@ -1493,7 +1495,14 @@ function App() {
       };
       const goes = unsavedNow().filter((one) => one.goesWithSettings === true);
       if (!settingsNow.current.shows || goes.length === 0) return leave();
-      askUnsaved({ work: goes, then: leave, kept });
+      askUnsaved({
+        work: goes,
+        then: () => {
+          discardGoingWithSettings();
+          leave();
+        },
+        kept,
+      });
     },
     [askUnsaved, closeSettings],
   );
