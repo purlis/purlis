@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797948330255,
+  "lastUpdate": 1797950183181,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83916,6 +83916,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5295125,
             "unit": "ms",
             "extra": "median of 5 runs: 100.685, 100.893, 101.530, 101.664, 102.089 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "78f48b4d7179eddfa3f9cd1f5228c8e77042d841",
+          "message": "Settings text sweep: nothing calls Settings a tab, and its help says what it does (#10008) (#10231)\n\n* Settings fits its names and paths over the window (#10161)\n\nThe level switcher draws each level's name whole, with what it edits in its\naccessible name and tooltip. Long paths wrap, where a level applies and which\nfile a page is kept in are each said once, Set here is drawn as a filter, and\nthe page has one width with short fields sized to what they hold. The Workspace\nselect is named by an element of its own, and Project > Runs on is start-only.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADQGRCWTM7PKWD58G33XE9A\nPurlis-Persona: steward\n\n* A change to a project's Runs on is told to the window, and review fixes (#10161) (pictures left to update-baselines)\n\nRuns on writes through its own command and told nobody, so Back's chat never\noffered its restart. Your hosts and Your level name their file once, in the\nheader. The select family's docs, an older changelog fragment and a test\nhelper's name match what Settings does now. The laptop story is 1160 px wide,\nsince the stories' browser is 1200 px and cropped it at 1280.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAE4TEAPBMNTRHFQBZC4DJZ1\nPurlis-Persona: steward\n\n* Settings text sweep: nothing calls Settings a tab, and it says what it does (#10008)\n\nRuns on says a change reaches a chat from its next start, General's help names its rows,\nthe side column grows with the text, and the shortcuts list keeps an act's words whole.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEATVXD5C4GANX3K1VYA0KY\nPurlis-Persona: steward\n\n* A guard holds that nothing calls Settings a tab (#10008)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEATVXD5C4GANX3K1VYA0KY\nPurlis-Persona: steward\n\n* Review nits: the words check reads Settings by case, an _Avoid_ entry ends at the next, comments rewrapped (#10008)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEQVFDMMVH480C55E279NZM\nPurlis-Persona: steward\n\n* Shortcuts › OffAMac reads the shortened line about where a key applies (#10008)\n\nThe sweep shortened the line kept by both a terminal and Settings, and the story still looked\nfor the old words, so its keyboard test failed in both browsers and no baselines were drawn.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEQVFDMMVH480C55E279NZM\nPurlis-Persona: steward\n\n* Story baselines, chromium, from #10231's stories run (#10008)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEQVFDMMVH480C55E279NZM\nPurlis-Persona: steward\n\n* Story baselines, webkit, from #10231's stories run (#10008)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEQVFDMMVH480C55E279NZM\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T13:44:24Z",
+          "tree_id": "15c68f9534f710ab1f6289c29c67cf9217714a2e",
+          "url": "https://github.com/purlis/purlis/commit/78f48b4d7179eddfa3f9cd1f5228c8e77042d841"
+        },
+        "date": 1797950165298,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.38105500000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.356, 0.370, 0.381, 0.394, 0.421 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4734635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.365, 16.467, 16.473, 16.568, 16.575 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5682645,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.542, 100.931, 101.568, 101.935, 103.237 ms"
           }
         ]
       }
