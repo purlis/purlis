@@ -99,8 +99,8 @@ fn only_a_sandboxed_chat_tells_the_app_of_a_read_here() {
 
     // The mark says so.
     let marked = chat_ctx(project.path(), &env);
-    let heard_it = |told| matches!(told, Told::Heard);
-    let nobody = |told| matches!(told, Told::Nobody);
+    let heard_it = |told| matches!(told, ReadHere::Heard);
+    let nobody = |told| matches!(told, ReadHere::Nobody);
     assert!(heard_it(read_here_where(&marked, "team", &keys, &not)));
 
     // No mark: where the process runs decides, as it does for a `secret exec`.
@@ -498,7 +498,7 @@ fn an_app_that_listens_and_refuses_the_line_has_nothing_kept() {
         crate::secrets::setup::Sandboxed::Yes
     });
     // The app said no: nothing is kept to be read as if it had been away.
-    assert!(matches!(told, Told::Nobody));
+    assert!(matches!(told, ReadHere::Nobody));
     drop(told);
     assert_eq!(away.kept(), 0);
 }

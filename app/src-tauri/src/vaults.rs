@@ -621,7 +621,7 @@ fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Op
     let project = readherespool::project_in(&spool, root);
     let keys = purlis_core::hookwire::spool::dir_for(socket);
     let mut claims = Vec::new();
-    let mut hear = |heard| match heard {
+    let mut hear = |heard: Heard| match heard {
         Heard::Claim(read) => claims.push(read),
         Heard::Rejected { chat, count, why } => {
             if let Some(also) = NOT_LINES.say(chat.clone(), std::time::Instant::now()) {

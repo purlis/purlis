@@ -362,13 +362,13 @@ pub fn read_here(ctx: &Ctx, vault: &str, keys: &[String]) -> Unheard {
         return Unheard::default();
     }
     match read_here_where(ctx, vault, keys, &|| super::setup::sandboxed_chat(ctx)) {
-        Told::Unheard(unheard) => unheard,
-        Told::Heard | Told::Nobody => Unheard::default(),
+        ReadHere::Unheard(unheard) => unheard,
+        ReadHere::Heard | ReadHere::Nobody => Unheard::default(),
     }
 }
 
 /// What came of telling the app of a read here ([`read_here_where`]).
-pub(crate) enum Told {
+pub(crate) enum ReadHere {
     /// The app took the line.
     Heard,
     /// There was nobody to tell, or the app refused the line: nothing is kept.
@@ -452,18 +452,18 @@ pub(crate) fn read_here_where(
     vault: &str,
     keys: &[String],
     located: &dyn Fn() -> super::setup::Sandboxed,
-) -> Told {
+) -> ReadHere {
     use crate::hookwire::relay::NOBODY_HEARS;
     use crate::hookwire::{Answer, Ask, Asking, ChatToken, NOTHING_ANSWERS, VaultReadHereAsk};
     let env = |name: &str| ctx.env.get(name);
     let Some(socket) = env(crate::hookwire::SOCKET_ENV).filter(|s| !s.is_empty()) else {
-        return Told::Nobody;
+        return ReadHere::Nobody;
     };
     let Some(chat) = chat_number(&env) else {
-        return Told::Nobody;
+        return ReadHere::Nobody;
     };
     if !crate::sandbox::chat_is_sandboxed_in(&env) && located() == super::setup::Sandboxed::No {
-        return Told::Nobody;
+        return ReadHere::Nobody;
     }
     let token = ChatToken::read(&env);
     let mut read = VaultReadHereAsk {
@@ -475,15 +475,15 @@ pub(crate) fn read_here_where(
     let asked = Asking::on(Path::new(&socket), token.clone())
         .and_then(|mut asking| asking.ask(&line, A_READ_HERE_TAKES_AT_MOST));
     match asked {
-        Ok(Answer::Said { .. }) => Told::Heard,
+        Ok(Answer::Said { .. }) => ReadHere::Heard,
         // The session host holds the socket while no window does, and answers that nobody hears.
-        Ok(Answer::No { why }) if why != NOBODY_HEARS && why != NOTHING_ANSWERS => Told::Nobody,
+        Ok(Answer::No { why }) if why != NOBODY_HEARS && why != NOTHING_ANSWERS => ReadHere::Nobody,
         Ok(Answer::No { .. }) | Err(_) => {
             // Named by its start only where its sandbox has the folder.
             let folder = env(crate::hookwire::READ_HERE_ENV).filter(|folder| !folder.is_empty());
             // What it typed for a key may be a value: a file names only what was resolved.
             read.keys.clear();
-            Told::Unheard(Unheard {
+            ReadHere::Unheard(Unheard {
                 line: folder.zip(token).map(|(folder, token)| Line {
                     folder: PathBuf::from(folder),
                     token,
@@ -491,7 +491,7 @@ pub(crate) fn read_here_where(
                 }),
             })
         }
-        Ok(_) => Told::Nobody,
+        Ok(_) => ReadHere::Nobody,
     }
 }
 
@@ -502,8 +502,8 @@ pub(crate) fn read_here_where(
     _vault: &str,
     _keys: &[String],
     _located: &dyn Fn() -> super::setup::Sandboxed,
-) -> Told {
-    Told::Nobody
+) -> ReadHere {
+    ReadHere::Nobody
 }
 
 /// What would read a vault in a chat, for [`refused_in_this_chat`].
