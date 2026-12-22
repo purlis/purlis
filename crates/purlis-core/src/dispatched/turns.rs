@@ -27,7 +27,8 @@
 //! past the cut by more than the longest value remembered and [`SHAPE_REACH`], so a value that
 //! starts before the cut is whole when it is masked; where that much could not be gathered, or
 //! what was gathered of a reply that ran over holds a backslash anywhere, the reply is withheld.
-//! So is a reply parted by the next turn beginning before it ended.
+//! So is a reply parted by the next turn beginning before it ended, or by an event of it that was
+//! never heard ([`Turns::missed`]).
 //!
 //! **A cut entry is vouched for only against the values known when it was cut.** What was cut
 //! off is gone, so its kept end could be the head of a value remembered later, which the mask
@@ -57,9 +58,15 @@ pub const ENTRY_MOST_BYTES: usize = 8 * 1024;
 /// What ends an entry's text that was cut to [`ENTRY_MOST_BYTES`].
 pub const CUT_MARK: &str = "\n… the rest is on your computer";
 
-/// **How far past the cut a level-3 reply is gathered for credential shapes**: more than the
-/// least any shape of [`crate::secretshape`] needs to be found, so a credential that starts
-/// before the cut shows enough of itself for its shape to be masked.
+/// **How far past the cut a level-3 reply is gathered for credential shapes**: more than
+/// any real instance of a shape of [`crate::secretshape`] needs to be found, but for the one named
+/// below, so a real credential that starts before the cut shows enough of itself to be masked.
+///
+/// **Not more than every match needs.** Some shapes have a middle with no bound (the words of a
+/// private key's first line, the first part of a JWT, the blanks around an assignment's sign), so
+/// a text made to match can need more than this reach. The one real credential that can is a JWT
+/// whose first part carries a chain of certificates, and all that is then kept of it is from that
+/// part, which holds no secret.
 ///
 /// **It counts bytes as written, and only for a text with no backslash.** A shape is also read
 /// through a text's backslashes: through its escapes, two rounds deep, where one character can
@@ -81,7 +88,10 @@ fn reach(longest: Option<usize>) -> usize {
     longest.unwrap_or(0).saturating_add(SHAPE_REACH)
 }
 
-/// **What the process remembers, as a reply is judged by it.**
+/// **What the process remembers, as a reply is judged by it**: the generation is read first, so a
+/// value remembered between the two reads, or at any time after them, is newer than it, and a
+/// reply cut under it is withheld when it is read. Read the other way round, a new generation
+/// would vouch for a longest value read before it.
 #[derive(Clone, Copy)]
 struct Known {
     /// The [`crate::secrets::seen::generation`].
@@ -97,9 +107,9 @@ impl Known {
 
     /// [`Self::now`], with `between` run between its two reads.
     fn read_with(between: impl FnOnce()) -> Self {
-        let longest = crate::secrets::seen::longest();
-        between();
         let generation = crate::secrets::seen::generation();
+        between();
+        let longest = crate::secrets::seen::longest();
         Self {
             generation,
             longest,
@@ -317,8 +327,9 @@ impl fmt::Debug for Entry {
 /// An entry as its ring holds it.
 struct Held {
     entry: Entry,
-    /// Where its text was cut, the [`crate::secrets::seen::generation`] it was masked under
-    /// before the cut: past it, what was cut off could have ended a value now remembered.
+    /// Where its text was cut, or ran past what was gathered of it, the
+    /// [`crate::secrets::seen::generation`] it was masked under before the cut: past it, what was
+    /// cut off could have ended a value now remembered.
     cut_under: Option<u64>,
 }
 
@@ -337,8 +348,9 @@ struct Ring {
     answer: String,
     /// Whether that message ran past what was gathered of it.
     answer_ran_over: bool,
-    /// Whether the next turn began before that message ended, so what follows of it would be
-    /// gathered from its middle: nothing more of it is, and it is kept as withheld.
+    /// Whether the next turn began before that message ended, or something of it was missed
+    /// ([`Turns::missed`]), so what follows of it would be gathered from its middle: nothing more
+    /// of it is, and it is kept as withheld.
     answer_parted: bool,
 }
 
@@ -367,8 +379,9 @@ impl Ring {
     }
 
     /// Keeps `kind`, heard at `at` in turn `turn`, masked and cut; `generation` is the one read
-    /// before its text was first masked, and `ran_over` whether its text had already lost its end.
-    fn keep(&mut self, at: u64, turn: u32, kind: Kind, generation: u64, _ran_over: bool) {
+    /// before its text was first masked, and `ran_over` whether its text had already lost its
+    /// end: it then counts as cut, though its masks left it too short to be cut here.
+    fn keep(&mut self, at: u64, turn: u32, kind: Kind, generation: u64, ran_over: bool) {
         let (mut kind, was_cut) = kind.kept();
         let bytes = kind.bytes();
         self.held.push_back(Held {
@@ -378,7 +391,7 @@ impl Ring {
                 turn,
                 kind,
             },
-            cut_under: was_cut.then_some(generation),
+            cut_under: (was_cut || ran_over).then_some(generation),
         });
         self.next += 1;
         self.bytes += bytes;
@@ -507,9 +520,22 @@ impl Turns {
         }
     }
 
-    /// **Something chat `chat`'s agent reported in run `run` was never heard.**
+    /// **At level 3, something chat `chat`'s agent reported in run `run` was never heard**, as an
+    /// event dropped while too many were unread ([`crate::acp::Chat::events_dropped`]): the reply
+    /// under way, or the next one where none is, may have a hole in it, so nothing more of it is
+    /// gathered, and it is kept as withheld when its turn ends.
+    ///
+    /// **The count moves before the hole is reached.** An event is dropped behind those still
+    /// unread, so the reply that ends next may be an older, whole one, which would take the mark
+    /// with it. Whoever feeds the record compares the count after it receives each event and
+    /// before it passes it on, and once it has moved calls this before each event, until it has
+    /// found nothing left unread, and once more then.
     pub fn missed(&mut self, chat: u32, run: &str) {
-        let _ = self.ring(chat, run);
+        if let Some(ring) = self.ring(chat, run) {
+            ring.answer_parted = true;
+            ring.answer.clear();
+            ring.answer_ran_over = false;
+        }
     }
 
     /// **Chat `chat`'s ask `ask` ended as `outcome`**, in the run it holds now.
@@ -611,7 +637,6 @@ impl Turns {
             ),
             crate::acp::Event::Said(Said::Turn(Turn::Began)) => self.turn_began(chat, run),
             crate::acp::Event::Said(Said::Turn(Turn::Ended)) => {
-                let generation = crate::secrets::seen::generation().max(known.generation);
                 let Some(ring) = self.ring(chat, run) else {
                     return;
                 };
@@ -635,7 +660,7 @@ impl Turns {
                     }
                 };
                 let turn = ring.turn;
-                ring.keep(at, turn, kind, generation, ran_over);
+                ring.keep(at, turn, kind, known.generation, ran_over);
             }
             _ => {}
         }
