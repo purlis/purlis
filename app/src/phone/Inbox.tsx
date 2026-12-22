@@ -13,16 +13,40 @@
  */
 import type { ReactNode } from "react";
 import { Badge, Count } from "../ui/badge/Badge";
+import { ChatMark } from "../ui/chat-mark/ChatMark";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
-import { RowBelow, RowLabel, RowTrail } from "../ui/list/Row";
-import { inOrder, type Shown } from "./home";
+import { RowBelow, RowLabel, RowLead, RowTrail } from "../ui/list/Row";
+import { stateOf, stateSaid } from "./grouped";
+import { chatOf, inOrder, type Ask, type Chat, type Shown } from "./home";
 import { PhonePage } from "./Page";
 import { NOT_MASKED_SAID, ago, askerSaid, chatSaid, keptSaid, oneLine } from "./said";
 
 /** How many asks wait, as a screen reader hears the count. */
 export const waitingSaid = (count: number) =>
   count === 1 ? "1 ask waits for you" : `${count} asks wait for you`;
+
+/** **A chat's mark on a row**, where the home sent its Chat state (protocol 1.4): nothing is
+ *  drawn in its place where it did not. Its word is heard with the row. */
+function markOf(chat: Chat | undefined): { lead?: ReactNode; heard: string } {
+  const state = chat === undefined ? undefined : stateOf(chat);
+  if (chat === undefined || state === undefined) return { heard: "" };
+  const word = stateSaid(chat);
+  return {
+    lead: (
+      <RowLead>
+        <ChatMark state={state} word={word} />
+      </RowLead>
+    ),
+    heard: `. ${word}`,
+  };
+}
+
+/** The chat an ask is from: by its id where the home sends it, else by its number. */
+const askerOf = (ask: Ask, chats: readonly Chat[]): Chat | undefined =>
+  ask.ask_chat === undefined
+    ? chatOf(ask, chats)
+    : chats.find((chat) => chat.chat === ask.ask_chat);
 
 export function PhoneInbox({
   shown,
@@ -68,12 +92,15 @@ export function PhoneInbox({
             {asks.map((ask) => {
               const asker = askerSaid(ask);
               const says = oneLine(ask.says.replace(/\s*\n\s*/g, " "));
+              const mark = markOf(askerOf(ask, snapshot.chats));
+              const risk = ask.risk === undefined ? "" : ". High risk";
               return (
                 <ListRow
                   key={ask.ask}
                   id={ask.ask}
-                  textValue={`${asker}: ${says}${ask.risk === undefined ? "" : ". High risk"}`}
+                  textValue={`${asker}: ${says}${risk}${mark.heard}`}
                 >
+                  {mark.lead}
                   <RowLabel>{asker}</RowLabel>
                   <RowTrail>
                     {ask.risk !== undefined && <Badge variant="waiting">High risk</Badge>}
@@ -100,8 +127,10 @@ export function PhoneInbox({
               const chat = named(one.chat);
               const name = chat === undefined ? "A chat" : chatSaid(chat);
               const says = one.says === undefined ? NOT_MASKED_SAID : oneLine(one.says);
+              const mark = markOf(chat);
               return (
-                <ListRow key={one.chat} id={one.chat} textValue={`${name}: ${says}`}>
+                <ListRow key={one.chat} id={one.chat} textValue={`${name}: ${says}${mark.heard}`}>
+                  {mark.lead}
                   <RowLabel>{name}</RowLabel>
                   <RowTrail>{ago(one.at, snapshot.now)}</RowTrail>
                   <RowBelow clamp={2}>{says}</RowBelow>
