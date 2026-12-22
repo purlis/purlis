@@ -1881,6 +1881,8 @@ font-weight: var(--font-weight-strong);
   .c-tabs button { display: inline-flex; align-items: center; gap: var(--space-2); block-size: var(--size-control); padding: 0; border: 0; border-block-end: 2px solid transparent; background: transparent; color: var(--text-quiet); }
   .c-tabs button[aria-selected="true"] { color: var(--text-primary); border-color: var(--accent-base); }
   .c-panel { padding: var(--space-6); display: grid; gap: var(--space-6); min-block-size: 19rem; align-content: start; }
+  .c-remove { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); padding-block-start: var(--space-6); border-block-start: 1px solid var(--border-subtle); }
+  .c-remove p { flex: 1 1 14rem; }
   .c-group { display: grid; gap: var(--space-3); }
   @container pool (max-width: 40rem) { .c-list { border-inline-end: 0; } }
   @media (max-width: 760px) { .c { grid-template-columns: minmax(0, 1fr); } .c-list { grid-auto-flow: column; overflow-x: auto; border-block-end: 1px solid var(--border-subtle); } }
@@ -2086,7 +2088,7 @@ function VariantC(x) {
   const group = (t, b) => `<section class="c-group"><h3 class="ui-text-heading">${t}</h3>${b}</section>`;
   const panel = {
     overview: () => `${callout(x)}${x.s.signedOut ? `<section class="callout"><div class="callout-top"><div class="tight"><h3 class="ui-text-heading">claude is signed out here</h3>${quiet("Chats on claude do not start here until you sign in.")}</div>${btns(btn("Sign in", "signin", { v: "primary" }))}</div></section>` : ""}${x.s.older === "held" ? `<section class="callout"><div class="callout-top"><div class="tight"><h3 class="ui-text-heading">An older runner holds work</h3>${quiet("5 changed files and 1 branch are only there.")}</div>${btns(btn("Review", "tab:older"))}</div></section>` : ""}<dl data-scope="card" data-part="facts">${facts(x).map(([k, v]) => `<div data-scope="card" data-part="fact"><dt data-scope="card" data-part="facts-label">${k}</dt><dd data-scope="card" data-part="facts-value">${v}</dd></div>`).join("")}</dl>`,
-    settings: () => `${cluster ? group("Trust", ownChoice(x)) : group("What it runs", kindChoice(x)) + group(`Who can sign in to ${HOST}`, whoChoice(x)) + group("Connection", warmChoice(x))}${group("Limits", limitFields(x))}<div class="row">${btns(btn("Save", "save", { v: "primary", off: n ? "" : `${x.id}-none` }), btn("Discard", "discard", { v: "ghost", off: n ? "" : `${x.id}-none` }))}<span class="ui-text-secondary" id="${x.id}-none">${n ? `${n} not saved` : "Nothing to save"}</span><span class="push">${btn("Remove pool…", "remove", { v: "danger" })}</span></div>`,
+    settings: () => `${cluster ? group("Trust", ownChoice(x)) : group("What it runs", kindChoice(x)) + group(`Who can sign in to ${HOST}`, whoChoice(x)) + group("Connection", warmChoice(x))}${group("Limits", limitFields(x))}<div class="row">${btns(btn("Save", "save", { v: "primary", off: n ? "" : `${x.id}-none` }), btn("Discard", "discard", { v: "ghost", off: n ? "" : `${x.id}-none` }))}<span class="ui-text-secondary" id="${x.id}-none">${n ? `${n} not saved` : "Nothing to save"}</span></div><div class="c-remove">${quiet(cluster ? "Removing the pool releases its claim in the cluster." : `Removing the pool deletes its runner and what chats left on ${HOST}.`)}${btn("Remove pool…", "remove", { v: "danger" })}</div>`,
     profiles: () => profiles(x),
     older: () => olderBody(x),
   }[tab]();
