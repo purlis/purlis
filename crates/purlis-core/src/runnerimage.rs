@@ -21,9 +21,11 @@
 use crate::dockerpool::Image;
 
 /// Which of a release's two images (#9610).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Kind {
-    /// The runner image: `purlis serve` and what a chat runs with.
+    /// The runner image: `purlis serve` and what a chat runs with. A pool whose row names no
+    /// kind is of it.
+    #[default]
     Runner,
     /// The dev-lane image: the runner image with the toolchain a chat that builds code needs
     /// (`runner-image/dev.Dockerfile`).
@@ -54,6 +56,22 @@ impl Kind {
             Self::Runner => "runner image",
             Self::DevLane => "dev-lane image",
         }
+    }
+
+    /// **What a pool's row says it as** (`imageKind`, #9610): `dev-lane`; `runner`, which a row
+    /// leaves out, being what a row without it is.
+    pub const fn row(self) -> &'static str {
+        match self {
+            Self::Runner => "runner",
+            Self::DevLane => "dev-lane",
+        }
+    }
+
+    /// The kind a pool's row says, [`Kind::row`]: `None` for anything else.
+    pub fn from_row(said: &str) -> Option<Kind> {
+        [Self::Runner, Self::DevLane]
+            .into_iter()
+            .find(|kind| kind.row() == said)
     }
 }
 
@@ -162,12 +180,25 @@ pub enum Offered {
 /// exactly as [`of_this_version`] checks this version's, for the manifest's version. Refused
 /// where the manifest names no version, or an image that check refuses.
 pub fn offered(manifest: &serde_json::Value, pubkey: &str, ours: &str) -> Result<Offered, String> {
+    offered_as(Kind::Runner, manifest, pubkey, ours)
+}
+
+/// [`offered`], for the image of `kind` (#9610): a pool that builds code is offered the dev-lane
+/// image, checked as [`of_this_version_as`] checks it, and none where the release names none,
+/// never the runner image in its place.
+pub fn offered_as(
+    kind: Kind,
+    manifest: &serde_json::Value,
+    pubkey: &str,
+    ours: &str,
+) -> Result<Offered, String> {
     let version = manifest
         .get("version")
         .and_then(serde_json::Value::as_str)
         .ok_or("the update manifest names no version")?;
     if version == ours {
-        return Ok(of_this_version(manifest, pubkey, ours)?.map_or(Offered::None, Offered::Ours));
+        let image = of_this_version_as(kind, manifest, pubkey, ours)?;
+        return Ok(image.map_or(Offered::None, Offered::Ours));
     }
     let newer = match (
         semver::Version::parse(version),
@@ -179,7 +210,7 @@ pub fn offered(manifest: &serde_json::Value, pubkey: &str, ours: &str) -> Result
     if !newer {
         return Ok(Offered::None);
     }
-    Ok(match of_this_version(manifest, pubkey, version)? {
+    Ok(match of_this_version_as(kind, manifest, pubkey, version)? {
         Some(image) => Offered::Newer {
             image,
             version: version.to_owned(),

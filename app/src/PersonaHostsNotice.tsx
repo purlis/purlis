@@ -127,6 +127,18 @@ export function PersonaHostsNotice({
                   ? [{ label: allowLabel(one), onPress: () => allow(one), allows: true }, notNow]
                   : [notNow]
               }
+              // Under the line, outside its live region: a press's refusal is then read alone, and
+              // not the whole Notice again (#10177).
+              under={
+                canAllow && (byLine || one.hosts_digest != null) ? (
+                  <PersonaLines
+                    plane={plane}
+                    one={one}
+                    hostsLocked={hostsLocked}
+                    onPressed={(now) => wroteThrough(READS.sandboxState(plane), now)}
+                  />
+                ) : undefined
+              }
             >
               <p>
                 {one.waiting
@@ -158,14 +170,6 @@ export function PersonaHostsNotice({
                 {(one.refused ?? []).map((why) => ` ${why}.`).join("")}
                 {said[one.persona] ? <> {said[one.persona]}</> : null}
               </p>
-              {canAllow && (
-                <PersonaLines
-                  plane={plane}
-                  one={one}
-                  hostsLocked={hostsLocked}
-                  onPressed={(now) => wroteThrough(READS.sandboxState(plane), now)}
-                />
-              )}
             </Notice>
           );
         })}

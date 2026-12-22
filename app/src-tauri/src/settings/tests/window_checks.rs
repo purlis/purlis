@@ -1002,6 +1002,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "phonereads.rs",
+        "what a paired phone is told of each chat, held in memory, not a setting",
+        &["phone_chat_states"],
+    ),
+    (
         "piecefiles.rs",
         "files and branches",
         &[

@@ -509,6 +509,13 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: "a refusal said about one row (a Land's member, #474), inside that row: an inline error, not a line",
   },
   "Panels.tsx": { count: 2, why: "a panel's read refusal and its blocks' tone, inside the panel" },
+  "PersonaLines.tsx": {
+    count: 1,
+    why:
+      ACTION +
+      ": why a press on one of a persona's lines changed nothing (#10177), under the rows, whose " +
+      "buttons are the retry",
+  },
   "PersonaProfile.tsx": {
     count: 3,
     why: ACTION + ". Also its read refusal: " + READ_ONCE + ". And " + READING,

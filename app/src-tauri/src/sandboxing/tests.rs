@@ -1723,6 +1723,7 @@ fn settings_is_handed_each_personas_own_hosts() {
         refused: None,
         hosts_allowed: Some(allowed),
         hosts_digest: Some(digest.clone()),
+        hosts_held: None,
         lines: None,
     };
     assert_eq!(
@@ -4313,6 +4314,7 @@ fn a_persona_s_tool_line_is_allowed_alone_listed_as_its_own_row_and_revoked_from
     assert!(hosts.contains("only a tool line is refused"), "{hosts}");
     assert!(heard.lock().unwrap().is_empty());
 
+    let before = now_secs();
     press_line(
         root,
         "devops",
@@ -4340,6 +4342,9 @@ fn a_persona_s_tool_line_is_allowed_alone_listed_as_its_own_row_and_revoked_from
         .expect("the read line's row")
         .clone();
     assert_eq!(row.id, "you\u{1f}persona-tool\u{1f}devops\u{1f}sentry-read");
+    // #10177: the row says when the line was allowed.
+    let at = u64::from(row.at.expect("when it was allowed"));
+    assert!((before..=now_secs()).contains(&at), "{at}");
     assert_eq!(row.persona.as_deref(), Some("devops"));
     assert_eq!(
         listed
@@ -4382,4 +4387,235 @@ fn a_persona_s_tool_line_is_allowed_alone_listed_as_its_own_row_and_revoked_from
         (heard[1].1, heard[1].2.as_str()),
         ("trust.sandbox.revoke", "persona-tool")
     );
+}
+
+/// #10177: a persona's hosts allowed here and then locked out whole by a policy keep their row,
+/// as not in force, and its Revoke takes the Allow away, so the policy lifted arms none of them.
+/// Their time is recorded with the press and goes with the Revoke.
+#[test]
+fn a_persona_s_hosts_locked_whole_keep_their_granted_row_and_its_revoke() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    std::fs::write(
+        root.join("charter.toml"),
+        "schema = 1\n\n[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\n\
+         hosts = [\"10.0.0.5:6443\"]\n",
+    )
+    .expect("toml");
+    let chats = crate::chats::Chats::new();
+    let browsers = crate::chatbrowsers::ChatBrowsers::default();
+    let audit = |_: Option<u32>, _: &sandbox::grant::Audited<'_>| Ok(());
+    let hosts_row = || {
+        grants_of(root, &chats, &browsers)
+            .into_iter()
+            .find(|one| one.what == GrantWhat::PersonaHosts)
+    };
+    let digest = state_of(root).persona_hosts[0]
+        .hosts_digest
+        .clone()
+        .expect("hosts to allow");
+    press_line(
+        root,
+        "devops",
+        None,
+        &digest,
+        PersonaLinePress::Allow,
+        &audit,
+    )
+    .expect("allowed");
+    let free = hosts_row().expect("a row");
+    assert!(free.at.is_some() && free.locked.is_none(), "{free:?}");
+    assert_eq!(state_of(root).persona_hosts[0].hosts_held, None);
+    {
+        let _under = Under::policy(r#"{"owner": "IT", "sandbox": {"persona-hosts": false}}"#);
+        let held = state_of(root).persona_hosts[0].clone();
+        assert_eq!(held.hosts_held, Some(PersonaHostsHeld::AsListed));
+        assert!(held.reached.is_empty() && !held.allowed, "{held:?}");
+        let row = hosts_row().expect("the row stays");
+        assert_eq!(row.target, "10.0.0.5:6443");
+        assert_eq!(row.waiting, None);
+        assert!(
+            row.locked
+                .as_deref()
+                .is_some_and(|why| why.contains("Locked by policy, set by IT")),
+            "{row:?}"
+        );
+        revoke(root, &chats, &row.id, &audit).expect("revoked");
+        assert!(hosts_row().is_none());
+        assert_eq!(state_of(root).persona_hosts[0].hosts_held, None);
+    }
+    let after = state_of(root).persona_hosts[0].clone();
+    assert_eq!(after.hosts_allowed, Some(false), "it waits again");
+    assert!(
+        sandbox::local::made(root)
+            .iter()
+            .all(|one| one.what != sandbox::local::PERSONA_HOSTS)
+    );
+}
+
+/// #10177: the Revoke of hosts a policy locks out whole is audited with the hosts it takes the
+/// Allow from, though a chat reaches none of them.
+#[test]
+fn a_revoke_of_a_persona_s_locked_hosts_is_audited_with_the_hosts() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    std::fs::write(
+        root.join("charter.toml"),
+        "schema = 1\n\n[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\n\
+         hosts = [\"10.0.0.5:6443\"]\n",
+    )
+    .expect("toml");
+    let audited = std::cell::RefCell::new(Vec::new());
+    let audit = |_: Option<u32>, one: &sandbox::grant::Audited<'_>| {
+        audited
+            .borrow_mut()
+            .push((one.granted, one.target.to_owned()));
+        Ok(())
+    };
+    let digest = state_of(root).persona_hosts[0]
+        .hosts_digest
+        .clone()
+        .expect("hosts to allow");
+    let press = |digest: &str, press| press_line(root, "devops", None, digest, press, &audit);
+    press(&digest, PersonaLinePress::Allow).expect("allowed");
+    let _under = Under::policy(r#"{"owner": "IT", "sandbox": {"persona-hosts": false}}"#);
+    press("", PersonaLinePress::Revoke).expect("revoked");
+    assert_eq!(
+        *audited.borrow(),
+        [
+            (true, "devops: 10.0.0.5:6443".to_owned()),
+            (false, "devops: 10.0.0.5:6443".to_owned()),
+        ]
+    );
+    assert_eq!(state_of(root).persona_hosts[0].hosts_held, None);
+}
+
+/// A project whose devops lists two hosts of its own, and `default` as its default persona where
+/// it is named.
+fn two_hosts_of_devops(root: &std::path::Path, default: bool) {
+    let default = if default {
+        "[persona]\ndefault = \"devops\"\n\n"
+    } else {
+        ""
+    };
+    std::fs::write(
+        root.join("charter.toml"),
+        format!(
+            "schema = 1\n\n{default}[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\n\
+             hosts = [\"10.0.0.5:6443\", \"db.corp.example\"]\n"
+        ),
+    )
+    .expect("toml");
+}
+
+/// devops's hosts allowed in Settings, as they stand.
+fn allow_the_hosts_of_devops(root: &std::path::Path) {
+    let digest = state_of(root).persona_hosts[0]
+        .hosts_digest
+        .clone()
+        .expect("hosts to allow");
+    press_line(
+        root,
+        "devops",
+        None,
+        &digest,
+        PersonaLinePress::Allow,
+        &|_, _| Ok(()),
+    )
+    .expect("allowed");
+}
+
+/// What Remove on the Allowed list's row of devops's hosts is audited as.
+fn removed_from_the_allowed_list(root: &std::path::Path) -> String {
+    let chats = crate::chats::Chats::new();
+    let browsers = crate::chatbrowsers::ChatBrowsers::default();
+    let row = grants_of(root, &chats, &browsers)
+        .into_iter()
+        .find(|one| one.what == GrantWhat::PersonaHosts)
+        .expect("the row stays");
+    let audited = std::cell::RefCell::new(Vec::new());
+    revoke(root, &chats, &row.id, &|_, one| {
+        audited.borrow_mut().push(one.target.to_owned());
+        Ok(())
+    })
+    .expect("revoked");
+    let audited = audited.into_inner();
+    assert_eq!(audited.len(), 1, "{audited:?}");
+    audited[0].clone()
+}
+
+const NO_PERSONA_HOSTS: &str = r#"{"owner": "IT", "sandbox": {"persona-hosts": false}}"#;
+
+/// Remove on the Allowed list audits the hosts a policy locks out by name, as Revoke in Settings
+/// does (#10177).
+#[test]
+fn removing_a_persona_s_locked_hosts_from_the_allowed_list_is_audited_with_the_hosts() {
+    let project = tempfile::tempdir().expect("a project");
+    two_hosts_of_devops(project.path(), false);
+    allow_the_hosts_of_devops(project.path());
+    let _under = Under::policy(NO_PERSONA_HOSTS);
+    assert_eq!(
+        removed_from_the_allowed_list(project.path()),
+        "devops: 10.0.0.5:6443, db.corp.example"
+    );
+}
+
+/// The hosts did not change when the persona became the project's default: the Allow kept is still
+/// said, and audited, as one of those hosts, and never of another list (#10177).
+#[test]
+fn locked_hosts_allowed_before_the_persona_became_the_default_are_still_named() {
+    let project = tempfile::tempdir().expect("a project");
+    two_hosts_of_devops(project.path(), false);
+    allow_the_hosts_of_devops(project.path());
+    let _under = Under::policy(NO_PERSONA_HOSTS);
+    two_hosts_of_devops(project.path(), true);
+    assert_eq!(
+        removed_from_the_allowed_list(project.path()),
+        "devops: 10.0.0.5:6443, db.corp.example"
+    );
+}
+
+/// An Allow of the one host a policy let through is never said to be of both hosts listed, nor of
+/// a list that changed (#10177): only that it is not the list as it is now.
+#[test]
+fn locked_hosts_allowed_while_a_policy_narrowed_them_are_said_as_not_the_list_now() {
+    let project = tempfile::tempdir().expect("a project");
+    two_hosts_of_devops(project.path(), false);
+    {
+        let _under = Under::policy(r#"{"owner": "IT", "sandbox": {"hosts": ["*.corp.example"]}}"#);
+        assert_eq!(
+            state_of(project.path()).persona_hosts[0].reached,
+            ["db.corp.example"]
+        );
+        allow_the_hosts_of_devops(project.path());
+    }
+    let _under = Under::policy(NO_PERSONA_HOSTS);
+    assert_eq!(
+        removed_from_the_allowed_list(project.path()),
+        "devops: a list of hosts that is not the one listed now"
+    );
+}
+
+/// A default persona's locked hosts still say that every chat naming no persona was allowed them
+/// too, as before the lock and as a locked tool line does (#10177), whichever persona is the
+/// default now.
+#[test]
+fn a_default_persona_s_locked_hosts_say_who_else_they_were_allowed_for() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    two_hosts_of_devops(root, true);
+    allow_the_hosts_of_devops(root);
+    let _under = Under::policy(NO_PERSONA_HOSTS);
+    let chats = crate::chats::Chats::new();
+    let browsers = crate::chatbrowsers::ChatBrowsers::default();
+    let for_no_persona = || {
+        grants_of(root, &chats, &browsers)
+            .into_iter()
+            .find(|one| one.what == GrantWhat::PersonaHosts)
+            .expect("the row stays")
+            .for_no_persona
+    };
+    assert!(for_no_persona());
+    two_hosts_of_devops(root, false);
+    assert!(for_no_persona(), "the Allow was given for them");
 }

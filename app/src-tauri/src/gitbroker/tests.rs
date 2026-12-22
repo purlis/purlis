@@ -200,6 +200,33 @@ fn a_git_ask_or_commit_heard_from_a_pool_is_refused_saying_it_runs_on_the_runner
     assert!(!on_the_runner(commit(&held, &commit_ask)));
 }
 
+/// **A push heard from a pool is the one ask the window takes for a chat there** (#10175): it is
+/// made from here only for a branch purlis cut for a dispatched task, so a chat that is not one
+/// is refused saying so, not with the words that send it back to its runner, and nothing is
+/// pushed.
+#[test]
+fn a_push_heard_from_a_pool_is_taken_only_for_a_task_s_own_branch() {
+    let (_dir, held, session) = a_held_chat();
+    let push = GitAsk {
+        chat: session,
+        workspace: "alpha".to_owned(),
+        work: GitWork::WorktreePush {
+            repo: "widget".to_owned(),
+            piece: "task-1".to_owned(),
+            lease: false,
+        },
+        alive: false,
+    };
+
+    let answer = crate::hooks::heard_from(Some("builds".to_owned()), || answer(&held, &push));
+
+    let Answer::No { why } = answer else {
+        panic!("a push for a chat that is no task went on: {answer:?}");
+    };
+    assert!(why.contains("dispatched task"), "{why}");
+    assert!(!why.contains("its git work is done there"), "{why}");
+}
+
 /// T1-41, R-124, Q277: the push recorded as the chat's own is the one the core's push says went,
 /// by the commit it sent. A push that did not go, one that names no commit sent, and any other
 /// work record nothing, and nothing is read from the folder for it. Kills: recording on any

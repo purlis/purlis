@@ -2611,6 +2611,92 @@ fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_windo
     assert_eq!(asked.lock().unwrap()[1..], [committed.clone(), committed]);
 }
 
+fn push_of_task_1(chat: u32) -> Ask {
+    Ask::Git(Box::new(crate::hookwire::GitAsk {
+        chat,
+        workspace: "app".to_owned(),
+        work: crate::hookwire::GitWork::WorktreePush {
+            repo: "web".to_owned(),
+            piece: "task-1".to_owned(),
+            lease: false,
+        },
+        alive: false,
+    }))
+}
+
+/// **A chat this host composed in a branch folder pushes it from here** (#10175): the runner's
+/// own purlis, which holds the folder's git data, pushes its branch through the chat's own forge
+/// route, as the app does for a chat on the person's own machine. The window, which makes no
+/// branch folder for a chat on a pool and refused the push as one from another folder, is never
+/// asked; another chat's push is still the window's to answer.
+#[test]
+fn a_chat_in_a_branch_folder_of_this_host_pushes_it_here_and_no_window_is_asked() {
+    let project = ARunnersProject::new();
+    project.chat_commits("mine.txt");
+    let (relaying, host, asked) = a_runners_host(&project.root);
+    relaying.commits_in(3, &project.tree, None, Some("01J9CHAT000000000000000000"));
+    relaying.started_as(3, started_routed());
+    (host.answer)(1, push_of_task_1(4));
+    assert_eq!(asked.lock().unwrap().len(), 1, "asked of the window");
+
+    let pushed = (host.answer)(2, push_of_task_1(3));
+
+    assert!(matches!(pushed, Answer::Said { code: 0, .. }), "{pushed:?}");
+    let branch = run_git(&project.tree, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let there = run_git(
+        &project.tree,
+        &["ls-remote", "origin", &format!("refs/heads/{branch}")],
+    );
+    assert_eq!(
+        there.split('\t').next(),
+        Some(run_git(&project.tree, &["rev-parse", "HEAD"]).as_str()),
+        "the forge does not have the chat's commit"
+    );
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        1,
+        "the push was asked of the window"
+    );
+}
+
+/// **A push this host cannot make is handed to the window** (#10175): here the chat's start wired
+/// no forge route. Nothing is sent from the runner. The window is asked the same push, to make
+/// from the branch its machine fetched from this runner, and the chat hears both: why the runner
+/// did not push, then what the window said (here, that it is not there).
+#[test]
+fn a_push_this_host_cannot_make_is_handed_to_the_window_and_the_chat_hears_both() {
+    let project = ARunnersProject::new();
+    project.chat_commits("mine.txt");
+    let (relaying, host, asked) = a_runners_host(&project.root);
+    relaying.commits_in(3, &project.tree, None, Some("01J9CHAT000000000000000000"));
+
+    let answer = (host.answer)(1, push_of_task_1(3));
+
+    let branch = run_git(&project.tree, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(
+        run_git(
+            &project.tree,
+            &["ls-remote", "origin", &format!("refs/heads/{branch}")]
+        ),
+        "",
+        "the runner pushed"
+    );
+    let handed = asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|heard| matches!(heard, Heard::Ask { ask, .. } if *ask == push_of_task_1(3)))
+        .count();
+    assert_eq!(handed, 1, "the push was not handed to the window");
+    let Answer::Said { lines, code } = &answer else {
+        panic!("not one answer of both: {answer:?}");
+    };
+    assert_eq!(*code, 1);
+    let said = format!("{lines:?}");
+    assert!(said.contains(crate::gitbroker::NO_ROUTE), "{said}");
+    assert!(said.contains("window is not there"), "{said}");
+}
+
 /// **A chat whose start wired no forge route is not updated here** (#9923, ADR 0128): as on the
 /// person's own machine, the host's git never reaches a forge with anything but the chat's own
 /// route, and the chat is told the Mac's sentence. Nothing is fetched or asked of the window.

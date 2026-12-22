@@ -546,6 +546,9 @@ pub struct Held {
     hibernated: Arc<crate::hibernation::Hibernated>,
     /// The lines purlis typed into its chats whose turn has not begun (#7677).
     lines_typed: crate::hibernation::LinesTyped,
+    /// Each open chat's Chat state and when it came into it, as the window's page worked them
+    /// out and told them for a phone (#10130). In memory only.
+    shown_for_phones: crate::phonereads::ShownByThePage,
     /// The window, each time a hibernated chat's unsent text changes (SC-4d, #7633).
     hibernation_told: crate::hibernation::Teller,
     /// When each chat was last looked at or typed in (SC-4g, #7636).
@@ -1278,6 +1281,12 @@ impl Held {
     /// When each chat was last looked at or typed in (SC-4g, #7636).
     pub fn looked(&self) -> &crate::autohibernate::LookedAt {
         &self.looked
+    }
+
+    /// Each open chat's Chat state and when it came into it, as the window's page told them for
+    /// a phone (#10130).
+    pub(crate) fn shown_for_phones(&self) -> &crate::phonereads::ShownByThePage {
+        &self.shown_for_phones
     }
 
     /// **How long a chat of this project nobody looks at rests before the app may hibernate it**:
@@ -7770,6 +7779,7 @@ impl Planes {
             lost_with_the_host,
             hibernated,
             lines_typed: crate::hibernation::LinesTyped::default(),
+            shown_for_phones: crate::phonereads::ShownByThePage::default(),
             hibernation_told: Arc::clone(&self.hibernation_told),
             looked: crate::autohibernate::LookedAt::default(),
             rests_for: purlis_core::hibernateafter::Kept::default(),

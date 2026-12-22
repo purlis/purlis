@@ -220,6 +220,167 @@ pub fn push(piece: &Piece, reach: &Reach, say: &mut dyn FnMut(Say)) -> u8 {
     push_told(piece, reach, say).0
 }
 
+/// **A branch of a pool's runner, as this machine fetched it** (#10175): `refs/remotes/<pool>/
+/// <branch>` of the clone of `repo` in workspace `ws` of the project at `root`.
+#[derive(Debug, Clone, Copy)]
+pub struct FromARunner<'a> {
+    pub root: &'a Path,
+    pub ws: &'a str,
+    pub repo: &'a str,
+    pub pool: &'a str,
+    pub branch: &'a str,
+}
+
+/// **A runner's branch pushed from this machine** (#10175), where the runner's own push failed:
+/// the commit `refs/remotes/<pool>/<branch>` holds in the clone, as this machine last fetched it
+/// from the runner (#2046, #9796), sent to the clone's remote as `<branch>`, by its id. It is
+/// held to what a push of a branch folder is: never the remote's default branch, scanned for
+/// what it would publish past what the remote says it has (ADR 0074), unsigned by the person's
+/// key, and **never over commits the remote's `<branch>` has that it does not**: purlis rewrote
+/// nothing here, so nothing vouches for a rewrite. No branch of the clone is made or moved.
+/// Answers its status and the commit it sent, where it went.
+pub fn push_from_a_runner(
+    from: &FromARunner,
+    reach: &Reach,
+    say: &mut dyn FnMut(Say),
+) -> (u8, Option<String>) {
+    match pushed_from_a_runner(from, reach, say) {
+        Ok(sent) => (0, Some(sent)),
+        Err(why) => {
+            say(Say::Fail(why.into()));
+            (1, None)
+        }
+    }
+}
+
+fn pushed_from_a_runner(
+    from: &FromARunner,
+    reach: &Reach,
+    say: &mut dyn FnMut(Say),
+) -> Result<String, String> {
+    let FromARunner {
+        root,
+        ws,
+        repo,
+        pool,
+        branch,
+    } = *from;
+    name::branch_name_ok(branch).map_err(|why| why.to_string())?;
+    name::branch_name_ok(pool).map_err(|why| why.to_string())?;
+    let clone = worktree::clone_dir(root, ws, repo).map_err(|why| why.to_string())?;
+    mended(root, ws, repo, say);
+    let kept = format!("refs/remotes/{pool}/{branch}");
+    let ours = commit_of(&clone, &format!("{kept}^{{commit}}")).ok_or_else(|| {
+        format!(
+            "this machine holds no {branch} fetched from {pool}'s runner, so nothing was \
+             pushed. Its branches come here when the runner's work is fetched: try again in a \
+             minute"
+        )
+    })?;
+    let git_dir = clone.join(".git");
+    let lock = broker::lock_of(&git_dir);
+    let _held = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let none = format!("{repo} has no remote to push {branch} to");
+    let remote = remote_or_why(&clone, repo, branch, none)?;
+    // Asked of the remote itself, never read from the clone.
+    let default = worktree::fresh::asked_default(root, &clone, &remote, reach.hosts)
+        .map_err(|why| no_default(&remote, repo, &why, false))?;
+    if default == branch {
+        return Err(format!(
+            "{branch} is the branch the remote names its default, and purlis pushes a task's own \
+             branch only. Nothing was pushed"
+        ));
+    }
+    // Fetched first, so the scan reads what the remote has now.
+    crate::repocmd::sync::fetch_branches(root, &clone, &remote, &[branch, &default], reach.hosts)
+        .map_err(|why| format!("{why}. Nothing was pushed"))?;
+    let (_, helper) = crate::repocmd::sync::reach(root, &clone, &remote, reach.hosts, true)?;
+    let has = remote_has(&clone, helper.as_deref(), &remote)?;
+    let local_ref = name::as_ref(branch);
+    let theirs = has.branch(branch);
+    if let Some(theirs) = &theirs {
+        if *theirs == ours {
+            say(Say::Done(
+                format!(
+                    "{repo}: {remote} already has {branch} at {}, as {pool}'s runner has it",
+                    short(&ours)
+                )
+                .into(),
+            ));
+            return Ok(ours);
+        }
+        if !is_ancestor(&clone, theirs, &ours)? {
+            return Err(format!(
+                "{remote}'s {branch} has commits that {pool}'s runner's {branch} does not, so \
+                 purlis does not push over them. Nothing was pushed. Bring them in on the runner \
+                 (`purlis worktree update`), then push again"
+            ));
+        }
+    }
+    // purlis's scan of what the push would publish, as a branch folder's push runs it.
+    let updates = format!(
+        "{local_ref} {ours} {local_ref} {}\n",
+        theirs.as_deref().unwrap_or(NOTHING)
+    );
+    let scan = crate::diffscan::pushed_knowing(&clone, &updates, &has.ids)?;
+    if scan.changes_the_allowlist {
+        return Err(crate::diffscan::PUSH_ALLOWLIST_REFUSAL.trim().to_owned());
+    }
+    if !scan.refused.is_empty() {
+        return Err(
+            crate::diffscan::refusal(crate::diffscan::Stopped::Push, &scan.refused)
+                .trim()
+                .to_owned(),
+        );
+    }
+    // The commit scanned, by its id.
+    let refspec = git::push_refspec(&ours, &local_ref);
+    let mut args = vec!["push"];
+    // The person's key signs only what the person pushes.
+    if reach.for_a_chat {
+        args.push("--no-signed");
+    }
+    args.extend([remote.as_str(), refspec.as_str()]);
+    crate::lfsupload::before_push(&crate::lfsupload::Push {
+        dir: &clone,
+        helper: helper.as_deref(),
+        args: &args,
+        tip: &ours,
+        remote: &remote,
+    })?;
+    let mut sending = vec!["-c", "core.logAllRefUpdates=false"];
+    sending.extend(args.iter().copied());
+    let sent = git::run_network(&clone, helper.as_deref(), &sending).map_err(|e| e.to_string())?;
+    if !sent.ok() {
+        if crate::signingsetup::retry::refused_unsigned(crate::forge::Kind::GitHub, &sent.err) {
+            return Err(crate::signingsetup::retry::refused_said(
+                crate::forge::Kind::GitHub,
+                branch,
+            ));
+        }
+        return Err(format!(
+            "git did not push {branch} to {remote}: {}",
+            why_git_failed(&sent)
+        ));
+    }
+    say(Say::Done(
+        format!(
+            "{repo}: {branch} at {}, as this machine fetched it from {pool}'s runner, pushed to \
+             {remote}",
+            short(&ours)
+        )
+        .into(),
+    ));
+    Ok(ours)
+}
+
+/// A commit's id as a sentence names it.
+fn short(oid: &str) -> &str {
+    oid.get(..12).unwrap_or(oid)
+}
+
 /// **A push the forge refused because the branch's commits aren't signed** (#5630): which
 /// forge, where, and what was refused. The chat is told it in [`crate::signingsetup::retry`]'s
 /// words.
@@ -2531,6 +2692,28 @@ fn pushed(
     let local_ref = name::as_ref(branch);
     let ours =
         commit_of(&here.folder, "HEAD").ok_or_else(|| format!("{label} has no commit to push"))?;
+    // A clone cut to its tips holds the default's tip alone once it has moved on (#10175): the
+    // scan would read the branch down to where the clone was cut, a root to git, every file the
+    // remote already has. Joined to the default as fetched, it reads only what the remote lacks.
+    // Where they part too far below, the scan reads more, never less.
+    if let Err(why) = crate::repocmd::sync::joined(
+        piece.root,
+        &here.clone,
+        &here.folder,
+        &remote,
+        &[&default],
+        (&ours, &format!("refs/remotes/{remote}/{default}")),
+        reach.hosts,
+    ) {
+        say(Say::Warn(
+            format!(
+                "purlis could not join {label}'s history to {remote}'s {default} ({why}), so its \
+                 scan reads all the push sends down to where the clone was cut, which can take \
+                 minutes"
+            )
+            .into(),
+        ));
+    }
     // Asked of the remote itself, never read from the clone.
     let has = remote_has(&here.folder, helper.as_deref(), &remote)?;
     let theirs = has.branch(branch);

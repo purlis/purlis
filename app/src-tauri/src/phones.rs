@@ -362,7 +362,7 @@ impl purlis_host::phones::route::OnThisMachine for Here {
     }
 
     /// The name the person gave this computer in its own settings (#10098): macOS's computer
-    /// name, or a Linux machine's pretty host name and else its host name.
+    /// name, or a Linux machine's pretty host name and else its static host name.
     fn computer_name(&self) -> Option<String> {
         computer_name()
     }
@@ -378,7 +378,8 @@ fn computer_name() -> Option<String> {
     (out.status.success() && !name.is_empty()).then_some(name)
 }
 
-/// This computer's pretty host name, as `hostnamectl` sets it, and else its host name.
+/// This computer's pretty host name (`/etc/machine-info`, as `hostnamectl` sets it), and else
+/// its static host name (`/etc/hostname`).
 #[cfg(all(unix, not(target_os = "macos")))]
 fn computer_name() -> Option<String> {
     let pretty = std::fs::read_to_string("/etc/machine-info")

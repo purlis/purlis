@@ -19,6 +19,7 @@ fn adding(name: &str) -> PoolAdding {
         width: None,
         on: None,
         trust: None,
+        image_kind: None,
     }
 }
 
@@ -750,4 +751,19 @@ fn a_pool_let_go_of_ends_what_chats_were_let_do_on_it() {
     let_go_of(config.path(), "forgotten-here");
 
     assert!(!held.chat_may_use(4, "forgotten-here"));
+}
+
+/// **A pool asked to build code says so on its row** (#9610), and one of the runner image says
+/// nothing, as before.
+#[test]
+fn a_pool_that_builds_code_says_so_on_its_row() {
+    let builds = pool_of(&PoolAdding {
+        image_kind: Some(PoolImageKind::DevLane),
+        ..adding("builds")
+    })
+    .unwrap();
+    let row_of = |pool: &Pool| row(pool, &std::collections::BTreeSet::new()).image_kind;
+    assert_eq!(row_of(&builds), Some(PoolImageKind::DevLane));
+    let chats = pool_of(&adding("chats")).unwrap();
+    assert_eq!(row_of(&chats), None);
 }

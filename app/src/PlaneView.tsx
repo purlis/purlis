@@ -661,7 +661,7 @@ import {
 } from "./stopping";
 import { DoingsHere, useDoings, type DoingsOf } from "./chatDoing";
 import { AllChatsOf, type EveryChat } from "./AllChats";
-import { fleetOf } from "./everyChat";
+import { fleetOf, forAPhone } from "./everyChat";
 import type { ChatState } from "./shownState";
 import {
   ChatsHere,
@@ -11498,6 +11498,8 @@ export const PlaneView = memo(function PlaneView({
   // **Who it was sent to, and for which project, are part of what was sent** (#1037): a new
   // callback, or this view told it is another project, has heard nothing yet, so it is told once
   // even when nothing else moved.
+  /** What this window last told its Rust side a paired phone is shown of each chat (#10130). */
+  const phoneTold = useRef<string | undefined>(undefined);
   const reported = useRef<
     | {
         to: typeof onReport;
@@ -11550,6 +11552,16 @@ export const PlaneView = memo(function PlaneView({
         asks: waiting ?? [],
       });
       const fleetSaid = JSON.stringify(fleet);
+      // **What a paired phone's Chats tab is told of each chat** (#10130): the state this
+      // window worked out and when it came into it, handed to its Rust side as it changes, so
+      // the rule that picks a state is written once. Not every window may tell it: one shown
+      // off purlis's own window is refused, and says nothing.
+      const forPhones = forAPhone(fleet);
+      const phoneSaid = JSON.stringify([plane, forPhones]);
+      if (phoneTold.current !== phoneSaid) {
+        phoneTold.current = phoneSaid;
+        void commands.phoneChatStates(plane, forPhones).catch(() => undefined);
+      }
       const was = reported.current;
       const sameQueue = was?.queued === queued && sameList(was.queue, queue);
       if (

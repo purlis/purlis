@@ -433,8 +433,8 @@ pub struct ChatShown {
     /// The harness it runs in, by name (1.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
-    /// The branch of its own it works on, masked (1.4). None where it works on none, or a
-    /// phone may not be shown what it changed.
+    /// The name of the branch folder it works in, masked (1.4). None where it works in none, or
+    /// a phone may not be shown what it changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     /// How much that branch changed against the branch it was cut from (1.4). None where the

@@ -3,8 +3,8 @@
 
 //! **The pools this desktop added, and the runners it pinned** (ADR 0078 §3 and §8, #2525,
 //! #2679, #2749): `<config>/runners.json`, ruled 2026-10-18 and 2026-10-20, `{"version": 1,
-//! "pools": [{"name", "kind", "image", "cpus", "memory", "processes", "tmp", "suspendAfter",
-//! "frames", "width", "profiles"}], "runners":
+//! "pools": [{"name", "kind", "image", "imageKind"?, "cpus", "memory", "processes", "tmp",
+//! "suspendAfter", "frames", "width", "profiles"}], "runners":
 //! [{"name", "pool", "container", "image", "user", "home", "device", "key", "paired", "of"?,
 //! "draining"?, "last_stop"?, "engine"?, "home_created"?, "desktop"?, "home_volume"?}]}`.
 //!
@@ -192,6 +192,10 @@ pub struct Pool {
     /// person turned it off, which [`NOT_WARMED_FILE`] keeps, never its row; only of use to a pool
     /// reached over SSH ([`Pool::warms_on_open`]).
     warm_on_open: bool,
+    /// **Which of purlis's two images it uses** (#9610, `imageKind`): the runner image, which runs
+    /// chats, unless its row says the dev-lane image, which builds code too. What an update moves
+    /// it to is the same kind (`poolfollow`).
+    image_kind: crate::runnerimage::Kind,
 }
 
 /// **The engine of a pool on another machine** (#6266, ADR 0123 §2–§3): the SSH route to it, and
@@ -363,6 +367,7 @@ impl Pool {
             docker_context: None,
             owned: false,
             warm_on_open: true,
+            image_kind: crate::runnerimage::Kind::Runner,
         })
     }
 
@@ -505,6 +510,22 @@ impl Pool {
         &self.image
     }
 
+    /// **Which of purlis's two images it uses** (#9610): the runner image, unless it was made, or
+    /// changed, to build code.
+    pub fn image_kind(&self) -> crate::runnerimage::Kind {
+        self.image_kind
+    }
+
+    /// **This pool, of the image of `kind`** (#9610): what Pool setup made it as, or the person
+    /// changed it to.
+    #[must_use]
+    pub fn of_kind(self, kind: crate::runnerimage::Kind) -> Pool {
+        Pool {
+            image_kind: kind,
+            ..self
+        }
+    }
+
     /// The limits the person set, each `None` where the default holds.
     pub fn set(&self) -> Set {
         self.set
@@ -559,6 +580,7 @@ impl Pool {
             docker_context: self.docker_context.clone(),
             owned: self.owned,
             warm_on_open: self.warm_on_open,
+            image_kind: self.image_kind,
             ..Pool::new(&self.name, self.image.clone(), set)?
         })
     }
@@ -2442,6 +2464,10 @@ fn pool_to_row(pool: &Pool) -> serde_json::Value {
         row["owned"] = row["pin"].clone();
     }
     row["image"] = pool.image().as_str().into();
+    // A pool of the runner image keeps its row as before #9610.
+    if pool.image_kind() != crate::runnerimage::Kind::Runner {
+        row["imageKind"] = pool.image_kind().row().into();
+    }
     let set = pool.set();
     if let Some(millicpus) = set.millicpus {
         row["cpus"] = if millicpus % 1000 == 0 {
@@ -2553,6 +2579,7 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
         "name",
         "kind",
         "image",
+        "imageKind",
         "cpus",
         "memory",
         "processes",
@@ -2601,6 +2628,11 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
     };
     // Read beside the file, never in its row (#7866, [`NOT_WARMED_FILE`]).
     let warm_on_open = true;
+    // Left out, the runner image, as every row before #9610 is; any other word is no kind.
+    let image_kind = match fields.get("imageKind") {
+        None => crate::runnerimage::Kind::Runner,
+        Some(said) => crate::runnerimage::Kind::from_row(said.as_str()?)?,
+    };
     // A key that is there must be a number of its kind; one left out is the default.
     fn count<T: TryFrom<u64>>(value: Option<&serde_json::Value>) -> Option<Option<T>> {
         match value {
@@ -2658,6 +2690,7 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
             docker_context,
             owned,
             warm_on_open,
+            image_kind,
             ..pool
         })
 }
@@ -3396,6 +3429,28 @@ pub fn set_pool_warms_on_open(config_root: &Path, name: &str, on: bool) -> Resul
         cold.insert(name.to_owned());
     }
     write_not_warmed(config_root, &cold)
+}
+
+/// **Has pool `name` keep that it uses the image of `kind`** (#9610), and nothing else of it
+/// changed: its runner is moved to that image by [`crate::pools::change_kind`], which calls this
+/// once the new runner is kept. Refused where no Docker pool is kept by that name.
+pub fn set_pool_image_kind(
+    config_root: &Path,
+    name: &str,
+    kind: crate::runnerimage::Kind,
+) -> Result<(), Refused> {
+    let _locked = lock(config_root);
+    let mut held = load(config_root)?;
+    let Some(at) = held.pools.iter().position(|pool| pool.name() == name) else {
+        return Err(Refused::Other(format!(
+            "no pool named {name} is on this machine"
+        )));
+    };
+    if held.pools[at].image_kind == kind {
+        return Ok(());
+    }
+    held.pools[at].image_kind = kind;
+    write(config_root, &held)
 }
 
 /// **Records the cluster pool `pool`, once** (#3292), under `_locked`: refused where a pool or

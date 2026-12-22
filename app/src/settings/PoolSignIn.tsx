@@ -1,7 +1,15 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type FormEvent,
+  type Ref,
+} from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   commands,
@@ -143,6 +151,13 @@ export function stepSaid(step: StripStep, device = false, approves = false): str
 }
 
 /**
+ * **What holds a strip may do to its login** (#10005, #10170): `cancel` ends it on the runner, as
+ * Cancel does. The strip going away on its own ends nothing, as the core follows the login to its
+ * end, so a holder whose person chose to end the sign-in (Discard and leave) cancels it first.
+ */
+export type PoolSignInHandle = { cancel: () => void };
+
+/**
  * **Signs `profile` in on pool `pool`'s runner, in place** (#4042, spec #4023, prototype Variant
  * A): the strip a profile's line on a pool row opens into. purlis runs the harness's own login on
  * the runner (`pool_sign_in_start`), opens its page in the browser here, takes the code the page
@@ -166,6 +181,7 @@ export function stepSaid(step: StripStep, device = false, approves = false): str
  * core reads nothing of it, and asks the runner's status check when it ends.
  */
 export function PoolSignIn({
+  ref,
   pool,
   profile,
   kind,
@@ -176,6 +192,8 @@ export function PoolSignIn({
   onSignedIn,
   onStanding,
 }: {
+  /** What holds the strip may end its login, as Discard and leave does (#10005). */
+  ref?: Ref<PoolSignInHandle>;
   pool: string;
   profile: string;
   /** Its harness, as a profile's kind names it: `claude`. */
@@ -352,6 +370,7 @@ export function PoolSignIn({
     void commands.poolSignInCancel(flow.current).catch(() => undefined);
     flow.current = undefined;
   };
+  useImperativeHandle(ref, () => ({ cancel: cancelTry }));
   const end = (signedIn: boolean) => {
     if (!signedIn) cancelTry();
     onEnd(signedIn);

@@ -459,6 +459,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "skill_move_needs_grant",
             "chat_states",
             "chat_doings",
+            // Each chat's Chat state as the page told it for a phone (#10130): kept in memory.
+            "phone_chat_states",
             // The skill run open in each chat (SK-3): in memory.
             "chat_skill_runs",
             "running_sessions",

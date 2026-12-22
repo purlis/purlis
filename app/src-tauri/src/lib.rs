@@ -156,6 +156,7 @@ mod harnessdecls;
 mod harnessicon;
 mod heard;
 mod hibernation;
+mod homepush;
 mod hooks;
 mod host;
 mod inboxupdates;

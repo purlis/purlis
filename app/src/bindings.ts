@@ -1560,6 +1560,11 @@ export const commands = {
 	confirmPhone: (number: string) => typedError<null, string>(__TAURI_INVOKE("confirm_phone", { number })),
 	/**  **Ends the live code, or the pairing that waits.** */
 	cancelPhonePairing: () => typedError<null, string>(__TAURI_INVOKE("cancel_phone_pairing")),
+	/**
+	 *  **The window's page tells each open chat's Chat state of the project `plane`**, and when it
+	 *  came into it (#10130): what a paired phone's Chats tab is told of it. Kept in memory only.
+	 */
+	phoneChatStates: (plane: PlaneId, chats: ChatStateForAPhone[]) => typedError<null, string>(__TAURI_INVOKE("phone_chat_states", { plane, chats })),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -5135,8 +5140,10 @@ export const commands = {
 	 *  a pool dialog's Image box shows, and what a pool added with the box empty is made from.
 	 *  Refused, in the updater's words, where it could not be read or was not signed as a release
 	 *  signs it.
+	 *  `kind` is which of purlis's two images (#9610): a pool that builds code is offered the dev-lane
+	 *  image, and none where the release names none.
 	 */
-	runnerImageOfThisVersion: () => typedError<RunnerImageOffered, string>(__TAURI_INVOKE("runner_image_of_this_version")),
+	runnerImageOfThisVersion: (kind: PoolImageKind) => typedError<RunnerImageOffered, string>(__TAURI_INVOKE("runner_image_of_this_version", { kind })),
 	/**  **The contexts of the kubeconfig `kubeconfig` names** (#3292), as kubectl lists them. */
 	clusterContexts: (kubeconfig: string | null) => typedError<ClusterContexts, string>(__TAURI_INVOKE("cluster_contexts", { kubeconfig })),
 	/**
@@ -5186,6 +5193,14 @@ export const commands = {
 	 *  machine until a chat needs it. The window's alone: no chat reaches it.
 	 */
 	setPoolWarmsOnOpen: (name: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("set_pool_warms_on_open", { name, on })),
+	/**
+	 *  **The person changes which of purlis's two images pool `name` uses** (#9610): a runner of
+	 *  this version's image of `kind` is made beside its runner, new chats start there, and the old
+	 *  runner keeps its chats until they end, then drains as after an update
+	 *  ([`purlis_core::pools::change_kind`]). Refused where the release names no such image, and
+	 *  for a team's own image. The window's alone: no chat reaches it.
+	 */
+	setDockerPoolImageKind: (name: string, kind: PoolImageKind) => typedError<null, string>(__TAURI_INVOKE("set_docker_pool_image_kind", { name, kind })),
 	/**
 	 *  **The cluster pools whose Pool began minting without asking, for the person to be told** (#4442,
 	 *  the person's ruling of 2026-11-01): one Notice for each change. It holds and refuses nothing, as
@@ -9456,6 +9471,23 @@ export type ChatSkills = {
 	 *  so the chip on its pane says every need of the chat's own with no read of its own (#3953).
 	 */
 	missing: SkillsMissing | null,
+};
+
+/**
+ *  **One open chat's Chat state, as the window's page worked it out** (#10130): the one rule
+ *  for it is the page's (`shownState.ts`), so the page tells it here rather than this side
+ *  writing the rule again.
+ */
+export type ChatStateForAPhone = {
+	/**  The chat, by its number. */
+	session: number,
+	/**  Its Chat state, by its mark's key (`CHAT_STATES`). */
+	state: string,
+	/**
+	 *  When the window saw it come into that state, in milliseconds since 1970: none where it
+	 *  did not see that.
+	 */
+	since: number | null,
 };
 
 /**  One step of one chat's stop, as the window is told it. */
@@ -14458,8 +14490,8 @@ export type NotASkill = {
  */
 export type NotChecked = 
 /**
- *  Its container had stopped before its drain, and has not run since: it is there, stopped,
- *  and is checked once it runs again.
+ *  Its container was found stopped, and did not answer once woken to be checked (#10093): it
+ *  is there, and is checked once it runs again.
  */
 "stopped" | 
 /**
@@ -15519,12 +15551,30 @@ export type PersonaHosts = {
 	 */
 	hosts_digest?: string | null,
 	/**
+	 *  **Your Allow of its hosts, still kept while a policy locks out every one of them**
+	 *  (#10177): no chat reaches them, and Settings keeps their row, with Revoke. `null` where
+	 *  there is none.
+	 */
+	hosts_held?: PersonaHostsHeld | null,
+	/**
 	 *  **Each of its tool lines with its own state here** (#10139, spec #10133), each answered
 	 *  on its own: allowed, waiting, refused, or locked by policy. `null` where it declares no
 	 *  tool.
 	 */
 	lines?: PersonaToolLine[] | null,
 };
+
+/**
+ *  **What an Allow of a persona's hosts that a policy holds back whole was given for** (#10177,
+ *  [`sandbox::persona::HostsHeld`]).
+ */
+export type PersonaHostsHeld = 
+/**  The hosts the persona lists now. */
+"as-listed" | 
+/**  The hosts it lists now, before it became the project's default persona or stopped being it. */
+"default-changed" | 
+/**  Not the list as it is now: the project's file changed since, or a policy had narrowed it. */
+"of-another-list";
 
 /**
  *  A persona's custom image as it crosses to the window: bytes and what they are, never a
@@ -16355,6 +16405,8 @@ export type PoolAdding = {
 	on?: string | null,
 	/**  The fingerprint of the host key trusted at Connect for that machine (#6266). */
 	trust?: string | null,
+	/**  **Which of purlis's two images it is of** (#9610): none is the runner image. */
+	image_kind?: PoolImageKind | null,
 };
 
 /**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
@@ -16426,6 +16478,13 @@ export type PoolDisk = {
 	 */
 	not_listed: number,
 };
+
+/**  **Which of purlis's two images a pool uses** (#9610), as the window says it. */
+export type PoolImageKind = 
+/**  purlis's runner image: it runs chats. */
+"runner" | 
+/**  purlis's dev-lane image: it runs chats and builds code. */
+"dev_lane";
 
 /**  One pool as the chat picker offers it (#4484, D on #4469). */
 export type PoolInPicker = {
@@ -16770,6 +16829,11 @@ export type PoolRow = {
 	 *  Finish setup. Left out once one has.
 	 */
 	unfinished?: boolean | null,
+	/**
+	 *  **Which of purlis's two images it uses** (#9610): left out for the runner image, which
+	 *  runs chats, as a team's own image is.
+	 */
+	image_kind?: PoolImageKind | null,
 };
 
 /**  One step's next action. */
@@ -23932,6 +23996,11 @@ export type UndeclaredProgram = {
 	 *  Allow, never from the runner.
 	 */
 	waits_for_the_allow: boolean,
+	/**
+	 *  **The line is in place and the person refused it on this machine** (#10177): it waits for
+	 *  nothing. Read by the app as `waits_for_the_allow` is, and never true with it.
+	 */
+	refused_here: boolean,
 };
 
 /**  What an undo came to. */

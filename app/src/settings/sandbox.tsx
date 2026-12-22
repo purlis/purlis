@@ -16,6 +16,7 @@ import {
 import {
   allowLabel,
   allowPersonaHosts,
+  hasAnyToAllow,
   cautionsSaid,
   FROM_NEXT_START,
   mayAllowPersonaHosts,
@@ -473,7 +474,7 @@ export function personaSaid(one: PersonaHosts): string {
  *  (#10139). */
 function PersonaHostsAllow({
   plane,
-  one,
+  one: read,
   ids,
   hostsLocked,
 }: {
@@ -483,6 +484,12 @@ function PersonaHostsAllow({
   hostsLocked: boolean;
 }) {
   const [said, setSaid] = useState<string>();
+  // What the core said of the persona after a press here, until the page reads it again: the page
+  // reads the sandbox once, so without this a line pressed would stand as it did (#10177).
+  const [pressed, setPressed] = useState<{ read: PersonaHosts; now: PersonaHosts }>();
+  const one = pressed?.read === read ? pressed.now : read;
+  // Nothing an Allow would allow (a policy locks it all, #10177): none is offered.
+  const asks = hasAnyToAllow(one, hostsLocked);
   return (
     <div
       id={ids.id}
@@ -490,7 +497,7 @@ function PersonaHostsAllow({
       aria-labelledby={ids.labelledBy}
       aria-describedby={ids.describedBy}
     >
-      {one.allowed ? null : said === undefined ? (
+      {one.allowed || !asks ? null : said === undefined ? (
         <Button
           variant="grants"
           onPress={() =>
@@ -512,6 +519,8 @@ function PersonaHostsAllow({
         hostsLocked={hostsLocked}
         revoke
         onPressed={(now) => {
+          const mine = now.persona_hosts.find((other) => other.persona === read.persona);
+          if (mine !== undefined) setPressed({ read, now: mine });
           wroteThrough(READS.sandboxState(plane), now);
           sandboxCommandReturned();
         }}
@@ -529,7 +538,8 @@ function PersonaHostsAllow({
  * D-PE-ruling-1): the Allow itself, the window's alone, so a link draws none. None for a persona
  * with no tool and none of whose hosts a chat would reach (none where policy forbids them). A
  * persona with tool lines keeps its row once allowed, so each line can be refused or revoked on
- * its own (#10139).
+ * its own (#10139), and hosts a policy locks out whole keep theirs while your Allow of them is
+ * kept, so it can be revoked (#10177).
  */
 export function personaHostsRows(plane: PlaneId, sandbox: SandboxState | undefined): LiveSetting[] {
   if (!mayAllowPersonaHosts() || sandbox === undefined) return [];
@@ -537,8 +547,9 @@ export function personaHostsRows(plane: PlaneId, sandbox: SandboxState | undefin
   return sandbox.persona_hosts
     .filter(
       (one) =>
-        (!one.allowed && ((!hostsLocked && one.reached.length > 0) || one.tools.length > 0)) ||
-        (one.lines ?? []).length > 0,
+        (!one.allowed && hasAnyToAllow(one, hostsLocked)) ||
+        (one.lines ?? []).length > 0 ||
+        one.hosts_held != null,
     )
     .map((one) => ({
       id: `project.sandbox.persona.${one.persona}`,

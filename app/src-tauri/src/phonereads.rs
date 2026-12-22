@@ -10,8 +10,9 @@
 //!   whether the person is Quiet or away. Given to the session host, which every phone reads.
 //! - **What the Chats tab shows of each open chat** ([`summary`]'s `about`, #10098): its
 //!   workspace, the chat that started it, whether it is a task, its persona and harness, each
-//!   name masked; and, only where a phone may read the chat as its name and finished line are
-//!   read, its last line and its branch.
+//!   name masked; its Chat state and when it came into it, as the window's page worked them out
+//!   and told them ([`phone_chat_states`], #10130); and, only where a phone may read the chat as
+//!   its name and finished line are read, its last line and its branch.
 //! - **What was seen and snoozed** ([`summary`], [`mark`]; #9757): the asks the project's seen
 //!   and snooze records name, which every client reads through the host, and a phone's mark of an
 //!   ask kept in those same records, so a mark made on one client reads the same on another.
@@ -35,13 +36,13 @@ use purlis_core::inboxupdates::Store;
 use purlis_core::secrets::forphone::{self, HowItRuns};
 use purlis_session_protocol::asks::AskOutcome;
 use purlis_session_protocol::phones::{
-    AskSeen, AskSnoozed, ChatAbout, ChatFinished, ChatNamed, MOST_READ_BYTES, MarkForAPhone,
-    PhoneDiff, PhoneFileChanged, PhoneHunk, PhoneMark, PhoneRead, PhoneReads, PhoneSummary,
-    QuietUntil, ReadForAPhone,
+    AskSeen, AskSnoozed, CHAT_STATES, ChatAbout, ChatFinished, ChatNamed, MOST_READ_BYTES,
+    MarkForAPhone, PhoneDiff, PhoneFileChanged, PhoneHunk, PhoneMark, PhoneRead, PhoneReads,
+    PhoneSummary, QuietUntil, ReadForAPhone,
 };
 
 use crate::piecefiles::{ChangeMark, FileDiff, GitHunk};
-use crate::planes::Held;
+use crate::planes::{Held, PlaneId, Planes};
 
 /// The most files of a branch's changes a phone is sent: a branch that changed more is too large.
 const MOST_FILES: usize = 200;
@@ -68,6 +69,73 @@ const MOST_SAYS_BYTES: usize = 200;
 /// is new from then.
 #[derive(Default)]
 pub(crate) struct FirstSeen(Mutex<HashMap<u32, (String, u64)>>);
+
+/// **One open chat's Chat state, as the window's page worked it out** (#10130): the one rule
+/// for it is the page's (`shownState.ts`), so the page tells it here rather than this side
+/// writing the rule again.
+#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
+pub struct ChatStateForAPhone {
+    /// The chat, by its number.
+    pub session: u32,
+    /// Its Chat state, by its mark's key (`CHAT_STATES`).
+    pub state: String,
+    /// When the window saw it come into that state, in milliseconds since 1970: none where it
+    /// did not see that.
+    pub since: Option<f64>,
+}
+
+/// **Each open chat's Chat state and when it came into it**, as the window's page last told
+/// them (#10130): a state only as one of the eight words, and a time only as a moment after
+/// 1970. In memory only.
+#[derive(Default)]
+pub(crate) struct ShownByThePage(Mutex<HashMap<u32, (&'static str, Option<u64>)>>);
+
+impl ShownByThePage {
+    /// Keeps `told` in place of what was told before: a chat the page no longer tells of has
+    /// none. A state that is not one of the eight is kept as none.
+    pub(crate) fn told(&self, told: &[ChatStateForAPhone]) {
+        let kept = told
+            .iter()
+            .filter_map(|one| {
+                let state = CHAT_STATES
+                    .iter()
+                    .find(|state| **state == one.state.as_str())?;
+                let since = one
+                    .since
+                    .filter(|ms| ms.is_finite() && *ms >= 0.0)
+                    // Whole seconds: `as` saturates, and a time is never negative here.
+                    .map(|ms| (ms / 1000.0) as u64);
+                Some((one.session, (*state, since)))
+            })
+            .collect();
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = kept;
+    }
+
+    /// Chat `chat`'s state and when it came into it, as the page last told them.
+    fn of(&self, chat: u32) -> Option<(&'static str, Option<u64>)> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&chat)
+            .copied()
+    }
+}
+
+/// **The window's page tells each open chat's Chat state of the project `plane`**, and when it
+/// came into it (#10130): what a paired phone's Chats tab is told of it. Kept in memory only.
+#[tauri::command]
+#[specta::specta]
+pub fn phone_chat_states(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    chats: Vec<ChatStateForAPhone>,
+) -> Result<(), String> {
+    planes.held(&plane)?.shown_for_phones().told(&chats);
+    Ok(())
+}
 
 /// One open chat that waits for the person, and what it said last.
 struct Waiting {
@@ -143,6 +211,7 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
         .as_deref()
         .and_then(forphone::masked_for_a_phone);
     let readable = may_show(chats.how_it_runs_for_a_phone(one.session).as_ref());
+    let shown = held.shown_for_phones().of(one.session);
     // Read before the ledger is taken, so no lock of the chats is taken under it.
     let since = chats.started_here_at(one.session);
     let cwd = chats.chat_at(one.session).and_then(|at| at.cwd);
@@ -176,10 +245,11 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
             .from
             .as_ref()
             .is_some_and(|from| from.mode == purlis_core::reopen::Mode::Task),
-        // The Chat state and the time of a chat's last move are the window's page's alone
-        // (`shownState.ts`, `chatClock`): not known here, so not said.
-        chat_state: None,
-        last: None,
+        // The Chat state and when the chat came into it, as the window's page worked them out
+        // (`shownState.ts`, `chatClock`) and told them: one of eight words and a time, for
+        // every chat, as its board's state is.
+        chat_state: shown.map(|(state, _)| state.to_owned()),
+        last: shown.and_then(|(_, since)| since),
         line,
         persona: one
             .persona
@@ -187,7 +257,8 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
             .and_then(forphone::masked_for_a_phone),
         harness: one.harness.map(|harness| harness.title().to_owned()),
         branch,
-        // Not known without reading the branch's whole change, which no summary does.
+        // Not known without reading the branch's whole change, which no summary does, and the
+        // window keeps no count of it (#10130).
         changed: None,
     }
 }
@@ -926,6 +997,50 @@ mod tests {
             .find(|one| one.chat == task)
             .expect("the task is told");
         assert_eq!((&task.line, &task.branch), (&None, &None));
+    }
+
+    #[test]
+    fn the_chats_tab_is_told_each_chats_state_and_when_it_came_into_it_as_the_page_told_them() {
+        let (_dir, held, lead, task) = two_chats();
+        held.shown_for_phones().told(&[
+            ChatStateForAPhone {
+                session: lead,
+                state: "waiting".to_owned(),
+                since: Some(1_797_500_014_250.0),
+            },
+            ChatStateForAPhone {
+                session: task,
+                state: "working".to_owned(),
+                since: None,
+            },
+        ]);
+
+        let about = told_about(&held, &held.chats().open_now());
+
+        let of = |chat: u32| about.iter().find(|one| one.chat == chat).expect("told");
+        assert_eq!(
+            (of(lead).chat_state.as_deref(), of(lead).last),
+            (Some("waiting"), Some(1_797_500_014))
+        );
+        assert_eq!(
+            (of(task).chat_state.as_deref(), of(task).last),
+            (Some("working"), None)
+        );
+    }
+
+    #[test]
+    fn a_state_the_page_tells_that_is_not_one_of_the_eight_is_told_to_no_phone() {
+        let (_dir, held, lead, _task) = two_chats();
+        held.shown_for_phones().told(&[ChatStateForAPhone {
+            session: lead,
+            state: "Waiting on you: pay at example.com".to_owned(),
+            since: Some(-5.0),
+        }]);
+
+        let about = told_about(&held, &held.chats().open_now());
+
+        let lead = about.iter().find(|one| one.chat == lead).expect("told");
+        assert_eq!((&lead.chat_state, lead.last), (&None, None));
     }
 
     fn readable() -> HowItRuns {

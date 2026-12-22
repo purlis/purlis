@@ -294,6 +294,13 @@
   padding-inline: var(--space-5);
 }
 
+/* A fold in a finger's list (#9916): a group's line and a run's line are rows a finger presses
+   too, so they are as tall as its rows and start where they do. */
+[data-scope="list"]:is([data-part="header"][data-fold], [data-part="run"])[data-size="touch"] {
+  min-block-size: max(44px, var(--size-control));
+  padding-inline: var(--space-5);
+}
+
 /* **A row one step in** (`level={2}`, #10100: a task under the chat that started it): its mark
    stands under the words of the row it belongs to, which is one mark and one gap in. The mark's
    width is the list's `--list-mark`, a slot's icon's unless its marks are wider. A dense
