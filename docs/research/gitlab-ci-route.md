@@ -224,7 +224,12 @@ at once:
   protected branch rules as unread, a gap the person may accept, with CI/CD off as well as on.
   The group's own list is not read: it would rest on more unconfirmed shapes (its tier, whether a
   group below the top one has one, which rule wins) and on a role in the group the person often
-  does not hold, as row 3's variables do.
+  does not hold, as row 3's variables do. The push check and the CI-file hold do read every
+  ancestor group's list (#10084, #10188), and they fail closed where one is unread. GitLab keeps
+  group protected branches on top-level groups only, and their list needs a high role in the
+  group to read. So for most subgroup projects, and for sign-ins below that role, a new branch
+  name stays refused and no branch vouches for the pipeline file. That is still to be confirmed
+  against the live fixture (#8842).
 - **A wildcard over nested names.** GitLab documents its `*` as running past a `/`. The lock
   claims only what holds whichever way it reads: a `*` within one `/`-separated part
   (`release/*` covers `release/next`). A branch only a `*` past a `/` would name

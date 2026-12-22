@@ -391,12 +391,26 @@ fn rules_refused(answer: &Reply) -> bool {
     }
 }
 
-/// Whether GitLab would not show the sign-in a group's protected branch rules (#10084): a
-/// refusal as [`rules_refused`] reads one (below the role the list needs), or a `404`, which
-/// GitLab answers where the group's list is not there to read (a tier or an edition without
-/// it, or a group the sign-in may not see). Either way the rules are unread, never "none".
+/// Whether GitLab would not show the sign-in a group's protected branch rules (#10084,
+/// #10188): `401` or `403` (below the role the list needs), or a `404`, which GitLab answers
+/// where the group's list is not there to read (a tier or an edition without it, or a group the
+/// sign-in may not see). Either way the rules are unread, never "none". As [`rules_refused`]
+/// does, it reads the status alone where the transport saw one, so a `5xx` whose body quotes a
+/// `404` is a failure; without a status, only `glab`'s own `(HTTP 401)`, `(HTTP 403)` or
+/// `(HTTP 404)` is it, never GitLab's words in a body.
 fn group_rules_unread(answer: &Reply) -> bool {
-    rules_refused(answer) || no_branch(answer)
+    match answer.status {
+        Some(_) => matches!(
+            answer.failure(),
+            Failure::Auth | Failure::Forbidden | Failure::NotFound
+        ),
+        None => {
+            let both = answer.both();
+            ["(HTTP 401)", "(HTTP 403)", "(HTTP 404)"]
+                .iter()
+                .any(|said| both.contains(said))
+        }
+    }
 }
 
 /// **Every protected branch rule `owner` holds** (`projects/{path}` or `groups/{path}`, #9296,
@@ -471,6 +485,24 @@ fn branch_flag(
         None => Err(ForgeError::new(format!(
             "{doing}: GitLab did not say whether it is protected"
         ))),
+    }
+}
+
+/// **The last word before a branch in a group reads open** (#10188, item 3): every rule list
+/// was read whole and none covers `branch`, but an instance may hide a group rule from the
+/// sign-in in place of refusing the list. So the branch's own `protected`, which GitLab works
+/// out from every rule that applies, is asked: a branch already made that says `true` is
+/// [`BranchRules::Protected`], and a name not made yet (a `404`) stays open, since no rule the
+/// sign-in can see covers it. A failed read is an error.
+fn open_unless_flagged(
+    asker: &Asker,
+    caller: &Caller,
+    path: &str,
+    branch: &str,
+) -> Result<BranchRules, ForgeError> {
+    match branch_flag(asker, caller, path, branch)? {
+        BranchRules::Unreadable => Ok(BranchRules::Open),
+        said => Ok(said),
     }
 }
 
@@ -1208,11 +1240,20 @@ impl Requests for GitLab {
     /// project's covers is matched against the rules of its group and of each group above it
     /// (`groups/{path}/protected_branches`, every page), and is `Open` only where every one of
     /// those lists was read whole and none covers it: a chat makes a new branch there as it
-    /// does in a user's own project. Where a group's list is unread (`401`, `403`, or a `404`:
-    /// an edition or a tier without it, a sign-in below the role it needs, a group it may not
-    /// see), the branch is read by its own `protected`, which GitLab works out from every rule
-    /// that applies to it; a name not made yet has none, and is [`BranchRules::Unreadable`],
-    /// which the route refuses. Never `Open` on the project's list alone.
+    /// does in a user's own project. Even then a branch already made is asked its own
+    /// `protected` first ([`open_unless_flagged`], #10188), in case an instance hid a group
+    /// rule in place of refusing the list. Where a group's list is unread (`401`, `403`, or a
+    /// `404`, read by the status alone where there is one: an edition or a tier without it, a
+    /// sign-in below the role it needs, a group it may not see), the branch is read by its own
+    /// `protected`, which GitLab works out from every rule that applies to it; a name not made
+    /// yet has none, and is [`BranchRules::Unreadable`], which the route refuses. Never `Open`
+    /// on the project's list alone.
+    ///
+    /// **So most subgroup projects still make no new branch** (#10188, item 6). GitLab keeps
+    /// group protected branches on top-level groups only, and reading a group's list takes a
+    /// high role in it (Owner, on the versions documented): a subgroup's own list and a list
+    /// the sign-in's role does not reach are unread, and a new name there is refused. That
+    /// fails closed; a branch already made is still answered by its own flag.
     ///
     /// **A sign-in that may not read the rules** (GitLab answers `401` or `403` on
     /// `protected_branches` below Maintainer) is not an error: the branch's own `protected`
@@ -1241,12 +1282,7 @@ impl Requests for GitLab {
         };
         // The group and each group above it, from the top: a rule any of them sets may cover
         // the branch, and one whose list is unread leaves the branch to its own `protected`.
-        let mut at = String::new();
-        for part in group.name.split('/') {
-            if !at.is_empty() {
-                at.push('/');
-            }
-            at.push_str(part);
+        for at in lock::groups_from_the_top(&group.name) {
             let owner = format!("groups/{}", quote(&at));
             let doing = format!("reading the protected branches of the group {at}");
             let Some(rules) = protected_rules(&self.0, caller, &owner, &doing, group_rules_unread)?
@@ -1257,7 +1293,7 @@ impl Requests for GitLab {
                 return Ok(BranchRules::Protected);
             }
         }
-        Ok(BranchRules::Open)
+        open_unless_flagged(&self.0, caller, path, branch)
     }
 
     fn state(&self, caller: &Caller, path: &str, pr: &Pr) -> Result<State, ForgeError> {
