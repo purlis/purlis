@@ -518,6 +518,11 @@ struct OnDisk {
     /// is never armed on another machine's word ([`answers_unread`]). Nothing takes it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     answers_set_aside: Option<String>,
+    /// Whether the person has answered everything that waited since then, once
+    /// ([`say_answered_again`]): the window no longer asks them to answer again
+    /// ([`answers_to_give_again`]). It arms nothing, and a file set aside later starts without it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    answered_again: bool,
 }
 
 /// One dispatch grant that holds in one workspace only (#1505), as this file keeps it.
@@ -744,26 +749,56 @@ fn read(root: &Path) -> OnDisk {
         .unwrap_or_default()
 }
 
-/// **Whether what this machine keeps for the project at `root` can be read**: for a judge that must
-/// not take an answer it cannot read as none given. No file yet, or no config home to keep one in,
-/// holds no answer and reads.
-fn reads(root: &Path) -> bool {
+/// What this machine's file for the project at `root` says of the persona answers kept in it.
+enum Kept {
+    /// It reads, or none was ever kept.
+    Read(Box<OnDisk>),
+    /// It cannot be read; or there is none, with one set aside beside it, so what took its place
+    /// was never written.
+    Lost,
+}
+
+fn kept(root: &Path) -> Kept {
     let file = path(root);
     if file.as_os_str().is_empty() {
-        return true;
+        return Kept::Read(Box::default());
     }
     match std::fs::read_to_string(&file) {
-        Ok(text) => serde_json::from_str::<OnDisk>(&text).is_ok(),
-        Err(e) => e.kind() == io::ErrorKind::NotFound,
+        Ok(text) => serde_json::from_str(&text).map_or(Kept::Lost, Kept::Read),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match all_set_aside(&file) {
+            Ok(beside) if beside.is_empty() => Kept::Read(Box::default()),
+            _ => Kept::Lost,
+        },
+        Err(_) => Kept::Lost,
     }
 }
 
 /// **Whether answers were kept for the project at `root` that this machine cannot read** (#10239):
-/// its file does not read now, or a write set aside one that did not ([`write_new`]). Then a
+/// its file does not read now, or one that did not was set aside ([`write_new`]). Then a
 /// persona's tool line with no answer here may be one the person refused: it waits until it is
 /// answered here, and no desktop's word arms it ([`super::persona::tools_its_desktop_allowed`]).
 pub fn answers_unread(root: &Path) -> bool {
-    !reads(root) || read(root).answers_set_aside.is_some()
+    match kept(root) {
+        Kept::Read(held) => held.answers_set_aside.is_some(),
+        Kept::Lost => true,
+    }
+}
+
+/// **Whether the person is still to answer again what [`answers_unread`] lost**: until everything
+/// that waited has been answered once. A line listed after that is new, and is asked about as any
+/// other, though the word of a desktop still never arms it.
+pub fn answers_to_give_again(root: &Path) -> bool {
+    match kept(root) {
+        Kept::Read(held) => held.answers_set_aside.is_some() && !held.answered_again,
+        Kept::Lost => true,
+    }
+}
+
+/// Keeps that nothing the person was to answer again waits now ([`answers_to_give_again`]).
+pub(super) fn say_answered_again(root: &Path) -> io::Result<()> {
+    change(root, |held| {
+        held.answered_again = held.answers_set_aside.is_some();
+    })
 }
 
 /// What a write keeps of this machine's file where the whole does not read (#5906): **the vault
@@ -851,7 +886,15 @@ fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io
                 Err(_) => (salvaged(&text), true),
             }
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (OnDisk::default(), false),
+        // One set aside and nothing in its place: purlis stopped between the two.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let lost = all_set_aside(file)?.pop();
+            let held = OnDisk {
+                answers_set_aside: lost.map(|newest| newest.name_beside(file)),
+                ..OnDisk::default()
+            };
+            (held, false)
+        }
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => (OnDisk::default(), true),
         Err(e) => return Err(e),
     };
@@ -859,20 +902,13 @@ fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io
     if !unread {
         return put(&dir, file, &held, crate::rewrite::Mode::Kept);
     }
-    let aside = set_aside(file)?;
-    held.answers_set_aside = aside
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
-    // Private: the file it replaces may be one nobody can read, and its mode must not carry over.
-    if let Err(why) = put(&dir, file, &held, crate::rewrite::Mode::Private) {
-        put_back(&aside, file);
-        return Err(why);
-    }
+    let aside = start_again(&dir, file, held)?;
     tracing::warn!(
         "purlis: this machine's sandbox file could not be read; it was set aside as {} and starts \
          again, keeping the vault grants that read",
         aside.display()
     );
+    drop_the_oldest_set_aside(file);
     Ok(())
 }
 
@@ -882,35 +918,150 @@ fn put(dir: &Path, file: &Path, held: &OnDisk, mode: crate::rewrite::Mode) -> io
     crate::rewrite::replace(dir, file, format!("{text}\n").as_bytes(), mode)
 }
 
-/// How many names [`set_aside`] tries for files set aside in one second.
-const MOST_SET_ASIDE_A_SECOND: u32 = 100;
+/// How many files set aside are kept beside one file, the newest.
+const MOST_SET_ASIDE: usize = 5;
 
-/// **Gives `file` a second name beside it**, `<its name>.unread-<seconds since 1970>`, that no file
-/// has yet: the write that follows takes the first one away. On a file system with no second names
-/// it is moved there instead. Never over a file already set aside.
-fn set_aside(file: &Path) -> io::Result<PathBuf> {
-    let name = file
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let at = std::time::SystemTime::now()
+/// How many names a write tries for the file it sets aside.
+const MOST_NAMES_TRIED: u32 = 100;
+
+/// **A file set aside**, as its name says: `<file's name>.unread-<seconds since 1970>`, with `-2`,
+/// `-3` … after it where that second had one already. Ordered oldest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct SetAside {
+    at: u64,
+    nth: u32,
+}
+
+impl SetAside {
+    fn of(name: &str) -> Option<Self> {
+        let (at, nth) = name.split_once('-').unwrap_or((name, "1"));
+        Some(Self {
+            at: at.parse().ok()?,
+            nth: nth.parse().ok()?,
+        })
+    }
+
+    fn name_beside(self, file: &Path) -> String {
+        let Self { at, nth } = self;
+        let before = set_aside_prefix(file);
+        if nth == 1 {
+            format!("{before}{at}")
+        } else {
+            format!("{before}{at}-{nth}")
+        }
+    }
+}
+
+fn set_aside_prefix(file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name}.unread-")
+}
+
+/// Every file set aside beside `file`, oldest first.
+fn all_set_aside(file: &Path) -> io::Result<Vec<SetAside>> {
+    let before = set_aside_prefix(file);
+    let beside = match std::fs::read_dir(file.parent().unwrap_or(Path::new("."))) {
+        Ok(beside) => beside,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut found = Vec::new();
+    for one in beside {
+        let name = one?.file_name();
+        found.extend(
+            name.to_string_lossy()
+                .strip_prefix(&before)
+                .and_then(SetAside::of),
+        );
+    }
+    found.sort_unstable();
+    Ok(found)
+}
+
+/// Keeps the newest [`MOST_SET_ASIDE`] files set aside beside `file`, the one its mark names among
+/// them. One that cannot be removed is left.
+fn drop_the_oldest_set_aside(file: &Path) {
+    let found = all_set_aside(file).unwrap_or_default();
+    for old in found.iter().rev().skip(MOST_SET_ASIDE) {
+        let _ = std::fs::remove_file(file.with_file_name(old.name_beside(file)));
+    }
+}
+
+/// **Puts `held` in the place of `file`, which does not read, and keeps that one beside it as it
+/// was**, under a name no file has yet, which `held` is told. Answers where it is kept.
+///
+/// The new file is whole before the old one's name is given up, so there is no moment without one:
+/// the old one is given a second name first, or, where it can have none, the new one is written
+/// under that name and the two are swapped in one step. Only a file system with neither has the old
+/// one moved first; what reads the store then takes the one beside it as answers lost ([`kept`]).
+/// Where the new one cannot be written, the old one is where it was.
+fn start_again(dir: &Path, file: &Path, mut held: OnDisk) -> io::Result<PathBuf> {
+    // Private: the file it replaces may be one nobody can read, and its mode must not carry over.
+    let private = crate::rewrite::Mode::Private;
+    crate::contain::no_link_on_the_way(dir, file)?;
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    for nth in 1..=MOST_SET_ASIDE_A_SECOND {
-        let aside = file.with_file_name(if nth == 1 {
-            format!("{name}.unread-{at}")
-        } else {
-            format!("{name}.unread-{at}-{nth}")
-        });
-        // Asked first, since a move takes the place of a file already there. Every writer holds
-        // the lock, so none is made in between.
-        if std::fs::symlink_metadata(&aside).is_ok() {
-            continue;
+    // After every one there is, so the newest is the last by name though the clock went back.
+    let first = match all_set_aside(file)?.pop() {
+        Some(newest) if newest.at >= now => SetAside {
+            nth: newest.nth.saturating_add(1),
+            ..newest
+        },
+        _ => SetAside { at: now, nth: 1 },
+    };
+    for more in 0..MOST_NAMES_TRIED {
+        let name = SetAside {
+            nth: first.nth.saturating_add(more),
+            ..first
         }
-        if std::fs::hard_link(file, &aside).is_err() {
-            std::fs::rename(file, &aside)?;
+        .name_beside(file);
+        let aside = file.with_file_name(&name);
+        held.answers_set_aside = Some(name);
+        match second_name(file, &aside) {
+            Ok(()) => {
+                return match put(dir, file, &held, private) {
+                    Ok(()) => Ok(aside),
+                    Err(why) => {
+                        let _ = std::fs::remove_file(&aside);
+                        Err(why)
+                    }
+                };
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {}
         }
-        return Ok(aside);
+        // Made only where there is none, so the name is this write's from here on.
+        match std::fs::File::create_new(&aside) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+        if let Err(why) = put(dir, &aside, &held, private) {
+            let _ = std::fs::remove_file(&aside);
+            return Err(why);
+        }
+        if swap(&aside, file).is_ok() {
+            // Best effort, as for every write's folder ([`crate::rewrite::replace`]).
+            #[cfg(unix)]
+            if let Ok(dir) = std::fs::File::open(dir) {
+                let _ = dir.sync_all();
+            }
+            return Ok(aside);
+        }
+        if let Err(why) = std::fs::rename(file, &aside) {
+            let _ = std::fs::remove_file(&aside);
+            return Err(why);
+        }
+        return match put(dir, file, &held, private) {
+            Ok(()) => Ok(aside),
+            Err(why) => {
+                if let Err(e) = std::fs::rename(&aside, file) {
+                    tracing::warn!("purlis: {} was not put back ({e})", aside.display());
+                }
+                Err(why)
+            }
+        };
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
@@ -918,16 +1069,55 @@ fn set_aside(file: &Path) -> io::Result<PathBuf> {
     ))
 }
 
-/// Undoes [`set_aside`] where the new file was not written: `file` is as it was.
-fn put_back(aside: &Path, file: &Path) {
-    let undone = if std::fs::symlink_metadata(file).is_ok() {
-        std::fs::remove_file(aside)
-    } else {
-        std::fs::rename(aside, file)
-    };
-    if let Err(why) = undone {
-        tracing::warn!("purlis: {} was not put back ({why})", aside.display());
+/// Gives `file` the second name `aside`, never one a file has already.
+fn second_name(file: &Path, aside: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if LACKS.get() != Lacks::Nothing {
+        return Err(io::ErrorKind::Unsupported.into());
     }
+    std::fs::hard_link(file, aside)
+}
+
+/// Swaps the names of two files in one step, where the file system can.
+fn swap(one: &Path, other: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if LACKS.get() == Lacks::LinksAndSwaps {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE)?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (one, other);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// What a test's file system cannot do.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lacks {
+    Nothing,
+    /// A second name for a file, as Linux refuses one of another user's file.
+    Links,
+    LinksAndSwaps,
+}
+
+#[cfg(test)]
+thread_local! {
+    static LACKS: std::cell::Cell<Lacks> = const { std::cell::Cell::new(Lacks::Nothing) };
+}
+
+/// Runs `f` with this thread's store on a file system that lacks `what`.
+#[cfg(test)]
+pub(crate) fn lacking(what: Lacks, f: impl FnOnce()) {
+    LACKS.set(what);
+    f();
+    LACKS.set(Lacks::Nothing);
 }
 
 // ---- the one-time offer ----------------------------------------------------------------------

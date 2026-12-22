@@ -3476,8 +3476,8 @@ pub fn armed_as(asker: &Asker, wanted: &Wanted) -> Result<String, String> {
         return Err(why);
     }
     // On a runner's host: the Allow is its desktop's, so the refusal names every condition.
-    let ready = crate::sandbox::tools::declared(
-        None,
+    let ready = crate::sandbox::tools::declared_on_a_runner(
+        &asker.root,
         &confines.tools,
         &listed,
         persona,

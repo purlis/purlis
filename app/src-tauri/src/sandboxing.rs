@@ -147,7 +147,8 @@ pub struct SandboxState {
     /// Each persona's own hosts, where the project has the sandbox on (#1362).
     pub persona_hosts: Vec<PersonaHosts>,
     /// `true` where answers kept on this machine could not be read (#10239): the personas'
-    /// hosts and tools wait to be answered again, the refused ones too. `null` where they read.
+    /// hosts and tools wait to be answered again, the refused ones too. `null` where they read,
+    /// and once each was answered again.
     #[specta(optional)]
     pub persona_answers_unread: Option<bool>,
     /// What every chat here reaches and writes on this machine besides its presets (#1340), as
@@ -824,7 +825,7 @@ fn state_read_as(
         ),
         presets: presets_of(plane, locks),
         persona_hosts: persona_hosts_of(root, plane, locks),
-        persona_answers_unread: sandbox::local::answers_unread(root).then_some(true),
+        persona_answers_unread: sandbox::local::answers_to_give_again(root).then_some(true),
         besides: sandbox::besides_read_as(root, plane, locks, &sandbox::Machine::this()).into(),
         policy: SandboxPolicy::of(locks),
         manifest,

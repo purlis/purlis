@@ -5513,10 +5513,13 @@ write into this folder cannot make its own text arrive as the person's.
   was beside the new one as `<clone key>.json.unread-<seconds since 1970>` (`-2`, `-3` … after it
   where that name is taken), by the next write. The new one keeps the vault grants that read, and
   `answers_set_aside`, the name of the file set aside (the newest, where there were several).
-  While that key is there, or the file does not read, a persona's tool line with no answer here
-  waits until it is answered here, and no desktop's start word arms it; the window says so while
-  one waits. Nothing takes the key out, since a refusal that was lost is not known. purlis reads
-  no file set aside again: deleting one loses nothing purlis uses.
+  While that key is there, or the file does not read, or it is missing with one set aside beside
+  it, a persona's tool line with no answer here waits until it is answered here, and no desktop's
+  start word arms it. Nothing takes the key out, since a refusal that was lost is not known.
+  `answered_again` is written once nothing waits for the person any more: until then the window
+  asks them to answer again. The newest five files set aside are kept, and the oldest dropped.
+  purlis reads the contents of none again. Deleting this file and every one set aside beside it
+  starts the project's answers here afresh.
 - **`every-project.json`**, in the same folder: what you allowed **for every project on this
   machine** (the operator's ruling of 2026-10-13): `sockets` (local sockets, each as the kernel
   names it), `services` (system services, each by its whole name) and `granted` (when each was

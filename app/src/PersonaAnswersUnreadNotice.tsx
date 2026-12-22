@@ -22,7 +22,7 @@ export function usePersonaAnswersUnread(plane: PlaneId): string | undefined {
  * them in is damaged or closed to purlis, so it is set aside and every host and tool waits again,
  * the refused ones too. The Notice says so, in the project's view and in Settings › Sandbox, and
  * **Open Sandbox settings** goes to the first persona that waits. It grants nothing, and goes once
- * each one is answered.
+ * each one is answered; a line listed after that is new, and brings back no Notice.
  */
 export function PersonaAnswersUnreadNotice({
   plane,
@@ -48,7 +48,8 @@ export function PersonaAnswersUnreadNotice({
     >
       purlis could not read what you allowed and refused of this project&apos;s personas on this
       machine. Answer each host list and tool again in Sandbox settings, the ones you refused too.
-      Until you do, no new chat gets the ones that wait.
+      Until you do, no new chat gets the ones that wait. Other things you allowed here may be asked
+      about again too.
     </Notice>
   );
 }

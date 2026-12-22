@@ -892,21 +892,66 @@ pub fn tools_its_desktop_allowed(
     };
     let unread = super::local::answers_unread(root);
     let named = |line: &Line| match (&said.lines, &said.whole) {
-        _ if unread => false,
         (Some(lines), _) => lines.contains(&line.digest),
         (None, Some(whole)) => *whole == shown.digest,
         (None, None) => false,
     };
+    let by_word = |line: &&Line| line.state == LineState::Waiting && named(line);
+    if unread {
+        let kept_out: Vec<&str> = shown
+            .lines
+            .iter()
+            .filter(by_word)
+            .map(|line| line.tool.name.as_str())
+            .collect();
+        if !kept_out.is_empty() {
+            tracing::warn!("{}", word_not_taken(root, persona, &kept_out));
+        }
+    }
     shown
         .lines
         .iter()
-        .filter(|line| match line.state {
-            LineState::Allowed => true,
-            LineState::Waiting => named(line),
-            LineState::Refused | LineState::Locked => false,
-        })
+        .filter(|line| line.state == LineState::Allowed || (!unread && by_word(line)))
         .map(|line| line.tool.clone())
         .collect()
+}
+
+/// What this machine's log says where a desktop's Allow of `tools`, lines of `persona` with no
+/// answer here, is not taken because answers kept here were lost
+/// ([`super::local::answers_unread`]): the file, and the ways out.
+pub(super) fn word_not_taken(root: &Path, persona: &str, tools: &[&str]) -> String {
+    let file = super::local::path(root);
+    format!(
+        "purlis: a chat as {persona} starts without {}, which the desktop that started it allowed: \
+         what was allowed and refused on this machine could not be read, so a tool with no answer \
+         here may be one refused here. Answer it in Settings › Sandbox on this machine, or, to \
+         give up every answer kept here for this project, delete {} and each file beside it whose \
+         name starts with {}.unread-",
+        tools.join(", "),
+        file.display(),
+        file.file_name().unwrap_or_default().to_string_lossy()
+    )
+}
+
+/// **What a runner's refusal of `tool`, a line of `persona`, adds where answers kept there were
+/// lost** (#10239): the person's own machine shows the line allowed, and that Allow is not taken.
+/// `None` where they read, or the line has an answer there. Fixed words; it grants nothing.
+pub(super) fn waits_for_a_lost_answer(root: &Path, persona: &str, tool: &str) -> Option<String> {
+    let waits = || {
+        shown(root)
+            .iter()
+            .filter(|one| one.persona == persona)
+            .flat_map(|one| &one.lines)
+            .any(|line| line.tool.name == tool && line.state == LineState::Waiting)
+    };
+    (super::local::answers_unread(root) && waits()).then(|| {
+        format!(
+            "This chat runs on a machine where what was allowed and refused before could not be \
+             read, so an Allow of {tool} given on another machine is not taken: the person answers \
+             it in Settings › Sandbox on that machine, or clears the answers kept there, as its \
+             purlis log says how."
+        )
+    })
 }
 
 /// **What the person on this machine allowed of `persona`, as its digest** (#4071): what a start
@@ -1382,8 +1427,27 @@ fn edit(
             changed: hosts.1,
             lines: Some(lines),
         })
-    })
-    .map(|_| ())
+    })?;
+    answered_again(root);
+    Ok(())
+}
+
+/// After a press: where answers were lost and nothing waits any more, keeps that each was given
+/// again ([`super::local::answers_to_give_again`]). Not while the project's chats are not
+/// sandboxed, when nothing is shown to wait. One that cannot be written only leaves the window
+/// asking until the next press.
+fn answered_again(root: &Path) {
+    if !super::local::answers_to_give_again(root) {
+        return;
+    }
+    let (plane, locks) = (super::Plane::read(root), Locks::of(root));
+    let waits = |one: &Shown| one.asks() && !one.allowed();
+    if plane.in_force(&locks).is_none() || shown_in(root, &plane, &locks).iter().any(waits) {
+        return;
+    }
+    if let Err(why) = super::local::say_answered_again(root) {
+        tracing::warn!("purlis: it was not kept that each answer was given again ({why})");
+    }
 }
 
 /// [`edit`], with the window's sentence where it could not be kept.
