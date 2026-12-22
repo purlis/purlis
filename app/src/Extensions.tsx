@@ -538,15 +538,7 @@ async function readYourTheme(): Promise<void> {
   const mine = ++yourReads;
   const again = surveyAgain;
   const given = await commands
-    .themeInForceAt(
-      null,
-      null,
-      systemIsLight(),
-      moreContrastAsked(),
-      again,
-      null,
-      personAsked(),
-    )
+    .themeInForceAt(null, null, systemIsLight(), moreContrastAsked(), again, null, personAsked())
     .then((answered) => answerOf(answered))
     .catch(() => null);
   if (given !== null && again) surveyAgain = false;
