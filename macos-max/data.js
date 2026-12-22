@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797902116771,
+  "lastUpdate": 1797906889814,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -42154,6 +42154,126 @@ window.BENCHMARK_DATA = {
             "value": 128.5,
             "unit": "ms",
             "extra": "median of 10 switches: 136, 128, 129, 120, 126, 124, 137, 129, 146, 115 ms; worst 146 ms; commit b12be358bcfe1362b8a0071a47a73ca02ba3a855, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f713a120b4f6c7df85c63813f4a58bf1e9fde69c",
+          "message": "Settings drafts and the running pool sign-in are never lost (#10005) (#10202)\n\n* Settings raw drafts are kept by the window and asked about as unsaved work (#10005)\n\nDrafts of a project's TOML and a workspace's JSON move to a window-level\nstore keyed by project and file, so they survive Done, a retarget and\nBack. A draft not saved joins the unsaved-work registry: a quit, a\nproject's close and a workspace's removal ask about it, a move carries\nit, Keep editing opens Settings at its editor, and on a file changed on\ndisk the question offers only Keep editing or Discard and leave. The\npalette's Quit runs in place under Settings.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1S6NF4NVEV6Y5XSYQAG7A\nPurlis-Persona: steward\n\n* The draft mark: the rail's dot, the switcher's row and the raw file's nav item (#10005)\n\nA project with a Settings draft not saved shares its rail icon's dot\nwith uncommitted files; the dot's words say \"uncommitted files\", \"a\nsettings draft not saved\" or both, and the tooltip adds the draft after\nwhat the Saving tab says. The same mark shows on the title bar\nswitcher's project row and next to the raw file's entry in Settings.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1S6NF4NVEV6Y5XSYQAG7A\nPurlis-Persona: steward\n\n* A running pool sign-in asks before Settings is left (#10005)\n\nThe inline pool sign-in registers as unsaved work while it runs, in no\nproject. Every way out of Settings (Done, Esc, the app menu's Settings\nitem, the hand, Back, an ask that leaves) now goes through one leave\nthat asks about such work first: Keep editing keeps Settings and the\nsign-in, Discard and leave closes Settings, which ends it. A quit asks\nabout it too. The question offers no Save and leave for work that runs.\n\nAlso window tests for the on-disk Keep my edit and Discard on a draft\nkept by the window.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1S6NF4NVEV6Y5XSYQAG7A\nPurlis-Persona: steward\n\n* Review fixes: pins wait for the leave's answer, one editor ask, a fresh question per ask (#10005)\n\n- A pin from under Settings runs only once Settings is left: Keep\n  editing on a running sign-in's question pins nothing.\n- The question answers each ask once, and a next ask drawn in its place\n  is answered afresh.\n- drafts.ts keeps one ask for a draft's editor, read through its\n  snapshot; useDraft takes no draft.\n- The switcher's dot keeps a blocked save's failed colour.\n- A window test for Esc while a sign-in runs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1S6NF4NVEV6Y5XSYQAG7A\nPurlis-Persona: steward\n\n* Changelog fragment for kept Settings drafts and the pool sign-in (#10005)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1S6NF4NVEV6Y5XSYQAG7A\nPurlis-Persona: steward\n\n* Settings drafts follow a renamed workspace, and a pool sign-in outlives its page (#10005)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAD7VVDSTQJ1K6031GGEQ26S\nPurlis-Persona: steward\n\n* Window tests: a workspace's draft typed after its file's text, and a project level that reads (#10005)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAD7VVDSTQJ1K6031GGEQ26S\nPurlis-Persona: steward\n\n* The window-draw guard lists the held sign-in's portal, into its own place on the page (#10005)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADAVB1NGJ5R8K2AHQG80XYR\nPurlis-Persona: steward\n\n* Discard and leave cancels a running pool sign-in; a strip that only goes hands it over (#10005, #10179)\n\nMain brought #10179, whose PoolSignIn hands its login to the core when the\nstrip unmounts (pool_sign_in_leave), so a sign-in that succeeded is saved\nafter Settings closes. #10005's Discard and leave ended the held sign-in\nonly by unmounting it, so it was handed over too, not cancelled.\n\nSettings' leave now lets go of the work that goes with it on Discard\n(discardGoingWithSettings), and the held strip's discard cancels its login\nthrough a handle PoolSignIn exposes, then lets it go. Any other unmount\nstill hands over. The window test's fake records pool_sign_in_leave, so\nthe Discard tests also prove nothing is handed over.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MADG1V617DVV6B6MHJHDXVH3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T01:10:44Z",
+          "tree_id": "0555715ff093c5d950e92066f44aa33fc07bb16f",
+          "url": "https://github.com/purlis/purlis/commit/f713a120b4f6c7df85c63813f4a58bf1e9fde69c"
+        },
+        "date": 1797906871813,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 43, 43, 38, 40, 40, 41, 41, 39 ms; worst 47 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 44, 42, 45, 45, 43, 44, 41, 42, 45 ms; worst 53 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 56, 46, 52, 51, 51, 50, 50, 52, 50 ms; worst 56 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 54, 50, 49, 50, 51, 48, 46, 52, 44 ms; worst 54 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 37.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 37, 45, 37, 43, 34, 38, 37, 47, 37 ms; worst 47 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 317, 307, 308, 311, 335, 323, 306, 303, 305, 323 ms; worst 335 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 67, 40, 38, 51, 60, 41, 37, 52, 40, 48 ms; worst 67 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 124,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 122, 125, 113, 132, 115, 132, 123, 128, 114 ms; worst 132 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 40, 42, 41, 37, 38, 41, 39, 47 ms; worst 47 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 38, 40, 38, 39, 39, 39, 38, 36, 41 ms; worst 41 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 39, 43, 44, 40, 44, 41, 44, 40, 44 ms; worst 44 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 43, 42, 41, 45, 42, 39, 43, 44, 42 ms; worst 45 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 37, 40, 47, 43, 39, 40, 36, 49, 36 ms; worst 49 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 262.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 277, 263, 264, 255, 262, 258, 268, 273, 262, 262 ms; worst 277 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 49, 44, 42, 48, 46, 53, 49, 46 ms; worst 53 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 126.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 124, 122, 128, 125, 146, 128, 118, 118, 154 ms; worst 154 ms; commit f713a120b4f6c7df85c63813f4a58bf1e9fde69c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
