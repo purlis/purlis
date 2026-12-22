@@ -609,7 +609,11 @@ pub(super) fn carry_over(
             lines: Some(
                 tools
                     .iter()
-                    .map(|tool| kept_line(tool, default, false))
+                    // No press was made on the line, so no time is made up for it.
+                    .map(|tool| super::local::PersonaLineKept {
+                        at: None,
+                        ..kept_line(tool, default, false)
+                    })
                     .collect(),
             ),
         })
@@ -625,7 +629,8 @@ fn mark_changed(root: &Path, persona: &str, seen: &str) {
     }
 }
 
-/// `tool`'s state as kept: allowed, or refused, bound to the line as it is.
+/// `tool`'s state as a press now keeps it: allowed, or refused, bound to the line as it is, with
+/// when it was pressed.
 fn kept_line(
     tool: &super::tools::Tool,
     default: bool,
@@ -635,7 +640,23 @@ fn kept_line(
         tool: tool.name.clone(),
         digest: line_digest(tool, default),
         refused,
+        at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|since| since.as_secs()),
     }
+}
+
+/// **Whether an Allow of `persona`'s hosts is kept here that a policy holds back whole**
+/// (#10177): one of some hosts, not marked changed. The caller has found that the persona lists
+/// hosts and a chat would reach none of them. It arms nothing while the policy stands.
+fn hosts_allow_kept(root: &Path, persona: &str, default: bool) -> bool {
+    super::local::allowed_persona_hosts(root).iter().any(|one| {
+        one.persona == persona
+            && !one.changed
+            && !one.digest.is_empty()
+            && one.digest != digest(&[], default)
+    })
 }
 
 /// **What a chat of `persona` is armed with on this machine** (#10137, spec #10133): the one
@@ -691,8 +712,11 @@ pub fn arming(
             })
         })
         .collect();
+    let hosts_held =
+        hosts.is_empty() && !grants.hosts.is_empty() && hosts_allow_kept(root, persona, default);
     Some(Shown {
         persona: persona.to_owned(),
+        hosts_held,
         listed: grants.hosts.clone(),
         standing,
         default,
@@ -730,20 +754,6 @@ pub fn tools_in_force_here(
 ) -> Vec<super::tools::Tool> {
     persona
         .and_then(|name| arming(root, personas, name, locks, true))
-        .map(|shown| shown.armed_tools())
-        .unwrap_or_default()
-}
-
-/// **[`tools_in_force_here`], read without judging** (#10050): [`arming`] read with an Allow that
-/// no longer matches left unmarked. For a reader that only looks, as [`looked_at`] does: looking
-/// changes nothing.
-pub fn tools_allowed_here_unjudged(
-    root: &Path,
-    personas: &BTreeMap<String, Grants>,
-    persona: &str,
-    locks: &Locks,
-) -> Vec<super::tools::Tool> {
-    arming(root, personas, persona, locks, false)
         .map(|shown| shown.armed_tools())
         .unwrap_or_default()
 }
@@ -1233,6 +1243,9 @@ pub struct Shown {
     pub digest: String,
     /// Where the Allow of its hosts kept here stands (#10138): hosts keep one Allow.
     pub standing: Standing,
+    /// **Whether a policy locks out every host it lists while the person's Allow of them is still
+    /// kept** (#10177): shown, so it can be revoked. It arms nothing.
+    pub hosts_held: bool,
     /// **Each of its tool lines with its own state here** (#10138): every line the project's
     /// file lists for it, but those whose program runs nothing here ([`Self::refused`]), each
     /// allowed, waiting, refused or locked by policy.

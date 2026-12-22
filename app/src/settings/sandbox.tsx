@@ -483,6 +483,8 @@ function PersonaHostsAllow({
   hostsLocked: boolean;
 }) {
   const [said, setSaid] = useState<string>();
+  // Nothing an Allow would allow (a policy locks it all, #10177): none is offered.
+  const asks = (!hostsLocked && one.reached.length > 0) || one.tools.length > 0;
   return (
     <div
       id={ids.id}
@@ -490,7 +492,7 @@ function PersonaHostsAllow({
       aria-labelledby={ids.labelledBy}
       aria-describedby={ids.describedBy}
     >
-      {one.allowed ? null : said === undefined ? (
+      {one.allowed || !asks ? null : said === undefined ? (
         <Button
           variant="grants"
           onPress={() =>
@@ -529,7 +531,8 @@ function PersonaHostsAllow({
  * D-PE-ruling-1): the Allow itself, the window's alone, so a link draws none. None for a persona
  * with no tool and none of whose hosts a chat would reach (none where policy forbids them). A
  * persona with tool lines keeps its row once allowed, so each line can be refused or revoked on
- * its own (#10139).
+ * its own (#10139), and hosts a policy locks out whole keep theirs while your Allow of them is
+ * kept, so it can be revoked (#10177).
  */
 export function personaHostsRows(plane: PlaneId, sandbox: SandboxState | undefined): LiveSetting[] {
   if (!mayAllowPersonaHosts() || sandbox === undefined) return [];
@@ -538,7 +541,8 @@ export function personaHostsRows(plane: PlaneId, sandbox: SandboxState | undefin
     .filter(
       (one) =>
         (!one.allowed && ((!hostsLocked && one.reached.length > 0) || one.tools.length > 0)) ||
-        (one.lines ?? []).length > 0,
+        (one.lines ?? []).length > 0 ||
+        one.hosts_held === true,
     )
     .map((one) => ({
       id: `project.sandbox.persona.${one.persona}`,

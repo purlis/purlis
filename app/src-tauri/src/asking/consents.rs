@@ -437,6 +437,7 @@ mod tests {
             refused: None,
             hosts_allowed: None,
             hosts_digest: None,
+            hosts_held: None,
             lines: None,
         }
     }

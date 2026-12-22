@@ -1031,6 +1031,36 @@ describe("values an administrator's policy locks (#1343)", () => {
     expect(within(status).getByRole("button", { name: "Turn the sandbox on" })).toBeInTheDocument();
   });
 
+  it("keeps the row of a persona's hosts a policy locks out while your Allow is kept, with Revoke alone (#10177)", async () => {
+    const locked = {
+      hosts: ["10.0.0.5:6443"],
+      reached: [],
+      tools: [],
+      digest: "d",
+      allowed: false,
+      default: false,
+      waiting: false,
+    };
+    core({
+      sandbox: state({
+        persona_hosts: [
+          { ...locked, persona: "devops", hosts_held: true },
+          { ...locked, persona: "qa" },
+        ],
+        policy: policy({ persona_hosts: true }),
+      }),
+    });
+    const page = await atSandbox();
+
+    expect(
+      await within(page).findByRole("button", { name: "Revoke devops's hosts" }),
+    ).toBeVisible();
+    expect(page).toHaveTextContent("Locked by policy: no chat reaches them. Your Allow is kept.");
+    // No Allow is offered while the policy stands, and a persona with none kept has no row.
+    expect(within(page).queryByRole("button", { name: "Allow for devops chats" })).toBeNull();
+    expect(within(page).queryByRole("button", { name: "Revoke qa's hosts" })).toBeNull();
+  });
+
   it("says which hosts policy allows, and that a persona's own are locked out", async () => {
     core({
       sandbox: state({

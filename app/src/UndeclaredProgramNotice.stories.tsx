@@ -5,8 +5,8 @@
  * **A program a chat's runner refused to run, which its persona declares no tool for** (#9736):
  * the Notice on the chat's pane with the line that declares it, where it goes, Copy the line and
  * Open Sandbox settings, the same Notice where the core had no line to show, and the one that says
- * only the Allow is left once the line is in place (#10050). Drawn in every
- * cell of the theme matrix, light and dark among them.
+ * only the Allow is left once the line is in place (#10050), or that you refused it (#10177).
+ * Drawn in every cell of the theme matrix, light and dark among them.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect } from "storybook/test";
@@ -24,6 +24,7 @@ const PSQL: UndeclaredProgram = {
   file: "purlis.toml",
   dropped: [],
   waits_for_the_allow: false,
+  refused_here: false,
 };
 
 function Pane({ undeclared }: { undeclared: UndeclaredProgram }) {
@@ -93,5 +94,21 @@ export const WaitsForTheAllow: Story = {
     );
     expectFocusInSight();
     await expect(canvas.queryByRole("button", { name: "Copy the line" })).toBeNull();
+  },
+};
+
+/** **You refused the line** (#10177): it says so, never that the Allow is left; Tab reaches Open
+ *  Sandbox settings first. */
+export const YouRefusedTheLine: Story = {
+  args: { undeclared: { ...PSQL, refused_here: true } },
+  play: async ({ canvas, userEvent }) => {
+    await canvas.findByText(/you refused that line on this machine/);
+    await expect(canvas.queryByText(/only the Allow is left/)).toBeNull();
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Open Sandbox settings" }),
+      "Tab reaches Open Sandbox settings",
+    );
+    expectFocusInSight();
   },
 };

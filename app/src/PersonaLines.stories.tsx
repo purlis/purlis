@@ -212,3 +212,43 @@ export const ALockedLineOffersNothing: Story = {
     expectFocusInSight();
   },
 };
+
+/**
+ * A policy locks out every host while your Allow of them is still kept (#10177): Settings keeps
+ * the row, says no chat reaches them, and offers Revoke alone.
+ */
+export const HostsLockedByPolicyKeepRevoke: Story = {
+  args: {
+    revoke: true,
+    hostsLocked: true,
+    one: {
+      ...DEVOPS,
+      reached: [],
+      tools: [],
+      lines: null,
+      hosts_allowed: null,
+      hosts_digest: null,
+      hosts_held: true,
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const [hosts] = within(canvasElement).getAllByRole("listitem");
+    await expect(hosts).toHaveTextContent(
+      "Hosts: 10.0.0.5:6443. Locked by policy: no chat reaches them. Your Allow is kept.",
+    );
+    await expect(within(hosts).getAllByRole("button")).toHaveLength(1);
+
+    await userEvent.tab();
+    await untilFocused(
+      () => within(hosts).getByRole("button", { name: "Revoke devops's hosts" }),
+      "the keyboard reaches Revoke",
+    );
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(pressed).toEqual([
+        { plane: PLANE, persona: "devops", tool: null, digest: "", press: "revoke" },
+      ]),
+    );
+  },
+};

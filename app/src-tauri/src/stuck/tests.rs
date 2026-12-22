@@ -403,6 +403,32 @@ fn an_undeclared_notice_waits_for_the_allow_once_declared_is_plain_again_if_not_
     assert_eq!(told[6].undeclared, None);
 }
 
+/// **A line the person refused is said as refused, never as one the Allow is left for** (#10177),
+/// and turns into the waiting Notice again once the Refuse is taken back.
+#[test]
+fn a_refused_line_s_notice_says_so_and_never_that_the_allow_is_left() {
+    use purlis_core::settings::declaring::Standing;
+    let (noticed, _told) = noticed();
+    let shown = undeclared_shown(
+        running_as("devops", "devops"),
+        &undeclared_asked("devops"),
+        "purlis.toml",
+        &|_, _| true,
+    )
+    .expect("shown");
+    noticed.undeclared(CHAT, shown);
+    let says = |then: Standing| {
+        noticed.stood_since(&|_, _| then);
+        let now = noticed.all()[0].undeclared.clone().expect("kept");
+        (now.waits_for_the_allow, now.refused_here)
+    };
+    assert_eq!(says(Standing::WaitsForTheAllow), (true, false));
+    assert_eq!(says(Standing::Refused), (false, true));
+    assert_eq!(says(Standing::WaitsForTheAllow), (true, false));
+    assert_eq!(says(Standing::Refused), (false, true));
+    assert_eq!(says(Standing::Undeclared), (false, false));
+}
+
 /// A Notice that names no program showed no line, so no reading takes it down or rewords it.
 #[test]
 fn an_undeclared_notice_naming_no_program_stays_whatever_is_armed() {

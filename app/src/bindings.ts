@@ -15519,6 +15519,11 @@ export type PersonaHosts = {
 	 */
 	hosts_digest?: string | null,
 	/**
+	 *  **Whether a policy locks out every host of its own while your Allow of them is still kept**
+	 *  (#10177): no chat reaches them, and Settings keeps their row, with Revoke. `null` where not.
+	 */
+	hosts_held?: boolean | null,
+	/**
 	 *  **Each of its tool lines with its own state here** (#10139, spec #10133), each answered
 	 *  on its own: allowed, waiting, refused, or locked by policy. `null` where it declares no
 	 *  tool.
@@ -23932,6 +23937,11 @@ export type UndeclaredProgram = {
 	 *  Allow, never from the runner.
 	 */
 	waits_for_the_allow: boolean,
+	/**
+	 *  **The line is in place and the person refused it on this machine** (#10177): it waits for
+	 *  nothing. Read by the app as `waits_for_the_allow` is, and never true with it.
+	 */
+	refused_here: boolean,
 };
 
 /**  What an undo came to. */

@@ -681,3 +681,66 @@ fn a_line_declared_otherwise_on_the_runner_is_not_armed_there() {
     let there = SENTRY.replace("key = \"write\"", "key = \"admin\"");
     assert_eq!(on_the_runner(runner.path(), &there, &said), ["sentry-read"]);
 }
+
+// ---- when a line was pressed, and a hosts' Allow a policy holds back (#10177) ----------------
+
+#[test]
+fn a_press_records_when_and_a_carried_over_line_has_no_time() {
+    let at = |root: &std::path::Path, tool: &str| {
+        super::local::allowed_persona_hosts(root)[0]
+            .lines
+            .as_ref()
+            .and_then(|lines| lines.iter().find(|line| line.tool == tool))
+            .expect("kept")
+            .at
+    };
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_secs()
+    };
+    let root = tempfile::tempdir().expect("a project");
+    let before = now();
+    press(root.path(), SENTRY, "sentry-read", Press::Allow);
+    let pressed = at(root.path(), "sentry-read").expect("a time");
+    assert!((before..=now()).contains(&pressed), "{pressed}");
+
+    // An Allow of the whole list says nothing of when each line was allowed.
+    let old = tempfile::tempdir().expect("a project");
+    allow_whole(old.path(), SENTRY, "devops", false);
+    assert_eq!(here(old.path(), SENTRY).tools.len(), 2);
+    assert_eq!(at(old.path(), "sentry-read"), None);
+}
+
+#[test]
+fn hosts_a_policy_locks_out_whole_say_their_allow_is_still_kept_and_arm_nothing() {
+    let forbidding = Locks::parse(
+        r#"{"sandbox": {"persona-hosts": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    );
+    let root = tempfile::tempdir().expect("a project");
+    let under = || {
+        arming(
+            root.path(),
+            &policy(SENTRY).personas,
+            "devops",
+            &forbidding,
+            true,
+        )
+        .expect("declared")
+    };
+    assert!(!under().hosts_held, "nothing was allowed");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    assert!(
+        !shown(root.path(), SENTRY).hosts_held,
+        "in force, not held back"
+    );
+    let held = under();
+    assert!(held.hosts_held);
+    assert!(held.armed_hosts().is_empty());
+    super::persona::keep_hosts(root.path(), &held, "", false).expect("revoked");
+    assert!(!under().hosts_held);
+    // The policy lifted, the revoked hosts wait: nothing was armed by it.
+    assert!(shown(root.path(), SENTRY).armed_hosts().is_empty());
+}

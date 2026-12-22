@@ -86,6 +86,29 @@ pub struct UndeclaredProgram {
     /// not hold the list as it is now. Read by the app from its own copy of the file and its own
     /// Allow, never from the runner.
     pub waits_for_the_allow: bool,
+    /// **The line is in place and the person refused it on this machine** (#10177): it waits for
+    /// nothing. Read by the app as `waits_for_the_allow` is, and never true with it.
+    pub refused_here: bool,
+}
+
+impl UndeclaredProgram {
+    /// It as its program stands now ([`purlis_core::settings::declaring::standing`]), or `None`
+    /// where the program is armed and there is nothing left to say.
+    fn standing(self, now: purlis_core::settings::declaring::Standing) -> Option<Self> {
+        use purlis_core::settings::declaring::Standing;
+        let (waits_for_the_allow, refused_here) = match now {
+            // The line went, or no Allow would arm it: the plain Notice, with its line.
+            Standing::Undeclared | Standing::Held => (false, false),
+            Standing::WaitsForTheAllow => (true, false),
+            Standing::Refused => (false, true),
+            Standing::Armed => return None,
+        };
+        Some(Self {
+            waits_for_the_allow,
+            refused_here,
+            ..self
+        })
+    }
 }
 
 /// **A chat's forge route had no usable sign-in**: the host, and whether there never was one
@@ -411,7 +434,8 @@ impl Noticed {
 
     /// **Each chat's undeclared Notice as its program stands now** (#10010, #10050), asked of
     /// `standing` with the persona it was shown under and its program: declared and waiting for
-    /// this machine's Allow, it says only the Allow is left; armed, it goes; undeclared again, or
+    /// this machine's Allow, it says only the Allow is left; refused here, it says so (#10177);
+    /// armed, it goes; undeclared again, or
     /// held where no Allow would arm it, it is the plain Notice with its line. Changed only where
     /// it is still the one shown when the answer comes. One that names no program stays, since
     /// it showed no line to add.
@@ -419,7 +443,6 @@ impl Noticed {
         &self,
         standing: &dyn Fn(&str, &str) -> purlis_core::settings::declaring::Standing,
     ) {
-        use purlis_core::settings::declaring::Standing;
         let shown: Vec<(u32, UndeclaredProgram)> = held_lock(&self.said)
             .iter()
             .filter_map(|(chat, said)| Some((*chat, said.undeclared.clone()?)))
@@ -428,18 +451,7 @@ impl Noticed {
             let Some(program) = one.program.as_deref() else {
                 continue;
             };
-            let now = match standing(&one.persona, program) {
-                // The line went, or no Allow would arm it: the plain Notice, with its line.
-                Standing::Undeclared | Standing::Held => Some(UndeclaredProgram {
-                    waits_for_the_allow: false,
-                    ..one.clone()
-                }),
-                Standing::WaitsForTheAllow => Some(UndeclaredProgram {
-                    waits_for_the_allow: true,
-                    ..one.clone()
-                }),
-                Standing::Armed => None,
-            };
+            let now = one.clone().standing(standing(&one.persona, program));
             self.tell_if_changed(chat, |said| {
                 if said.undeclared.as_ref() == Some(&one) {
                     said.undeclared = now;
@@ -699,6 +711,7 @@ pub fn undeclared_shown(
         file: file.to_owned(),
         dropped: declaring.dropped,
         waits_for_the_allow: false,
+        refused_here: false,
     })
 }
 
@@ -718,12 +731,15 @@ pub fn undeclared_heard(held: &Held, asked: &purlis_core::hookwire::UndeclaredPr
         purlis_core::secrets::brokered::authorise(&ctx, Some(persona), vault).is_ok()
     };
     match undeclared_shown(held.chats().persona_of(asked.chat), asked, file, &usable) {
-        Some(mut shown) => {
+        Some(shown) => {
             // A runner whose clone has not pulled the line yet still says undeclared (#10050).
-            shown.waits_for_the_allow = shown.program.as_deref().is_some_and(|program| {
+            // One armed here already was refused there all the same: the plain Notice says it.
+            let stands = shown.program.as_deref().map(|program| {
                 purlis_core::settings::declaring::standing(held.root(), &shown.persona, program)
-                    == purlis_core::settings::declaring::Standing::WaitsForTheAllow
             });
+            let shown = stands
+                .and_then(|stands| shown.clone().standing(stands))
+                .unwrap_or(shown);
             held.noticed().undeclared(asked.chat, shown);
         }
         None => tracing::warn!(

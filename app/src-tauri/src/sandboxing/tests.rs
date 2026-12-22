@@ -1723,6 +1723,7 @@ fn settings_is_handed_each_personas_own_hosts() {
         refused: None,
         hosts_allowed: Some(allowed),
         hosts_digest: Some(digest.clone()),
+        hosts_held: None,
         lines: None,
     };
     assert_eq!(
@@ -4313,6 +4314,7 @@ fn a_persona_s_tool_line_is_allowed_alone_listed_as_its_own_row_and_revoked_from
     assert!(hosts.contains("only a tool line is refused"), "{hosts}");
     assert!(heard.lock().unwrap().is_empty());
 
+    let before = now_secs();
     press_line(
         root,
         "devops",
@@ -4340,6 +4342,9 @@ fn a_persona_s_tool_line_is_allowed_alone_listed_as_its_own_row_and_revoked_from
         .expect("the read line's row")
         .clone();
     assert_eq!(row.id, "you\u{1f}persona-tool\u{1f}devops\u{1f}sentry-read");
+    // #10177: the row says when the line was allowed.
+    let at = u64::from(row.at.expect("when it was allowed"));
+    assert!((before..=now_secs()).contains(&at), "{at}");
     assert_eq!(row.persona.as_deref(), Some("devops"));
     assert_eq!(
         listed
@@ -4381,5 +4386,69 @@ fn a_persona_s_tool_line_is_allowed_alone_listed_as_its_own_row_and_revoked_from
     assert_eq!(
         (heard[1].1, heard[1].2.as_str()),
         ("trust.sandbox.revoke", "persona-tool")
+    );
+}
+
+/// #10177: a persona's hosts allowed here and then locked out whole by a policy keep their row,
+/// as not in force, and its Revoke takes the Allow away, so the policy lifted arms none of them.
+/// Their time is recorded with the press and goes with the Revoke.
+#[test]
+fn a_persona_s_hosts_locked_whole_keep_their_granted_row_and_its_revoke() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    std::fs::write(
+        root.join("charter.toml"),
+        "schema = 1\n\n[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\n\
+         hosts = [\"10.0.0.5:6443\"]\n",
+    )
+    .expect("toml");
+    let chats = crate::chats::Chats::new();
+    let browsers = crate::chatbrowsers::ChatBrowsers::default();
+    let audit = |_: Option<u32>, _: &sandbox::grant::Audited<'_>| Ok(());
+    let hosts_row = || {
+        grants_of(root, &chats, &browsers)
+            .into_iter()
+            .find(|one| one.what == GrantWhat::PersonaHosts)
+    };
+    let digest = state_of(root).persona_hosts[0]
+        .hosts_digest
+        .clone()
+        .expect("hosts to allow");
+    press_line(
+        root,
+        "devops",
+        None,
+        &digest,
+        PersonaLinePress::Allow,
+        &audit,
+    )
+    .expect("allowed");
+    let free = hosts_row().expect("a row");
+    assert!(free.at.is_some() && free.locked.is_none(), "{free:?}");
+    assert_eq!(state_of(root).persona_hosts[0].hosts_held, None);
+    {
+        let _under = Under::policy(r#"{"owner": "IT", "sandbox": {"persona-hosts": false}}"#);
+        let held = state_of(root).persona_hosts[0].clone();
+        assert_eq!(held.hosts_held, Some(true));
+        assert!(held.reached.is_empty() && !held.allowed, "{held:?}");
+        let row = hosts_row().expect("the row stays");
+        assert_eq!(row.target, "10.0.0.5:6443");
+        assert_eq!(row.waiting, None);
+        assert!(
+            row.locked
+                .as_deref()
+                .is_some_and(|why| why.contains("Locked by policy, set by IT")),
+            "{row:?}"
+        );
+        revoke(root, &chats, &row.id, &audit).expect("revoked");
+        assert!(hosts_row().is_none());
+        assert_eq!(state_of(root).persona_hosts[0].hosts_held, None);
+    }
+    let after = state_of(root).persona_hosts[0].clone();
+    assert_eq!(after.hosts_allowed, Some(false), "it waits again");
+    assert!(
+        sandbox::local::made(root)
+            .iter()
+            .all(|one| one.what != sandbox::local::PERSONA_HOSTS)
     );
 }
