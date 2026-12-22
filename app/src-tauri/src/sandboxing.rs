@@ -535,10 +535,11 @@ pub struct PersonaHosts {
     /// where a chat would reach no host of its own.
     #[specta(optional)]
     pub hosts_digest: Option<String>,
-    /// **Whether a policy locks out every host of its own while your Allow of them is still kept**
-    /// (#10177): no chat reaches them, and Settings keeps their row, with Revoke. `null` where not.
+    /// **Your Allow of its hosts, still kept while a policy locks out every one of them**
+    /// (#10177): no chat reaches them, and Settings keeps their row, with Revoke. `null` where
+    /// there is none.
     #[specta(optional)]
-    pub hosts_held: Option<bool>,
+    pub hosts_held: Option<PersonaHostsHeld>,
     /// **Each of its tool lines with its own state here** (#10139, spec #10133), each answered
     /// on its own: allowed, waiting, refused, or locked by policy. `null` where it declares no
     /// tool.
@@ -585,6 +586,38 @@ impl From<sandbox::persona::LineState> for PersonaLineState {
             LineState::Refused => Self::Refused,
             LineState::Locked => Self::Locked,
         }
+    }
+}
+
+/// **What an Allow of a persona's hosts that a policy holds back whole was given for** (#10177,
+/// [`sandbox::persona::HostsHeld`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum PersonaHostsHeld {
+    /// The hosts the persona lists now.
+    AsListed,
+    /// Other hosts than it lists now.
+    OfAnotherList,
+}
+
+impl From<sandbox::persona::HostsHeld> for PersonaHostsHeld {
+    fn from(held: sandbox::persona::HostsHeld) -> Self {
+        use sandbox::persona::HostsHeld;
+        match held {
+            HostsHeld::AsListed => Self::AsListed,
+            HostsHeld::OfAnotherList => Self::OfAnotherList,
+        }
+    }
+}
+
+/// **The hosts of `one` as its Allow is audited and its Granted row says them**: those a chat
+/// would reach, or, where a policy holds the Allow back whole (#10177), those it was given for.
+fn hosts_said(one: &sandbox::persona::Shown) -> String {
+    use sandbox::persona::HostsHeld;
+    match one.hosts_held {
+        None => hosts_and_tools(&one.hosts, &[]),
+        Some(HostsHeld::AsListed) => hosts_and_tools(&one.listed, &[]),
+        Some(HostsHeld::OfAnotherList) => "another list of hosts".to_owned(),
     }
 }
 
@@ -642,7 +675,7 @@ fn persona_hosts_of(
                 .then_some(one.standing == sandbox::persona::Standing::Allowed),
             hosts_digest: (!one.hosts.is_empty())
                 .then(|| sandbox::persona::digest(&one.hosts, one.default)),
-            hosts_held: one.hosts_held.then_some(true),
+            hosts_held: one.hosts_held.map(PersonaHostsHeld::from),
             lines: Some(lines_of(&one)).filter(|lines| !lines.is_empty()),
             persona: one.persona,
             hosts: one.listed.iter().map(ToString::to_string).collect(),
@@ -1462,7 +1495,7 @@ pub(crate) fn press_line(
         ),
         None => (
             sandbox::local::PERSONA_HOSTS,
-            format!("{persona}: {}", hosts_and_tools(&shown.hosts, &[])),
+            format!("{persona}: {}", hosts_said(&shown)),
         ),
     };
     if tool.is_none() && press == PersonaLinePress::Refuse {
@@ -1496,25 +1529,25 @@ pub(crate) fn press_line(
         None => {
             let allow = press == PersonaLinePress::Allow;
             sandbox::persona::keep_hosts(root, &shown, digest, allow)?;
-            hosts_pressed(root, persona, allow);
+            hosts_pressed(root, persona, allow.then(now_secs));
             Ok(())
         }
     }
 }
 
-/// **Records when `persona`'s hosts were allowed, or forgets it once they are revoked** (#10177),
-/// for the Allowed list. A tool line's own state holds its time. One that cannot be written only
+/// **Records that `persona`'s hosts were allowed at `at`, or forgets it once they are revoked**
+/// (`None`, #10177), for the Allowed list. A tool line's own state holds its time. One that cannot be written only
 /// loses the "when": the press stands, and is audited.
-fn hosts_pressed(root: &std::path::Path, persona: &str, allow: bool) {
+fn hosts_pressed(root: &std::path::Path, persona: &str, at: Option<u64>) {
     let level = sandbox::grant::Level::You.word();
-    let told = if allow {
+    let told = if let Some(at) = at {
         sandbox::local::record_made(
             root,
             sandbox::local::Made {
                 what: sandbox::local::PERSONA_HOSTS.to_owned(),
                 target: persona.to_owned(),
                 level: level.to_owned(),
-                at: now_secs(),
+                at,
                 chat: None,
             },
         )
@@ -1597,19 +1630,7 @@ pub(crate) fn allow_shown(
     )?;
     sandbox::persona::allow_all(root, shown)
         .map_err(|why| format!("purlis could not keep it, so nothing was allowed: {why}"))?;
-    if let Err(why) = sandbox::local::record_made(
-        root,
-        sandbox::local::Made {
-            what: sandbox::local::PERSONA_HOSTS.to_owned(),
-            target: persona.to_owned(),
-            level: sandbox::grant::Level::You.word().to_owned(),
-            at,
-            chat: None,
-        },
-    ) {
-        // The Allow stands, and is audited; only the Granted list's "when" is lost.
-        tracing::warn!("purlis: a persona's hosts were allowed without when ({why})");
-    }
+    hosts_pressed(root, persona, Some(at));
     Ok(())
 }
 
@@ -3406,10 +3427,10 @@ fn grants_of(
         });
         let hosts_waiting =
             now.is_none_or(|one| one.standing == sandbox::persona::Standing::Waiting);
-        // Every host locked out by policy, and the Allow still kept (#10177): listed as it is, with
-        // the policy, so it can be taken away.
+        // Every host locked out by policy, and the Allow still kept (#10177): listed with the
+        // policy, so it can be taken away.
         let hosts_held = now
-            .filter(|one| one.hosts_held)
+            .filter(|one| one.hosts_held.is_some())
             .and_then(|one| one.listed.first())
             .and_then(|host| {
                 locks.refuses(&sandbox::hosts::Granted {
@@ -3418,16 +3439,7 @@ fn grants_of(
                 })
             });
         if hosts_in_force || hosts_waiting || hosts_held.is_some() {
-            let hosts = now
-                .map(|one| {
-                    let hosts = if hosts_held.is_some() {
-                        &one.listed
-                    } else {
-                        &one.hosts
-                    };
-                    hosts_and_tools(hosts, &[])
-                })
-                .unwrap_or_default();
+            let hosts = now.map(hosts_said).unwrap_or_default();
             out.push(SandboxGrant {
                 id: format!(
                     "you{SEP}{}{SEP}{}",

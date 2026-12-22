@@ -74,18 +74,20 @@ export function PersonaLines({
   onPressed: (state: SandboxState) => void;
 }) {
   const [said, setSaid] = useState<string>();
-  const press = (tool: string | null, digest: string, how: PersonaLinePress) =>
+  const press = (tool: string | null, digest: string, how: PersonaLinePress) => {
+    // Taken off first, so the same words said twice are a change, and are read twice.
+    setSaid(undefined);
     void pressPersonaLine(plane, one.persona, tool, digest, how).then((answer) => {
       if ("state" in answer) {
-        setSaid(undefined);
         onPressed(answer.state);
         return;
       }
       setSaid(answer.refused);
     });
+  };
   const hosts = !hostsLocked && one.reached.length > 0 && one.hosts_digest != null;
   const hostsDigest = one.hosts_digest ?? "";
-  const held = revoke && one.hosts_held === true;
+  const held = revoke && one.hosts_held != null;
   const lines = one.lines ?? [];
   if (!hosts && !held && lines.length === 0) return null;
   return (
@@ -120,7 +122,7 @@ export function PersonaLines({
         )}
         {held && (
           <li>
-            <span>{`Hosts: ${listedHosts(one.hosts)}. Locked by policy: no chat reaches them. Your Allow is kept.`}</span>
+            <span>{`Hosts: ${listedHosts(one.hosts)}. Locked by policy: no chat reaches them. ${one.hosts_held === "as-listed" ? "Your Allow is kept" : "Your Allow of another list is kept"}.`}</span>
             <ButtonRow size="sm">
               <Button
                 aria-label={`Revoke ${one.persona}'s hosts`}

@@ -7,7 +7,7 @@
 //! machine keeps, and asserts the hosts and tool lines a chat as the persona is armed with.
 
 use super::hosts::{Host, Locks};
-use super::persona::{Standing, arming, digest_of};
+use super::persona::{HostsHeld, Standing, arming, digest_of};
 use super::{Plane, Policy};
 
 /// A persona with one host and two named tools for one program (#6966).
@@ -720,27 +720,33 @@ fn hosts_a_policy_locks_out_whole_say_their_allow_is_still_kept_and_arm_nothing(
         std::path::Path::new("/etc/purlis/policy.json"),
     );
     let root = tempfile::tempdir().expect("a project");
-    let under = || {
+    let under_with = |text: &str| {
         arming(
             root.path(),
-            &policy(SENTRY).personas,
+            &policy(text).personas,
             "devops",
             &forbidding,
             true,
         )
         .expect("declared")
     };
-    assert!(!under().hosts_held, "nothing was allowed");
+    let under = || under_with(SENTRY);
+    assert_eq!(under().hosts_held, None, "nothing was allowed");
     allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
-    assert!(
-        !shown(root.path(), SENTRY).hosts_held,
+    assert_eq!(
+        shown(root.path(), SENTRY).hosts_held,
+        None,
         "in force, not held back"
     );
+    // The project's hosts changed under the policy: the Allow is never said to be of the new ones.
+    let changed = under_with(&SENTRY.replace("10.0.0.5:6443", "10.0.0.9:6443"));
+    assert_eq!(changed.hosts_held, Some(HostsHeld::OfAnotherList));
+    assert!(changed.armed_hosts().is_empty());
     let held = under();
-    assert!(held.hosts_held);
+    assert_eq!(held.hosts_held, Some(HostsHeld::AsListed));
     assert!(held.armed_hosts().is_empty());
     super::persona::keep_hosts(root.path(), &held, "", false).expect("revoked");
-    assert!(!under().hosts_held);
+    assert_eq!(under().hosts_held, None);
     // The policy lifted, the revoked hosts wait: nothing was armed by it.
     assert!(shown(root.path(), SENTRY).armed_hosts().is_empty());
 }

@@ -4429,7 +4429,7 @@ fn a_persona_s_hosts_locked_whole_keep_their_granted_row_and_its_revoke() {
     {
         let _under = Under::policy(r#"{"owner": "IT", "sandbox": {"persona-hosts": false}}"#);
         let held = state_of(root).persona_hosts[0].clone();
-        assert_eq!(held.hosts_held, Some(true));
+        assert_eq!(held.hosts_held, Some(PersonaHostsHeld::AsListed));
         assert!(held.reached.is_empty() && !held.allowed, "{held:?}");
         let row = hosts_row().expect("the row stays");
         assert_eq!(row.target, "10.0.0.5:6443");
@@ -4451,4 +4451,41 @@ fn a_persona_s_hosts_locked_whole_keep_their_granted_row_and_its_revoke() {
             .iter()
             .all(|one| one.what != sandbox::local::PERSONA_HOSTS)
     );
+}
+
+/// #10177: the Revoke of hosts a policy locks out whole is audited with the hosts it takes the
+/// Allow from, though a chat reaches none of them.
+#[test]
+fn a_revoke_of_a_persona_s_locked_hosts_is_audited_with_the_hosts() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    std::fs::write(
+        root.join("charter.toml"),
+        "schema = 1\n\n[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\n\
+         hosts = [\"10.0.0.5:6443\"]\n",
+    )
+    .expect("toml");
+    let audited = std::cell::RefCell::new(Vec::new());
+    let audit = |_: Option<u32>, one: &sandbox::grant::Audited<'_>| {
+        audited
+            .borrow_mut()
+            .push((one.granted, one.target.to_owned()));
+        Ok(())
+    };
+    let digest = state_of(root).persona_hosts[0]
+        .hosts_digest
+        .clone()
+        .expect("hosts to allow");
+    let press = |digest: &str, press| press_line(root, "devops", None, digest, press, &audit);
+    press(&digest, PersonaLinePress::Allow).expect("allowed");
+    let _under = Under::policy(r#"{"owner": "IT", "sandbox": {"persona-hosts": false}}"#);
+    press("", PersonaLinePress::Revoke).expect("revoked");
+    assert_eq!(
+        *audited.borrow(),
+        [
+            (true, "devops: 10.0.0.5:6443".to_owned()),
+            (false, "devops: 10.0.0.5:6443".to_owned()),
+        ]
+    );
+    assert_eq!(state_of(root).persona_hosts[0].hosts_held, None);
 }

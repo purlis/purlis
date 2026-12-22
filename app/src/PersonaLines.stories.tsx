@@ -228,7 +228,7 @@ export const HostsLockedByPolicyKeepRevoke: Story = {
       lines: null,
       hosts_allowed: null,
       hosts_digest: null,
-      hosts_held: true,
+      hosts_held: "as-listed",
     },
   },
   play: async ({ canvasElement }) => {

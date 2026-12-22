@@ -70,6 +70,24 @@ describe("a press on a persona's line that changed nothing (#10177)", () => {
     expect(onPressed).not.toHaveBeenCalled();
   });
 
+  it("is announced again when the next press is refused with the same words", async () => {
+    refusing();
+    const user = userEvent.setup();
+    render(<PersonaLines plane={PLANE} one={DEVOPS} revoke onPressed={vi.fn()} />);
+    const region = screen.getByRole("status");
+    const heard: string[] = [];
+    new MutationObserver(() => heard.push(String(region.textContent))).observe(region, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    const allow = screen.getByRole("button", { name: "Allow devops's sentry" });
+    await user.click(allow);
+    await waitFor(() => expect(heard).toEqual([WHY]));
+    await user.click(allow);
+    await waitFor(() => expect(heard).toEqual([WHY, "", WHY]));
+  });
+
   it("is announced alone on the arrival Notice, outside the Notice's own live region", async () => {
     refusing();
     render(<PersonaHostsNotice plane={PLANE} />);
@@ -80,5 +98,31 @@ describe("a press on a persona's line that changed nothing (#10177)", () => {
     const said = await screen.findByText(WHY);
     expect(said).toHaveAttribute("role", "status");
     expect(notice).not.toContainElement(said);
+  });
+});
+
+describe("a persona's hosts a policy locks out whole (#10177)", () => {
+  const held = { ...DEVOPS, hosts: ["10.0.0.9:6443"], tools: [], lines: null };
+
+  it("are said allowed only where the Allow is of the hosts listed now", () => {
+    const { rerender } = render(
+      <PersonaLines
+        plane={PLANE}
+        one={{ ...held, hosts_held: "as-listed" }}
+        revoke
+        onPressed={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("listitem")).toHaveTextContent("Your Allow is kept.");
+    rerender(
+      <PersonaLines
+        plane={PLANE}
+        one={{ ...held, hosts_held: "of-another-list" }}
+        revoke
+        onPressed={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("listitem")).toHaveTextContent("Your Allow of another list is kept.");
+    expect(screen.getByRole("button", { name: "Revoke devops's hosts" })).toBeVisible();
   });
 });

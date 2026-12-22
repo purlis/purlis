@@ -647,15 +647,29 @@ fn kept_line(
     }
 }
 
-/// **Whether an Allow of `persona`'s hosts is kept here that a policy holds back whole**
-/// (#10177): one of some hosts, not marked changed. The caller has found that the persona lists
-/// hosts and a chat would reach none of them. It arms nothing while the policy stands.
-fn hosts_allow_kept(root: &Path, persona: &str, default: bool) -> bool {
-    super::local::allowed_persona_hosts(root).iter().any(|one| {
-        one.persona == persona
-            && !one.changed
-            && !one.digest.is_empty()
-            && one.digest != digest(&[], default)
+/// **The Allow of `persona`'s hosts kept here that a policy holds back whole** (#10177): one of
+/// some hosts, not marked changed, and whether it is of the hosts `grants` lists now. The caller
+/// has found that the persona lists hosts and a chat would reach none of them. It arms nothing
+/// while the policy stands.
+fn hosts_allow_kept(
+    root: &Path,
+    persona: &str,
+    grants: &Grants,
+    default: bool,
+) -> Option<HostsHeld> {
+    let kept = super::local::allowed_persona_hosts(root)
+        .into_iter()
+        .find(|one| one.persona == persona)?;
+    if kept.changed || kept.digest.is_empty() || kept.digest == digest(&[], default) {
+        return None;
+    }
+    // An Allow kept before lines had their own is of its hosts and tools together.
+    let as_listed = kept.digest == digest(&grants.hosts, default)
+        || kept.digest == digest_of(&grants.hosts, &grants.tools, default);
+    Some(if as_listed {
+        HostsHeld::AsListed
+    } else {
+        HostsHeld::OfAnotherList
     })
 }
 
@@ -712,8 +726,9 @@ pub fn arming(
             })
         })
         .collect();
-    let hosts_held =
-        hosts.is_empty() && !grants.hosts.is_empty() && hosts_allow_kept(root, persona, default);
+    let hosts_held = (hosts.is_empty() && !grants.hosts.is_empty())
+        .then(|| hosts_allow_kept(root, persona, grants, default))
+        .flatten();
     Some(Shown {
         persona: persona.to_owned(),
         hosts_held,
@@ -1243,9 +1258,9 @@ pub struct Shown {
     pub digest: String,
     /// Where the Allow of its hosts kept here stands (#10138): hosts keep one Allow.
     pub standing: Standing,
-    /// **Whether a policy locks out every host it lists while the person's Allow of them is still
-    /// kept** (#10177): shown, so it can be revoked. It arms nothing.
-    pub hosts_held: bool,
+    /// **The person's Allow of its hosts, still kept while a policy locks out every host it
+    /// lists** (#10177): shown, so it can be revoked. It arms nothing. `None` where there is none.
+    pub hosts_held: Option<HostsHeld>,
     /// **Each of its tool lines with its own state here** (#10138): every line the project's
     /// file lists for it, but those whose program runs nothing here ([`Self::refused`]), each
     /// allowed, waiting, refused or locked by policy.
@@ -1253,6 +1268,15 @@ pub struct Shown {
     /// Each of its tools left out of [`Self::tools`] because the program it runs here is one no
     /// tool may be, as one sentence.
     pub refused: Vec<String>,
+}
+
+/// **What an Allow of a persona's hosts that a policy holds back whole was given for** (#10177).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostsHeld {
+    /// The hosts the persona lists now.
+    AsListed,
+    /// Other hosts than it lists now: an Allow keeps only a digest, so which is not known.
+    OfAnotherList,
 }
 
 impl Shown {

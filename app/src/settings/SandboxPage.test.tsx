@@ -1044,7 +1044,7 @@ describe("values an administrator's policy locks (#1343)", () => {
     core({
       sandbox: state({
         persona_hosts: [
-          { ...locked, persona: "devops", hosts_held: true },
+          { ...locked, persona: "devops", hosts_held: "as-listed" },
           { ...locked, persona: "qa" },
         ],
         policy: policy({ persona_hosts: true }),

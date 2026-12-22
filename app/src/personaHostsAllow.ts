@@ -43,6 +43,11 @@ export function cautionsSaid(one: { cautions?: readonly string[] | null }): stri
   return (one.cautions ?? []).join(" ");
 }
 
+/** Whether `one` has anything an Allow would allow: a host a chat would reach, or a tool. */
+export function hasAnyToAllow(one: PersonaHosts, hostsLocked = false): boolean {
+  return (!hostsLocked && one.reached.length > 0) || one.tools.length > 0;
+}
+
 /** What of `one` waits for an Allow, as a noun: its hosts, its tools, or both (D-PE-ruling-1). */
 export function whatWaits(one: PersonaHosts, hostsLocked = false): string {
   const hosts = !hostsLocked && one.reached.length > 0;

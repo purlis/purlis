@@ -16,6 +16,7 @@ import {
 import {
   allowLabel,
   allowPersonaHosts,
+  hasAnyToAllow,
   cautionsSaid,
   FROM_NEXT_START,
   mayAllowPersonaHosts,
@@ -484,7 +485,7 @@ function PersonaHostsAllow({
 }) {
   const [said, setSaid] = useState<string>();
   // Nothing an Allow would allow (a policy locks it all, #10177): none is offered.
-  const asks = (!hostsLocked && one.reached.length > 0) || one.tools.length > 0;
+  const asks = hasAnyToAllow(one, hostsLocked);
   return (
     <div
       id={ids.id}
@@ -540,9 +541,9 @@ export function personaHostsRows(plane: PlaneId, sandbox: SandboxState | undefin
   return sandbox.persona_hosts
     .filter(
       (one) =>
-        (!one.allowed && ((!hostsLocked && one.reached.length > 0) || one.tools.length > 0)) ||
+        (!one.allowed && hasAnyToAllow(one, hostsLocked)) ||
         (one.lines ?? []).length > 0 ||
-        one.hosts_held === true,
+        one.hosts_held != null,
     )
     .map((one) => ({
       id: `project.sandbox.persona.${one.persona}`,
