@@ -110,7 +110,7 @@ import { notCheckedPoolSaid } from "../notChecked";
  * deletes its claim. A changed runner key and a changed cluster operator key get the same Notice
  * with Remove ({@link KeyChangedNotice}): either refuses every link to its runner.
  *
- * **Each pool's limits fold in its Settings tab** ({@link PoolLimits}, #4285).
+ * **Each pool's limits fold under its Settings** ({@link PoolLimits}, #4285).
  *
  * **A runner removed outside purlis says so** ({@link RemovedNotice}, #4149): Docker has no
  * container of its id, so purlis no longer links to it, and it offers Make the runner
@@ -130,7 +130,7 @@ export function poolsGroup(plane?: string): SettingsGroup {
 /** The group's address. */
 export const POOLS = "you.machine.pools";
 
-/** What Remove deletes, said beside it at the end of a pool's Settings tab. */
+/** What Remove deletes, said beside it at the end of a pool's Settings. */
 export const removeSays = (machine: string | undefined): string =>
   machine === undefined
     ? "Removing the pool deletes its runner, with everything chats left there. There is no undo."
@@ -1088,7 +1088,8 @@ function PoolEntry({
             <p className="ui-setting-help ui-text-secondary">{anotherEngineSaid(pool.name)}</p>
           )}
           {remade !== undefined && <p className="ui-setting-help ui-text-secondary">{remade}</p>}
-          <LinkWhy link={link} />
+          {/* Its Notice says why already, where its machine didn't answer a Remove. */}
+          {unreachable === undefined && <LinkWhy link={link} />}
           {/* Its Notice, with Check and trust again, stands in the window's Notices (#6270). */}
           {typeof link === "object" && link.state === "pin_changed" && (
             <p className="ui-setting-help ui-text-secondary">{link.change.said}</p>
@@ -1527,7 +1528,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
       for (const name of profilesAsked === "" ? [] : profilesAsked.split("\u0000")) {
         if (profilesHeld(name) === undefined) void askProfiles(name, plane);
       }
-    }, [profilesAsked, plane]);
+    }, [profilesAsked]);
     const docker =
       now.read.state === "read"
         ? now.read.shown.pools.find((one) => one.name === shownPool)

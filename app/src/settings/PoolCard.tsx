@@ -127,7 +127,7 @@ export function PoolDetail({
   );
 }
 
-/** **One choice of the Settings tab**, under its heading. */
+/** **One choice under a pool's Settings**, under its heading. */
 export function PoolGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="pool-detail-group">
@@ -137,7 +137,7 @@ export function PoolGroup({ title, children }: { title: string; children: ReactN
   );
 }
 
-/** **Remove, apart from the rest**: what it deletes, and its button, at the Settings tab's end. */
+/** **Remove, apart from the rest**: what it deletes, and its button, at the end of Settings. */
 export function PoolRemoveRow({ says, children }: { says: string; children: ReactNode }) {
   return (
     <div className="pool-detail-remove">

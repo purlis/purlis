@@ -108,7 +108,7 @@ async function type(name: string, value: string): Promise<void> {
 
 /** Settings › Pools' switch of the one cluster pool kept here, by its role and its label. */
 const MY_OWN = '//*[@role="switch"][ancestor::label[normalize-space()="This is my own"]]';
-/** The Settings tab of the pool shown in Settings › Pools, where that switch stands. */
+/** The tab named Settings of the pool shown in Settings › Pools, where that switch stands. */
 const POOL_SETTINGS =
   '//*[contains(@class,"pool-detail")]//*[@role="tab"][normalize-space()="Settings"]';
 /** Whether This is my own says on. */

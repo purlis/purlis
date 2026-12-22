@@ -912,9 +912,7 @@ describe("You › This machine › Pools", () => {
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
-      await within(group).findByText(
-        "Never: its runner was made before purlis suspended runners",
-      ),
+      await within(group).findByText("Never: its runner was made before purlis suspended runners"),
     ).toBeInTheDocument();
     expect(within(group).queryByText(/^After .* without a link/)).toBeNull();
   });
@@ -931,9 +929,7 @@ describe("You › This machine › Pools", () => {
         "After 24h without a link from this machine, as its runner was made (the pool says 12h)",
       ),
     ).toBeInTheDocument();
-    expect(
-      within(group).queryByText("After 12h without a link from this machine"),
-    ).toBeNull();
+    expect(within(group).queryByText("After 12h without a link from this machine")).toBeNull();
   });
 
   it("says a runner whose key changed in a Notice, whose Remove removes the pool", async () => {
