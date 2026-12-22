@@ -12,6 +12,7 @@ use std::time::Duration;
 use purlis_core::acp::{
     self, Chat, Event, Launch, NotStarted, Stop, ToolKind, ToolStatus, TurnFailed,
 };
+use purlis_core::dispatched::turns::{Kind, Turns};
 use purlis_core::harness::asks::{Admitted, Answerer, Asks, Raised, Refused};
 use purlis_core::harness::model::{Began, Deadline, Plan, Said, Session, Step, Turn, Usage};
 
@@ -753,6 +754,56 @@ fn events_nobody_reads_are_dropped_past_the_bound_and_the_chat_goes_on() {
     assert!(chat.events_dropped() > 0);
     assert!(events.try_iter().count() <= acp::EVENTS_HELD);
     assert_eq!(turn(&chat, "hello"), Ok(Stop::EndTurn));
+}
+
+/// What chat 7's turn record holds of its run, fed every event `events` has until the turn that
+/// is under way has ended.
+fn fed_to_the_turns_end(turns: &mut Turns, events: &acp::Events) -> Vec<Kind> {
+    loop {
+        let heard = events.heard_within(PATIENCE).expect("the turn's events");
+        turns.heard_over_acp(7, "run-a", 1, &heard);
+        if heard.event == Event::Said(Said::Turn(Turn::Ended)) {
+            break;
+        }
+    }
+    let read = turns.read(7, "run-a").expect("the run's ring");
+    read.entries.into_iter().map(|entry| entry.kind).collect()
+}
+
+#[test]
+fn a_reply_with_events_dropped_from_it_is_withheld_in_the_turn_record_and_the_next_reads() {
+    let dir = tempfile::tempdir().expect("a worktree");
+    let (chat, events) = start(dir.path(), &[]);
+    let answered = |text: &str| Kind::Answered {
+        text: text.to_owned(),
+    };
+    let mut turns = Turns::default();
+    assert_eq!(turn(&chat, "before"), Ok(Stop::EndTurn));
+    // Its events are still unread as the next turn's are dropped, and it is whole all the same.
+    let many = acp::EVENTS_HELD + 1000;
+    assert_eq!(turn(&chat, &format!("chunks {many}")), Ok(Stop::EndTurn));
+    assert!(chat.events_dropped() > 0, "the unread events were full");
+    let before = answered("you said: before");
+    assert_eq!(
+        fed_to_the_turns_end(&mut turns, &events),
+        std::slice::from_ref(&before)
+    );
+
+    // The end of the turn that lost events was lost too: what is left of it is read, and the
+    // next turn's first event says that something before it is missing.
+    while let Ok(heard) = events.heard_within(Duration::from_millis(200)) {
+        turns.heard_over_acp(7, "run-a", 2, &heard);
+    }
+    assert_eq!(turn(&chat, "hello"), Ok(Stop::EndTurn));
+    assert_eq!(
+        fed_to_the_turns_end(&mut turns, &events),
+        [before.clone(), Kind::Withheld]
+    );
+    assert_eq!(turn(&chat, "after"), Ok(Stop::EndTurn));
+    assert_eq!(
+        fed_to_the_turns_end(&mut turns, &events),
+        [before, Kind::Withheld, answered("you said: after")]
+    );
 }
 
 #[test]

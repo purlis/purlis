@@ -320,6 +320,7 @@ mod themegallery;
 mod themewatch;
 mod thismachine;
 mod todos;
+mod turnfeed;
 mod unicoderule;
 mod unstarted;
 mod updates;

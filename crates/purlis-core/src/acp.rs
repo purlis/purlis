@@ -412,25 +412,58 @@ fn weight(event: &Event) -> usize {
         }
 }
 
+/// **An event with how many were dropped before it** ([`Events::heard_within`]): what the turn
+/// record is fed ([`crate::dispatched::turns::Turns::heard_over_acp`]), so whoever feeds it
+/// cannot pass an event on without saying whether something before it is missing.
+///
+/// The count is the one that stood as the event was sent, so a hole is known exactly where it
+/// is: the first event sent after a dropped one carries a higher count than the one before it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Heard {
+    pub event: Event,
+    /// How many of the chat's events had been dropped when this one was sent.
+    pub dropped: u64,
+}
+
+/// Its count alone: an event holds the agent's words, which are never printed from here.
+impl std::fmt::Debug for Heard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Heard")
+            .field("dropped", &self.dropped)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The events of one chat, as the host reads them: a channel holding at most [`EVENTS_HELD`]
 /// events and [`MOST_BYTES_HELD`] bytes, which each read gives back.
 #[derive(Debug)]
 pub struct Events {
-    channel: mpsc::Receiver<Event>,
+    channel: mpsc::Receiver<Heard>,
     held: Arc<AtomicUsize>,
     unread: Arc<AtomicUsize>,
 }
 
 impl Events {
-    fn read(&self, event: Event) -> Event {
-        self.held.fetch_sub(weight(&event), Ordering::AcqRel);
+    fn read(&self, heard: Heard) -> Heard {
+        self.held.fetch_sub(weight(&heard.event), Ordering::AcqRel);
         self.unread.fetch_sub(1, Ordering::AcqRel);
-        event
+        heard
+    }
+
+    /// The next event with how many were dropped before it, waiting at most `patience` for it:
+    /// what feeds the turn record.
+    pub fn heard_within(
+        &self,
+        patience: std::time::Duration,
+    ) -> Result<Heard, mpsc::RecvTimeoutError> {
+        self.channel
+            .recv_timeout(patience)
+            .map(|heard| self.read(heard))
     }
 
     /// The next event, waiting for it; an error once the chat's protocol has ended.
     pub fn recv(&self) -> Result<Event, mpsc::RecvError> {
-        self.channel.recv().map(|event| self.read(event))
+        self.channel.recv().map(|heard| self.read(heard).event)
     }
 
     /// The next event, waiting at most `patience` for it.
@@ -438,19 +471,17 @@ impl Events {
         &self,
         patience: std::time::Duration,
     ) -> Result<Event, mpsc::RecvTimeoutError> {
-        self.channel
-            .recv_timeout(patience)
-            .map(|event| self.read(event))
+        self.heard_within(patience).map(|heard| heard.event)
     }
 
     /// The next event, if one is waiting.
     pub fn try_recv(&self) -> Result<Event, mpsc::TryRecvError> {
-        self.channel.try_recv().map(|event| self.read(event))
+        self.channel.try_recv().map(|heard| self.read(heard).event)
     }
 
     /// Every event waiting now.
     pub fn try_iter(&self) -> impl Iterator<Item = Event> + '_ {
-        self.channel.try_iter().map(|event| self.read(event))
+        self.channel.try_iter().map(|heard| self.read(heard).event)
     }
 }
 
@@ -510,11 +541,15 @@ struct Shared {
     session: OnceLock<String>,
     /// Where events go, until [`Shared::end`] takes it: dropped after [`Event::Ended`], so a
     /// host that read the backlog then reads that the channel is closed.
-    events: Mutex<Option<mpsc::SyncSender<Event>>>,
+    events: Mutex<Option<mpsc::SyncSender<Heard>>>,
     /// How many events are unread, against [`EVENTS_HELD`]; shared with [`Events`].
     unread: Arc<AtomicUsize>,
     /// What the unread events weigh ([`weight`]), shared with [`Events`].
     held: Arc<AtomicUsize>,
+    /// How many events were dropped. **It moves only under the `events` lock**, where every
+    /// event is sent with the count as it then stands ([`Heard::dropped`]). Moved outside it, an
+    /// event of another thread could be sent between a drop and its count, and would say that
+    /// nothing before it is missing: the turn record would then join a reply across the hole.
     events_dropped: AtomicU64,
     notifications_ignored: AtomicU64,
     /// Permission requests answered `cancelled` because [`MOST_OPEN_ASKS`] were open.
@@ -525,17 +560,23 @@ struct Shared {
 
 impl Shared {
     fn emit(&self, event: Event) {
+        // Held to the end: the dropped count is read and moved under this lock (its field says
+        // why).
         let events = lock(&self.events);
         let Some(sender) = events.as_ref() else {
             return;
         };
         let weighs = weight(&event);
+        let heard = Heard {
+            event,
+            dropped: self.events_dropped.load(Ordering::Relaxed),
+        };
         // Room taken before the send, so a read racing it never gives back more than was taken.
         let before = self.held.fetch_add(weighs, Ordering::AcqRel);
         let waiting = self.unread.fetch_add(1, Ordering::AcqRel);
         let sent = before + weighs <= MOST_BYTES_HELD
             && waiting < EVENTS_HELD
-            && match sender.try_send(event) {
+            && match sender.try_send(heard) {
                 Ok(()) => true,
                 Err(mpsc::TrySendError::Full(_)) => false,
                 // Nobody reads any more: nothing to count.
@@ -548,6 +589,7 @@ impl Shared {
         if !sent {
             self.held.fetch_sub(weighs, Ordering::AcqRel);
             self.unread.fetch_sub(1, Ordering::AcqRel);
+            // Still under the `events` lock, as the field asks.
             self.events_dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -556,12 +598,16 @@ impl Shared {
     /// unread, and lets the channel go, so the host hears the end and then that nothing more
     /// comes. Nothing is emitted after it.
     fn end(&self) {
-        let Some(sender) = lock(&self.events).take() else {
+        let mut events = lock(&self.events);
+        let Some(sender) = events.take() else {
             return;
         };
         self.held.fetch_add(weight(&Event::Ended), Ordering::AcqRel);
         self.unread.fetch_add(1, Ordering::AcqRel);
-        let _ = sender.try_send(Event::Ended);
+        let _ = sender.try_send(Heard {
+            event: Event::Ended,
+            dropped: self.events_dropped.load(Ordering::Relaxed),
+        });
     }
 
     fn ours(&self, session: &SessionId) -> bool {

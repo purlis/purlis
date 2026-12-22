@@ -2965,6 +2965,24 @@ fn hook(name: &str, now: Option<&str>) -> ExitCode {
             hookwire::CHAT_ENV
         );
     }
+    // The prompt the turn begins on (ADR 0138, #10244), before the report that begins it: for the
+    // chat's turn record, which the window keeps in memory. The chat's own run alone, on a line
+    // of its own, sent once and never spooled, so no file holds it.
+    if event == Event::UserPromptSubmit
+        && let Some(report) = &report
+        && report.agent.is_some()
+        && let Some(turn_output) = hookwire::Output::of_prompt(&text)
+    {
+        let _ = hookwire::tell_turn_output(
+            std::path::Path::new(&socket),
+            hookwire::ChatToken::from_env().as_ref(),
+            &hookwire::TurnOutput {
+                chat: report.chat,
+                turn_output,
+                speaker: hookwire::Speaker::read(&text, &purlis_core::envvar::var),
+            },
+        );
+    }
     // What it left running of its own (#5750), which the record takes as the authority. The
     // chat's own run alone, on a line of its own, sent once and never spooled, before the report.
     if event == Event::Stop

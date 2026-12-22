@@ -1,0 +1,283 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the window feeds each chat's turn record (ADR 0138, #10244): what it hears of the chat's
+//! run and does for it, in the order it happened, and nothing the board or the ledger decides by.
+
+use std::time::Duration;
+
+use purlis_core::dispatched::turns::{Delivery, Kind, SentBy, TaskEnded};
+use purlis_core::hookwire::{Output, TurnOutput};
+use purlis_session_protocol::asks::AskOutcome;
+
+use super::*;
+
+/// What chat `chat`'s record holds of the run it is in, oldest first.
+fn kept(held: &Held, chat: u32) -> Vec<Kind> {
+    let run = held.chats().run_of(chat).expect("the chat is in a run");
+    held.tasks()
+        .ledger()
+        .read_turns(chat, &run)
+        .map(|read| read.entries.into_iter().map(|entry| entry.kind).collect())
+        .unwrap_or_default()
+}
+
+/// Chat `chat`'s own run put out `turn_output`.
+fn puts_out(held: &Held, chat: u32, turn_output: Output) {
+    crate::dispatched::said(
+        held,
+        TurnOutput {
+            chat,
+            turn_output,
+            speaker: purlis_core::hookwire::Speaker::default(),
+        },
+    );
+}
+
+/// Chat `chat`'s harness reports `event`, and the app hears it.
+fn reports_event(held: &Held, chat: u32, event: Event) {
+    use purlis_core::hookwire::{Conversation, Report};
+    the_board_hears(held, chat, event);
+    let report = Report {
+        chat,
+        event,
+        conversation: held
+            .board()
+            .conversation(chat)
+            .map_or(Conversation::Unknown, Conversation::Named),
+        pid: Some(4000 + chat),
+        agent: None,
+        detail: purlis_core::state::Detail::default(),
+    };
+    crate::dispatched::heard(held, &report);
+}
+
+fn from_the_phone(text: &str, state: Delivery) -> Kind {
+    Kind::Sent {
+        text: text.to_owned(),
+        by: SentBy::Phone,
+        act: None,
+        state,
+    }
+}
+
+fn asked(text: &str) -> Kind {
+    Kind::Asked {
+        text: text.to_owned(),
+    }
+}
+
+/// Waits until chat `chat`'s record holds what `looks` accepts.
+fn until(held: &Held, chat: u32, looks: impl Fn(&[Kind]) -> bool) {
+    let started = std::time::Instant::now();
+    while !looks(&kept(held, chat)) {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            kept(held, chat)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_turn_reads_as_what_was_asked_what_it_ran_and_what_it_answered() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+
+    let typed = Output::Prompt {
+        text: "check the build".to_owned(),
+    };
+    puts_out(&held, chat, typed);
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    let ran = Output::Ran {
+        command: "cargo check".to_owned(),
+        exit: Some(101),
+        failed: true,
+    };
+    puts_out(&held, chat, ran);
+    let last = Output::last_message("It does not build.").expect("a message");
+    puts_out(&held, chat, last);
+    reports_event(&held, chat, Event::Stop);
+
+    assert_eq!(
+        kept(&held, chat),
+        [
+            asked("check the build"),
+            Kind::Ran {
+                line: "cargo check".to_owned(),
+                exit: Some(101),
+                failed: true,
+            },
+            Kind::Answered {
+                text: "It does not build.".to_owned()
+            },
+        ]
+    );
+    let run = held.chats().run_of(chat).expect("a run");
+    let read = held.tasks().ledger().read_turns(chat, &run).expect("read");
+    assert!(
+        read.entries.iter().all(|entry| entry.turn == 1),
+        "all of the one turn: {read:?}"
+    );
+}
+
+#[test]
+fn a_prompt_kept_begins_no_turn_and_moves_no_chat() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    let last = Output::last_message("Which branch?").expect("a message");
+    puts_out(&held, chat, last);
+    reports_event(&held, chat, Event::Stop);
+
+    let before = held.board().glance(chat).in_its_turn();
+    let typed = Output::Prompt {
+        text: "main".to_owned(),
+    };
+    puts_out(&held, chat, typed);
+    assert_eq!(held.board().glance(chat).in_its_turn(), before);
+    assert_eq!(
+        held.tasks().ledger().last_said(chat),
+        Some("Which branch?"),
+        "only the report of the turn's beginning clears it"
+    );
+    assert_eq!(kept(&held, chat).last(), Some(&asked("main")));
+}
+
+#[test]
+fn a_message_from_a_phone_waits_and_is_delivered_as_the_next_turn_begins() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+
+    std::thread::scope(|scope| {
+        let sending =
+            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned()));
+        until(&held, chat, |kept| {
+            kept == [from_the_phone("go on", Delivery::Waiting)]
+        });
+        // The line purlis typed for it is what its harness was prompted with: no one typed it.
+        until_typed(&held, chat);
+        let line = Output::Prompt {
+            text: "purlis: the person has sent this chat a message".to_owned(),
+        };
+        puts_out(&held, chat, line);
+        reports_event(&held, chat, Event::UserPromptSubmit);
+        sending.join().expect("answered");
+    });
+    assert_eq!(
+        kept(&held, chat),
+        [from_the_phone("go on", Delivery::Delivered)]
+    );
+}
+
+#[test]
+fn a_message_from_a_phone_the_chat_never_took_is_not_kept_as_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+
+    std::thread::scope(|scope| {
+        let sending =
+            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned()));
+        until(&held, chat, |kept| !kept.is_empty());
+        until_typed(&held, chat);
+        crate::dispatched::line_not_taken(&held, chat);
+        let came_to = sending.join().expect("answered");
+        assert!(matches!(came_to, AskOutcome::Refused { .. }), "{came_to:?}");
+    });
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    assert_eq!(kept(&held, chat), []);
+}
+
+/// Waits until purlis's line is typed into chat `chat`.
+fn until_typed(held: &Held, chat: u32) {
+    let started = std::time::Instant::now();
+    while !held.tasks().ledger().background_turn(chat, false) {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "no line was typed"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_task_is_kept_as_started_and_with_the_first_line_of_its_report() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let task = a_task_of(&held, &id, steward, "check prod");
+    let the_task = |held: &Held| match kept(held, steward).as_slice() {
+        [Kind::Task { chat, name, ended }] => (*chat, name.clone(), ended.clone()),
+        other => panic!("one task, not {other:?}"),
+    };
+    let (chat, name, ended) = the_task(&held);
+    assert_eq!((chat, ended), (task, None));
+    assert!(name.contains("check prod"), "{name}");
+
+    reports(&held, &id, task);
+    let (_, _, ended) = the_task(&held);
+    let TaskEnded { outcome, says } = ended.expect("it reported");
+    assert_eq!(outcome, "done");
+    assert!(says.is_some_and(|says| !says.is_empty() && !says.contains('\n')));
+}
+
+#[test]
+fn an_ask_is_kept_with_the_answer_it_was_given() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let payload = serde_json::json!({
+        "session_id": "s",
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "Bash",
+        "tool_input": {"command": "cargo publish"},
+    });
+    let raised = held
+        .hooks()
+        .asks()
+        .raise(
+            &chat.to_string(),
+            purlis_core::harness::hooked::Source::ClaudeCode,
+            &payload,
+            std::time::Instant::now(),
+        )
+        .expect("it is held")
+        .raised;
+    held.hooks().asks_teller()();
+    let the_ask = |held: &Held| match kept(held, chat).as_slice() {
+        [
+            Kind::Ask {
+                ask,
+                title,
+                outcome,
+            },
+        ] => (ask.clone(), title.clone(), outcome.clone()),
+        other => panic!("one ask, not {other:?}"),
+    };
+    let (ask, title, outcome) = the_ask(&held);
+    assert_eq!((ask, outcome), (raised.id.to_string(), None));
+    assert!(title.contains("cargo publish"), "{title}");
+
+    let allow = raised
+        .ask
+        .options
+        .iter()
+        .find(|one| one.kind == purlis_core::harness::model::ChoiceKind::Allow)
+        .expect("an allow");
+    held.answer_ask(chat, &raised.id.to_string(), &allow.id)
+        .expect("it is answered");
+    assert_eq!(the_ask(&held).2, Some(allow.label.clone()));
+}

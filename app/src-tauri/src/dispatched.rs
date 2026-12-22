@@ -3259,6 +3259,7 @@ const CANCELLED_BEFORE_IT_STARTED: &str =
 /// (#8371) is carried out now.
 pub fn started(held: &Held, task: u32) {
     held.tasks().ledger().started(task, SystemTime::now());
+    crate::turnfeed::task_started(held, task);
     let cancelled = held
         .tasks()
         .cancel_once_started
@@ -3406,6 +3407,7 @@ pub fn reported(
     report: purlis_core::handback::Handback,
     file: Option<std::path::PathBuf>,
 ) {
+    crate::turnfeed::task_reported(held, task, asker, &report);
     held.tasks().ledger().reported(task, asker, report, file);
     held.tasks().changed();
 }
@@ -3572,6 +3574,13 @@ pub fn from_a_phone(
                 .to_owned(),
         };
     }
+    // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.
+    let sent = crate::turnfeed::sent(
+        held,
+        chat,
+        &text,
+        purlis_core::dispatched::turns::SentBy::Phone,
+    );
     let number = held.tasks().ledger().from_a_phone(chat, text);
     tell_the_chat(held, chat);
     let until = std::time::Instant::now() + HANDED_WITHIN;
@@ -3589,6 +3598,9 @@ pub fn from_a_phone(
         }
         std::thread::sleep(HANDED_LOOKED_AT_EVERY);
     };
+    if came_to == purlis_core::dispatched::PhoneMessage::TakenBack {
+        crate::turnfeed::not_sent(held, sent);
+    }
     match came_to {
         purlis_core::dispatched::PhoneMessage::Handed => AskOutcome::Done {},
         purlis_core::dispatched::PhoneMessage::TakenBack => AskOutcome::Refused {
@@ -3625,6 +3637,7 @@ pub fn told_or_settled(held: &Held, chat: u32) {
 /// looked at as one nothing will prompt ([`settle`]). Nothing where a turn did begin.
 pub fn line_not_taken(held: &Held, chat: u32) {
     if held.tasks().ledger().line_not_taken(chat) {
+        crate::turnfeed::none_sent(held, chat);
         settle_above(held, chat);
     }
 }
@@ -3826,7 +3839,15 @@ fn tell_the_chat(held: &Held, chat: u32) -> bool {
     if landed.is_empty() {
         return false;
     }
-    if let Err(why) = type_line(held, chat, &dispatched::nudge(&landed)) {
+    let line = dispatched::nudge(&landed);
+    // A line for a phone's message alone is no message of its own: that message is kept already.
+    let sent = landed
+        .iter()
+        .any(|one| *one != dispatched::Landed::FromAPhone)
+        .then(|| crate::turnfeed::sent(held, chat, &line, dispatched::turns::SentBy::Purlis))
+        .flatten();
+    if let Err(why) = type_line(held, chat, &line) {
+        crate::turnfeed::not_sent(held, sent);
         tracing::warn!(
             "purlis: chat {chat} was not told what was left for it ({why}); it reaches its \
              next turn"
@@ -3879,6 +3900,10 @@ fn heard_now(held: &Held, report: &Report) {
             // A background turn over its wait on the person keeps what it asked them (#4563):
             // the board has taken this report already, and says whether it is one.
             let background = held.hooks().board().background_turn(report.chat);
+            // A helper's prompt is no turn of the chat's.
+            if report.agent.is_none() {
+                crate::turnfeed::turn_began(held, report.chat);
+            }
             held.tasks().ledger().turn_began_as(report.chat, background);
             said_kept(held, report.chat);
         }
@@ -3986,6 +4011,15 @@ pub fn masked_kept_when_remembered(
 /// task's alone. The chat is the one the line's token is for, and the board has judged the line
 /// its adopted run's.
 pub fn said(held: &Held, output: purlis_core::hookwire::TurnOutput) {
+    crate::turnfeed::heard(held, &output);
+    // The prompt is for the turn record alone: the report that follows it begins the turn, and
+    // nothing here is decided by it (ADR 0076).
+    if matches!(
+        output.turn_output,
+        purlis_core::hookwire::Output::Prompt { .. }
+    ) {
+        return;
+    }
     if let purlis_core::hookwire::Output::Final { text } = &output.turn_output {
         let kept = purlis_core::handback::last_message_summary(Some(text));
         held.tasks().ledger().said_last(output.chat, kept);
@@ -4280,6 +4314,9 @@ fn reopen_settled(held: &Held, session: u32, ended: bool) {
 /// waits on it looks again.
 pub fn closed(held: &Held, chat: u32, task_of: Option<(u32, String)>) {
     held.tasks().quiet().forget(chat);
+    if let Some((asker, _)) = &task_of {
+        crate::turnfeed::task_closed(held, chat, *asker);
+    }
     held.tasks().ledger().forget(
         chat,
         task_of
@@ -4308,6 +4345,7 @@ pub fn followed(held: &Held, old: u32, new: u32) {
         purlis_core::dispatchqueue::moved(socket, old, new);
     }
     held.tasks().ledger().followed(old, new);
+    crate::turnfeed::task_followed(held, old, new);
     // A cancel under way goes on, as a cancel of the new run (#1459).
     crate::stopping::cancel_followed(held, old, new);
     dispatchtalk::moved(held.root(), old, new);

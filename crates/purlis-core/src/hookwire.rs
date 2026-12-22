@@ -243,7 +243,7 @@ impl Report {
                 started: Started::of(source.as_deref()),
                 ending: Ending::of(reason.as_deref()),
                 // One bit of the prompt, and only on the event that carries one: whether the
-                // person typed purlis's smart close (#1332). The prompt never leaves the hook.
+                // person typed purlis's smart close (#1332). The report never carries the prompt.
                 smart_close: event == Event::UserPromptSubmit
                     && field("prompt")
                         .is_some_and(|prompt| crate::state::smart_close_typed(&prompt)),
@@ -3508,10 +3508,19 @@ pub struct TurnOutput {
     pub speaker: Speaker,
 }
 
-/// One thing a chat's turn put out ([`TurnOutput`]).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// One thing a chat's turn put out, or the prompt it began on ([`TurnOutput`]). A `Debug` print
+/// says which, and never its words.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Output {
+    /// **The prompt a turn begins on**, as its `UserPromptSubmit` hook is handed it (ADR 0138,
+    /// #10244): what the person typed, for the chat's turn record alone. Sent before the report
+    /// that begins the turn. **Kept in the window's memory only**: never spooled, never recorded,
+    /// and nothing is decided by it. The report still carries only digests of it.
+    Prompt {
+        /// The prompt, cut as a message is ([`Output::last_message`]).
+        text: String,
+    },
     /// The last message of a turn that has ended.
     Final {
         /// The message, cut to [`Output::MOST_BYTES`] by the hook.
@@ -3555,13 +3564,42 @@ pub enum Output {
     },
 }
 
+/// Which it is and its numbers: the words are the chat's or the person's, and never printed.
+impl std::fmt::Debug for Output {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Prompt { text } => f
+                .debug_struct("Prompt")
+                .field("bytes", text)
+                .finish_non_exhaustive(),
+            Self::Final { text } => f
+                .debug_struct("Final")
+                .field("bytes", &text.len())
+                .finish_non_exhaustive(),
+            Self::Ran { exit, failed, .. } => f
+                .debug_struct("Ran")
+                .field("exit", exit)
+                .field("failed", failed)
+                .finish_non_exhaustive(),
+            Self::Asking { .. } => f.debug_struct("Asking").finish_non_exhaustive(),
+            Self::Asked => f.write_str("Asked"),
+            Self::OwnWorkStarted { .. } => f.debug_struct("OwnWorkStarted").finish_non_exhaustive(),
+            Self::OwnWorkInFlight { pieces } => f
+                .debug_struct("OwnWorkInFlight")
+                .field("pieces", &pieces.len())
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
 impl Output {
     /// The most bytes of a message the hook sends: a report's text is far shorter, and what is
     /// kept is cut again to it.
     pub const MOST_BYTES: usize = 16 * 1024;
 
-    /// The most bytes of a command line the hook sends.
-    pub const MOST_COMMAND_BYTES: usize = 1024;
+    /// The most bytes of a command line the hook sends. As many as of a message: the turn record
+    /// masks a command whole before it cuts it, and cannot vouch for one that came cut short.
+    pub const MOST_COMMAND_BYTES: usize = Self::MOST_BYTES;
 
     /// The command a shell tool's post hook `word` heard come back, from its `payload`, or none
     /// for any other hook or tool (#1981). `harness` is the chat's harness, by the word the
@@ -3591,10 +3629,7 @@ impl Output {
         if command.is_empty() {
             return None;
         }
-        let mut end = command.len().min(Self::MOST_COMMAND_BYTES);
-        while !command.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = Self::end_within(&command, Self::MOST_COMMAND_BYTES);
         let failure = word.starts_with("posttoolusefailure");
         let background = input["run_in_background"].as_bool() == Some(true);
         let exit = payload["exit_code"]
@@ -3628,21 +3663,43 @@ impl Output {
         if text.is_empty() {
             return None;
         }
-        let most_written = A_LINE_IS_AT_MOST as usize - LINE_BESIDES_ITS_MESSAGE;
+        Some(Self::Final {
+            text: text[..Self::end_within(text, most)].to_owned(),
+        })
+    }
+
+    /// Where `text` is cut, on a character: at most `most` bytes, and what JSON writes of it no
+    /// longer than a line has room for.
+    fn end_within(text: &str, most: usize) -> usize {
         let (mut end, mut written) = (0, 0);
         for (at, ch) in text.char_indices() {
-            written += match ch {
-                '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
-                ch if u32::from(ch) < 0x20 => 6,
-                ch => ch.len_utf8(),
-            };
-            if at + ch.len_utf8() > most || written > most_written {
+            written += written_as(ch);
+            if at + ch.len_utf8() > most || written > MOST_WRITTEN {
                 break;
             }
             end = at + ch.len_utf8();
         }
-        Some(Self::Final {
-            text: text[..end].to_owned(),
+        end
+    }
+
+    /// **Whether a hook may have cut `text`**, a message, a prompt or a command as it came: one
+    /// more character might not have fitted. The line does not say, so a text that only just
+    /// fits is taken as cut.
+    pub fn may_be_cut(text: &str) -> bool {
+        text.len() > Self::MOST_BYTES * 2
+            || text.chars().map(written_as).sum::<usize>() + WRITTEN_AT_MOST > MOST_WRITTEN
+    }
+
+    /// The prompt a `UserPromptSubmit` hook's `payload` hands it, cut as a message is, or none
+    /// where it hands none.
+    pub fn of_prompt(payload: &str) -> Option<Self> {
+        let read = serde_json::from_str::<serde_json::Value>(payload).ok()?;
+        let text = read.get("prompt")?.as_str()?.trim();
+        if text.is_empty() {
+            return None;
+        }
+        Some(Self::Prompt {
+            text: text[..Self::end_within(text, Self::MOST_BYTES)].to_owned(),
         })
     }
 
@@ -3714,6 +3771,21 @@ impl Output {
 
 /// What a turn's output line holds beside its message: its keys, its chat and who said it.
 const LINE_BESIDES_ITS_MESSAGE: usize = 1024;
+
+/// The most bytes a message takes as JSON writes it, so that its line is one the app reads.
+const MOST_WRITTEN: usize = A_LINE_IS_AT_MOST as usize - LINE_BESIDES_ITS_MESSAGE;
+
+/// The most bytes JSON writes one character as ([`written_as`]).
+const WRITTEN_AT_MOST: usize = 6;
+
+/// How many bytes JSON writes `ch` as.
+fn written_as(ch: char) -> usize {
+    match ch {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        ch if u32::from(ch) < 0x20 => WRITTEN_AT_MOST,
+        ch => ch.len_utf8(),
+    }
+}
 
 /// The status in a Claude Code `PostToolUseFailure` error: "Exit code N" at its start.
 fn exit_code_in(error: &str) -> Option<i32> {
