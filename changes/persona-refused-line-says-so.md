@@ -8,3 +8,5 @@
 - **A persona's hosts locked out by policy keep their row while your Allow is kept.** Settings ›
   Sandbox and the Allowed list show them as locked, with a way to take the Allow back (#10177).
 - **A press on a persona's line that changed nothing is read out by a screen reader** (#10177).
+- **Settings › Sandbox says what a press on a persona's line or hosts did**, shows it at once, and
+  keeps the keyboard's place when the row goes (#10177).
