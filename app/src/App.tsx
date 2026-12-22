@@ -130,6 +130,7 @@ import { hearWritten } from "./settings/written";
 import { onSandboxCommand } from "./sandboxAsked";
 import { enterSettings, PATIENCE } from "./settings/entering";
 import { closeTheDialog, dialogPressedIn, openOverSettings } from "./settings/entryGate";
+import { OpensOnceClosed } from "./settings/OpensOnceClosed";
 import {
   hearLeaving,
   LEAVING_PATIENCE,
@@ -1392,6 +1393,9 @@ function App() {
    */
   const tabWindowNumber = tabWindow?.number;
   const settingsWaiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Whether a tab window's ask waits for what is open over this window, which is said while it
+   *  does (`OpensOnceClosed`). A way in made here waits only for its own press's surface to go. */
+  const [settingsWaits, setSettingsWaits] = useState(false);
   useEffect(() => {
     /** Shows Settings here at `at`, in `plane`: at once, or once nothing is drawn over the
      *  window, if that is within `patience` milliseconds. */
@@ -1413,15 +1417,23 @@ function App() {
       };
       if (settingsWaiting.current !== undefined) clearTimeout(settingsWaiting.current);
       settingsWaiting.current = undefined;
+      setSettingsWaits(false);
       closeTheSwitch();
       const slot = projectSlotNow.current;
       if (slot === null || !drawnOverTheWindow(slot)) return show();
       const asked = Date.now();
       const tryNow = () => {
         settingsWaiting.current = undefined;
+        // The project it asked for was closed meanwhile: nothing opens, so nothing waits.
+        if (plane !== undefined && !planesNow.current.includes(plane))
+          return setSettingsWaits(false);
         // The slot is drawn unconditionally for as long as the window is, and this wait is
         // cleared as the window goes, so it is never out of the document here with a dialog up.
-        if (!drawnOverTheWindow(slot)) return show();
+        if (!drawnOverTheWindow(slot)) {
+          setSettingsWaits(false);
+          return show();
+        }
+        setSettingsWaits(patience === Number.POSITIVE_INFINITY);
         const waited = Date.now() - asked;
         // Looked at often while a press's own surface closes, then seldom while a dialog is
         // answered: a tab window's ask may wait for as long as the person takes.
@@ -1491,6 +1503,7 @@ function App() {
   const closeSettings = useCallback(() => {
     clearTimeout(settingsWaiting.current);
     settingsWaiting.current = undefined;
+    setSettingsWaits(false);
     setSettings((was) => (was.shows ? { ...was, shows: false } : was));
     forgetSettingsNote();
   }, [forgetSettingsNote]);
@@ -2242,7 +2255,8 @@ function App() {
   // live on every switch. The terminal is not told: nothing it draws is tinted.
   // Not while Settings shows, which is drawn in your own theme (`windowTheme.ts`).
   const colourInFront = settings.shows ? null : (saying?.colour ?? null);
-  useEffect(() => {
+  // Before the paint, as your theme is drawn (#10250): Settings is never painted in its colour.
+  useLayoutEffect(() => {
     drawTint(colourInFront);
   }, [colourInFront]);
   /** What the last action answered: the newer of the project in front's answer and this
@@ -4181,6 +4195,8 @@ function App() {
               )}
             </main>
           </div>
+
+          <OpensOnceClosed waits={settingsWaits} />
 
           {/* What opening a project puts in force, and the question about it (ADR 0035).
           Nothing has been attached and nothing has been started while this is up: cancelling

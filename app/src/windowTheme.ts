@@ -1,9 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import type { PlaneId } from "./bindings";
-import { drawThemeFor, drawYourTheme } from "./Extensions";
+import { drawThemeFor, drawYourTheme, readYourThemeAhead } from "./Extensions";
 
 /** What the project in front says of the theme the window draws, and whether Settings shows. */
 export type WindowThemeAt = {
@@ -35,8 +35,11 @@ export type WindowThemeAt = {
  * **While Settings shows, the window is drawn in your own theme** (#10007, spec #9987 § Theme,
  * story 27), title bar and rail included, as it is with no project in front: a project's theme
  * can never disguise a setting. The Theme and Appearance groups preview a level's theme in their
- * own cards. Leaving Settings draws the project's again. Why the project's extensions could not
- * be read stays said meanwhile.
+ * own cards, over anything drawn here until the hover ends. Leaving Settings draws the project's
+ * again. Why the project's extensions could not be read stays said meanwhile.
+ *
+ * **Settings is never painted in the project's theme first** (#10250): yours is read ahead while
+ * the project is at work, and drawn before the commit that shows Settings is painted.
  */
 export function useWindowTheme({
   inFront,
@@ -47,19 +50,24 @@ export function useWindowTheme({
   restoring,
   settingsShows,
 }: WindowThemeAt): void {
+  useLayoutEffect(() => {
+    if (!settingsShows) return;
+    void drawYourTheme(
+      inFront !== undefined && on === undefined && unread !== undefined && pick !== undefined
+        ? { plane: inFront, pick, why: unread }
+        : undefined,
+    );
+  }, [inFront, on, unread, pick, settingsShows]);
   useEffect(() => {
-    if (settingsShows)
-      void drawYourTheme(
-        inFront !== undefined && on === undefined && unread !== undefined && pick !== undefined
-          ? { plane: inFront, pick, why: unread }
-          : undefined,
-      );
-    else if (inFront === undefined) {
+    if (settingsShows) return;
+    if (inFront === undefined) {
       if (!restoring) void drawThemeFor("every");
     } else if (on !== undefined && pick !== undefined)
-      void drawThemeFor(on, pick, { plane: inFront, workspace });
+      void drawThemeFor(on, pick, { plane: inFront, workspace }).then(readYourThemeAhead);
     else if (unread !== undefined && pick !== undefined)
-      void drawThemeFor(NONE_ON, pick, { plane: inFront, workspace }, unread);
+      void drawThemeFor(NONE_ON, pick, { plane: inFront, workspace }, unread).then(
+        readYourThemeAhead,
+      );
   }, [inFront, on, unread, pick, workspace, restoring, settingsShows]);
 }
 

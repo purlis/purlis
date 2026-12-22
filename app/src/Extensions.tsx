@@ -8,6 +8,7 @@ import {
   type ExtensionAsk,
   type ExtensionTheme,
   type InstalledExtensions,
+  type ThemeInForce,
   type ThemeReview,
   type ThemeTrouble,
   type WindowDraft,
@@ -49,6 +50,7 @@ import {
   theirThemeOnce,
 } from "./windowprefs";
 import { drawNatively, forgetNativeWindow } from "./theme/native";
+import { goesUnder } from "./theme/hoverPreview";
 import { inForceAsked, inForceSettled } from "./theme/partsLater";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { yourEditor } from "./yourEditor";
@@ -503,7 +505,53 @@ export function drawThemeFor(
  */
 export function drawYourTheme(unread?: { plane: PlaneId; pick: string | null; why: string }) {
   sayTheUnread(unread?.why, unread?.pick ?? null, unread?.plane);
-  return drawFor("every", null);
+  const drawn = drawFor("every", null);
+  // As it was last read, in this same frame: the ask just made draws over it only a change.
+  if (yours !== undefined) drawTheAnswer(yours);
+  return drawn;
+}
+
+/** What the core last answered for your own theme, with no project in front, once it was read. */
+let yours: ThemeInForce | undefined;
+/** The newest read of it: an answer to an older one is dropped. */
+let readingYours = 0;
+
+/**
+ * **Reads your own theme ahead** (#10250), so that Settings, drawn in it, is never drawn in the
+ * project's first while the core is asked ({@link drawYourTheme}). Read once at work in a project,
+ * and again as what a theme is drawn from changes ({@link drawWhatIsInForce}).
+ */
+export function readYourThemeAhead(): void {
+  if (yours === undefined) void readYourTheme();
+}
+
+async function readYourTheme(): Promise<void> {
+  const mine = ++readingYours;
+  const given = await commands
+    .themeInForce(
+      null,
+      null,
+      systemIsLight(),
+      moreContrastAsked(),
+      false,
+      null,
+      null,
+      personAsked(),
+    )
+    .then((answered) => answerOf(answered))
+    .catch(() => null);
+  if (mine !== readingYours || given === null) return;
+  yours = given;
+  if (given.follows_system === true) followSystem();
+}
+
+/** The answer in what the core sent, or `null` for one that is not one (a window outside the app,
+ *  a test's core). */
+function answerOf(
+  answered: Awaited<ReturnType<typeof commands.themeInForce>>,
+): ThemeInForce | null {
+  const given = answered.status === "ok" ? (answered.data as ThemeInForce | null) : null;
+  return typeof given === "object" ? given : null;
 }
 
 /** Draws the theme {@link drawThemeFor} and {@link drawYourTheme} ask for. */
@@ -521,7 +569,7 @@ function drawFor(
   picked = pick;
   where = next;
   if (next !== null) adoptOnce(next.plane, next.workspace);
-  return drawWhatIsInForce();
+  return askAndDraw();
 }
 
 /** Says, or takes back, why the project in front's extensions were not read (#4822). Only a
@@ -606,6 +654,8 @@ export function forgetExtensionThemes() {
   switching = false;
   adopted.clear();
   surveyAgain = false;
+  yours = undefined;
+  readingYours = 0;
   following = false;
   landed = undefined;
   unfollowSystem?.();
@@ -632,6 +682,8 @@ function followSystem() {
   const query = matchMedia(PREFERS_LIGHT);
   const changed = () => {
     if (following) void drawWhatIsInForce();
+    // The project's theme stays as it is, and yours, read ahead, does not.
+    else if (yours?.follows_system === true) void readYourTheme();
   };
   query.addEventListener("change", changed);
   unfollowSystem = () => query.removeEventListener("change", changed);
@@ -785,6 +837,8 @@ function draw(theme: Theme) {
   // The native window is told even when the page draws nothing new: whether it follows the
   // system may have changed, and it is told only of a change.
   drawNatively(theme, following);
+  // A card's hover preview stays drawn until the hover ends, and this goes back then (#10250).
+  if (goesUnder(theme)) return;
   if (sameTheme(theme, inForce())) return;
   if (crossfade) crossfadeIn(theme);
   else drawIn(theme);
@@ -806,8 +860,17 @@ function draw(theme: Theme) {
  * person's own theme are drawn at once from what the window was handed ({@link handedFor}); the
  * core is asked for the rest. Nothing here throws; a
  * theme the core cannot answer keeps the window as it is.
+ *
+ * Asked by whatever changed what a theme is drawn from, so your own theme, once read ahead, is
+ * read again behind a project's ({@link readYourThemeAhead}).
  */
 export async function drawWhatIsInForce({ reread = false } = {}): Promise<void> {
+  await askAndDraw({ reread });
+  if (where !== null && readingYours > 0) void readYourTheme();
+}
+
+/** {@link drawWhatIsInForce}, for a draw that only the project in front, or its pick, moved. */
+async function askAndDraw({ reread = false } = {}): Promise<void> {
   const mine = ++drawing;
   followContrast();
   followLook();
@@ -841,6 +904,7 @@ export async function drawWhatIsInForce({ reread = false } = {}): Promise<void> 
   }
   const again = surveyAgain;
   const on = allowed === "every" ? null : [...allowed];
+  const forYou = where === null && on === null && picked === null;
   let answered: Awaited<ReturnType<typeof commands.themeInForce>>;
   try {
     answered = await commands.themeInForce(
@@ -857,14 +921,24 @@ export async function drawWhatIsInForce({ reread = false } = {}): Promise<void> 
     settled();
     return;
   }
-  // An answer that is not one (a window outside the app, a test's core) keeps what is drawn.
-  const given = answered.status === "ok" ? (answered.data as typeof answered.data | null) : null;
-  if (given === null || typeof given !== "object") {
+  // An answer that is not one keeps what is drawn.
+  const given = answerOf(answered);
+  if (given === null) {
     settled();
     return;
   }
   if (again) surveyAgain = false;
   if (mine !== drawing) return;
+  if (forYou) {
+    readingYours += 1;
+    yours = given;
+  }
+  drawTheAnswer(given);
+  settled();
+}
+
+/** Draws what the core answered is in force, and says what it said of it. */
+function drawTheAnswer(given: ThemeInForce) {
   sayTheDraft(given.draft);
   following = given.follows_system === true;
   if (following) followSystem();
@@ -884,7 +958,6 @@ export async function drawWhatIsInForce({ reread = false } = {}): Promise<void> 
     sayTheFloors(typeof given.floors === "string" ? given.floors : null, { theirs });
     draw(theme);
   }
-  settled();
 }
 
 /** What the core said of the theme draft where the window is (#2332), for its strip. */

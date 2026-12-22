@@ -963,6 +963,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "the needs-you hand's new count, said aloud while Settings covers the question band " +
       "(#10000, spec #9987 story 44): heard and never drawn; its way out is the hand",
   },
+  "settings/OpensOnceClosed.tsx": {
+    count: 1,
+    why:
+      "that Settings, asked for from a tab window, waits for the dialog or menu open over the " +
+      "window (#10250): it goes as that closes, which is its way out",
+  },
   "settings/SettingsTab.tsx": {
     count: 1,
     why: "Settings' read refusal, inside its tab (NO-7, #1232)",
