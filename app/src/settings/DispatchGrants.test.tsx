@@ -1749,7 +1749,7 @@ describe("Settings' Network page", () => {
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Open that page" }));
 
-    // The Settings tab of this project is taken to its Dispatch page.
+    // Settings for this project is taken to its Dispatch page.
     expect(screen.getByRole("status")).toHaveTextContent("project.dispatch");
     expect(fake.asked).toEqual([]);
   });

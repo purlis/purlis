@@ -12,7 +12,7 @@ import { useWorkspaceRepos } from "./WorkspaceRepos";
 /**
  * **Settings › Repos' ticks that are not applied yet** (#1192): held for the workspace, not in
  * the group, so switching to another group of Settings and back finds them as they were. The
- * whole Settings tab's Repos row is `settings/WorkspaceLevel.test.tsx`'s.
+ * Repos row in Settings itself is `settings/WorkspaceLevel.test.tsx`'s.
  */
 
 afterEach(() => {

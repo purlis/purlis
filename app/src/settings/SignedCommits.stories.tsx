@@ -76,7 +76,7 @@ const ON: SigningState = {
   on: true,
 };
 
-/** The card's row, as the Settings tab draws a live setting. */
+/** The card's row, as Settings draws a live setting. */
 function Card() {
   const setting = signedCommits as LiveSetting;
   const { control, grouped, error } = setting.useControl();

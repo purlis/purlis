@@ -10315,7 +10315,7 @@ impl Chats {
         self.sessions
             .already_dealt(record.dealt.max(kept.unwrap_or(0)));
         // **Settings never comes back** (#9996): it covers the window and is never a tab, so the
-        // record's Settings tabs, and a tab window that held only them, are left out here, where
+        // record's tabs of Settings, and a tab window that held only them, are left out here, where
         // the launch hands tabs to the window, and not in the record's reading, which a
         // workspace rename shares.
         let record = &record.clone().without_settings();

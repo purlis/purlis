@@ -141,7 +141,7 @@ function core(open: OpenChat[], rows: FinishedTask[] = []) {
   mockIPC((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
     asked.push({ cmd, args: a });
-    // The Settings tab a limit's link opens reads the project's files; this core has none to
+    // Settings, as a limit's link opens it, reads the project's files; this core has none to
     // read, and says so, as a project that cannot be read does (#1498).
     if (cmd === "project_settings") throw "This test's project has no settings files to read.";
     if (cmd === "plugin:event|listen") {

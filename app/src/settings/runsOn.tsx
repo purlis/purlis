@@ -129,7 +129,7 @@ export function projectRunsOnSetting(plane: PlaneId): LiveSetting {
   return {
     id,
     label: "Chats run on",
-    help: "A chat running now stays where it runs. The next chat follows this.",
+    help: "A change here reaches a chat from its next start. A chat running now stays where it runs.",
     writes: "this machine",
     useControl: function useProjectRunsOn() {
       const [now, setNow] = useState<ProjectChatsRunOn>();

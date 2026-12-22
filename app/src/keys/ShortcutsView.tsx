@@ -46,7 +46,9 @@ const placeSaid = (mac: boolean): Readonly<Record<Scope, string>> => ({
 const KEPT_SAID = "Not in a terminal or a browser you drive";
 /** A window key that acts on nothing while Settings covers the work (the `settings` yield,
  *  #10000, spec #9987), as its row says it. */
-const SETTINGS_SAID = "while Settings shows";
+const NOT_IN_SETTINGS = "Not in Settings";
+/** One kept by both: short, so the act's own words beside it stay whole (#10008). */
+const KEPT_BY_BOTH = "Not in a terminal, a browser you drive or Settings";
 
 /** One row of the sheet: an act, its key on this keyboard, and where it applies. */
 export interface SheetRow {
@@ -70,13 +72,7 @@ export function sheetRows(mac: boolean, entries: readonly Shortcut[] = SHORTCUTS
     const terminal = one.yields.includes("terminal") || off;
     const settings = one.yields.includes("settings");
     const kept =
-      terminal && settings
-        ? `${KEPT_SAID}, nor ${SETTINGS_SAID}`
-        : terminal
-          ? KEPT_SAID
-          : settings
-            ? `Not ${SETTINGS_SAID}`
-            : "";
+      terminal && settings ? KEPT_BY_BOTH : terminal ? KEPT_SAID : settings ? NOT_IN_SETTINGS : "";
     return [
       {
         id: one.id,

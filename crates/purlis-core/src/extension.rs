@@ -1730,7 +1730,7 @@ fn themes_of(
             .and_then(serde_json::Value::as_str)
             .map(str::trim)
             .filter(|name| !name.is_empty());
-        // A declared name is drawn in the settings tabs' picks and the approval, so it is held
+        // A declared name is drawn in Settings' picks and the approval, so it is held
         // to a label's rule (#1145). The file it falls back to is held by `declarable`. The
         // sentence names the theme by its place, never by the name it will not draw.
         if named.is_some_and(|name| !facts::drawable_label(name)) {

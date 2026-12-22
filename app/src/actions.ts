@@ -1483,7 +1483,7 @@ export type Doing = {
   /** Brings that project to the front and opens its Saving tab. */
   openSaving: (plane: string) => void;
   openPoolSetup: (plane: string) => void;
-  /** Opens that workspace's settings tab on its strip, or brings forward the one already open. */
+  /** Shows Settings at that workspace's level. */
   openWorkspaceSettings: (workspace: string) => void;
   /** Asks whether to make that workspace LIVE or LOCAL, in a confirmation. */
   switchLive: (workspace: string) => void;
@@ -2741,7 +2741,7 @@ export function catalogue(now: Now): Offer[] {
           menuOnly: true,
         });
       }
-    // Its settings (charter-app#280): the Settings tab at this workspace's level (SE-20), told
+    // Its settings (charter-app#280): Settings at this workspace's level (SE-20), told
     // apart by the name in the note, as `project.settings` rows are.
     offers.push({
       ...can(`workspace.settings:${workspace}`, "Workspace settings…", {

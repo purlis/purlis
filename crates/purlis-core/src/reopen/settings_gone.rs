@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **Settings never comes back at a launch** (#9996, spec #9987): Settings covers the window
-//! and is never a tab, so a record written while it was one puts back neither its Settings tabs,
+//! and is never a tab, so a record written while it was one puts back neither its tabs of Settings,
 //! pinned or not, nor a tab window that held only them. The Saving tab still comes back.
 //!
 //! **Only where a launch hands the record to the window** (`Chats::begin_put_back` in the app),
 //! never in the record's own reading: a workspace rename reads and writes the record whole
-//! (`wscmd::rename`), moving an old Settings tab with its strip and leaving its key and title as
+//! (`wscmd::rename`), moving an old tab of Settings with its strip and leaving its key and title as
 //! they were (#10006).
 
 use super::Record;
@@ -23,7 +23,7 @@ fn is_settings(from: Option<&str>, view: &str) -> bool {
 }
 
 impl Record {
-    /// **This record as a launch puts it back**, with no Settings tab: each is taken out of the
+    /// **This record as a launch puts it back**, with no tab of Settings: each is taken out of the
     /// view tabs and out of every pane of the layout ([`Layout::without_settings`]).
     #[must_use]
     pub fn without_settings(mut self) -> Self {

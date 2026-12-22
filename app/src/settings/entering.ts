@@ -15,7 +15,7 @@ import { reveal } from "../ui/reveal";
 /**
  * **The keyboard goes into Settings on every way in** (#1206; the spec on #558, user story 32).
  * The palette's Settings…, `⌘,` and the app menu's, the quiet gears, a link from a doctor row
- * or a notice all open the Settings tab — or bring forward the one already open — and each
+ * or a notice all show Settings — or move it to that place where it already shows — and each
  * leaves the keyboard **on Settings' own heading** as it covers the window (#10000, spec #9987
  * story 81), or on the group nav's current group where Settings is drawn on its own. A level
  * picked on the level switcher, by click or key, is no way in: the keyboard stays on the
@@ -39,7 +39,7 @@ import { reveal } from "../ui/reveal";
  * whether its tab has the keyboard yet or not — so a tab drawn late never takes the keyboard
  * from where they went, and a surface they close after that hands it back as it always does.
  *
- * **Two Settings tabs of one level side by side** (#1292): the one in the window's focused pane
+ * **Two Settings views of one level side by side** (#1292): the one in the window's focused pane
  * — the one the way in brought forward — takes it; with neither focused, the first one opened.
  */
 

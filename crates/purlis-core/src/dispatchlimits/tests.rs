@@ -797,7 +797,7 @@ fn a_depth_of_nine_is_refused_as_a_setting_at_every_level() {
             &no_policy(),
         );
         assert_eq!(limits.depth, 3);
-        // And the Settings tab's save is refused for it.
+        // And Settings' save is refused for it.
         assert_eq!(refusals(text, FILE), read.refused);
     }
     // Eight is the most that is read.

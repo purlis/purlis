@@ -27,7 +27,7 @@ import { youGroups } from "./you";
 /** A level and the groups it holds, in the level's order. */
 export type LevelGroups = { level: Level; groups: readonly SettingsGroup[] };
 
-/** The levels a Settings tab offers (`SettingsTab`): You always, Project in a project, and
+/** The levels Settings offers (`SettingsTab`): You always, Project in a project, and
  *  Workspace about one of its workspaces. Persona has no groups yet. */
 export function offeredLevels(plane?: string, workspace?: string): Level[] {
   return LEVELS.map((one) => one.id).filter(

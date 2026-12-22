@@ -58,7 +58,7 @@ function Group() {
   );
 }
 
-/** The group on a settings page, as the Settings tab draws it. */
+/** The group on a settings page, as Settings draws it. */
 function Page() {
   return (
     <SettingsLayout

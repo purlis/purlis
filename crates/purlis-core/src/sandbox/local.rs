@@ -6,8 +6,8 @@
 //! with the sandbox and without it — the opt-out rate (ADR 0067 §7, V12) — and the project's
 //! hosts as this machine last told the person of them (#1341).
 //!
-//! **Local, and never sent** (ruling V78 d). The count is shown by `charter doctor` and the
-//! Settings tab, and nothing reads it for anything else.
+//! **Local, and never sent** (ruling V78 d). The count is shown by `charter doctor` and
+//! Settings, and nothing reads it for anything else.
 //!
 //! **Where (ADR 0093):** in the person's own config home,
 //! `~/.config/purlis/sandbox-grants/<clone key>.json` ([`path`]), **never in the project**. A

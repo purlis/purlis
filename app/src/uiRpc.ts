@@ -13807,7 +13807,7 @@ export type ProjectExpects = {
 	asked: boolean,
 };
 
-/**  One extension in one project, as the Settings tab draws it. */
+/**  One extension in one project, as Settings draws it. */
 export type ProjectExtension = {
 	id: string,
 	name: string,
@@ -13855,7 +13855,7 @@ export type ProjectExtensions = {
 	extensions: ProjectExtension[],
 	/**
 	 *  The ignore check's sentence while git would carry `charter.local.toml` and it sets an
-	 *  extension — the one the Settings tab says at the Project level — so the Extensions
+	 *  extension — the one Settings says at the Project level — so the Extensions
 	 *  group says why a value set there is not applied. The core's `Choices::local_left_out`.
 	 */
 	local_left_out: string | null,
@@ -13930,7 +13930,7 @@ export type ProjectSettings = {
 };
 
 /**
- *  A project's theme, as the Settings tab draws it —
+ *  A project's theme, as Settings draws it —
  *  `extension::project::theme::resolve`, shaped for the wire.
  */
 export type ProjectTheme = {
@@ -16459,7 +16459,7 @@ export type SavedRecord = {
 
 /**
  *  How far a save of the plane and of each repo goes in this project, and which file decided
- *  each key: what the Settings tab's Saving group says beside each control.
+ *  each key: what Settings' Saving group says beside each control.
  */
 export type SavingInForce = {
 	plane: PlaneInForce,
