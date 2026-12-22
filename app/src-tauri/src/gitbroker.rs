@@ -170,7 +170,13 @@ pub(crate) fn live_chats(held: &Held) -> Vec<purlis_core::piececlaim::Live> {
 /// than that.
 fn on_a_runner(held: &Held, chat: u32) -> Option<Answer> {
     let pool = crate::runnerdispatches::heard_from_a_pool(held, chat)?;
-    Some(Answer::No {
+    Some(refused_on_a_runner(&pool))
+}
+
+/// [`on_a_runner`]'s refusal, for a chat on pool `pool`. A push is the one ask the window takes
+/// for such a chat, from the branch it fetched from the runner (`crate::homepush`, #10175).
+pub(crate) fn refused_on_a_runner(pool: &str) -> Answer {
+    Answer::No {
         why: format!(
             "this chat runs on pool {pool}'s runner, and its git work is done there: purlis \
              makes no clone, branch folder or commit on the person's machine for it. The \
@@ -179,7 +185,7 @@ fn on_a_runner(held: &Held, chat: u32) -> Option<Answer> {
              window's. Nothing was run. Work in the chat's own branch folder, or ask the person \
              to update the pool; its branches come back here when its work is fetched"
         ),
-    })
+    }
 }
 
 /// Commits what `ask` names in the branch folder its chat stands in (#1055), or says why not.
@@ -251,7 +257,7 @@ fn no_route(cause: Option<purlis_core::forgelock::NoRoute>) -> String {
 /// person's. `found` is what [`crate::forgeroute::git_route`] said of the chat, and `cause` reads
 /// why a chat has none, asked only for that sentence.
 #[cfg(feature = "forge-wiring")]
-fn route_for(
+pub(crate) fn route_for(
     work: &GitWork,
     found: Option<std::io::Result<purlis_core::worktree::git::NetworkRoute>>,
     cause: &dyn Fn() -> Option<purlis_core::forgelock::NoRoute>,
@@ -277,8 +283,13 @@ fn route_for(
 
 /// Runs `ask` for its chat, or says why not.
 pub fn answer(held: &Held, ask: &GitAsk) -> Answer {
-    if let Some(no) = on_a_runner(held, ask.chat) {
-        return no;
+    // A chat on a pool's runner: a push its runner could not make is made from here, from the
+    // branch this machine fetched from it (#10175); any other git is refused.
+    if let Some(pool) = crate::runnerdispatches::heard_from_a_pool(held, ask.chat) {
+        return match ask.work {
+            GitWork::WorktreePush { .. } => crate::homepush::answer(held, ask, &pool),
+            _ => refused_on_a_runner(&pool),
+        };
     }
     let asker = match asker(held, ask.chat) {
         Ok(asker) => asker,

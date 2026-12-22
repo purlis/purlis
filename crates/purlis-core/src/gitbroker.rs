@@ -225,6 +225,36 @@ pub fn answer_telling(
     git::isolated(isolation, || isolated_answer(root, asker, ask, now))
 }
 
+/// **The push of a task on a pool's runner, made from this machine** (#10175): the runner's own
+/// push failed, and its host handed the ask on. `from` is the branch the task's dispatch record
+/// names, as this machine fetched it from the runner; the caller has matched the ask to that
+/// record. Run under `isolation`, which carries the chat's own forge route: the route made for
+/// it at its start, so the push has what the chat would have had here, and no more (ADR 0128,
+/// the ruling of 2026-12-21 on #10175).
+pub fn push_from_a_runner(
+    from: &crate::pieceupdate::FromARunner,
+    isolation: &git::Isolated,
+) -> Answered {
+    git::isolated(isolation, || {
+        let mut lines = Vec::new();
+        let reach = crate::pieceupdate::Reach {
+            hosts: None,
+            sandboxed_at: None,
+            for_a_chat: true,
+        };
+        let (code, sent) =
+            crate::pieceupdate::push_from_a_runner(from, &reach, &mut |line| lines.push(line));
+        Answered {
+            answer: Answer::Said {
+                lines: fitted(lines, SAID_AT_MOST),
+                code,
+            },
+            needs: None,
+            pushed: sent.filter(|_| code == 0),
+        }
+    })
+}
+
 fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestamp) -> Answered {
     let no = |why: String| Answered::from(Answer::No { why });
     let mut needs = None;
