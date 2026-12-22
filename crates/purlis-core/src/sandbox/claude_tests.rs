@@ -1070,6 +1070,11 @@ fn a_claude_code_chats_ssh_route_runs_the_purlis_beside_the_app_as_its_proxy() {
 /// class as it is, every other character as itself. Matched in either case, as macOS's volumes
 /// fold names.
 fn glob_matches(glob: &str, path: &str) -> bool {
+    glob_regex(glob).is_match(path)
+}
+
+/// `glob` as the regex [`glob_matches`] reads it by, for a test that asks it of many paths.
+fn glob_regex(glob: &str) -> regex::Regex {
     let mut regex = String::from("(?i)^");
     let chars: Vec<char> = glob.chars().collect();
     let mut at = 0;
@@ -1100,7 +1105,7 @@ fn glob_matches(glob: &str, path: &str) -> bool {
         }
     }
     regex.push('$');
-    regex::Regex::new(&regex).expect("a regex").is_match(path)
+    regex::Regex::new(&regex).expect("a regex")
 }
 
 /// Round 6 of #7105: no wrap covers a Claude Code chat on macOS, so its own settings hold the
@@ -1206,10 +1211,10 @@ fn listed(settings: &claude::Settings, key: &str) -> Vec<String> {
 
 /// Whether one of `globs` holds `path`: matches it, or a folder above it, since Claude Code's
 /// sandbox holds all that is below what an entry names.
-fn holds(globs: &[String], path: &std::path::Path) -> bool {
+fn holds(globs: &[regex::Regex], path: &std::path::Path) -> bool {
     path.ancestors().any(|at| {
         let at = at.display().to_string();
-        globs.iter().any(|glob| glob_matches(glob, &at))
+        globs.iter().any(|glob| glob.is_match(&at))
     })
 }
 
@@ -1260,14 +1265,26 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
         let before = compiled.reporting_on(Some(&root.join(".purlis/app/hooks.sock")));
         let after = before.spooling_reads_here(Some(&own));
         let (had, has) = (listed(&before, "denyWrite"), listed(&after, "denyWrite"));
+        let read = |globs: &[String]| {
+            globs
+                .iter()
+                .map(|glob| glob_regex(glob))
+                .collect::<Vec<_>>()
+        };
+        let (held_before, held_after) = (read(&had), read(&has));
 
         // A chat with no folder is denied the spool whole, and one with a folder writes there.
         let line = own.join("00000000000000000001.json");
-        assert!(holds(&had, &own) && holds(&had, &line), "{level:?}");
+        assert!(
+            holds(&held_before, &own) && holds(&held_before, &line),
+            "{level:?}"
+        );
         for open in [&own, &line] {
-            let held = has
+            let held = held_after
                 .iter()
-                .find(|one| holds(std::slice::from_ref(*one), open));
+                .zip(&has)
+                .find(|(regex, _)| holds(std::slice::from_ref(*regex), open))
+                .map(|(_, glob)| glob);
             assert_eq!(held, None, "{level:?}: {}", open.display());
         }
 
@@ -1297,7 +1314,11 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
                 project.file_name().expect("its key").to_string_lossy()
             )),
         ] {
-            assert!(holds(&has, &shut), "{level:?}: {} is open", shut.display());
+            assert!(
+                holds(&held_after, &shut),
+                "{level:?}: {} is open",
+                shut.display()
+            );
         }
         // And so does every other path that was, the project's state folder first.
         for shut in [
@@ -1309,13 +1330,13 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
         ] {
             let shut = root.join(shut);
             assert_eq!(
-                holds(&had, &shut),
-                holds(&has, &shut),
+                holds(&held_before, &shut),
+                holds(&held_after, &shut),
                 "{level:?}: {}",
                 shut.display()
             );
         }
-        assert!(holds(&has, &root.join(".purlis/vaults/ops.json")));
+        assert!(holds(&held_after, &root.join(".purlis/vaults/ops.json")));
         for gone in had.iter().filter(|one| !has.contains(one)) {
             assert!(
                 claude::uncased(gone).ends_with(&*spool.display().to_string()),
@@ -1336,7 +1357,10 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
                 "{level:?} {key}: {gained:?}"
             );
         }
-        assert!(holds(&listed(&after, "denyRead"), &other), "{level:?}");
+        assert!(
+            holds(&read(&listed(&after, "denyRead")), &other),
+            "{level:?}"
+        );
         assert_eq!(after.deny, before.deny, "{level:?}");
         let mut rest = after.sandbox.clone();
         let mut was = before.sandbox.clone();

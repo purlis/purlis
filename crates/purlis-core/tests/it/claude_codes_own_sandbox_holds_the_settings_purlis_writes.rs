@@ -788,8 +788,8 @@ fn a_chat_at_the_floor_makes_its_tools_folders_in_a_bare_home() {
 #[cfg(unix)]
 #[test]
 fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_sandbox() {
-    use purlis_core::secrets::readherespool;
     purlis_core::unsteered!();
+    use purlis_core::secrets::readherespool;
     if !its_own_sandbox_runs_here() {
         return;
     }
