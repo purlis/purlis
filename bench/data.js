@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797943200904,
+  "lastUpdate": 1797948330255,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83874,6 +83874,48 @@ window.BENCHMARK_DATA = {
             "value": 100.9964665,
             "unit": "ms",
             "extra": "median of 5 runs: 100.289, 100.644, 100.996, 101.490, 101.547 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d41f265be5f8c2d9d97a7992842558111feef1dc",
+          "message": "Each press and each start decides a persona's tools by line (#10208) (#10227)\n\n* Tests: a start's lines by their answer here, the one Allow under a hosts lock, an unlisted line's row\n\nA start from a desktop decides each tool line by its answer on this machine\nfirst. The one Allow under a policy that locks the hosts leaves their kept\nAllow. A kept answer for a line that is not listed now has a row in the\nAllowed list, revoked by the line's name.\n\nRefs #10208\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* A start from a desktop decides a persona's tools one line at a time\n\nA line answered on the machine that starts the chat keeps that answer. One\nwith no answer there is armed where the desktop's word names it. Both words a\nstart carries are taken from one read of what is allowed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* The Notice's Allow, Always and Undo carry the lines they are of\n\nThe one Allow sends back what waited as it was shown, the hosts and each tool\nline by its digest, and allows those alone. Always allows the line it wrote.\nUndo takes its line out and every other line keeps its own answer. Hosts a\npolicy locks out keep their Allow as it was kept.\n\nCloses #10208\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* Revoke by name, and the Allowed list shows answers kept for unlisted lines\n\nRevoke takes back the answer kept for a persona's tool line by the line's\nname, listed now or not. The Allowed list shows each such answer with Remove.\nRecords the per-line rules as an amendment to ADR 0067.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* Tests: a start's lines without a forge's CLI, and an unlisted line by a persona the file does not list\n\nA forge's CLI takes no value from a vault whatever is allowed (ADR 0128), and\nmode = \"off\" keeps a persona's lines listed, so both tests set up what they\nare about. The changelog and the amendment name the same cases.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* Tests: a kept refusal, a line undone and written again, hosts allowed before lines\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* A refusal is of its line for good, and Undo takes back its line's Allow\n\nA Refuse is kept while its line is not listed as it was. A desktop's word is\ntaken where the answers kept here read. The same line written again after an\nUndo waits. A press on tool lines under a policy that locks the hosts leaves\nthe hosts' Allow as kept, in the shape before lines too.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T13:19:16Z",
+          "tree_id": "25939fc10cd3f6f224b5ac3a68bf17c07d85378a",
+          "url": "https://github.com/purlis/purlis/commit/d41f265be5f8c2d9d97a7992842558111feef1dc"
+        },
+        "date": 1797948311905,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.372259,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.344, 0.365, 0.372, 0.376, 0.386 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.459274,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.313, 16.370, 16.459, 16.474, 16.520 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5295125,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.685, 100.893, 101.530, 101.664, 102.089 ms"
           }
         ]
       }
