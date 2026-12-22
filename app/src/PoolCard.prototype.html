@@ -1,0 +1,2212 @@
+<!doctype html>
+<html lang="en" data-appearance="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PROTOTYPE: pool card (#10240, #10241)</title>
+<!--
+  PROTOTYPE, throwaway, never merged (docs/building-ui.md §1). Copyright 2026 Purlis, Apache-2.0.
+
+  The question: what should a pool's card in Settings › This machine › Pools look like (#10240),
+  and how does it show a runner change while it runs and after it ends (#10241)?
+
+  Four variants of the card, on one page:   ?variant=A|B|C|D
+  each in every state:                      &state=healthy|older|changing|done|failed|held|signedout|cluster|all
+  in either appearance:                     &appearance=dark|light
+
+  To run it: open this file in a browser. No install, no server. ← and → change the variant.
+  Nothing is real: data is made up and held in memory. Change, Save, Update, Try again, Sign in and
+  the folds work; Open setup, Add, Bring here, Go to chat and Check sign-ins are only drawn.
+
+  The first <style> is the app's own: Purlis's tokens (dark, light) and the component families' CSS,
+  copied from app/src. The second <style> only places things. The script draws the families' parts
+  (data-scope, data-part) by hand, as this file has no React.
+-->
+<style>/*@@APP@@*/
+/* Copied from app/src by hand for this prototype; never edited here. */
+@layer theme, base, components, parts;
+@layer theme {
+:root {
+--font-ui: ui-sans-serif, Inter, Avenir, Helvetica, Arial, sans-serif;
+font-family: var(--font-ui);
+font-size: 14px;
+--space-0: 0;
+--space-1: calc(2rem / 14);
+--space-2: calc(4rem / 14);
+--space-3: calc(6rem / 14);
+--space-4: calc(8rem / 14);
+--space-5: calc(12rem / 14);
+--space-6: calc(16rem / 14);
+--space-7: calc(24rem / 14);
+--space-8: calc(32rem / 14);
+--font-size-2xs: calc(10rem / 14);
+--font-size-xs: calc(11rem / 14);
+--font-size-sm: calc(12rem / 14);
+--font-size-md: calc(13rem / 14);
+--font-size-base: 1rem;
+--font-size-lg: calc(16rem / 14);
+--font-size-xl: calc(20rem / 14);
+--font-size-2xl: calc(26rem / 14);
+--font-weight-regular: 400;
+--font-weight-medium: 500;
+--font-weight-strong: 600;
+--line-height-tight: 1.2;
+--line-height-body: 1.4;
+--font-mono: ui-monospace, Menlo, Consolas, monospace;
+--radius-sm: 3px;
+--radius-md: 4px;
+--radius-control: 4px;
+--radius-lg: 6px;
+--radius-xl: 8px;
+--radius-full: 9999px;
+--size-control: 2rem;
+--size-chrome: 1.5rem;
+--window-gutter: 0px;
+--panel-corner-radius: 0px;
+--panel-border-width: 1px;
+--separator-width: 1px;
+--focus-ring-width: 2px;
+--focus-ring-offset: 2px;
+--focus-ring-inset: -2px;
+--pane-border-width: 1px;
+--elevation-raised: 0 calc(2rem / 14) calc(8rem / 14) var(--overlay-shadow);
+--elevation-overlay: 0 calc(8rem / 14) calc(24rem / 14) var(--overlay-shadow);
+}
+:root[data-appearance="dark"] { color-scheme: dark;
+--accent-base: #a99cf0;
+--accent-fill: #6d58bb;
+--accent-fill-edge: #00000000;
+--accent-fill-hover: #745fc3;
+--accent-fill-text: #ffffff;
+--accent-surface: #292735;
+--accent-text: #c3baf5;
+--accent-wash: #a99cf024;
+--accent-wash-hover: #a99cf03a;
+--attention-surface: #2c2924;
+--attention-text: #f3dcb4;
+--border-control: #00000000;
+--border-input: #74727f;
+--border-strong: #55535f;
+--border-subtle: #2f2f37;
+--caret: #a99cf0;
+--chart-1: #a99cf0;
+--chart-2: #92c4f2;
+--chart-3: #efac98;
+--chart-4: #c6b3ee;
+--chart-5: #eea8b7;
+--chart-6: #cfbf80;
+--chart-7: #acca91;
+--chart-8: #f0aaa3;
+--control-aimed: #27272e;
+--control-base: #24242a;
+--control-count: #2a2a31;
+--control-hover: #2a2a31;
+--danger-base: #f0a9a8;
+--danger-surface: #352b2f;
+--danger-text: #ffdcdb;
+--danger-wash: #f0a9a81f;
+--diff-deleted: #f0a9a81f;
+--diff-deleted-text: #f0a9a82d;
+--diff-inserted: #8fc79a1f;
+--diff-inserted-text: #8fc79a2e;
+--focus-ring: #a99cf0;
+--icon-blue: #92c4f2;
+--icon-folder: #a09eab;
+--icon-green: #acca91;
+--icon-grey: #a09eab;
+--icon-motive: #e6e4ec;
+--icon-orange: #efac98;
+--icon-pink: #eea8b7;
+--icon-purple: #c6b3ee;
+--icon-red: #f0aaa3;
+--icon-teal: #7cd1c6;
+--icon-yellow: #cfbf80;
+--layer-chat: #1d1d22;
+--layer-divider: #2f2f37;
+--layer-project: #17171b;
+--layer-selected: #24242a;
+--layer-workspace: #17171b;
+--list-selected: #2a2936;
+--list-selected-edge: #a99cf0;
+--markdown-code: #e6e4ec;
+--markdown-code-block: #e6e4ec;
+--markdown-heading: #e6e4ec;
+--markdown-link: #b3a8f2;
+--markdown-quote: #e6e4ec;
+--needs-you-base: #f0aaa5;
+--needs-you-count: #f0aaa5;
+--needs-you-count-text: #17171b;
+--needs-you-text: #17171b;
+--overlay-scrim: #0000008c;
+--overlay-shadow: #00000099;
+--placeholder: #91909d;
+--scrollbar-thumb: #e6e4ec33;
+--scrollbar-track: #00000000;
+--selection-background: #a99cf055;
+--selection-text: #e6e4ec;
+--state-failed: #f0aaa2;
+--state-running: #9ec1f5;
+--state-success: #8fc79a;
+--state-unreadable: #ebb08c;
+--state-waiting: #e5c08a;
+--state-waiting-glow: #e5c08a59;
+--surface-base: #17171b;
+--surface-deep: #141417;
+--surface-hover: #2a2a31;
+--surface-overlay: #24242a;
+--surface-raised: #1d1d22;
+--surface-sunken: #17171b;
+--syntax-attribute: #c3baf5;
+--syntax-comment: #c9c7d2;
+--syntax-constant: #e5c08a;
+--syntax-function: #99c2f4;
+--syntax-heading: #f0aaa3;
+--syntax-invalid: #fbb4ac;
+--syntax-keyword: #c8b2ed;
+--syntax-number: #e5c08a;
+--syntax-operator: #e6e4ec;
+--syntax-property: #c3baf5;
+--syntax-punctuation: #c9c7d2;
+--syntax-string: #9fcfa8;
+--syntax-tag: #f0aaa3;
+--syntax-type: #79cfd6;
+--syntax-variable: #e6e4ec;
+--tab-active: #202026;
+--terminal-ansi-black: #55535f;
+--terminal-ansi-blue: #99c2f4;
+--terminal-ansi-bright-black: #77757f;
+--terminal-ansi-bright-blue: #9ccffd;
+--terminal-ansi-bright-cyan: #83d9e0;
+--terminal-ansi-bright-green: #9fcfa8;
+--terminal-ansi-bright-magenta: #d6bbf5;
+--terminal-ansi-bright-red: #fbb4ac;
+--terminal-ansi-bright-white: #e6e4ec;
+--terminal-ansi-bright-yellow: #e2c589;
+--terminal-ansi-cyan: #79cfd6;
+--terminal-ansi-green: #8fc79a;
+--terminal-ansi-magenta: #c8b2ed;
+--terminal-ansi-red: #f0aaa3;
+--terminal-ansi-white: #c9c7d2;
+--terminal-ansi-yellow: #e5c08a;
+--terminal-background: #202026;
+--terminal-cursor: #e6e4ec;
+--terminal-cursor-accent: #202026;
+--terminal-faint: #91909d;
+--terminal-find-match: #3c3634;
+--terminal-find-match-active: #574d42;
+--terminal-foreground: #e6e4ec;
+--terminal-scrollbar: #e6e4ec33;
+--terminal-scrollbar-active: #e6e4ec80;
+--terminal-scrollbar-hover: #e6e4ec66;
+--terminal-selection: #a99cf055;
+--terminal-selection-foreground: platform;
+--terminal-selection-inactive: #a99cf055;
+--text-faint: #74727f;
+--text-muted: #a09eab;
+--text-primary: #e6e4ec;
+--text-quiet: #91909d;
+--text-secondary: #c9c7d2;
+--tree-guide: #55535f;
+--wash-warning: #e5c08a1f;
+--window-background: #121215;
+}
+:root[data-appearance="light"] { color-scheme: light;
+--accent-base: #554691;
+--accent-fill: #6d58bb;
+--accent-fill-edge: #00000000;
+--accent-fill-hover: #745fc3;
+--accent-fill-text: #ffffff;
+--accent-surface: #dedcef;
+--accent-text: #403667;
+--accent-wash: #7507ff24;
+--accent-wash-hover: #7507ff3a;
+--attention-surface: #e2ded7;
+--attention-text: #372501;
+--border-control: #00000000;
+--border-input: #82808d;
+--border-strong: #a9a7b5;
+--border-subtle: #d5d5df;
+--caret: #554691;
+--chart-1: #554691;
+--chart-2: #15466d;
+--chart-3: #683020;
+--chart-4: #493769;
+--chart-5: #672d3d;
+--chart-6: #4f4101;
+--chart-7: #334b16;
+--chart-8: #682e2b;
+--control-aimed: #dfe0e9;
+--control-base: #e4e4ec;
+--control-count: #dbdce5;
+--control-hover: #dbdce5;
+--danger-base: #682e30;
+--danger-surface: #e1d4d9;
+--danger-text: #351c1c;
+--danger-wash: #fd04441f;
+--diff-deleted: #fd04441f;
+--diff-deleted-text: #682e302d;
+--diff-inserted: #01fd781f;
+--diff-inserted-text: #20562f2e;
+--focus-ring: #554691;
+--icon-blue: #15466d;
+--icon-folder: #5d5b67;
+--icon-green: #334b16;
+--icon-grey: #5d5b67;
+--icon-motive: #252329;
+--icon-orange: #683020;
+--icon-pink: #672d3d;
+--icon-purple: #493769;
+--icon-red: #682e2b;
+--icon-teal: #014e47;
+--icon-yellow: #4f4101;
+--layer-chat: #eeeef5;
+--layer-divider: #d5d5df;
+--layer-project: #f7f7fd;
+--layer-selected: #e4e4ec;
+--layer-workspace: #f7f7fd;
+--list-selected: #dbdbec;
+--list-selected-edge: #554691;
+--markdown-code: #252329;
+--markdown-code-block: #252329;
+--markdown-heading: #252329;
+--markdown-link: #4d3f80;
+--markdown-quote: #252329;
+--needs-you-base: #682e2c;
+--needs-you-count: #682e2c;
+--needs-you-count-text: #f7f7fd;
+--needs-you-text: #f7f7fd;
+--overlay-scrim: #0000008c;
+--overlay-shadow: #00000099;
+--placeholder: #61606c;
+--scrollbar-thumb: #25232933;
+--scrollbar-track: #00000000;
+--selection-background: #55469155;
+--selection-text: #252329;
+--state-failed: #682f2a;
+--state-running: #25426e;
+--state-success: #20562f;
+--state-unreadable: #653410;
+--state-waiting: #523601;
+--state-waiting-glow: #fdb00559;
+--surface-base: #f7f7fd;
+--surface-deep: #fcfcff;
+--surface-hover: #dbdce5;
+--surface-overlay: #e4e4ec;
+--surface-raised: #eeeef5;
+--surface-sunken: #f7f7fd;
+--syntax-attribute: #403667;
+--syntax-comment: #3b3942;
+--syntax-constant: #523601;
+--syntax-function: #1f446e;
+--syntax-heading: #682e2b;
+--syntax-invalid: #5f2622;
+--syntax-keyword: #4b3668;
+--syntax-number: #523601;
+--syntax-operator: #252329;
+--syntax-property: #403667;
+--syntax-punctuation: #3b3942;
+--syntax-string: #1f4b2b;
+--syntax-tag: #682e2b;
+--syntax-type: #024c51;
+--syntax-variable: #252329;
+--tab-active: #e9e9f2;
+--terminal-ansi-black: #a9a7b5;
+--terminal-ansi-blue: #1f446e;
+--terminal-ansi-bright-black: #85838d;
+--terminal-ansi-bright-blue: #083d63;
+--terminal-ansi-bright-cyan: #024348;
+--terminal-ansi-bright-green: #1f4b2b;
+--terminal-ansi-bright-magenta: #452d5d;
+--terminal-ansi-bright-red: #5f2622;
+--terminal-ansi-bright-white: #252329;
+--terminal-ansi-bright-yellow: #4b3701;
+--terminal-ansi-cyan: #024c51;
+--terminal-ansi-green: #20562f;
+--terminal-ansi-magenta: #4b3668;
+--terminal-ansi-red: #682e2b;
+--terminal-ansi-white: #3b3942;
+--terminal-ansi-yellow: #523601;
+--terminal-background: #e9e9f2;
+--terminal-cursor: #252329;
+--terminal-cursor-accent: #e9e9f2;
+--terminal-faint: #676672;
+--terminal-find-match: #d2cac8;
+--terminal-find-match-active: #b9aea1;
+--terminal-foreground: #252329;
+--terminal-scrollbar: #25232933;
+--terminal-scrollbar-active: #25232980;
+--terminal-scrollbar-hover: #25232966;
+--terminal-selection: #55469155;
+--terminal-selection-foreground: platform;
+--terminal-selection-inactive: #55469155;
+--text-faint: #7c7a87;
+--text-muted: #5d5b67;
+--text-primary: #252329;
+--text-quiet: #61606c;
+--text-secondary: #3b3942;
+--tree-guide: #a9a7b5;
+--wash-warning: #fdb0051f;
+--window-background: #ffffff;
+}
+:root {
+--elevation-overlay: 0 calc(8rem / 14) calc(24rem / 14) var(--overlay-shadow);
+--elevation-raised: 0 0 0 var(--overlay-shadow);
+--focus-ring-inset: -2px;
+--focus-ring-offset: 2px;
+--focus-ring-width: 2px;
+--font-size-2xl: calc(26rem / 14);
+--font-size-2xs: calc(10rem / 14);
+--font-size-base: calc(13rem / 14);
+--font-size-lg: calc(15rem / 14);
+--font-size-md: calc(13rem / 14);
+--font-size-sm: calc(12rem / 14);
+--font-size-xl: calc(18rem / 14);
+--font-size-xs: calc(11rem / 14);
+--font-weight-medium: 500;
+--font-weight-regular: 400;
+--font-weight-strong: 600;
+--line-height-body: 1.55;
+--line-height-tight: 1.2;
+--pane-border-width: 0px;
+--panel-border-width: 0px;
+--panel-corner-radius: 12px;
+--radius-control: 8px;
+--radius-full: 9999px;
+--radius-lg: 10px;
+--radius-md: 7px;
+--radius-sm: 7px;
+--radius-xl: 12px;
+--separator-width: 1px;
+--size-chrome: calc(24rem / 14);
+--size-control: 2rem;
+--space-0: 0;
+--space-1: calc(2rem / 14);
+--space-2: calc(4rem / 14);
+--space-3: calc(6rem / 14);
+--space-4: calc(8rem / 14);
+--space-5: calc(12rem / 14);
+--space-6: calc(16rem / 14);
+--space-7: calc(24rem / 14);
+--space-8: calc(32rem / 14);
+--window-gutter: 8px;
+--motion-duration-breathe: 1600ms;
+--motion-duration-enter: 160ms;
+--motion-duration-leave: 200ms;
+--motion-duration-open: 240ms;
+--motion-duration-quick: 150ms;
+--motion-duration-reveal: 220ms;
+--motion-duration-settle: 280ms;
+--motion-duration-slide: 260ms;
+--motion-duration-spin: 900ms;
+--motion-duration-swap: 180ms;
+--motion-easing-breathe: cubic-bezier(0.4, 0, 0.6, 1);
+--motion-easing-enter: cubic-bezier(0.22, 0.8, 0.24, 1);
+--motion-easing-standard: cubic-bezier(0.22, 0.8, 0.24, 1);
+--motion-easing-steady: cubic-bezier(0, 0, 1, 1);
+line-height: var(--line-height-body); color: var(--text-primary); -webkit-font-smoothing: antialiased; }
+}
+@layer base {
+:where(button, input, select, textarea) {
+font: inherit;
+letter-spacing: inherit;
+margin: 0;
+}
+:where(button, input, select, textarea):where(:not([class]), [class=""]):where(
+:not(
+[type="checkbox"],
+[type="radio"],
+[type="range"],
+[type="color"],
+[type="file"],
+[type="hidden"]
+)
+) {
+appearance: none;
+padding-block: var(--space-1);
+padding-inline: var(--space-4);
+border: 1px solid var(--border-strong);
+border-radius: var(--radius-md);
+color: var(--text-primary);
+background-color: var(--surface-sunken);
+}
+@supports (block-size: 1lh) {
+:where(button, input, select):where(:not([class]), [class=""]):where(
+:not(
+[type="checkbox"],
+[type="radio"],
+[type="range"],
+[type="color"],
+[type="file"],
+[type="hidden"]
+)
+) {
+padding-block: calc((var(--size-control) - 1lh) / 2 - 1px);
+}
+}
+:where(button):where(:not([class]), [class=""]) {
+color: var(--text-primary);
+background-color: var(--control-base);
+cursor: default;
+}
+:where(button):where(:not([class]), [class=""]):where(:hover:not(:disabled)) {
+background-color: var(--control-hover);
+}
+:where(textarea):where(:not([class]), [class=""]) {
+inline-size: 100%;
+min-block-size: calc(var(--size-control) * 3);
+resize: vertical;
+}
+:where(select):where(:not([class]), [class=""]) {
+padding-inline-end: var(--space-7);
+background-image:
+linear-gradient(45deg, transparent 50%, currentcolor 50%),
+linear-gradient(135deg, currentcolor 50%, transparent 50%);
+background-position:
+calc(100% - var(--space-5)) 50%,
+calc(100% - var(--space-4)) 50%;
+background-size: var(--space-2) var(--space-2);
+background-repeat: no-repeat;
+}
+:where(button, input, select, textarea):where(:not([class]), [class=""]):where(:disabled) {
+opacity: 0.5;
+}
+:where(button, input, select, textarea):where(:not([class]), [class=""]):where(:focus-visible) {
+outline: var(--focus-ring-width) solid var(--focus-ring);
+outline-offset: var(--focus-ring-offset);
+}
+:where(:root.theme-crossfade, :root.theme-crossfade *) {
+transition-property: color, background-color, border-color, outline-color, fill, stroke;
+transition-duration: var(--motion-duration-enter);
+transition-timing-function: var(--motion-easing-standard);
+}
+}
+@layer components {
+[data-scope="button"][data-part="root"] {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+gap: var(--space-2);
+box-sizing: border-box;
+block-size: var(--size-control);
+padding-block: 0;
+padding-inline: var(--space-4);
+border: 1px solid var(--border-control);
+border-radius: var(--radius-control);
+color: var(--text-primary);
+background-color: var(--control-base);
+font: inherit;
+font-size: var(--font-size-base);
+line-height: 1;
+white-space: nowrap;
+cursor: default;
+appearance: none;
+}
+[data-scope="button"][data-part="root"][data-open]:not([data-disabled]),
+[data-scope="button"][data-part="root"][data-hovered]:not([data-disabled]) {
+background-color: var(--control-hover);
+}
+[data-scope="button"][data-part="label"] {
+min-inline-size: 0;
+}
+[data-scope="button"][data-part="icon"] {
+display: inline-flex;
+flex: none;
+}
+[data-scope="button"][data-part="shortcut"] {
+flex: none;
+font-family: var(--font-mono);
+font-size: var(--font-size-xs);
+}
+[data-scope="button"][data-part="shortcut"]::before {
+content: attr(data-key);
+}
+[data-scope="button"][data-part="shortcut"][data-off] {
+visibility: hidden;
+}
+[data-scope="button"][data-part="root"][data-variant="primary"] {
+border-color: var(--accent-fill-edge);
+color: var(--accent-fill-text);
+background-color: var(--accent-fill);
+}
+[data-scope="button"][data-part="root"][data-variant="primary"][data-open]:not([data-disabled]),
+[data-scope="button"][data-part="root"][data-variant="primary"][data-hovered]:not([data-disabled]) {
+background-color: var(--accent-fill-hover);
+}
+[data-scope="button"][data-part="root"][data-variant="ghost"] {
+border-color: transparent;
+color: var(--text-primary);
+background-color: transparent;
+}
+[data-scope="button"][data-part="root"][data-variant="ghost"][data-open]:not([data-disabled]),
+[data-scope="button"][data-part="root"][data-variant="ghost"][data-hovered]:not([data-disabled]) {
+background-color: var(--surface-hover);
+}
+[data-scope="button"][data-part="root"][data-variant="quiet"] {
+border-color: transparent;
+color: var(--text-quiet);
+background-color: transparent;
+}
+[data-scope="button"][data-part="root"][data-variant="quiet"][data-open]:not([data-disabled]),
+[data-scope="button"][data-part="root"][data-variant="quiet"][data-hovered]:not([data-disabled]) {
+color: var(--text-primary);
+background-color: var(--surface-hover);
+}
+[data-scope="button"][data-part="root"][data-variant="danger"] {
+color: var(--danger-base);
+background-color: var(--control-base);
+}
+[data-scope="button"][data-part="root"][data-variant="danger"][data-open]:not([data-disabled]),
+[data-scope="button"][data-part="root"][data-variant="danger"][data-hovered]:not([data-disabled]) {
+background-color: var(--danger-surface);
+}
+[data-scope="button"][data-part="root"][data-variant="grants"] {
+border-color: var(--accent-base);
+}
+[data-scope="button"][data-part="root"][data-variant="soft-accent"] {
+border-color: transparent;
+color: var(--text-primary);
+background-color: var(--accent-surface);
+}
+[data-scope="button"][data-part="root"][data-variant="soft-accent"][data-open]:not([data-disabled]),
+[data-scope="button"][data-part="root"][data-variant="soft-accent"][data-hovered]:not(
+[data-disabled]
+) {
+background-color: var(--list-selected);
+}
+[data-scope="button"][data-part="root"][data-variant="warning-soft"] {
+border-color: transparent;
+color: var(--state-waiting);
+background-color: var(--control-base);
+}
+[data-scope="button"][data-part="root"][data-variant="warning-soft"][data-open]:not(
+[data-disabled]
+),
+[data-scope="button"][data-part="root"][data-variant="warning-soft"][data-hovered]:not(
+[data-disabled]
+) {
+background-color: var(--control-hover);
+}
+[data-scope="button"][data-part="root"][data-variant="link"] {
+border-color: transparent;
+color: var(--markdown-link);
+background-color: transparent;
+padding-inline: 0;
+}
+[data-scope="button"][data-part="root"][data-variant="link"]:is(
+[data-hovered],
+[data-focus-visible],
+[data-open]
+) {
+text-decoration: underline;
+}
+[data-scope="button"][data-part="root"][data-variant="quiet-link"] {
+border-color: transparent;
+color: var(--text-quiet);
+background-color: transparent;
+padding-inline: 0;
+}
+[data-scope="button"][data-part="root"][data-variant="quiet-link"][data-open]:not([data-disabled]),
+[data-scope="button"][data-part="root"][data-variant="quiet-link"][data-hovered]:not([data-disabled]) {
+color: var(--text-primary);
+background-color: transparent;
+text-decoration: underline;
+}
+[data-scope="button"][data-part="root"][data-variant="quiet-link"][data-focus-visible] {
+color: var(--text-primary);
+text-decoration: underline;
+}
+[data-scope="button"][data-part="root"][data-selected] {
+border-color: var(--accent-base);
+background-color: var(--accent-surface);
+}
+[data-scope="button"][data-part="root"][data-selected][data-open]:not([data-disabled]),
+[data-scope="button"][data-part="root"][data-selected][data-hovered]:not([data-disabled]) {
+background-color: var(--tab-active);
+}
+[data-scope="button"][data-part="root"][data-disabled] {
+color: var(--text-faint);
+}
+[data-scope="button"][data-part="root"][aria-busy="true"] {
+cursor: progress;
+}
+[data-scope="button"][data-part="root"][data-focus-visible] {
+outline: var(--focus-ring-width) solid var(--focus-ring);
+outline-offset: var(--focus-ring-offset);
+}
+[data-scope="button"][data-part="root"][data-size="sm"] {
+block-size: max(24px, var(--size-chrome), var(--space-7));
+padding-inline: var(--space-3);
+gap: var(--space-1);
+font-size: var(--font-size-sm);
+}
+[data-scope="button"][data-part="root"][data-size="lg"] {
+block-size: calc(var(--size-control) + var(--space-2));
+padding-inline: var(--space-5);
+}
+[data-scope="button"][data-part="root"][data-size="touch"] {
+block-size: auto;
+min-block-size: max(44px, var(--size-control));
+min-inline-size: 44px;
+padding-block: var(--space-2);
+padding-inline: var(--space-5);
+line-height: var(--line-height-tight);
+white-space: normal;
+overflow-wrap: anywhere;
+}
+[data-scope="button"][data-part="root"][data-variant="link"][data-size] {
+block-size: auto;
+padding: 0;
+font-size: inherit;
+line-height: inherit;
+}
+[data-scope="button"][data-part="root"][data-inline][data-size] {
+display: inline-block;
+overflow: hidden;
+block-size: auto;
+padding: 0;
+border-width: 0;
+font-size: inherit;
+line-height: inherit;
+text-overflow: ellipsis;
+}
+[data-scope="button"][data-part="root"][data-inline][data-variant="warning-soft"] {
+background-color: transparent;
+}
+[data-scope="button"][data-part="root"][data-icon-only][data-variant="warning-soft"]:not(
+[data-hovered],
+[data-open]
+) {
+background-color: transparent;
+}
+[data-scope="button"][data-part="root"][data-inline]:is(
+[data-hovered],
+[data-focus-visible],
+[data-open]
+):not([data-disabled]) {
+color: var(--text-primary);
+background-color: transparent;
+text-decoration: underline;
+}
+[data-scope="button"][data-part="root"][data-icon-only] {
+padding-inline: 0;
+aspect-ratio: 1;
+}
+[data-scope="button-row"] {
+display: flex;
+align-items: center;
+gap: var(--space-2) var(--space-3);
+min-inline-size: 0;
+}
+[data-scope="button-row"][data-wraps] {
+flex-wrap: wrap;
+}
+[data-scope="button-row"][data-wraps] > [data-scope="button"][data-part="root"] {
+flex: none;
+max-inline-size: 100%;
+block-size: auto;
+min-block-size: var(--size-control);
+white-space: normal;
+overflow-wrap: anywhere;
+line-height: inherit;
+}
+[data-scope="button-row"][data-wraps][data-size="sm"] > [data-scope="button"][data-part="root"] {
+min-block-size: max(24px, var(--size-chrome), var(--space-7));
+}
+[data-scope="button-row"][data-wraps][data-size="lg"] > [data-scope="button"][data-part="root"] {
+min-block-size: calc(var(--size-control) + var(--space-2));
+}
+[data-scope="button-row"][data-wraps][data-size="touch"] > [data-scope="button"][data-part="root"] {
+min-block-size: max(44px, var(--size-control));
+}
+:is([data-scope="checkbox"], [data-scope="radio"], [data-scope="switch"])[data-part="root"]:not(
+:has([data-part="label"]:not(:empty), [data-part="description"])
+)
+> :is([data-part="box"], [data-part="mark"], [data-part="track"]) {
+position: relative;
+}
+:is([data-scope="checkbox"], [data-scope="radio"], [data-scope="switch"])[data-part="root"]:not(
+:has([data-part="label"]:not(:empty), [data-part="description"])
+)
+> :is([data-part="box"], [data-part="mark"], [data-part="track"])::before {
+content: "";
+position: absolute;
+inset-block-start: 50%;
+inset-inline-start: 50%;
+inline-size: max(100%, 24px);
+block-size: max(100%, 24px);
+translate: -50% -50%;
+}
+:is([data-scope="checkbox"], [data-scope="radio"], [data-scope="switch"])[data-part="root"]:not(
+:has([data-part="label"]:not(:empty), [data-part="description"])
+)
+> :is([data-part="box"], [data-part="mark"], [data-part="track"]):dir(rtl)::before {
+translate: 50% -50%;
+}
+[data-scope="checkbox"][data-part="root"] {
+display: inline-grid;
+grid-template-columns: auto minmax(0, 1fr);
+align-items: center;
+gap: 0 var(--space-4);
+box-sizing: border-box;
+min-block-size: max(24px, var(--size-chrome), var(--space-7));
+min-inline-size: 0;
+color: var(--text-primary);
+background-color: transparent;
+cursor: default;
+}
+[data-scope="checkbox"][data-part="box"] {
+display: inline-grid;
+flex: none;
+place-items: center;
+box-sizing: border-box;
+inline-size: calc(var(--size-control) / 2);
+block-size: calc(var(--size-control) / 2);
+border: 1px solid var(--text-faint);
+border-radius: 0;
+background-color: var(--surface-sunken);
+}
+[data-scope="checkbox"][data-part="tick"] {
+inline-size: calc(var(--size-control) * 5 / 14);
+block-size: calc(var(--size-control) * 5 / 14);
+stroke-width: 3;
+visibility: hidden;
+}
+[data-scope="checkbox"][data-part="label"] {
+min-inline-size: 0;
+}
+[data-scope="checkbox"][data-part="description"] {
+grid-column: 2;
+color: var(--text-quiet);
+font-size: var(--font-size-xs);
+}
+[data-scope="checkbox-group"] {
+display: grid;
+gap: var(--space-1);
+justify-items: start;
+}
+[data-scope="checkbox-group"][data-roving] {
+display: flex;
+flex-wrap: wrap;
+}
+[data-scope="checkbox"][data-part="root"]:is([data-selected], [data-indeterminate])
+[data-scope="checkbox"][data-part="box"] {
+border-color: var(--accent-base);
+color: var(--surface-base);
+background-color: var(--accent-base);
+}
+[data-scope="checkbox"][data-part="root"]:is([data-selected], [data-indeterminate])
+[data-scope="checkbox"][data-part="tick"] {
+visibility: visible;
+}
+[data-scope="checkbox"][data-part="root"][data-hovered]:not([data-disabled]):not([data-selected])
+[data-scope="checkbox"][data-part="box"] {
+border-color: var(--text-muted);
+}
+[data-scope="checkbox"][data-part="root"][data-variant="chip"] {
+display: inline-flex;
+gap: var(--space-1);
+min-block-size: max(24px, var(--size-chrome), var(--space-7));
+padding-inline: var(--space-4);
+border-radius: var(--radius-control);
+color: var(--text-secondary);
+background-color: var(--control-base);
+font-size: var(--font-size-sm);
+white-space: nowrap;
+}
+[data-scope="checkbox"][data-part="root"][data-variant="chip"]
+[data-scope="checkbox"][data-part="box"] {
+inline-size: auto;
+border: 0;
+color: var(--accent-base);
+background-color: transparent;
+}
+[data-scope="checkbox"][data-part="root"][data-variant="chip"][data-hovered]:not([data-disabled]) {
+background-color: var(--control-hover);
+}
+[data-scope="checkbox"][data-part="root"][data-variant="chip"][data-selected] {
+color: var(--text-primary);
+background-color: var(--accent-surface);
+}
+[data-scope="checkbox"][data-part="root"][data-variant="chip"][data-selected]
+[data-scope="checkbox"][data-part="box"] {
+border-color: transparent;
+color: var(--accent-text);
+background-color: transparent;
+}
+[data-scope="checkbox"][data-part="root"][data-variant="chip"][data-disabled] {
+color: var(--text-faint);
+}
+[data-scope="checkbox"][data-part="count"] {
+flex: none;
+font-variant-numeric: tabular-nums;
+}
+[data-scope="radio-group"] {
+display: grid;
+gap: var(--space-1);
+inline-size: 100%;
+}
+[data-scope="radio"][data-part="root"] {
+display: grid;
+grid-template-columns: auto minmax(0, 1fr);
+align-items: center;
+gap: 0 var(--space-4);
+box-sizing: border-box;
+min-block-size: max(24px, var(--size-chrome), var(--space-7));
+color: var(--text-primary);
+background-color: transparent;
+cursor: default;
+}
+[data-scope="radio"][data-part="mark"] {
+display: inline-grid;
+place-items: center;
+box-sizing: border-box;
+inline-size: calc(var(--size-control) / 2);
+block-size: calc(var(--size-control) / 2);
+border: 1px solid var(--text-faint);
+border-radius: var(--radius-full);
+background-color: var(--surface-sunken);
+}
+[data-scope="radio"][data-part="mark"]::after {
+content: "";
+inline-size: calc(var(--size-control) * 3 / 14);
+block-size: calc(var(--size-control) * 3 / 14);
+border-radius: var(--radius-full);
+background-color: var(--surface-base);
+visibility: hidden;
+}
+[data-scope="radio"][data-part="label"] {
+display: inline-flex;
+align-items: center;
+gap: var(--space-2);
+min-inline-size: 0;
+}
+[data-scope="radio"][data-part="root"]:has([data-part="description"])
+[data-scope="radio"][data-part="label"],
+[data-scope="checkbox"][data-part="root"]:has([data-part="description"])
+[data-scope="checkbox"][data-part="label"] {
+font-weight: var(--font-weight-medium);
+}
+[data-scope="radio"][data-part="description"] {
+grid-column: 2;
+color: var(--text-quiet);
+font-size: var(--font-size-xs);
+}
+[data-scope="radio"][data-part="root"][data-selected] [data-scope="radio"][data-part="mark"] {
+border-color: var(--accent-base);
+background-color: var(--accent-base);
+}
+[data-scope="radio"][data-part="root"][data-selected]
+[data-scope="radio"][data-part="mark"]::after {
+visibility: visible;
+}
+[data-scope="radio"][data-part="root"][data-hovered]:not([data-disabled]):not([data-selected])
+[data-scope="radio"][data-part="mark"] {
+border-color: var(--text-muted);
+}
+[data-scope="switch"][data-part="root"] {
+display: inline-flex;
+align-items: center;
+gap: var(--space-4);
+box-sizing: border-box;
+min-block-size: max(24px, var(--size-chrome), var(--space-7));
+color: var(--text-primary);
+background-color: transparent;
+cursor: default;
+}
+[data-scope="switch"][data-part="track"] {
+display: inline-flex;
+flex: none;
+align-items: center;
+box-sizing: border-box;
+inline-size: calc(34rem / 14);
+block-size: calc(20rem / 14);
+border-radius: var(--radius-full);
+background-color: var(--control-hover);
+}
+[data-scope="switch"][data-part="thumb"] {
+--switch-travel: calc(14rem / 14);
+display: block;
+inline-size: calc(14rem / 14);
+block-size: calc(14rem / 14);
+border-radius: var(--radius-full);
+background-color: var(--text-muted);
+translate: calc(3rem / 14) 0;
+transition: translate var(--motion-duration-quick) var(--motion-easing-standard);
+}
+[data-scope="switch"][data-part="thumb"]:dir(rtl) {
+translate: calc(-3rem / 14) 0;
+}
+[data-scope="switch"][data-part="root"][data-selected] [data-scope="switch"][data-part="track"] {
+background-color: var(--accent-base);
+}
+[data-scope="switch"][data-part="root"][data-selected] [data-scope="switch"][data-part="thumb"] {
+background-color: var(--surface-base);
+translate: calc(3rem / 14 + var(--switch-travel)) 0;
+}
+[data-scope="switch"][data-part="root"][data-selected]
+[data-scope="switch"][data-part="thumb"]:dir(rtl) {
+translate: calc(-3rem / 14 - var(--switch-travel)) 0;
+}
+[data-scope="switch"][data-part="root"][data-hovered]:not([data-disabled]):not([data-selected])
+[data-scope="switch"][data-part="track"] {
+background-color: var(--control-count);
+}
+[data-scope="checkbox"][data-part="root"][data-disabled],
+[data-scope="radio"][data-part="root"][data-disabled],
+[data-scope="switch"][data-part="root"][data-disabled] {
+color: var(--text-faint);
+}
+[data-scope="checkbox"][data-part="root"][data-disabled][data-selected]
+[data-scope="checkbox"][data-part="box"],
+[data-scope="checkbox"][data-part="root"][data-disabled][data-indeterminate]
+[data-scope="checkbox"][data-part="box"],
+[data-scope="radio"][data-part="root"][data-disabled][data-selected]
+[data-scope="radio"][data-part="mark"] {
+border-color: var(--text-faint);
+background-color: var(--text-faint);
+}
+[data-scope="switch"][data-part="root"][data-disabled] [data-scope="switch"][data-part="thumb"] {
+background-color: var(--text-faint);
+}
+[data-scope="switch"][data-part="root"][data-disabled][data-selected]
+[data-scope="switch"][data-part="track"] {
+background-color: var(--text-faint);
+}
+[data-scope="switch"][data-part="root"][data-disabled][data-selected]
+[data-scope="switch"][data-part="thumb"] {
+background-color: var(--surface-base);
+}
+[data-scope="checkbox"][data-part="root"][data-variant="box"][data-focus-visible]
+[data-scope="checkbox"][data-part="box"],
+[data-scope="checkbox"][data-part="root"][data-variant="chip"][data-focus-visible],
+[data-scope="radio"][data-part="root"][data-focus-visible] [data-scope="radio"][data-part="mark"],
+[data-scope="switch"][data-part="root"][data-focus-visible]
+[data-scope="switch"][data-part="track"] {
+outline: var(--focus-ring-width) solid var(--focus-ring);
+outline-offset: var(--focus-ring-offset);
+}
+[data-scope="segmented-control"][data-part="root"] {
+display: inline-flex;
+flex: none;
+align-items: stretch;
+gap: var(--space-1);
+box-sizing: border-box;
+max-inline-size: 100%;
+block-size: var(--size-control);
+--segment-reach: var(--space-1);
+padding: var(--segment-reach);
+border-radius: var(--radius-control);
+color: var(--text-primary);
+background-color: var(--control-base);
+}
+[data-scope="segmented-control"][data-part="root"][data-size="sm"] {
+block-size: max(24px, var(--size-chrome), var(--space-7));
+}
+[data-scope="segment"][data-part="root"] {
+position: relative;
+display: inline-flex;
+align-items: center;
+justify-content: center;
+gap: var(--space-2);
+box-sizing: border-box;
+min-inline-size: 0;
+padding-inline: var(--space-5);
+border-radius: var(--radius-md);
+color: var(--text-quiet);
+background-color: transparent;
+font-size: var(--font-size-base);
+white-space: nowrap;
+cursor: default;
+}
+[data-scope="segment"][data-part="root"]::after {
+content: "";
+position: absolute;
+inset-block: calc(-1 * var(--segment-reach));
+inset-inline: 0;
+}
+[data-scope="segmented-control"][data-size="sm"] [data-scope="segment"][data-part="root"] {
+padding-inline: var(--space-3);
+font-size: var(--font-size-sm);
+}
+[data-scope="segment"][data-part="label"] {
+min-inline-size: 0;
+overflow: hidden;
+text-overflow: ellipsis;
+}
+[data-scope="segment"][data-part="count"] {
+flex: none;
+font-variant-numeric: tabular-nums;
+}
+[data-scope="segment"][data-part="root"][data-hovered]:not([data-disabled]) {
+color: var(--text-primary);
+background-color: var(--control-hover);
+}
+[data-scope="segment"][data-part="root"][data-selected] {
+color: var(--text-primary);
+background-color: var(--surface-base);
+box-shadow: 0 1px 0 var(--text-faint);
+}
+[data-scope="segment"][data-part="root"][data-disabled] {
+color: var(--text-faint);
+}
+[data-scope="segment"][data-part="root"][data-focus-visible] {
+outline: var(--focus-ring-width) solid var(--focus-ring);
+outline-offset: var(--focus-ring-offset);
+}
+[data-scope="slider"][data-part="root"] {
+display: inline-flex;
+align-items: center;
+gap: var(--space-4);
+min-block-size: max(24px, var(--size-chrome), var(--space-7));
+min-inline-size: 0;
+color: var(--text-secondary);
+}
+[data-scope="slider"][data-part="group"] {
+display: contents;
+}
+[data-scope="slider"][data-part="area"] {
+position: relative;
+display: flex;
+flex: 1 1 calc(var(--space-8) * 4);
+align-items: center;
+min-inline-size: calc(var(--space-8) * 2);
+block-size: max(24px, var(--size-chrome), var(--space-7));
+}
+[data-scope="slider"][data-part="track"] {
+position: relative;
+flex: 1;
+block-size: var(--space-2);
+border-radius: var(--radius-full);
+background-color: var(--control-hover);
+}
+[data-scope="slider"][data-part="fill"] {
+position: absolute;
+inset-block: 0;
+inset-inline-start: 0;
+border-radius: var(--radius-full);
+background-color: var(--accent-base);
+}
+[data-scope="slider"][data-part="thumb"] {
+top: 50%;
+box-sizing: border-box;
+inline-size: calc(var(--size-control) / 2);
+block-size: calc(var(--size-control) / 2);
+border: 2px solid var(--surface-base);
+border-radius: var(--radius-full);
+background-color: var(--accent-base);
+}
+[data-scope="slider"][data-part="thumb"][data-focus-visible] {
+outline: var(--focus-ring-width) solid var(--focus-ring);
+outline-offset: var(--focus-ring-offset);
+}
+[data-scope="slider"][data-part="output"] {
+display: inline-grid;
+font-variant-numeric: tabular-nums;
+}
+[data-scope="slider"][data-part="room"],
+[data-scope="slider"][data-part="value"] {
+grid-area: 1 / 1;
+text-align: end;
+}
+[data-scope="slider"][data-part="room"] {
+visibility: hidden;
+}
+[data-scope="slider"][data-part="root"][data-disabled] {
+color: var(--text-faint);
+}
+[data-scope="slider"][data-part="root"][data-disabled] [data-scope="slider"][data-part="fill"],
+[data-scope="slider"][data-part="root"][data-disabled] [data-scope="slider"][data-part="thumb"] {
+background-color: var(--text-faint);
+}
+[data-scope="option-cards"][data-variant="card"] {
+display: grid;
+grid-auto-rows: 1fr;
+gap: var(--space-3);
+inline-size: 100%;
+}
+[data-scope="option-cards"][data-variant="tile"] {
+display: flex;
+flex-wrap: wrap;
+gap: var(--space-2);
+}
+[data-scope="option-card"][data-part="root"] {
+display: grid;
+grid-template-columns: auto minmax(0, 1fr) auto;
+grid-template-rows: auto 1fr;
+align-items: center;
+gap: var(--space-1) var(--space-4);
+box-sizing: border-box;
+padding-block: calc(var(--space-4) + var(--space-1));
+padding-inline: var(--space-5);
+border: 1.5px solid transparent;
+border-radius: var(--radius-lg);
+color: var(--text-secondary);
+background-color: var(--surface-base);
+cursor: default;
+}
+[data-scope="option-card"][data-part="icon"] {
+display: inline-flex;
+grid-row: 1;
+grid-column: 1;
+}
+[data-scope="option-card"][data-part="title"] {
+grid-row: 1;
+grid-column: 2;
+min-inline-size: 0;
+font-weight: var(--font-weight-medium);
+}
+[data-scope="option-card"][data-part="root"]:not(:has(> [data-part="icon"])) [data-part="title"] {
+grid-column: 1 / span 2;
+}
+[data-scope="option-card"][data-part="check"] {
+grid-row: 1 / span 2;
+grid-column: 3;
+inline-size: calc(var(--size-control) * 4 / 7);
+block-size: calc(var(--size-control) * 4 / 7);
+color: var(--accent-text);
+visibility: hidden;
+}
+[data-scope="option-card"][data-part="detail"] {
+grid-row: 2;
+grid-column: 1 / span 2;
+align-self: start;
+min-inline-size: 0;
+color: var(--text-quiet);
+font-size: var(--font-size-sm);
+}
+[data-scope="option-card"][data-part="root"][data-hovered]:not([data-disabled]):not(
+[data-selected]
+) {
+background-color: var(--control-base);
+}
+[data-scope="option-card"][data-part="root"][data-selected] {
+border-color: var(--accent-base);
+color: var(--text-primary);
+background-color: var(--accent-surface);
+}
+[data-scope="option-card"][data-part="root"][data-selected]
+[data-scope="option-card"][data-part="check"] {
+visibility: visible;
+}
+[data-scope="option-card"][data-part="root"][data-selected]
+[data-scope="option-card"][data-part="icon"] {
+color: var(--accent-text);
+}
+[data-scope="option-card"][data-part="root"][data-disabled] {
+color: var(--text-faint);
+}
+[data-scope="option-card"][data-part="root"][data-focus-visible] {
+outline: var(--focus-ring-width) solid var(--focus-ring);
+outline-offset: var(--focus-ring-offset);
+}
+[data-scope="option-card"][data-part="root"][data-variant="tile"] {
+display: inline-grid;
+grid-template-columns: auto;
+grid-template-rows: auto;
+place-items: center;
+inline-size: var(--size-control);
+block-size: var(--size-control);
+padding: 0;
+border-radius: var(--radius-control);
+color: var(--text-muted);
+background-color: transparent;
+font-size: var(--font-size-xs);
+font-weight: var(--font-weight-strong);
+}
+[data-scope="option-card"][data-part="root"][data-variant="tile"]
+[data-scope="option-card"][data-part="icon"] {
+grid-row: auto;
+grid-column: auto;
+}
+[data-scope="option-card"][data-part="root"][data-variant="tile"]:is(
+[data-selected],
+[data-hovered]:not([data-disabled])
+) {
+color: var(--text-primary);
+}
+[data-scope="option-card"][data-part="root"][data-variant="tile"][data-disabled] {
+color: var(--text-faint);
+}
+[data-scope="color-well"]:focus-visible {
+outline: var(--focus-ring-width) solid var(--focus-ring);
+outline-offset: var(--focus-ring-offset);
+}
+[data-scope="card"][data-part="root"] {
+display: flex;
+flex-direction: column;
+gap: var(--space-2);
+box-sizing: border-box;
+min-inline-size: 0;
+margin: 0;
+padding-block: var(--space-4);
+padding-inline: var(--space-5);
+border: 1px solid var(--border-subtle);
+border-radius: var(--radius-lg);
+color: var(--text-primary);
+background-color: var(--surface-raised);
+list-style: none;
+overflow-wrap: anywhere;
+}
+[data-scope="card"][data-part="root"][data-variant="ask"] {
+border-color: var(--state-waiting);
+}
+[data-scope="card"][data-part="title"] {
+margin: 0;
+color: var(--text-primary);
+font-size: var(--font-size-sm);
+font-weight: var(--font-weight-strong);
+}
+[data-scope="card"][data-part="facts"] {
+container: card-facts / inline-size;
+display: grid;
+gap: var(--space-3);
+margin: 0;
+min-inline-size: 0;
+}
+[data-scope="card"][data-part="fact"] {
+display: grid;
+grid-template-columns: calc(var(--space-8) * 5) minmax(0, 1fr);
+gap: var(--space-1) var(--space-5);
+align-items: baseline;
+}
+[data-scope="card"][data-part="facts-label"] {
+color: var(--text-secondary);
+font-size: var(--font-size-sm);
+font-weight: var(--font-weight-regular);
+}
+[data-scope="card"][data-part="facts-value"] {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+gap: var(--space-3);
+min-inline-size: 0;
+margin: 0;
+color: var(--text-primary);
+overflow-wrap: anywhere;
+}
+@container card-facts (max-width: 24rem) {
+[data-scope="card"][data-part="fact"] {
+grid-template-columns: minmax(0, 1fr);
+}
+}
+[data-scope="card"][data-part="totals"] {
+display: grid;
+grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--space-8) * 5.5)), 1fr));
+gap: var(--space-4);
+min-inline-size: 0;
+}
+[data-scope="card"][data-part="tile"] {
+display: grid;
+align-content: start;
+gap: var(--space-1);
+box-sizing: border-box;
+min-inline-size: 0;
+padding-block: var(--space-4);
+padding-inline: var(--space-5);
+border: 1px solid var(--border-subtle);
+border-radius: var(--radius-lg);
+}
+[data-scope="card"][data-part="tile-value"] {
+color: var(--text-primary);
+font-size: var(--font-size-lg);
+font-weight: var(--font-weight-strong);
+font-variant-numeric: tabular-nums;
+overflow-wrap: anywhere;
+}
+[data-scope="card"][data-part="tile-line"] {
+color: var(--text-quiet);
+font-size: var(--font-size-sm);
+}
+[data-scope="card-button"][data-part="root"] {
+position: relative;
+display: flex;
+box-sizing: border-box;
+min-inline-size: 0;
+margin: 0;
+border: 1px solid var(--border-subtle);
+border-radius: var(--radius-lg);
+color: var(--text-primary);
+background-color: transparent;
+text-align: start;
+overflow-wrap: anywhere;
+transition:
+background-color var(--motion-duration-quick) var(--motion-easing-standard),
+border-color var(--motion-duration-quick) var(--motion-easing-standard);
+}
+[data-scope="card-button"][data-part="press"] {
+display: inline-flex;
+flex-wrap: wrap;
+align-items: center;
+gap: var(--space-2);
+min-block-size: 24px;
+min-inline-size: 0;
+margin: 0;
+padding: 0;
+border: 0;
+color: inherit;
+background: none;
+border-radius: inherit;
+font: inherit;
+text-align: inherit;
+cursor: pointer;
+outline: none;
+}
+[data-scope="card-button"][data-part="press"]::after {
+content: "";
+position: absolute;
+inset: -1px;
+border-radius: inherit;
+}
+[data-scope="card-button"][data-part="root"][data-variant="door"] {
+flex: 1;
+flex-direction: column;
+align-items: flex-start;
+gap: var(--space-2);
+padding: var(--space-5) var(--space-5) var(--space-6);
+border-radius: var(--radius-xl);
+background-color: var(--control-base);
+}
+[data-scope="card-button"][data-part="root"][data-variant="door"]:is(
+[data-hovered],
+[data-pressed]
+):not([data-disabled]) {
+border-color: var(--border-strong);
+background-color: var(--control-hover);
+}
+[data-scope="card-button"][data-part="root"][data-variant="pick"] {
+display: inline-flex;
+flex-wrap: wrap;
+align-items: center;
+gap: var(--space-2);
+padding: 0 var(--space-2);
+border-color: transparent;
+color: var(--accent-base);
+}
+[data-scope="card-button"][data-part="root"][data-variant="pick"]:is(
+[data-hovered],
+[data-pressed]
+):not([data-disabled]) {
+background-color: var(--surface-hover);
+}
+[data-scope="card-button"][data-part="root"][data-variant="row"] {
+display: grid;
+grid-template-columns: auto minmax(0, 1fr);
+align-content: start;
+column-gap: var(--space-5);
+row-gap: var(--space-1);
+align-items: start;
+padding: var(--space-4);
+border-color: transparent;
+}
+[data-scope="card-button"][data-part="root"][data-variant="row"] [data-part="mark"] {
+align-self: center;
+block-size: 24px;
+display: inline-flex;
+align-items: center;
+}
+[data-scope="card-button"][data-part="root"][data-variant="row"] [data-part="line"] {
+grid-column: 2;
+}
+[data-scope="card-button"][data-part="root"][data-variant="row"]:is(
+[data-hovered],
+[data-pressed]
+):not([data-disabled]) {
+background-color: var(--surface-hover);
+}
+[data-scope="card-button"][data-part="root"][data-variant="row"][data-current] {
+background-color: var(--list-selected);
+}
+[data-scope="card-button"][data-part="root"][data-disabled] {
+color: var(--text-faint);
+}
+[data-scope="card-button"][data-part="root"][data-disabled] > [data-part="line"] {
+color: var(--text-quiet);
+}
+[data-scope="card-button"][data-part="root"][data-disabled] [data-part="more"] {
+opacity: 0.45;
+}
+[data-scope="card-button"][data-part="press"][data-disabled] {
+cursor: default;
+}
+[data-scope="card-button"][data-part="press"][data-focus-visible]::after {
+outline: var(--focus-ring-width) solid var(--focus-ring);
+outline-offset: var(--focus-ring-offset);
+}
+[data-scope="card-button"][data-part="root"][data-variant="pick"]
+> [data-part="press"][data-focus-visible]::after {
+outline-offset: var(--focus-ring-inset);
+}
+[data-scope="card-button"][data-part="mark"] {
+display: inline-flex;
+margin-block-end: var(--space-2);
+font-size: var(--font-size-xl);
+color: var(--accent-base);
+}
+[data-scope="card-button"][data-part="title"] {
+margin: 0;
+color: inherit;
+font-size: inherit;
+font-weight: var(--font-weight-strong);
+}
+[data-scope="card-button"][data-part="more"] {
+display: inline-flex;
+align-items: center;
+gap: var(--space-2);
+}
+[data-scope="card-button"][data-part="line"] {
+line-height: var(--line-height-body);
+color: var(--text-secondary);
+}
+[data-scope="badge"][data-part="root"] {
+display: inline-flex;
+flex: none;
+align-items: center;
+align-self: center;
+box-sizing: border-box;
+padding-block: var(--space-0);
+padding-inline: var(--space-3);
+border: 0 solid transparent;
+border-radius: var(--radius-full);
+color: var(--text-secondary);
+background-color: var(--control-count);
+font-size: var(--font-size-xs);
+font-weight: var(--font-weight-regular);
+line-height: var(--line-height-body);
+white-space: nowrap;
+cursor: default;
+}
+[data-scope="badge"][data-part="root"][data-variant="accent"] {
+color: var(--text-primary);
+background-color: var(--accent-surface);
+}
+[data-scope="badge"][data-part="root"][data-variant="waiting"] {
+color: var(--state-waiting);
+background-color: var(--wash-warning);
+}
+[data-scope="badge"][data-part="root"][data-variant="ok"] {
+color: var(--state-success);
+background-color: transparent;
+}
+[data-scope="badge"][data-part="root"]:focus-visible {
+outline: var(--focus-ring-width) solid var(--focus-ring);
+outline-offset: var(--focus-ring-offset);
+}
+[data-scope="count"][data-part="root"] {
+display: inline-flex;
+flex: none;
+align-items: center;
+justify-content: center;
+box-sizing: border-box;
+min-inline-size: calc(16rem / 14);
+min-block-size: calc(16rem / 14);
+padding-block: var(--space-0);
+padding-inline: var(--space-2);
+border: 0 solid transparent;
+border-radius: var(--radius-full);
+color: var(--text-secondary);
+background-color: var(--control-count);
+font-size: var(--font-size-xs);
+font-weight: var(--font-weight-strong);
+line-height: 1;
+font-variant-numeric: tabular-nums;
+white-space: nowrap;
+gap: var(--space-1);
+}
+[data-scope="count"][data-part="root"][data-size="sm"] {
+min-inline-size: calc(12rem / 14);
+min-block-size: calc(12rem / 14);
+padding-inline: var(--space-1);
+line-height: 1;
+}
+[data-scope="count"][data-part="root"] > svg {
+flex: none;
+inline-size: 1em;
+block-size: 1em;
+}
+[data-scope="count"][data-part="root"][data-variant="accent"] {
+color: var(--text-primary);
+background-color: var(--accent-surface);
+}
+[data-scope="count"][data-part="root"][data-variant="waiting"] {
+color: var(--state-waiting);
+background-color: var(--wash-warning);
+}
+[data-scope="count"][data-part="root"][data-variant="hot"] {
+color: var(--needs-you-text);
+background-color: var(--needs-you-base);
+}
+[data-scope="count"][data-part="group"] {
+display: inline-flex;
+flex: none;
+align-items: stretch;
+overflow: hidden;
+border-radius: var(--radius-full);
+}
+[data-scope="count"][data-part="group"] > [data-scope="count"][data-part="root"] {
+border-radius: 0;
+}
+[data-scope="count"][data-away] {
+display: none;
+}
+[data-scope="count"][data-part="round"] {
+display: inline-grid;
+flex: none;
+place-items: center;
+box-sizing: border-box;
+inline-size: 16px;
+block-size: 16px;
+padding: 0;
+overflow: hidden;
+border-radius: var(--radius-full);
+color: var(--needs-you-count-text);
+background-color: var(--needs-you-count);
+font-size: var(--font-size-xs);
+font-weight: var(--font-weight-strong);
+font-variant-numeric: tabular-nums;
+line-height: 1;
+text-align: center;
+white-space: nowrap;
+}
+[data-scope="count"][data-part="round"][data-at="mark"] {
+box-shadow: 0 0 0 2px var(--count-ground, var(--surface-deep));
+}
+[data-scope="count"][data-part="round"][data-at="inline"] {
+inline-size: 14px;
+block-size: 14px;
+}
+[data-scope="count"][data-part="round"]::before {
+display: inline-block;
+content: attr(data-drawn) / "";
+}
+[data-scope="count"][data-part="round"][data-slide="a"][data-slide-dir="up"]::before {
+animation: count-round-up-a var(--motion-duration-leave) var(--motion-easing-enter);
+}
+[data-scope="count"][data-part="round"][data-slide="b"][data-slide-dir="up"]::before {
+animation: count-round-up-b var(--motion-duration-leave) var(--motion-easing-enter);
+}
+[data-scope="count"][data-part="round"][data-slide="a"][data-slide-dir="down"]::before {
+animation: count-round-down-a var(--motion-duration-leave) var(--motion-easing-enter);
+}
+[data-scope="count"][data-part="round"][data-slide="b"][data-slide-dir="down"]::before {
+animation: count-round-down-b var(--motion-duration-leave) var(--motion-easing-enter);
+}
+@keyframes count-round-up-a {
+from {
+transform: translateY(100%);
+}
+}
+@keyframes count-round-up-b {
+from {
+transform: translateY(100%);
+}
+}
+@keyframes count-round-down-a {
+from {
+transform: translateY(-100%);
+}
+}
+@keyframes count-round-down-b {
+from {
+transform: translateY(-100%);
+}
+}
+[data-scope="disclosure"][data-part="root"] {
+display: flex;
+flex-direction: column;
+gap: var(--space-3);
+min-inline-size: 0;
+}
+[data-scope="disclosure"][data-part="trigger"] {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+gap: var(--space-3);
+min-inline-size: 0;
+margin: 0;
+padding: 0;
+font: inherit;
+}
+[data-scope="disclosure"][data-part="twist"] {
+flex: none;
+inline-size: var(--font-size-md);
+block-size: var(--font-size-md);
+color: var(--text-quiet);
+}
+[data-scope="disclosure"][data-part="twist"]:dir(rtl) {
+transform: scaleX(-1);
+}
+[data-scope="disclosure"][data-part="root"][data-expanded]
+> [data-scope="disclosure"][data-part="trigger"]
+[data-scope="disclosure"][data-part="twist"],
+[data-scope="disclosure"][data-part="twist"][data-open] {
+transform: rotate(90deg);
+}
+[data-scope="disclosure"][data-part="panel"] {
+display: flex;
+flex-direction: column;
+gap: var(--space-4);
+min-inline-size: 0;
+}
+[data-scope="disclosure"][data-part="panel"][hidden] {
+display: none;
+}
+[data-scope="disclosure"][data-part="group"] {
+display: flex;
+flex-direction: column;
+gap: var(--space-2);
+min-inline-size: 0;
+}
+[data-scope="meter"][data-part="group"] {
+display: grid;
+grid-template-columns: max-content minmax(0, 1fr) max-content;
+align-items: center;
+gap: var(--space-3) var(--space-5);
+min-inline-size: 0;
+}
+[data-scope="meter"][data-part="root"] {
+display: grid;
+grid-template-columns: max-content minmax(0, 1fr) max-content;
+align-items: center;
+gap: var(--space-5);
+box-sizing: border-box;
+min-inline-size: 0;
+color: var(--text-primary);
+}
+[data-scope="meter"][data-part="root"][data-grouped] {
+grid-column: 1 / -1;
+grid-template-columns: subgrid;
+}
+[data-scope="meter"][data-part="label"] {
+color: var(--text-secondary);
+font-size: var(--font-size-sm);
+}
+[data-scope="meter"][data-part="value"] {
+color: var(--text-primary);
+font-size: var(--font-size-sm);
+font-variant-numeric: tabular-nums;
+text-align: end;
+white-space: nowrap;
+}
+[data-scope="meter"][data-part="track"] {
+position: relative;
+display: block;
+block-size: var(--space-4);
+border-radius: var(--radius-full);
+background-color: var(--border-subtle);
+overflow: hidden;
+}
+[data-scope="meter"][data-part="fill"] {
+position: absolute;
+inset-block: 0;
+inset-inline-start: 0;
+border-radius: inherit;
+background-color: var(--accent-base);
+transition: inline-size var(--motion-duration-settle) var(--motion-easing-standard);
+}
+[data-scope="meter"][data-part="root"][data-variant="baseline"] [data-part="fill"] {
+background-color: var(--state-waiting);
+}
+[data-scope="meter"][data-part="root"][data-variant="previous"] [data-part="fill"] {
+background-color: var(--text-muted);
+}
+[data-scope="meter"][data-part="root"][data-indeterminate] [data-part="fill"] {
+inline-size: 100%;
+background-color: transparent;
+background-image: linear-gradient(90deg, var(--accent-base) 0 50%, transparent 50% 100%);
+background-size: var(--space-7) 100%;
+animation: meter-going var(--motion-duration-breathe) var(--motion-easing-steady) infinite;
+}
+@keyframes meter-going {
+from {
+background-position-x: 0;
+}
+to {
+background-position-x: var(--space-7);
+}
+}
+.ui-text-large-title {
+font-size: var(--font-size-2xl);
+font-weight: var(--font-weight-strong);
+color: var(--text-primary);
+}
+.ui-text-title {
+font-size: var(--font-size-lg);
+font-weight: var(--font-weight-strong);
+color: var(--text-primary);
+}
+.ui-text-heading {
+font-size: var(--font-size-base);
+font-weight: var(--font-weight-strong);
+color: var(--text-primary);
+}
+.ui-text-body {
+font-size: var(--font-size-md);
+font-weight: var(--font-weight-regular);
+color: var(--text-primary);
+}
+.ui-text-secondary {
+font-size: var(--font-size-sm);
+font-weight: var(--font-weight-regular);
+color: var(--text-secondary);
+}
+.ui-text-meta {
+font-size: var(--font-size-xs);
+font-weight: var(--font-weight-regular);
+color: var(--text-quiet);
+}
+.ui-text-label {
+font-size: var(--font-size-xs);
+font-weight: var(--font-weight-strong);
+color: var(--text-secondary);
+text-transform: uppercase;
+letter-spacing: 0.05em;
+}
+.ui-text-code {
+font-family: var(--font-mono);
+font-weight: var(--font-weight-regular);
+}
+.ui-text-strong {
+font-weight: var(--font-weight-strong);
+}
+}
+@layer parts {
+  :where([data-scope="notice-list"][data-part="root"][data-at="page"], [data-scope="notice-list"]:is([data-at="inbox"], [data-at="lines"]) > * > [data-scope="notice"][data-part="root"][data-variant="news"]) { background-color: var(--surface-base); }
+  :where([data-scope="notice-list"][data-part="root"][data-at="page"], [data-scope="notice"][data-part="root"][data-placement="alone"]) { border-width: 0px; border-style: solid; }
+  :where([data-scope="card"][data-part="root"]) { background-color: var(--surface-base); }
+  :where([data-scope="card"][data-part="root"]) { border-width: 0px; border-style: solid; }
+  :where([data-scope="dialog"][data-part="root"]) { border-width: 0px; border-style: solid; }
+  :where([data-scope="panel"][data-part="root"]) { background-color: var(--surface-raised); --panel-fill: var(--surface-raised); }
+  :where([data-scope="popover"][data-part="root"]) { border-width: 0px; border-style: solid; }
+  :where([data-scope="tooltip"][data-part="root"]) { border-radius: min(8px, 50%); }
+  :where([data-scope="tooltip"][data-part="root"]) { border-width: 0px; border-style: solid; }
+  :where([data-scope="list"][data-part="root"][data-variant="card"]) { background-color: var(--surface-base); }
+  :where([data-scope="card"][data-part="root"][data-variant="ask"]) { border-width: 1px; border-style: solid; }
+  :where([data-scope="list"][data-part="root"][data-variant="card"][data-hovered]:not([data-disabled])) { background-color: var(--surface-hover); }
+  :where([data-scope="list"][data-part="root"][data-variant="card"][data-selected]) { background-color: var(--list-selected); }
+  :where([data-scope="list"][data-part="root"][data-variant="card"][data-disabled]) { background-color: var(--surface-base); }
+}
+</style>
+<style>
+  /* Placement only: every colour, size and corner is a token. */
+  body { margin: 0; background: var(--surface-raised); font-size: var(--font-size-base); }
+  p, h1, h2, h3, h4, dl, dd, ul, ol { margin: 0; padding: 0; }
+  ul, ol { list-style: none; }
+  svg { flex: none; inline-size: 1.15em; block-size: 1.15em; }
+  .sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .cover { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-block-size: 100vh; }
+  .side { padding: var(--space-6) var(--space-5); border-inline-end: 1px solid var(--border-subtle); background: var(--surface-base); }
+  .side li { padding: var(--space-3) var(--space-4); border-radius: var(--radius-control); color: var(--text-secondary); }
+  .side li[aria-current] { background: var(--list-selected); color: var(--text-primary); }
+  .page { box-sizing: border-box; inline-size: 100%; max-inline-size: calc(860px + 2 * var(--space-8)); padding: var(--space-7) var(--space-8) calc(var(--space-8) * 4); display: grid; gap: var(--space-6); align-content: start; }
+  .page-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-4); }
+  .page-head p { margin-block-start: var(--space-1); }
+  .state-name { margin-block: var(--space-6) var(--space-3); }
+  @media (max-width: 860px) {
+    .cover { grid-template-columns: minmax(0, 1fr); } .side { display: none; }
+    .page { padding-inline: var(--space-5); }
+  }
+
+  /* Shared bits */
+  .pool { background: var(--surface-base); border-radius: var(--radius-xl); min-inline-size: 0; overflow-wrap: anywhere; container: pool / inline-size; }
+  .head { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+  .head-name { flex: 1 1 14rem; min-inline-size: 0; }
+  .title-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+  .state { display: inline-flex; align-items: center; gap: var(--space-2); }
+  .state svg { color: var(--text-quiet); }
+  .state[data-tone="ok"] svg { color: var(--state-success); }
+  .state[data-tone="wait"] svg { color: var(--state-waiting); }
+  .state[data-tone="bad"] svg { color: var(--state-failed); }
+  .state[data-tone="run"] svg { color: var(--state-running); }
+  @media (prefers-reduced-motion: no-preference) {
+    .spin { animation: spin var(--motion-duration-spin) linear infinite; }
+    @keyframes spin { to { rotate: 1turn; } }
+  }
+  .stack { display: grid; gap: var(--space-4); min-inline-size: 0; }
+  .tight { display: grid; gap: var(--space-2); min-inline-size: 0; }
+  .row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+  .push { margin-inline-start: auto; }
+  .callout { display: grid; gap: var(--space-4); padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-overlay); }
+  .callout[data-tone="bad"] { background: var(--danger-surface); color: var(--danger-text); }
+  .callout[data-tone="bad"] .ui-text-secondary { color: inherit; }
+  .callout-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); }
+  .callout-top > div { flex: 1 1 18rem; min-inline-size: 0; }
+  .lines > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding-block: var(--space-3); }
+  .lines > li + li { border-block-start: 1px solid var(--border-subtle); }
+  .lines > li > .what { flex: 1 1 16rem; min-inline-size: 0; }
+  .runner + .runner { margin-block-start: var(--space-4); }
+  .steps-row { display: grid; gap: var(--space-3); }
+  .steps-row li { display: grid; grid-template-columns: 1.4em minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; }
+  .steps-row li[data-at="later"] { color: var(--text-quiet); }
+  .steps-row .bar { grid-column: 2 / -1; }
+  .field-label { display: block; font-weight: var(--font-weight-medium); margin-block-end: var(--space-2); }
+  .limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-4); }
+  .limits input { box-sizing: border-box; inline-size: 100%; block-size: var(--size-control); padding-inline: var(--space-4); border: 1px solid var(--border-input); border-radius: var(--radius-control); background: var(--surface-sunken); color: var(--text-primary); }
+  .limits input:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-offset); }
+  label[data-scope] input { position: absolute; opacity: 0; pointer-events: none; }
+  label[data-scope] { position: relative; }
+
+  /* A: the sheet */
+  .a { padding: var(--space-6) var(--space-6) 0; display: grid; gap: var(--space-6); }
+  .a-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-5) var(--space-6); }
+  .a-facts dt { color: var(--text-quiet); font-size: var(--font-size-xs); }
+  .a-sec { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: var(--space-3) var(--space-6); padding-block-start: var(--space-6); border-block-start: 1px solid var(--border-subtle); }
+  .a-foot { position: sticky; inset-block-end: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-inline: calc(-1 * var(--space-6)); padding: var(--space-4) var(--space-6); border-block-start: 1px solid var(--border-subtle); background: var(--surface-base); border-radius: 0 0 var(--radius-xl) var(--radius-xl); }
+  .a-remove { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-6); }
+  .a-remove p { flex: 1 1 18rem; }
+  @container pool (max-width: 34rem) { .a-sec { grid-template-columns: minmax(0, 1fr); } }
+
+  /* B: the ledger */
+  .b > .head { padding: var(--space-5) var(--space-6); }
+  .b-row { display: grid; grid-template-columns: 10rem minmax(0, 1fr) auto; gap: var(--space-1) var(--space-5); align-items: center; padding: var(--space-3) var(--space-6); min-block-size: calc(var(--size-control) + var(--space-2)); border-block-start: 1px solid var(--border-subtle); }
+  .b-row > dt { color: var(--text-quiet); }
+  .b-row[data-open] { align-items: start; background: var(--surface-overlay); padding-block: var(--space-5); }
+  .b-wide { grid-column: 2 / -1; }
+  .b-gap { block-size: var(--space-5); border-block-start: 1px solid var(--border-subtle); }
+  @container pool (max-width: 34rem) {
+    .b-row { grid-template-columns: minmax(0, 1fr) auto; } .b-row > dt { grid-column: 1 / -1; } .b-wide { grid-column: 1 / -1; }
+  }
+
+  /* C: list and detail */
+  .c { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr); overflow: hidden; }
+  .c-list { padding: var(--space-4); border-inline-end: 1px solid var(--border-subtle); display: grid; gap: var(--space-1); align-content: start; }
+  .c-list button { display: grid; gap: var(--space-1); inline-size: 100%; padding: var(--space-4); border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text-primary); text-align: start; }
+  .c-list button:hover { background: var(--surface-hover); }
+  .c-list button[aria-current] { background: var(--list-selected); }
+  .c-list button:focus-visible, .c-tabs button:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-inset); }
+  .c-main { min-inline-size: 0; display: grid; align-content: start; }
+  .c-main > .head { padding: var(--space-5) var(--space-6) var(--space-3); }
+  .c-tabs { display: flex; flex-wrap: wrap; gap: var(--space-5); padding-inline: var(--space-6); border-block-end: 1px solid var(--border-subtle); }
+  .c-tabs button { display: inline-flex; align-items: center; gap: var(--space-2); block-size: var(--size-control); padding: 0; border: 0; border-block-end: 2px solid transparent; background: transparent; color: var(--text-quiet); }
+  .c-tabs button[aria-selected="true"] { color: var(--text-primary); border-color: var(--accent-base); }
+  .c-panel { padding: var(--space-6); display: grid; gap: var(--space-6); min-block-size: 19rem; align-content: start; }
+  .c-group { display: grid; gap: var(--space-3); }
+  @container pool (max-width: 40rem) { .c-list { border-inline-end: 0; } }
+  @media (max-width: 760px) { .c { grid-template-columns: minmax(0, 1fr); } .c-list { grid-auto-flow: column; overflow-x: auto; border-block-end: 1px solid var(--border-subtle); } }
+
+  /* D: the runner flow */
+  .d { padding: var(--space-6); display: grid; gap: var(--space-5); }
+  .d-flow { position: relative; display: grid; gap: var(--space-4); }
+  .d-node { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-4); position: relative; }
+  .d-node:not(:last-child)::before { content: ""; position: absolute; inset-block: 1.75rem calc(-1 * var(--space-4)); inset-inline-start: calc(0.875rem - 0.5px); inline-size: 1px; background: var(--border-strong); }
+  .d-mark { color: var(--text-secondary); display: grid; place-items: center; inline-size: 1.75rem; block-size: 1.75rem; border-radius: var(--radius-full); background: var(--surface-overlay); }
+  .d-body { padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-overlay); display: grid; gap: var(--space-4); min-inline-size: 0; }
+  .d-node[data-old] .d-body { background: transparent; padding-block: var(--space-2); }
+  .d-set { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-6); padding-block-start: var(--space-5); border-block-start: 1px solid var(--border-subtle); }
+  .d-set dl { flex: 1 1 24rem; display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); }
+  .d-set dt { color: var(--text-quiet); font-size: var(--font-size-xs); }
+
+  dialog { box-sizing: border-box; inline-size: min(34rem, calc(100vw - 2rem)); max-block-size: 85vh; overflow: auto; padding: var(--space-6); border: 0; border-radius: var(--radius-xl); background: var(--surface-overlay); color: var(--text-primary); box-shadow: var(--elevation-overlay); }
+  dialog::backdrop { background: var(--overlay-scrim); }
+  dialog form { display: grid; gap: var(--space-5); }
+
+  /* The switcher: not part of the design. */
+  .switcher { position: fixed; z-index: 9; inset-block-end: var(--space-5); inset-inline: 0; margin-inline: auto; inline-size: fit-content; max-inline-size: calc(100vw - 2rem); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-xl); background: var(--text-primary); color: var(--surface-base); box-shadow: var(--elevation-overlay); }
+  .switcher button, .switcher select { block-size: 28px; border: 1px solid var(--surface-base); border-radius: var(--radius-md); background: transparent; color: inherit; padding-inline: var(--space-4); }
+  .switcher option { color: var(--text-primary); background: var(--surface-base); }
+  .switcher strong { min-inline-size: 11rem; text-align: center; }
+</style>
+</head>
+<body>
+<div class="cover">
+  <nav class="side" aria-label="Settings">
+    <ul><li>Look</li><li>Notifications</li><li>Accounts</li><li>Profiles</li><li aria-current="page">This machine</li><li>Sandbox</li><li>Phones</li><li>Diagnostics</li></ul>
+  </nav>
+  <main class="page">
+    <header class="page-head">
+      <div><h1 class="ui-text-title">Pools</h1><p class="ui-text-secondary">Runners that chats and browsers can move to, on your Docker or in your team's cluster.</p></div>
+      <div data-scope="button-row"><button type="button" data-scope="button" data-part="root" data-variant="secondary" data-size="sm">Add a pool…</button></div>
+    </header>
+    <div id="cards"></div>
+  </main>
+</div>
+<div class="switcher" role="group" aria-label="Prototype controls">
+  <button type="button" data-step="-1" aria-label="Previous variant">←</button>
+  <strong id="variant-name" aria-live="polite"></strong>
+  <button type="button" data-step="1" aria-label="Next variant">→</button>
+  <label>State <select id="state-pick"></select></label>
+  <button type="button" id="appearance"></button>
+</div>
+<dialog id="ask" aria-labelledby="ask-title"></dialog>
+<script>
+"use strict";
+const VARIANTS = { A: "Sheet", B: "Ledger", C: "List and detail", D: "Runner flow" };
+const NEW = "0.5.2-dev.3175", OLD = "0.5.2-dev.3147";
+const STATES = {
+  healthy: { say: "Healthy and linked", kind: "dev", version: NEW },
+  older: { say: "Runner older than the app", kind: "chat", version: OLD, update: true },
+  changing: { say: "Changing what it runs", kind: "chat", version: OLD, change: "running", to: "dev", done: 62 },
+  done: { say: "Change done", kind: "dev", version: NEW, change: "done", signedOut: true, older: "one" },
+  failed: { say: "Change failed", kind: "chat", version: OLD, update: true, change: "failed", to: "dev" },
+  held: { say: "Older runners hold work", kind: "dev", version: NEW, older: "held" },
+  signedout: { say: "Profile signed out", kind: "dev", version: NEW, signedOut: true },
+  cluster: { say: "Cluster pool", kind: "cluster", version: null },
+};
+const KIND = { chat: "Chats", dev: "Chats and code builds" };
+const HOST = "contabo", ADDRESS = "203.0.113.24";
+
+/* ---- icons (lucide) ---- */
+const svg = (d, cls = "") => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const I = {
+  ok: svg('<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>'),
+  bad: svg('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>'),
+  run: svg('<path d="M21 12a9 9 0 1 1-6.219-8.56"/>', "spin"),
+  dot: svg('<circle cx="12" cy="12" r="10"/>'),
+  up: svg('<circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/>'),
+  clock: svg('<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>'),
+  twist: `<svg data-scope="disclosure" data-part="twist" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>`,
+};
+
+/* ---- the families' parts, by hand ---- */
+const btn = (label, act, { v = "secondary", off, name, size = "sm", key = act } = {}) =>
+  `<button type="button" data-scope="button" data-part="root" data-variant="${v}" data-size="${size}" data-act="${act}" data-key="${key}"${name ? ` aria-label="${name}"` : ""}${off ? ` aria-disabled="true" data-disabled aria-describedby="${off}"` : ""}><span data-scope="button" data-part="label">${label}</span></button>`;
+const btns = (...all) => `<div data-scope="button-row" data-size="sm" data-wraps>${all.join("")}</div>`;
+const state = (tone, words) => `<span class="state" data-tone="${tone}">${{ ok: I.ok, wait: I.clock, bad: I.bad, run: I.run, news: I.up, none: I.dot }[tone]}<span>${words}</span></span>`;
+const badge = (words, v = "neutral") => `<span data-scope="badge" data-part="root" data-variant="${v}">${words}</span>`;
+const quiet = (words, id = "") => `<p class="ui-text-secondary"${id ? ` id="${id}"` : ""}>${words}</p>`;
+const radio = (x, group, value, label, says, off) => {
+  const on = x.draft[group] === value;
+  return `<label data-scope="radio" data-part="root"${on ? " data-selected" : ""}${off ? " data-disabled" : ""}><input type="radio" name="${x.id}-${group}" value="${value}" data-set="${group}" data-key="${group}-${value}"${on ? " checked" : ""}${off ? " disabled" : ""}><span data-scope="radio" data-part="mark"></span><span data-scope="radio" data-part="label">${label}</span><span data-scope="radio" data-part="description">${says}</span></label>`;
+};
+const toggle = (x, name, label, says) =>
+  `<div class="tight"><label data-scope="switch" data-part="root"${x.draft[name] ? " data-selected" : ""}><input type="checkbox" role="switch" data-set="${name}" data-key="${name}"${x.draft[name] ? " checked" : ""} aria-describedby="${x.id}-${name}-says"><span data-scope="switch" data-part="track"><span data-scope="switch" data-part="thumb"></span></span><span data-scope="switch" data-part="label">${label}</span></label>${quiet(says, `${x.id}-${name}-says`)}</div>`;
+const fold = (x, key, label, body, trail = "") => {
+  const open = x.open.has(key);
+  return `<div data-scope="disclosure" data-part="root"${open ? " data-expanded" : ""}><div data-scope="disclosure" data-part="trigger"><button type="button" data-scope="button" data-part="root" data-variant="quiet" data-size="sm" data-act="fold:${key}" data-key="fold-${key}" aria-expanded="${open}" aria-controls="${x.id}-${key}">${I.twist}<span data-scope="button" data-part="label">${label}</span></button>${trail}</div><div data-scope="disclosure" data-part="panel" role="group" aria-label="${label}" id="${x.id}-${key}"${open ? "" : " hidden"}>${open ? body : ""}</div></div>`;
+};
+const meter = (done) => `<div class="bar" data-scope="meter" data-part="track" role="progressbar" aria-label="Image pulled" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${done}"><span data-scope="meter" data-part="fill" style="inline-size:${done}%"></span></div>`;
+
+/* ---- the choices, said once: every variant shows these words ---- */
+const changed = (x) => ["kind", "who", "warm", "own", "cpu", "mem"].filter((k) => x.draft[k] !== x.saved[k]);
+const busy = (x) => x.s.change === "running";
+const kindChoice = (x) => `<div data-scope="radio-group" role="radiogroup" aria-label="What pool docker-contabo runs">${radio(x, "kind", "chat", "Chats", "Git, gh and glab. About 0.5 GB.", busy(x))}${radio(x, "kind", "dev", "Chats and code builds", "Rust, Node and a C compiler too. About 2 GB.", busy(x))}</div>${x.draft.kind !== x.saved.kind ? quiet("Saving makes a new runner. Chats running now finish on the old one, and profiles sign in again on the new one.") : ""}${busy(x) ? quiet("Locked until the change under way ends.", `${x.id}-locked`) : ""}`;
+const whoChoice = (x) => `<div data-scope="radio-group" role="radiogroup" aria-label="Who can sign in to ${HOST}">${radio(x, "who", "not", "Others might, or I'm not sure", "Chats there never get your saved logins.")}${radio(x, "who", "mine", "Only me, and people I trust with my logins", "Chats there may use a saved login, each time you allow it.")}</div>`;
+const warmChoice = (x) => toggle(x, "warm", "Connect when a project opens", "The first chat starts sooner. Off, purlis connects when a chat needs it.");
+const ownChoice = (x) => toggle(x, "own", "This is my own", "Your profiles, vault values and logins may go to this runner. The cluster's admins, and anyone allowed into its pod, can read what it holds.");
+const limitFields = (x) => `<div class="limits">${[["cpu", "CPUs"], ["mem", "Memory (GB)"]].map(([k, l]) => `<label><span class="field-label">${l}</span><input inputmode="decimal" data-set="${k}" data-key="${k}" value="${x.draft[k]}"></label>`).join("")}</div>${quiet("Applies when the runner is next replaced. The other limits are under All limits…")}`;
+const SAID = { who: { mine: "Only you, and people you trust", not: "Others might" }, warm: { true: "When a project opens", false: "When a chat needs it" }, own: { true: "Your own: profiles and logins may go there", false: "Not marked as your own" } };
+const resources = (x) => `${x.saved.cpu} CPU · ${x.saved.mem} GB memory`;
+
+/* ---- status ---- */
+const linkState = () => state("ok", "Linked");
+const versionValue = (x) => x.s.kind === "cluster" ? "Set by the cluster" : x.s.update || busy(x) ? `<span class="num">${x.s.version}</span>` : `<span class="num">${x.s.version}</span> ${badge("Up to date", "ok")}`;
+const where = (x) => x.s.kind === "cluster" ? "Cluster pool · acme-prod, namespace runners" : `Docker on ${HOST} · ${ADDRESS}`;
+const facts = (x) => x.s.kind === "cluster"
+  ? [["Link", linkState(x)], ["Runner", versionValue(x)], ["Cluster", "acme-prod"], ["Namespace", "runners"], ["Claimed from", "standard-pool"], ["Operator key", `<code>ed25519:7c1e…a90f</code>`]]
+  : [["Link", linkState(x)], ["Runner", versionValue(x)], ["Runs", KIND[x.s.kind]], ["Resources", resources(x)], ["Host", HOST], ["Suspends", "After 24 h without a link"]];
+
+/* ---- a runner change (#10241): running, done, failed ---- */
+const sizeOf = (x) => x.s.to === "dev" ? 2 : 0.5;
+const pulled = (x) => (Math.min(x.s.done, 100) / 100 * sizeOf(x)).toFixed(1);
+const updates = (x) => x.s.to === x.s.kind;
+const changeTitle = (x) => updates(x) ? `Updating the runner to ${NEW}` : `Changing to ${KIND[x.s.to].toLowerCase()}`;
+const changeSteps = (x) => {
+  const at = x.s.done >= 100 ? 1 : 0;
+  const li = (n, words, end = "", extra = "") => `<li data-at="${n < at ? "done" : n === at ? "now" : "later"}">${n < at ? `<span class="state" data-tone="ok">${I.ok}</span>` : n === at ? `<span class="state" data-tone="run">${I.run}</span>` : `<span class="state">${I.dot}</span>`}<span>${words}</span><span class="ui-text-secondary num">${end}</span>${extra}</li>`;
+  return `<ol class="steps-row">${li(0, at > 0 ? "Pulled the image" : "Pulling the image", `${pulled(x)} of ${sizeOf(x).toFixed(1)} GB`, at === 0 ? meter(x.s.done) : "")}${li(1, at > 0 ? "Making the runner" : "Make the runner")}${li(2, "Start new chats on it")}</ol>`;
+};
+const changeNote = "You can close Settings: this goes on, and shows here until it ends.";
+const callout = (x) => {
+  if (x.s.change === "running") return `<section class="callout" aria-label="Runner change"><div class="tight"><h3 class="ui-text-heading">${changeTitle(x)}</h3>${quiet(changeNote)}</div>${changeSteps(x)}</section>`;
+  if (x.s.change === "failed") return `<section class="callout" data-tone="bad" role="alert"><div class="callout-top"><div class="tight"><h3 class="ui-text-heading">Not changed: the image was not pulled</h3>${quiet(`${HOST} has 1.1 GB free, and the image needs 2.0 GB. The pool still runs chats, on the same runner.`)}</div>${btns(btn("Try again", "start"), btn("Dismiss", "dismiss", { v: "ghost" }))}</div></section>`;
+  if (x.s.change === "done") return `<section class="callout" role="status"><div class="callout-top"><div class="tight">${state("ok", `<strong class="ui-text-strong">${x.s.updated ? `Runner updated to ${NEW}` : `Now runs ${KIND[x.s.kind].toLowerCase()}`}</strong>`)}${quiet("New chats start on the new runner. Finished at 14:02, in 2 min 20 s.")}</div>${btns(btn("Dismiss", "dismiss", { v: "ghost" }))}</div></section>`;
+  if (x.s.update) return `<section class="callout" aria-label="Runner update"><div class="callout-top"><div class="tight"><h3 class="ui-text-heading">Runner ${NEW} is available</h3>${quiet("This one still works. Updating asks profiles to sign in again.")}</div>${btns(btn("Update runner…", "update"))}</div></section>`;
+  return "";
+};
+
+/* ---- profiles ---- */
+const profileState = (x) => x.s.signedOut ? state("wait", "Signed out") : state("ok", "Signed in");
+const profileActs = (x) => btns(x.s.signedOut ? btn("Sign in", "signin", { v: "primary", name: "Sign in: claude on docker-contabo" }) : btn("Sign out…", "signout", { v: "ghost", name: "Sign out: claude on docker-contabo" }), btn("Remove…", "rmprofile", { v: "ghost", name: "Remove claude from docker-contabo" }));
+const profiles = (x) => x.s.kind === "cluster" && !x.saved.own
+  ? quiet("Your profiles go to this runner once you turn on This is my own.")
+  : `<ul class="lines"><li><span class="what"><strong class="ui-text-strong">claude</strong> <span class="ui-text-secondary">Claude Code</span></span>${profileState(x)}${profileActs(x)}</li></ul>${x.s.signedOut ? quiet("Chats on claude do not start here until you sign in.") : ""}${btns(btn("Add a profile…", "add"), btn("Check sign-ins again", "check", { v: "quiet" }))}`;
+
+/* ---- older runners: a count, then items each with its action ---- */
+const line = (what, says, ...acts) => `<li><span class="what">${what}<br><span class="ui-text-secondary">${says}</span></span>${btns(...acts)}</li>`;
+const FILES = ["8f21c0", "91be47", "a3d95e", "c07712", "e4b8aa"];
+const heldRunner = (x) => `<div class="runner"><div class="row"><h4 class="ui-text-heading">Runner 3102</h4>${state("wait", "Holds work")}<span class="push">${btn("Let it go…", "letgo", { v: "danger", name: "Let runner 3102 go" })}</span></div><ul class="lines">${line("5 changed files, not committed", "charter · workspaces/smart-ide/pieces", btn("Bring all here", "bring", { key: "b1" }))}${x.open.has("files") ? FILES.map((f, i) => `<li><code class="what">${f}.jsonl</code>${btn("Bring here", "bring", { v: "ghost", name: `Bring ${f}.jsonl here`, key: `f${i}` })}</li>`).join("") : ""}${line("Branch fix-switcher, 2 commits not pushed", "purlis", btn("Bring here", "bring", { name: "Bring branch fix-switcher here", key: "b2" }))}</ul>${btn(x.open.has("files") ? "Hide the 5 files" : "Show the 5 files", "fold:files", { v: "quiet" })}</div>`;
+const chatRunner = (x, name = "3118", n = 1) => `<div class="runner"><div class="row"><h4 class="ui-text-heading">Runner ${name}</h4>${state("run", n === 1 ? "1 chat running" : `${n} chats running`)}</div><ul class="lines">${line("steward 12", "Goes once this chat ends", btn("Go to chat", "go", { name: "Go to chat steward 12", key: `go${name}` }))}</ul></div>`;
+const olderBody = (x) => x.s.older === "one" ? chatRunner(x, "3147") : `${heldRunner(x)}${chatRunner(x)}<div class="runner"><div class="row"><h4 class="ui-text-heading">3 runners finishing</h4>${state("none", "Nothing for you to do")}</div>${quiet("purlis removes each one once its project has its work back.")}</div>${quiet(`3 more runners on ${HOST} belong to another desktop. purlis leaves them alone.`)}`;
+const olderSum = (x) => !x.s.older ? "None" : x.s.older === "one" ? "1, with 1 chat running" : "5 · 1 holds work";
+
+/* ---- A: the sheet: titled sections, one save bar ---- */
+const sec = (title, body, says = "") => `<section class="a-sec"><div class="tight"><h3 class="ui-text-heading">${title}</h3>${says ? quiet(says) : ""}</div><div class="stack">${body}</div></section>`;
+function VariantA(x) {
+  const n = changed(x).length, cluster = x.s.kind === "cluster";
+  return `<article class="pool" aria-label="Pool ${x.name}"><div class="a">
+    <header class="head"><div class="head-name"><h2 class="ui-text-title">${x.name}</h2>${quiet(where(x))}</div>${btn("Open setup", "setup")}</header>
+    ${callout(x)}
+    <dl class="a-facts">${facts(x).map(([k, v]) => `<div class="tight"><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
+    ${cluster ? sec("Trust", ownChoice(x)) : sec("What it runs", kindChoice(x)) + sec("Who can sign in", whoChoice(x), `To ${HOST}, the machine it is on`) + sec("Connection", warmChoice(x))}
+    ${sec("Profiles", profiles(x))}
+    ${x.s.older ? sec("Older runners", fold(x, "older", olderSum(x), olderBody(x))) : ""}
+    ${sec("Limits", fold(x, "limits", resources(x), limitFields(x)))}
+    <footer class="a-foot"><span class="ui-text-secondary" role="status">${n === 0 ? "All changes saved" : n === 1 ? "1 change not saved" : `${n} changes not saved`}</span><span class="push"></span>${btns(btn("Discard", "discard", { v: "ghost", off: n ? "" : `${x.id}-none` }), btn("Save", "save", { v: n ? "primary" : "secondary", off: n ? "" : `${x.id}-none` }))}<span class="sr" id="${x.id}-none">Nothing to save</span></footer>
+  </div></article><div class="a-remove">${quiet(cluster ? "Removing the pool releases its claim in the cluster." : `Removing the pool deletes its runner and what chats left on ${HOST}.`)}${btn("Remove pool…", "remove", { v: "danger" })}</div>`;
+}
+
+/* ---- B: the ledger: label, value, Change; one editor, open in its row ---- */
+const bRow = (label, value, act = "", under = "") => `<div class="b-row"><dt>${label}</dt><dd>${value}</dd><dd>${act}</dd>${under ? `<dd class="b-wide">${under}</dd>` : ""}</div>`;
+const bEdit = (x, key, label, value, editor) => x.edit === key
+  ? `<div class="b-row" data-open><dt>${label}</dt><dd class="b-wide stack">${editor(x)}${btns(btn("Save", "save", { v: "primary", off: changed(x).length ? "" : `${x.id}-none` }), btn("Cancel", "cancel", { v: "ghost" }))}<span class="sr" id="${x.id}-none">Nothing to save yet</span></dd></div>`
+  : bRow(label, value, btn("Change", `edit:${key}`, { v: "ghost", name: `Change: ${label}`, off: key === "kind" && busy(x) ? `${x.id}-why` : "" }));
+function VariantB(x) {
+  const cluster = x.s.kind === "cluster", c = x.s.change;
+  const runner = x.s.update
+    ? bRow("Runner", `<span class="num">${x.s.version}</span> <span class="ui-text-secondary">· ${NEW} is available</span>`, btn("Update…", "update", { name: "Update runner" }))
+    : busy(x) && updates(x) ? bRow("Runner", `<span class="num">${x.s.version}</span> → <span class="num">${NEW}</span>`, "", `<div class="stack">${changeSteps(x)}${quiet(changeNote, `${x.id}-why`)}</div>`)
+    : busy(x) ? bRow("Runner", `<span class="num">${x.s.version}</span> <span class="ui-text-secondary" id="${x.id}-why">· updates with the change below</span>`)
+    : bRow("Runner", versionValue(x));
+  const runs = busy(x) && !updates(x) ? bRow("Runs", `${KIND[x.s.kind]} → ${KIND[x.s.to].toLowerCase()}`, "", `<div class="stack">${changeSteps(x)}${quiet(changeNote)}</div>`)
+    : c === "failed" ? bRow("Runs", "Chats", btn("Try again", "start"), `<div role="alert" class="tight">${state("bad", "Not changed: the image was not pulled")}${quiet(`${HOST} has 1.1 GB free, and the image needs 2.0 GB. Nothing changed on the runner.`)}</div>`)
+    : bEdit(x, "kind", "Runs", KIND[x.s.kind] + (c === "done" && !x.s.updated ? ` ${badge("Changed at 14:02", "ok")}` : ""), kindChoice);
+  return `<article class="pool b" aria-label="Pool ${x.name}">
+    <header class="head"><div class="head-name"><div class="title-line"><h2 class="ui-text-title">${x.name}</h2>${linkState(x)}</div>${quiet(where(x))}</div>${btn("Open setup", "setup")}</header>
+    <dl>
+      ${runner}
+      ${cluster ? bRow("Claimed from", "standard-pool") + bRow("Operator key", "<code>ed25519:7c1e…a90f</code>") + bEdit(x, "own", "Trust", SAID.own[x.saved.own], ownChoice)
+        : runs + bEdit(x, "who", "Who can sign in", SAID.who[x.saved.who], whoChoice) + bEdit(x, "warm", "Connects", SAID.warm[x.saved.warm], warmChoice)}
+      ${bEdit(x, "limits", "Resources", resources(x), limitFields)}
+      ${cluster ? "" : bRow("Suspends", "After 24 h without a link")}
+      ${cluster && !x.saved.own ? bRow("Profiles", `<span class="ui-text-secondary">None until you mark it as your own</span>`)
+        : bRow("Profiles", `<span class="row"><strong class="ui-text-strong">claude</strong>${profileState(x)}</span>`, profileActs(x), `<div class="row">${x.s.signedOut ? `<span class="ui-text-secondary">Chats on claude do not start here until you sign in.</span>` : ""}${btn("Add a profile…", "add", { v: "quiet" })}</div>`)}
+      ${x.s.older ? bRow("Older runners", olderSum(x), btn(x.open.has("older") ? "Hide" : "Show", "fold:older", { v: "ghost", name: `${x.open.has("older") ? "Hide" : "Show"} older runners` }), x.open.has("older") ? olderBody(x) : "") : ""}
+    </dl><div class="b-gap"></div><dl>
+      ${bRow("Remove", `<span class="ui-text-secondary">${cluster ? "Releases its claim in the cluster" : `Deletes its runner and what chats left on ${HOST}`}</span>`, btn("Remove pool…", "remove", { v: "danger" }))}
+    </dl></article>`;
+}
+
+/* ---- C: pools at the left, one pool at a time in tabs ---- */
+function VariantC(x) {
+  const cluster = x.s.kind === "cluster", n = changed(x).length;
+  const side = [["docker-contabo", cluster ? "Linked" : busy(x) ? "Changing…" : x.s.change === "failed" ? "Change failed" : x.s.signedOut ? "Sign in needed" : x.s.older === "held" ? "Holds work" : x.s.update ? "Update available" : "Linked", !cluster], ["this-machine", "Linked", false], ["team-cluster", "Linked", cluster]];
+  const tabs = [["overview", "Overview"], ["settings", "Settings"], ["profiles", "Profiles", x.s.signedOut ? "1" : ""], ...(x.s.older ? [["older", "Older runners", x.s.older === "one" ? "1" : "5"]] : [])];
+  const tab = tabs.some(([k]) => k === x.tab) ? x.tab : "overview";
+  const group = (t, b) => `<section class="c-group"><h3 class="ui-text-heading">${t}</h3>${b}</section>`;
+  const panel = {
+    overview: () => `${callout(x)}${x.s.signedOut ? `<section class="callout"><div class="callout-top"><div class="tight"><h3 class="ui-text-heading">claude is signed out here</h3>${quiet("Chats on claude do not start here until you sign in.")}</div>${btns(btn("Sign in", "signin", { v: "primary" }))}</div></section>` : ""}${x.s.older === "held" ? `<section class="callout"><div class="callout-top"><div class="tight"><h3 class="ui-text-heading">An older runner holds work</h3>${quiet("5 changed files and 1 branch are only there.")}</div>${btns(btn("Review", "tab:older"))}</div></section>` : ""}<dl data-scope="card" data-part="facts">${facts(x).map(([k, v]) => `<div data-scope="card" data-part="fact"><dt data-scope="card" data-part="facts-label">${k}</dt><dd data-scope="card" data-part="facts-value">${v}</dd></div>`).join("")}</dl>`,
+    settings: () => `${cluster ? group("Trust", ownChoice(x)) : group("What it runs", kindChoice(x)) + group(`Who can sign in to ${HOST}`, whoChoice(x)) + group("Connection", warmChoice(x))}${group("Limits", limitFields(x))}<div class="row">${btns(btn("Save", "save", { v: "primary", off: n ? "" : `${x.id}-none` }), btn("Discard", "discard", { v: "ghost", off: n ? "" : `${x.id}-none` }))}<span class="ui-text-secondary" id="${x.id}-none">${n ? `${n} not saved` : "Nothing to save"}</span><span class="push">${btn("Remove pool…", "remove", { v: "danger" })}</span></div>`,
+    profiles: () => profiles(x),
+    older: () => olderBody(x),
+  }[tab]();
+  return `<article class="pool c" aria-label="Pools"><nav class="c-list" aria-label="Pools">${side.map(([name, says, on]) => `<button type="button" data-act="pick:${name}" data-key="p-${name}"${on ? ' aria-current="true"' : ""}><span class="ui-text-strong">${name}</span><span class="ui-text-secondary">${says}</span></button>`).join("")}</nav>
+    <div class="c-main"><header class="head"><div class="head-name"><h2 class="ui-text-title">${x.name}</h2>${quiet(where(x))}</div>${btn("Open setup", "setup")}</header>
+    <div class="c-tabs" role="tablist" aria-label="Pool ${x.name}">${tabs.map(([k, l, c]) => `<button type="button" role="tab" id="${x.id}-t-${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}" aria-controls="${x.id}-panel" data-act="tab:${k}" data-key="t-${k}">${l}${c ? ` <span data-scope="count" data-part="root" data-variant="${k === "profiles" ? "waiting" : "neutral"}">${c}</span>` : ""}</button>`).join("")}</div>
+    <div class="c-panel" role="tabpanel" id="${x.id}-panel" aria-labelledby="${x.id}-t-${tab}">${panel}</div></div></article>`;
+}
+
+/* ---- D: the runners are the card: next, current, older; settings in one dialog ---- */
+const node = (icon, body, old = false) => `<li class="d-node"${old ? " data-old" : ""}><span class="d-mark">${icon}</span><div class="d-body">${body}</div></li>`;
+function VariantD(x) {
+  const cluster = x.s.kind === "cluster", c = x.s.change;
+  const next = busy(x) ? node(I.run, `<div class="tight"><h3 class="ui-text-heading">${updates(x) ? `Next runner: ${NEW}` : `Next runner: ${KIND[x.s.to].toLowerCase()}`}</h3>${quiet(changeNote)}</div>${changeSteps(x)}`)
+    : c === "failed" ? node(I.bad, `<div class="callout-top" role="alert"><div class="tight"><h3 class="ui-text-heading">The next runner was not made</h3>${quiet(`${HOST} has 1.1 GB free, and the image needs 2.0 GB. Chats go on starting below.`)}</div>${btns(btn("Try again", "start"), btn("Dismiss", "dismiss", { v: "ghost" }))}</div>`)
+    : x.s.update ? node(I.up, `<div class="callout-top"><div class="tight"><h3 class="ui-text-heading">Next runner: ${NEW}</h3>${quiet("The one below still works. Updating asks profiles to sign in again.")}</div>${btns(btn("Update runner…", "update"))}</div>`) : "";
+  const current = node(I.ok, `<div class="row"><h3 class="ui-text-heading">New chats start here</h3>${linkState(x)}${c === "done" ? badge("Made at 14:02", "ok") : ""}</div><dl class="a-facts">${facts(x).slice(1, cluster ? 6 : 4).map(([k, v]) => `<div class="tight"><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>${profiles(x)}`);
+  const old = x.s.older ? node(I.clock, fold(x, "older", `Older runners: ${olderSum(x)}`, olderBody(x)), true) : "";
+  const set = cluster ? [["Trust", SAID.own[x.saved.own]]] : [["Runs", KIND[x.s.kind]], ["Who can sign in", SAID.who[x.saved.who]], ["Connects", SAID.warm[x.saved.warm]]];
+  return `<article class="pool d" aria-label="Pool ${x.name}"><header class="head"><div class="head-name"><h2 class="ui-text-title">${x.name}</h2>${quiet(where(x))}</div>${btn("Open setup", "setup")}</header>
+    <ol class="d-flow">${next}${current}${old}</ol>
+    <div class="d-set"><dl>${set.map(([k, v]) => `<div class="tight"><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>${btns(btn("Edit pool…", "editall", { off: busy(x) ? `${x.id}-w` : "" }))}${busy(x) ? `<span class="ui-text-secondary" id="${x.id}-w">Waits for the change to end</span>` : ""}</div>
+    <div class="row"><span class="push">${btn("Remove pool…", "remove", { v: "danger" })}</span></div></article>`;
+}
+const DRAW = { A: VariantA, B: VariantB, C: VariantC, D: VariantD };
+
+/* ---- the page ---- */
+const q = new URLSearchParams(location.search);
+let variant = DRAW[q.get("variant")] ? q.get("variant") : "A";
+let shown = q.get("state") === "all" || STATES[q.get("state")] ? q.get("state") : "healthy";
+let look = q.get("appearance") === "light" ? "light" : "dark";
+const all = new Map();
+const make = (key) => {
+  const s = { ...STATES[key] }, saved = { kind: s.kind, who: "mine", warm: true, own: true, cpu: "2", mem: "4" };
+  return { id: `x-${key}`, key, s, saved, draft: { ...saved }, open: new Set(q.has("open") ? ["older", "files"] : []), tab: q.get("tab") ?? "overview", edit: q.get("edit"), name: s.kind === "cluster" ? "team-cluster" : "docker-contabo" };
+};
+const cards = document.getElementById("cards"), ask = document.getElementById("ask");
+function draw(x) {
+  const at = document.getElementById(x.id); if (!at) return;
+  const key = at.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
+  at.innerHTML = DRAW[variant](x);
+  if (key) (at.querySelector(`[data-key="${CSS.escape(key)}"]`) ?? at.querySelector("button"))?.focus();
+}
+function page() {
+  document.documentElement.dataset.appearance = look;
+  document.getElementById("variant-name").textContent = `${variant} (${VARIANTS[variant]})`;
+  document.getElementById("state-pick").value = shown;
+  document.getElementById("appearance").textContent = look === "dark" ? "Light" : "Dark";
+  q.set("variant", variant); q.set("state", shown); q.set("appearance", look);
+  try { history.replaceState(null, "", `?${q}`); } catch { /* a file:// page may refuse */ }
+  for (const x of all.values()) clearInterval(x.timer);
+  all.clear();
+  const keys = shown === "all" ? Object.keys(STATES) : [shown];
+  cards.innerHTML = keys.map((k) => `${shown === "all" ? `<h2 class="ui-text-label state-name">${STATES[k].say}</h2>` : ""}<div id="x-${k}"></div>`).join("");
+  for (const k of keys) { const x = make(k); all.set(x.id, x); draw(x); }
+}
+const become = (x, key, more = {}) => { clearInterval(x.timer); const { saved } = x; Object.assign(x, { s: { ...STATES[key], ...more }, edit: null }); x.saved = { ...saved, kind: x.s.kind }; x.draft = { ...x.saved }; draw(x); };
+function start(x, to) { // A made-up change that runs to its end, in about 8 seconds.
+  const { kind, version } = x.s, updated = to === kind;
+  become(x, "changing", { kind, version, to, done: 0 });
+  x.timer = setInterval(() => { x.s.done += 4; if (x.s.done >= 130) become(x, "done", { kind: to, updated }); else draw(x); }, 250);
+}
+function dialog(title, body, main, then, danger = false) {
+  ask.innerHTML = `<form method="dialog"><h2 class="ui-text-title" id="ask-title">${title}</h2>${body}<div data-scope="button-row"><button type="button" onclick="ask.close('no')" data-scope="button" data-part="root" data-variant="secondary" data-size="md" autofocus>Cancel</button><button value="yes" data-scope="button" data-part="root" data-variant="${danger ? "danger" : "primary"}" data-size="md">${main}</button></div></form>`;
+  ask.returnValue = "no"; ask.onclose = () => { if (ask.returnValue === "yes") then(); }; ask.showModal();
+}
+function save(x) {
+  const to = x.draft.kind, runner = to !== x.saved.kind;
+  if (runner) { x.saved = { ...x.draft, kind: x.saved.kind }; start(x, to); } else { x.saved = { ...x.draft }; x.edit = null; draw(x); }
+}
+const editBody = (x) => `<div class="stack" id="edit-all">${x.s.kind === "cluster" ? ownChoice(x) : `<h3 class="ui-text-heading">What it runs</h3>${kindChoice(x)}<h3 class="ui-text-heading">Who can sign in to ${HOST}</h3>${whoChoice(x)}<h3 class="ui-text-heading">Connection</h3>${warmChoice(x)}`}<h3 class="ui-text-heading">Limits</h3>${limitFields(x)}</div>`;
+let editing;
+function act(x, what) {
+  const [verb, arg] = what.split(":");
+  if (verb === "fold") { x.open.has(arg) ? x.open.delete(arg) : x.open.add(arg); draw(x); }
+  else if (verb === "tab") { x.tab = arg; draw(x); }
+  else if (verb === "edit") { x.draft = { ...x.saved }; x.edit = arg; draw(x); document.querySelector(`#${x.id} [data-open] input:checked, #${x.id} [data-open] input`)?.focus(); }
+  else if (verb === "cancel" || verb === "discard") { x.draft = { ...x.saved }; x.edit = null; draw(x); }
+  else if (verb === "save") save(x);
+  else if (verb === "start") start(x, x.s.to);
+  else if (verb === "dismiss") { delete x.s.change; draw(x); }
+  else if (verb === "signin") { x.s.signedOut = false; draw(x); }
+  else if (verb === "pick") { if (arg !== "this-machine") { shown = arg === "team-cluster" ? "cluster" : "healthy"; page(); } }
+  else if (verb === "signout") dialog("Sign claude out?", quiet("Chats on claude do not start on this pool until you sign in again."), "Sign out", () => { x.s.signedOut = true; draw(x); }, true);
+  else if (verb === "update") dialog("Update this pool's runner?", quiet(`purlis makes a runner of ${NEW}, and new chats start there. Chats running now finish on the old one. Profiles sign in again on the new one.`), "Update runner", () => start(x, x.s.kind));
+  else if (verb === "remove") dialog(`Remove pool ${x.name}?`, quiet("Its runner goes, with everything chats left there. Workspaces that use it go back to this machine. There is no undo."), "Remove pool", () => {}, true);
+  else if (verb === "letgo") dialog("Let runner 3102 go?", quiet("5 changed files and branch fix-switcher are only on this runner, and are deleted with it. There is no undo."), "Delete them and let it go", () => {}, true);
+  else if (verb === "editall") { editing = x; x.draft = { ...x.saved }; dialog(`Edit pool ${x.name}`, editBody(x), "Save", () => { editing = undefined; save(x); }); }
+}
+document.addEventListener("click", (e) => {
+  const step = e.target.closest("[data-step]");
+  if (step) return turn(Number(step.dataset.step));
+  const b = e.target.closest("[data-act]");
+  if (!b || b.getAttribute("aria-disabled") === "true") return;
+  const at = b.closest('[id^="x-"]'); if (!at) return;
+  for (const x of all.values()) if (b.closest(`#${x.id}`)) return act(x, b.dataset.act);
+});
+document.addEventListener("input", (e) => {
+  const name = e.target.dataset?.set; if (!name) return;
+  const x = editing && ask.open ? editing : [...all.values()].find((one) => e.target.closest(`#${one.id}`)); if (!x) return;
+  x.draft[name] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+  if (ask.open) { const key = e.target.dataset.key; if (e.target.type !== "text") { document.getElementById("edit-all").outerHTML = editBody(x); ask.querySelector(`[data-key="${key}"]`)?.focus(); } }
+  else if (e.target.type === "text") { /* typed text keeps its caret: only Save wakes */ const at = e.target.selectionStart; draw(x); const f = document.querySelector(`#${x.id} [data-key="${name}"]`); f?.setSelectionRange(at, at); }
+  else draw(x);
+});
+/* React Aria's own marks, for the families' CSS. */
+for (const [on, mark, set] of [["mouseover", "hovered", true], ["mouseout", "hovered", false]]) document.addEventListener(on, (e) => e.target.closest?.("[data-scope][data-part=root]")?.toggleAttribute(`data-${mark}`, set));
+document.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) (e.target.closest("[data-scope][data-part=root]"))?.setAttribute("data-focus-visible", ""); });
+document.addEventListener("focusout", (e) => e.target.closest?.("[data-scope][data-part=root]")?.removeAttribute("data-focus-visible"));
+const turn = (by) => { const k = Object.keys(DRAW); variant = k[(k.indexOf(variant) + by + k.length) % k.length]; page(); };
+document.addEventListener("keydown", (e) => {
+  if (!["ArrowLeft", "ArrowRight"].includes(e.key) || ask.open) return;
+  const tab = e.target.closest?.('[role="tab"]'), by = e.key === "ArrowRight" ? 1 : -1;
+  if (tab) { const t = [...tab.parentElement.children]; t[(t.indexOf(tab) + by + t.length) % t.length].click(); document.querySelector('[role="tab"][aria-selected="true"]')?.focus(); return; }
+  if (!e.target.closest?.("input, textarea, select, [contenteditable]")) turn(by);
+});
+document.getElementById("state-pick").innerHTML = [...Object.entries(STATES).map(([k, s]) => [k, s.say]), ["all", "Every state"]].map(([k, s]) => `<option value="${k}">${s}</option>`).join("");
+document.getElementById("state-pick").addEventListener("change", (e) => { shown = e.target.value; page(); });
+document.getElementById("appearance").addEventListener("click", () => { look = look === "dark" ? "light" : "dark"; page(); });
+page();
+</script>
+</body>
+</html>
