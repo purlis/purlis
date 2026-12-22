@@ -42,6 +42,7 @@ use std::path::Path;
 use purlis_session_protocol::hostlink::Pinned;
 
 use crate::dockerpool::{Docker, Gone, Missing, Runner};
+use crate::profilestore::sign_in::Standing;
 use crate::runners::{self, Kept, Pool, Refused, Removed, Unpair};
 
 /// **Adds `pool` on this machine**, with `docker`: records it, makes and checks its runner,
@@ -1036,6 +1037,7 @@ pub fn follow(
         image,
         desktop,
         &crate::dockerpool::remade_name,
+        &|kept: &Kept, profile: &str| stands_on(docker, kept, profile),
     )
 }
 
@@ -1088,8 +1090,22 @@ pub fn change_kind(
     Ok(kept)
 }
 
+/// Where a profile stands on a runner, as its own harness says, fetching nothing there; `None`
+/// where the runner keeps none of that name.
+type Stands<'a> = dyn Fn(&Kept, &str) -> Result<Option<Standing>, String> + 'a;
+
+/// [`Stands`], asked of the runner `kept` over `docker`.
+fn stands_on(docker: &Docker, kept: &Kept, profile: &str) -> Result<Option<Standing>, String> {
+    let engine = match docker.forwarded() {
+        Some(socket) => socket.to_path_buf(),
+        None => Docker::engine_on_this_machine()?,
+    };
+    docker.standing_as_installed(&kept.made, &engine, profile)
+}
+
 /// [`follow`], a name for the new runner drawn by `draw` where its own is taken
-/// ([`runners::name_for_a_new_runner`]).
+/// ([`runners::name_for_a_new_runner`]), and `stands` asked where each profile stands on the old
+/// one.
 fn follow_with(
     config_root: &Path,
     docker: &Docker,
@@ -1097,6 +1113,7 @@ fn follow_with(
     image: &crate::dockerpool::Image,
     desktop: &Pinned,
     draw: &runners::Draw<'_>,
+    _stands: &Stands<'_>,
 ) -> Result<Option<Kept>, Refused> {
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?

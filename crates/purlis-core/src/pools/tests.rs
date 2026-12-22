@@ -730,6 +730,108 @@ fn a_follow_carries_no_sign_in_to_the_new_runner() {
     assert!(!log.contains("target=/from"), "{log}");
 }
 
+/// A runner that answers for no profile.
+fn says_nothing(_: &Kept, _: &str) -> Result<Option<Standing>, String> {
+    Err("the runner says nothing".to_owned())
+}
+
+/// The runner `first`, on which `work` is signed in and `spare` is not.
+fn work_is_signed_in(_: &Kept, profile: &str) -> Result<Option<Standing>, String> {
+    Ok(match profile {
+        "work" => Some(Standing::SignedIn),
+        "spare" => Some(Standing::SignedOut),
+        _ => None,
+    })
+}
+
+/// A pool `first` that keeps the profiles `work` and `spare`, moved to a new image as `stands`
+/// says where each stood: the runner new chats start on. The log is emptied.
+fn followed_from(config: &Path, fake: &FakeDocker, stands: &Stands<'_>) -> Kept {
+    let ours = desktop();
+    // As a runner made since the mark, so its drain may carry.
+    fake.set("engine", "engine-a\n");
+    home_prints(fake, HOME_CREATED);
+    a_pool_added(config, fake, &ours);
+    let chosen = vec!["work".to_owned(), "spare".to_owned()];
+    runners::set_pool_profiles(config, "first", Some(chosen)).unwrap();
+    let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+    let successor = crate::dockerpool::successor_name("first", &new_image);
+    makes(fake, &successor, NEW, &successor_answers());
+    std::fs::write(fake.file_path("log"), "").unwrap();
+    follow_with(
+        config,
+        &fake.docker(),
+        "first",
+        &new_image,
+        &ours,
+        &crate::dockerpool::remade_name,
+        stands,
+    )
+    .unwrap()
+    .expect("moved");
+    runners::runner_for(config, "first").unwrap()
+}
+
+/// **A runner remade on update names the profiles to sign in again** (#10174): the ones signed in
+/// on the runner it replaced, by name alone, and no sign-in is copied while that one drains.
+/// Seen red: the new runner named none, and the profile was found signed out.
+#[test]
+fn a_runner_remade_on_update_names_the_profiles_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+
+    let new = followed_from(config.path(), &fake, &work_is_signed_in);
+
+    assert_eq!(new.sign_in_again, ["work"]);
+    let log = fake.file("log");
+    assert!(!log.contains("-copy "), "{log}");
+}
+
+/// **A replaced runner that cannot say where its profiles stand names each one chosen for the
+/// pool** (#10174): one of them may have been signed in, and none is on the new runner.
+#[test]
+fn a_replaced_runner_that_cannot_say_names_every_profile_chosen_for_the_pool() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+
+    let new = followed_from(config.path(), &fake, &says_nothing);
+
+    assert_eq!(new.sign_in_again, ["work", "spare"]);
+}
+
+/// **Once the drain carries the sign-ins, none is to be signed in again** (#10174).
+#[test]
+fn a_drain_that_carries_the_sign_ins_leaves_none_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    let new = followed_from(config.path(), &fake, &work_is_signed_in);
+    assert_eq!(new.sign_in_again, ["work"], "noted as it followed");
+
+    drain(config.path(), &fake.docker(), "first", None).unwrap();
+
+    let log = fake.file("log");
+    assert!(log.contains("-copy "), "{log}");
+    let new = runners::runner_for(config.path(), "first").unwrap();
+    assert!(new.sign_in_again.is_empty(), "{new:?}");
+}
+
+/// **A drain that may carry nothing leaves the profiles named** (#10174): the old runner and its
+/// sign-ins are gone, so the new runner's note is what says it.
+#[test]
+fn a_drain_that_carries_nothing_leaves_the_profiles_to_sign_in_again_named() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    followed_from(config.path(), &fake, &work_is_signed_in);
+    let old = runners::named(config.path(), "first").unwrap().unwrap();
+    crate::runnertaint::mark(config.path(), &old.made.container).unwrap();
+
+    drain(config.path(), &fake.docker(), "first", None).unwrap();
+
+    assert!(runners::named(config.path(), "first").unwrap().is_none());
+    let new = runners::runner_for(config.path(), "first").unwrap();
+    assert_eq!(new.sign_in_again, ["work"]);
+}
+
 /// **A draining runner's sign-ins go to the pool's runner once it has no chat left** (#4055,
 /// ruled 2026-10-30): carried from its home volume to the new runner's on the Docker host, and
 /// only then is it removed with its volume, so the old copy goes and one runner holds each
@@ -6114,6 +6216,7 @@ fn a_pool_added_under_a_name_left_behind_makes_its_runner_under_another_name() {
         &pool("first", Set::default()),
         &ours,
         &drawn,
+        &says_nothing,
     )
     .unwrap();
 

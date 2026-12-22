@@ -6,7 +6,8 @@
 //! "pools": [{"name", "kind", "image", "imageKind"?, "cpus", "memory", "processes", "tmp",
 //! "suspendAfter", "frames", "width", "profiles"}], "runners":
 //! [{"name", "pool", "container", "image", "user", "home", "device", "key", "paired", "of"?,
-//! "draining"?, "last_stop"?, "engine"?, "home_created"?, "desktop"?, "home_volume"?}]}`.
+//! "draining"?, "sign_in_again"?, "last_stop"?, "engine"?, "home_created"?, "desktop"?,
+//! "home_volume"?}]}`.
 //!
 //! - **A pool is named and defined only here** ([`Pool`]): a Docker pool's name, the runner
 //!   image by digest, and the limits the person set, each left out where purlis's default
@@ -658,6 +659,10 @@ pub struct Kept {
     /// terminal: their sign-ins here are never carried, even where the sign-out could not reach
     /// it.
     pub signed_out: Vec<String>,
+    /// **The profiles to sign in again on it** (#10174): signed in on the runner it replaced, whose
+    /// sign-ins stay there until it drains. Names alone. One goes as it is signed in or out here,
+    /// and all go once a drain carries the sign-ins here.
+    pub sign_in_again: Vec<String>,
     /// When its container last stopped as its drain began, in seconds since the epoch, `0` where
     /// it never had: any other stop Docker says since is one its drain did not expect, so it
     /// is held ([`crate::pools::drain_look`]). `None` where this was not read, a row from before
@@ -1822,6 +1827,7 @@ fn keep_in(
         carry_failed: false,
         unpaired: false,
         signed_out: Vec::new(),
+        sign_in_again: Vec::new(),
         last_stop: None,
         held: false,
         engine: None,
@@ -2232,6 +2238,9 @@ fn to_row(kept: &Kept) -> serde_json::Value {
     if !kept.signed_out.is_empty() {
         row["signed_out"] = kept.signed_out.clone().into();
     }
+    if !kept.sign_in_again.is_empty() {
+        row["sign_in_again"] = kept.sign_in_again.clone().into();
+    }
     if let Some(last_stop) = kept.last_stop {
         row["last_stop"] = last_stop.into();
     }
@@ -2306,6 +2315,7 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
         "carry_failed",
         "unpaired",
         "signed_out",
+        "sign_in_again",
         "last_stop",
         "held",
         "engine",
@@ -2357,8 +2367,8 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
         Some(_) => return None,
     };
     // Each a profile's name, which goes to the carry's shell as a word of its own.
-    let signed_out = match fields.get("signed_out") {
-        None => Vec::new(),
+    let names = |key: &str| match fields.get(key) {
+        None => Some(Vec::new()),
         Some(names) => names
             .as_array()?
             .iter()
@@ -2367,8 +2377,10 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
                     .filter(|name| crate::profiles::name_ok(name))
                     .map(str::to_owned)
             })
-            .collect::<Option<Vec<_>>>()?,
+            .collect::<Option<Vec<_>>>(),
     };
+    let signed_out = names("signed_out")?;
+    let sign_in_again = names("sign_in_again")?;
     // Left out where nothing was noted; anything else that is not usable is a file of another shape.
     let noted = |key: &str| match fields.get(key) {
         None => Some(None),
@@ -2410,6 +2422,7 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
         carry_failed,
         unpaired,
         signed_out,
+        sign_in_again,
         last_stop,
         held,
         engine,
