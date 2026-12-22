@@ -2276,10 +2276,14 @@ impl Held {
             .recorded_chat(session)
             .and_then(|chat| chat.identity.resumed_from);
         // Its read-here folders, read while it is still open: a chat put back under its id once it
-        // is not may make one before it is open itself (#9961).
+        // is not may make one before it is open itself (#9961). None where it is being started again
+        // already, asked after they are read, since one of them may be that start's: they go with the
+        // chat's next close, or as ones left behind.
         let read_here = id
             .as_deref()
-            .map(|id| self.hooks.read_here_folders(id))
+            .map(|id| (id, self.hooks.read_here_folders(id)))
+            .filter(|(id, _)| !self.chats.starting_again(session, id))
+            .map(|(_, folders)| folders)
             .unwrap_or_default();
         let closed = self.chats.close(session);
         if hibernated && !gone_as_one {

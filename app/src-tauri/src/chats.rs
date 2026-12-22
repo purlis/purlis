@@ -4910,6 +4910,18 @@ impl Chats {
         }
     }
 
+    /// Whether chat `session`, whose id is `id`, is being started again and its new run may not be
+    /// open yet, though its read-here folder may be made already (#9961).
+    pub(crate) fn starting_again(&self, session: u32, id: &str) -> bool {
+        lock(&self.restarting).contains(&session) || lock(&self.reopening).contains(id)
+    }
+
+    /// [`Self::claim`], as a restart holds chat `session` from before it makes its folder.
+    #[cfg(test)]
+    pub(crate) fn claim_for_test(&self, session: u32) {
+        self.claim(session).expect("claimed");
+    }
+
     fn unclaim(&self, session: u32) {
         lock(&self.restarting).remove(&session);
         // Its program ended under the claim (#9842): a restart that took its place ended its

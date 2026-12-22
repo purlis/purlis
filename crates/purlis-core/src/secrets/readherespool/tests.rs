@@ -630,3 +630,48 @@ fn a_tree_of_folders_however_deep_goes_with_its_chats_folder() {
     ended(&project.project, &project.keys, SEVEN, &mut |_| {}).unwrap();
     assert!(!project.sevens.exists());
 }
+
+#[test]
+fn a_folder_its_owner_may_list_and_not_empty_goes_like_any_other() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = project();
+    for junk in [project.sevens.join("d"), project.project.join("no-chat")] {
+        std::fs::create_dir(&junk).unwrap();
+        std::fs::write(junk.join("x"), b"x").unwrap();
+        std::fs::set_permissions(&junk, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(junk.join("x").is_file());
+        drained(&project);
+        assert!(!junk.exists(), "{junk:?}");
+    }
+}
+
+/// What macOS lets a file's owner do to a folder besides its mode, each by the system's own tool: the
+/// spool is read again after every one of them, and a start still makes its folder there.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_apps_own_folders_shut_by_mode_flag_or_access_list_are_put_back() {
+    let run = |program: &str, words: &[&str], at: &Path| {
+        let done = crate::forklock::status(std::process::Command::new(program).args(words).arg(at));
+        assert!(done.unwrap().success(), "{program} {words:?}");
+    };
+    let project = project();
+    let folders = [project.spool.clone(), project.project.clone()];
+    for (program, words) in [
+        ("/bin/chmod", &["000"][..]),
+        ("/usr/bin/chflags", &["uchg"][..]),
+        ("/bin/chmod", &["+a", "everyone deny list,search"][..]),
+        (
+            "/bin/chmod",
+            &["+a", "everyone deny add_file,add_subdirectory,delete_child"][..],
+        ),
+    ] {
+        for folder in &folders {
+            append(&project.sevens, &project.seven, &read(7, &["TOKEN"])).unwrap();
+            run(program, words, folder);
+            let (heard, counted) = drained(&project);
+            assert_eq!(counted.claims, 1, "{words:?} on {folder:?}: {heard:?}");
+            run(program, words, folder);
+            ready(&project.spool, &project.root, SEVEN, &salt("9c")).unwrap();
+        }
+    }
+}

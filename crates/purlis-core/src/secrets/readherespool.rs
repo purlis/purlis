@@ -107,8 +107,8 @@ const DEEPEST: usize = 16;
 /// behind ([`left_behind`]): a start made elsewhere may not be on the record yet.
 const LEFT_BEHIND_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The folder of the project's hook spool that keeps which persona each start of a chat runs as, one
-/// file for each read-here folder by its name ([`keep_started_as`]).
+/// The folder of the project's hook spool that keeps, for each start of a chat, the persona it runs
+/// as and the key its lines are checked under, one file for each read-here folder by its name ([`keep_started_as`]).
 pub const STARTED_AS: &str = "read-here";
 
 /// The version of a read-here line's file.
@@ -150,14 +150,7 @@ impl StartKey {
 
     /// The key `text` holds as hex, as a start's record keeps it.
     fn read(text: &str) -> Option<Self> {
-        let mut key = [0; 32];
-        if text.len() != 2 * key.len() || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        for (at, byte) in key.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(text.get(2 * at..2 * at + 2)?, 16).ok()?;
-        }
-        Some(Self(key))
+        crate::runnerlink::bytes_of(text).map(Self)
     }
 
     /// The name of the folder of this start of chat `chat`, an id as [`crate::reopen::a_ulid`]
@@ -234,33 +227,40 @@ fn make_in(dir: impl AsFd, name: &str) -> io::Result<()> {
 }
 
 /// `name` in `dir`, one of the app's own two folders of the spool, at `path`: opened as a folder
-/// itself, refused where another user owns it, and **shut again where only its mode or its flags are
-/// not as the app made it**. A Claude Code chat at the floor can change those two, which hold no
-/// chat's lines themselves; refused for it, every chat's lines would go unread from then on.
+/// itself, refused where another user owns it, and **put back where its mode, its flags or its access
+/// list are not as the app made it**. A Claude Code chat at the floor can change those of these two,
+/// which hold no chat's lines themselves; refused for it, every chat's lines would go unread from
+/// then on.
 fn apps_own_in(dir: impl AsFd, name: &str, path: &Path) -> io::Result<OwnedFd> {
-    let mine = |stat: &rustix::fs::Stat| stat.st_uid == rustix::process::geteuid().as_raw();
-    let folder = match at::folder_in(&dir, name) {
-        Err(why) if why.kind() == io::ErrorKind::PermissionDenied => {
-            // Shut to its owner too. Never through a link; where the system cannot say that, it
-            // refuses, and so does this.
-            let stat = rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
-            if !mine(&stat) || !is_a_folder(&stat) {
-                return Err(why);
-            }
-            unflagged(&stat, path)?;
-            rustix::fs::chmodat(&dir, name, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)?;
-            at::folder_in(&dir, name)?
-        }
-        opened => opened?,
+    let opened = match at::folder_in(&dir, name) {
+        Err(why) if why.kind() != io::ErrorKind::PermissionDenied => return Err(why),
+        opened => opened.ok(),
     };
-    let stat = rustix::fs::fstat(&folder)?;
-    if !mine(&stat) {
+    let stat = match &opened {
+        Some(folder) => rustix::fs::fstat(folder)?,
+        None => rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)?,
+    };
+    if stat.st_uid != rustix::process::geteuid().as_raw() || !is_a_folder(&stat) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "a folder of the read-here spool is another user's",
         ));
     }
     unflagged(&stat, path)?;
+    let all =
+        rustix::fs::Access::READ_OK | rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK;
+    let reached = opened
+        .as_ref()
+        .is_some_and(|folder| rustix::fs::accessat(folder, ".", all, AtFlags::empty()).is_ok());
+    if !reached {
+        without_access_list(&stat, path)?;
+    }
+    let Some(folder) = opened else {
+        // Shut to its owner too. Never through a link; where the system cannot say that, it
+        // refuses, and so does this.
+        rustix::fs::chmodat(&dir, name, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)?;
+        return at::folder_in(&dir, name);
+    };
     let mode = Mode::from_raw_mode(stat.st_mode as rustix::fs::RawMode);
     if mode & (Mode::RWXU | Mode::RWXG | Mode::RWXO) != Mode::RWXU {
         rustix::fs::fchmod(&folder, Mode::RWXU)?;
@@ -268,22 +268,30 @@ fn apps_own_in(dir: impl AsFd, name: &str, path: &Path) -> io::Result<OwnedFd> {
     Ok(folder)
 }
 
+/// Whether `path` still names the folder read as `stat`: asked before a change macOS makes by path
+/// alone.
+#[cfg(target_os = "macos")]
+fn still_at(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let there = std::fs::symlink_metadata(path)?;
+    if there.ino() == stat.st_ino && there.is_dir() {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "a folder of the read-here spool was moved",
+        ))
+    }
+}
+
 /// Takes the flags that hold the folder at `path`, read as `stat`, from every change off it.
 #[cfg(target_os = "macos")]
 fn unflagged(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
     use nix::sys::stat::FileFlag;
-    use std::os::unix::fs::MetadataExt;
     let held = (FileFlag::UF_IMMUTABLE | FileFlag::UF_APPEND).bits();
     if stat.st_flags & held == 0 {
         return Ok(());
     }
-    // The call goes by the path: only where that still names the folder opened.
-    let there = std::fs::symlink_metadata(path)?;
-    if there.ino() != stat.st_ino || !there.is_dir() {
-        return Err(io::Error::other(
-            "a folder of the read-here spool was moved",
-        ));
-    }
+    still_at(stat, path)?;
     nix::unistd::chflags(path, FileFlag::from_bits_retain(stat.st_flags & !held))
         .map_err(io::Error::from)
 }
@@ -291,6 +299,36 @@ fn unflagged(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
 /// Only macOS lets a file's owner hold it so.
 #[cfg(not(target_os = "macos"))]
 fn unflagged(_stat: &rustix::fs::Stat, _path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Takes the access list off the folder at `path`, read as `stat`: by the system's own `chmod`, since
+/// no safe call does. Not with its `-h`, which opens the folder first and so fails on a list that
+/// denies reading it.
+#[cfg(target_os = "macos")]
+fn without_access_list(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
+    use std::process::Stdio;
+    still_at(stat, path)?;
+    let mut chmod = std::process::Command::new("/bin/chmod");
+    chmod
+        .arg("-N")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if crate::forklock::status(&mut chmod)?.success() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the access list of a folder of the read-here spool could not be taken off",
+        ))
+    }
+}
+
+/// Elsewhere the mode, put back, bounds every list.
+#[cfg(not(target_os = "macos"))]
+fn without_access_list(_stat: &rustix::fs::Stat, _path: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -374,7 +412,7 @@ pub fn keep_started_as(
     let Some(name) = name.filter(|name| spool::covered(keys) && start.names(name)) else {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "there is no record a sandboxed chat is denied to keep its persona in",
+            "the hook spool is not one a sandboxed chat is denied, or the folder is not this start's",
         ));
     };
     crate::secrets::make_private_dir(keys)?;
@@ -865,6 +903,8 @@ fn take_out(
         at::folder_in(dir, name)
     });
     if let Ok(folder) = folder {
+        // One its owner may list and not empty.
+        let _ = rustix::fs::fchmod(&folder, Mode::RWXU);
         let (top, depth) = above.unwrap_or((&folder, 0));
         while *most > 0 {
             let Ok(names) = names_in(&folder, (*most).min(TAKEN_OUT_AT_ONCE)) else {

@@ -1055,9 +1055,23 @@ pub fn checks_as(dir: &Path, chat: u32, seq: u64, id: &str, body: &str, mac: &st
         .any(|key| key.checks(chat, seq, id, body, mac))
 }
 
-/// The chats `keys.json` in `dir` holds a key for: each may still have a line to be checked.
+/// The chats `keys.json` in `dir` holds a key for: each may still have a line to be checked. None
+/// where there is no such file, and an error where it does not read as keys of a version this build
+/// knows, which says nothing of whose keys were kept.
 pub fn chats_with_keys(dir: &Path) -> io::Result<Vec<u32>> {
-    Ok(read_keys(dir)?.keys.iter().map(|held| held.chat).collect())
+    let bytes = match crate::contain::read_no_link(dir, &dir.join(KEYS)) {
+        Ok(bytes) => bytes,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) => return Err(why),
+    };
+    let keys: Keys = serde_json::from_slice(&bytes)?;
+    if ![KEYS_VERSION_BEFORE, KEYS_VERSION].contains(&keys.v) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the spool keys are of another version",
+        ));
+    }
+    Ok(keys.keys.iter().map(|held| held.chat).collect())
 }
 
 /// The id of the key the host keeps for chat `chat` now, the last it issued it: `None` where it

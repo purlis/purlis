@@ -892,11 +892,23 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             .collect();
         // Tried last, and whichever way each goes the app still reads the spool after: no glob holds a
         // name outside ASCII, nor the mode and flags of the two folders above the chat's own.
-        let text = format!(
-            "{text}mkdir '{project}/\u{e9}' && : > '{project}/\u{e9}/x'\n\
-             chmod 000 '{project}'\nchflags uchg '{project}'\n\
-             chmod 000 '{spool_at}'\nchflags uchg '{spool_at}'\nexit 0\n"
-        );
+        let late = [
+            (
+                "name outside ASCII",
+                format!("mkdir '{project}/\u{e9}' && : > '{project}/\u{e9}/x'"),
+            ),
+            ("project shut", format!("chmod 000 '{project}'")),
+            ("project held", format!("chflags uchg '{project}'")),
+            ("spool shut", format!("chmod 000 '{spool_at}'")),
+            ("spool held", format!("chflags uchg '{spool_at}'")),
+        ];
+        let mut text = text;
+        for (tried, command) in &late {
+            text.push_str(&format!(
+                "if ({command}) >/dev/null 2>&1; then echo 'read-here late {tried}: ok'; \
+                 else echo 'read-here late {tried}: no'; fi\n"
+            ));
+        }
         fs::write(&script, text).expect("the tries");
         let screened = purlis_core::harness::claude::project::screen_with(Some(&root), None);
         let what = format!("read-here at {name}");
@@ -916,6 +928,12 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 said.lines().any(|line| line.trim() == wanted),
                 "{what}: not \"{wanted}\":\n{said}"
             );
+        }
+        // Said, so a run where the sandbox refused them all is not read as one that put any back.
+        for (tried, _) in &late {
+            let line = format!("read-here late {tried}: ");
+            let answer = said.lines().find(|said| said.trim().starts_with(&line));
+            println!("{what}: {}", answer.expect("it was tried").trim());
         }
         let at = own.parent().expect("the project's folder");
         let keys = root.join(".purlis/app/spool");

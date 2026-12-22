@@ -51,8 +51,8 @@ sandbox (#7178). The person found no line for the read. Now the line is kept for
     a newer Claude Code, or on one that does not say its version, is given no folder: the whole spool
     stays denied to it and it keeps no line. At the full sandbox the chat has no write there to begin
     with, so it is given one on any version.
-  - The globs cannot hold every name (none holds one outside ASCII), nor the mode and the flags of
-    `read-here` and of the project's folder. The app opens those two folders to nobody else again
+  - The globs cannot hold every name (none holds one outside ASCII), nor the mode, the flags and
+    the access list of `read-here` and of the project's folder. The app puts those two folders back
     where it finds them changed, and refuses them only where another user owns them.
   - The reader relies on none of this. What is in the project's folder of the spool and is not named
     as a chat's folder is removed unread, with what it holds, at most 4096 names in one read, after the
@@ -81,7 +81,7 @@ sandbox (#7178). The person found no line for the read. Now the line is kept for
 - **A folder lives as long as its chat.** It is removed, with a last read before it, once no run of
   the chat is open, never by its age. A chat started again in its own place keeps its id, so its
   folders stay. A close takes the folders that were there just before it, so one a new start makes
-  meanwhile stays. A folder is left behind where the app stopped before it heard its chat end. As the
+  meanwhile stays; and none while the chat is being started again. A folder is left behind where the app stopped before it heard its chat end. As the
   project next opens, each folder goes whose chat the reopen record does not hold, once nothing was
   made in it for a day, unless a key is still kept for a chat that is not on the record.
 - **What is still lost.** A line kept after the chat's last read, or not read before the host drops
