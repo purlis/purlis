@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797924992091,
+  "lastUpdate": 1797932154742,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83496,6 +83496,48 @@ window.BENCHMARK_DATA = {
             "value": 101.805856,
             "unit": "ms",
             "extra": "median of 5 runs: 100.938, 101.526, 101.806, 101.889, 104.022 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "91ef4a2e0d7557d0417d800892878c97b98f0951",
+          "message": "Polish of a persona's per-line Allow: rows read alike, refused lines say so, when it was allowed (#10157, #10177) (#10206)\n\n* A persona's hosts row and its tool-line rows read alike (#10157)\n\nThe hosts row in Settings > Sandbox and on the persona's Notice ends its\nsentence as each tool line does, and in the Allowed list both kinds of row\nsay what makes purlis ask again before the scope.\n\nCloses #10157\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADSBXEB67WE0VERMZXXTPCX\nPurlis-Persona: steward\n\n* A refused persona line says so, its refusal is announced, and its time and locked hosts are shown (#10177)\n\n- declaring::standing answers Refused where the person refused every line of the\n  program that a chat would get, and the chat's Notice says that, no longer that\n  only the Allow is left (UndeclaredProgram.refused_here).\n- Why a press on a line changed nothing is announced in the notice family's live\n  message. The rows stand under the arrival Notice's line, outside its own live\n  region, so the refusal is read alone.\n- A press keeps when it was made on the line's state (at), and the Allowed list\n  shows it. A line carried over from an Allow of the whole list has none. A press\n  on the hosts alone records its time and forgets it with the Revoke.\n- Hosts a policy locks out whole keep their row, as locked and with Revoke, while\n  the Allow of them is still kept (Shown::hosts_held). They stay armed for no chat.\n\nNothing new is armed, and only the window writes a line's state.\n\nCloses #10177\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADSBXEB67WE0VERMZXXTPCX\nPurlis-Persona: steward\n\n* A persona's locked hosts name only what was allowed, in the row and in the audit (#10177)\n\nFrom the review of the branch:\n\n- The Allow kept while a policy locks out every host says whether it is of the\n  hosts listed now (HostsHeld). Hosts changed since are never said to be allowed.\n- The Revoke of such hosts is audited with them. It named none.\n- The same refusal said twice is announced twice: the first is taken off as the\n  next press starts.\n- One function records the time of a hosts Allow, and one says whether a persona\n  has anything to allow.\n\nRefs #10177\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADSBXEB67WE0VERMZXXTPCX\nPurlis-Persona: steward\n\n* Baselines of the two new stories, drawn by the stories run (#10177)\n\nRefs #10177\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADSBXEB67WE0VERMZXXTPCX\nPurlis-Persona: steward\n\n* The table of write sites names hosts_pressed, where the hosts' time is written (#10177)\n\nRefs #10177\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADSBXEB67WE0VERMZXXTPCX\nPurlis-Persona: steward\n\n* Tests, red first, for the review of a persona's locked hosts (#10177)\n\nRemove audits the hosts by name; an Allow of no hosts is never said as kept; what\nchanged is said, and never a list that did not; a Revoke says what it did and keeps\nthe keyboard's place; and a Revoke of hosts leaves the tool lines as they were. The\nfixes follow in the next commit.\n\nRefs #10177\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADSBXEB67WE0VERMZXXTPCX\nPurlis-Persona: steward\n\n* A persona's locked hosts: Remove names them, what changed is said, and a Revoke says what it did (#10177)\n\nFrom the review of the branch:\n\n- Remove on the Allowed list audits the hosts by name, as Revoke in Settings does.\n- An Allow of no hosts is never said as kept because the default persona changed.\n- The row says that the default persona changed where that is all that did. A list\n  that differs is said as that, with both reasons it can have: the file changed, or a\n  policy had narrowed it. Only a digest is kept, so which one is not known.\n- Settings draws what the core answers a press with, says what the press did, and\n  keeps the keyboard's place where the pressed row or button goes.\n- A Revoke of hosts allowed before lines had their own leaves the tool lines allowed.\n- A default persona's locked hosts say who else they were allowed for.\n- Three stories' pictures from before the hosts row's full stop are deleted, for the\n  stories run to draw again (#10157).\n\nRefs #10157\nRefs #10177\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADSBXEB67WE0VERMZXXTPCX\nPurlis-Persona: steward\n\n* Baselines of a persona's lines, drawn again by the stories run (#10157, #10177)\n\nThree stories from before the hosts row's full stop, and the new one of a Revoke of\nlocked hosts that says what it did.\n\nRefs #10157\nRefs #10177\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADSBXEB67WE0VERMZXXTPCX\nPurlis-Persona: steward\n\n* The changelog says that Settings tells what a press on a persona's line did (#10177)\n\nRefs #10177\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADSBXEB67WE0VERMZXXTPCX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T08:44:54Z",
+          "tree_id": "f5ef907ace141cf81398788218463ee77db01b0c",
+          "url": "https://github.com/purlis/purlis/commit/91ef4a2e0d7557d0417d800892878c97b98f0951"
+        },
+        "date": 1797932136836,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3334865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.327, 0.333, 0.333, 0.340, 0.353 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.649524500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.104, 16.295, 16.650, 16.778, 16.806 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8232575,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.010, 101.431, 101.823, 101.883, 101.953 ms"
           }
         ]
       }
