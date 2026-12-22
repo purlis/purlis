@@ -46,6 +46,7 @@ export const NOTICE_KINDS: Readonly<Record<string, NoticeKind>> = {
   "sandbox-blocked-tasks": SANDBOX_BLOCK,
   "sandbox-offer": SANDBOX_SETTING,
   "sandbox-hosts": SANDBOX_SETTING,
+  "sandbox-answers-unread": SANDBOX_SETTING,
   "sandbox-presets": SANDBOX_SETTING,
   "sandbox-expects": SANDBOX_SETTING,
   "sandbox-policy": SANDBOX_SETTING,

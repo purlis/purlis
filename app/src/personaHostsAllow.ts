@@ -18,6 +18,9 @@ export function inTheWindow(client: object, method: string): boolean {
 /** Whether this page may allow a persona's hosts: the window's alone. */
 export const mayAllowPersonaHosts = (): boolean => inTheWindow(commands, "allowPersonaHosts");
 
+/** The id of `persona`'s row in Settings › Sandbox, where its hosts and tools are answered. */
+export const personaRowId = (persona: string): string => `project.sandbox.persona.${persona}`;
+
 /** "a", "a and b", "a, b and c". */
 export function listedHosts(hosts: readonly string[]): string {
   if (hosts.length < 2) return hosts.join("");
