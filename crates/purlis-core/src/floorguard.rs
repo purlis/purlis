@@ -1035,6 +1035,10 @@ fn metered(cmd: &str, unattended: bool) -> (Option<String>, usize) {
 /// it ([`MetByAReading`]) is reported again on each hit, as [`crate::shellseg::segment_readings`]
 /// does. Nests: inside another, `read` keeps to the outer one's readings. Nothing is kept once
 /// the outermost ends, a panic's unwinding included.
+///
+/// **A file the floor reads from disk (`--input`) is not in the key** ([`KeptAsk`]): a kept
+/// reading answers for the file as it was when first read. So a keep must not outlive one
+/// [`crate::mergehold::held`] call: a later ask of the same line has to read the file again.
 pub fn keeping_readings<T>(read: impl FnOnce() -> T) -> T {
     struct Forget(bool);
     impl Drop for Forget {
@@ -1060,7 +1064,8 @@ pub fn keeping_readings<T>(read: impl FnOnce() -> T) -> T {
 const READINGS_KEPT: usize = 16;
 
 /// What a kept reading answered for ([`keeping_readings`]): the line, and everything else the
-/// floor reads it with.
+/// floor reads it with but the files it reads from disk (`--input`), which is why no keep outlives
+/// one [`crate::mergehold::held`] call.
 #[derive(Clone, PartialEq, Eq)]
 struct KeptAsk {
     cmd: String,

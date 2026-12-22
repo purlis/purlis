@@ -1858,6 +1858,11 @@ fn ordinary_lines(paragraph: &str, bytes: usize) -> [OrdinaryLine; 2] {
     ]
 }
 
+/// How many large texts one whole verdict on each of [`ordinary_lines`] reads from the start:
+/// with a `#` in its body, then without one. The same at both sizes and in both modes. Exact, so
+/// a reader that reads one text more, or that stops noting what it reads, moves it (#10221).
+const COLD_READINGS: [(usize, usize); 2] = [(20, 8), (20, 8)];
+
 /// **An issue number in an ordinary large body costs the whole verdict no second reading of a
 /// text it has read** (#10053). A `#` is in nearly every commit message and pull request body,
 /// and a `#` read as word text has every nested reader read its text both ways
@@ -1870,10 +1875,10 @@ fn ordinary_lines(paragraph: &str, bytes: usize) -> [OrdinaryLine; 2] {
 ///
 /// What a verdict reads from the start is counted, not timed (`shellseg::large_texts_read_cold`),
 /// so how fast the runner is and how loaded it is do not move it (#10129): no text is read from
-/// the start twice on one reading, and a body with a `#` reads at most each text the same body
-/// without one reads, on each of the four readings the `#` and comment rules ask for. At
-/// [`SMALL`] and at the 64 KB the hook's tests send; the hook's budget behind it is
-/// `purlis-cli`'s.
+/// the start twice on one reading, and each body reads exactly the texts [`COLD_READINGS`]
+/// counts, with a `#` and without one. At [`SMALL`] and at the 64 KB the hook's tests send; the
+/// time the 64 KB lines take is held to the hook's budget each night, in an optimised build
+/// (`the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget`).
 ///
 /// It holds only the two kept readings that note what they read from the start (those of
 /// `shellseg::segment_readings` and of the heredoc layout), not what each guard costs on a call:
@@ -1886,7 +1891,7 @@ fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
     for bytes in [SMALL, SMALL * GROWTH] {
         let hashed = ordinary_lines(ORDINARY_PARAGRAPH, bytes);
         let plain = ordinary_lines(&ORDINARY_PARAGRAPH.replace('#', ""), bytes);
-        for ((what, hashed), (_, plain)) in hashed.iter().zip(&plain) {
+        for (((what, hashed), (_, plain)), counts) in hashed.iter().zip(&plain).zip(COLD_READINGS) {
             assert_eq!(guardcaps::refusal(hashed), None, "{what}");
             for mode in MODES {
                 let with = ground.cold_readings(hashed, mode);
@@ -1899,12 +1904,11 @@ fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
                         with.again, with.read, without.again, without.read
                     ));
                 }
-                if with.read - with.again > 4 * (without.read - without.again) {
+                if (with.read, without.read) != counts {
                     wrong.push(format!(
-                        "{at}: {} texts read from the start with a `#`, more than four readings \
-                         of the {} without one",
-                        with.read - with.again,
-                        without.read - without.again
+                        "{at}: {} texts read from the start with a `#` and {} without one, not \
+                         the {} and {} counted before",
+                        with.read, without.read, counts.0, counts.1
                     ));
                 }
             }
@@ -1942,6 +1946,9 @@ const KNOWN_OVER_BUDGET: [(&str, &str); 2] = [
 /// runs it each night in `dev-release`, optimised as the shipped build is. It names every shape
 /// over the bound, and fails for one [`KNOWN_OVER_BUDGET`] does not name; one it names that is
 /// no longer over is reported in the job's summary.
+///
+/// An ordinary 64 KB request body and commit message with an issue number in them
+/// ([`ordinary_lines`]) are held to the same bound: #10053 took one of them to 3.4 s.
 #[test]
 #[ignore = "an optimised build's time: cargo test -p purlis-core --profile dev-release --test it -- --ignored the_whole_verdict_at_the_largest"]
 fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget() {
@@ -1953,8 +1960,13 @@ fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_bu
     // Just under the size cap, so every shape is read rather than refused for its size.
     let size = guardcaps::MAX_COMMAND_BYTES - 4 * 1024;
     let mut over: Vec<(&str, String)> = Vec::new();
-    for (deep, (shape, line)) in both_depths(size, &[BACKQUOTED_HEREDOC]) {
-        let cmd = line(size);
+    let hostile = both_depths(size, &[BACKQUOTED_HEREDOC])
+        .into_iter()
+        .map(|(deep, (shape, line))| (shape, format!("{shape}, {deep} deep"), line(size)));
+    let ordinary = ordinary_lines(ORDINARY_PARAGRAPH, SMALL * GROWTH)
+        .into_iter()
+        .map(|(shape, cmd)| (shape, format!("{shape}, ordinary"), cmd));
+    for (shape, named, cmd) in hostile.chain(ordinary) {
         assert!(cmd.len() <= guardcaps::MAX_COMMAND_BYTES, "{shape}");
         for mode in MODES {
             // The faster of two cold runs, so a moment of load on the machine is not the
@@ -1967,10 +1979,7 @@ fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_bu
                 first.min(ground.verdict_time(&cmd, mode).wall)
             };
             if took >= WHOLE_VERDICT {
-                over.push((
-                    shape,
-                    format!("{shape}, {deep} deep, {mode}, took {took:?}"),
-                ));
+                over.push((shape, format!("{named}, {mode}, took {took:?}")));
             }
         }
     }

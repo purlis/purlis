@@ -360,11 +360,13 @@ impl Reply {
 pub enum NoAnswer {
     /// The deadline passed. Carries Python's `ProcTimeout` sentence.
     Timeout(String),
-    /// No answer came: the CLI is missing, nothing recorded this request, or, over HTTPS, the
-    /// request failed before any status came back (a timeout, a reset, a DNS or TLS error).
+    /// No answer came: the CLI started but could not be waited for, nothing recorded this
+    /// request, or, over HTTPS, the request failed before any status came back (a timeout, a
+    /// reset, a DNS or TLS error).
     Missing(String),
     /// Nothing was sent: the request failed before it reached the network (its token could not
-    /// be read, or it could not be built). It says nothing of the forge's host.
+    /// be read, it could not be built, or the CLI is missing or could not be started). It says
+    /// nothing of the forge's host.
     Unsent(String),
     /// The caller may not ask at all: [`super::route`] refused it any forge credential.
     Refused(String),
