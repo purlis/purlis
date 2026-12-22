@@ -996,13 +996,11 @@ fn metered(cmd: &str, unattended: bool) -> (Option<String>, usize) {
         met.report();
         return (said, read);
     }
-    let ((((said, read), unread), met), split) = shellseg::split_in_braces_within(|| {
-        shellseg::met_within(|| shellseg::unread_within(|| metered_afresh(cmd, unattended)))
-    });
+    let (((said, read), unread), met) =
+        shellseg::met_within(|| shellseg::unread_within(|| metered_afresh(cmd, unattended)));
     let met = MetByAReading {
         unread,
         met,
-        split,
         nested_too_deep: NESTED_TOO_DEEP.get(),
     };
     KEPT.with_borrow_mut(|kept| {
@@ -1101,8 +1099,6 @@ struct MetByAReading {
     unread: Option<shellseg::Unread>,
     /// What [`shellseg::on_either_reading`] reads again for ([`shellseg::Met`]).
     met: shellseg::Met,
-    /// A word split inside a `${…}` ([`shellseg::split_in_braces_within`]).
-    split: bool,
     /// A reading past [`MAX_NEST`] nobody asked about ([`nested_too_deep`]).
     nested_too_deep: bool,
 }
@@ -1111,9 +1107,6 @@ impl MetByAReading {
     fn report(self) {
         shellseg::report_unread(self.unread);
         self.met.report();
-        if self.split {
-            shellseg::met_a_split_in_braces();
-        }
         if self.nested_too_deep {
             NESTED_TOO_DEEP.set(true);
         }

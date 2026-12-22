@@ -5230,10 +5230,8 @@ mod tests {
         fn reported(
             lay: impl FnOnce() -> Vec<LayoutLine>,
         ) -> (Vec<LayoutLine>, Option<shellseg::Unread>, bool, bool) {
-            let (((layout, unread), met), split) = shellseg::split_in_braces_within(|| {
-                shellseg::met_within(|| shellseg::unread_within(lay))
-            });
-            (layout, unread, met.a_case, split)
+            let ((layout, unread), met) = shellseg::met_within(|| shellseg::unread_within(lay));
+            (layout, unread, met.a_case, met.split)
         }
 
         proptest! {
