@@ -1092,6 +1092,7 @@ fn a_vault_you_allowed_a_persona_is_listed_and_revoke_takes_it_out_audited_once(
             for_no_persona: false,
             expected: false,
             cautions: None,
+            refused: None,
         }]
     );
     // A block's Allow never grants one: only the refused vault's own ask does.
@@ -1206,6 +1207,7 @@ fn a_persona_s_hosts_are_allowed_as_shown_listed_for_the_persona_and_revoked() {
             for_no_persona: false,
             expected: false,
             cautions: None,
+            refused: None,
         }]
     );
     // A teammate changes the list: the Allow grants nothing, and is listed as waiting.
@@ -1482,6 +1484,7 @@ fn a_folder_you_were_granted_is_listed_and_revoke_takes_it_out_audited_once() {
             for_no_persona: false,
             expected: false,
             cautions: None,
+            refused: None,
         }]
     );
     // Not audited, not revoked.
@@ -4479,7 +4482,8 @@ fn an_answer_kept_for_an_unlisted_tool_line_has_a_row_and_is_revoked_by_name() {
     );
     let said = |at: usize| rows[at].waiting.clone().expect("not in force, and why");
     assert!(said(0).contains("your Allow of it is kept"), "{}", said(0));
-    assert!(said(1).contains("you refused it"), "{}", said(1));
+    assert_eq!(said(1), "no chat here gets this tool now");
+    assert_eq!((rows[0].refused, rows[1].refused), (None, Some(true)));
 
     for row in &rows {
         revoke(root, &chats, &row.id, &audit).expect("revoked");

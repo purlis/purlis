@@ -1116,9 +1116,7 @@ pub fn check_line(
 ) -> Result<(), String> {
     let persona = shown.persona.as_str();
     let Some(line) = shown.lines.iter().find(|line| line.tool.name == tool) else {
-        return Err(format!(
-            "purlis changed nothing: {persona} has no tool {tool} in this project now."
-        ));
+        return Err(no_tool(persona, tool));
     };
     if press != Press::Revoke {
         if line.state == LineState::Locked {
@@ -1160,6 +1158,55 @@ pub fn keep_line(
         lines.retain(|one| one.tool != tool);
         lines.extend(kept);
     })
+}
+
+/// **The answers in `kept` for tool lines `shown` does not list**: of a line whose program runs
+/// nothing here now, or, with no `shown`, of a persona that is asked about nothing now (its
+/// project's chats are not sandboxed, or its file no longer lists the persona). Such a line arms
+/// nothing meanwhile, and its answer stands for when it is listed again, so it is shown and can be
+/// taken back ([`revoke_unlisted`]).
+pub fn unlisted<'a>(
+    kept: &'a super::local::PersonaHostsAllowed,
+    shown: Option<&Shown>,
+) -> Vec<&'a super::local::PersonaLineKept> {
+    let listed = |tool: &str| {
+        shown.is_some_and(|shown| shown.lines.iter().any(|line| line.tool.name == tool))
+    };
+    kept.lines
+        .iter()
+        .flatten()
+        .filter(|line| !listed(&line.tool))
+        .collect()
+}
+
+/// **Whether an answer is kept for `persona`'s `tool`, which is not listed now** ([`unlisted`]):
+/// the sentence why not where none is. Asked before its Revoke is audited.
+pub fn check_unlisted(
+    root: &Path,
+    persona: &str,
+    shown: Option<&Shown>,
+    tool: &str,
+) -> Result<(), String> {
+    super::local::allowed_persona_hosts(root)
+        .iter()
+        .filter(|kept| kept.persona == persona)
+        .flat_map(|kept| unlisted(kept, shown))
+        .any(|line| line.tool == tool)
+        .then_some(())
+        .ok_or_else(|| no_tool(persona, tool))
+}
+
+/// **Takes back the answer kept for `persona`'s `tool`, by its name** ([`check_unlisted`]), every
+/// other line and the hosts kept as they stand. The window's press alone.
+pub fn revoke_unlisted(root: &Path, persona: &str, tool: &str) -> Result<(), String> {
+    keep(root, persona, |_, lines| {
+        lines.retain(|one| one.tool != tool);
+    })
+}
+
+/// Why a press on a tool line nothing is known of changed nothing.
+fn no_tool(persona: &str, tool: &str) -> String {
+    format!("purlis changed nothing: {persona} has no tool {tool} in this project now.")
 }
 
 /// **A press on `shown`'s persona's hosts** (#10139): with `allow`, its hosts as they were

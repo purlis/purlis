@@ -16121,8 +16121,9 @@ export type SandboxGrant = {
 	 */
 	locked: string | null,
 	/**
-	 *  For a persona's hosts you allowed whose list has changed since: why it grants nothing.
-	 *  It stays listed, with Revoke, and never returns to force unless allowed anew.
+	 *  For a persona's hosts you allowed whose list has changed since, or your answer to a tool
+	 *  line of its that is not listed now: why it grants nothing. It stays listed, with Revoke.
+	 *  Hosts never return to force unless allowed anew; a line's Allow does once it is listed.
 	 */
 	waiting: string | null,
 	/**
@@ -16140,6 +16141,11 @@ export type SandboxGrant = {
 	 *  general-purpose one (T-4); `null` where none is.
 	 */
 	cautions?: string[] | null,
+	/**
+	 *  For a tool line of a persona that is not listed now: whether the answer kept for it is that
+	 *  you refused it. `null` on every other row, each an Allow.
+	 */
+	refused?: boolean | null,
 };
 
 /**

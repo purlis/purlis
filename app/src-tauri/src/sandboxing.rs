@@ -1488,13 +1488,20 @@ pub(crate) fn press_line(
     use sandbox::persona::Press;
     let shown = sandbox::persona::shown(root)
         .into_iter()
-        .find(|one| one.persona == persona)
-        .ok_or_else(|| {
-            format!(
-                "purlis changed nothing: chats as {persona} have no hosts or tools of their own \
-                 in this project now."
-            )
-        })?;
+        .find(|one| one.persona == persona);
+    if let (Some(tool), PersonaLinePress::Revoke) = (tool, press)
+        && !shown
+            .as_ref()
+            .is_some_and(|one| one.lines.iter().any(|line| line.tool.name == tool))
+    {
+        return revoke_unlisted_line(root, persona, shown.as_ref(), tool, audit);
+    }
+    let shown = shown.ok_or_else(|| {
+        format!(
+            "purlis changed nothing: chats as {persona} have no hosts or tools of their own \
+             in this project now."
+        )
+    })?;
     let (what, target) = match tool {
         Some(tool) => (
             PERSONA_TOOL,
@@ -1547,6 +1554,29 @@ pub(crate) fn press_line(
             Ok(())
         }
     }
+}
+
+/// **Revokes the answer kept for `persona`'s `tool`, which `shown` does not list now**
+/// ([`sandbox::persona::unlisted`]), by its name: checked to be there, audited, then taken off this
+/// machine's record, so the line waits once it is listed again.
+fn revoke_unlisted_line(
+    root: &std::path::Path,
+    persona: &str,
+    shown: Option<&sandbox::persona::Shown>,
+    tool: &str,
+    audit: Audit<'_>,
+) -> Result<(), String> {
+    sandbox::persona::check_unlisted(root, persona, shown, tool)?;
+    audit(
+        None,
+        &sandbox::grant::Audited {
+            granted: false,
+            what: PERSONA_TOOL,
+            target: &format!("{persona}: {tool}"),
+            level: sandbox::grant::Level::You,
+        },
+    )?;
+    sandbox::persona::revoke_unlisted(root, persona, tool)
 }
 
 /// **Records that `persona`'s hosts were allowed at `at`, or forgets it once they are revoked**
@@ -2955,8 +2985,9 @@ pub struct SandboxGrant {
     /// Why an administrator's policy locks it out, where one does: it is kept, and reaches or
     /// writes nothing while the policy stands. The list marks it "Locked by policy".
     pub locked: Option<String>,
-    /// For a persona's hosts you allowed whose list has changed since: why it grants nothing.
-    /// It stays listed, with Revoke, and never returns to force unless allowed anew.
+    /// For a persona's hosts you allowed whose list has changed since, or your answer to a tool
+    /// line of its that is not listed now: why it grants nothing. It stays listed, with Revoke.
+    /// Hosts never return to force unless allowed anew; a line's Allow does once it is listed.
     pub waiting: Option<String>,
     /// For a persona's hosts: the persona is the project's default, so they reach every chat
     /// that names no persona too.
@@ -2968,6 +2999,10 @@ pub struct SandboxGrant {
     /// general-purpose one (T-4); `null` where none is.
     #[specta(optional)]
     pub cautions: Option<Vec<String>>,
+    /// For a tool line of a persona that is not listed now: whether the answer kept for it is that
+    /// you refused it. `null` on every other row, each an Allow.
+    #[specta(optional)]
+    pub refused: Option<bool>,
 }
 
 /// Who last committed a line naming each of `hosts` in the project's committed file, and when:
@@ -3084,6 +3119,7 @@ fn pool_login_rows(browsers: &crate::chatbrowsers::ChatBrowsers) -> Vec<SandboxG
             for_no_persona: false,
             expected: false,
             cautions: None,
+            refused: None,
         })
         .collect()
 }
@@ -3154,6 +3190,7 @@ fn pool_tool_rows(
                 for_no_persona: false,
                 expected: false,
                 cautions,
+                refused: None,
             }
         })
         .collect()
@@ -3283,6 +3320,7 @@ pub(crate) fn all_grants_of(held: &crate::planes::Held) -> Vec<SandboxGrant> {
                 for_no_persona: false,
                 expected: false,
                 cautions: None,
+                refused: None,
             }
         })
         .collect();
@@ -3342,6 +3380,7 @@ fn grants_of(
         for_no_persona: false,
         expected: false,
         cautions: None,
+        refused: None,
     };
     let mut out: Vec<SandboxGrant> = chats
         .chat_grants()
@@ -3468,8 +3507,11 @@ fn grants_of(
         let hosts_in_force = now.is_some_and(|one| {
             one.standing == sandbox::persona::Standing::Allowed && !one.hosts.is_empty()
         });
-        let hosts_waiting =
-            now.is_none_or(|one| one.standing == sandbox::persona::Standing::Waiting);
+        let hosts_waiting = match now {
+            Some(one) => one.standing == sandbox::persona::Standing::Waiting,
+            // Kept by line with no Allow of hosts, only its lines' own rows below say it.
+            None => kept.lines.is_none() || !kept.digest.is_empty(),
+        };
         // Every host locked out by policy, and the Allow still kept (#10177): listed with the
         // policy, so it can be taken away.
         let hosts_held = now
@@ -3513,6 +3555,31 @@ fn grants_of(
                     },
                     Level::You,
                     None,
+                )
+            });
+        }
+        // An answer to a line not listed now: a row by the line's name, since only a digest of the
+        // rest is kept, that says it arms nothing now and takes the answer back.
+        for line in sandbox::persona::unlisted(&kept, now) {
+            let why = if line.refused {
+                "no chat here gets this tool now"
+            } else {
+                "no chat here gets this tool now, and your Allow of it is kept for when one does"
+            };
+            out.push(SandboxGrant {
+                id: format!(
+                    "you{SEP}{PERSONA_TOOL}{SEP}{}{SEP}{}",
+                    kept.persona, line.tool
+                ),
+                for_no_persona: now.is_some_and(|one| one.default),
+                persona: Some(kept.persona.clone()),
+                waiting: Some(why.to_owned()),
+                refused: line.refused.then_some(true),
+                ..row(
+                    GrantWhat::PersonaTool,
+                    line.tool.clone(),
+                    Level::You,
+                    line.at.and_then(|at| u32::try_from(at).ok()),
                 )
             });
         }

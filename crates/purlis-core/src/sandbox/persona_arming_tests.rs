@@ -868,6 +868,61 @@ fn revoking_locked_hosts_of_an_allow_kept_whole_keeps_its_tool_lines() {
     );
 }
 
+#[test]
+fn an_answer_kept_for_a_line_whose_program_runs_nothing_here_is_taken_back_by_name() {
+    use super::persona::{check_unlisted, revoke_unlisted, unlisted};
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().expect("a project");
+    let base = tempfile::tempdir().expect("a machine");
+    let system = base.path().join("system");
+    std::fs::create_dir_all(&system).expect("dir");
+    super::tools::SEARCH_HERE.with(|dirs| *dirs.borrow_mut() = Some(vec![system.clone()]));
+    super::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = Some(Vec::new()));
+    let write = "sentry-write";
+    let text = SENTRY.replace(
+        "sentry-write = { program = \"sentry-cli\"",
+        "sentry-write = { program = \"fetch\"",
+    );
+    allow_all(root.path(), &shown(root.path(), &text)).expect("kept");
+    assert!(
+        check_unlisted(
+            root.path(),
+            "devops",
+            Some(&shown(root.path(), &text)),
+            write
+        )
+        .is_err(),
+        "a listed line is answered as itself"
+    );
+
+    // The program the line names comes to be a shell, which no tool may run.
+    let shell = base.path().join("zsh");
+    std::fs::write(&shell, "#!/bin/sh\n").expect("written");
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    std::os::unix::fs::symlink(&shell, system.join("fetch")).expect("link");
+    let now = shown(root.path(), &text);
+    assert_eq!(now.refused.len(), 1, "{:?}", now.refused);
+    let kept = super::local::allowed_persona_hosts(root.path()).remove(0);
+    let named: Vec<&str> = unlisted(&kept, Some(&now))
+        .iter()
+        .map(|line| line.tool.as_str())
+        .collect();
+    assert_eq!(named, [write]);
+    check_unlisted(root.path(), "devops", Some(&now), write).expect("an answer is kept");
+    revoke_unlisted(root.path(), "devops", write).expect("revoked");
+    assert!(check_unlisted(root.path(), "devops", Some(&now), write).is_err());
+
+    // Its program back to one a tool may be: it waits, and the rest is as it was.
+    std::fs::remove_file(system.join("fetch")).expect("removed");
+    assert_eq!(state_of(root.path(), &text, write), LineState::Waiting);
+    assert_eq!(
+        here(root.path(), &text),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    super::tools::SEARCH_HERE.with(|dirs| *dirs.borrow_mut() = None);
+    super::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = None);
+}
+
 /// #10208: under a policy that locks out every host, the one Allow is of the tool lines alone,
 /// and the Allow of the hosts stays as it was kept.
 #[test]

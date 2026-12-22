@@ -63,11 +63,16 @@ const ALLOWS: Record<SandboxGrant["what"], (one: SandboxGrant) => string> = {
     `Chats as ${one.persona ?? "a persona"}${one.for_no_persona ? " and every chat that names no persona" : ""} run ${one.target}. Asks again if the line changes`,
 };
 
-/** One Allow, as a sentence: what it allows, at which scope, who allowed it and when. */
+/** One Allow, as a sentence: what it allows, at which scope, who allowed it and when. A tool line
+ *  you refused, kept while it is not listed, says that instead. */
 export function grantSaid(one: SandboxGrant): string {
-  const allows = ALLOWS[one.what](one);
-  const by =
-    one.level !== "project"
+  const refused = one.refused === true;
+  const allows = refused
+    ? `Chats as ${one.persona ?? "a persona"} never run ${one.target}. Asks again if the line changes`
+    : ALLOWS[one.what](one);
+  const by = refused
+    ? "refused by you"
+    : one.level !== "project"
       ? "allowed by you"
       : one.by === null
         ? "not committed yet"

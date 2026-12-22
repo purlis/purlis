@@ -522,6 +522,47 @@ describe("the Allowed list", () => {
     );
   });
 
+  it("lists your answers to tool lines that are not listed now, each with Remove", async () => {
+    const answer = (tool: string, refused: true | null, waiting: string): SandboxGrant => ({
+      id: `you\u001fpersona-tool\u001fdevops\u001f${tool}`,
+      what: "persona-tool",
+      target: tool,
+      persona: "devops",
+      level: "you",
+      by: null,
+      at: null,
+      chat: null,
+      locked: null,
+      waiting,
+      for_no_persona: false,
+      expected: false,
+      refused,
+    });
+    const READ = answer("sentry-read", null, "your Allow of it is kept");
+    const WRITE = answer("sentry-write", true, "no chat here gets this tool now");
+    expect(grantSaid(WRITE)).toBe(
+      "Chats as devops never run sentry-write. Asks again if the line changes · This project on this machine · refused by you",
+    );
+    const asked: { cmd: string; args: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      asked.push({ cmd, args });
+      if (cmd === "sandbox_grants") return [READ, WRITE];
+      if (cmd === "revoke_sandbox_grant") return [READ];
+      return null;
+    });
+    render(<Granted />);
+    expect(await screen.findByText(/Not in force: your Allow of it is kept\./)).toBeVisible();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Remove devops's line sentry-write" }));
+    await waitFor(() =>
+      expect(asked).toContainEqual({
+        cmd: "revoke_sandbox_grant",
+        args: { plane: PLANE, id: WRITE.id },
+      }),
+    );
+  });
+
   it("lists an Allow whose list changed as not in force, with Remove (#1362)", async () => {
     const WAITING: SandboxGrant = {
       id: "you\u001fpersona-hosts\u001fdevops",
