@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797920998686,
+  "lastUpdate": 1797921225631,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83370,6 +83370,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4472715,
             "unit": "ms",
             "extra": "median of 5 runs: 100.781, 100.965, 101.447, 102.666, 104.060 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "421e935faa8402fcc493fc19e5aa5007eff5aa34",
+          "message": "A pool can run purlis's image that builds code, and follows it (#9610) (#10204)\n\n* Red: a pool records its image kind and follows the same kind (#9610)\n\nCore: a pool's row keeps imageKind, a release offers its dev-lane image to a pool\nthat builds code. poolfollow: a pool follows the same kind of image, and one\nthat builds code stays where no dev-lane image is named. Window: pool setup\noffers Runs chats and Runs chats and builds code, with their sizes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* Red: a pool's row says it builds code, and its settings change it (#9610)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* A pool can run purlis's image that builds code, and follows it (#9610)\n\nA pool's row keeps imageKind: \"dev-lane\" for the dev-lane image, left out for\nthe runner image as every row before it. Pool setup's Options and the pool's\nrow in Settings offer Runs chats (about 0.5 GB) and Runs chats and builds code\n(about 2 GB); purlis pool add --builds-code is the same choice.\n\npoolfollow moves each pool to the release's image of its own kind\n(follow_pools). Where a release names no dev-lane image, a pool that builds\ncode stays on the one it has, a line says so, and its row says so: it never\ndrops to the image with no tools. follow_and_drain keeps its signature and its\ndrain code as they were.\n\nChanging the kind on a pool (pools::change_kind) makes a runner of the other\nimage beside its own whatever the old runner's contract says, and the old one\ndrains as after an update; the pool takes the kind only once the new runner is\nkept. Update runner follows the pool's kind too. sccache stays out.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* Changelog: a pool can build code (#9610)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* Format: rustfmt's wrapping for #9610\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* Stories: Tab from a pool's Remove reaches what it runs first (#9610)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* Fix CI for #9610: runners.json's real path in the test, uiRpc.ts's types, prettier\n\nThe core test read runners.json at the config root; it is kept in purlis's\nfolder under it. uiRpc.ts carries the pool types too, so PoolImageKind and\nimage_kind are added there as specta generates them. Three lines reflowed\nas prettier prints them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* Fix CI for #9610: the test's runners.json is this user's alone, prettier\n\nA kind purlis does not write is now refused for its kind in the test, not for the file's mode.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADNAW38VFSHPFP197EWED7E\nPurlis-Persona: steward\n\n* Stories: PoolSetupTab and Settings > Pools pictures with the image choice (#9610)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADNAW38VFSHPFP197EWED7E\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T05:44:55Z",
+          "tree_id": "e4d16d9a6830f85136a494e10ad8863769545367",
+          "url": "https://github.com/purlis/purlis/commit/421e935faa8402fcc493fc19e5aa5007eff5aa34"
+        },
+        "date": 1797921207568,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5696005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.562, 0.563, 0.570, 0.572, 0.573 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.322537500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.236, 16.320, 16.323, 16.383, 16.479 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.143347,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.349, 100.935, 101.143, 101.463, 103.038 ms"
           }
         ]
       }
