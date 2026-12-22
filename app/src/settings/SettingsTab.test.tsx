@@ -83,10 +83,14 @@ describe("the Settings tab, at the You level", () => {
     expect(screen.queryByRole("radiogroup", { name: "Your editor" })).not.toBeInTheDocument();
   });
 
-  it("says the You level is this machine's, and where it is kept", () => {
-    render(<SettingsTab />);
+  it("says once that the You level is this machine's, and once where the page is kept (#10161)", () => {
+    const { container } = render(<SettingsTab />);
 
-    expect(screen.getByText(`This machine only, in every project. Kept in ${PATH}.`)).toBeVisible();
+    expect(container.querySelector(".ui-settings-about")).toHaveTextContent(
+      /^This machine only, in every project\.$/,
+    );
+    expect(shown().querySelector(".ui-setting-where")).toHaveTextContent(`Kept in ${PATH}.`);
+    expect(container.textContent?.split(PATH)).toHaveLength(2);
   });
 
   it("shows only the Editor group's settings once Editor is picked", async () => {

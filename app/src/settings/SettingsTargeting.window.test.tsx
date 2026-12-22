@@ -19,7 +19,7 @@ import { forgetEntering } from "./entering";
 import { forgetGroups } from "./links";
 import { showSettings } from "./show";
 import type { Level } from "./groups";
-import { levelLabels, levelRadio, levelShown } from "./levels.testkit";
+import { levelNames, levelRadio, levelShown, levelWords } from "./levels.testkit";
 
 /**
  * **Settings' target, made obvious and easy to change** (#9999, spec #9987 § Targeting): the
@@ -90,8 +90,8 @@ const SHAPE = { projects: 2, chats: 1, workspaces: 3 };
 
 const covering = () => screen.getByRole("region", { name: "Settings" });
 const cover = () => screen.queryByRole("region", { name: "Settings" });
-/** The level switcher's labels, in order, and the level shown, by its id. */
-const labels = () => levelLabels(covering());
+/** The level switcher's names, in order, and the level shown, by its id. */
+const labels = () => levelNames(covering());
 const level = () => levelShown(covering());
 /** What the header says Settings edits. */
 const editing = () => within(covering()).getByTestId("settings-editing").textContent;
@@ -134,20 +134,22 @@ describe("the level labels and the header", () => {
     await waitFor(() => expect(cover()).not.toBeNull());
 
     expect(labels()).toEqual(["You", `Project ${nameOf(0)}`, "Workspace w2"]);
+    // Drawn, a level is its name alone, so each is whole in the nav (#10161).
+    expect(levelWords(covering())).toEqual(["You", "Project", "Workspace"]);
     expect(editing()).toBe(`Workspace · w2 in ${nameOf(0)}`);
 
     await choose(asked, "project");
     expect(editing()).toBe(`Project · ${nameOf(0)}`);
 
     await choose(asked, "you");
-    expect(editing()).toBe("You · This machine, every project");
+    expect(editing()).toBe("You");
 
     // At You, the rail changes only the project names in the labels.
     fireEvent.click(projectTab(1));
     await settled(asked);
     expect(level()).toBe("you");
     expect(labels()).toEqual(["You", `Project ${nameOf(1)}`, expect.stringMatching(/^Workspace /)]);
-    expect(editing()).toBe("You · This machine, every project");
+    expect(editing()).toBe("You");
   }, 60_000);
 });
 
@@ -159,6 +161,12 @@ describe("the Workspace select", () => {
     await waitFor(() => expect(cover()).not.toBeNull());
 
     expect(chosenIn(workspaceSelect())).toBe("w1");
+    // One name, said once: what it holds, then "Workspace". Never named by itself, which an
+    // engine may read as what it holds a second time (#10161).
+    expect(workspaceSelect()).toHaveAccessibleName("w1 Workspace");
+    expect(workspaceSelect().getAttribute("aria-labelledby")?.split(" ")).not.toContain(
+      workspaceSelect().id,
+    );
     expect(await offeredIn(workspaceSelect())).toEqual(["w1", "w0", "w2"]);
 
     await pickIn(workspaceSelect(), "w2");
