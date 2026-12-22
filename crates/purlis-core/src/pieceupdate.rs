@@ -2531,6 +2531,28 @@ fn pushed(
     let local_ref = name::as_ref(branch);
     let ours =
         commit_of(&here.folder, "HEAD").ok_or_else(|| format!("{label} has no commit to push"))?;
+    // A clone cut to its tips holds the default's tip alone once it has moved on (#10175): the
+    // scan would read the branch down to where the clone was cut, a root to git, every file the
+    // remote already has. Joined to the default as fetched, it reads only what the remote lacks.
+    // Where they part too far below, the scan reads more, never less.
+    if let Err(why) = crate::repocmd::sync::joined(
+        piece.root,
+        &here.clone,
+        &here.folder,
+        &remote,
+        &[&default],
+        (&ours, &format!("refs/remotes/{remote}/{default}")),
+        reach.hosts,
+    ) {
+        say(Say::Warn(
+            format!(
+                "purlis could not join {label}'s history to {remote}'s {default} ({why}), so its \
+                 scan reads all the push sends down to where the clone was cut, which can take \
+                 minutes"
+            )
+            .into(),
+        ));
+    }
     // Asked of the remote itself, never read from the clone.
     let has = remote_has(&here.folder, helper.as_deref(), &remote)?;
     let theirs = has.branch(branch);

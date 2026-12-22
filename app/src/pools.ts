@@ -13,6 +13,7 @@ import {
   type RunnerStage,
   type RunsOnPick,
   type PoolAdding,
+  type PoolImageKind,
   type PoolLink,
   type PoolLimitRow,
   type PoolLimitsPage,
@@ -300,10 +301,11 @@ export type ReleaseImage = RunnerImageOffered | { state: "trouble"; trouble: str
  * pool dialog's default image, which a pool added with the Image box empty is made from. This
  * version's own; on a machine with an update waiting on its channel, the newer version's, said
  * so; none from a local build or a release that names none. Asked as the dialog opens; the core
- * keeps this version's image once read.
+ * keeps this version's image once read. `kind` is which of purlis's two images (#9610): the
+ * dev-lane image, which builds code, is offered only where the release names one.
  */
-export async function readReleaseImage(): Promise<ReleaseImage> {
-  const said = await caught(commands.runnerImageOfThisVersion());
+export async function readReleaseImage(kind: PoolImageKind = "runner"): Promise<ReleaseImage> {
+  const said = await caught(commands.runnerImageOfThisVersion(kind));
   if (said.status === "error") return { state: "trouble", trouble: said.error };
   const offered = said.data as RunnerImageOffered | null;
   // A core that answered nothing it knows (an older one, or none) names no image.
@@ -420,6 +422,18 @@ export async function markRemotePoolOwned(
  *  window's alone. */
 export async function setPoolWarmsOnOpen(name: string, on: boolean): Promise<string | undefined> {
   const said = await caught(commands.setPoolWarmsOnOpen(name, on));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
+/** Moves pool `name` to purlis's image of `kind` (#9610): a runner of it is made beside the old
+ *  one, which keeps its chats until they end, then drains. `undefined` once it is moved, else why
+ *  not. The window's alone. */
+export async function setPoolImageKind(
+  name: string,
+  kind: PoolImageKind,
+): Promise<string | undefined> {
+  const said = await caught(commands.setDockerPoolImageKind(name, kind));
   await rereadPools();
   return said.status === "error" ? said.error : undefined;
 }

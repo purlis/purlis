@@ -8,7 +8,7 @@ import App from "../App";
 import type { LaidOut, OpenChat, SettingsInHolder } from "../bindings";
 import { aWindow, rootOf, settled, type Answers } from "../projectSwitch.testkit";
 import { stripNamed } from "../test-strips";
-import { forgetEntering } from "./entering";
+import { forgetEntering, PATIENCE } from "./entering";
 import { forgetGroups } from "./links";
 import { showSettingsLink } from "./show";
 import { levelShown } from "./levels.testkit";
@@ -17,7 +17,8 @@ import { levelShown } from "./levels.testkit";
  * **Settings is shown in one place per project** (#10012, spec #9987 § Windows, stories 66–67):
  * a tab window shows no Settings of its own. Its ⌘, and every settings link in it ask the window
  * holding the project (`ask_settings_in_holder`), which comes to the front and shows Settings at
- * what was asked. Until T10, an ask that finds a dialog up there only raises the window.
+ * what was asked: once nothing is open over that window, and never closing it if it shows. Back
+ * from a chat in a tab window raises that tab window (T10).
  */
 
 vi.mock("../SessionPane", () => ({
@@ -124,7 +125,18 @@ declare global {
   }
 }
 
+/** The command that shows a chat in the window of its project holding it, and raises that
+ *  window: for a chat in a tab window, the tab window. */
+const RAISE = "press_elsewhere";
+
 const cover = () => screen.queryByRole("region", { name: "Settings" });
+
+/** The project in front, by its name on the rail: the one Settings shows. */
+const inFront = () =>
+  within(stripNamed("Projects"))
+    .getAllByRole("tab")
+    .find((tab) => tab.getAttribute("aria-selected") === "true")
+    ?.getAttribute("aria-label");
 
 describe("in a tab window", () => {
   it("says so when the holder could not be asked", async () => {
@@ -224,15 +236,10 @@ describe("in the window holding the project", () => {
 
     await waitFor(() => expect(cover()).not.toBeNull());
     expect(levelShown(cover() as HTMLElement)).toBe("workspace");
-    expect(
-      within(stripNamed("Projects"))
-        .getAllByRole("tab")
-        .find((tab) => tab.getAttribute("aria-selected") === "true")
-        ?.getAttribute("aria-label"),
-    ).toBe("project-1");
+    expect(inFront()).toBe("project-1");
   }, 60_000);
 
-  it("with something open over it, the ask is dropped (until T10)", async () => {
+  it("with something open over it, Settings shows once it is closed", async () => {
     const core = await aWindow({ projects: 1, chats: 1, workspaces: 1 }, SETTINGS);
     // A project's menu on the rail, open over the window.
     fireEvent.contextMenu(within(stripNamed("Projects")).getAllByRole("tab")[0] as HTMLElement);
@@ -245,12 +252,145 @@ describe("in the window holding the project", () => {
       link: null,
       origin: null,
     } satisfies SettingsInHolder);
-    await new Promise((done) => setTimeout(done, 200));
+    // Longer than a way in made here waits (`PATIENCE`): the person is still in the menu.
+    await new Promise((done) => setTimeout(done, PATIENCE + 200));
     expect(cover()).toBeNull();
-    // Nor once the menu is closed: T10 makes it wait.
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    await new Promise((done) => setTimeout(done, 200));
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(levelShown(cover() as HTMLElement)).toBe("project");
+  }, 60_000);
+
+  it("⌘, from a tab window while Settings shows keeps it shown", async () => {
+    const core = await aWindow({ projects: 1, chats: 1, workspaces: 1 }, SETTINGS);
+    const asked: SettingsInHolder = {
+      level: "project",
+      plane: rootOf(0),
+      workspace: null,
+      link: null,
+      origin: null,
+    };
+    await core.say("settings-asked-here", asked);
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    const shown = cover();
+
+    // A second ⌘, there: the tab window asks again, and Settings stays, never closed and shown
+    // again (the same region, not a new one).
+    await core.say("settings-asked-here", asked);
+    await settled(core.asked);
+    await new Promise((done) => setTimeout(done, 100));
+
+    expect(cover()).toBe(shown);
+    expect(levelShown(cover() as HTMLElement)).toBe("project");
+  }, 60_000);
+
+  /** What ⌘, in a tab window of project `n` asks. */
+  const plainAsk = (n: number): SettingsInHolder => ({
+    level: "project",
+    plane: rootOf(n),
+    workspace: null,
+    link: null,
+    origin: null,
+  });
+
+  it("⌘, from another project's tab window shows that project's Settings", async () => {
+    const core = await aWindow({ projects: 2, chats: 1, workspaces: 1 }, SETTINGS);
+    await core.say("settings-asked-here", plainAsk(0));
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(inFront()).toBe("project-0");
+
+    await core.say("settings-asked-here", plainAsk(1));
+    expect(cover()).not.toBeNull();
+    await settled(core.asked);
+
+    await waitFor(() => expect(inFront()).toBe("project-1"));
+    expect(cover()).not.toBeNull();
+    expect(levelShown(cover() as HTMLElement)).toBe("project");
+  }, 60_000);
+
+  it("⌘, from a tab window is read against the project Settings shows now, not the one it opened on", async () => {
+    const core = await aWindow({ projects: 2, chats: 1, workspaces: 1 }, SETTINGS);
+    await core.say("settings-asked-here", plainAsk(0));
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    // The rail moves Settings to the other project.
+    fireEvent.click(within(stripNamed("Projects")).getByRole("tab", { name: "project-1" }));
+    await settled(core.asked);
+    expect(inFront()).toBe("project-1");
+    expect(cover()).not.toBeNull();
+
+    await core.say("settings-asked-here", plainAsk(0));
+    await settled(core.asked);
+
+    await waitFor(() => expect(inFront()).toBe("project-0"));
+    expect(cover()).not.toBeNull();
+  }, 60_000);
+
+  it("⌘, from a tab window while Settings shows for a chat keeps Back to it", async () => {
+    const core = await aWindow(
+      { projects: 1, chats: 2, workspaces: 1, tabWindowed: [2] },
+      SETTINGS,
+    );
+    await core.say("settings-asked-here", {
+      level: "project",
+      plane: rootOf(0),
+      workspace: null,
+      link: { group: "project.general", workspace: null, setting: null, control: null },
+      origin: { plane: rootOf(0), chat: 2, window: 1 },
+    } satisfies SettingsInHolder);
+    await settled(core.asked);
+    const backTo = () =>
+      within(cover() as HTMLElement).queryByRole("button", { name: /^Back to / });
+    await waitFor(() => expect(backTo()).not.toBeNull());
+
+    await core.say("settings-asked-here", {
+      level: "workspace",
+      plane: rootOf(0),
+      workspace: "w0",
+      link: null,
+      origin: null,
+    } satisfies SettingsInHolder);
+    await settled(core.asked);
+    await new Promise((done) => setTimeout(done, 100));
+
+    expect(backTo()).not.toBeNull();
+    expect(levelShown(cover() as HTMLElement)).toBe("project");
+  }, 60_000);
+
+  it("Back closes Settings and raises the tab window the chat is in", async () => {
+    const sent: { cmd: string; args: Record<string, unknown> }[] = [];
+    const keep = (cmd: string) => (args: Record<string, unknown>) => {
+      sent.push({ cmd, args });
+      return null;
+    };
+    const core = await aWindow(
+      { projects: 1, chats: 2, workspaces: 1, tabWindowed: [2] },
+      { ...SETTINGS, [RAISE]: keep(RAISE) },
+    );
+    await core.say("settings-asked-here", {
+      level: "project",
+      plane: rootOf(0),
+      workspace: null,
+      link: { group: "project.general", workspace: null, setting: null, control: null },
+      origin: { plane: rootOf(0), chat: 2, window: 1 },
+    } satisfies SettingsInHolder);
+    await settled(core.asked);
+    const press = await waitFor(() => {
+      const found = within(cover() as HTMLElement).queryByRole("button", { name: /^Back to / });
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+
+    fireEvent.click(press);
+    await settled(core.asked);
+
     expect(cover()).toBeNull();
+    await waitFor(() =>
+      expect(sent).toEqual([{ cmd: RAISE, args: { plane: rootOf(0), chat: 2 } }]),
+    );
   }, 60_000);
 });

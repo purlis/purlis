@@ -46,6 +46,10 @@ pub struct ToARunner {
     /// The pool's limits as the link was made: what a wait for an answer that runs out offers to
     /// raise it to (#8494).
     limits: purlis_core::poollimits::Chosen,
+    /// Whether its link starts a suspended runner again ([`Self::of_kept_waking`]), as a test
+    /// reads it.
+    #[cfg(test)]
+    wakes: bool,
 }
 
 /// Where this machine's runners are: its config home, its `docker` and the keyring its link
@@ -176,6 +180,12 @@ impl ToARunner {
         ToARunner::kept(kept, machine, desktop.into_identity(), true)
     }
 
+    /// Whether its link starts a suspended runner again ([`Self::of_kept_waking`]).
+    #[cfg(test)]
+    pub fn wakes(&self) -> bool {
+        self.wakes
+    }
+
     fn kept(
         kept: &Kept,
         machine: &Machine,
@@ -264,6 +274,8 @@ impl ToARunner {
             pool: kept.pool().to_owned(),
             answer: purlis_core::runners::answer_wait_in(&limits),
             limits,
+            #[cfg(test)]
+            wakes: resumes,
         })
     }
 
@@ -322,6 +334,8 @@ impl ToARunner {
             pool: pool.name().to_owned(),
             answer: purlis_core::runners::answer_wait_in(&limits),
             limits,
+            #[cfg(test)]
+            wakes: false,
         })
     }
 

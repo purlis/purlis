@@ -677,7 +677,7 @@ fn a_release_with_no_runner_image_leaves_the_pools_where_they_are() {
     let pools = runners::pools(&machine.config).unwrap();
 
     note_named(&Ok(Found::NoneNamed));
-    assert_eq!(this_versions_image_named(), Some(false));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(false));
     follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
 
     assert_eq!(runners::read(&machine.config).unwrap(), before);
@@ -691,16 +691,16 @@ fn a_release_with_no_runner_image_leaves_the_pools_where_they_are() {
     // A look that could not be made, or one of another version, notes nothing; one that found
     // this version's image notes it.
     note_named(&Err("offline".into()));
-    assert_eq!(this_versions_image_named(), Some(false));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(false));
     note_named(&Ok(Found::OtherVersion));
-    assert_eq!(this_versions_image_named(), Some(false));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(false));
     note_named(&Ok(Found::Named(Image::pinned(NEW).unwrap())));
-    assert_eq!(this_versions_image_named(), Some(true));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(true));
     note_named(&Ok(Found::OtherVersion));
-    assert_eq!(this_versions_image_named(), Some(true));
+    assert_eq!(this_versions_image_named_as(Kind::Runner), Some(true));
     // The image found is kept, for a new pool's Image box: it is not read again.
     assert_eq!(
-        this_versions_image_noted(),
+        this_versions_image_noted_as(Kind::Runner),
         Some(Image::pinned(NEW).unwrap())
     );
 }
@@ -800,48 +800,121 @@ fn a_machine_whose_runners_are_suspended(config: &std::path::Path) -> Machine {
     machine
 }
 
-/// **A runner that had stopped before its drain began stays, unchecked** (ruled 2026-11-07: a
-/// runner goes only once it is checked for work no fetch brings): it ran no chat then and starts
-/// none since, but what it holds cannot be listed without waking it (#2051), so it is neither
-/// woken nor removed, and the Pools group and Devices say why it stays. Seen red: before, it was
-/// removed with its home unchecked.
-#[test]
-fn a_runner_that_stopped_before_its_drain_began_stays_unchecked_and_is_not_woken() {
+/// **A stopped draining runner whose home holds no conversation is woken, checked as a running
+/// one and drained** (#10093, ruled 2026-12-21): `last_stop` says how it stood as its drain began.
+/// Its home is read without starting it, and with nothing there for a stop to have ended, its
+/// link wakes it, it is asked for chats and for work no fetch brings, and it goes with its home.
+/// Seen red: one that had stopped before its drain stayed unchecked, and one that stopped during
+/// it was held, each with its container and home, after every update.
+fn a_stopped_runner_with_no_conversation_is_woken_and_drained(last_stop: Option<u64>) {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine_whose_runners_are_suspended(config.path());
     a_pool_draining(&machine);
-    drained_having_stopped_at(&machine, STOPPED_AT_SECS);
+    if let Some(at) = last_stop {
+        drained_having_stopped_at(&machine, at);
+    }
+    let asked = std::cell::Cell::new(false);
 
     let said = follow_and_drain(
         &machine,
         None,
-        &|_| panic!("a suspended runner is not asked"),
-        &|_| panic!("it is not asked what it holds"),
+        &|to| {
+            assert!(to.wakes(), "a stopped runner's link wakes it to be asked");
+            Ok(0)
+        },
+        &|to| {
+            assert!(to.wakes(), "a stopped runner's link wakes it to be asked");
+            asked.set(true);
+            Ok(Vec::new())
+        },
+        &lists_nothing,
+    );
+
+    assert!(asked.get(), "it is asked what it holds: {said:?}");
+    assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
+    assert!(
+        said.iter().any(|one| one.contains("had no chat left")),
+        "{said:?}"
+    );
+    assert_eq!(not_checked_on(&machine.config, "first"), []);
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(
+        log.contains(&format!(
+            "container rm --force --volumes {}",
+            "a".repeat(64)
+        )),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_runner_that_stopped_before_its_drain_began_is_woken_checked_and_drained() {
+    a_stopped_runner_with_no_conversation_is_woken_and_drained(Some(STOPPED_AT_SECS));
+}
+
+#[test]
+fn a_runner_that_stopped_during_its_drain_with_no_conversation_is_woken_and_drained() {
+    a_stopped_runner_with_no_conversation_is_woken_and_drained(Some(0));
+}
+
+/// A row from before `last_stop` was noted is read the same way: only its home says what a stop
+/// ended.
+#[test]
+fn a_draining_runner_found_stopped_with_nothing_noted_is_woken_and_drained() {
+    a_stopped_runner_with_no_conversation_is_woken_and_drained(None);
+}
+
+/// **A stopped runner woken to be asked that still has a chat stays**, not held: its stop is now
+/// one from before, so it is asked again at the next look while it runs, and a stop after this
+/// holds it.
+#[test]
+fn a_woken_runner_that_still_has_a_chat_stays_and_is_asked_again() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_whose_runners_are_suspended(config.path());
+    a_pool_draining(&machine);
+    drained_having_stopped_at(&machine, 0);
+
+    let said = follow_and_drain(
+        &machine,
+        None,
+        &|to| {
+            assert!(to.wakes());
+            Ok(1)
+        },
+        &|_| panic!("one with a chat is not asked what it holds"),
         &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
-    assert!(said[0].contains("not checked"), "{said:?}");
-    assert_eq!(
-        not_checked_by(&machine.config, "first", "first"),
-        Some(NotChecked::Stopped)
+    assert_eq!(waiting_on(&machine.config, "first"), 1);
+    let kept = purlis_core::runners::named(config.path(), "first")
+        .unwrap()
+        .unwrap();
+    assert!(!kept.held);
+    assert_eq!(kept.last_stop, Some(STOPPED_AT_SECS));
+}
+
+/// **A stopped runner whose wake or answer fails stays, unchecked**, for the person to let go in
+/// Devices, as before the wake.
+fn a_stopped_runner_that_did_not_answer(machine: &Machine) {
+    a_pool_draining(machine);
+    drained_having_stopped_at(machine, STOPPED_AT_SECS);
+    let said = follow_and_drain(
+        machine,
+        None,
+        &|_| Err("its container refused its check".to_owned()),
+        &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
+    );
+    assert_eq!(names(machine), ["first", "first-fedcba98"], "{said:?}");
+    assert!(
+        said.iter().any(|one| one.contains("not checked")),
+        "{said:?}"
     );
     assert_eq!(
         not_checked_on(&machine.config, "first"),
         [("first".to_owned(), NotChecked::Stopped)]
     );
-    assert_eq!(left_on(&machine.config, "first"), Vec::<String>::new());
-    assert!(
-        !purlis_core::runners::named(config.path(), "first")
-            .unwrap()
-            .unwrap()
-            .held,
-        "it is not held: no conversation keeps it"
-    );
-    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
-    assert!(!log.contains("start "), "{log}");
-    assert!(!log.contains("container rm"), "{log}");
-    assert!(!log.contains("volume rm"), "{log}");
 }
 
 /// A machine in `config` whose `docker` says every container runs, last stopped at
@@ -868,15 +941,7 @@ fn a_machine_whose_runners_were_started_again(config: &std::path::Path) -> Machi
 fn a_runner_kept_unchecked_is_checked_once_it_runs_again() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine_whose_runners_are_suspended(config.path());
-    a_pool_draining(&machine);
-    drained_having_stopped_at(&machine, STOPPED_AT_SECS);
-    follow_and_drain(
-        &machine,
-        None,
-        &|_| panic!("a suspended runner is not asked"),
-        &|_| panic!("it is not asked what it holds"),
-        &lists_nothing,
-    );
+    a_stopped_runner_that_did_not_answer(&machine);
 
     let again = a_machine_whose_runners_were_started_again(config.path());
     let asked = std::cell::Cell::new(false);
@@ -906,15 +971,7 @@ fn a_runner_kept_unchecked_is_checked_once_it_runs_again() {
 fn a_stopped_runner_kept_unchecked_is_let_go_without_being_woken() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine_whose_runners_are_suspended(config.path());
-    a_pool_draining(&machine);
-    drained_having_stopped_at(&machine, STOPPED_AT_SECS);
-    follow_and_drain(
-        &machine,
-        None,
-        &|_| panic!("a suspended runner is not asked"),
-        &|_| panic!("it is not asked what it holds"),
-        &lists_nothing,
-    );
+    a_stopped_runner_that_did_not_answer(&machine);
 
     let_go(
         &machine,
@@ -939,36 +996,16 @@ fn a_stopped_runner_kept_unchecked_is_let_go_without_being_woken() {
     );
 }
 
-/// **A stopped runner is not an empty one**: found stopped with nothing to say it stopped before
-/// its drain began, it may have run chats until then, so it stays with its home, and is not
-/// woken to be asked.
+/// **A runner that stopped during its drain keeps a home that holds a chat's conversation**: held
+/// for the person, not woken and not asked, as before (#4633). A stopped runner is not an empty
+/// one.
 #[test]
-fn a_draining_runner_found_stopped_keeps_its_home() {
-    let config = tempfile::tempdir().unwrap();
-    let machine = a_machine_whose_runners_are_suspended(config.path());
-    a_pool_draining(&machine);
-
-    let said = follow_and_drain(
-        &machine,
-        None,
-        &|_| panic!("a stopped runner is not asked"),
-        &|_| panic!("it is not asked what it holds"),
-        &lists_nothing,
-    );
-
-    assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
-    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
-    assert!(!log.contains("rm "), "{log}");
-    assert!(!log.contains("start "), "{log}");
-}
-
-/// **A runner that stopped during its drain stays**, though it ran when its drain began.
-#[test]
-fn a_runner_that_stopped_during_its_drain_keeps_its_home() {
+fn a_runner_that_stopped_during_its_drain_keeps_a_home_that_holds_a_conversation() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine_whose_runners_are_suspended(config.path());
     a_pool_draining(&machine);
     drained_having_stopped_at(&machine, 0);
+    std::fs::write(config.path().join("conversations"), "conversations 3 3 0\n").unwrap();
 
     let said = follow_and_drain(
         &machine,
@@ -980,6 +1017,18 @@ fn a_runner_that_stopped_during_its_drain_keeps_its_home() {
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
     assert!(said[0].contains("discarded in Devices"), "{said:?}");
+    assert!(
+        purlis_core::runners::named(config.path(), "first")
+            .unwrap()
+            .unwrap()
+            .held
+    );
+    // Its home is read by a throwaway `run --rm` on a read-only mount; the runner and its home
+    // are not removed.
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(log.contains("--name purlis-runner-first-read"), "{log}");
+    assert!(!log.contains("container rm "), "{log}");
+    assert!(!log.contains("volume rm "), "{log}");
 }
 
 /// **A link started it again, so it runs and lists no chat, and that says nothing**: what the stop
@@ -1012,13 +1061,14 @@ fn a_runner_a_link_started_again_during_its_drain_keeps_its_home() {
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
 }
 
-/// **A hold lasts**: a row with nothing noted is held as a look finds it stopped, and it stays
-/// held once a link has started it again and it answers no chat.
+/// **A hold lasts**: a row with nothing noted, found stopped with a conversation in its home, is
+/// held, and it stays held once a link has started it again and it answers no chat.
 #[test]
 fn a_held_runner_stays_held_once_it_runs_again() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine_whose_runners_are_suspended(config.path());
     a_pool_draining(&machine);
+    std::fs::write(config.path().join("conversations"), "conversations 1 1 0\n").unwrap();
     follow_and_drain(
         &machine,
         None,
@@ -1679,4 +1729,93 @@ fn the_scenario_build_offers_the_image_its_run_names() {
         None
     );
     assert_eq!(scenario_image(|_| None), None);
+}
+
+const DEV_OLD: &str = "ghcr.io/purlis/purlis-runner@sha256:1111111111111111111111111111111111111111111111111111111111111111";
+const DEV_NEW: &str = "ghcr.io/purlis/purlis-runner@sha256:2222222222222222222222222222222222222222222222222222222222222222";
+
+fn pool_of(name: &str, image: &str, kind: purlis_core::runnerimage::Kind) -> Pool {
+    Pool::new(name, Image::pinned(image).unwrap(), Set::default())
+        .unwrap()
+        .of_kind(kind)
+}
+
+/// **A pool follows the same kind of image it is on** (#9610): one that runs chats moves to the
+/// release's runner image, one that builds code to its dev-lane image, and a team's own moves
+/// to neither.
+#[test]
+fn a_pool_follows_the_same_kind_of_image_at_each_update() {
+    use purlis_core::runnerimage::Kind;
+    let named = Named {
+        runner: Image::pinned(NEW).unwrap(),
+        dev_lane: Some(Image::pinned(DEV_NEW).unwrap()),
+    };
+    assert_eq!(
+        follows(&pool_of("chats", OLD, Kind::Runner), &named),
+        Follows::To(&named.runner)
+    );
+    assert_eq!(
+        follows(&pool_of("builds", DEV_OLD, Kind::DevLane), &named),
+        Follows::To(named.dev_lane.as_ref().unwrap())
+    );
+    assert_eq!(
+        follows(&pool_of("chats", NEW, Kind::Runner), &named),
+        Follows::Stays
+    );
+    assert_eq!(
+        follows(&pool_of("builds", DEV_NEW, Kind::DevLane), &named),
+        Follows::Stays
+    );
+    let team = "registry.example/team/runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    assert_eq!(
+        follows(&pool_of("team", team, Kind::Runner), &named),
+        Follows::Stays
+    );
+}
+
+/// **A pool that builds code never drops to the image with no tools** (#9610): where the release
+/// names no dev-lane image, it stays on the one it has, nothing is made, and a line says why.
+#[test]
+fn a_pool_that_builds_code_stays_where_the_release_names_no_dev_lane_image() {
+    use purlis_core::runnerimage::Kind;
+    let named = Named {
+        runner: Image::pinned(NEW).unwrap(),
+        dev_lane: None,
+    };
+    let builds = pool_of("builds", DEV_OLD, Kind::DevLane);
+    assert_eq!(follows(&builds, &named), Follows::NoDevLane);
+
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    runners::record_pool(&machine.config, &builds).unwrap();
+
+    let said = follow_pools(&machine, &named);
+
+    assert_eq!(runners::pools(&machine.config).unwrap(), vec![builds]);
+    assert!(
+        only_looked(config.path()),
+        "docker was asked to make something"
+    );
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("builds code"), "{said:?}");
+}
+
+/// **What a look found of the dev-lane image is noted apart from the runner image** (#9610): the
+/// row of a pool that builds code says whether its own kind was named.
+#[test]
+fn a_release_with_no_dev_lane_image_is_noted_for_the_pools_that_build_code() {
+    use purlis_core::runnerimage::Kind;
+    note_named_as(Kind::DevLane, &Ok(Found::NoneNamed));
+    assert_eq!(this_versions_image_named_as(Kind::DevLane), Some(false));
+    assert_eq!(this_versions_image_noted_as(Kind::DevLane), None);
+
+    note_named_as(
+        Kind::DevLane,
+        &Ok(Found::Named(Image::pinned(DEV_NEW).unwrap())),
+    );
+    assert_eq!(this_versions_image_named_as(Kind::DevLane), Some(true));
+    assert_eq!(
+        this_versions_image_noted_as(Kind::DevLane),
+        Some(Image::pinned(DEV_NEW).unwrap())
+    );
 }

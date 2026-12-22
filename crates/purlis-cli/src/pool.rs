@@ -85,6 +85,11 @@ pub enum PoolCommand {
         /// (`podman system connection list`). Without it, your SSH agent and settings.
         #[arg(long, value_name = "FILE", requires = "on")]
         identity: Option<String>,
+        /// Make it of purlis's image that builds code: the runner image with Rust, Node and a C
+        /// compiler, about 2 GB. An update moves it to the same kind of image. Give --image the
+        /// digest Pool setup names for it.
+        #[arg(long)]
+        builds_code: bool,
         /// The files Docker's TLS API is reached with (#6267).
         #[command(flatten)]
         tls: Box<TlsArgs>,
@@ -265,6 +270,7 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             trust,
             identity,
             tls,
+            builds_code,
         } => {
             let tls = tls_files(&tls.tls_ca, &tls.tls_cert, &tls.tls_key, &tls.tls_key_in)?;
             let asked = Asked {
@@ -282,6 +288,11 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
                 identity: identity.clone(),
                 tls,
                 docker_context: None,
+                kind: if *builds_code {
+                    purlis_core::runnerimage::Kind::DevLane
+                } else {
+                    purlis_core::runnerimage::Kind::Runner
+                },
             };
             let asked = match context {
                 None => asked,

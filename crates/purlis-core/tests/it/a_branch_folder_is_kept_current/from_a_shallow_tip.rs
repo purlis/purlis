@@ -145,3 +145,43 @@ fn a_tip_one_commit_ahead_of_an_older_main_is_rebased_onto_main_moved_since_and_
     assert_eq!(forge_has(&w, "p1"), out(&piece, &["rev-parse", "HEAD"]));
     assert_eq!(out(&w.forge, &["rev-parse", "p1^"]), main);
 }
+
+/// A value purlis's scan refuses, spelled so this file holds none.
+fn a_token() -> String {
+    format!("ghp_{}", "aB3dE5gH7".repeat(4))
+}
+
+/// **#10175: a push from a clone cut to its tip reads only the commits the remote lacks**,
+/// measured against `main` as the push fetches it. `main` has moved on since the clone was cut,
+/// so the push's fetch of `main`'s tip alone holds nothing the folder's branch reaches, and the
+/// scan walked the branch down to the commit the clone was cut at, which a cut clone shows as a
+/// root: every file the forge already had, read as added. On a runner that took longer than git
+/// may, and a value the forge has had all along stopped the push.
+#[test]
+fn a_push_from_a_tip_alone_reads_only_what_the_forge_lacks_once_main_has_moved_on() {
+    purlis_core::unsteered!();
+    let w = world();
+    w.they_commit("old.env", &format!("TOKEN={}\n", a_token()));
+    a_shallow_tip(&w);
+    let (code, cut) = add(&w, "p1", None);
+    assert_eq!(code, 0, "{cut}");
+    let piece = w.piece("p1");
+    let cut_at = out(&piece, &["rev-parse", "HEAD"]);
+    // The premise: the folder is cut at a commit the clone holds as its edge, a root to git,
+    // whose files hold the value the forge already has.
+    assert!(
+        std::fs::read_to_string(w.clone.join(".git").join("shallow"))
+            .unwrap()
+            .contains(&cut_at),
+        "the folder's base is not the clone's edge"
+    );
+    assert!(piece.join("old.env").exists());
+    w.they_commit("newer.txt", "newer\n");
+    commit_in(&piece, "one.txt", "one\n");
+    commit_in(&piece, "two.txt", "two\n");
+
+    let (code, said) = push(&w, "p1");
+
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(forge_has(&w, "p1"), out(&piece, &["rev-parse", "HEAD"]));
+}

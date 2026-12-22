@@ -860,13 +860,21 @@ impl Relaying {
         Some(answer)
     }
 
-    /// **`purlis worktree update` of a chat composed here in a branch folder** (#9923): run by
-    /// the same core code the app runs for a chat on its own machine, by this host, which holds
-    /// the folder's git data the chat's sandbox may not write, through the chat's own forge
-    /// route. `None` for any other chat, or any other git work, whose ask the window answers.
-    fn update_here(self: &Arc<Self>, ask: &GitAsk) -> Option<Answer> {
-        let GitWork::WorktreeUpdate { step, .. } = &ask.work else {
-            return None;
+    /// **`purlis worktree update` and `purlis worktree push` of a chat composed here in a branch
+    /// folder** (#9923, #10175): run by the same core code the app runs for a chat on its own
+    /// machine, by this host, which holds the folder's git data the chat's sandbox may not write,
+    /// through the chat's own forge route. `None` for any other chat, or any other git work,
+    /// whose ask the window answers: the window makes no branch folder for a chat on a pool, so
+    /// it refuses either as one from another folder.
+    fn network_git_here(self: &Arc<Self>, ask: &GitAsk) -> Option<Answer> {
+        // A step that moved the branch is fetched by the window with the chat still open, as a
+        // commit made here is (#9796). A push moves no branch here.
+        let moves = match &ask.work {
+            GitWork::WorktreeUpdate { step, .. } => {
+                !matches!(step, UpdateStep::FetchOnly | UpdateStep::Abort)
+            }
+            GitWork::WorktreePush { .. } => false,
+            _ => return None,
         };
         let (root, asker, how) = self.asker_here(ask.chat)?;
         // Committed as the person its start named, as the app commits as the operator.
@@ -884,7 +892,7 @@ impl Relaying {
                 return Some(Answer::No {
                     why: format!(
                         "purlis could not read this chat's forge route ({why}), so nothing was \
-                         fetched. Start the chat again"
+                         fetched or sent. Start the chat again"
                     ),
                 });
             }
@@ -897,10 +905,7 @@ impl Relaying {
             jiff::Timestamp::now(),
         )
         .answer;
-        // A step that moved the branch is fetched by the window with the chat still open, as a
-        // commit made here is (#9796).
-        let moved = !matches!(step, UpdateStep::FetchOnly | UpdateStep::Abort);
-        if moved && matches!(answer, Answer::Said { code: 0, .. }) {
+        if moves && matches!(answer, Answer::Said { code: 0, .. }) {
             self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
         }
         Some(answer)
@@ -959,7 +964,7 @@ impl Relaying {
             return answer;
         }
         if let Ask::Git(git) = &ask
-            && let Some(answer) = self.update_here(git)
+            && let Some(answer) = self.network_git_here(git)
         {
             return answer;
         }

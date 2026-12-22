@@ -111,7 +111,7 @@ import { showOffer, type Elsewhere, type WaitingHere } from "./InboxElsewhere";
 import { fleetStore, type EveryChat, type FleetDoes } from "./AllChats";
 import type { FleetChat } from "./everyChat";
 import { ApprovePlane } from "./ApprovePlane";
-import { drawThemeFor, Extensions } from "./Extensions";
+import { Extensions } from "./Extensions";
 import { WindowLinesAt } from "./DoorPage";
 import { Onboarding } from "./Onboarding";
 import { useGitPresence } from "./gitPresence";
@@ -165,6 +165,7 @@ import { useNoBrowserMenu } from "./Menus";
 import { NewProject } from "./NewProject";
 import { PlaneView } from "./PlaneView";
 import { drawnOverTheWindow, keptOf } from "./projectShown";
+import { useWindowTheme } from "./windowTheme";
 import { switched } from "./switchClock";
 import { withSessionRows } from "./sessionOffers";
 import type { FirstChat, PlaneReport, WindowDoing } from "./planeReport";
@@ -227,10 +228,6 @@ async function installCli(): Promise<Ran> {
     ? { ok: true, said: answer.data }
     : { ok: false, refused: answer.error };
 }
-
-/** None of a project's extensions, for a theme asked while what it has on could not be read
- *  (#4822): one set, so the draw is not asked again on every render. */
-const NONE_ON: ReadonlySet<string> = new Set();
 
 /** What the window says while an open waits for its own close of the same project (#1949). */
 const STILL_CLOSING =
@@ -1388,15 +1385,17 @@ function App() {
    * while something is drawn over the window loses its kept view, so Settings shows only once
    * nothing is. The title bar's popover is closed in the same press; a dialog the press was made
    * in is closed (a way in from inside a dialog leaves it); anything else over the window is
-   * waited for, up to {@link PATIENCE}, and a way in that waited longer is dropped. One way in
-   * waits at a time: a later one takes its place.
+   * waited for, up to {@link PATIENCE}, and a way in that waited longer is dropped. What a tab
+   * window asked (`ask_settings_in_holder`) waits until nothing is (spec #9987 story 68): the
+   * person was not in this window when they asked. One way in waits at a time: a later one takes
+   * its place, and leaving Settings lets it go.
    */
   const tabWindowNumber = tabWindow?.number;
   const settingsWaiting = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     /** Shows Settings here at `at`, in `plane`: at once, or once nothing is drawn over the
-     *  window while `patient`, else not at all. */
-    const showHere = (at: SettingsAt, plane: PlaneId | undefined, patient: boolean) => {
+     *  window, if that is within `patience` milliseconds. */
+    const showHere = (at: SettingsAt, plane: PlaneId | undefined, patience: number) => {
       const show = () => {
         // A project closed while the way in waited is no target any more.
         if (plane !== undefined && !planesNow.current.includes(plane)) return;
@@ -1417,12 +1416,17 @@ function App() {
       closeTheSwitch();
       const slot = projectSlotNow.current;
       if (slot === null || !drawnOverTheWindow(slot)) return show();
-      if (!patient) return;
-      const until = Date.now() + PATIENCE;
+      const asked = Date.now();
       const tryNow = () => {
         settingsWaiting.current = undefined;
-        if (slot === null || !slot.isConnected || !drawnOverTheWindow(slot)) return show();
-        if (Date.now() < until) settingsWaiting.current = setTimeout(tryNow, 30);
+        // The slot is drawn unconditionally for as long as the window is, and this wait is
+        // cleared as the window goes, so it is never out of the document here with a dialog up.
+        if (!drawnOverTheWindow(slot)) return show();
+        const waited = Date.now() - asked;
+        // Looked at often while a press's own surface closes, then seldom while a dialog is
+        // answered: a tab window's ask may wait for as long as the person takes.
+        if (waited < patience)
+          settingsWaiting.current = setTimeout(tryNow, waited < PATIENCE ? 30 : 250);
       };
       settingsWaiting.current = setTimeout(tryNow, 0);
     };
@@ -1455,15 +1459,26 @@ function App() {
       closeTheSwitch();
       const pressedIn = dialogPressedIn();
       if (pressedIn !== undefined) closeTheDialog(pressedIn);
-      showHere({ ...at, origin }, plane, true);
+      showHere({ ...at, origin }, plane, PATIENCE);
     });
-    // What a tab window of a project this window holds asked (`ask_settings_in_holder`). Until
-    // T10 (spec #9987), an ask that finds a dialog up here has only brought the window forward.
-    // A window that cannot listen (a unit test whose core refuses everything) hears nothing:
-    // caught where it is made, so the refusal is never an unhandled rejection.
+    // What a tab window of a project this window holds asked (`ask_settings_in_holder`): shown
+    // once nothing is open over this window, however long the person takes to close it (spec
+    // #9987 story 68). A window that cannot listen (a unit test whose core refuses everything)
+    // hears nothing: caught where it is made, so the refusal is never an unhandled rejection.
     const listening = listen<SettingsInHolder>(SETTINGS_ASKED_HERE, ({ payload }) => {
       if (!planesNow.current.includes(payload.plane)) return;
-      showHere(fromTheTabWindow(payload), payload.plane, false);
+      // **⌘, there while Settings shows that project here raises it, never changes it** (story
+      // 69): the window has come forward, and what shows, Back included, stays. A link still
+      // lands, and so does another project's ⌘,. The project shown is the one in front, which a
+      // rail press moves without a new way in (`settings.plane` stays the one asked for).
+      if (
+        settingsNow.current.shows &&
+        payload.plane === inFrontNow.current &&
+        payload.link === null &&
+        payload.origin === null
+      )
+        return;
+      showHere(fromTheTabWindow(payload), payload.plane, Number.POSITIVE_INFINITY);
     }).catch(() => undefined);
     return () => {
       stopHearing();
@@ -1535,8 +1550,9 @@ function App() {
   /**
    * **Back to the chat** (#10002, spec #9987 § Back to the chat): Settings closes, the chat's
    * project comes to the front with the chat shown and the keyboard in it, and the chat offers
-   * Try again, or Restart chat and try again after a change only its next start takes. Raising a
-   * tab window the chat is in is the tab windows' (T10).
+   * Try again, or Restart chat and try again after a change only its next start takes. A chat in
+   * a tab window is shown there: the project's `showChat` asks `press_elsewhere`, which raises
+   * the tab window holding it (spec #9987 story 54).
    */
   const backToTheChat = useCallback(() => {
     const { origin, startsOnlyChanged } = settingsNow.current;
@@ -2211,32 +2227,21 @@ function App() {
   /** The theme the project in front picked there (charter-app#273, #281): `null` when nothing
    *  picked one. */
   const pickInFront = useProjectTheme(settledInFront, workspaceInFront);
-  // The theme the project and workspace in front have, drawn once they have said what they have
-  // on and what they picked — and every approved extension's with no project in front, which is
-  // what the window drew before projects had a say (ADR 0048). After the first frame, like every
-  // extension theme (`Extensions.tsx`). A project or workspace switch redraws it, and
-  // `theme.onDrawn` hands it to every terminal on screen (#216). **Not while the launch is still
-  // putting its projects back**: the first frame drew the levels of the project it opens on
-  // (#2602), and drawing the window with no project in front meanwhile would repaint it twice.
-  useEffect(() => {
-    if (inFront === undefined) {
-      if (!restoring) void drawThemeFor("every");
-    } else if (onInFront !== undefined && pickInFront !== undefined)
-      void drawThemeFor(onInFront, pickInFront, {
-        plane: inFront,
-        workspace: workspaceInFront,
-      });
-    else if (unreadInFront !== undefined && pickInFront !== undefined)
-      void drawThemeFor(
-        NONE_ON,
-        pickInFront,
-        { plane: inFront, workspace: workspaceInFront },
-        unreadInFront,
-      );
-  }, [inFront, onInFront, unreadInFront, pickInFront, workspaceInFront, restoring]);
+  // The theme the window draws: the project and workspace in front's, or yours while Settings
+  // shows (`windowTheme.ts`).
+  useWindowTheme({
+    inFront,
+    workspace: workspaceInFront,
+    on: onInFront,
+    unread: unreadInFront,
+    pick: pickInFront,
+    restoring,
+    settingsShows: settings.shows,
+  });
   // And the workspace in front's colour on the window's accent and focus ring (charter-app#281),
   // live on every switch. The terminal is not told: nothing it draws is tinted.
-  const colourInFront = saying?.colour ?? null;
+  // Not while Settings shows, which is drawn in your own theme (`windowTheme.ts`).
+  const colourInFront = settings.shows ? null : (saying?.colour ?? null);
   useEffect(() => {
     drawTint(colourInFront);
   }, [colourInFront]);
