@@ -88,8 +88,8 @@ export function PersonaLines({
         {hosts && (
           <li>
             <span>
-              {`Hosts: ${listedHosts(one.reached)}. `}
-              {one.hosts_allowed ? STATE_SAID.allowed : STATE_SAID.waiting}
+              {/* Punctuated as each tool line is (#10157). */}
+              {`Hosts: ${listedHosts(one.reached)}. ${STATE_SAID[one.hosts_allowed ? "allowed" : "waiting"]}.`}
             </span>
             <ButtonRow size="sm">
               {!one.hosts_allowed && (

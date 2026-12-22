@@ -87,7 +87,7 @@ export const EachLineStandsOnItsOwn: Story = {
       name: "devops's hosts and tools, one by one",
     });
     const [hosts, read, write, curl] = within(rows).getAllByRole("listitem");
-    await expect(hosts).toHaveTextContent("Hosts: 10.0.0.5:6443. Waits for you");
+    await expect(hosts).toHaveTextContent("Hosts: 10.0.0.5:6443. Waits for you.");
     await expect(read).toHaveTextContent("Allowed on this machine.");
     await expect(within(read).queryByRole("button")).toBeNull();
     await expect(write).toHaveTextContent("Waits for you.");
@@ -148,7 +148,7 @@ export const SettingsOffersRevokePerLine: Story = {
       name: "devops's hosts and tools, one by one",
     });
     const [hosts, read, , curl] = within(rows).getAllByRole("listitem");
-    await expect(hosts).toHaveTextContent("Allowed on this machine");
+    await expect(hosts).toHaveTextContent("Hosts: 10.0.0.5:6443. Allowed on this machine.");
     await expect(within(curl).getByRole("button", { name: "Allow devops's curl" })).toBeVisible();
 
     await userEvent.tab();

@@ -39,7 +39,7 @@ const ALLOWS: Record<SandboxGrant["what"], (one: SandboxGrant) => string> = {
   host: (one) => `Reach ${one.target}`,
   vault: (one) => `Use vault ${one.target} as ${one.persona ?? "a persona"}`,
   "persona-hosts": (one) =>
-    `Chats as ${one.persona ?? "a persona"}${one.for_no_persona ? " and every chat that names no persona" : ""} reach ${one.target}`,
+    `Chats as ${one.persona ?? "a persona"}${one.for_no_persona ? " and every chat that names no persona" : ""} reach ${one.target}. Asks again if the hosts change`,
   socket: (one) =>
     `Connect to the local socket ${one.target}${one.expected ? " (this project expects it)" : ""}`,
   service: (one) =>
