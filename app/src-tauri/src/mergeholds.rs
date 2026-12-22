@@ -2058,12 +2058,7 @@ pub(crate) fn pressed_in(
             if let Some(surprise) = &surprise {
                 told(project, session, &now, surprise);
             }
-            match (answer, on) {
-                (Told::Queued { position, .. }, Some(on)) => {
-                    told_queued(project, session, &now, &on, position);
-                }
-                (answer, _) => tell(project, session, &now, answer),
-            }
+            told_pressed(project, session, &now, answer, on.as_ref());
             Ok(surprise)
         }
         Err(Refused { said, told: answer }) => {
@@ -2072,6 +2067,34 @@ pub(crate) fn pressed_in(
             }
             Err(said)
         }
+    }
+}
+
+/// **Chat `session` is told its press's `answer` of `key`**: where it queued the request, on
+/// `on`, the forge the ask was raised on, and then how the queue ends there ([`told_queued`]).
+/// **A queued request whose forge is not known is said in the log** (#9989): the chat is told
+/// it is queued, but is named on no request, so it hears nothing of how it ends.
+fn told_pressed(
+    project: &dyn Project,
+    session: u32,
+    key: &MergeKey,
+    answer: Told,
+    on: Option<&OnForge>,
+) {
+    match (answer, on) {
+        (Told::Queued { position, .. }, Some(on)) => {
+            told_queued(project, session, key, on, position);
+        }
+        (answer @ Told::Queued { .. }, None) => {
+            tracing::warn!(
+                "purlis: #{} of {} was queued by chat {session}'s press, but the forge its ask \
+                 was raised on is not known, so the chat is not told how it ends",
+                key.number,
+                key.repo.as_str()
+            );
+            tell(project, session, key, answer);
+        }
+        (answer, _) => tell(project, session, key, answer),
     }
 }
 
@@ -2098,7 +2121,8 @@ fn told_queued(
             }
         }
         Attached::Unknown => tracing::warn!(
-            "purlis: #{} of {} was queued by chat {session}'s press, but purlis does not know it              as queued, so the chat is not told how it ends",
+            "purlis: #{} of {} was queued by chat {session}'s press, but purlis does not know it \
+             as queued, so the chat is not told how it ends",
             key.number,
             on.path
         ),
