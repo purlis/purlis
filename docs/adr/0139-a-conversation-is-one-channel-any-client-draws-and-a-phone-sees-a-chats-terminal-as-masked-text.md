@@ -1,7 +1,15 @@
 # A conversation is one channel any client draws, and a phone sees a chat's terminal as masked text
 
-Status: **proposed** (2026-12-22), for the operator to confirm. Tickets #9918 (follow a chat's
-screen), #9917 and #10104 (the conversation), #9919 (how it feels on an iPhone). It leans on
+Status: **accepted** (2026-12-23) by the operator, who ruled:
+
+- **Step one is built now**: a chat's screen on the phone, masked and read only (client protocol
+  1.6).
+- **Step two, typing (1.7), is not to be built yet.** It waits until step one has been used on a
+  real iPhone, and then needs a new ruling.
+- **Step two's safeguards are agreed exactly as written here** (§3), for when it is built.
+
+Tickets #9918 (follow a chat's screen), #9917 and #10104 (the conversation), #9919 (how it feels on
+an iPhone). It leans on
 [ADR 0138](0138-a-phones-conversation-is-built-from-what-purlis-hears-never-from-a-transcript.md)
 (the turn record), [ADR 0135](0135-a-client-reads-a-snapshot-follows-changes-and-acts-once.md)
 (the client protocol),
@@ -10,9 +18,9 @@ screen), #9917 and #10104 (the conversation), #9919 (how it feels on an iPhone).
 (three levels) and [ADR 0076](0076-a-run-moves-only-by-a-named-cause-and-a-chats-state-is-read-from-its-runs.md)
 (nothing parses harness output). Nothing here changes code.
 
-## What was ruled, and what is proposed
+## What was ruled
 
-The operator ruled on 2026-12-22:
+The operator ruled on 2026-12-22, before this record was written:
 
 1. **The conversation is a generic message channel.** Today the computer shows a harness's own
    terminal. Later purlis may draw its own conversation there, always with a switch to the
@@ -21,7 +29,8 @@ The operator ruled on 2026-12-22:
 2. **The phone gets the terminal in two steps**: first a masked, read-only screen of a chat's own
    terminal, then typing into it, with safeguards.
 
-How each is done, and every number below, is this record's proposal.
+This record says how each is done. The operator accepted it on 2026-12-23, with step two held back
+as the status says.
 
 ## 1. The channel
 
@@ -135,9 +144,12 @@ followed, it masks and sends the screen again.
   or one in a file. A known shape cut by an edge can also lose the part that gives it away. A
   screen shows more of these than a report does.
 - **Some screens will be withheld for no good reason**, where an ordinary word is also part of a
-  vault value. The trial counts how often.
+  vault value. The first use on a real iPhone counts how often.
 
 ## 3. Step two: typing into a chat's own terminal
+
+*Not to be built until step one has been used on a real iPhone and the operator has ruled again. The
+safeguards below are agreed.*
 
 **A phone may type into the terminal of a chat whose screen it is being shown, in a typing session
 the person opened with Face ID on that phone, while the computer allows it.**
@@ -222,23 +234,23 @@ notification or a shortcut.
 | What the phone is sent | The terminal's bytes, masked as they pass | A value split by a colour or a cursor move is never whole in the stream |
 | | Only what changed | Each part can look harmless, and the phone joins them into the secret. It saves little at two a second |
 | | A picture | Cannot be masked, searched, enlarged or read aloud |
-| | **Whole masked text, each time** | *Recommended* |
+| | **Whole masked text, each time** | *Chosen* |
 | When in doubt | Mask the line and show the rest | The rest of the value may stand on the next line |
-| | **Show nothing** | *Recommended.* Some harmless screens are lost |
+| | **Show nothing** | *Chosen.* Some harmless screens are lost |
 | What may be typed | Nothing, ever | Safest, but a menu or a picker leaves the person stuck |
 | | Every keystroke, live | Needs raw keys, and each is sent before it can be seen |
-| | **Text and a few named keys** | *Recommended* |
+| | **Text and a few named keys** | *Chosen* |
 | Which key opens typing | The signing key an Allow uses | It accepts the passcode, which a thief may have watched. It would save one key |
 | | Face ID for each input | Safer, but not usable. The operator ruled once per session |
-| | **A key for the enrolled face or finger alone** | *Recommended* |
+| | **A key for the enrolled face or finger alone** | *Chosen* |
 | The conversation | A second store shaped for the computer | Two truths of one chat |
-| | **One record, read by each client** | *Recommended* |
+| | **One record, read by each client** | *Chosen* |
 
-## Recommendation
+## The order of building
 
-Accept the channel as it stands and build step one after 1.5. Build step two only once step one has
-been used on a real iPhone and the count of withheld screens is known. It is a separate protocol
-version, so stopping after step one costs nothing.
+The channel stands as it is, and step one is built now, after 1.5. Step two is a separate protocol
+version, so stopping after step one costs nothing. The count of withheld screens from step one's use
+on a real iPhone goes to the operator with the question of step two.
 
 ## What it costs
 
@@ -249,19 +261,24 @@ version, so stopping after step one costs nothing.
 - **Typing widens what a phone is.** Until now no action of a phone reached a terminal, and that
   was true by construction. After step two it is true by the rules above.
 
-## To confirm
+## What was agreed
 
-1. Typing is **off** for each phone until the person turns it on. The ruling asks for an off
-   switch; it does not say how it starts.
-2. Face ID or Touch ID **only**, with a key of its own and no passcode.
+The operator settled these on 2026-12-23. All but the third and fourth apply
+once step two is built.
+
+1. Typing is **off** for each phone until the person turns it on at the computer.
+2. Face ID or Touch ID **only**, with a new key of its own and no passcode.
 3. A doubtful screen is withheld **whole**, even if ordinary words cause it.
-4. Watching a screen needs no Face ID, as no read does today (ADR 0136 §1), though a screen shows
-   more than a report.
-5. What was typed is kept **30 days**.
+4. Only watching a screen needs no Face ID, as no read does today (ADR 0136 §1), though a screen
+   shows more than a report.
+5. A typing session is for one chat, and ends after 2 minutes idle and 15 minutes at most.
+6. Typing is refused while an ask is open and at a secret prompt.
+7. Every input is logged before it is typed, and the log is kept **30 days**.
 
-## What changes when this is accepted
+## What changes with each step
 
-Each in the change that builds it. An amendment is a file in its record's folder.
+Each in the change that builds it. An amendment is a file in its record's folder. The step two
+column waits for its ruling.
 
 | Where | Step one | Step two |
 |---|---|---|
