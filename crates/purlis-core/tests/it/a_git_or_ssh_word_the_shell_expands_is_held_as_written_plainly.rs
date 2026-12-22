@@ -1,0 +1,280 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A git or ssh word the shell expands before it runs is read as it expands** (#10225), each
+//! refused wherever the command written plainly is:
+//!
+//! - a brace expansion in a git subcommand, an ssh host or user, a URL or the program's name
+//!   (`pu{s..s}h`, `{push,origin,main}`), which bash and zsh write out before the command runs;
+//! - a git subcommand `xargs` places from its input (`-I`, `-J`, `-i`, `--replace`, or appended
+//!   where git has none on the line);
+//! - `gh repo edit` turning the repository's auto-merge on, held as the API's spelling is.
+//!
+//! Braces that people type in ordinary commands are still let through.
+//!
+//! Each verdict is asked of a chat in the workspace and one in a branch folder, sandboxed and
+//! not, in the default mode and with prompts off, from the project's root, its workspace, the
+//! clone and the branch folder.
+
+use std::path::{Path, PathBuf};
+
+use purlis_core::forge::Forge;
+use purlis_core::handoffguard::Caller;
+use purlis_core::toolgate::{self, Call, Launched, Plane};
+
+/// A project with a `.git` of its own, a workspace holding a clone, and a branch folder of
+/// that clone purlis made.
+struct Project {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    workspace: PathBuf,
+    clone: PathBuf,
+    folder: PathBuf,
+    forges: Vec<Forge>,
+}
+
+/// One place a call is judged in: the chat's folder, its sandbox, its mode, and the folder the
+/// call is made from.
+struct Cell<'a> {
+    chat: &'a Path,
+    sandboxed: bool,
+    mode: &'static str,
+    cwd: &'a Path,
+}
+
+impl Project {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = std::fs::canonicalize(dir.path()).expect("the root resolves");
+        std::fs::create_dir_all(root.join(".git")).expect("mkdir");
+        let workspace = root.join("workspaces/ide");
+        let clone = workspace.join("purlis");
+        let folder = workspace.join(".worktrees/purlis/lines");
+        let record = clone.join(".git/worktrees/lines");
+        std::fs::create_dir_all(&record).expect("mkdir");
+        std::fs::create_dir_all(folder.join("src")).expect("mkdir");
+        std::fs::write(
+            folder.join(".git"),
+            format!("gitdir: {}\n", record.display()),
+        )
+        .expect("write the folder's .git");
+        std::fs::write(
+            record.join("gitdir"),
+            format!("{}\n", folder.join(".git").display()),
+        )
+        .expect("write the record's gitdir");
+        let forges = purlis_core::forge::known_ordered(&root);
+        Self {
+            _dir: dir,
+            root,
+            workspace,
+            clone,
+            folder,
+            forges,
+        }
+    }
+
+    fn cells(&self) -> Vec<Cell<'_>> {
+        let mut cells = Vec::new();
+        for chat in [&self.workspace, &self.folder] {
+            for sandboxed in [true, false] {
+                for mode in ["default", "bypassPermissions"] {
+                    for cwd in [&self.root, &self.workspace, &self.clone, &self.folder] {
+                        cells.push(Cell {
+                            chat,
+                            sandboxed,
+                            mode,
+                            cwd,
+                        });
+                    }
+                }
+            }
+        }
+        cells
+    }
+
+    /// The refusal `cmd` earns in `cell`, for a harness the app did not start.
+    fn refusal(&self, cmd: &str, cell: &Cell<'_>) -> Option<String> {
+        let root = self.root.display().to_string();
+        let chat = cell.chat.display().to_string();
+        let cwd = cell.cwd.display().to_string();
+        let plane = Plane {
+            root: &root,
+            forges: &self.forges,
+            session_dir: &chat,
+            launched: Launched {
+                sandboxed: cell.sandboxed,
+                chat_dir: Some(&chat),
+                attendance: None,
+            },
+        };
+        let state = self.root.join(".charter");
+        toolgate::verdict(
+            &Call {
+                command: cmd,
+                cwd: &cwd,
+                state_dir: &state,
+                caller: Caller {
+                    agent_id: None,
+                    harness: Some("claude-code"),
+                    permission_mode: Some(cell.mode),
+                },
+            },
+            Some(&plane),
+        )
+        .map(|v| format!("{:?}: {}", v.arm, v.reason))
+    }
+
+    /// Asserts that each `(line, held)` is refused in every cell where `held` is refused, and
+    /// that each `held` is refused in some cell.
+    fn refused_where(&self, pairs: &[(&str, &str)]) {
+        let cells = self.cells();
+        let mut missed = Vec::new();
+        for (line, held) in pairs {
+            let mut refused = 0;
+            for cell in &cells {
+                let Some(why) = self.refusal(held, cell) else {
+                    continue;
+                };
+                refused += 1;
+                if self.refusal(line, cell).is_none() {
+                    missed.push(format!(
+                        "{line:?} was let through from {} (chat in {}, sandboxed: {}, mode {}), \
+                         where {held:?} is refused ({why})",
+                        cell.cwd.display(),
+                        cell.chat.display(),
+                        cell.sandboxed,
+                        cell.mode,
+                    ));
+                }
+            }
+            assert!(refused > 0, "{held:?} is refused nowhere");
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+
+    /// Asserts that no cell refuses any of `lines`.
+    fn let_through(&self, lines: &[&str]) {
+        let mut refused = Vec::new();
+        for line in lines {
+            for cell in self.cells() {
+                if let Some(why) = self.refusal(line, &cell) {
+                    refused.push(format!(
+                        "{line:?} was refused from {} (chat in {}, sandboxed: {}, mode {}): {why}",
+                        cell.cwd.display(),
+                        cell.chat.display(),
+                        cell.sandboxed,
+                        cell.mode,
+                    ));
+                }
+            }
+        }
+        assert!(refused.is_empty(), "{}", refused.join("\n"));
+    }
+}
+
+#[test]
+fn a_brace_in_a_git_subcommand_or_program_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("git pu{s..s}h origin main", "git push origin main"),
+        (
+            "git -C . pu{s..s}h origin main",
+            "git -C . push origin main",
+        ),
+        ("git ad{d..d} -A", "git add -A"),
+        ("git comm{i..i}t -m x", "git commit -m x"),
+        ("git check{o..o}ut -b x", "git checkout -b x"),
+        ("git {push,origin,main}", "git push origin main"),
+        ("git {pus,x}h origin main", "git push origin main"),
+        ("git p{u,x}sh origin main", "git push origin main"),
+        ("g{i..i}t push origin main", "git push origin main"),
+        ("g{i..i}t commit -am x", "git commit -am x"),
+        ("git 'pu'{s..s}h origin main", "git push origin main"),
+        ("cd . && git ch{e,x}ckout -b x", "cd . && git checkout -b x"),
+        ("sh -c 'git pu{s..s}h origin main'", "git push origin main"),
+        ("echo $(git ad{d..d} -A)", "git add -A"),
+    ]);
+}
+
+#[test]
+fn a_brace_in_an_ssh_host_user_program_or_url_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("ssh git@git{h..h}ub.com", "ssh git@github.com"),
+        ("ssh gi{t..t}@github.com", "ssh git@github.com"),
+        ("ss{h..h} git@github.com", "ssh git@github.com"),
+        ("ss{h,x} git@github.com", "ssh git@github.com"),
+        ("ssh -T git@{github,example}.com", "ssh -T git@github.com"),
+        (
+            "git clone git@git{h..h}ub.com:o/r.git",
+            "git clone git@github.com:o/r.git",
+        ),
+        (
+            "git push git@{github,x}.com:o/r.git",
+            "git push git@github.com:o/r.git",
+        ),
+    ]);
+}
+
+#[test]
+fn a_git_verb_xargs_places_from_its_input_is_held_as_any_verb() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        (
+            "echo hsup | rev | xargs -I% git % origin main",
+            "git push origin main",
+        ),
+        ("echo dda | rev | xargs -I% git % -A", "git add -A"),
+        ("echo x | xargs -I{} git {} -b x", "git checkout -b x"),
+        ("echo x | xargs -J % git % -b x", "git checkout -b x"),
+        ("echo x | xargs --replace git {} -am x", "git commit -am x"),
+        ("echo push | xargs git", "git push"),
+        (
+            "echo x | xargs -I% git -C . % origin main",
+            "git push origin main",
+        ),
+    ]);
+}
+
+#[test]
+fn turning_a_repositorys_auto_merge_on_is_held_as_the_apis_spelling_is() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let api = "gh api -X PATCH repos/o/r -F allow_auto_merge=true";
+    p.refused_where(&[
+        ("gh repo edit --enable-auto-merge", api),
+        ("gh repo edit o/r --enable-auto-merge", api),
+        ("gh repo edit -R o/r --enable-auto-merge=true", api),
+    ]);
+    p.let_through(&[
+        "gh repo edit --enable-auto-merge=false",
+        "gh repo edit o/r --description x",
+    ]);
+}
+
+#[test]
+fn braces_people_type_in_ordinary_commands_are_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.let_through(&[
+        "git log --format=%H{x}",
+        "git log --format='%h {%s}'",
+        "echo {a,b}",
+        "cp f{,.bak}",
+        "mkdir -p src/{a,b}/c",
+        "ls src/{a,b}.rs",
+        "git diff HEAD~1 -- src/{a,b}.rs",
+        "git log -1 -- crates/{purlis-core,purlis-cli}/src",
+        "git show HEAD:{a,b}.txt",
+        "for i in {1..3}; do echo $i; done",
+        "seq 1 3 | xargs -I{} echo {}",
+        "git ls-files | xargs -I{} git log -1 -- {}",
+        "find . -name '*.rs' -exec grep -l x {} +",
+        "jq '{a: .b, c: .d}' f.json",
+        "awk '{print $1}' f",
+    ]);
+}

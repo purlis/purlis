@@ -312,6 +312,7 @@ pub use purlis_terminal::session;
 pub mod sessionrecord;
 pub mod sessionresume;
 pub mod settings;
+pub mod shellexpand;
 pub mod shellguard;
 pub mod shellseg;
 pub mod shellsubst;

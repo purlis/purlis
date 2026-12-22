@@ -452,6 +452,10 @@ pub(super) fn forge_reason(
         (Some("mr"), Some("create" | "new")) if name == "glab" && sets_auto_merge(args) => {
             Some(MERGES.to_owned())
         }
+        // The repository's auto-merge setting, as `allow_auto_merge` sets it through the API.
+        (Some("repo"), Some("edit")) if name == "gh" && enables_auto_merge(args) => {
+            Some(MERGES.to_owned())
+        }
         _ => None,
     }
 }
@@ -488,6 +492,19 @@ fn repo_sync_reason(args: &[String]) -> Option<String> {
         Some(b) if opaque(b) => Some(REF_BRANCH_UNREADABLE.to_owned()),
         Some(b) => branch_in_path(b).map(str::to_owned),
     }
+}
+
+/// `gh repo edit --enable-auto-merge`, in any spelling that leaves it on (#10225): the setting
+/// `allow_auto_merge` makes through the API, which is held the same way.
+fn enables_auto_merge(args: &[String]) -> bool {
+    args.iter()
+        .any(|a| match a.strip_prefix("--enable-auto-merge") {
+            Some("") => true,
+            Some(v) => v
+                .strip_prefix('=')
+                .is_some_and(|v| !matches!(v, "0" | "f" | "F" | "false" | "FALSE" | "False")),
+            None => false,
+        })
 }
 
 /// `glab mr create --auto-merge`, in any spelling that leaves it on.
