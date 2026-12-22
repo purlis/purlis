@@ -2656,6 +2656,7 @@ const SCENES: &[(&str, &str, &str)] = &[
     ("gitlab", "forge_protects_branch", "group_made"),
     ("gitlab", "forge_protects_branch", "group_unread_made"),
     ("gitlab", "forge_protects_branch", "group_open"),
+    ("gitlab", "forge_protects_branch", "group_flagged"),
     ("github", "keep_images", "first"),
     ("github", "keep_images", "planted"),
     ("github", "keep_images", "merge"),
@@ -6728,7 +6729,8 @@ mod forge_protects_branch_scenes {
     /// **A chat in a GitLab group project makes a new branch** (#10084): the rules of the
     /// project and of its group are each read whole, and where none covers the name (the
     /// group's `release/*` does not cover `task/x`) it is open, as in a project of the sign-in's
-    /// own.
+    /// own. The branch's own read answers `404` before it reads open (#10188): no branch has
+    /// the name yet.
     #[test]
     fn in_a_group_a_gitlab_name_no_project_or_group_rule_covers_is_open() {
         purlis_core::unsteered!();
@@ -6737,6 +6739,23 @@ mod forge_protects_branch_scenes {
             assert_eq!(
                 backend.forge_protects_branch(&me, "acme/api", "task/x"),
                 Ok(BranchRules::Open)
+            );
+            check();
+        }
+    }
+
+    /// **The branch's own flag is the last word before open** (#10188): the lists of the
+    /// project and of its group are read whole and none covers `task/x`, but the branch is
+    /// already made and GitLab says it is protected, by a rule the sign-in was not shown. It is
+    /// protected, never open.
+    #[test]
+    fn in_a_group_whose_lists_cover_nothing_a_gitlab_branch_that_says_protected_is_protected() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "group_flagged", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Protected)
             );
             check();
         }
