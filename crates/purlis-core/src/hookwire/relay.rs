@@ -406,6 +406,41 @@ pub struct HowItStarted {
     pub confined: bool,
 }
 
+/// What a push's answer that is neither said nor refused is told as: never the answer's own form.
+const ODD_ANSWER: &str =
+    "purlis got an answer to this push that a push does not give, so it was not pushed";
+
+/// **One answer of a push this host could not make and the window's** (#10175): why the runner
+/// did not push, as a warning, then what the window said, whose status it takes.
+fn handed_home(here: Answer, home: Answer) -> Answer {
+    use crate::repocmd::Say;
+    let mut lines = match here {
+        Answer::Said { lines, .. } => lines,
+        Answer::No { why } => vec![Say::Warn(why.into())],
+        _ => vec![Say::Warn(ODD_ANSWER.into())],
+    };
+    lines.push(Say::Info(
+        "This runner did not push it, so purlis asked your machine to push the branch as it \
+         fetched it from here"
+            .into(),
+    ));
+    let code = match home {
+        Answer::Said { lines: said, code } => {
+            lines.extend(said);
+            code
+        }
+        Answer::No { why } => {
+            lines.push(Say::Fail(why.into()));
+            1
+        }
+        _ => {
+            lines.push(Say::Fail(ODD_ANSWER.into()));
+            1
+        }
+    };
+    Answer::Said { lines, code }
+}
+
 /// **What a commit made here says of its signing, as made on the pool's runner** (#9924): the
 /// core's line for a commit made unsigned names the person's own machine, where a key may be set
 /// up; a runner never signs, so the line names where the commit was made instead.
@@ -957,7 +992,7 @@ impl Relaying {
 
     /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it
     /// looks at the asker, and tells the window once it has hung up.
-    fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, mut ask: Ask) -> Answer {
+    fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, ask: Ask) -> Answer {
         if let Ask::Commit(commit) = &ask
             && let Some(answer) = self.commit_here(commit)
         {
@@ -966,8 +1001,26 @@ impl Relaying {
         if let Ask::Git(git) = &ask
             && let Some(answer) = self.network_git_here(git)
         {
+            // **A push this host could not make goes on to the window** (#10175), which pushes
+            // the branch its machine fetched from here: the chat hears both.
+            if matches!(git.work, GitWork::WorktreePush { .. })
+                && !matches!(answer, Answer::Said { code: 0, .. })
+            {
+                let home = self.by_the_window(tokens, connection, ask);
+                return handed_home(answer, home);
+            }
             return answer;
         }
+        self.by_the_window(tokens, connection, ask)
+    }
+
+    /// [`Self::answer`], for an ask this host does not answer itself: handed on to the window.
+    fn by_the_window(
+        self: &Arc<Self>,
+        tokens: &ChatTokens,
+        connection: u64,
+        mut ask: Ask,
+    ) -> Answer {
         // Only this host marks a call that waited: a hook line's own mark is cleared.
         if let Ask::Browse(browse) = &mut ask {
             browse.waited = false;

@@ -2659,10 +2659,12 @@ fn a_chat_in_a_branch_folder_of_this_host_pushes_it_here_and_no_window_is_asked(
     );
 }
 
-/// **A chat whose start wired no forge route is not pushed for here** (#10175, ADR 0128): told
-/// the Mac's sentence, nothing sent and nothing asked of the window.
+/// **A push this host cannot make is handed to the window** (#10175): here the chat's start wired
+/// no forge route. Nothing is sent from the runner. The window is asked the same push, to make
+/// from the branch its machine fetched from this runner, and the chat hears both: why the runner
+/// did not push, then what the window said (here, that it is not there).
 #[test]
-fn a_chat_with_no_forge_route_is_refused_its_push_and_nothing_is_sent() {
+fn a_push_this_host_cannot_make_is_handed_to_the_window_and_the_chat_hears_both() {
     let project = ARunnersProject::new();
     project.chat_commits("mine.txt");
     let (relaying, host, asked) = a_runners_host(&project.root);
@@ -2670,21 +2672,29 @@ fn a_chat_with_no_forge_route_is_refused_its_push_and_nothing_is_sent() {
 
     let answer = (host.answer)(1, push_of_task_1(3));
 
-    assert_eq!(
-        answer,
-        Answer::No {
-            why: crate::gitbroker::NO_ROUTE.to_owned()
-        }
-    );
     let branch = run_git(&project.tree, &["rev-parse", "--abbrev-ref", "HEAD"]);
     assert_eq!(
         run_git(
             &project.tree,
             &["ls-remote", "origin", &format!("refs/heads/{branch}")]
         ),
-        ""
+        "",
+        "the runner pushed"
     );
-    assert!(asked.lock().unwrap().is_empty());
+    let handed = asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|heard| matches!(heard, Heard::Ask { ask, .. } if *ask == push_of_task_1(3)))
+        .count();
+    assert_eq!(handed, 1, "the push was not handed to the window");
+    let Answer::Said { lines, code } = &answer else {
+        panic!("not one answer of both: {answer:?}");
+    };
+    assert_eq!(*code, 1);
+    let said = format!("{lines:?}");
+    assert!(said.contains(crate::gitbroker::NO_ROUTE), "{said}");
+    assert!(said.contains("window is not there"), "{said}");
 }
 
 /// **A chat whose start wired no forge route is not updated here** (#9923, ADR 0128): as on the

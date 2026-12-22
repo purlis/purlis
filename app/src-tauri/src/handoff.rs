@@ -4669,8 +4669,9 @@ pub(crate) fn tell_lost(held: &Held, chat: u32, task: String, detail: &str) {
     );
 }
 
-/// [`tell_the_asker`]'s word, to chat `chat` of its task `task`.
-fn tell_chat(
+/// [`tell_the_asker`]'s word, to chat `chat` of its task `task`; and purlis's word to a task's
+/// asking chat that it pushed the task's branch from here (`crate::homepush`, #10175).
+pub(crate) fn tell_chat(
     held: &Held,
     chat: u32,
     task: String,

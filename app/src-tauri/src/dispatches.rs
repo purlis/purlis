@@ -195,6 +195,38 @@ pub(crate) fn branch_of(held: &Held, session: u32) -> Option<purlis_core::handba
     })
 }
 
+/// **The branch folder the app cut for dispatch chat `session`, and who asked for it** (#10175):
+/// from its newest dispatch's record, the workspace and the worktree (repo, piece, branch), and
+/// the asking chat's session where it is open now, matched by its lasting id. This app's own
+/// record, never anything the chat said: what a pool chat's push from here may push.
+pub(crate) fn cut_for(held: &Held, session: u32) -> Option<CutFor> {
+    let record = dispatchrecord::latest_for(held.root(), &chat_ref(held, session)?)?;
+    let worktree = record.place.worktree?;
+    let asker = record.asker.chat.id.as_deref().and_then(|id| {
+        held.chats()
+            .open_now()
+            .into_iter()
+            .map(|open| open.session)
+            .find(|open| held.chats().id_of(*open).as_deref() == Some(id))
+    });
+    Some(CutFor {
+        workspace: record.place.workspace,
+        worktree,
+        task: record.task,
+        asker,
+    })
+}
+
+/// What [`cut_for`] reads of a dispatch's record.
+pub(crate) struct CutFor {
+    pub workspace: Option<String>,
+    pub worktree: dispatchrecord::Worktree,
+    /// The task's name, as purlis's words give it.
+    pub task: Option<String>,
+    /// The asking chat's session, where it is open now.
+    pub asker: Option<u32>,
+}
+
 /// **Where the last commit of task `session` is, as it reports** (#9796), for one on a pool's
 /// runner with a branch of its own: `None` for any other. Reads this machine's clone with local
 /// git, so never under the lock its report is decided under.
