@@ -647,6 +647,48 @@ fn update_runner_moves_a_pool_whose_runner_keeps_the_contract() {
     assert_eq!(runners::draining(config.path()).unwrap().len(), 1);
 }
 
+/// **An Update runner pressed while the pool's kind changed never runs over the change**
+/// (#10241): it read the pool's kind before the change was kept, so the image it holds is of the
+/// kind the pool had. It moves nothing, and new chats start on the image that builds code.
+#[test]
+fn an_update_to_the_kind_a_pool_had_is_refused_once_its_kind_changed() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    a_pool_added(config.path(), &fake, &ours);
+    let builds = crate::dockerpool::Image::pinned(NEW).unwrap();
+    let on_it = crate::dockerpool::successor_name("first", &builds);
+    makes(&fake, &on_it, NEW, &successor_answers());
+    change_kind(
+        config.path(),
+        &fake.docker(),
+        "first",
+        crate::runnerimage::Kind::DevLane,
+        &builds,
+        &ours,
+    )
+    .unwrap()
+    .expect("a runner of the image that builds code");
+    let log = fake.file("log");
+
+    // The runner image Update runner read before the change ended.
+    let chats = "ghcr.io/purlis/purlis-runner@sha256:\
+                 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    let chats = crate::dockerpool::Image::pinned(chats).unwrap();
+    let refused = follow(config.path(), &fake.docker(), "first", &chats, &ours);
+
+    assert_eq!(fake.file("log"), log, "Docker is asked for nothing");
+    let why = refused.unwrap_err().to_string();
+    assert!(why.contains("builds code"), "{why}");
+    assert_eq!(
+        runners::runner_for(config.path(), "first").unwrap().name(),
+        on_it
+    );
+    let pool = &runners::pools(config.path()).unwrap()[0];
+    assert_eq!(pool.image(), &builds);
+    assert_eq!(pool.image_kind(), crate::runnerimage::Kind::DevLane);
+}
+
 #[test]
 fn a_pool_of_a_teams_own_image_is_never_moved() {
     let config = tempfile::tempdir().unwrap();
