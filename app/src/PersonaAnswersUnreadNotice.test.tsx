@@ -62,6 +62,7 @@ describe("the Notice that your answers about personas could not be read (#10239)
     render(<PersonaAnswersUnreadNotice plane={PLANE} />);
     const notice = await screen.findByRole("status", { name: NAME });
     expect(notice).toHaveTextContent("the ones you refused too");
+    expect(notice).toHaveTextContent("Other things you allowed here may be asked about again too.");
     expect(screen.queryByRole("button", { name: /Allow/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Open Sandbox settings" }));
     expect(showSettingsLink).toHaveBeenCalledWith(

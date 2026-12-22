@@ -1770,6 +1770,11 @@ fn answers_that_cannot_be_read_are_said_before_and_after_their_file_is_set_aside
     unread("as it was found");
     sandbox::local::count(root, sandbox::local::Started::Sandboxed).expect("counted");
     unread("once a write set it aside");
+
+    let shown = sandbox::persona::shown(root).remove(0);
+    let digest = sandbox::persona::digest(&shown.hosts, shown.default);
+    sandbox::persona::keep_hosts(root, &shown, &digest, true).expect("answered again");
+    assert_eq!(state_of(root).persona_answers_unread, None, "each answered");
 }
 
 /// #1411 C3 (D-1410e): a project whose own manifest has gone, or cannot be read as TOML,
