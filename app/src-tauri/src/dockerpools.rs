@@ -1501,27 +1501,18 @@ pub async fn set_docker_pool_image_kind(
     #[cfg(unix)]
     {
         use crate::poolchange::{Changing, Told};
-        let config = config_root()?;
-        let changing = Changing::begin(&config, &name, kind, Told::Row)?;
-        tauri::async_runtime::spawn(async move {
-            let changing = std::sync::Arc::new(changing);
-            let done = match image_of_kind(&app, kind).await {
-                Ok(image) => {
-                    let (on, pool) = (changing.clone(), name.clone());
-                    crate::off_the_window_background(
-                        "pool_kind_changed",
-                        "changing the pool's image",
-                        move || change_kind_on(&Machine::here(&config)?, &pool, kind, &image, &on),
-                    )
-                    .await
-                }
-                Err(why) => Err(why),
-            };
-            if let Err(why) = &done {
-                tracing::warn!("purlis: what pool {name} runs was not changed: {why}");
-            }
-            changing.ended(done);
-        });
+        let pool = name.clone();
+        let (config, changing) = crate::answer(
+            "set_docker_pool_image_kind",
+            "beginning the change of the pool's image",
+            move || {
+                let config = config_root()?;
+                let changing = Changing::begin(&config, &pool, kind, Told::Row)?;
+                Ok((config, changing))
+            },
+        )
+        .await?;
+        tauri::async_runtime::spawn(kind_changed(app, config, name, kind, changing));
         Ok(())
     }
     #[cfg(not(unix))]
@@ -1529,6 +1520,35 @@ pub async fn set_docker_pool_image_kind(
         let _ = (app, name, kind);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// **The change [`set_docker_pool_image_kind`] began, carried out**: no command answers with it,
+/// and how it ends is told to `changing`, for the pool's row.
+#[cfg(unix)]
+async fn kind_changed(
+    app: tauri::AppHandle,
+    config: std::path::PathBuf,
+    name: String,
+    kind: PoolImageKind,
+    changing: crate::poolchange::Changing,
+) {
+    let changing = std::sync::Arc::new(changing);
+    let done = match image_of_kind(&app, kind).await {
+        Ok(image) => {
+            let (on, pool) = (changing.clone(), name.clone());
+            crate::off_the_window_background(
+                "pool_kind_changed",
+                "changing the pool's image",
+                move || change_kind_on(&Machine::here(&config)?, &pool, kind, &image, &on),
+            )
+            .await
+        }
+        Err(why) => Err(why),
+    };
+    if let Err(why) = &done {
+        tracing::warn!("purlis: what pool {name} runs was not changed: {why}");
+    }
+    changing.ended(done);
 }
 
 /// The image of `kind` a pool is changed to, or why there is none.
