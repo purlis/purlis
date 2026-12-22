@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797932519463,
+  "lastUpdate": 1797932671196,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83580,6 +83580,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7850565,
             "unit": "ms",
             "extra": "median of 5 runs: 100.652, 101.552, 101.785, 101.996, 102.397 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9f2fbbc21b51beb230a4d0918fc4090619d55e4a",
+          "message": "The phone's Chats tab: grouped by project and workspace, tasks under their chat, search and a project filter (Refs #9916) (#10190)\n\n* The phone's Chats tab groups chats by project and workspace, tasks under their chat, with search and a project filter (Refs #9916)\n\nEach workspace is a group that folds and stays folded; chats waiting for\nyou come first, by Chat state, then by what last did something; done\nchats fold into one line per group. Search covers name, last line,\nworkspace and project. A row draws a chat's mark, time and last line\nonly where the home sends them, and an Inbox row its chat's mark. A home\nbefore protocol 1.4 keeps a flat list.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC75HR11GAN1CWSEK0RF3S1\nPurlis-Persona: steward\n\n* A fold's lines in a touch list are a finger's 44 pt; search's count is the section's name, over its list (Refs #9916)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC75HR11GAN1CWSEK0RF3S1\nPurlis-Persona: steward\n\n* ChatsGrouped reads whether a fold is open where the list family says it, on the row's cell (Refs #9916)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC75HR11GAN1CWSEK0RF3S1\nPurlis-Persona: steward\n\n* The 1.4 sample's chat that asks has the Waiting on you state, as a home sends it; the flat Chats story's baselines from #10165's stories run (Refs #9916)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC75HR11GAN1CWSEK0RF3S1\nPurlis-Persona: steward\n\n* The Chats tab's new stories' baselines, from #10165's stories run (Refs #9916)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAC75HR11GAN1CWSEK0RF3S1\nPurlis-Persona: steward\n\n* A done chat folds only once its tasks are done and nothing in it waits; search finds a chat by the name its row shows; the project picked is let go with fewer than two named projects; curly quotes on an empty search (Refs #9916)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD35GG9XEGVJ3QQMNCTDDCW\nPurlis-Persona: steward\n\n* The Chats found story reads the empty search's curly quotes (Refs #9916)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD35GG9XEGVJ3QQMNCTDDCW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T08:54:57Z",
+          "tree_id": "ed24c8d9771e158ebd6c0206aebb76e3b9ea8642",
+          "url": "https://github.com/purlis/purlis/commit/9f2fbbc21b51beb230a4d0918fc4090619d55e4a"
+        },
+        "date": 1797932651250,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.53143,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.518, 0.523, 0.531, 0.536, 0.537 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3547005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.195, 16.338, 16.355, 16.382, 16.580 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.227935,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.348, 101.667, 102.228, 102.351, 103.740 ms"
           }
         ]
       }
