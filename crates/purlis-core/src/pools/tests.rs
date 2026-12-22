@@ -832,6 +832,66 @@ fn a_drain_that_carries_nothing_leaves_the_profiles_to_sign_in_again_named() {
     assert_eq!(new.sign_in_again, ["work"]);
 }
 
+/// **A profile the replaced runner cannot tell of is named** (#10174): a runner too old to be asked
+/// without fetching answers so of each, and those are the ones an update remakes.
+#[test]
+fn a_profile_the_replaced_runner_cannot_tell_of_is_named_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+
+    let new = followed_from(config.path(), &fake, &|_: &Kept, profile: &str| {
+        Ok(Some(if profile == "work" {
+            Standing::CannotTell
+        } else {
+            Standing::SignedOut
+        }))
+    });
+
+    assert_eq!(new.sign_in_again, ["work"]);
+}
+
+/// **A carry takes off only the names it brought** (#10174): `spare` was never signed in on the
+/// runner that drains, which still named it itself, so its carry leaves it named.
+#[test]
+fn a_carry_leaves_a_profile_named_that_was_never_signed_in_on_the_runner_it_came_from() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    let new = followed_from(config.path(), &fake, &work_is_signed_in);
+    {
+        let locked = runners::lock(config.path());
+        let spare = vec!["spare".to_owned()];
+        let both = vec!["work".to_owned(), "spare".to_owned()];
+        runners::note_sign_ins_wanted(config.path(), "first", spare, &locked).unwrap();
+        runners::note_sign_ins_wanted(config.path(), new.name(), both, &locked).unwrap();
+    }
+
+    drain(config.path(), &fake.docker(), "first", None).unwrap();
+
+    let log = fake.file("log");
+    assert!(log.contains("-copy "), "{log}");
+    let new = runners::runner_for(config.path(), "first").unwrap();
+    assert_eq!(new.sign_in_again, ["spare"]);
+}
+
+/// **A runner made again with nothing carried names every profile chosen for its pool** (#10174):
+/// its home went with it, so it cannot be asked.
+#[test]
+fn a_runner_made_again_with_nothing_carried_names_the_profiles_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    removed_outside_purlis(config.path(), &fake, &ours, None);
+    let chosen = vec!["work".to_owned()];
+    runners::set_pool_profiles(config.path(), "first", Some(chosen)).unwrap();
+
+    let again = make_again_here(config.path(), &fake, &ours).unwrap();
+
+    assert!(!again.sign_ins_kept);
+    assert_eq!(again.kept.sign_in_again, ["work"]);
+    let wanted = runners::sign_ins_wanted(config.path()).unwrap();
+    assert_eq!(wanted, [("first".to_owned(), vec!["work".to_owned()])]);
+}
+
 /// **A draining runner's sign-ins go to the pool's runner once it has no chat left** (#4055,
 /// ruled 2026-10-30): carried from its home volume to the new runner's on the Docker host, and
 /// only then is it removed with its volume, so the old copy goes and one runner holds each
@@ -6216,7 +6276,6 @@ fn a_pool_added_under_a_name_left_behind_makes_its_runner_under_another_name() {
         &pool("first", Set::default()),
         &ours,
         &drawn,
-        &says_nothing,
     )
     .unwrap();
 
@@ -6259,6 +6318,7 @@ fn an_update_whose_runners_name_was_left_behind_makes_it_under_another_name() {
         &new_image,
         &ours,
         &drawn,
+        &says_nothing,
     )
     .unwrap()
     .expect("a runner made beside the old one");

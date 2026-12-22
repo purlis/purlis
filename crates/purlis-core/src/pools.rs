@@ -1017,9 +1017,9 @@ pub fn pools_run_on(
 /// `desktop` and kept as the pool's runner, and every runner of the pool before it is kept
 /// draining ([`runners::succeed_locked`]). Nothing of the old runner's home is carried to it
 /// while the old runner has chats (#4055, ruled 2026-10-30): a new chat on it asks to sign in
-/// there, and the old runner's sign-ins follow once it drains ([`drain`]). Until then the new runner
-/// names the profiles to sign in again on it ([`runners::sign_ins_wanted`], #10174). The runner
-/// kept, or `None` where the pool is of `image` already.
+/// there, and the old runner's sign-ins follow once it drains ([`drain`]). Until then the new
+/// runner names the profiles to sign in again on it ([`runners::sign_ins_wanted`], #10174). The
+/// runner kept, or `None` where the pool is of `image` already.
 ///
 /// Refused, with nothing changed, for a pool of a team's own image, which is never moved, and
 /// for an `image` that is not purlis's own. What fails takes back the runner this made; the
@@ -1130,6 +1130,10 @@ fn signed_in_before(config_root: &Path, pool: &Pool, stands: &Stands<'_>) -> Vec
         }
         match stands(&old, &profile) {
             Ok(Some(Standing::SignedIn)) => wanted.push(profile),
+            // One it cannot tell of may be signed in there, as on a runner too old to be asked so.
+            Ok(Some(Standing::CannotTell | Standing::Fetching)) if chosen.contains(&profile) => {
+                wanted.push(profile);
+            }
             Ok(_) => {}
             Err(why) => {
                 tracing::warn!(
@@ -1538,13 +1542,23 @@ fn make_again_as(
         .map_err(|why| Refused::Other(own_time_said(&pool, why.0)))?;
     let sign_ins_kept =
         gone.home_kept && carried_from_its_own_home(config_root, docker, &old, &made, name);
+    // What was not carried is named, as after an update (#10174): the gone runner cannot be asked.
+    let mut unsigned = old.sign_in_again.clone();
+    if !sign_ins_kept {
+        for profile in pool.profiles().unwrap_or_default() {
+            if !unsigned.contains(profile) && !old.signed_out.contains(profile) {
+                unsigned.push(profile.clone());
+            }
+        }
+    }
     let kept = docker
         .pair(&made, desktop)
         .map_err(|why| Refused::Other(why.0))
         .and_then(|answered| {
             runners::succeed_locked(config_root, name, &made, &answered, desktop, &locked)
         })
-        .map(|kept| noted_where_made(config_root, docker, kept, &locked));
+        .map(|kept| noted_where_made(config_root, docker, kept, &locked))
+        .map(|kept| noted_sign_ins(config_root, kept, unsigned, &locked));
     let kept = match kept {
         Ok(kept) => kept,
         Err(why) => {
@@ -2518,7 +2532,7 @@ fn carry_sign_ins(
         &drained.signed_out,
     ) {
         Ok(()) => {
-            none_to_sign_in_again(config_root, drained, &to, locked);
+            carried_not_to_sign_in_again(config_root, drained, &to, locked);
             false
         }
         Err(why) => {
@@ -2534,22 +2548,35 @@ fn carry_sign_ins(
     }
 }
 
-/// **`to` names no profile to sign in again any more** (#10174): the sign-ins of `drained` were
-/// carried to it. Where another runner of the pool still has its own to carry, the names may be of
-/// that one's, so they stay until it has.
-fn none_to_sign_in_again(config_root: &Path, drained: &Kept, to: &Kept, locked: &runners::Locked) {
-    if to.sign_in_again.is_empty() {
+/// **`to` no longer names the profiles whose sign-ins `drained` carried to it** (#10174). One
+/// `drained` still named itself was never signed in on it, so it stays named, and so does one that
+/// another runner of the pool, still to carry its own, may hold.
+fn carried_not_to_sign_in_again(
+    config_root: &Path,
+    drained: &Kept,
+    to: &Kept,
+    locked: &runners::Locked,
+) {
+    let Ok(draining) = runners::draining(config_root) else {
         return;
-    }
-    let another_carries = |all: Vec<Kept>| {
-        all.iter().any(|one| {
-            one.pool() == drained.pool() && one.name() != drained.name() && !one.carried
-        })
     };
-    if runners::draining(config_root).map_or(true, another_carries) {
+    let others: Vec<&Kept> = draining
+        .iter()
+        .filter(|one| one.pool() == drained.pool() && one.name() != drained.name() && !one.carried)
+        .collect();
+    let left: Vec<String> = to
+        .sign_in_again
+        .iter()
+        .filter(|name| {
+            drained.sign_in_again.contains(name)
+                || others.iter().any(|one| !one.sign_in_again.contains(name))
+        })
+        .cloned()
+        .collect();
+    if left == to.sign_in_again {
         return;
     }
-    if let Err(why) = runners::note_sign_ins_wanted(config_root, to.name(), Vec::new(), locked) {
+    if let Err(why) = runners::note_sign_ins_wanted(config_root, to.name(), left, locked) {
         tracing::warn!(
             "purlis: runner {} may still name profiles to sign in again: {why}",
             to.name()

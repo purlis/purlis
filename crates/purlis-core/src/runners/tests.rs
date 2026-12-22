@@ -1929,6 +1929,12 @@ fn a_profile_to_sign_in_again_is_named_until_it_is_signed_in_or_out() {
     to_sign_in(&["work"]);
     hold_from_carrying(config.path(), kept.pool(), "work").unwrap();
     assert!(left().is_empty(), "signed out of the pool");
+
+    to_sign_in(&["work"]);
+    no_sign_in_wanted(config.path(), kept.pool(), "spare").unwrap();
+    assert_eq!(left(), ["work"], "another profile's answer");
+    no_sign_in_wanted(config.path(), kept.pool(), "work").unwrap();
+    assert!(left().is_empty(), "the runner answered that it is signed in");
 }
 
 /// #4281: the file has no key for a limit that can't change: one typed in changes nothing.

@@ -2115,6 +2115,27 @@ fn no_longer_to_sign_in(held: &mut Held, pool: &str, profile: &str) -> bool {
     named
 }
 
+/// **`profile` needs no new sign-in on pool `pool`'s runner** (#10174), as that runner answered:
+/// it is named no more, however it came to be signed in there. Nothing is written where it was
+/// not named, so each answer may be told here.
+pub fn no_sign_in_wanted(config_root: &Path, pool: &str, profile: &str) -> Result<(), Refused> {
+    let named = |held: &Held| {
+        held.runners
+            .iter()
+            .any(|kept| kept.pool() == pool && kept.sign_in_again.iter().any(|one| one == profile))
+    };
+    if !named(&load(config_root)?) {
+        return Ok(());
+    }
+    let _locked = lock(config_root);
+    let mut held = load(config_root)?;
+    if no_longer_to_sign_in(&mut held, pool, profile) {
+        write(config_root, &held)?;
+        tell_of_sign_ins();
+    }
+    Ok(())
+}
+
 /// **The profiles to sign in again on each pool's runner, since it took another's place**
 /// (#10174), by the pool's name. A pool with none is left out, and so is a profile taken off its
 /// pool since.
@@ -2188,9 +2209,9 @@ pub fn carries_again(config_root: &Path, pool: &str, profile: &str) -> Result<()
     if changed || named {
         write(config_root, &held)?;
     }
-    if named {
-        tell_of_sign_ins();
-    }
+    // Told each time: `purlis profile sign-in` may have taken the name off in its own process,
+    // which tells no window.
+    tell_of_sign_ins();
     Ok(())
 }
 
