@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797941506615,
+  "lastUpdate": 1797943200904,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83832,6 +83832,48 @@ window.BENCHMARK_DATA = {
             "value": 100.9845225,
             "unit": "ms",
             "extra": "median of 5 runs: 100.167, 100.953, 100.985, 102.046, 102.757 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c073ed1154d60b5ca356d0288eb73b7b887530e1",
+          "message": "GitLab lock tightenings after #10207: a branch read's 404 by its status, an access level vouches by its role alone, an empty group segment is an error (#10209) (#10228)\n\n- no_branch reads a 404 by its status where there is one, else only glab's\n  (HTTP 404): a 5xx whose body quotes a 404 is an error, never \"no such\n  branch\" and so Open (the push check's backstop, ruleset_protects, the\n  merge train read).\n- gitlab_rule_keeps allowlists an access level's keys: every key but id,\n  access_level and access_level_description must be absent or null.\n- groups_from_the_top refuses a path with an empty segment as an error.\n- The protects tests' host answers an unnamed read 500, not 404; each\n  expected 404 is answered explicitly.\n- held.rs and #10084's fragment call the developer flags' reach over group\n  rules unconfirmed (#8842); the hold's fragment says group projects on\n  Free/CE, and subgroup projects whose list is unread, no longer vouch.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAE7YGYF4RDH09C27X8F2VF8\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T11:51:51Z",
+          "tree_id": "ff55fad42e878a5613cac62899efff37eeb1bb16",
+          "url": "https://github.com/purlis/purlis/commit/c073ed1154d60b5ca356d0288eb73b7b887530e1"
+        },
+        "date": 1797943180327,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5629299999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.556, 0.563, 0.569, 0.570 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3297035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.176, 16.177, 16.330, 16.330, 16.410 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.9964665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.289, 100.644, 100.996, 101.490, 101.547 ms"
           }
         ]
       }
