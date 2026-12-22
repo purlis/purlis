@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797937232145,
+  "lastUpdate": 1797938490560,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83706,6 +83706,48 @@ window.BENCHMARK_DATA = {
             "value": 102.3352595,
             "unit": "ms",
             "extra": "median of 5 runs: 101.841, 102.223, 102.335, 102.351, 102.593 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "062a403d8f90a426cb232ea9d55d79926ef0061b",
+          "message": "Settings fits its names and paths over the window (#10161) (#10219)\n\n* Settings fits its names and paths over the window (#10161)\n\nThe level switcher draws each level's name whole, with what it edits in its\naccessible name and tooltip. Long paths wrap, where a level applies and which\nfile a page is kept in are each said once, Set here is drawn as a filter, and\nthe page has one width with short fields sized to what they hold. The Workspace\nselect is named by an element of its own, and Project > Runs on is start-only.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MADQGRCWTM7PKWD58G33XE9A\nPurlis-Persona: steward\n\n* A change to a project's Runs on is told to the window, and review fixes (#10161) (pictures left to update-baselines)\n\nRuns on writes through its own command and told nobody, so Back's chat never\noffered its restart. Your hosts and Your level name their file once, in the\nheader. The select family's docs, an older changelog fragment and a test\nhelper's name match what Settings does now. The laptop story is 1160 px wide,\nsince the stories' browser is 1200 px and cropped it at 1280.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAE4TEAPBMNTRHFQBZC4DJZ1\nPurlis-Persona: steward\n\n* Settings story pictures, Chromium, from run 51003277284 (#10161)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEEN599HRP3FKDVXJR0X898\nPurlis-Persona: steward\n\n* Settings story pictures, WebKit (1 of 2), from run 51003277284 (#10161)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEEN599HRP3FKDVXJR0X898\nPurlis-Persona: steward\n\n* Settings story pictures, WebKit (2 of 2), from run 51003277284 (#10161)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEEN599HRP3FKDVXJR0X898\nPurlis-Persona: steward\n\n* CoverTheme's pictures under the new Settings layout, Chromium and WebKit, from run 51021078569 (#10161)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEGNWFM6DSG8CX3ZEM0MF16\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T10:34:37Z",
+          "tree_id": "610d2b2603128acec0c0a3fc10b61a8f19a5d2c7",
+          "url": "https://github.com/purlis/purlis/commit/062a403d8f90a426cb232ea9d55d79926ef0061b"
+        },
+        "date": 1797938471139,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7077365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.683, 0.708, 0.708, 0.708, 0.729 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5519355,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.341, 16.520, 16.552, 16.580, 16.623 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.869608,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.397, 101.328, 101.870, 101.993, 102.770 ms"
           }
         ]
       }
