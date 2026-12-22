@@ -22,7 +22,7 @@ export const SETTINGS = '[aria-label="Settings"][data-settings-cover]';
 export const SETTINGS_GROUPS = `${SETTINGS} nav[aria-label="Groups"]`;
 
 /**
- * **Settings' level switcher, and its levels by id** (#9999). A level's label names what it
+ * **Settings' level switcher, and its levels by id** (#9999). A level's name says what it
  * edits after the level ("Project purlis", "Workspace ide"), so a spec reads and picks a level by
  * its id, the radio's value, never by its words. The radios are asked for by their role: said
  * outright, or the native radio whose implicit role it is.

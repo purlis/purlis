@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { Ellipsis, Search } from "lucide-react";
+import { Ellipsis, ListFilter, Search } from "lucide-react";
 import { Select } from "../ui/select/Select";
 import { ViewNav, type ViewPage } from "../ui/panel/ViewNav";
 import { Button, IconButton, ToggleButton } from "../ui/button/Button";
@@ -63,9 +63,11 @@ const OnPage = createContext(false);
 const LABELABLE = new Set(["INPUT", "SELECT", "TEXTAREA", "BUTTON", "METER", "OUTPUT", "PROGRESS"]);
 
 /** One level of the switcher: You, Project, Workspace or Persona (`CONTEXT.md`, **Level**). */
-/** A level the switcher offers; `unavailable` says why it is offered but out of reach (no
- *  project open: "Open a project to change its settings", spec #9987 story 79). */
-export type LevelOffer = { id: string; label: string; unavailable?: string };
+/** A level the switcher offers. `edits` names what it edits, the project or the workspace: said
+ *  in the segment's name and its tooltip, never drawn, so each level's word is whole at the nav's
+ *  width (#10161). `unavailable` says why it is offered but out of reach (no project open: "Open a
+ *  project to change its settings", spec #9987 story 79). */
+export type LevelOffer = { id: string; label: string; edits?: string; unavailable?: string };
 
 /** A group the nav offers. `sub` draws it as a page of the group before it (ST-4); `count` is
  *  how many of its things wait for the person (Your hosts' waiting hosts, R46). */
@@ -258,17 +260,21 @@ export function SettingsLayout({
             onLevelChange(to);
           }}
         >
-          {levels.map((one) => (
-            <Segment
-              key={one.id}
-              value={one.id}
-              isDisabled={one.unavailable !== undefined}
-              tooltip={one.unavailable}
-              description={one.unavailable}
-            >
-              {one.label}
-            </Segment>
-          ))}
+          {levels.map((one) => {
+            const named = one.edits === undefined ? undefined : `${one.label} ${one.edits}`;
+            return (
+              <Segment
+                key={one.id}
+                value={one.id}
+                isDisabled={one.unavailable !== undefined}
+                aria-label={named}
+                tooltip={one.unavailable ?? named}
+                description={one.unavailable}
+              >
+                {one.label}
+              </Segment>
+            );
+          })}
         </SegmentedControl>
         {about !== undefined && <p className="ui-settings-about ui-text-secondary">{about}</p>}
         <div className="ui-settings-search">
@@ -292,7 +298,9 @@ export function SettingsLayout({
           />
           <ToggleButton
             size="sm"
-            variant="ghost"
+            // A filter's look (#10161): its mark and its edge, or it reads as a heading over the
+            // pages under it.
+            icon={<ListFilter aria-hidden="true" />}
             isSelected={setHere}
             onChange={(to) => onSetHereChange?.(to)}
           >
@@ -821,8 +829,12 @@ type Tied = { ids: RowIds };
  *  long value does not push a table past its page. */
 const narrow = (ids: RowIds) => (ids.label === undefined ? [] : ["min-w-0", "max-w-full"]);
 
-/** A box's place in its row (`ui-setting-box`): the field family draws it (`ui/field`, #2905). */
-const boxPlace = (ids: RowIds) => ["ui-setting-box", ...narrow(ids)].join(" ");
+/** A box's place in its row (`ui-setting-box`): the field family draws it (`ui/field`, #2905). One
+ *  that says its `size` is as wide as what it holds, never its column (#10161). */
+const boxPlace = (ids: RowIds, size?: number) =>
+  ["ui-setting-box", ...(size === undefined ? [] : ["ui-setting-box-sized"]), ...narrow(ids)].join(
+    " ",
+  );
 
 /**
  * **A value typed or slid**: `text` is one line and `list` one entry per line, each the field
@@ -849,8 +861,8 @@ export type FieldProps = Tied &
         /** The input's own `inputMode`: `numeric` for a count, so a touch keyboard offers
          *  digits. The value is still the text typed. */
         inputMode?: "numeric";
-        /** The input's own `size`, in characters: a box in a table's cell is as wide as what it
-         *  holds, not the row's width. */
+        /** The input's own `size`, in characters: a short box (a port, a count) or one in a
+         *  table's cell is as wide as what it holds, not the row's width. */
         size?: number;
         /** The input's own `disabled`: out of reach while this answer is moot or its work is
          *  running. */
@@ -914,7 +926,7 @@ export function Field(props: FieldProps) {
   return (
     <TextField
       id={ids.id}
-      className={boxPlace(ids)}
+      className={boxPlace(ids, props.size)}
       value={props.value}
       placeholder={props.placeholder}
       maxLength={props.maxLength}

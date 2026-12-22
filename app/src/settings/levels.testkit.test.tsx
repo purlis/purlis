@@ -4,15 +4,19 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { Segment, SegmentedControl } from "../ui/choice/Radio";
-import { levelLabels, levelRadio, levelShown } from "./levels.testkit";
+import { levelLabels, levelRadio, levelShown, levelWords } from "./levels.testkit";
 
-/** A level switcher as Settings draws it: labels that carry names after the level. */
+/** A level switcher as Settings draws it: levels whose names say what each edits. */
 function Switcher({ at }: { at: string }) {
   return (
     <SegmentedControl aria-label="Level" defaultValue={at}>
       <Segment value="you">You</Segment>
-      <Segment value="project">Project purlis</Segment>
-      <Segment value="workspace">Workspace ide</Segment>
+      <Segment value="project" aria-label="Project purlis">
+        Project
+      </Segment>
+      <Segment value="workspace" aria-label="Workspace ide">
+        Workspace
+      </Segment>
     </SegmentedControl>
   );
 }
@@ -20,7 +24,7 @@ function Switcher({ at }: { at: string }) {
 describe("the level testkit", () => {
   afterEach(cleanup);
 
-  it("reads the level shown by its id, whatever name its label carries", () => {
+  it("reads the level shown by its id, whatever it is called", () => {
     render(<Switcher at="project" />);
     expect(levelShown()).toBe("project");
   });
@@ -42,6 +46,7 @@ describe("the level testkit", () => {
     );
     expect(levelShown()).toBe("you");
     expect(levelLabels()).toEqual(["You", "Project purlis", "Workspace ide"]);
+    expect(levelWords()).toEqual(["You", "Project", "Workspace"]);
   });
 
   it("looks only inside the element it is given", () => {

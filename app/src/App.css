@@ -7254,9 +7254,10 @@ nav.piece-files-head {
 .ui-settings {
   display: grid;
   flex: 1 1 auto;
-  /* 236 px (R37) wherever the pane is 944 px or more; narrower, a quarter of it and never under
-     180 px, so a table on the page keeps its columns at the default window (#1859). */
-  grid-template-columns: clamp(180px, 25%, 236px) minmax(0, 1fr);
+  /* 236 px (R37) at every width beside the page, so the level switcher's words are whole there
+     (#10161). It gave way to a quarter of the pane while Settings shared the window with the
+     sidebars (#1859); over the window it has the room. */
+  grid-template-columns: 236px minmax(0, 1fr);
   /* One row, the view's height: an `auto` row takes its tallest column's content, so neither
      column would be the one that scrolls, and a short one would stop above the bottom (#10160). */
   grid-template-rows: minmax(0, 1fr);
@@ -7282,17 +7283,19 @@ nav.piece-files-head {
 
 .ui-settings-side > [data-scope="segmented-control"] {
   align-self: flex-start;
-  /* Its labels carry names (#9999, "Project ‹project›"): a long one is cut with an ellipsis
-     inside the column, never past it. */
+  /* Its words are the levels' alone (#10161), which fit; in a face wider than any built-in
+     theme's, one is cut inside the column, never past it. */
   max-inline-size: 100%;
 }
 
+/* A path or a name longer than the column breaks inside it, never past its edge (#10161). */
 .ui-settings-about {
   margin: 0 var(--space-2);
+  overflow-wrap: anywhere;
 }
 
 /* The search (#2920, N27): its box across the column, so its words are whole, and the "Set
-   here" toggle under it, at the column's start. */
+   here" filter under it, at the column's start. */
 .ui-settings-search {
   display: flex;
   flex-direction: column;
@@ -7415,9 +7418,9 @@ nav.piece-files-head {
   max-inline-size: 860px;
 }
 
-/* **A page's header** (R48): its title at 18/600, its blurb in the muted words at most 64
-   characters wide, and the line that says where it is kept, the file as code, then Edit as
-   TOML. */
+/* **A page's header** (R48): its title at 18/600, its blurb in the muted words, as wide as
+   the rows under it (#10161: one width for the page), and the line that says where it is kept, the
+   file as code, then Edit as TOML. */
 .ui-setting-head h2 {
   margin: 0;
   text-wrap: balance;
@@ -7425,7 +7428,6 @@ nav.piece-files-head {
 
 .ui-setting-blurb {
   margin: var(--space-2) 0 0;
-  max-inline-size: 64ch;
 }
 
 .ui-setting-where {
@@ -7434,6 +7436,12 @@ nav.piece-files-head {
   align-items: center;
   gap: var(--space-3);
   margin: var(--space-4) 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* A long path breaks in the header rather than running past it (#10161). */
+.ui-setting-where > span {
+  min-inline-size: 0;
 }
 
 .ui-setting-head {
@@ -7946,6 +7954,16 @@ nav.piece-files-head {
 .ui-settings-page .ui-setting-control > [data-scope="select"] {
   flex: 1 1 auto;
   max-inline-size: 320px;
+}
+
+/* A box that says its size (a port, a count of minutes) is as wide as what it holds (#10161). Its
+   refusal may be wider, to the column's 320 px: the box under it does not grow with it. */
+.ui-settings-page .ui-setting-control > .ui-setting-box.ui-setting-box-sized {
+  flex: 0 1 auto;
+}
+
+.ui-settings-page .ui-setting-box-sized > [data-scope="text-input"] {
+  align-self: flex-start;
 }
 
 /* A list field, one entry a line, takes its column's width, starting where every control

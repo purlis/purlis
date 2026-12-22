@@ -13,6 +13,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { expectFocusInSight, pictureNow, untilFocused } from "../stories.testkit";
+import type { PlaneId, SettingsFile } from "../bindings";
 import { SettingsCover } from "./Cover";
 import type { Level } from "./groups";
 import { forgetGroups } from "./links";
@@ -26,6 +27,92 @@ function NoProject({ onDone, height = 680 }: { onDone: () => void; height?: numb
       <SettingsCover level={level} onLevelChange={setLevel} onDone={onDone} />
     </div>
   );
+}
+
+const PLANE = "/home/dev/plane" as PlaneId;
+
+/** A project's file with nothing set in it. */
+const emptyFile = (which: "shared" | "local", file: string): SettingsFile => ({
+  which,
+  file,
+  exists: true,
+  text: "",
+  refusals: [],
+  parsed: true,
+  fields: [],
+});
+
+/** Settings over a project, at the Project level, in a window `width` wide. */
+function OverAProject({ width }: { width: number }) {
+  const [level, setLevel] = useState<Level>("project");
+  return (
+    <div data-testid="window-work" style={{ blockSize: 720, inlineSize: width, display: "flex" }}>
+      <SettingsCover
+        plane={PLANE}
+        projectName="customer-billing-platform"
+        workspace="smart-ide-experiments"
+        workspaces={["smart-ide-experiments"]}
+        level={level}
+        onLevelChange={setLevel}
+        onDone={() => undefined}
+      />
+    </div>
+  );
+}
+
+/** What the core answers for {@link OverAProject}: two empty files, and nothing else. */
+const overAProject = () => {
+  forgetGroups();
+  mockIPC((cmd) =>
+    cmd === "project_settings"
+      ? {
+          shared: emptyFile("shared", "purlis.toml"),
+          local: emptyFile("local", "purlis.local.toml"),
+        }
+      : null,
+  );
+  return () => clearMocks();
+};
+
+/**
+ * **The side column and the page keep to their widths** (#10161): every level's word is whole,
+ * nothing in the side column passes its edge, and the page's header is as wide as the page,
+ * inside the window. The keyboard goes from the search to the Set here filter.
+ */
+async function keepsToItsWidths(canvasElement: HTMLElement) {
+  const canvas = within(canvasElement);
+  const region = await canvas.findByRole("region", { name: "Settings" });
+  await waitFor(() =>
+    expect(within(region).getByRole("region", { name: "General" })).toBeVisible(),
+  );
+  const levels = within(region).getByRole("radiogroup", { name: "Level" });
+  await expect(
+    within(levels).getByRole("radio", { name: "Project customer-billing-platform" }),
+  ).toBeChecked();
+  const words = [...levels.querySelectorAll<HTMLElement>('[data-part="label"]')];
+  await expect(words.map((one) => one.textContent)).toEqual(["You", "Project", "Workspace"]);
+  for (const word of words) await expect(word.scrollWidth).toBeLessThanOrEqual(word.clientWidth);
+
+  const drawn = (selector: string) => {
+    const found = region.querySelector<HTMLElement>(selector);
+    if (found === null) throw new Error(`no ${selector}`);
+    return found;
+  };
+  const side = drawn(".ui-settings-side");
+  await expect(side.scrollWidth).toBeLessThanOrEqual(side.clientWidth);
+  const page = drawn(".ui-settings-page").getBoundingClientRect();
+  await expect(page.right).toBeLessThanOrEqual(region.getBoundingClientRect().right);
+  await expect(Math.round(drawn(".ui-setting-blurb").getBoundingClientRect().right)).toBe(
+    Math.round(page.right),
+  );
+
+  within(region).getByRole("searchbox", { name: "Search settings" }).focus();
+  await userEvent.tab();
+  await untilFocused(
+    () => within(region).getByRole("button", { name: "Set here" }),
+    "Tab to Set here",
+  );
+  expectFocusInSight();
 }
 
 const meta = {
@@ -117,4 +204,18 @@ export const ALongPageAtAShortWindow: Story = {
     await expect(side.scrollTop).toBeGreaterThan(0);
     await expect(done.getBoundingClientRect().top).toBe(doneAt);
   },
+};
+
+/** **Over a project, at a laptop's width** (#10161): the default window's, 1280 px. */
+export const AtALaptopsWidth: Story = {
+  beforeEach: overAProject,
+  render: () => <OverAProject width={1280} />,
+  play: ({ canvasElement }) => keepsToItsWidths(canvasElement),
+};
+
+/** **Over a project, at the narrowest window** (#10161; ADR 0054): 1024 px. */
+export const AtTheNarrowestWindow: Story = {
+  beforeEach: overAProject,
+  render: () => <OverAProject width={1024} />,
+  play: ({ canvasElement }) => keepsToItsWidths(canvasElement),
 };
