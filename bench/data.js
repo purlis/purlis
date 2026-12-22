@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797896712974,
+  "lastUpdate": 1797901205478,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83202,6 +83202,48 @@ window.BENCHMARK_DATA = {
             "value": 102.3421185,
             "unit": "ms",
             "extra": "median of 5 runs: 100.927, 101.950, 102.342, 102.516, 102.572 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b12be358bcfe1362b8a0071a47a73ca02ba3a855",
+          "message": "Merge-press tells: plain log words, a log line for a queued press of no known forge, docs and tests (#9989) (#10199)\n\n- The warning for a request purlis does not know as queued no longer holds a run of spaces.\n- A press that answers Queued where the ask's forge is not known says so in the log.\n- plane-format: a chat with no lasting id is not kept across a restart, and a request found\n  again carries the chats every earlier finding told, once each.\n- Tests: Stop waiting with two chats told; a chat that asks again after a restart is told\n  once, by its lasting id.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAC4YFSZ0039KDNYJYBXTYXZ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T00:10:13Z",
+          "tree_id": "f3f4c24cb63dd48bc5b3842fcd8cb656d11e4ab8",
+          "url": "https://github.com/purlis/purlis/commit/b12be358bcfe1362b8a0071a47a73ca02ba3a855"
+        },
+        "date": 1797901191159,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5550905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.553, 0.555, 0.564, 0.570 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.287227,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.228, 16.286, 16.287, 16.313, 16.338 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.6992435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.718, 100.847, 102.699, 103.385, 103.555 ms"
           }
         ]
       }
