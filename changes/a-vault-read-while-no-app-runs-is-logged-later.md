@@ -5,6 +5,7 @@
   no app was running, nothing was logged. The chat now keeps that line in a folder of its own, and
   the app writes it in its log when it next opens the project or hears from the chat. The line is
   worded as what the chat reported. It names the vault and only the key names the vault holds, never
-  a value; for a vault such as 1Password, whose names only its own program lists, it says how many
-  keys were read. The chat's sandbox opens that one folder and nothing else: a chat cannot list, read
-  or write another chat's folder, and `purlis` keeps at most 32 such lines for each chat (#9961).
+  a value. For a vault the chat's persona may not use, or one such as 1Password, whose names only
+  its own program lists, it says how many keys were read. The chat's sandbox opens that one folder
+  and nothing else: a chat cannot list, read or write another chat's folder, and `purlis` keeps at
+  most 32 such lines for each chat (#9961).

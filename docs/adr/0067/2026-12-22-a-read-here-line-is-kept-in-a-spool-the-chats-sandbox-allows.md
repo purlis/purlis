@@ -43,17 +43,23 @@ sandbox (#7178). The person found no line for the read. Now the line is kept for
     denied all of it.
   - The reader relies on none of this. Anything in the project's folder of the spool that is not
     named as a chat's folder is removed unread.
-- **Read as the chat's claim.** The app reads the spool as the project opens, each time it hears from
-  a chat, and as a chat ends. A line is taken only where it checks under the key the host issued the
-  chat it names: that signature is the boundary, and the folder a line is in proves nothing. The app
-  writes it in its log as what the chat reported, never as something it saw. It names only keys the
-  vault holds, at most 64, of a vault the project registers. Where listing a vault's names runs its
-  provider's program, as for 1Password, it counts the keys and names none, so no file a chat writes
-  has the app run one (#1660). The chat may have ended since, so its persona is not said.
-- **A line heard live asks the persona first.** Where the app hears the line as the chat reads, it
-  asks whether the chat's persona may use the vault before it reads anything of the vault. Where it
-  may not, the line says so and counts the names, and no listing is read. Lines are limited for each
-  project and chat, since a chat's number is its project's own.
+- **Read as the chat's claim.** The app reads the spool as the project opens, each time it hears
+  from a chat, and as a chat ends. A line is taken only where it checks under the key the host
+  issued the chat it names: that signature is the boundary, and the folder a line is in says only
+  which start of a chat could write there. The app writes it in its log as what the chat reported,
+  never as something it saw. It names only keys the vault holds, at most 64, of a vault the project
+  registers. Where listing a vault's names runs its provider's program, as for 1Password, it counts
+  the keys and names none, so no file a chat writes has the app run one (#1660).
+- **The persona is asked first, for a line heard live and a kept one alike.** The app asks whether
+  the chat's persona may use the vault before it reads anything of the vault. Where it may not, the
+  line says so and counts the names, and no listing is read. Lines are limited for each project and
+  chat, since a chat's number is its project's own.
+- **A kept line's persona is the app's own record.** The chat may have ended by the time its line is
+  read, so whoever makes a start's folder also writes the persona it starts as, beside the chat's
+  spool key in the project's hook spool, which every sandboxed chat is denied. It is never in the
+  folder the chat writes, and each start of a chat has its own. Where there is no such record, or it
+  does not read, the persona is not known, and the line is written as for one that may not use the
+  vault. The record goes with the folder.
 - **Few log lines, whatever a folder holds.** One read writes one line for each chat and vault, and
   one for each chat whose folder held something else, with the count. Each of those is written at
   most once in ten seconds, and the ones between are counted.

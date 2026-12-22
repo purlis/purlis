@@ -1816,6 +1816,19 @@ fn a_chats_read_here_lines_are_written_once_each_interval_and_the_ones_between_c
 #[test]
 fn a_read_here_line_kept_while_no_app_listened_is_logged_as_the_chats_report_and_bounded() {
     let (_dir, ctx) = plane();
+    let mut config = serde_json::Map::new();
+    let file = ctx.vaults_dir().join("files.json");
+    config.insert("file".into(), serde_json::json!(file.to_string_lossy()));
+    registry::add_vault(
+        &ctx,
+        "files",
+        "plain-file",
+        config,
+        Some("devops"),
+        true,
+        false,
+    )
+    .unwrap();
     add(&ctx, "files", "TOKEN", &SecretValue::from("kept-value-9c1")).unwrap();
     let read = |vault: &str, keys: Vec<String>| purlis_core::hookwire::VaultReadHereAsk {
         chat: 7,

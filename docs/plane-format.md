@@ -9319,6 +9319,22 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     has handed on; it does not let anything report on the live channel.
 - **Git:** gitignored (under `/.charter/`).
 
+### `app/spool/read-here/<chat id>.<name>.json`
+- **Format:** JSON, `{"v": 1, "persona": "<persona>"}`, or `null` for a chat with no persona: which
+  persona one start of a sandboxed chat runs as (#9961, ADR 0067 as amended 2026-12-22). One file
+  for each read-here folder, `<app data>/read-here/<clone key>/<chat id>.<name>/`, by that
+  folder's name. The folder is mode 0700, each file 0600.
+- **Status:** **internal** — written and read by the app and its session host alone. The app asks
+  it whether a read-here line the chat kept may name keys of the vault it names. No file, or one
+  that does not read, is a persona not known: such a line names no key.
+- **Tier:** Clone state, transient — it holds no secret, and deleting it only leaves the names out
+  of a line not yet read.
+- **Written by:** whoever makes the folder, before the chat runs (`hoststart::read_here_folder`,
+  through `secrets::readherespool::keep_started_as`), replaced whole. Removed with the folder as the
+  chat ends (`readherespool::ended`). Only in a project's own hook spool, which a sandboxed chat
+  neither reads nor writes (V63).
+- **Git:** gitignored (under `/.charter/`).
+
 ### Top-level markers, gates and ledgers
 
 ### `chat-turns/<chat>`

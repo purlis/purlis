@@ -736,8 +736,12 @@ pub(crate) struct KeptLine {
 /// same checks as a line this app hears live ([`read_here_for_chat`]): at most
 /// [`purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST`] key names, each a key name, and a vault
 /// the project registers; then only the names that vault holds are named, and the rest counted.
-/// The chat need not be open: it may have ended since. Its persona is not said, since this app
-/// did not hold the chat when it read.
+/// The chat need not be open: it may have ended since.
+///
+/// **The persona is asked first**, as for a line heard live: the one the chat started as, by the
+/// app's own record (`runs_as`), never the chat's word. Where it may not use the vault, or is not
+/// known, nothing of the vault is read and the names are only counted, since a listing says which
+/// of the names a chat guessed are real.
 ///
 /// **No vault is opened to write it** (#1660): where listing a vault's names runs its provider's
 /// program (`purlis_core::secrets::reads_on_open`), every name is counted and none is named, since
@@ -771,7 +775,8 @@ fn kept_line_listing(
         StartedAs::As(persona) => brokered::authorise(ctx, persona.as_deref(), &read.vault).is_ok(),
         StartedAs::Unknown => false,
     };
-    let (keys, others) = if purlis_core::secrets::reads_on_open(&vault.provider) {
+    let (keys, others) = if !persona_may_use || purlis_core::secrets::reads_on_open(&vault.provider)
+    {
         (Vec::new(), read.keys.len())
     } else {
         list(&read.vault, &read.keys)
