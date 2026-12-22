@@ -283,7 +283,7 @@ export function Phone({
             <PhoneInbox
               shown={shown}
               end={computer}
-              standing={tab === "inbox" && <Standing shown={shown} />}
+              standing={<Standing shown={shown} />}
               heading={(element) => {
                 headings.current.inbox = element;
               }}
@@ -304,7 +304,7 @@ export function Phone({
             <PhoneChats
               shown={shown}
               end={computer}
-              standing={tab === "chats" && <Standing shown={shown} />}
+              standing={<Standing shown={shown} />}
               heading={(element) => {
                 headings.current.chats = element;
               }}
