@@ -7698,8 +7698,12 @@ impl Chats {
             let owes_a_route = route.leaves_its_program_without_a_route()
                 && harness.is_some()
                 && chat.resume.is_some();
-            route.commit(session);
-            if owes_a_route {
+            // **One put back is kept only while its program runs** (#10201): a program that
+            // ended before this start began left no exit for its route to be stopped by, so its
+            // host is asked now, and an answer it cannot give keeps no route.
+            let committed =
+                route.commit_while_it_runs(session, |session| self.sessions.still_runs(session));
+            if committed && owes_a_route {
                 self.owe_restart(session, A_NEW_FORGE_ROUTE.to_owned());
             }
         }

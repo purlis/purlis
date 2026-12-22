@@ -521,15 +521,15 @@ fn covers(rules: &[Value], branch: &str, doing: &str) -> Result<bool, ForgeError
     Ok(covered)
 }
 
-/// Whether GitLab answered that no branch has the name asked: a `404`, by its status where the
-/// transport saw one, else by `glab`'s `(HTTP 404)` or GitLab's own `404 Not found`. Never any
-/// reply that only has `404` in it: a branch named `fix-404` whose read failed is a failure,
-/// not none.
+/// Whether GitLab answered that no branch has the name asked (#10209): with a status, only a
+/// `404`; without one, only `glab`'s own `(HTTP 404)`, as [`group_rules_unread`] reads. Never
+/// GitLab's words in a body alone: a `5xx` whose body quotes a `404` (a proxy's page), or a
+/// branch named `fix-404` whose read failed, is a failure, an error, not none.
 fn no_branch(answer: &Reply) -> bool {
-    let both = answer.both();
-    answer.status == Some(404)
-        || both.contains("(HTTP 404)")
-        || both.to_lowercase().contains("404 not found")
+    match answer.status {
+        Some(status) => status == 404,
+        None => answer.both().contains("(HTTP 404)"),
+    }
 }
 
 /// Whether GitLab answered that the merge request has no car on a merge train: a `404`, read
@@ -1282,7 +1282,9 @@ impl Requests for GitLab {
         };
         // The group and each group above it, from the top: a rule any of them sets may cover
         // the branch, and one whose list is unread leaves the branch to its own `protected`.
-        for at in lock::groups_from_the_top(&group.name) {
+        let groups = lock::groups_from_the_top(&group.name)
+            .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
+        for at in groups {
             let owner = format!("groups/{}", quote(&at));
             let doing = format!("reading the protected branches of the group {at}");
             let Some(rules) = protected_rules(&self.0, caller, &owner, &doing, group_rules_unread)?

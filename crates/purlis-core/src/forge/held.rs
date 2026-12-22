@@ -295,15 +295,22 @@ fn gitlab_stops_a_push(rules: &[Value], branch: &str) -> bool {
     !own.is_empty() && own.into_iter().all(gitlab_rule_keeps)
 }
 
+/// The keys of a GitLab access level that grant nothing: its id, its role and the role's name.
+const GITLAB_LEVEL_KEYS: [&str; 3] = ["id", "access_level", "access_level_description"];
+
 /// Whether one protected branch `rule` keeps a push, a merge and its lifting to maintainers or
-/// no one, by role alone ([`gitlab_stops_a_push`]).
+/// no one, by role alone ([`gitlab_stops_a_push`]). A level vouches by its role only: every key
+/// of it but [`GITLAB_LEVEL_KEYS`] must be absent or null (#10209), so a grant key GitLab adds
+/// later (a custom role, say) never vouches, as a named user, group or deploy key does not.
 fn gitlab_rule_keeps(rule: &Value) -> bool {
     let kept = |levels: &Vec<Value>| {
         levels.iter().all(|level| {
             matches!(level["access_level"].as_u64(), Some(0 | 40))
-                && ["user_id", "group_id", "deploy_key_id"]
-                    .iter()
-                    .all(|key| level[key].is_null())
+                && level.as_object().is_some_and(|keys| {
+                    keys.iter().all(|(key, value)| {
+                        GITLAB_LEVEL_KEYS.contains(&key.as_str()) || value.is_null()
+                    })
+                })
         })
     };
     let listed = |key: &str| {
@@ -1013,12 +1020,13 @@ impl HeldForge for GitLabHeld {
 
     fn protected_tips(&self, repo: &Repo) -> Result<Vec<HeadSha>, String> {
         // Each branch says whether a protected branch rule, wildcards included, covers it, and
-        // whether developers may push to it or merge into it, which GitLab works out from every
-        // rule that applies, a group's included (#10084): the project's list may leave a group's
-        // rule out, so a branch vouches only where both say no. The rules of the project and of
-        // every group above it (#10188) then say which of those keep a push to maintainers or no
-        // one: a group rule may let a named user, a group or a deploy key push while both flags
-        // say no, so a group list unread, of any cause, vouches for nothing.
+        // whether developers may push to it or merge into it (#10084); a branch vouches only
+        // where both say no. Whether GitLab works those two flags out from a group's rules too,
+        // or from the project's alone, is unconfirmed (#8842). What holds is the explicit read:
+        // the rules of the project and of every group above it (#10188) say which branches
+        // keep a push to maintainers or no one. A group rule may let developers, a named user, a
+        // group or a deploy key push while both flags say no, so a group list unread, of any
+        // cause, vouches for nothing.
         let record = self.project_record(repo)?;
         let group = group_of(&record["namespace"])
             .map_err(|why| format!("reading which group {} is in: {why}", repo.as_str()))?;
@@ -1035,10 +1043,12 @@ impl HeldForge for GitLabHeld {
             &format!("{}/protected_branches", Self::project(repo)),
             "reading the protected branch rules",
         )?;
-        for at in group
-            .iter()
-            .flat_map(|group| groups_from_the_top(&group.name))
-        {
+        let groups = match &group {
+            Some(group) => groups_from_the_top(&group.name)
+                .map_err(|why| format!("reading which group {} is in: {why}", repo.as_str()))?,
+            None => Vec::new(),
+        };
+        for at in groups {
             rules.extend(self.0.gitlab_pages(
                 self.0.person(),
                 &format!("groups/{}/protected_branches", quote(&at)),

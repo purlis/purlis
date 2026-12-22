@@ -2373,6 +2373,13 @@ impl SessionHost for RoutedSessions {
         }
     }
 
+    fn still_runs(&self, id: u32) -> Option<bool> {
+        match self.host_of(id) {
+            Some(host) => host.still_runs(id),
+            None => self.here.still_runs(id),
+        }
+    }
+
     /// Dealt by this machine's host alone, for every chat of the project.
     fn deal(&self) -> u32 {
         let number = self.here.deal();

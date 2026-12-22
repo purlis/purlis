@@ -21,7 +21,8 @@ type Answer = (u16, Value, Option<&'static str>);
 type Answers = Box<dyn Fn(&str) -> Option<Answer> + Send + Sync>;
 
 /// A GitLab that answers each read from a function of its path; a read it has no answer for is
-/// a `404`.
+/// a `500` naming the path (#10209), never a `404`, so a wrongly built branch or group path fails
+/// the test where a `404` might pass it. Each test answers every `404` it expects itself.
 struct Host(Answers);
 
 impl Transport for Host {
@@ -29,8 +30,13 @@ impl Transport for Host {
         let Endpoint::Rest { path, .. } = &call.endpoint else {
             panic!("GitLab's protected branches are read over REST");
         };
-        let (status, body, next) =
-            (self.0)(path).unwrap_or((404, json!({"message": "404 Not Found"}), None));
+        let (status, body, next) = (self.0)(path).unwrap_or_else(|| {
+            (
+                500,
+                json!({"message": format!("the test answers no read of {path}")}),
+                None,
+            )
+        });
         let ok = (200..300).contains(&status);
         Ok(Reply {
             code: i32::from(!ok),
@@ -149,6 +155,9 @@ fn in_a_group_whose_rules_are_unread_a_name_not_made_yet_has_unreadable_rules() 
     let backend = over(|path| match path {
         PROJECT => Some((200, project(true), None)),
         TASK => Some((404, json!({"message": "404 Branch Not Found"}), None)),
+        _ if group_page(path, "acme") == Some(1) => {
+            Some((404, json!({"message": "404 Not found"}), None))
+        }
         _ => (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some(""))),
     });
     assert_eq!(protects(backend.as_ref()), Ok(BranchRules::Unreadable));
@@ -162,6 +171,9 @@ fn in_a_group_a_made_branch_no_project_rule_covers_reads_its_own_protected() {
         let backend = over(move |path| match path {
             PROJECT => Some((200, project(true), None)),
             TASK => Some((200, json!({"name": "task/x", "protected": protected}), None)),
+            _ if group_page(path, "acme") == Some(1) => {
+                Some((404, json!({"message": "404 Not found"}), None))
+            }
             _ => (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some(""))),
         });
         assert_eq!(
@@ -194,6 +206,7 @@ fn acme(path: &str, rules: &Value) -> Option<Answer> {
 fn in_a_group_whose_rules_cover_nothing_a_name_not_made_yet_is_open() {
     let backend = over(|path| match path {
         PROJECT => Some((200, project(true), None)),
+        TASK => Some((404, json!({"message": "404 Branch Not Found"}), None)),
         _ => acme(path, &json!([rule(5, "release/*")])).or_else(|| {
             (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some("")))
         }),
@@ -239,6 +252,9 @@ fn in_a_subgroup_every_group_above_the_project_is_read() {
     let sub_unread = over(move |path| match path {
         PROJECT => Some((200, project_in(namespace.clone()), None)),
         TASK => Some((404, json!({"message": "404 Branch Not Found"}), None)),
+        _ if group_page(path, "acme%2Fteam") == Some(1) => {
+            Some((404, json!({"message": "404 Not found"}), None))
+        }
         _ => acme(path, &json!([]))
             .or_else(|| (rules_page(path)? == 1).then(|| (200, json!([]), Some("")))),
     });
@@ -512,4 +528,73 @@ fn without_a_status_a_groups_list_is_unread_only_by_glabs_own_words() {
         502,
         "404 Not Found (HTTP 404)"
     )));
+}
+
+/// **The branch's own read is judged by its status first** (#10209, item 1): a `5xx` whose body
+/// quotes a `404` (a proxy's page, a message quoting another read) is a failure, an error, never
+/// "no such branch" and so open. Before, any body saying "404 Not Found" read as a name not made
+/// yet, whatever the status.
+#[test]
+fn in_a_group_a_branch_read_failure_whose_body_quotes_a_404_is_an_error() {
+    let backend = over(|path| match path {
+        PROJECT => Some((200, project(true), None)),
+        TASK => Some((
+            502,
+            json!({"message": "upstream answered 404 Not Found"}),
+            None,
+        )),
+        _ => acme(path, &json!([])).or_else(|| {
+            (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some("")))
+        }),
+    });
+    let got = protects(backend.as_ref());
+    assert!(got.is_err(), "{got:?}");
+}
+
+/// With a status, only a `404` is no such branch; without one, only `glab`'s own `(HTTP 404)`,
+/// never GitLab's words in a body alone.
+#[test]
+fn a_missing_branch_is_read_by_its_status_else_by_glabs_own_words() {
+    let reply = |err: &str| Reply {
+        code: 1,
+        out: String::new(),
+        err: err.to_owned(),
+        status: None,
+        headers: Vec::new(),
+    };
+    assert!(super::no_branch(&reply(
+        "glab: 404 Branch Not Found (HTTP 404)"
+    )));
+    assert!(!super::no_branch(&reply("upstream answered 404 Not Found")));
+    let with = |status: u16, err: &str| Reply {
+        status: Some(status),
+        ..reply(err)
+    };
+    assert!(super::no_branch(&with(404, "")));
+    assert!(!super::no_branch(&with(502, "404 Not Found (HTTP 404)")));
+    assert!(!super::no_branch(&with(
+        500,
+        "upstream answered 404 Not Found"
+    )));
+}
+
+/// **A group path with an empty segment is an error** (#10209, item 3): `acme//team`, `/acme`
+/// and `acme/` name no group GitLab makes, so no list of theirs is asked, and the branch never
+/// reads open on lists read under names GitLab never gave.
+#[test]
+fn a_group_path_with_an_empty_segment_is_an_error() {
+    for full_path in ["acme//team", "/acme", "acme/"] {
+        let backend = over(move |path| match path {
+            PROJECT => Some((
+                200,
+                project_in(json!({"id": 7, "kind": "group", "full_path": full_path})),
+                None,
+            )),
+            TASK => Some((404, json!({"message": "404 Branch Not Found"}), None)),
+            _ if path.starts_with("groups/") => Some((200, json!([]), Some(""))),
+            _ => (rules_page(path)? == 1).then(|| (200, json!([]), Some(""))),
+        });
+        let got = protects(backend.as_ref());
+        assert!(got.is_err(), "{full_path}: {got:?}");
+    }
 }

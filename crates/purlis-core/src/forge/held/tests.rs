@@ -2042,3 +2042,25 @@ fn a_held_tag_and_release_are_listed_in_the_forge_write_log_as_the_windows_with_
                 && w.chat.as_deref() == Some("7"))
     );
 }
+
+/// **An access level vouches only by its role** (#10209, item 2): every key of it other than
+/// `id`, `access_level` and `access_level_description` must be absent or null, so a grant key
+/// GitLab adds later (a custom role, say) set beside `access_level: 40` never vouches. Before,
+/// only `user_id`, `group_id` and `deploy_key_id` were refused, and such a level vouched.
+#[test]
+fn a_gitlab_access_level_with_an_unknown_grant_key_set_does_not_vouch() {
+    let custom = json!({"name": "m75-policy",
+        "push_access_levels": [{"id": 1, "access_level": 40,
+                                "access_level_description": "Maintainers",
+                                "user_id": null, "group_id": null, "deploy_key_id": null,
+                                "member_role_id": 5}],
+        "merge_access_levels": [{"id": 2, "access_level": 40,
+                                 "access_level_description": "Maintainers"}]});
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        in_groups((200, json!([kept_rule("frozen")])), (200, json!([custom]))),
+        vec![],
+    );
+    let vouchers = forge.protected_tips(&repo("acme/app")).unwrap();
+    assert_eq!(vouchers, vec![sha('6'), sha('7')], "{vouchers:?}");
+}

@@ -128,17 +128,18 @@ export function SettingsTab({
   workspace?: string;
   level?: Level;
   onLevelChange?: (level: Level) => void;
-  /** **What the person calls the project**: given, the level labels carry the names of what
-   *  each level edits, "Project ‹project›" and "Workspace ‹workspace›" (spec #9987 story 29). */
+  /** **What the person calls the project**: given, each level is named with what it edits,
+   *  "Project ‹project›" and "Workspace ‹workspace›" (spec #9987 story 29), in its accessible name
+   *  and its tooltip; its segment draws the level alone (#10161). */
   projectName?: string;
 }) {
   const named = (one: LevelOffer): LevelOffer =>
     projectName === undefined
       ? one
       : one.id === "project"
-        ? { ...one, label: `${one.label} ${projectName}` }
+        ? { ...one, edits: projectName }
         : one.id === "workspace" && workspace !== undefined
-          ? { ...one, label: `${one.label} ${workspace}` }
+          ? { ...one, edits: workspace }
           : one;
   // With no project open, Project and Workspace are offered out of reach, and say why (spec
   // #9987 story 79): the same Settings as with one, at You.
@@ -201,7 +202,8 @@ function YouLevel({ plane, ...switcher }: Switcher & { plane?: PlaneId }) {
       place={settingsPlace("you")}
       plane={plane}
       {...switcher}
-      about={`This machine only, in every project. Kept in ${where}.`}
+      // Where it applies, once. The file is the page's header's to say (`kept`, #10161).
+      about="This machine only, in every project."
       kept={{ says: `Kept in ${where}.`, file: where }}
       groups={groups}
     />
@@ -1557,6 +1559,7 @@ function FileRow({
             ids={ids}
             value={value}
             inputMode={setting.numeric ? "numeric" : undefined}
+            size={setting.numeric ? 8 : undefined}
             onChange={setDraft}
             onCommit={commit}
           />

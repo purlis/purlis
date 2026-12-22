@@ -435,10 +435,17 @@ pub(in crate::forge) fn group_of(namespace: &Value) -> Result<Option<Named>, Str
 /// **The group at `full_path` and each group above it, from the top** (#10084, #10188):
 /// `acme/team` is `acme`, then `acme/team`. A protected branch rule any of them sets applies to
 /// the projects below it, so the push check ([`super::GitLab`]'s `forge_protects_branch`) and
-/// the CI-file hold ([`crate::forge::held`]'s `protected_tips`) each read every one.
-pub(in crate::forge) fn groups_from_the_top(full_path: &str) -> Vec<String> {
+/// the CI-file hold ([`crate::forge::held`]'s `protected_tips`) each read every one. A path
+/// with an empty segment (a leading, trailing or doubled `/`, or none at all) names no group
+/// GitLab makes, and is an error (#10209), never a list read under a name GitLab never gave.
+pub(in crate::forge) fn groups_from_the_top(full_path: &str) -> Result<Vec<String>, String> {
+    if full_path.split('/').any(str::is_empty) {
+        return Err(format!(
+            "GitLab named a group path with an empty segment: {full_path:?}"
+        ));
+    }
     let mut at = String::new();
-    full_path
+    Ok(full_path
         .split('/')
         .map(|part| {
             if !at.is_empty() {
@@ -447,7 +454,7 @@ pub(in crate::forge) fn groups_from_the_top(full_path: &str) -> Vec<String> {
             at.push_str(part);
             at.clone()
         })
-        .collect()
+        .collect())
 }
 
 /// A variable of the project's list, by key and scope, where it is not protected. Its value is
@@ -1157,6 +1164,23 @@ mod tests {
                 ends,
                 "x-next-page {said:?} on page {page} holding {held}"
             );
+        }
+    }
+
+    /// A group's path is its groups from the top; one with an empty segment is an error
+    /// (#10209), never a list asked under a name GitLab never gave.
+    #[test]
+    fn a_group_path_reads_from_the_top_and_an_empty_segment_is_an_error() {
+        assert_eq!(
+            groups_from_the_top("acme/team/core"),
+            Ok(vec![
+                "acme".to_owned(),
+                "acme/team".to_owned(),
+                "acme/team/core".to_owned()
+            ])
+        );
+        for full_path in ["", "/", "acme//team", "/acme", "acme/", "acme/team//"] {
+            assert!(groups_from_the_top(full_path).is_err(), "{full_path:?}");
         }
     }
 }

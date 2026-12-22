@@ -288,7 +288,7 @@ describe("the target project closed", () => {
     await closeProject(0, asked);
 
     await waitFor(() => expect(levelShown(covering())).toBe("you"));
-    expect(editing()).toBe("You · This machine, every project");
+    expect(editing()).toBe("You");
     expect(covering().getAttribute("data-settings-cover")).toBe("welcome");
     for (const level of ["project", "workspace"] as const)
       expect(levelRadio(level, covering())).toBeDisabled();

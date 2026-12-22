@@ -153,10 +153,12 @@ describe("the catalogue of Settings groups", () => {
       .map((one) => one.id);
     // Project › Sandbox and its pages, the sandbox level, the harness a chat starts on and
     // profiles (spec #9987 § Back to the chat): each one's own text says a change reaches a
-    // chat from its next start.
+    // chat from its next start. Project › Runs on is one too (ruled 2026-12-21, #10161): a
+    // running chat stays where it runs, and the next one follows the change.
     expect(marked.sort()).toEqual(
       [
         "project.harness",
+        "project.runs",
         "project.sandbox",
         "project.sandbox.mine",
         "project.sandbox.network",

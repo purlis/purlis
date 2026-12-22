@@ -79,7 +79,7 @@ import {
   projectLevelSaid,
   YOUR_LEVEL,
   yourLevelControls,
-  yourLevelHelp,
+  YOUR_LEVEL_HELP,
 } from "./yourLevel";
 import { READS, askRead } from "../reads";
 import { sandboxCommandReturned } from "../sandboxAsked";
@@ -691,7 +691,7 @@ function declaredGroups(
             : {
                 id: MY_HOSTS,
                 label: "Your hosts",
-                help: `Hosts your chats here reach besides the project's, on this machine only. Kept in ${read.local.file}.`,
+                help: "Hosts your chats here reach besides the project's, on this machine only.",
                 settings: [],
                 collection: hostsCollection(read.local, "myHosts"),
                 sub: true,
@@ -705,7 +705,7 @@ function declaredGroups(
           {
             id: YOUR_LEVEL,
             label: "Your level",
-            help: yourLevelHelp(read.local.file),
+            help: YOUR_LEVEL_HELP,
             settings: fromLocal(
               YOUR_LEVEL,
               yourLevelControls(read.entries.persona ?? [], projectLevelSaid(read.sandbox)),
