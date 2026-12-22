@@ -162,7 +162,7 @@ fn every_name_settings_had_is_dropped_and_an_extensions_view_called_settings_is_
 }
 
 #[test]
-fn the_records_own_reading_still_holds_its_settings_tabs_for_a_workspace_rename() {
+fn the_record_read_whole_as_a_workspace_rename_reads_it_still_holds_its_settings_tabs() {
     // Only a launch leaves them out: a rename reads and writes the record whole (#9996).
     let settings = view_tab(None, "workspace-settings", "ops");
     let layout = Layout {

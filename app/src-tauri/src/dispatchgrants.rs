@@ -2955,14 +2955,19 @@ pub async fn dispatch_standing(
 /// **Lift** on Settings' list of the pairs you said never to: audited, then taken out, so the
 /// next dispatch across the pair is covered by whatever grant stands, or asks. Answers what
 /// stands now.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes there (#10087).
 #[tauri::command]
 #[specta::specta]
 pub async fn lift_dispatch_never(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     asking: String,
     target: String,
 ) -> Result<DispatchStanding, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer("lift_dispatch_never", ANSWERING_GRANTS, move || {
         let root = held.root();
@@ -3124,15 +3129,31 @@ pub async fn accept_project_dispatch(
 /// name is no persona. Recorded first. Answers what stands now.
 // On a blocking thread ([`SETTLES`]): what was accepted for the name is settled against the
 // project's history before it is given back.
+//
+// Refused from a window that does not show the project: only its own window or one of its tab
+// windows writes there (#10087).
 #[tauri::command]
 #[specta::specta]
 pub async fn give_back_dispatch(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     name: String,
 ) -> Result<DispatchStanding, String> {
+    crate::settings::written_from(&window, &plane)?;
+    let give = giving_back(&planes, plane, name)?;
+    crate::answer("give_back_dispatch", "giving the grants back", give).await
+}
+
+/// [`give_back_dispatch`]'s work once the window check has passed, to run off the window's
+/// thread: what was set aside for `name` given back, then what stands now.
+pub(crate) fn giving_back(
+    planes: &Planes,
+    plane: PlaneId,
+    name: String,
+) -> Result<impl FnOnce() -> Result<DispatchStanding, String> + Send + 'static, String> {
     let held = planes.held(&plane)?;
-    crate::answer("give_back_dispatch", "giving the grants back", move || {
+    Ok(move || {
         let root = held.root();
         with_ground(&held, |ground| {
             give_back(root, &name, ground.audit)?;
@@ -3141,21 +3162,25 @@ pub async fn give_back_dispatch(
         })?;
         Ok(standing_read(root, held.dispatch_grants()))
     })
-    .await
 }
 
 /// **Remove** on a grant Settings shows set aside (#1504): that one entry is taken out for
 /// good, the one set aside as "any persona" where `any`, else the pair. It was in force for
 /// no chat, so nothing changes for any. Answers what stands now.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes there (#10087).
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_dormant_dispatch(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     asking: String,
     target: String,
     any: bool,
 ) -> Result<DispatchStanding, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer("remove_dormant_dispatch", ANSWERING_GRANTS, move || {
         let root = held.root();

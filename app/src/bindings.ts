@@ -1638,6 +1638,9 @@ export const commands = {
 	 *  **Lift** on Settings' list of the pairs you said never to: audited, then taken out, so the
 	 *  next dispatch across the pair is covered by whatever grant stands, or asks. Answers what
 	 *  stands now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10087).
 	 */
 	liftDispatchNever: (plane: PlaneId, asking: string, target: string) => typedError<DispatchStanding, string>(__TAURI_INVOKE("lift_dispatch_never", { plane, asking, target })),
 	/**
@@ -1687,6 +1690,9 @@ export const commands = {
 	 *  **Remove** on a grant Settings shows set aside (#1504): that one entry is taken out for
 	 *  good, the one set aside as "any persona" where `any`, else the pair. It was in force for
 	 *  no chat, so nothing changes for any. Answers what stands now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10087).
 	 */
 	removeDormantDispatch: (plane: PlaneId, asking: string, target: string, any: boolean) => typedError<DispatchStanding, string>(__TAURI_INVOKE("remove_dormant_dispatch", { plane, asking, target, any })),
 	/**
@@ -3258,6 +3264,9 @@ export const commands = {
 	/**
 	 *  **Turns the project skill `name` off, or back on, in `workspace`.** A refused "on" names the
 	 *  grant that would reach the workspace.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10087).
 	 */
 	skillTurn: (plane: PlaneId, workspace: string, name: string, on: boolean) => typedError<SkillChanged, string>(__TAURI_INVOKE("skill_turn", { plane, workspace, name, on })),
 	/**
