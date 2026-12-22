@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797926365904,
+  "lastUpdate": 1797928786984,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -42634,6 +42634,126 @@ window.BENCHMARK_DATA = {
             "value": 122,
             "unit": "ms",
             "extra": "median of 10 switches: 133, 129, 123, 127, 121, 112, 115, 121, 120, 134 ms; worst 134 ms; commit ed9b402e76e539f9519e510b85e3cdbb05cc2cc0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "90fa36f66bc1e4940dd972e18be3a0169c230142",
+          "message": "Settings from tab windows: wait for a dialog, never close, Back raises; your theme over the window (#10007) (#10212)\n\n* Settings from a tab window waits for a dialog in the holder, never closes, Back raises the chat's tab window (#10007)\n\nA holder ask made while something is open over the project's window now\nshows Settings once it is closed, however long that takes. Pinned: a\nsecond ask from a tab window keeps Settings shown, and Back from a chat\nin a tab window raises that tab window through press_elsewhere.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1KPBR8FB6VW1SQC25CCM4\nPurlis-Persona: steward\n\n* While Settings shows, the window is drawn in your own theme (#10007)\n\nThe window's theme choice moves into useWindowTheme (windowTheme.ts):\nthe project in front's theme, or, while Settings covers the window, the\nperson's own, as with no project in front. A story pictures Settings,\nthe title bar and the rail under a project's pick, in the cell's theme.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1KPBR8FB6VW1SQC25CCM4\nPurlis-Persona: steward\n\n* Review round: a plain ⌘, from a tab window keeps what Settings shows; the workspace tint is off while it shows (#10007)\n\nFrom the two-axis review: a second ask with no link and no origin\nraises the holder and changes nothing, so Back to a chat stays (story\n69). The workspace colour comes off the window's accent while Settings\nshows (story 27: the whole window in your theme). The ⌘, test now checks\nthe same region stays, the hook's condition reads plainly, a comment is\nrewrapped, and the story's empty extension set is named for what it is.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAD1KPBR8FB6VW1SQC25CCM4\nPurlis-Persona: steward\n\n* Review round: a tab window's ⌘, shows its own project's Settings; the unread extensions notice stays while Settings shows (#10007)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAD5ZPR38FDD0MS1CXCW0GYP\nPurlis-Persona: steward\n\n* The CoverTheme story's core answers the project's settings, so its page is drawn (#10007)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAD5ZPR38FDD0MS1CXCW0GYP\nPurlis-Persona: steward\n\n* The CoverTheme story names the project's files as purlis does (#10007)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAD5ZPR38FDD0MS1CXCW0GYP\nPurlis-Persona: steward\n\n* stories: baselines drawn in the pinned image\n\nBy the update-baselines label (.github/workflows/stories-baselines.yml).\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-22T06:52:33Z",
+          "tree_id": "b53ef2614232267f5ccd62af979d1434bd58e99d",
+          "url": "https://github.com/purlis/purlis/commit/90fa36f66bc1e4940dd972e18be3a0169c230142"
+        },
+        "date": 1797928768405,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 42, 44, 40, 43, 40, 40, 39, 45 ms; worst 46 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 42, 44, 43, 45, 44, 42, 43, 44 ms; worst 55 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 68, 56, 51, 51, 51, 48, 50, 47, 53, 47 ms; worst 68 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 55, 50, 51, 49, 50, 50, 50, 50, 50 ms; worst 55 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 47, 37, 40, 39, 41, 37, 50, 38, 45 ms; worst 50 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311,
+            "unit": "ms",
+            "extra": "median of 10 switches: 338, 318, 304, 310, 310, 312, 328, 297, 309, 321 ms; worst 338 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 44, 47, 63, 40, 48, 49, 46, 55, 42 ms; worst 63 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 124.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 124, 141, 131, 134, 123, 125, 122, 124, 122, 127 ms; worst 141 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 41, 41, 41, 43, 39, 39, 40, 38 ms; worst 45 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 39, 39, 42, 37, 36, 37, 38, 40 ms; worst 42 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 43, 41, 42, 47, 44, 44, 43, 44 ms; worst 47 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 36, 40, 46, 39, 44, 44, 43, 40, 43 ms; worst 46 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 38, 51, 44, 45, 52, 45, 40, 51, 42 ms; worst 52 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 266, 262, 265, 256, 262, 259, 269, 258, 283, 283 ms; worst 283 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 52, 40, 49, 64, 42, 41, 51, 42, 44 ms; worst 64 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 126.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 140, 125, 142, 118, 126, 120, 127, 120, 130, 129 ms; worst 142 ms; commit 90fa36f66bc1e4940dd972e18be3a0169c230142, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
