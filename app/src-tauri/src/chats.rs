@@ -5589,11 +5589,15 @@ impl Chats {
         // Read on its own: a lock is never taken while another of these is held.
         let restarting = lock(&self.restarting).contains(&session);
         if !restarting {
-            lock(&self.owed).remove(&session);
             // Read on its own too. A chat closed first has no tab left to say anything of.
             let open = lock(&self.open).contains_key(&session);
             if open {
                 lock(&self.ended).insert(session);
+            }
+            // After it is said to have ended (#10230): a start that owes a restart and then reads
+            // `ended` either finds it there, or owed before this and has it dropped here.
+            lock(&self.owed).remove(&session);
+            if open {
                 self.studio_job_stopped(session);
             }
             // Its run without the sandbox is over, and what it passed on to its tasks with it
@@ -7696,10 +7700,14 @@ impl Chats {
                 Err(crate::forgeroute::NotKept::ItsHostDidNotSay) => had_a_route,
                 Err(crate::forgeroute::NotKept::ItsProgramEnded) => false,
             };
-            // Read on its own: a lock is never taken while another of these is held.
-            let ended = lock(&self.ended).contains(&session);
-            if owes_a_route && !ended && harness.is_some() && chat.resume.is_some() {
+            if owes_a_route && harness.is_some() && chat.resume.is_some() {
                 self.owe_restart(session, A_NEW_FORGE_ROUTE.to_owned());
+                // Read once it is owed, on its own: an end told before is found here, and one
+                // told after drops what is owed itself ([`Self::its_program_ended`]).
+                let ended = lock(&self.ended).contains(&session);
+                if ended {
+                    lock(&self.owed).remove(&session);
+                }
             }
         }
         Ok((session, failed))
