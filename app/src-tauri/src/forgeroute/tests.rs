@@ -2644,6 +2644,7 @@ fn a_start_that_begins_while_an_exits_pending_check_runs_is_not_stopped_by_that_
     let later = std::thread::scope(|scope| {
         let live = scene.routes.live();
         let exit = scope.spawn(|| scene.routes.stop_session(5));
+        // Waits for the exit's thread to take `sessions`: its count is read by then.
         while scene.routes.sessions.try_lock().is_ok() {
             std::thread::yield_now();
         }
@@ -2665,6 +2666,57 @@ fn a_start_that_begins_while_an_exits_pending_check_runs_is_not_stopped_by_that_
         scene.routes.row(second)
     );
     drop(earlier);
+}
+
+/// #10116: a put-back chat's program was running before its start began, so an exit that has
+/// counted the starts by then may be its own, and its commit as that session stops what it
+/// kept. The test holds `reading`, which a start begins under and the exit's pending check takes
+/// last, so the put-back start begins only after the exit's count. The exit is kept for it
+/// whether the earlier start, which made the exit worth keeping, is still opening at that
+/// commit or is done by then.
+#[test]
+fn a_put_back_chats_start_that_begins_while_its_programs_exit_is_checked_is_stopped_by_it() {
+    for earlier_is_done_first in [false, true] {
+        let scene = Scene::new();
+        let first = Path::new("/p/none");
+        let second = Path::new("/p/bare");
+        lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
+        lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
+        let mut earlier = Some(scene.routes.guard("chat-a", "run-a", first, None));
+
+        let put_back = std::thread::scope(|scope| {
+            let reading = scene.routes.reading();
+            let start = scope.spawn(|| {
+                scene
+                    .routes
+                    .guard_reattached("chat-b", "run-b", second, None)
+            });
+            let exit = scope.spawn(|| scene.routes.stop_session(5));
+            // Waits for the exit's thread to take `sessions`: its count is read by then.
+            while scene.routes.sessions.try_lock().is_ok() {
+                std::thread::yield_now();
+            }
+            drop(reading);
+            exit.join().expect("the exit returns");
+            start.join().expect("the start returns")
+        });
+
+        if earlier_is_done_first {
+            drop(earlier.take());
+        }
+        put_back.commit(5);
+        assert!(
+            !kept_a_left_out(&scene, second),
+            "nothing outlives its program (earlier start done first: {earlier_is_done_first}): {:?}",
+            scene.routes.row(second)
+        );
+        assert!(
+            !scene.routes.sessions().of_run.contains_key(&5),
+            "nothing is committed to the ended session"
+        );
+        drop(earlier);
+        assert!(scene.routes.sessions().exited.is_empty());
+    }
 }
 
 #[test]
