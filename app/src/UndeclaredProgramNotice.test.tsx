@@ -40,6 +40,7 @@ const PSQL: UndeclaredProgram = {
   file: "purlis.toml",
   dropped: [],
   waits_for_the_allow: false,
+  refused_here: false,
 };
 
 const tell = (undeclared: UndeclaredProgram | null) =>
@@ -131,6 +132,18 @@ describe("UndeclaredProgramNotice (#9736)", () => {
       plane: "/p",
       chat: 4,
     });
+  });
+
+  it("says you refused the line, never that it waits for the Allow (#10177)", () => {
+    held.undeclared = { ...PSQL, refused_here: true };
+    render(<UndeclaredProgramNotice plane="/p" session={4} />);
+    const said = document.body.textContent;
+    expect(said).toContain("you refused that line on this machine, so no chat gets it");
+    expect(said).not.toContain("only the Allow is left");
+    expect(said).not.toContain("declares no tool for it");
+    expect(screen.queryByRole("button", { name: "Copy the line" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Allow/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open Sandbox settings" })).toBeVisible();
   });
 
   it("goes once the Allow is given and the core tells no undeclared run (#10050)", async () => {

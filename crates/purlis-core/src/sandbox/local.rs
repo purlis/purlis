@@ -661,6 +661,11 @@ pub struct PersonaLineKept {
     pub digest: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refused: bool,
+    /// When the person pressed it (#10177), in seconds since 1970: the Allowed list's "when".
+    /// It decides nothing. Absent on a line kept before times were, or carried over from an
+    /// Allow of the whole list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
 }
 
 /// One persona whose chats' browser you allowed always (#2241), and what it reaches: this

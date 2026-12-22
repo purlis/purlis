@@ -11705,12 +11705,30 @@ export type PersonaHosts = {
 	 */
 	hosts_digest?: string | null,
 	/**
+	 *  **Your Allow of its hosts, still kept while a policy locks out every one of them**
+	 *  (#10177): no chat reaches them, and Settings keeps their row, with Revoke. `null` where
+	 *  there is none.
+	 */
+	hosts_held?: PersonaHostsHeld | null,
+	/**
 	 *  **Each of its tool lines with its own state here** (#10139, spec #10133), each answered
 	 *  on its own: allowed, waiting, refused, or locked by policy. `null` where it declares no
 	 *  tool.
 	 */
 	lines?: PersonaToolLine[] | null,
 };
+
+/**
+ *  **What an Allow of a persona's hosts that a policy holds back whole was given for** (#10177,
+ *  [`sandbox::persona::HostsHeld`]).
+ */
+export type PersonaHostsHeld = 
+/**  The hosts the persona lists now. */
+"as-listed" | 
+/**  The hosts it lists now, before it became the project's default persona or stopped being it. */
+"default-changed" | 
+/**  Not the list as it is now: the project's file changed since, or a policy had narrowed it. */
+"of-another-list";
 
 /**
  *  A persona's custom image as it crosses to the window: bytes and what they are, never a
@@ -20132,6 +20150,11 @@ export type UndeclaredProgram = {
 	 *  Allow, never from the runner.
 	 */
 	waits_for_the_allow: boolean,
+	/**
+	 *  **The line is in place and the person refused it on this machine** (#10177): it waits for
+	 *  nothing. Read by the app as `waits_for_the_allow` is, and never true with it.
+	 */
+	refused_here: boolean,
 };
 
 /**  What an undo came to. */

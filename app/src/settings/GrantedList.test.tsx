@@ -404,10 +404,10 @@ describe("the Allowed list", () => {
       expected: false,
     };
     expect(grantSaid({ ...DEVOPS, for_no_persona: true })).toBe(
-      "Chats as devops and every chat that names no persona reach 10.100.39.145:6443, *.internal.example · This project on this machine · allowed by you",
+      "Chats as devops and every chat that names no persona reach 10.100.39.145:6443, *.internal.example. Asks again if the hosts change · This project on this machine · allowed by you",
     );
     expect(grantSaid(DEVOPS)).toBe(
-      "Chats as devops reach 10.100.39.145:6443, *.internal.example · This project on this machine · allowed by you",
+      "Chats as devops reach 10.100.39.145:6443, *.internal.example. Asks again if the hosts change · This project on this machine · allowed by you",
     );
     const asked: { cmd: string; args: unknown }[] = [];
     mockIPC((cmd, args) => {
@@ -496,6 +496,29 @@ describe("the Allowed list", () => {
         cmd: "revoke_sandbox_grant",
         args: { plane: PLANE, id: QA.id },
       }),
+    );
+  });
+
+  it("reads a persona's hosts row and its tool line's row alike (#10157)", () => {
+    const row = (what: SandboxGrant["what"], target: string): SandboxGrant => ({
+      id: `you\u001f${what}\u001fdevops`,
+      what,
+      target,
+      persona: "devops",
+      level: "you",
+      by: null,
+      at: null,
+      chat: null,
+      locked: null,
+      waiting: null,
+      for_no_persona: false,
+      expected: false,
+    });
+    expect(grantSaid(row("persona-hosts", "10.0.0.5:6443"))).toBe(
+      "Chats as devops reach 10.0.0.5:6443. Asks again if the hosts change · This project on this machine · allowed by you",
+    );
+    expect(grantSaid(row("persona-tool", "sentry-cli with read from vault devops"))).toBe(
+      "Chats as devops run sentry-cli with read from vault devops. Asks again if the line changes · This project on this machine · allowed by you",
     );
   });
 

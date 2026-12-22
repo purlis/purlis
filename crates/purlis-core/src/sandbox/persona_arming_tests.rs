@@ -7,7 +7,7 @@
 //! machine keeps, and asserts the hosts and tool lines a chat as the persona is armed with.
 
 use super::hosts::{Host, Locks};
-use super::persona::{Standing, arming, digest_of};
+use super::persona::{HostsHeld, Standing, arming, digest_of};
 use super::{Plane, Policy};
 
 /// A persona with one host and two named tools for one program (#6966).
@@ -680,4 +680,129 @@ fn a_line_declared_otherwise_on_the_runner_is_not_armed_there() {
     let said = said_by(desktop.path(), SENTRY);
     let there = SENTRY.replace("key = \"write\"", "key = \"admin\"");
     assert_eq!(on_the_runner(runner.path(), &there, &said), ["sentry-read"]);
+}
+
+// ---- when a line was pressed, and a hosts' Allow a policy holds back (#10177) ----------------
+
+#[test]
+fn a_press_records_when_and_a_carried_over_line_has_no_time() {
+    let at = |root: &std::path::Path, tool: &str| {
+        super::local::allowed_persona_hosts(root)[0]
+            .lines
+            .as_ref()
+            .and_then(|lines| lines.iter().find(|line| line.tool == tool))
+            .expect("kept")
+            .at
+    };
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_secs()
+    };
+    let root = tempfile::tempdir().expect("a project");
+    let before = now();
+    press(root.path(), SENTRY, "sentry-read", Press::Allow);
+    let pressed = at(root.path(), "sentry-read").expect("a time");
+    assert!((before..=now()).contains(&pressed), "{pressed}");
+
+    // An Allow of the whole list says nothing of when each line was allowed.
+    let old = tempfile::tempdir().expect("a project");
+    allow_whole(old.path(), SENTRY, "devops", false);
+    assert_eq!(here(old.path(), SENTRY).tools.len(), 2);
+    assert_eq!(at(old.path(), "sentry-read"), None);
+}
+
+#[test]
+fn hosts_a_policy_locks_out_whole_say_their_allow_is_still_kept_and_arm_nothing() {
+    let forbidding = Locks::parse(
+        r#"{"sandbox": {"persona-hosts": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    );
+    let root = tempfile::tempdir().expect("a project");
+    let under_with = |text: &str| {
+        arming(
+            root.path(),
+            &policy(text).personas,
+            "devops",
+            &forbidding,
+            true,
+        )
+        .expect("declared")
+    };
+    let under = || under_with(SENTRY);
+    assert_eq!(under().hosts_held, None, "nothing was allowed");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    assert_eq!(
+        shown(root.path(), SENTRY).hosts_held,
+        None,
+        "in force, not held back"
+    );
+    // The project's hosts changed under the policy: the Allow is never said to be of the new ones.
+    let changed = under_with(&SENTRY.replace("10.0.0.5:6443", "10.0.0.9:6443"));
+    assert_eq!(changed.hosts_held, Some(HostsHeld::OfAnotherList));
+    assert!(changed.armed_hosts().is_empty());
+    let held = under();
+    assert_eq!(held.hosts_held, Some(HostsHeld::AsListed));
+    assert!(held.armed_hosts().is_empty());
+    super::persona::keep_hosts(root.path(), &held, "", false).expect("revoked");
+    assert_eq!(under().hosts_held, None);
+    // The policy lifted, the revoked hosts wait: nothing was armed by it.
+    assert!(shown(root.path(), SENTRY).armed_hosts().is_empty());
+}
+
+#[test]
+fn an_allow_of_no_hosts_is_never_said_as_kept_once_the_default_persona_changes() {
+    let forbidding = Locks::parse(
+        r#"{"sandbox": {"persona-hosts": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    );
+    let root = tempfile::tempdir().expect("a project");
+    let under = || {
+        arming(
+            root.path(),
+            &policy(SENTRY).personas,
+            "devops",
+            &forbidding,
+            false,
+        )
+        .expect("declared")
+    };
+    // The one Allow, pressed while the policy locks the hosts, is of the tool lines alone.
+    allow_all(root.path(), &under()).expect("kept");
+    assert_eq!(under().hosts_held, None);
+    std::fs::write(
+        crate::names::manifest(root.path()),
+        "[persona]\ndefault = \"devops\"\n",
+    )
+    .expect("the project file");
+    assert_eq!(under().hosts_held, None, "no host was ever allowed");
+}
+
+/// An Allow kept before lines had their own is of the hosts and the tools together (#10138): its
+/// hosts revoked under a policy that locks both leave the tools allowed, as the Revoke says.
+#[test]
+fn revoking_locked_hosts_of_an_allow_kept_whole_keeps_its_tool_lines() {
+    let forbidding = Locks::parse(
+        r#"{"sandbox": {"persona-hosts": false, "persona-tools": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    );
+    let root = tempfile::tempdir().expect("a project");
+    allow_whole(root.path(), SENTRY, "devops", false);
+    let held = arming(
+        root.path(),
+        &policy(SENTRY).personas,
+        "devops",
+        &forbidding,
+        true,
+    )
+    .expect("declared");
+    assert_eq!(held.hosts_held, Some(HostsHeld::AsListed));
+    assert!(held.armed_tools().is_empty() && held.armed_hosts().is_empty());
+    super::persona::keep_hosts(root.path(), &held, "", false).expect("revoked");
+    // The policy lifted: the hosts wait, and the tools the person allowed are as they were.
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&[], &["sentry-read", "sentry-write"])
+    );
 }
