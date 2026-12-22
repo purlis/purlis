@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797904734851,
+  "lastUpdate": 1797913979099,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83286,6 +83286,48 @@ window.BENCHMARK_DATA = {
             "value": 101.304502,
             "unit": "ms",
             "extra": "median of 5 runs: 100.996, 101.201, 101.305, 101.962, 104.642 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3e5d351f5ee8e5c838bc7aef3b6f83798b74ef29",
+          "message": "GitLab lock follow-ups: the CI-file hold reads its groups' rules, a backstop before Open, a status check of its own for group lists (#10188) (#10207)\n\nThe CI-file hold now reads the protected branch rules of every group above the project,\nwith the push check's walk, and runs the actor check over the project's and the groups'\nrules together; a group list unread, of any cause, vouches for nothing. Before the push\ncheck reads a branch in a group as open, it asks the branch's own flag: protected: true\nis protected, a 404 stays open. group_rules_unread reads the status alone where there is\none. Tests for each, red first on main; the group_open scene records the new branch read,\nand a group_flagged scene covers an existing protected branch.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MADM1K0J280NVGSJQN7XEDAQ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T03:48:20Z",
+          "tree_id": "7d41123832841daf598d7d9d25adedca6419e04d",
+          "url": "https://github.com/purlis/purlis/commit/3e5d351f5ee8e5c838bc7aef3b6f83798b74ef29"
+        },
+        "date": 1797913960090,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5747739999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.565, 0.575, 0.579, 0.583 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.301029999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.257, 16.293, 16.301, 16.340, 16.418 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.110678,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.928, 101.086, 102.111, 102.318, 103.146 ms"
           }
         ]
       }
