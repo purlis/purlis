@@ -92,6 +92,7 @@ const LANE_FILE_WRITES_BEGINNING: &[(&str, &[&str])] = &[
 /// machine's sandbox file, so one added later is a write until it is listed here.
 const LOCAL_READS: &[&str] = &[
     "allowed_persona_hosts",
+    "answers_unread",
     "browser_always",
     "browser_always_here",
     "browsers_always",
