@@ -728,6 +728,42 @@ fn a_chat_put_back_from_a_draining_runner_names_the_runner_its_link_reached() {
     assert_eq!(sessions.runner_reached_by(stayed + 1000), None);
 }
 
+/// **Whether a chat put back on a pool's runner still runs is its runner's word, over the relayed
+/// link** (#10230): the draining runner's for the chat on it, the pool's runner now's for its own.
+/// A forge route is kept for each on it.
+#[test]
+fn whether_a_chat_put_back_on_a_runner_still_runs_is_its_own_runners_word() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let before = routed(&pool, &root);
+    let stayed = started(&before).expect("it starts on the runner");
+    pool.follows();
+    let moved_on = started(&before).expect("it starts on the pool's runner");
+    until("both run", || {
+        pool.old.ran().len() == 1 && pool.new.ran().len() == 1
+    });
+
+    let window = pool.window_restarts(&runtime);
+    let sessions = routed_on(&window, &root)
+        .every_start_on("builds")
+        .taking_back_from(Arc::new(|_| vec![Ok::<_, String>(format!("{OLD}/{OLD}"))]));
+    for chat in [stayed, moved_on] {
+        until("its runner gives the chat back", || {
+            sessions.left_running_in(chat, None)
+        });
+        sessions.reattach(chat, &|_| {}).expect("taken back");
+        assert_eq!(sessions.still_runs(chat), Some(true));
+    }
+
+    pool.old.ran()[0].1.ends(Exit::Code(0));
+
+    until("the draining runner says its program ended", || {
+        sessions.still_runs(stayed) == Some(false)
+    });
+    assert_eq!(sessions.still_runs(moved_on), Some(true));
+}
+
 /// **A browser left on a draining runner that nothing takes back is ended there** (#8484), over
 /// that runner's own link, whether a chat came back there or none did (#8485): none runs on with
 /// no row or tab.

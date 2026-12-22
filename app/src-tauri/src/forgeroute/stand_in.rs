@@ -60,6 +60,45 @@ pub(crate) fn seams(
     }
 }
 
+/// **[`seams`], with a listener that binds nothing** (#10230): for a test of which chats keep a
+/// route, that sends nothing through one. `clone` is the project's one repository's.
+pub(crate) fn seams_nothing_is_sent_through(clone: &Path) -> Seams {
+    Seams {
+        listener: Arc::new(BindsNothing),
+        credentials: Arc::new(SignedIn),
+        recorded: Arc::new(OneRepo {
+            clone: clone.to_path_buf(),
+        }),
+        ..Seams::stubs()
+    }
+}
+
+/// A listener that is said to be bound, and is not.
+struct BindsNothing;
+
+impl super::Listener for BindsNothing {
+    fn bind(
+        &self,
+        run: &str,
+        dir: &Path,
+        proxy: Arc<purlis_core::forge::proxy::ForgeProxy>,
+        _push: Arc<dyn super::PushGate>,
+    ) -> std::io::Result<super::Bound> {
+        Ok(super::Bound {
+            socket: dir.join("nothing.sock"),
+            egress_url: "http://127.0.0.1:9/".to_owned(),
+            ca: dir.join("ca.pem"),
+            door: std::net::SocketAddr::from(([127, 0, 0, 1], 9)),
+            handoff: purlis_core::sandbox::egress::handoff::Secret::random()?,
+            hosts: proxy.terminable_hosts(&purlis_core::forge::proxy::ChatId::new(run)),
+            guard: Box::new(()),
+        })
+    }
+    fn ready(&self) -> bool {
+        true
+    }
+}
+
 /// Whether `value`, an `Authorization` header's, carries the person's sign-in.
 pub(crate) fn carries_the_sign_in(value: &str) -> bool {
     fake_forge::authorization_carries(value, SIGN_IN)
