@@ -51,7 +51,7 @@ fn a_launch_puts_back_no_settings_tab_no_settings_only_tab_window_and_keeps_savi
 
     let back = record.without_settings().layout.unwrap();
 
-    // The tab beside the Settings tab comes forward, as when the person closes it.
+    // The tab beside the one of Settings comes forward, as when the person closes it.
     assert_eq!(
         back.tabs,
         vec![

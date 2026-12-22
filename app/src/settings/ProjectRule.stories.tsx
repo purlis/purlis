@@ -4,7 +4,7 @@
 /**
  * **Project › General's rule over Always send** (#5696, spec #5683, Q12): "Members may let agents
  * send reports without asking", a switch over `[reports].always_send` in the project's shared
- * file, which the team sees. On while the file does not set it, as the Settings tab draws an
+ * file, which the team sees. On while the file does not set it, as Settings draws an
  * on/off key with its value in force; turned off, Always send is held off for every member.
  * Drawn, held to axe, walked by the keyboard and pictured in every pictured theme cell
  * (`docs/component-stories.md`).
@@ -16,14 +16,14 @@ import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { Choice, SettingGroup, SettingRow } from "./components";
 import { MEMBERS_MAY_ALWAYS_SEND, PROJECT_RULE as RULE } from "./fileControls";
 
-/** The row as the Settings tab draws an on/off key the file holds `on` or `off`, or not set. */
+/** The row as Settings draws an on/off key the file holds `on` or `off`, or not set. */
 function ProjectRule({ start }: { start: "" | "on" | "off" }) {
   const [value, setValue] = useState(start);
   return (
     <div style={{ inlineSize: 720 }}>
       <SettingGroup
         label="General"
-        help="What a chat starts on when nothing else names it, the update channel, the version lock, where branch folders go and what agents may send."
+        help="The workspace and persona a chat starts with when nothing else names one, the update channel, the version lock, where branch folders go and what agents may send."
         kept="Kept in purlis.toml, which your team sees."
       >
         <SettingRow

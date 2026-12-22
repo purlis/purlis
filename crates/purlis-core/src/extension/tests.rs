@@ -3592,7 +3592,7 @@ fn the_record_alone_counts_an_extension_of_themes_alone_as_needing_no_yes() {
     );
 }
 
-/// #1145: a theme's `name` is drawn in the settings tabs' picks and the approval, so the core
+/// #1145: a theme's `name` is drawn in Settings' picks and the approval, so the core
 /// holds it to the rule a label is held to (`facts::drawable_label`), for both kinds of theme.
 /// A name it will not draw leaves out that theme only: the extension's other contributions
 /// stand, and the approval and the Extensions list say which one went, by its place and never

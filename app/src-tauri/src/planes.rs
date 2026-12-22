@@ -6478,7 +6478,7 @@ impl Planes {
             .filter_map(|root| {
                 // A record charter refuses to read puts nothing back, so it is not asked about;
                 // the refusal is said where it always was, when the project is opened.
-                // A launch puts back no Settings tab (#9996), so one alone is nothing to ask about.
+                // A launch puts back no tab of Settings (#9996), so one alone is nothing to ask about.
                 let record = reopen::read_or_refusal(&root).ok()?.without_settings();
                 flagged |= record.relaunch_after_update;
                 record.holds_anything().then_some(Waiting {

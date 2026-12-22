@@ -556,7 +556,7 @@ function Shown({
    * Done once per link: the place forgets the setting once it is focused. Asked again as the
    * level is read and its groups are declared, since a link can land before either.
    *
-   * The row is looked for in this tab's own element (#1292): a second Settings tab of the same
+   * The row is looked for in this view's own element (#1292): a second Settings view of the same
    * level, split beside this one, draws a row by the same name.
    */
   const target = shown?.setting;

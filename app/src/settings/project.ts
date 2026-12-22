@@ -100,8 +100,8 @@ import {
 } from "./sandbox";
 
 /**
- * **The Project level** (SE-17, #1167; V89b, V89e, V89h): a project's settings in the Settings
- * tab, grouped as General · Saving · Harness & profiles · Sandbox · Dispatch · Forges · Extensions ·
+ * **The Project level** (SE-17, #1167; V89b, V89e, V89h): a project's settings in
+ * Settings, grouped as General · Saving · Harness & profiles · Sandbox · Dispatch · Forges · Extensions ·
  * Appearance. "Saving" is the old page's Plane and Repos together.
  *
  * **The groups are data**, declared once in {@link projectGroups} with their stable ids, and
@@ -598,7 +598,7 @@ function declaredGroups(
     {
       id: "project.general",
       label: "General",
-      help: "What a chat starts on when nothing else names it, the update channel, the version lock, where branch folders go and what agents may send.",
+      help: "The workspace and persona a chat starts with when nothing else names one, the update channel, the version lock, where branch folders go and what agents may send.",
       settings: fromShared(
         "project.general",
         sharedGeneral.filter((one) => !isDefaultHarness(one)),

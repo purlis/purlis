@@ -18,8 +18,8 @@ import { SETTINGS_GROUPS, openProjectSettings, settingsAt } from "../settings.js
  * - From the palette, a setting's own row lands on its field.
  *
  * What jsdom cannot say: that the WebView draws it, and that the keyboard lands in a real field.
- * `SettingsSearch.test.tsx` holds the behaviour. **Nothing is written**; it closes the Settings
- * tabs it opened.
+ * `SettingsSearch.test.tsx` holds the behaviour. **Nothing is written**; it closes
+ * the Settings it opened.
  */
 
 const BOX = '[aria-label="Search settings"]';

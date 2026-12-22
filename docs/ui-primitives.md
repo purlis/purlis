@@ -2185,7 +2185,7 @@ Escape meaning Cancel. It keeps the four dialogs' rule that a click outside answ
 
 The **alerts drawer** (M6.5) is gone (#1695): its rows are Notices in each project's Inbox, and
 the status line's button that opened it opens the Inbox. A way into Settings from one of them
-still takes the keyboard to the Settings tab's current group (`settings/entering.ts`, #1206).
+still takes the keyboard to Settings' current group (`settings/entering.ts`, #1206).
 
 And the **question a relaunch asks** (`app/src/RelaunchAsk.tsx`, purlis#250): an
 `AlertDialog`, because it arrives without being asked for. **"Reopen all sessions" is the

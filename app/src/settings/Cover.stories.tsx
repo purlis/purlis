@@ -12,7 +12,8 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { expectFocusInSight, pictureNow, untilFocused } from "../stories.testkit";
+import { atText, expectFocusInSight, pictureNow, untilFocused } from "../stories.testkit";
+import { MOST_TEXT } from "../textSize";
 import type { PlaneId, SettingsFile } from "../bindings";
 import { SettingsCover } from "./Cover";
 import type { Level } from "./groups";
@@ -212,6 +213,18 @@ export const AtALaptopsWidth: Story = {
   beforeEach: overAProject,
   render: () => <OverAProject width={1160} />,
   play: ({ canvasElement }) => keepsToItsWidths(canvasElement),
+};
+
+/** **Over a project, at the largest text** (#10008): the side column grows with its words, so
+ *  every level's is whole at the most a person can set (`textSize.ts`). */
+export const AtTheLargestText: Story = {
+  beforeEach: overAProject,
+  decorators: [atText(MOST_TEXT)],
+  render: () => <OverAProject width={1160} />,
+  play: async ({ canvasElement }) => {
+    await expect(getComputedStyle(document.documentElement).fontSize).toBe(`${MOST_TEXT}px`);
+    await keepsToItsWidths(canvasElement);
+  },
 };
 
 /** **Over a project, at the narrowest window** (#10161; ADR 0054): 1024 px. */

@@ -2159,7 +2159,7 @@ export const PlaneView = memo(function PlaneView({
         // that came back some other way, or not at all, is let go (`dismissals.ts`). Once every
         // chat has started: one still restoring has not said how it came back.
         if (answer?.status === "ok" && coming.length === 0) settleChatNotes(open);
-        // Each but the ones gone with their launch (a Settings tab, #10011).
+        // Each but the ones gone with their launch (a tab of Settings, #10011).
         const back = (viewAnswer?.status === "ok" ? (viewAnswer.data ?? []) : []).filter(
           (tab) => !goneWithItsLaunch(refOf(tab)),
         );

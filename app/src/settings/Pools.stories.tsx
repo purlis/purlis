@@ -109,7 +109,7 @@ function theCore(
   );
 }
 
-/** The group's one row, as the Settings tab draws a live setting. */
+/** The group's one row, as Settings draws a live setting. */
 function Row({ setting }: { setting: LiveSetting }) {
   const { control, grouped, error } = setting.useControl();
   return (

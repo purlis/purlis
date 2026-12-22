@@ -276,7 +276,7 @@ fn read(path: &Path) -> String {
 }
 
 /// Every record that named alpha now names beta, and every tree still works. An old record's
-/// Settings tab only moves with its strip: a launch drops it (#9996, #10006).
+/// tab of Settings only moves with its strip: a launch drops it (#9996, #10006).
 fn everything_follows(plane: &Plane) {
     let root = &plane.root;
     let ws = root.join("workspaces/beta");
@@ -356,7 +356,7 @@ fn everything_follows(plane: &Plane) {
         crate::active::Place::Workspace("beta".into())
     );
     assert_eq!(record.views[0].workspace.as_deref(), Some("beta"));
-    // An old record's Settings tab moves with its strip and nothing more: a launch drops it
+    // An old record's tab of Settings moves with its strip and nothing more: a launch drops it
     // (#9996), so its key and title are left as they were (#10006).
     assert_eq!(record.views[1].workspace.as_deref(), Some("beta"));
     assert_eq!(record.views[1].key, "alpha");
@@ -761,7 +761,7 @@ fn a_move_rekeys_every_view_keyed_by_the_workspaces_name() {
     );
     moved.view(&mut archive);
     assert_eq!(archive.title, "Archived memory · beta");
-    // An old record's Settings tab keeps every title it held, in every form it had (D-1192-1).
+    // An old record's tab of Settings keeps every title it held, in every form it had (D-1192-1).
     for title in ["Settings · alpha", "Workspace settings · alpha"] {
         let mut settings = view("other", "workspace-settings", "alpha", title);
         assert!(!moved.view(&mut settings), "{title}");

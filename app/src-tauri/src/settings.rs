@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! The Settings tab's wire (charter-app#252): a plane's `charter.toml` and
+//! Settings' wire (charter-app#252): a plane's `charter.toml` and
 //! `charter.local.toml`, read and written through [`purlis_core::settings`].
 //!
 //! Thin by design, as `doctor.rs` is. Every refusal is the core's sentence — the same one the
@@ -364,7 +364,7 @@ pub enum SettingsMoved {
     },
 }
 
-/// Move the values at `paths` into `to`, out of the other file: the Settings tab's "Shared /
+/// Move the values at `paths` into `to`, out of the other file: Settings' "Shared /
 /// Only on this machine" choice (SE-18). Both files are written or neither is
 /// (`purlis_core::settings::move_keys`).
 ///
@@ -1072,7 +1072,7 @@ pub struct RepoInForce {
 }
 
 /// How far a save of the plane and of each repo goes in this project, and which file decided
-/// each key: what the Settings tab's Saving group says beside each control.
+/// each key: what Settings' Saving group says beside each control.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct SavingInForce {
     pub plane: PlaneInForce,

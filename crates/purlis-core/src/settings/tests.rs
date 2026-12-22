@@ -919,7 +919,7 @@ fn a_theme_charter_would_not_read_is_refused_in_either_file() {
     }
 }
 
-/// #357: the settings tab and `charter persona default` both rewrite charter.toml. One
+/// #357: Settings and `charter persona default` both rewrite charter.toml. One
 /// starting while the other is between its check and its rename must not be overwritten by
 /// it: the tab's save holds the plane's lock from the "changed on disk?" check to the rename.
 #[test]
@@ -980,7 +980,7 @@ kind = \"github\"
 owner = \"acme\"
 ";
 
-/// One Setting's write in the Settings tab (SE-17, V89e): the one key it names, through the
+/// One Setting's write in Settings (SE-17, V89e): the one key it names, through the
 /// same `edited` and `save` every write takes.
 fn write_one(root: &Path, path: &[&str], value: Option<Value>) -> Result<(), Vec<String>> {
     let now = read(root, Which::Shared).unwrap();

@@ -14,7 +14,7 @@ import { CURRENT_CHIP, goToWorkspace, workspacesListed } from "./titleBarWorkspa
  * file end the chats it started (#1796).
  *
  * One app process serves a whole run, so a tab a spec file leaves on the strip is on the strip
- * of every file after it: the settings specs used to leave their Settings tab for the rest of
+ * of every file after it: the settings specs used to leave a tab of Settings for the rest of
  * their shard, and a spec that counted tabs passed or failed by the order it ran in.
  *
  * Three parts, the first two as for chats:

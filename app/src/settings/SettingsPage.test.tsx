@@ -444,7 +444,7 @@ describe("the nav's groups (R41–R47)", () => {
     { id: "project.dispatch", label: "Dispatch" },
   ];
 
-  /** The layout with the window's kept folds, as the Settings tab hands them. */
+  /** The layout with the window's kept folds, as Settings hands them. */
   function Kept(props: Omit<Parameters<typeof SettingsLayout>[0], "folds">) {
     return <SettingsLayout {...props} folds={useFolds()} />;
   }

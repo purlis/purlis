@@ -278,7 +278,7 @@ fn a_secret_typed_through_its_escapes_is_refused_as_the_manifest_reads_it() {
 
 #[test]
 fn a_workspace_that_is_gone_is_said_and_never_made_again_by_a_save() {
-    // A settings tab put back at a launch can name a workspace deleted since; its first save
+    // Settings left open at the Workspace level can name a workspace deleted since; its first save
     // must not bring the directory back with one file in it.
     let dir = plane(None);
     fs::remove_dir_all(dir.path().join("workspaces/alpha")).unwrap();
