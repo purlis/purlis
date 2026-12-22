@@ -3562,4 +3562,17 @@ mod tests {
             assert_eq!(readings, 2);
         }
     }
+
+    /// And so is one with a word split inside its `${…}`: a hit reports the split too, and the
+    /// second reading is the one that splits the word at its blank.
+    #[test]
+    fn a_large_line_with_a_word_split_in_its_braces_is_read_both_ways_each_time() {
+        let cmd = format!("echo ${{x:-a b}}; echo {}", "y".repeat(LARGE_READING));
+        for round in 0..3 {
+            let seen = segments_on_each_reading(&cmd);
+            assert_eq!(seen.len(), 2, "round {round}");
+            assert_eq!(seen[0][0], ["echo", "${x:-a b}"], "round {round}");
+            assert_eq!(seen[1][0], ["echo", "${x:-a", "b}"], "round {round}");
+        }
+    }
 }

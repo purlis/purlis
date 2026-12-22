@@ -5156,6 +5156,24 @@ mod tests {
             assert!(too_deep, "and every time after");
         }
 
+        /// A hit reports a word split inside a `${…}` as the walk did, so the text is judged on
+        /// both readings of it each time.
+        #[test]
+        fn a_long_text_with_a_word_split_in_its_braces_is_read_both_ways_each_time() {
+            forget_everything();
+            let text = padded("cat <<'EOF'\nx\nEOF\necho ${x:-a b}");
+            assert!(text.len() >= 1024);
+            for round in 0..3 {
+                let mut readings = 0;
+                let _: Option<()> = shellseg::on_either_reading(|| {
+                    readings += 1;
+                    let _ = heredoc_layout(&text);
+                    None
+                });
+                assert_eq!(readings, 2, "round {round}");
+            }
+        }
+
         #[test]
         fn the_first_text_is_answered_as_read_after_as_many_others_as_are_kept_push_it_out() {
             forget_everything();
