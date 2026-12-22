@@ -12593,6 +12593,29 @@ export type PoolAdding = {
 	image_kind?: PoolImageKind | null,
 };
 
+/**  **A change of a pool's runner**, as its row says it. */
+export type PoolChange = {
+	/**
+	 *  Which change it is, of those since the app started: a window that puts one's end away
+	 *  still says the next one's.
+	 */
+	id: number,
+	/**  Which of purlis's two images the new runner is of. */
+	kind: PoolImageKind,
+	at: PoolChangeAt,
+};
+
+/**  **Where a change of a pool's runner has got to.** */
+export type PoolChangeAt = 
+/**  The pool's engine is getting the image. */
+{ state: "pulling" } | 
+/**  It holds the image, and the new runner is being made, checked and paired. */
+{ state: "making" } | 
+/**  New chats start on the new runner. */
+{ state: "done" } | 
+/**  It did not happen, `why`, and the pool is as it was. */
+{ state: "failed"; why: string };
+
 /**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
 export type PoolCodeFile = 
 /**
@@ -13018,6 +13041,11 @@ export type PoolRow = {
 	 *  runs chats, as a team's own image is.
 	 */
 	image_kind?: PoolImageKind | null,
+	/**
+	 *  **The change of its runner that runs now, or how the last one ended** (#10241): left out
+	 *  where there was none since the app started.
+	 */
+	changing?: PoolChange | null,
 };
 
 /**  One step's next action. */

@@ -767,3 +767,28 @@ fn a_pool_that_builds_code_says_so_on_its_row() {
     let chats = pool_of(&adding("chats")).unwrap();
     assert_eq!(row_of(&chats), None);
 }
+
+/// **A pool's row says where the change of its runner has got to, and how it ended** (#10241),
+/// for as long as the app runs: a download that outlasts the window's wait still ends on the row.
+#[cfg(unix)]
+#[test]
+fn a_pools_row_says_where_the_change_of_its_runner_has_got_to() {
+    use crate::poolchange::{Changing, PoolChangeAt, Told};
+    let config = tempfile::tempdir().unwrap();
+    let pool = pool_of(&adding("builds")).unwrap();
+    purlis_core::runners::record_pool(config.path(), &pool).unwrap();
+    let at = || {
+        let shown = pools_on(config.path()).unwrap();
+        shown.pools[0].changing.clone().map(|one| one.at)
+    };
+    assert_eq!(at(), None);
+
+    let kind = PoolImageKind::DevLane;
+    let changing = Changing::begin(config.path(), "builds", kind, Told::Row).unwrap();
+    assert_eq!(at(), Some(PoolChangeAt::Pulling));
+    changing.making();
+    assert_eq!(at(), Some(PoolChangeAt::Making));
+    changing.ended(Ok(()));
+    drop(changing);
+    assert_eq!(at(), Some(PoolChangeAt::Done));
+}

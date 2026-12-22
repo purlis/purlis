@@ -11,6 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { isDrawn } from "./ui/drawn";
 
 /**
  * **A project that is not in front stays drawn, off the window** (`PlaneView`).
@@ -181,12 +182,15 @@ const OVER_THE_WINDOW = [
  * that does not ask whether its project is shown, whose it is cannot be read off the document,
  * so anything there counts, and the project's view is taken down as every project's used to be:
  * what opened the dialog goes with it.
+ *
+ * **Only what is drawn counts** (#10250): a hidden one is over nothing, and a way into Settings
+ * that waits for it would wait for ever.
  */
 export function drawnOverTheWindow(slot: Element): boolean {
   let own: Element = slot;
   while (own.parentElement !== null && own.parentElement !== document.body) own = own.parentElement;
   return [...document.querySelectorAll(OVER_THE_WINDOW)].some(
-    (over) => !own.contains(over) && over.closest(".palette") === null,
+    (over) => !own.contains(over) && over.closest(".palette") === null && isDrawn(over),
   );
 }
 

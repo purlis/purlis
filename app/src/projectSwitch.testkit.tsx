@@ -329,7 +329,7 @@ function core(shape: Shape, answers: Answers = {}): Core {
     if (cmd === "chats_that_would_not_start") return [];
     if (cmd === "recent_planes") return { planes: [], dropped: [], forgetful: null };
     if (cmd === "extensions_on") return answers.extensions_on?.(given) ?? [];
-    if (cmd === "theme_in_force") return themeInForce(args);
+    if (cmd === "theme_in_force" || cmd === "theme_in_force_at") return themeInForce(args);
     if (cmd === "project_theme_drawn") return answers.project_theme_drawn?.(given) ?? null;
     // One chat in five waits on the person: a populated Inbox, and counts on the project tabs.
     // A test that answers it itself changes what waits.

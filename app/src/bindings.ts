@@ -4991,7 +4991,8 @@ export const commands = {
 	 *  version's image, as a new pool is offered it, made beside the old runner, which keeps its chats
 	 *  until they end ([`purlis_core::pools::follow`]). Whether there is such an image is read here,
 	 *  not as the step is measured, which reads no manifest. A pool of a team's own image is refused,
-	 *  and one on that image already says so. The window's alone.
+	 *  and one on that image already says so. Refused while another change of its runner runs
+	 *  ([`crate::poolchange`]). The window's alone.
 	 */
 	poolSetupMoveRunner: (pool: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_move_runner", { pool })),
 	/**
@@ -5207,8 +5208,13 @@ export const commands = {
 	 *  **The person changes which of purlis's two images pool `name` uses** (#9610): a runner of
 	 *  this version's image of `kind` is made beside its runner, new chats start there, and the old
 	 *  runner keeps its chats until they end, then drains as after an update
-	 *  ([`purlis_core::pools::change_kind`]). Refused where the release names no such image, and
+	 *  ([`purlis_core::pools::change_kind`]). Not made where the release names no such image, nor
 	 *  for a team's own image. The window's alone: no chat reaches it.
+	 * 
+	 *  **It answers once the change has begun** (#10241): the image's download can take minutes on
+	 *  another machine's engine, so it goes on in the background, and the pool's row says where it
+	 *  has got to and how it ended ([`PoolRow::changing`]). Refused while another change of the
+	 *  pool's runner runs.
 	 */
 	setDockerPoolImageKind: (name: string, kind: PoolImageKind) => typedError<null, string>(__TAURI_INVOKE("set_docker_pool_image_kind", { name, kind })),
 	/**
@@ -16431,6 +16437,29 @@ export type PoolAdding = {
 	image_kind?: PoolImageKind | null,
 };
 
+/**  **A change of a pool's runner**, as its row says it. */
+export type PoolChange = {
+	/**
+	 *  Which change it is, of those since the app started: a window that puts one's end away
+	 *  still says the next one's.
+	 */
+	id: number,
+	/**  Which of purlis's two images the new runner is of. */
+	kind: PoolImageKind,
+	at: PoolChangeAt,
+};
+
+/**  **Where a change of a pool's runner has got to.** */
+export type PoolChangeAt = 
+/**  The pool's engine is getting the image. */
+{ state: "pulling" } | 
+/**  It holds the image, and the new runner is being made, checked and paired. */
+{ state: "making" } | 
+/**  New chats start on the new runner. */
+{ state: "done" } | 
+/**  It did not happen, `why`, and the pool is as it was. */
+{ state: "failed"; why: string };
+
 /**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
 export type PoolCodeFile = 
 /**
@@ -16856,6 +16885,11 @@ export type PoolRow = {
 	 *  runs chats, as a team's own image is.
 	 */
 	image_kind?: PoolImageKind | null,
+	/**
+	 *  **The change of its runner that runs now, or how the last one ended** (#10241): left out
+	 *  where there was none since the app started.
+	 */
+	changing?: PoolChange | null,
 };
 
 /**  One step's next action. */

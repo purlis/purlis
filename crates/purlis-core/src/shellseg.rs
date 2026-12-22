@@ -1655,6 +1655,9 @@ pub(crate) struct Met {
     pub(crate) a_hash: bool,
     /// A comment changed how a text that does not lex is split into lines (#9810).
     pub(crate) a_comment: bool,
+    /// [`lex`] split a word inside a `${…}`, or read an operator character in one outside a trim
+    /// pattern ([`SPLIT_IN_BRACES`]).
+    pub(crate) split: bool,
 }
 
 impl Met {
@@ -1669,6 +1672,9 @@ impl Met {
         if self.a_comment {
             A_COMMENT_MOVED_A_LINE.set(true);
         }
+        if self.split {
+            SPLIT_IN_BRACES.set(true);
+        }
     }
 }
 
@@ -1678,30 +1684,16 @@ pub(crate) fn met_within<T>(read: impl FnOnce() -> T) -> (T, Met) {
         KeepsOuter::new(&READ_A_CASE),
         KeepsOuter::new(&READ_A_HASH),
         KeepsOuter::new(&A_COMMENT_MOVED_A_LINE),
+        KeepsOuter::new(&SPLIT_IN_BRACES),
     );
     let answer = read();
     let met = Met {
         a_case: READ_A_CASE.get(),
         a_hash: READ_A_HASH.get(),
         a_comment: A_COMMENT_MOVED_A_LINE.get(),
+        split: SPLIT_IN_BRACES.get(),
     };
     (answer, met)
-}
-
-/// `read`, and whether [`lex`] split a word inside a `${…}` while it ran: what
-/// [`on_either_reading`] asks of a reading to judge it again the old way. For a cache that
-/// reports it again on a hit ([`met_a_split_in_braces`]), and tests that hold a shortcut to a
-/// reader's own reports.
-pub(crate) fn split_in_braces_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
-    let _restore = KeepsOuter::new(&SPLIT_IN_BRACES);
-    let answer = read();
-    (answer, SPLIT_IN_BRACES.get())
-}
-
-/// Reports to the innermost [`on_either_reading`] that a word was split inside a `${…}`, as a
-/// reading kept from before does again on a hit ([`split_in_braces_within`]).
-pub(crate) fn met_a_split_in_braces() {
-    SPLIT_IN_BRACES.set(true);
 }
 
 /// **No `case` is read as the shell reads it while this lives** ([`on_either_reading`]), and
@@ -1928,8 +1920,8 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
     }
     // One hook reads a large body again and again: the floor, the merge reading, and the hold
     // each walk the same text, and the walk is the cost of it (#7245). A reading is a pure
-    // function of the text, so the last few large ones are kept; the one effect it has, the
-    // report of a reading nested too deep, is made again on a hit.
+    // function of the text, so the last few large ones are kept; the effects it has, its
+    // reports to the scopes around it ([`Unread`] and [`Met`]), are made again on a hit.
     let reading = reading_now();
     if let Some((unread, met, readings)) = LARGE_READINGS.with(|kept| {
         kept.borrow()
@@ -3560,6 +3552,19 @@ mod tests {
                 None
             });
             assert_eq!(readings, 2);
+        }
+    }
+
+    /// And so is one with a word split inside its `${…}`: a hit reports the split too, and the
+    /// second reading is the one that splits the word at its blank.
+    #[test]
+    fn a_large_line_with_a_word_split_in_its_braces_is_read_both_ways_each_time() {
+        let cmd = format!("echo ${{x:-a b}}; echo {}", "y".repeat(LARGE_READING));
+        for round in 0..3 {
+            let seen = segments_on_each_reading(&cmd);
+            assert_eq!(seen.len(), 2, "round {round}");
+            assert_eq!(seen[0][0], ["echo", "${x:-a b}"], "round {round}");
+            assert_eq!(seen[1][0], ["echo", "${x:-a", "b}"], "round {round}");
         }
     }
 }
