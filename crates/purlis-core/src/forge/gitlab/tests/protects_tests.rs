@@ -359,3 +359,157 @@ fn a_refusal_on_a_later_page_of_rules_is_an_error() {
     let got = protects(group_later.as_ref());
     assert!(got.is_err(), "{got:?}");
 }
+
+/// **A group whose lists are read whole still leaves the branch's own flag the last word**
+/// (#10188, item 3): where an instance hides a group rule from the sign-in instead of refusing
+/// the list, the lists cover nothing, but GitLab still works the branch's `protected` out from
+/// every rule. A branch already made that says `protected: true` is protected; a name not made
+/// yet (a `404`) stays open. Before, both read open.
+#[test]
+fn in_a_group_whose_lists_cover_nothing_a_made_branch_that_says_protected_is_protected() {
+    for (task, rules) in [
+        (
+            (200, json!({"name": "task/x", "protected": true})),
+            BranchRules::Protected,
+        ),
+        (
+            (200, json!({"name": "task/x", "protected": false})),
+            BranchRules::Open,
+        ),
+        (
+            (404, json!({"message": "404 Branch Not Found"})),
+            BranchRules::Open,
+        ),
+    ] {
+        let shown = task.1.to_string();
+        let backend = over(move |path| match path {
+            PROJECT => Some((200, project(true), None)),
+            TASK => Some((task.0, task.1.clone(), None)),
+            _ => acme(path, &json!([rule(5, "release/*")])).or_else(|| {
+                (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some("")))
+            }),
+        });
+        assert_eq!(protects(backend.as_ref()), Ok(rules), "{shown}");
+    }
+}
+
+/// The backstop's read failing is an error, never open.
+#[test]
+fn in_a_group_a_failed_read_of_the_branchs_own_flag_is_an_error() {
+    let backend = over(|path| match path {
+        PROJECT => Some((200, project(true), None)),
+        TASK => Some((502, json!({"message": "502 Bad Gateway"}), None)),
+        _ => acme(path, &json!([])).or_else(|| {
+            (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some("")))
+        }),
+    });
+    let got = protects(backend.as_ref());
+    assert!(got.is_err(), "{got:?}");
+}
+
+/// A group's answer of `200` that is no list is an error (#10188, item 5), never no rules.
+#[test]
+fn a_groups_answer_that_is_no_list_is_an_error() {
+    for body in [json!({"message": "ok"}), json!(null), json!("release/*")] {
+        let shown = body.to_string();
+        let backend = over(move |path| match path {
+            PROJECT => Some((200, project(true), None)),
+            TASK => Some((404, json!({"message": "404 Branch Not Found"}), None)),
+            _ if group_page(path, "acme").is_some() => Some((200, body.clone(), Some(""))),
+            _ => (rules_page(path)? == 1).then(|| (200, json!([]), Some(""))),
+        });
+        let got = protects(backend.as_ref());
+        assert!(got.is_err(), "{shown}: {got:?}");
+    }
+}
+
+/// A `404` is "unread" only on a group list's first page (#10188, item 5): on a later page it
+/// is an error, never a fall back to the branch's own flag, which a name not made yet lacks.
+#[test]
+fn a_404_on_a_later_page_of_a_groups_rules_is_an_error() {
+    let backend = over(|path| match path {
+        PROJECT => Some((200, project(true), None)),
+        TASK => Some((200, json!({"name": "task/x", "protected": false}), None)),
+        _ => match group_page(path, "acme") {
+            Some(1) => Some((200, json!([rule(5, "release/*")]), Some("2"))),
+            Some(_) => Some((404, json!({"message": "404 Not found"}), None)),
+            None => (rules_page(path)? == 1).then(|| (200, json!([]), Some(""))),
+        },
+    });
+    let got = protects(backend.as_ref());
+    assert!(got.is_err(), "{got:?}");
+}
+
+/// In a subgroup whose lists are all unread (acme's refused, acme/team's not there), a branch
+/// already made is answered by its own flag, both ways (#10188, item 5).
+#[test]
+fn in_a_subgroup_with_unread_lists_a_made_branch_is_answered_by_its_own_flag() {
+    let namespace = json!({"id": 9, "kind": "group", "full_path": "acme/team"});
+    for (protected, rules) in [(true, BranchRules::Protected), (false, BranchRules::Open)] {
+        let namespace = namespace.clone();
+        let backend = over(move |path| match path {
+            PROJECT => Some((200, project_in(namespace.clone()), None)),
+            TASK => Some((200, json!({"name": "task/x", "protected": protected}), None)),
+            _ if group_page(path, "acme").is_some() => {
+                Some((403, json!({"message": "403 Forbidden"}), None))
+            }
+            _ => (rules_page(path)? == 1).then(|| (200, json!([]), Some(""))),
+        });
+        assert_eq!(
+            protects(backend.as_ref()),
+            Ok(rules),
+            "protected {protected}"
+        );
+    }
+}
+
+/// **A group list's failure is read by its status where there is one** (#10188, item 4): a
+/// `5xx` whose body happens to say "404 Not Found" (a proxy's page, a message quoting another
+/// read) is a failure, an error, never "unread" and so a fall back to the branch's own flag.
+#[test]
+fn a_groups_failure_whose_body_mentions_a_404_is_an_error() {
+    let backend = over(|path| match path {
+        PROJECT => Some((200, project(true), None)),
+        TASK => Some((200, json!({"name": "task/x", "protected": false}), None)),
+        _ if group_page(path, "acme").is_some() => Some((
+            502,
+            json!({"message": "upstream answered 404 Not Found"}),
+            None,
+        )),
+        _ => (rules_page(path)? == 1).then(|| (200, json!([]), Some(""))),
+    });
+    let got = protects(backend.as_ref());
+    assert!(got.is_err(), "{got:?}");
+}
+
+/// Without a status, only `glab`'s own `(HTTP 404)`, `(HTTP 401)` or `(HTTP 403)` says a group's
+/// list is unread; GitLab's words in a body alone do not.
+#[test]
+fn without_a_status_a_groups_list_is_unread_only_by_glabs_own_words() {
+    let reply = |err: &str| Reply {
+        code: 1,
+        out: String::new(),
+        err: err.to_owned(),
+        status: None,
+        headers: Vec::new(),
+    };
+    assert!(super::group_rules_unread(&reply(
+        "glab: 404 Not found (HTTP 404)"
+    )));
+    assert!(super::group_rules_unread(&reply(
+        "glab: 403 Forbidden (HTTP 403)"
+    )));
+    assert!(!super::group_rules_unread(&reply(
+        "upstream answered 404 Not Found"
+    )));
+    let with = |status: u16, err: &str| Reply {
+        status: Some(status),
+        ..reply(err)
+    };
+    assert!(super::group_rules_unread(&with(404, "")));
+    assert!(super::group_rules_unread(&with(403, "")));
+    assert!(!super::group_rules_unread(&with(
+        502,
+        "404 Not Found (HTTP 404)"
+    )));
+}

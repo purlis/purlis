@@ -35,7 +35,7 @@ use secrecy::SecretString;
 use serde_json::Value;
 
 use super::credential::CredentialSource;
-use super::gitlab::lock::{PAGES, PER_PAGE, next_page, x_next_page};
+use super::gitlab::lock::{PAGES, PER_PAGE, group_of, groups_from_the_top, next_page, x_next_page};
 use super::http::TokenSource;
 use super::transport::{Call, Field, Method, NoAnswer, Reply, Transport};
 use super::{Forge, ForgeError, Kind, LIST_TIMEOUT, quote};
@@ -278,21 +278,26 @@ pub(crate) fn wildcard_matches(pattern: &str, branch: &str) -> bool {
 /// anyone allowed to push. Where several rules match a branch GitLab grants the most permissive,
 /// so a wildcard rule that matches it decides against it, whatever that rule allows: a chat's new
 /// branch may match the same wildcard. A rule with no name, or no push or merge levels, says no.
+/// `rules` are the project's and its groups' together (#10188): where several of them carry the
+/// branch's own name, as a project's and a group's may, each must keep it.
 fn gitlab_stops_a_push(rules: &[Value], branch: &str) -> bool {
-    let mut own = None;
+    let mut own = Vec::new();
     for rule in rules {
         let Some(name) = text(rule, "name") else {
             return false;
         };
         if name == branch {
-            own = Some(rule);
+            own.push(rule);
         } else if name.contains('*') && wildcard_matches(name, branch) {
             return false;
         }
     }
-    let Some(rule) = own else {
-        return false;
-    };
+    !own.is_empty() && own.into_iter().all(gitlab_rule_keeps)
+}
+
+/// Whether one protected branch `rule` keeps a push, a merge and its lifting to maintainers or
+/// no one, by role alone ([`gitlab_stops_a_push`]).
+fn gitlab_rule_keeps(rule: &Value) -> bool {
     let kept = |levels: &Vec<Value>| {
         levels.iter().all(|level| {
             matches!(level["access_level"].as_u64(), Some(0 | 40))
@@ -1010,8 +1015,13 @@ impl HeldForge for GitLabHeld {
         // Each branch says whether a protected branch rule, wildcards included, covers it, and
         // whether developers may push to it or merge into it, which GitLab works out from every
         // rule that applies, a group's included (#10084): the project's list may leave a group's
-        // rule out, so a branch vouches only where both say no. The project's rules then say
-        // which of those keep a push to maintainers or no one.
+        // rule out, so a branch vouches only where both say no. The rules of the project and of
+        // every group above it (#10188) then say which of those keep a push to maintainers or no
+        // one: a group rule may let a named user, a group or a deploy key push while both flags
+        // say no, so a group list unread, of any cause, vouches for nothing.
+        let record = self.project_record(repo)?;
+        let group = group_of(&record["namespace"])
+            .map_err(|why| format!("reading which group {} is in: {why}", repo.as_str()))?;
         let path = format!("{}/repository/branches?per_page=100", Self::project(repo));
         let listed = self
             .0
@@ -1020,11 +1030,21 @@ impl HeldForge for GitLabHeld {
         // rule on a later page that matches a branch decides against it, so not reading it
         // would vouch where GitLab lets a developer push. The branches' page, cut short, only
         // vouches for fewer.
-        let rules = self.0.gitlab_pages(
+        let mut rules = self.0.gitlab_pages(
             self.0.person(),
             &format!("{}/protected_branches", Self::project(repo)),
             "reading the protected branch rules",
         )?;
+        for at in group
+            .iter()
+            .flat_map(|group| groups_from_the_top(&group.name))
+        {
+            rules.extend(self.0.gitlab_pages(
+                self.0.person(),
+                &format!("groups/{}/protected_branches", quote(&at)),
+                &format!("reading the protected branch rules of the group {at}"),
+            )?);
+        }
         let rules = rules.as_slice();
         tips_of(
             &listed,

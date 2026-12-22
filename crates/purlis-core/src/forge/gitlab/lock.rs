@@ -409,7 +409,7 @@ fn ci_route(
 }
 
 /// The group a project's `namespace` is, by its id and full path, or `None` for a user's own.
-pub(super) fn group_of(namespace: &Value) -> Result<Option<Named>, String> {
+pub(in crate::forge) fn group_of(namespace: &Value) -> Result<Option<Named>, String> {
     match namespace["kind"].as_str() {
         Some("user") => Ok(None),
         Some("group") => {
@@ -430,6 +430,24 @@ pub(super) fn group_of(namespace: &Value) -> Result<Option<Named>, String> {
         )),
         None => Err("GitLab did not say what kind of namespace the project is in".to_owned()),
     }
+}
+
+/// **The group at `full_path` and each group above it, from the top** (#10084, #10188):
+/// `acme/team` is `acme`, then `acme/team`. A protected branch rule any of them sets applies to
+/// the projects below it, so the push check ([`super::GitLab`]'s `forge_protects_branch`) and
+/// the CI-file hold ([`crate::forge::held`]'s `protected_tips`) each read every one.
+pub(in crate::forge) fn groups_from_the_top(full_path: &str) -> Vec<String> {
+    let mut at = String::new();
+    full_path
+        .split('/')
+        .map(|part| {
+            if !at.is_empty() {
+                at.push('/');
+            }
+            at.push_str(part);
+            at.clone()
+        })
+        .collect()
 }
 
 /// A variable of the project's list, by key and scope, where it is not protected. Its value is
