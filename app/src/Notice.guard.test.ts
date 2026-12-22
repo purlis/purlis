@@ -963,7 +963,7 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "the needs-you hand's new count, said aloud while Settings covers the question band " +
       "(#10000, spec #9987 story 44): heard and never drawn; its way out is the hand",
   },
-  "settings/OpensOnceClosed.tsx": {
+  "ui/popover/WindowNote.tsx": {
     count: 1,
     why:
       "that Settings, asked for from a tab window, waits for the dialog or menu open over the " +

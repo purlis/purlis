@@ -102,7 +102,7 @@ export function showing(): boolean {
  * under a card. Answers whether it did: with no card shown, or its cards out of the document, the
  * theme is the window's to draw.
  */
-export function goesUnder(theme: Theme): boolean {
+export function keepUnderPreview(theme: Theme): boolean {
   if (shown !== null && within !== null && !within.isConnected) putBack();
   if (shown === null) return false;
   back = theme;

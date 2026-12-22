@@ -50,7 +50,7 @@ import {
   theirThemeOnce,
 } from "./windowprefs";
 import { drawNatively, forgetNativeWindow } from "./theme/native";
-import { goesUnder } from "./theme/hoverPreview";
+import { keepUnderPreview } from "./theme/hoverPreview";
 import { inForceAsked, inForceSettled } from "./theme/partsLater";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { yourEditor } from "./yourEditor";
@@ -513,34 +513,44 @@ export function drawYourTheme(unread?: { plane: PlaneId; pick: string | null; wh
 
 /** What the core last answered for your own theme, with no project in front, once it was read. */
 let yours: ThemeInForce | undefined;
-/** The newest read of it: an answer to an older one is dropped. */
-let readingYours = 0;
+/** How many reads of it were made: an answer to any but the newest is dropped. */
+let yourReads = 0;
+/** Whether the first read of it is out. */
+let firstReadOut = false;
 
 /**
  * **Reads your own theme ahead** (#10250), so that Settings, drawn in it, is never drawn in the
  * project's first while the core is asked ({@link drawYourTheme}). Read once at work in a project,
  * and again as what a theme is drawn from changes ({@link drawWhatIsInForce}).
+ *
+ * Asked with `theme_in_force_at`, which watches nothing: `theme_in_force` points the window's one
+ * watch at the folders of what it was asked for, and the project's are the ones drawn.
  */
 export function readYourThemeAhead(): void {
-  if (yours === undefined) void readYourTheme();
+  if (yours !== undefined || firstReadOut) return;
+  firstReadOut = true;
+  void readYourTheme().finally(() => {
+    firstReadOut = false;
+  });
 }
 
 async function readYourTheme(): Promise<void> {
-  const mine = ++readingYours;
+  const mine = ++yourReads;
+  const again = surveyAgain;
   const given = await commands
-    .themeInForce(
+    .themeInForceAt(
       null,
       null,
       systemIsLight(),
       moreContrastAsked(),
-      false,
-      null,
+      again,
       null,
       personAsked(),
     )
     .then((answered) => answerOf(answered))
     .catch(() => null);
-  if (mine !== readingYours || given === null) return;
+  if (given !== null && again) surveyAgain = false;
+  if (mine !== yourReads || given === null) return;
   yours = given;
   if (given.follows_system === true) followSystem();
 }
@@ -655,7 +665,8 @@ export function forgetExtensionThemes() {
   adopted.clear();
   surveyAgain = false;
   yours = undefined;
-  readingYours = 0;
+  yourReads = 0;
+  firstReadOut = false;
   following = false;
   landed = undefined;
   unfollowSystem?.();
@@ -838,7 +849,7 @@ function draw(theme: Theme) {
   // system may have changed, and it is told only of a change.
   drawNatively(theme, following);
   // A card's hover preview stays drawn until the hover ends, and this goes back then (#10250).
-  if (goesUnder(theme)) return;
+  if (keepUnderPreview(theme)) return;
   if (sameTheme(theme, inForce())) return;
   if (crossfade) crossfadeIn(theme);
   else drawIn(theme);
@@ -866,7 +877,7 @@ function draw(theme: Theme) {
  */
 export async function drawWhatIsInForce({ reread = false } = {}): Promise<void> {
   await askAndDraw({ reread });
-  if (where !== null && readingYours > 0) void readYourTheme();
+  if (where !== null && yourReads > 0) void readYourTheme();
 }
 
 /** {@link drawWhatIsInForce}, for a draw that only the project in front, or its pick, moved. */
@@ -930,7 +941,7 @@ async function askAndDraw({ reread = false } = {}): Promise<void> {
   if (again) surveyAgain = false;
   if (mine !== drawing) return;
   if (forYou) {
-    readingYours += 1;
+    yourReads += 1;
     yours = given;
   }
   drawTheAnswer(given);

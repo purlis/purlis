@@ -1395,7 +1395,13 @@ function App() {
   const settingsWaiting = useRef<ReturnType<typeof setTimeout>>(undefined);
   /** Whether a tab window's ask waits for what is open over this window, which is said while it
    *  does (`OpensOnceClosed`). A way in made here waits only for its own press's surface to go. */
-  const [settingsWaits, setSettingsWaits] = useState(false);
+  const [waitSaid, setWaitSaid] = useState(false);
+  /** Lets go of a way in that waits, and of the line that says so. */
+  const stopWaiting = useCallback(() => {
+    clearTimeout(settingsWaiting.current);
+    settingsWaiting.current = undefined;
+    setWaitSaid(false);
+  }, []);
   useEffect(() => {
     /** Shows Settings here at `at`, in `plane`: at once, or once nothing is drawn over the
      *  window, if that is within `patience` milliseconds. */
@@ -1415,9 +1421,7 @@ function App() {
           rememberShownWorkspace(plane, workspace);
         enterSettings(place);
       };
-      if (settingsWaiting.current !== undefined) clearTimeout(settingsWaiting.current);
-      settingsWaiting.current = undefined;
-      setSettingsWaits(false);
+      stopWaiting();
       closeTheSwitch();
       const slot = projectSlotNow.current;
       if (slot === null || !drawnOverTheWindow(slot)) return show();
@@ -1425,15 +1429,14 @@ function App() {
       const tryNow = () => {
         settingsWaiting.current = undefined;
         // The project it asked for was closed meanwhile: nothing opens, so nothing waits.
-        if (plane !== undefined && !planesNow.current.includes(plane))
-          return setSettingsWaits(false);
+        if (plane !== undefined && !planesNow.current.includes(plane)) return stopWaiting();
         // The slot is drawn unconditionally for as long as the window is, and this wait is
         // cleared as the window goes, so it is never out of the document here with a dialog up.
         if (!drawnOverTheWindow(slot)) {
-          setSettingsWaits(false);
+          stopWaiting();
           return show();
         }
-        setSettingsWaits(patience === Number.POSITIVE_INFINITY);
+        setWaitSaid(patience === Number.POSITIVE_INFINITY);
         const waited = Date.now() - asked;
         // Looked at often while a press's own surface closes, then seldom while a dialog is
         // answered: a tab window's ask may wait for as long as the person takes.
@@ -1496,17 +1499,15 @@ function App() {
       stopHearing();
       void listening.then((stop) => stop?.());
     };
-  }, [tabWindowNumber, rememberShownWorkspace, forgetSettingsNote]);
+  }, [tabWindowNumber, rememberShownWorkspace, forgetSettingsNote, stopWaiting]);
   useEffect(() => () => clearTimeout(settingsWaiting.current), []);
   /** **Closes Settings**: the work comes back as it was, the keyboard where it was in it. A way
    *  in still waiting at the entry gate is let go with it, or it would show Settings again. */
   const closeSettings = useCallback(() => {
-    clearTimeout(settingsWaiting.current);
-    settingsWaiting.current = undefined;
-    setSettingsWaits(false);
+    stopWaiting();
     setSettings((was) => (was.shows ? { ...was, shows: false } : was));
     forgetSettingsNote();
-  }, [forgetSettingsNote]);
+  }, [forgetSettingsNote, stopWaiting]);
   /**
    * **Leaves Settings**, then does `then`: closed at once, unless work that goes with Settings is
    * registered (a pool's sign-in that runs, #10005, spec #9987 story 65), which is asked about
@@ -4196,7 +4197,7 @@ function App() {
             </main>
           </div>
 
-          <OpensOnceClosed waits={settingsWaits} />
+          {waitSaid && <OpensOnceClosed />}
 
           {/* What opening a project puts in force, and the question about it (ADR 0035).
           Nothing has been attached and nothing has been started while this is up: cancelling

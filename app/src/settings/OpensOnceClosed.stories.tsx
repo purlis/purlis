@@ -27,12 +27,16 @@ function UnderAQuestion() {
           main={{ children: "Delete persona", variant: "danger", onPress: () => setAsked(false) }}
         />
       )}
-      <OpensOnceClosed waits={asked} />
+      {asked && <OpensOnceClosed />}
     </div>
   );
 }
 
-const meta = { component: UnderAQuestion } satisfies Meta<typeof UnderAQuestion>;
+const meta = {
+  component: UnderAQuestion,
+  // The dialog and the line are drawn over the page, outside the story's frame.
+  parameters: { screenshot: "page" },
+} satisfies Meta<typeof UnderAQuestion>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

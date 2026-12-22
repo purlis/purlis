@@ -36,6 +36,9 @@ const AT_WORK: WindowThemeAt = {
 /** What the core answers for the person alone, and how many times it was asked it. */
 let mine: Theme;
 let askedForMine: number;
+/** Where the core watches the theme folders for this window: where it last asked what is in force
+ *  (`themewatch.rs`), which `theme_in_force_at` leaves alone. */
+let watched: unknown;
 
 beforeEach(() => {
   forgetExtensionThemes();
@@ -43,9 +46,10 @@ beforeEach(() => {
   mine = MINE;
   askedForMine = 0;
   mockIPC((cmd, args) => {
-    if (cmd !== "theme_in_force") return null;
+    if (cmd !== "theme_in_force" && cmd !== "theme_in_force_at") return null;
     const { at, pick } = args as { at: unknown; pick: string | null };
     if (at === null) askedForMine += 1;
+    if (cmd === "theme_in_force") watched = at;
     const theme = at === null ? mine : pick === CLASSIC ? CLASSIC_THEME : PURLIS_LIGHT;
     return { theme, complaints: [], follows_system: false };
   });
@@ -108,6 +112,17 @@ describe("entering Settings", () => {
     await answered();
 
     expect(askedForMine).toBe(1);
+  });
+});
+
+describe("at work in a project", () => {
+  it("your theme read ahead leaves the project's theme folders watched", async () => {
+    await atWork();
+    await act(() => drawWhatIsInForce());
+    await answered();
+
+    expect(askedForMine).toBe(2);
+    expect(watched).toEqual({ plane: AT_WORK.inFront, workspace: null });
   });
 });
 

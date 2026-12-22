@@ -62,12 +62,12 @@ export function useWindowTheme({
     if (settingsShows) return;
     if (inFront === undefined) {
       if (!restoring) void drawThemeFor("every");
-    } else if (on !== undefined && pick !== undefined)
-      void drawThemeFor(on, pick, { plane: inFront, workspace }).then(readYourThemeAhead);
-    else if (unread !== undefined && pick !== undefined)
-      void drawThemeFor(NONE_ON, pick, { plane: inFront, workspace }, unread).then(
-        readYourThemeAhead,
-      );
+      return;
+    }
+    if (pick === undefined || (on === undefined && unread === undefined)) return;
+    if (on !== undefined) void drawThemeFor(on, pick, { plane: inFront, workspace });
+    else void drawThemeFor(NONE_ON, pick, { plane: inFront, workspace }, unread);
+    readYourThemeAhead();
   }, [inFront, on, unread, pick, workspace, restoring, settingsShows]);
 }
 
