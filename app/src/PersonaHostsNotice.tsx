@@ -38,9 +38,10 @@ export function waitingPersonas(state: SandboxState | null | undefined): Persona
  * default persona the Allow is also for every chat that names no persona, and says so
  * (D-1362-12).
  *
- * Allow sends back the digest of what the Notice showed (`allow_persona_hosts`), and the core
- * keeps it only if that is still what stands: otherwise it is refused, and the Notice shows it
- * as it is now. An Allow whose list changed since is said as such, and asks anew (D-1362-13).
+ * Allow sends back the digest of what the Notice showed and of each part of it that waited
+ * (`allow_persona_hosts`). The core allows those parts alone, and only if the list is still what
+ * stands: otherwise it is refused, and the Notice shows it as it is now. An Allow whose list
+ * changed since is said as such, and asks anew (D-1362-13).
  * A persona's tools (#1407), the programs its chats run with a credential from a vault, wait for
  * the same Allow, on the same Notice (D-PE-ruling-1): one Allow is of its hosts and tools as
  * shown. **Not now** hides it until the project is opened again; nothing is kept. Allow is the

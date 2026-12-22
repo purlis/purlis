@@ -3451,11 +3451,11 @@ export type AnswerPath =
  */
 { via: "sandbox-expects"; items: ExpectedItem[] } | 
 /**
- *  `allow_persona_hosts` for Allow, sent `digest`, the list the row showed, as its Notice
- *  sends it; and `persona_allow_not_now` for Not now, which puts it away while the project
- *  is open and the list stands (ADR 0121, amended 2026-11-12).
+ *  `allow_persona_hosts` for Allow, sent `digest`, the list the row showed, and `waits`, what
+ *  of it waited then, as its Notice sends them; and `persona_allow_not_now` for Not now, which
+ *  puts it away while the project is open and the list stands (ADR 0121, amended 2026-11-12).
  */
-{ via: "persona-allow"; persona: string; digest: string } | 
+{ via: "persona-allow"; persona: string; digest: string; waits: string[] } | 
 /**  `answer_pool_sign_in` for confirmation `id`, yes or no, as its dialog answers (#6000). */
 { via: "confirmation"; id: number } | 
 /**
@@ -11734,6 +11734,12 @@ export type PersonaHosts = {
 	 *  tool.
 	 */
 	lines?: PersonaToolLine[] | null,
+	/**
+	 *  **What its one Allow is of**: the digest of its hosts, where they wait, and of each tool
+	 *  line that waits, as shown. Sent back with the Allow (`allow_persona_hosts`), which allows
+	 *  these alone. `null` where nothing waits.
+	 */
+	waits?: string[] | null,
 };
 
 /**
@@ -16133,8 +16139,9 @@ export type SandboxGrant = {
 	 */
 	locked: string | null,
 	/**
-	 *  For a persona's hosts you allowed whose list has changed since: why it grants nothing.
-	 *  It stays listed, with Revoke, and never returns to force unless allowed anew.
+	 *  For a persona's hosts you allowed whose list has changed since, or your answer to a tool
+	 *  line of its that is not listed now: why it grants nothing. It stays listed, with Revoke.
+	 *  Hosts never return to force unless allowed anew; a line's Allow does once it is listed.
 	 */
 	waiting: string | null,
 	/**
@@ -16152,6 +16159,11 @@ export type SandboxGrant = {
 	 *  general-purpose one (T-4); `null` where none is.
 	 */
 	cautions?: string[] | null,
+	/**
+	 *  For a tool line of a persona that is not listed now: whether the answer kept for it is that
+	 *  you refused it. `null` on every other row, each an Allow.
+	 */
+	refused?: boolean | null,
 };
 
 /**

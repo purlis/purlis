@@ -9,7 +9,7 @@ import { PersonaHostsNotice } from "./PersonaHostsNotice";
 import { ChatsHere } from "./chatState";
 import { startingChats } from "./chatStarts.testkit";
 import { inTheWindow } from "./personaHostsAllow";
-import type { PersonaHosts, SandboxState } from "./bindings";
+import type { PersonaHosts, PersonaToolLine, SandboxState } from "./bindings";
 
 /**
  * A persona's committed hosts wait for the person on each machine (#1362, D-1362-7): the
@@ -32,6 +32,7 @@ const DEVOPS: PersonaHosts = {
   allowed: false,
   default: false,
   waiting: false,
+  waits: ["hosts"],
 };
 
 const QUIET: SandboxState = {
@@ -102,7 +103,7 @@ describe("a persona's hosts Notice", () => {
     await waitFor(() =>
       expect(asked).toContainEqual({
         cmd: "allow_persona_hosts",
-        args: { plane: PLANE, persona: "devops", digest: "d1" },
+        args: { plane: PLANE, persona: "devops", digest: "d1", waits: ["hosts"] },
       }),
     );
   });
@@ -139,10 +140,47 @@ describe("a persona's hosts Notice", () => {
     await waitFor(() =>
       expect(asked).toContainEqual({
         cmd: "allow_persona_hosts",
-        args: { plane: PLANE, persona: "devops", digest: "d1" },
+        args: { plane: PLANE, persona: "devops", digest: "d1", waits: ["hosts"] },
       }),
     );
     await waitFor(() => expect(screen.queryByRole("status", { name: NAME })).toBeNull());
+  });
+
+  it("sends back what waited as it was drawn, and no line that did not", async () => {
+    const line = (name: string, state: PersonaToolLine["state"]): PersonaToolLine => ({
+      name,
+      line: `${name} with key from vault devops as TOKEN env`,
+      digest: `${name}-digest`,
+      state,
+    });
+    const asked = core({
+      ...QUIET,
+      persona_hosts: [
+        {
+          ...DEVOPS,
+          tools: ["sentry-read with key from vault devops as TOKEN env"],
+          lines: [line("sentry-read", "waiting"), line("sentry-write", "refused")],
+          waits: ["hosts", "sentry-read-digest"],
+        },
+      ],
+    });
+    render(<PersonaHostsNotice plane={PLANE} />);
+
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Allow for devops chats" }));
+
+    await waitFor(() =>
+      expect(asked).toContainEqual({
+        cmd: "allow_persona_hosts",
+        args: {
+          plane: PLANE,
+          persona: "devops",
+          digest: "d1",
+          waits: ["hosts", "sentry-read-digest"],
+        },
+      }),
+    );
   });
 
   it("says why when the list changed since it was shown, and stays", async () => {
@@ -208,7 +246,7 @@ describe("a persona's hosts Notice", () => {
     await waitFor(() =>
       expect(asked).toContainEqual({
         cmd: "allow_persona_hosts",
-        args: { plane: PLANE, persona: "devops", digest: "d1" },
+        args: { plane: PLANE, persona: "devops", digest: "d1", waits: ["hosts"] },
       }),
     );
 

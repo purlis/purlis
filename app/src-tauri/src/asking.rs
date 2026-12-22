@@ -929,10 +929,14 @@ pub enum AnswerPath {
     SandboxExpects {
         items: Vec<crate::sandboxing::ExpectedItem>,
     },
-    /// `allow_persona_hosts` for Allow, sent `digest`, the list the row showed, as its Notice
-    /// sends it; and `persona_allow_not_now` for Not now, which puts it away while the project
-    /// is open and the list stands (ADR 0121, amended 2026-11-12).
-    PersonaAllow { persona: String, digest: String },
+    /// `allow_persona_hosts` for Allow, sent `digest`, the list the row showed, and `waits`, what
+    /// of it waited then, as its Notice sends them; and `persona_allow_not_now` for Not now, which
+    /// puts it away while the project is open and the list stands (ADR 0121, amended 2026-11-12).
+    PersonaAllow {
+        persona: String,
+        digest: String,
+        waits: Vec<String>,
+    },
     /// `answer_pool_sign_in` for confirmation `id`, yes or no, as its dialog answers (#6000).
     Confirmation { id: u32 },
     /// `answer_pause` for the chat it names, with the option chosen (#6015); Raise the budget is

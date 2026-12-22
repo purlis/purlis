@@ -1905,10 +1905,13 @@ pub(crate) fn for_chat_on(
     from_desktop: Option<&super::persona::DesktopAllowed>,
     image: Option<&str>,
 ) -> Option<Resolved> {
-    let mut allowed = super::persona::tools_in_force_here(root, personas, Some(persona), locks);
-    if let (true, Some(said)) = (allowed.is_empty(), from_desktop) {
-        allowed = super::persona::tools_its_desktop_allowed(root, personas, persona, locks, said);
-    }
+    // One read either way: a start from a desktop decides each line by its answer here first.
+    let allowed = match from_desktop {
+        Some(said) => {
+            super::persona::tools_its_desktop_allowed(root, personas, persona, locks, said)
+        }
+        None => super::persona::tools_in_force_here(root, personas, Some(persona), locks),
+    };
     let listed = super::persona::of(personas, Some(persona)).map_or(0, |grants| grants.tools.len());
     if allowed.is_empty() && listed > 0 && !locks.forbids_persona_tools() {
         tracing::info!(

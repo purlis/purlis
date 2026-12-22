@@ -738,6 +738,20 @@ fn read(root: &Path) -> OnDisk {
         .unwrap_or_default()
 }
 
+/// **Whether what this machine keeps for the project at `root` can be read**: for a judge that must
+/// not take an answer it cannot read as none given. No file yet, or no config home to keep one in,
+/// holds no answer and reads.
+pub fn reads(root: &Path) -> bool {
+    let file = path(root);
+    if file.as_os_str().is_empty() {
+        return true;
+    }
+    match std::fs::read_to_string(&file) {
+        Ok(text) => serde_json::from_str::<OnDisk>(&text).is_ok(),
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
+}
+
 /// What a write keeps of this machine's file where the whole does not read (#5906): **the vault
 /// grants alone**, where they read on their own as [`try_granted_vaults`] reads them, so the next
 /// write never takes away a grant the window shows and `authorise` honours. Nothing else is kept:
@@ -2583,8 +2597,9 @@ pub fn allow_persona_hosts(root: &Path, persona: &str, digest: &str) -> io::Resu
 /// answers what to keep in its place, or `None` to leave it as it is. So a write never rebuilds
 /// the entry from an earlier read, and a press made in between is never lost or undone. Answers
 /// whether it wrote. The window's press alone, through [`super::persona::keep_line`],
-/// [`super::persona::keep_hosts`] or [`super::persona::allow_all`], and a judged read's carry-over
-/// of the same consent; never a chat (a sandboxed chat cannot write this file, and no line on the
+/// [`super::persona::keep_hosts`], [`super::persona::allow_all`], [`super::persona::allow_written`]
+/// or [`super::persona::revoke_unlisted`], and the carry-over of a consent already given into the
+/// shape of lines; never a chat (a sandboxed chat cannot write this file, and no line on the
 /// hook channel reaches this).
 pub fn edit_persona_allow(
     root: &Path,
@@ -2607,11 +2622,11 @@ pub fn edit_persona_allow(
     Ok(wrote)
 }
 
-/// **Drops the states kept for `persona`'s tool lines in `gone`** (#10138), each a line's name
+/// **Drops the Allows kept for `persona`'s tool lines in `gone`** (#10138), each a line's name
 /// and the digest it was kept as: a line taken out of the project's file, or changed since, so
-/// that it waits, and a line put back later is asked about again. A state kept since as another
-/// digest, a press made after the read that judged it, stays. An Allow kept in the shape before
-/// lines is left as it is.
+/// that it waits, and a line put back later is asked about again. A Refuse stays: it is of that
+/// very line, whenever it is listed. A state kept since as another digest, a press made after the
+/// read that judged it, stays. An Allow kept in the shape before lines is left as it is.
 pub fn drop_persona_lines(root: &Path, persona: &str, gone: &[(String, String)]) -> io::Result<()> {
     change(root, |held| {
         for one in &mut held.persona_hosts_mine {
@@ -2619,9 +2634,10 @@ pub fn drop_persona_lines(root: &Path, persona: &str, gone: &[(String, String)])
                 && let Some(lines) = &mut one.lines
             {
                 lines.retain(|line| {
-                    !gone
-                        .iter()
-                        .any(|(tool, digest)| *tool == line.tool && *digest == line.digest)
+                    line.refused
+                        || !gone
+                            .iter()
+                            .any(|(tool, digest)| *tool == line.tool && *digest == line.digest)
                 });
             }
         }

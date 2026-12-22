@@ -371,44 +371,23 @@ fn take_away(
         crate::sandboxing::revoke_granted(held, plane, network, browsers_ended, grant)?;
     }
     match &rule.declared {
-        Some(declared) => take_out_the_line(held, network, declared),
+        Some(declared) => take_out_the_line(held, declared),
         None => Ok(()),
     }
 }
 
 /// **Takes the tool line an Always allow wrote out of the persona's tools** (#6177), through the
-/// writer that wrote it. Where the person had allowed all of the persona's list, the Allow moves
-/// with the line, audited, as it moved when the line was written, so the rest of the list stays
-/// in force. A line gone already, or changed since, is left as it is.
-fn take_out_the_line(
-    held: &crate::planes::Held,
-    network: Option<&purlis_core::sandboxblock::record::Record>,
-    declared: &Declared,
-) -> Result<(), String> {
-    use purlis_core::settings::always_allow::{self, Removed};
-    let removed =
-        always_allow::remove(held.root(), &declared.persona, &declared.line).map_err(|why| {
+/// writer that wrote it. Every other line of the persona's keeps the answer it has, so nothing is
+/// allowed here. A line gone already, or changed since, is left as it is.
+fn take_out_the_line(held: &crate::planes::Held, declared: &Declared) -> Result<(), String> {
+    purlis_core::settings::always_allow::remove(held.root(), &declared.persona, &declared.line)
+        .map(|_| ())
+        .map_err(|why| {
             format!(
                 "purlis could not take the tool line out of {}'s tools: {why}",
                 declared.persona
             )
-        })?;
-    match removed {
-        Removed::Taken { allow: Some(shown) } => crate::sandboxing::allow_shown(
-            held.root(),
-            &shown,
-            &held.audit_then_record(network),
-            crate::sandboxing::now_secs(),
-        )
-        .map_err(|why| {
-            format!(
-                "The tool line is out of {}'s tools, but the rest of its list waits on your \
-                 Allow again: {why}",
-                declared.persona
-            )
-        }),
-        Removed::Taken { allow: None } | Removed::Gone => Ok(()),
-    }
+        })
 }
 
 /// **End cool-off** (#6010): chat `session`'s ask for `request` is counted and notified again,
