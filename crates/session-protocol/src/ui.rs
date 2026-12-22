@@ -1122,6 +1122,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_check_and_trust_again",
     "pool_setup_trust_again",
     "pools_pin_changed",
+    // The profiles to sign in again on a pool's new runner (#10174): the Notice is the person's, who alone
+    // signs in there.
+    "pools_sign_in_again",
     // Naming a tcp:// machine's TLS files, a vault entry among them, is the person's too (#6267).
     "pool_setup_tls_files",
     "pool_setup_name",

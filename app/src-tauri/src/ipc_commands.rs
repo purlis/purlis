@@ -782,6 +782,7 @@ macro_rules! app_commands {
                 dockerpools::forget_docker_pool,
                 dockerpools::docker_pool_link,
                 dockerpools::pools_pin_changed,
+                dockerpools::pools_sign_in_again,
                 dockerpools::docker_pools_removed,
                 dockerpools::docker_pool_make_again,
                 dockerpools::docker_pool_replace_runner,

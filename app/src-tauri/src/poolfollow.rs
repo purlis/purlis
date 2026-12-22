@@ -802,12 +802,20 @@ pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
             .map_err(|why| why.to_string())
         });
         said.push(match moved {
-            Ok(Some(kept)) => format!(
-                "pool {} starts its new chats on runner {}, of this version; its older \
-                 runner keeps its chats until they end",
-                pool.name(),
-                kept.name()
-            ),
+            Ok(Some(kept)) => {
+                let mut line = format!(
+                    "pool {} starts its new chats on runner {}, of this version; its older \
+                     runner keeps its chats until they end",
+                    pool.name(),
+                    kept.name()
+                );
+                // Said in the window too, as a Notice (#10174).
+                if !kept.sign_in_again.is_empty() {
+                    line.push_str("; to sign in again there: ");
+                    line.push_str(&kept.sign_in_again.join(", "));
+                }
+                line
+            }
             Ok(None) => continue,
             Err(why) => format!(
                 "pool {} stays on its runner, which is not of this version: {why}",

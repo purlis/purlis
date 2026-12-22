@@ -21,10 +21,12 @@ import {
   markRemotePoolOwned,
   makeRunnerAgain,
   moveRunnerToThisVersion,
+  namesSaid,
   removedSaid,
   removePool,
   setPoolImageKind,
   setPoolWarmsOnOpen,
+  signedInThere,
   forgetPool,
   dismissUnreachable,
   openSetupOf,
@@ -529,6 +531,7 @@ export function PoolImageChoice({
   onSet: (kind: PoolImageKind) => Promise<string | undefined>;
 }) {
   const now: PoolImageKind = builds ? "dev_lane" : "runner";
+  const signedIn = signedInThere(usePools().profiles[name]);
   const [wanted, setWanted] = useState<PoolImageKind>(now);
   const [changing, setChanging] = useState(false);
   const [refused, setRefused] = useState<string>();
@@ -557,8 +560,10 @@ export function PoolImageChoice({
       {wanted !== now && (
         <>
           <p className="ui-setting-help ui-text-secondary">
-            New chats start on a new runner, where they ask you to sign in. Chats running now finish
-            on the old one.
+            {signedIn.length === 0
+              ? "New chats start on a new runner, where they ask you to sign in."
+              : `New chats start on a new runner, where you sign in again: ${namesSaid(signedIn)}.`}{" "}
+            Chats running now finish on the old one.
           </p>
           <ButtonRow size="sm">
             <Button
