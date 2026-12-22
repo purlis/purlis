@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797950183181,
+  "lastUpdate": 1797974668902,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -83958,6 +83958,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5682645,
             "unit": "ms",
             "extra": "median of 5 runs: 100.542, 100.931, 101.568, 101.935, 103.237 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6ef4eade8eab26143fe3baae5b34f11e45334671",
+          "message": "A pool's kind change holds, shows its progress, and nothing runs over it (#10241) (#10246)\n\n* Red: an update to the kind a pool had runs over its kind change (#10241)\n\nUpdate runner reads the pool's kind before a kind change is kept, then moves the pool to that\nkind's image once the change lets go of the lock, so new chats start on the image with no tools.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A pool's kind change holds, shows its progress, and nothing runs over it (#10241)\n\nThe cause: a kind change moved the runner first and kept the pool's kind only afterwards, under a\nsecond lock. Update runner read the kind before it waited for that lock, so pressed meanwhile it\nmoved the pool from the new runner back to the image of the kind it had. The pool then said it\nbuilds code on the image with no tools, and the follow after an update kept it there, since both\nimages keep the same runner contract.\n\nThe runner and the kind are kept in one write, and an update names the kind its image is of and is\nrefused where the pool is of another by then. The change runs in the background, the image pulled\nbefore the pools' lock is taken, and the pool's row says where it has got to and how it ended.\nWhile one change of a pool's runner runs, another is refused and says why. The row asks the runner\nin force again once it ends. A pool left on the other kind's image is moved to its own.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Break the Update runner fix's line as Prettier does (#10241)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* List a runner change's progress line among the window's live regions (#10241)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The kind change begins through the commands' door, and is carried out outside the command (#10241)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T20:35:59Z",
+          "tree_id": "b4ba70e7d7d496ae7749783e418a3275f3315e97",
+          "url": "https://github.com/purlis/purlis/commit/6ef4eade8eab26143fe3baae5b34f11e45334671"
+        },
+        "date": 1797974645905,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7075555,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.691, 0.697, 0.708, 0.713, 0.720 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6308685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.335, 16.393, 16.631, 16.666, 16.703 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.736943,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.588, 101.489, 101.737, 102.508, 102.659 ms"
           }
         ]
       }
