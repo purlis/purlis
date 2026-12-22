@@ -2178,7 +2178,10 @@ and its tab says so (#3787).
   the app's watch of a merge ask finds it there, and is written again as a chat is named on it;
   it goes once the forge says it landed, closed or left the queue, or once the person presses
   Stop waiting where the forge no longer says. After a relaunch, only a chat open again with
-  one of the kept ids is told how it ended.
+  one of the kept ids is told how it ended. A chat with no lasting id is not kept: it is told
+  only in the run that named it, and a relaunch tells it nothing (#9989). A request found again
+  in the queue, at a new head or the same one, on the same forge, is one entry, which carries
+  the chats every earlier finding of it told, each once.
 - **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing is said in the log
   and reads as nothing queued; a request that names no valid repo, head or base is left out.
 - **Tier:** Machine, device-bound — what this machine's app saw on the forge, and not
