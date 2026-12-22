@@ -682,6 +682,22 @@ fn a_line_declared_otherwise_on_the_runner_is_not_armed_there() {
     assert_eq!(on_the_runner(runner.path(), &there, &said), ["sentry-read"]);
 }
 
+#[test]
+fn both_words_a_start_carries_are_of_the_one_read_they_were_taken_from() {
+    let desktop = tempfile::tempdir().expect("a project");
+    allow_all(desktop.path(), &shown(desktop.path(), SENTRY)).expect("kept");
+    let read = shown(desktop.path(), SENTRY);
+    press(desktop.path(), SENTRY, "sentry-write", Press::Refuse);
+
+    let said = read.said_to_a_runner();
+    assert_eq!(said.whole.as_ref(), Some(&read.digest));
+    assert_eq!(said.lines.map(|lines| lines.len()), Some(2));
+
+    let after = said_by(desktop.path(), SENTRY);
+    assert_eq!(after.whole, None);
+    assert_eq!(after.lines.map(|lines| lines.len()), Some(1));
+}
+
 // ---- when a line was pressed, and a hosts' Allow a policy holds back (#10177) ----------------
 
 #[test]

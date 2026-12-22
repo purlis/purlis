@@ -811,14 +811,16 @@ impl DesktopAllowed {
     }
 }
 
-/// **`persona`'s tools for the one chat a runner starts, of what its desktop's person allowed**
-/// (#4071, #10140): nobody on a runner can answer an Allow, so the start says what was allowed
-/// there (`said`), held here to the persona as this runner reads it. Where it names lines, each
-/// tool whose line here has a digest it names, and no other: a line declared otherwise here than
-/// there is not armed. Where it names the whole list alone, as a desktop before 1.122 does, every
-/// tool where that is the digest of the list as read here, and none otherwise. Its tools alone:
-/// its hosts stay [`in_force_here`]'s, which this never widens. Nothing of it is kept. A tool
-/// armed so is still sent nothing unless the desktop's gate passes and the person allows that run.
+/// **`persona`'s tools for the one chat a runner starts for its desktop** (#4071, #10140), decided
+/// one line at a time, from one read of [`arming`]. A line answered on this machine keeps that
+/// answer: allowed here it is armed, refused here it is not, whatever the start says. A line with
+/// no answer here is armed where the desktop's word (`said`) names it, since nobody on a runner
+/// can answer an Allow. Where the word names lines, it names each line whose digest here it holds:
+/// one declared otherwise here than there is not named. Where it is the whole list's digest alone,
+/// as from a desktop before 1.122, it names every line where that is the digest of the list as
+/// read here, and none otherwise. A line a policy locks is never armed. Its tools alone: its hosts
+/// stay [`in_force_here`]'s, which this never widens. Nothing of the word is kept. A tool armed by
+/// it is still sent nothing unless the desktop's gate passes and the person allows that run.
 pub fn tools_its_desktop_allowed(
     root: &Path,
     personas: &BTreeMap<String, Grants>,
@@ -826,21 +828,24 @@ pub fn tools_its_desktop_allowed(
     locks: &Locks,
     said: &DesktopAllowed,
 ) -> Vec<super::tools::Tool> {
-    let Some(grants) = of(personas, Some(persona)) else {
+    let Some(shown) = arming(root, personas, persona, locks, true) else {
         return Vec::new();
     };
-    let (tools, _) = reached_tools(root, persona, grants, locks);
-    let default = is_default(root, persona);
-    if let Some(lines) = &said.lines {
-        return tools
-            .into_iter()
-            .filter(|tool| lines.contains(&line_digest(tool, default)))
-            .collect();
-    }
-    match &said.whole {
-        Some(digest) if digest_of(&reached(grants, locks), &tools, default) == *digest => tools,
-        _ => Vec::new(),
-    }
+    let named = |line: &Line| match (&said.lines, &said.whole) {
+        (Some(lines), _) => lines.contains(&line.digest),
+        (None, Some(whole)) => *whole == shown.digest,
+        (None, None) => false,
+    };
+    shown
+        .lines
+        .iter()
+        .filter(|line| match line.state {
+            LineState::Allowed => true,
+            LineState::Waiting => named(line),
+            LineState::Refused | LineState::Locked => false,
+        })
+        .map(|line| line.tool.clone())
+        .collect()
 }
 
 /// **What the person on this machine allowed of `persona`, as its digest** (#4071): what a start
@@ -851,41 +856,20 @@ pub fn digest_allowed_here(
     persona: &str,
     locks: &Locks,
 ) -> Option<String> {
-    let (hosts, tools) = allowed_here(root, personas, Some(persona), locks)?;
-    Some(digest_of(&hosts, &tools, is_default(root, persona)))
+    desktop_allowed_here(root, personas, persona, locks).whole
 }
 
-/// **Each tool line of `persona` the person on this machine allowed, by its digest** (#10140):
-/// what a start of it on a runner of 1.122 or later carries, so that runner arms those lines
-/// and no other. None where no line is allowed.
-pub fn lines_allowed_here(
-    root: &Path,
-    personas: &BTreeMap<String, Grants>,
-    persona: &str,
-    locks: &Locks,
-) -> Option<Vec<String>> {
-    let shown = arming(root, personas, persona, locks, true)?;
-    let lines: Vec<String> = shown
-        .lines
-        .iter()
-        .filter(|line| line.state == LineState::Allowed)
-        .map(|line| line.digest.clone())
-        .collect();
-    (!lines.is_empty()).then_some(lines)
-}
-
-/// **What a start of `persona` on a runner says its person here allowed** (#4071, #10140): the
-/// lines allowed, and the whole list's digest only where all of it is.
+/// **What a start of `persona` on a runner says its person here allowed** (#4071, #10140):
+/// [`Shown::said_to_a_runner`], of one read of [`arming`].
 pub fn desktop_allowed_here(
     root: &Path,
     personas: &BTreeMap<String, Grants>,
     persona: &str,
     locks: &Locks,
 ) -> DesktopAllowed {
-    DesktopAllowed {
-        whole: digest_allowed_here(root, personas, persona, locks),
-        lines: lines_allowed_here(root, personas, persona, locks),
-    }
+    arming(root, personas, persona, locks, true)
+        .map(|shown| shown.said_to_a_runner())
+        .unwrap_or_default()
 }
 
 /// **Whether an Allow of `persona`'s list, as `text`, the project's file, says it, blesses only
@@ -1333,6 +1317,22 @@ impl Shown {
                 .iter()
                 .filter(|line| line.state != LineState::Locked)
                 .all(|line| line.state == LineState::Allowed)
+    }
+
+    /// **What a start of this persona on a runner carries** (#4071, #10140), both words from this
+    /// one read: each allowed line's digest, which a runner of 1.122 or later arms by, and the
+    /// whole list's only where all of it is allowed. Neither where no line and no list is.
+    pub fn said_to_a_runner(&self) -> DesktopAllowed {
+        let lines: Vec<String> = self
+            .lines
+            .iter()
+            .filter(|line| line.state == LineState::Allowed)
+            .map(|line| line.digest.clone())
+            .collect();
+        DesktopAllowed {
+            whole: self.wholly_allowed().then(|| self.digest.clone()),
+            lines: (!lines.is_empty()).then_some(lines),
+        }
     }
 
     /// **The hosts a chat as this persona is armed with here** (#10137): all of them where the
