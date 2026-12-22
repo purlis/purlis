@@ -8,6 +8,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
 import type {
   ClusterPoolRow,
+  PoolChangeAt,
   PoolLink,
   PoolNamedBy,
   PoolProfileRow,
@@ -1597,6 +1598,60 @@ describe("A cluster pool (#3292)", () => {
     await waitFor(() =>
       expect(within(group).queryByRole("button", { name: "Change runner" })).toBeNull(),
     );
+  });
+
+  /** The pool `build-box`, its runner being changed to build code, as far as `at` says. */
+  const changingTo = (at: PoolChangeAt, id = 1): PoolRow => ({
+    ...a_pool("build-box"),
+    ...(at.state === "done" ? { image_kind: "dev_lane" as const } : {}),
+    changing: { id, kind: "dev_lane", at },
+  });
+
+  it("says where a runner's change has got to, and its end, however long it takes (#10241)", async () => {
+    // Settings opened while it runs: the window asked for it earlier, and waits on no answer.
+    pools = [changingTo({ state: "pulling" })];
+    version = { ...version, newer: true };
+    const group = await poolsGroup();
+    const said = await within(group).findByText(/Changing pool build-box's runner/);
+    expect(said).toHaveTextContent(/getting the image that builds code, about 2 GB/);
+    // Nothing else changes its runner meanwhile.
+    const update = await within(group).findByRole("button", { name: "Update runner…" });
+    expect(update).toHaveAttribute("aria-disabled", "true");
+    const kinds = within(group).getByRole("radiogroup", { name: "What pool build-box runs" });
+    for (const kind of within(kinds).getAllByRole("radio")) expect(kind).toBeDisabled();
+
+    pools = [changingTo({ state: "making" })];
+    await waitFor(() => expect(said).toHaveTextContent(/making the new runner/), { timeout: 4000 });
+
+    // The new runner is of this version's image, so nothing newer is offered once it is asked.
+    version = { ...version, newer: false };
+    pools = [changingTo({ state: "done" })];
+    await within(group).findByText(/Pool build-box now runs chats and builds code/, undefined, {
+      timeout: 4000,
+    });
+    await waitFor(() =>
+      expect(within(group).queryByRole("button", { name: "Update runner…" })).toBeNull(),
+    );
+    expect(within(kinds).getByRole("radio", { name: "Runs chats and builds code" })).toBeChecked();
+    expect(within(group).queryByRole("button", { name: /Chang(e runner|ing…)/ })).toBeNull();
+  }, 15_000);
+
+  it("says why a runner's change failed until the person puts it away (#10241)", async () => {
+    pools = [changingTo({ state: "failed", why: "Docker did not answer." })];
+    const group = await poolsGroup();
+    const said = await waitFor(() => {
+      const found = group.querySelector('[data-cause="pool-image-not-changed:build-box"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(said).toHaveTextContent(
+      "purlis couldn't change pool build-box's runner: Docker did not answer.",
+    );
+    await userEvent.click(within(said).getByRole("button", { name: /Dismiss/ }));
+    await waitFor(() =>
+      expect(group.querySelector('[data-cause="pool-image-not-changed:build-box"]')).toBeNull(),
+    );
+    expect(within(group).getByRole("radio", { name: "Runs chats" })).toBeChecked();
   });
 
   it("over SSH connects when a project opens until the person turns it off (#7866)", async () => {

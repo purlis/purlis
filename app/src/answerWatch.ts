@@ -80,6 +80,8 @@ export const WAITS_BY_DESIGN: ReadonlySet<string> = new Set([
   "lookAtSaveRequest",
   "changePushQuestion",
   "taskBranchMergeQuestion",
+  // A runner image pulled onto the pool's engine: the pool's row says where it has got to (#10241).
+  "poolSetupMoveRunner",
   // A program of the person's or of a project's: an extension's action, a doctor's fix, a chat's
   // harness starting with what it brings (curation, the first task).
   "runAction",

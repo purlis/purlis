@@ -1800,6 +1800,50 @@ fn a_pool_that_builds_code_stays_where_the_release_names_no_dev_lane_image() {
     assert!(said[0].contains("builds code"), "{said:?}");
 }
 
+/// **A pool said to build code that runs the image with no tools is moved to its own kind's,
+/// though its runner keeps this build's contract** (#10241): an update that ran over its kind
+/// change left it there, and the contract, which both images keep, held it there. One on an older
+/// image of its own kind is kept, as before (#10066), and one whose runner the person is changing
+/// is left to that.
+#[test]
+fn a_pool_left_on_the_other_kinds_image_is_moved_whatever_its_contract() {
+    use crate::dockerpools::PoolImageKind;
+    use purlis_core::runnerimage::Kind;
+    let named = Named {
+        runner: Image::pinned(NEW).unwrap(),
+        dev_lane: Some(Image::pinned(DEV_NEW).unwrap()),
+    };
+    let look = |image: &str, changing: bool| {
+        let config = tempfile::tempdir().unwrap();
+        let machine = a_machine(config.path());
+        let docker = config.path().join("docker");
+        let script = std::fs::read_to_string(&docker).unwrap();
+        let says = format!(
+            "'image inspect') echo '[{{\"Config\":{{\"User\":\"10001:10001\",\
+             \"Env\":[\"HOME=/home/purlis\"],\"Labels\":{{\"{}\":\"{}\"}}}}}}]' ;; \
+             'container ls')",
+            purlis_core::runnerimage::CONTRACT_LABEL,
+            purlis_core::runnerimage::contract(),
+        );
+        std::fs::write(&docker, script.replacen("'container ls')", &says, 1)).unwrap();
+        machine.desktop_made().unwrap();
+        runners::record_pool(&machine.config, &pool_of("builds", image, Kind::DevLane)).unwrap();
+        let _changing = changing.then(|| {
+            let told = crate::poolchange::Told::Row;
+            let kind = PoolImageKind::DevLane;
+            crate::poolchange::Changing::begin(config.path(), "builds", kind, told).unwrap()
+        });
+        follow_pools(&machine, &named)
+    };
+
+    assert!(look(DEV_OLD, false).is_empty(), "its contract keeps it");
+    // This docker makes no runner, so the move it tries is said to have failed.
+    let said = look(NEW, false);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("pool builds stays"), "{said:?}");
+    assert!(look(NEW, true).is_empty(), "the person's change runs");
+}
+
 /// **What a look found of the dev-lane image is noted apart from the runner image** (#9610): the
 /// row of a pool that builds code says whether its own kind was named.
 #[test]
