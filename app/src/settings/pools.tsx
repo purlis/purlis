@@ -922,7 +922,9 @@ export function NewerRunnerNotice({
       <Notice
         cause={`pool-newer-runner:${name}`}
         tone={refused === undefined ? "news" : "trouble"}
-        fixes={[{ label: "Update runner…", onPress: () => setAsking(true), busy: updating || changing }]}
+        fixes={[
+          { label: "Update runner…", onPress: () => setAsking(true), busy: updating || changing },
+        ]}
       >
         {refused === undefined
           ? `A newer runner image, of purlis ${version.desktop}, is available. Pool ${name}'s runner still works with this version, so it keeps its sign-ins. Update runner starts new chats on a runner of ${version.desktop}, where they ask you to sign in until the chats running now end.`
