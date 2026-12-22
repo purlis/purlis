@@ -391,6 +391,79 @@ fn a_desktop_s_word_is_taken_only_where_the_answers_kept_here_read() {
     );
 }
 
+/// The files set aside beside this machine's file for the project at `root`, each as its bytes.
+fn set_aside(root: &std::path::Path) -> Vec<Vec<u8>> {
+    let file = super::local::path(root);
+    let name = file.file_name().expect("a name").to_string_lossy();
+    let beside = format!("{name}.unread-");
+    std::fs::read_dir(file.parent().expect("a folder"))
+        .expect("read")
+        .map(|one| one.expect("an entry"))
+        .filter(|one| one.file_name().to_string_lossy().starts_with(&beside))
+        .map(|one| std::fs::read(one.path()).expect("kept"))
+        .collect()
+}
+
+/// #10239: the write after the kept answers stop reading sets their file aside as it was. Every
+/// line, the refused one too, waits until it is answered here again, and no desktop's word arms
+/// one meanwhile.
+#[test]
+fn answers_that_cannot_be_read_are_set_aside_and_every_line_waits_to_be_answered_again() {
+    let not_text: &[u8] = b"{ \"persona_hosts_mine\": [\xff";
+    let off_its_shape: &[u8] = b"{ \"persona_hosts_mine\": 5 }";
+    for damaged in [
+        b"{ \"persona_hosts_mine\": [".as_slice(),
+        b"",
+        not_text,
+        off_its_shape,
+    ] {
+        let root = tempfile::tempdir().expect("a project");
+        let desktop = tempfile::tempdir().expect("a desktop");
+        allow_all(desktop.path(), &shown(desktop.path(), SENTRY)).expect("kept");
+        let said = said_by(desktop.path(), SENTRY);
+        let none = Vec::<String>::new();
+        press(root.path(), SENTRY, "sentry-read", Press::Allow);
+        press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+        std::fs::write(super::local::path(root.path()), damaged).expect("damaged");
+
+        // A chat start's own write, which answers nothing.
+        super::local::count(root.path(), super::local::Started::Sandboxed).expect("counted");
+        assert_eq!(set_aside(root.path()), [damaged.to_vec()], "kept as it was");
+        for tool in ["sentry-read", "sentry-write"] {
+            assert_eq!(state_of(root.path(), SENTRY, tool), LineState::Waiting);
+        }
+        assert_eq!(here(root.path(), SENTRY), Armed::default());
+        assert_eq!(on_the_runner(root.path(), SENTRY, &said), none);
+
+        // One line answered again is as answered, and the other still waits.
+        press(root.path(), SENTRY, "sentry-read", Press::Allow);
+        assert_eq!(here(root.path(), SENTRY), arms(&[], &["sentry-read"]));
+        assert_eq!(
+            on_the_runner(root.path(), SENTRY, &said),
+            ["sentry-read"],
+            "the line refused before is not armed by a desktop's word"
+        );
+        assert_eq!(set_aside(root.path()).len(), 1, "set aside once");
+    }
+}
+
+/// #10239: a second damaged file is set aside beside the first, never over it.
+#[test]
+fn a_file_set_aside_is_never_written_over() {
+    let root = tempfile::tempdir().expect("a project");
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    for damaged in ["first", "second", "third"] {
+        std::fs::write(super::local::path(root.path()), damaged).expect("damaged");
+        press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    }
+    let mut kept = set_aside(root.path());
+    kept.sort();
+    assert_eq!(
+        kept,
+        [b"first".to_vec(), b"second".to_vec(), b"third".to_vec()]
+    );
+}
+
 #[test]
 fn the_persona_becoming_the_default_has_every_line_wait_again() {
     let root = tempfile::tempdir().expect("a project");
