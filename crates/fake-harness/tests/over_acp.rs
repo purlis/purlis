@@ -811,6 +811,30 @@ fn a_reply_with_events_dropped_from_it_is_withheld_in_the_turn_record_and_the_ne
 }
 
 #[test]
+fn a_reply_with_a_hole_in_it_is_withheld_though_its_turn_began_and_ended_unbroken() {
+    let dir = tempfile::tempdir().expect("a worktree");
+    let (chat, events) = start(dir.path(), &[]);
+    let mut turns = Turns::default();
+    // Nobody reads until a thousand pieces are lost, and the turn goes on until all that was
+    // kept is read, so its end is heard: only the count says that the reply has a hole.
+    let working = prompt_aside(
+        &chat,
+        &format!("chunks and wait {}", acp::EVENTS_HELD + 1000),
+    );
+    let started = std::time::Instant::now();
+    while chat.events_dropped() < 1000 {
+        assert!(started.elapsed() < PATIENCE, "the events were dropped");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    while let Ok(heard) = events.heard_within(Duration::from_millis(200)) {
+        turns.heard_over_acp(7, "run-a", 1, &heard);
+    }
+    chat.cancel();
+    assert_eq!(ended(&working), Ok(Stop::Cancelled));
+    assert_eq!(fed_to_the_turns_end(&mut turns, &events), [Kind::Withheld]);
+}
+
+#[test]
 fn an_agent_whose_descendant_holds_its_stdout_is_still_ended_in_time() {
     // Ending the agent's group cannot end a process that left it, and that process can keep
     // the pipe open: the handshake's timeout must not wait for its end.
