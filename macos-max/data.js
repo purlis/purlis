@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797949791111,
+  "lastUpdate": 1797952643775,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -43352,6 +43352,126 @@ window.BENCHMARK_DATA = {
             "value": 126,
             "unit": "ms",
             "extra": "median of 10 switches: 131, 125, 125, 126, 125, 111, 134, 126, 127, 129 ms; worst 134 ms; commit c073ed1154d60b5ca356d0288eb73b7b887530e1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d41f265be5f8c2d9d97a7992842558111feef1dc",
+          "message": "Each press and each start decides a persona's tools by line (#10208) (#10227)\n\n* Tests: a start's lines by their answer here, the one Allow under a hosts lock, an unlisted line's row\n\nA start from a desktop decides each tool line by its answer on this machine\nfirst. The one Allow under a policy that locks the hosts leaves their kept\nAllow. A kept answer for a line that is not listed now has a row in the\nAllowed list, revoked by the line's name.\n\nRefs #10208\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* A start from a desktop decides a persona's tools one line at a time\n\nA line answered on the machine that starts the chat keeps that answer. One\nwith no answer there is armed where the desktop's word names it. Both words a\nstart carries are taken from one read of what is allowed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* The Notice's Allow, Always and Undo carry the lines they are of\n\nThe one Allow sends back what waited as it was shown, the hosts and each tool\nline by its digest, and allows those alone. Always allows the line it wrote.\nUndo takes its line out and every other line keeps its own answer. Hosts a\npolicy locks out keep their Allow as it was kept.\n\nCloses #10208\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* Revoke by name, and the Allowed list shows answers kept for unlisted lines\n\nRevoke takes back the answer kept for a persona's tool line by the line's\nname, listed now or not. The Allowed list shows each such answer with Remove.\nRecords the per-line rules as an amendment to ADR 0067.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* Tests: a start's lines without a forge's CLI, and an unlisted line by a persona the file does not list\n\nA forge's CLI takes no value from a vault whatever is allowed (ADR 0128), and\nmode = \"off\" keeps a persona's lines listed, so both tests set up what they\nare about. The changelog and the amendment name the same cases.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* Tests: a kept refusal, a line undone and written again, hosts allowed before lines\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n* A refusal is of its line for good, and Undo takes back its line's Allow\n\nA Refuse is kept while its line is not listed as it was. A desktop's word is\ntaken where the answers kept here read. The same line written again after an\nUndo waits. A press on tool lines under a policy that locks the hosts leaves\nthe hosts' Allow as kept, in the shape before lines too.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEJ4SZX09DF19A4FTGQZQW6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T13:19:16Z",
+          "tree_id": "25939fc10cd3f6f224b5ac3a68bf17c07d85378a",
+          "url": "https://github.com/purlis/purlis/commit/d41f265be5f8c2d9d97a7992842558111feef1dc"
+        },
+        "date": 1797952625405,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 42, 37, 40, 42, 41, 42, 39, 42 ms; worst 46 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 43, 41, 46, 41, 43, 44, 43, 42, 44 ms; worst 56 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 51, 48, 52, 66, 51, 47, 51, 53, 51 ms; worst 66 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 49, 50, 48, 50, 59, 50, 51, 50, 49 ms; worst 59 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 70, 40, 39, 41, 34, 40, 37, 47, 38 ms; worst 70 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 310, 309, 304, 321, 306, 313, 307, 324, 303, 319 ms; worst 324 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 49, 44, 55, 37, 45, 41, 44, 41, 49 ms; worst 55 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 129, 122, 124, 128, 113, 129, 129, 139, 136 ms; worst 139 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 38, 40, 41, 45, 40, 43, 43, 41, 43 ms; worst 45 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 40, 39, 39, 37, 37, 38, 40, 38, 39 ms; worst 40 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 41, 44, 40, 44, 41, 43, 40, 43 ms; worst 44 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 35, 41, 39, 44, 42, 41, 43, 45, 41 ms; worst 45 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 37, 48, 40, 43, 39, 41, 38, 48, 37 ms; worst 48 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 269, 265, 268, 258, 282, 258, 264, 260, 263, 285 ms; worst 285 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 42, 47, 41, 51, 68, 51, 67, 45, 66 ms; worst 68 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 121,
+            "unit": "ms",
+            "extra": "median of 10 switches: 115, 113, 117, 120, 128, 128, 127, 124, 122, 113 ms; worst 128 ms; commit d41f265be5f8c2d9d97a7992842558111feef1dc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
