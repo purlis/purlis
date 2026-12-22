@@ -830,6 +830,7 @@ impl Turns {
         };
         if heard.dropped != ring.events_dropped {
             ring.events_dropped = heard.dropped;
+            self.missed(chat, run);
         }
         self.heard_over_acp_as(chat, run, at, &heard.event, Known::now());
     }
