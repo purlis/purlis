@@ -1157,11 +1157,9 @@ fn signed_in_before(config_root: &Path, pool: &Pool, stands: &Stands<'_>) -> Vec
 fn noted_sign_ins(
     config_root: &Path,
     mut kept: Kept,
-    mut profiles: Vec<String>,
+    profiles: Vec<String>,
     locked: &runners::Locked,
 ) -> Kept {
-    // TEMPORARY, to see the tests of #10174 fail: the next commit takes it out.
-    profiles.clear();
     if profiles.is_empty() {
         return kept;
     }

@@ -25,8 +25,8 @@ which profiles. A profile was then found signed out, with nothing saying why.
 4. **The window says it, before and after.** The two presses name the profiles signed in there
    now. After any of these, a Notice names the pool and its profiles. A name goes as the profile is
    signed in or out on the pool, as the new runner answers that it is signed in or cannot tell (a
-   chat on it starts then), or as a drain
-   carries its sign-in there: only the names that runner could have brought.
+   chat on it starts then), or as a drain carries its sign-in there: only the names that runner
+   could have brought.
 5. **A drain that carries nothing leaves the names.** Where a chat ran without the sandbox, the
    users differ or Docker failed, the old runner goes with its sign-ins, and before this only the
    log said so. The names stay with the new runner until each profile is signed in there.
