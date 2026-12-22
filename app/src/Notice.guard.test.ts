@@ -812,12 +812,13 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: "the reference picker saying it found no chat, inside its menu",
   },
   "settings/pools.tsx": {
-    count: 2,
+    count: 3,
     why:
       ACTION +
       ". The Pools group's read refusing (#2679), in the core's words: the group is read again " +
       "as it comes on screen, and This is my own refused on its row (#4071), which the switch " +
-      "pressed again retries. A runner whose key changed has a Notice of its own",
+      "pressed again retries. A runner whose key changed has a Notice of its own. And where " +
+      "a change of a pool's runner has got to (#10241), while it runs: how it ended is a Notice",
   },
   "phone/AskPage.tsx": {
     count: 7,
