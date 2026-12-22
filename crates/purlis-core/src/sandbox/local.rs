@@ -927,12 +927,12 @@ const MOST_NAMES_TRIED: u32 = 100;
 /// **A file set aside**, as its name says: `<file's name>.unread-<seconds since 1970>`, with `-2`,
 /// `-3` … after it where that second had one already. Ordered oldest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct SetAside {
+struct Aside {
     at: u64,
     nth: u32,
 }
 
-impl SetAside {
+impl Aside {
     fn of(name: &str) -> Option<Self> {
         let (at, nth) = name.split_once('-').unwrap_or((name, "1"));
         Some(Self {
@@ -958,7 +958,7 @@ fn set_aside_prefix(file: &Path) -> String {
 }
 
 /// Every file set aside beside `file`, oldest first.
-fn all_set_aside(file: &Path) -> io::Result<Vec<SetAside>> {
+fn all_set_aside(file: &Path) -> io::Result<Vec<Aside>> {
     let before = set_aside_prefix(file);
     let beside = match std::fs::read_dir(file.parent().unwrap_or(Path::new("."))) {
         Ok(beside) => beside,
@@ -971,7 +971,7 @@ fn all_set_aside(file: &Path) -> io::Result<Vec<SetAside>> {
         found.extend(
             name.to_string_lossy()
                 .strip_prefix(&before)
-                .and_then(SetAside::of),
+                .and_then(Aside::of),
         );
     }
     found.sort_unstable();
@@ -1004,14 +1004,14 @@ fn start_again(dir: &Path, file: &Path, mut held: OnDisk) -> io::Result<PathBuf>
         .map_or(0, |since| since.as_secs());
     // After every one there is, so the newest is the last by name though the clock went back.
     let first = match all_set_aside(file)?.pop() {
-        Some(newest) if newest.at >= now => SetAside {
+        Some(newest) if newest.at >= now => Aside {
             nth: newest.nth.saturating_add(1),
             ..newest
         },
-        _ => SetAside { at: now, nth: 1 },
+        _ => Aside { at: now, nth: 1 },
     };
     for more in 0..MOST_NAMES_TRIED {
-        let name = SetAside {
+        let name = Aside {
             nth: first.nth.saturating_add(more),
             ..first
         }
