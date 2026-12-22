@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797975213300,
+  "lastUpdate": 1797975586008,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84042,6 +84042,48 @@ window.BENCHMARK_DATA = {
             "value": 102.793093,
             "unit": "ms",
             "extra": "median of 5 runs: 102.126, 102.616, 102.793, 103.443, 103.465 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a4df740b51c608ab8072284b0642b9a8b33fcf3b",
+          "message": "Your theme over Settings: no flash on entry, a hover preview kept, and a dialog wait that says it waits (#10250) (#10255)\n\n* Your theme over Settings: drawn at once, kept under a hover preview, and a dialog wait that says it waits (#10250)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFA7YZ9YZHXFMREDJ5B94TP\nPurlis-Persona: steward\n\n* Review round on #10250: the wait line leaves Esc to what is under it, and your theme read ahead moves no watch\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFA7YZ9YZHXFMREDJ5B94TP\nPurlis-Persona: steward\n\n* Docs: only the lines #10250 changes\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFA7YZ9YZHXFMREDJ5B94TP\nPurlis-Persona: steward\n\n* Format\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFA7YZ9YZHXFMREDJ5B94TP\nPurlis-Persona: steward\n\n* Baselines for the line that says Settings waits (#10250)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFA7YZ9YZHXFMREDJ5B94TP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T20:56:22Z",
+          "tree_id": "d7d51e140062c7c34bc1e788d6bda6c8e7c1e2f9",
+          "url": "https://github.com/purlis/purlis/commit/a4df740b51c608ab8072284b0642b9a8b33fcf3b"
+        },
+        "date": 1797975566865,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3123935,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.306, 0.307, 0.312, 0.330, 0.334 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.705685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.246, 16.618, 16.706, 16.738, 16.777 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.95452599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.353, 101.811, 101.955, 102.190, 102.381 ms"
           }
         ]
       }
