@@ -4040,6 +4040,86 @@ fn a_chats_read_here_folder_stays_while_it_starts_again_in_its_place_and_goes_as
     assert!(becomes(|| !old.exists() && !new.exists()), "they stayed");
 }
 
+/// #9961: a chat put back under its id while its close is still seeing to its files keeps the folder
+/// its new start made: the close takes the ones that were there as it was decided.
+#[cfg(unix)]
+#[test]
+fn a_read_here_folder_made_after_a_close_was_decided_is_not_taken_by_that_close() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let (planes, _told) = planes_telling();
+    let plane = planes.open(&root);
+    let held = planes.held(&plane).expect("it is held");
+    assert!(held.hooks().socket().is_some(), "its hooks are heard");
+    let session = held
+        .chats()
+        .start(&one_chat_on("/bin/cat").chats[0], STARTING)
+        .expect("the chat starts");
+    let id = held.chats().id_of(session).expect("its id");
+    let spool = crate::vaults::read_here_spool().expect("a spool");
+    let made = |key: &str| {
+        let key = purlis_core::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
+        purlis_core::secrets::readherespool::ready(&spool, held.root(), &id, &key).expect("made")
+    };
+    let old = made("7a");
+    let gate = crate::planes::tests_pause::hold_the_files_of_a_close(held.root());
+    let closing = {
+        let held = Arc::clone(&held);
+        std::thread::spawn(move || held.close_chat(session))
+    };
+    gate.reached();
+    let new = made("8b");
+    gate.open();
+    closing.join().expect("the close ends").expect("it closes");
+    assert!(becomes(|| !old.exists()), "the closed run's folder stayed");
+    assert!(new.is_dir(), "the new start's folder went with the old one");
+}
+
+/// #9961: a chat that ended while no app ran left its folder behind. As the project opens, one of a
+/// chat the reopen record does not hold goes, with its record; one made lately stays, since a start
+/// elsewhere may not be on the record yet.
+#[cfg(unix)]
+#[test]
+fn a_read_here_folder_of_a_chat_that_ended_while_no_app_ran_goes_as_the_project_opens() {
+    use purlis_core::secrets::readherespool;
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let (planes, _told) = planes_telling();
+    let plane = planes.open(&root);
+    let held = planes.held(&plane).expect("it is held");
+    let socket = held
+        .hooks()
+        .socket()
+        .expect("its hooks are heard")
+        .to_path_buf();
+    let keys = purlis_core::hookwire::spool::dir_for(&socket);
+    let spool = crate::vaults::read_here_spool().expect("a spool");
+    let made = |chat: &str| {
+        let key = purlis_core::skillspan::PromptSalt::of_key(&"7a".repeat(32)).expect("a key");
+        let folder = readherespool::ready(&spool, held.root(), chat, &key).expect("made");
+        readherespool::keep_started_as(&keys, &folder, Some("devops")).expect("kept");
+        folder
+    };
+    let (left, lately) = (
+        made("01J9CHAT000000000000000007"),
+        made("01J9CHAT000000000000000008"),
+    );
+    std::fs::File::open(&left)
+        .and_then(|folder| {
+            let days_ago = std::time::Duration::from_secs(3 * 24 * 60 * 60);
+            folder.set_modified(std::time::SystemTime::now() - days_ago)
+        })
+        .expect("aged");
+    held.hooks().drain_spool();
+    assert!(!left.exists(), "it was left behind");
+    assert!(lately.is_dir());
+    let name = |folder: &std::path::Path| folder.file_name().unwrap().to_str().unwrap().to_owned();
+    assert_eq!(
+        readherespool::started_as(&keys, &name(&left)),
+        readherespool::StartedAs::Unknown
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_curation_prompt_waits_for_a_harness_still_editing_lines_when_it_starts() {

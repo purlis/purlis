@@ -1372,3 +1372,80 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
         assert_eq!(before.spooling_reads_here(None), before);
     }
 }
+
+/// #9961: at the floor, what keeps a chat out of the other read-here folders is how Claude Code reads
+/// a glob, measured on the version purlis supports. A newer one, or one whose version does not read,
+/// is given no folder there, so its settings go on denying the whole spool; at the full sandbox, which
+/// allows no write there to begin with, it is given one. Binds the chat's ports.
+#[test]
+fn a_floor_chat_on_a_claude_code_newer_than_the_one_measured_is_given_no_read_here_folder() {
+    const SUPPORTED: &str = include_str!("../../../../tests/fixtures/harness-versions/claude.txt");
+    for (level, manifest, version, given) in [
+        (Level::Floor, "schema = 1\n", SUPPORTED, true),
+        (Level::Floor, "schema = 1\n", "9.9.9 (Claude Code)", false),
+        (Level::Full, PROJECT, "9.9.9 (Claude Code)", true),
+    ] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let base = dir.path().canonicalize().expect("resolved");
+        let (root, home) = (base.join("project"), base.join("home"));
+        for folder in [&root, &home] {
+            std::fs::create_dir_all(folder).expect("a folder");
+        }
+        std::fs::write(root.join("charter.toml"), manifest).expect("the manifest");
+        let on_this_mac = Machine {
+            home: Some(home.clone()),
+            ..machine()
+        };
+        let decided = super::decide(
+            Harness::ClaudeCode,
+            &root,
+            &on_this_mac,
+            &|_| true,
+            None,
+            None,
+        );
+        let Ok(Some(super::Decided::Sandboxed(mut applied))) = decided else {
+            panic!("not sandboxed: {decided:?}");
+        };
+        assert_eq!(applied.level(), level);
+        applied.answered(version);
+        let spool = crate::hoststart::read_here_in(&home.join("Library/Application Support"));
+        let key = crate::skillspan::PromptSalt::of_key(&"7a".repeat(32)).expect("a key");
+        let own =
+            crate::secrets::readherespool::ready(&spool, &root, "01J9CHAT000000000000000007", &key)
+                .expect("made");
+        let super::Form::ClaudeCode(settings) = applied.form_in(Some(&root)) else {
+            panic!("compiled for Claude Code");
+        };
+        let confinement = applied.confine().expect("started").expect("a proxy");
+        let line = applied
+            .line(
+                super::Words {
+                    program: "claude".to_owned(),
+                    command: Vec::new(),
+                    armed: armed_with(&settings),
+                    charters: Vec::new(),
+                },
+                &super::At {
+                    cwd: Some(&root),
+                    hook_socket: None,
+                    read_here: Some(&own),
+                    confinement: Some(&confinement),
+                    no_opt_out: false,
+                    purlis: None,
+                },
+            )
+            .expect("a line");
+        let named = line
+            .env
+            .iter()
+            .any(|(key, _)| key == crate::hookwire::READ_HERE_ENV);
+        assert_eq!(named, given, "{level:?} {version}");
+        let name = own.file_name().expect("its name").to_string_lossy();
+        assert_eq!(
+            line.args.iter().any(|word| word.contains(&*name)),
+            given,
+            "{level:?} {version}: its settings"
+        );
+    }
+}

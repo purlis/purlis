@@ -455,3 +455,104 @@ fn the_record_of_a_chats_persona_goes_as_the_chat_ends_and_is_kept_nowhere_a_cha
     assert!(keep_started_as(&elsewhere, &project.eights, Some("devops")).is_err());
     assert!(!elsewhere.exists());
 }
+
+/// The folder says which start wrote a line, and so which persona it is authorised as: a line another
+/// chat signed with its own keys, put there, is that start's in no way, and is dropped and counted.
+#[test]
+fn a_line_another_chat_signed_as_itself_is_dropped_from_this_chats_folder_and_takes_no_persona() {
+    let project = project();
+    keep_started_as(&project.keys, &project.sevens, Some("devops")).unwrap();
+    keep_started_as(&project.keys, &project.eights, Some("writer")).unwrap();
+    append(&project.sevens, &project.eight, &read(8, &["TOKEN"])).unwrap();
+
+    let (heard, counted) = drained(&project);
+    assert_eq!((counted.claims, counted.rejected), (0, 1), "{heard:?}");
+    assert!(
+        matches!(&heard[..], [Heard::Rejected { chat, count: 1, .. }] if chat == SEVEN),
+        "{heard:?}"
+    );
+    assert_eq!(files_in(&project.sevens), 0);
+}
+
+#[test]
+fn folders_that_are_no_chats_are_emptied_over_a_few_reads_and_hold_up_no_chats_line() {
+    const JUNK: usize = 5_000;
+    let project = project();
+    for n in 0..JUNK {
+        let junk = project.project.join(format!("\u{e9}{n}"));
+        std::fs::create_dir(&junk).unwrap();
+        std::fs::write(junk.join("x"), b"").unwrap();
+    }
+    keep_started_as(&project.keys, &project.sevens, Some("devops")).unwrap();
+    append(&project.sevens, &project.seven, &read(7, &["TOKEN"])).unwrap();
+
+    let (heard, _) = drained(&project);
+    assert!(
+        heard
+            .iter()
+            .any(|item| matches!(item, Heard::Claim(claim, _) if *claim == read(7, &["TOKEN"]))),
+        "the first read has the chat's line"
+    );
+    for _ in 0..4 {
+        drained(&project);
+    }
+    assert_eq!(
+        files_in(&project.project),
+        2,
+        "the two chats' folders alone"
+    );
+}
+
+#[test]
+fn the_apps_own_folders_opened_to_others_are_shut_again_and_every_read_and_start_goes_on() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = project();
+    keep_started_as(&project.keys, &project.sevens, Some("devops")).unwrap();
+    for folder in [&project.spool, &project.project] {
+        append(&project.sevens, &project.seven, &read(7, &["TOKEN"])).unwrap();
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let read = drain(&project.project, &project.keys, &mut |_| {});
+        assert_eq!(read.map(|read| read.claims).ok(), Some(1), "{folder:?}");
+        assert_eq!(mode_of(folder), 0o700);
+
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ready(&project.spool, &project.root, EIGHT, &salt("9c")).expect("a later start's folder");
+        assert_eq!(mode_of(folder), 0o700);
+    }
+}
+
+/// Linux alone: macOS refuses such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_are_no_text_are_counted_and_taken_out_like_any_other_that_is_no_line() {
+    use std::os::unix::ffi::OsStrExt;
+    let project = project();
+    for n in 0..100_u8 {
+        let name = [0xff, b'a' + n % 26, b'a' + n / 26];
+        std::fs::write(project.sevens.join(std::ffi::OsStr::from_bytes(&name)), b"").unwrap();
+    }
+    let (_, counted) = drained(&project);
+    assert_eq!(counted.rejected, LOOKED_AT_IN_A_FOLDER);
+    drained(&project);
+    assert_eq!(files_in(&project.sevens), 0);
+
+    std::fs::write(
+        project.sevens.join(std::ffi::OsStr::from_bytes(&[0xff])),
+        b"",
+    )
+    .unwrap();
+    std::fs::create_dir(project.project.join(std::ffi::OsStr::from_bytes(&[0xfe]))).unwrap();
+    ended(&project.project, &project.keys, SEVEN, &mut |_| {}).unwrap();
+    assert!(!project.sevens.exists());
+    assert_eq!(files_in(&project.project), 1, "the other chat's alone");
+}
+
+#[test]
+fn a_tree_of_folders_however_deep_goes_with_its_chats_folder() {
+    let project = project();
+    let deep: PathBuf = (0..100).map(|_| "d").collect();
+    std::fs::create_dir_all(project.sevens.join(&deep)).unwrap();
+    std::fs::write(project.sevens.join(&deep).join("x"), b"x").unwrap();
+    ended(&project.project, &project.keys, SEVEN, &mut |_| {}).unwrap();
+    assert!(!project.sevens.exists());
+}
