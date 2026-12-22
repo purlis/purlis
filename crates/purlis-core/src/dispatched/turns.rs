@@ -19,7 +19,9 @@
 //!
 //! **Masked twice.** Each entry's text is masked with
 //! [`crate::secrets::forphone::masked_for_a_phone`] when it is kept and again when it is read,
-//! so a vault value read after the entry was kept is masked too. An entry the masks cannot vouch
+//! so a vault value read after the entry was kept is masked too. A read takes its page
+//! ([`Turns::take`]) while the caller holds the ledger, and masks it ([`Taken::masked`]) once the
+//! caller has let go of it, so masking holds nothing up. An entry the masks cannot vouch
 //! for is [`Kind::Withheld`], and the rest still reads.
 //!
 //! **Masked whole, then cut.** A text is masked before it is cut to [`ENTRY_MOST_BYTES`], so a
@@ -36,7 +38,8 @@
 //! once any value has been remembered since it was cut ([`crate::secrets::seen::generation`]).
 //!
 //! **Bounded.** At most [`ENTRIES_KEPT`] entries and [`BYTES_KEPT`] bytes of text per ring, the
-//! oldest dropped first; an entry's text at most [`ENTRY_MOST_BYTES`], cut with [`CUT_MARK`].
+//! oldest dropped first; an entry's text at most [`ENTRY_MOST_BYTES`], cut with [`CUT_MARK`]. A
+//! page at most [`PAGE_MOST_ENTRIES`] entries and [`PAGE_MOST_BYTES`] bytes of text.
 //!
 //! **Nothing prints its words.** No type here that holds a chat's text derives `Debug`: each
 //! says its shape and numbers, never its text.
@@ -51,6 +54,12 @@ pub const ENTRIES_KEPT: usize = 200;
 
 /// The most bytes of text a ring keeps, over all its entries.
 pub const BYTES_KEPT: usize = 256 * 1024;
+
+/// The most entries one page of a ring holds.
+pub const PAGE_MOST_ENTRIES: usize = 50;
+
+/// The most bytes of text one page of a ring holds, over all its entries.
+pub const PAGE_MOST_BYTES: usize = 64 * 1024;
 
 /// The most bytes of text one entry keeps, its [`CUT_MARK`] included.
 pub const ENTRY_MOST_BYTES: usize = 8 * 1024;
@@ -441,11 +450,79 @@ impl Ring {
     }
 }
 
+/// Which page of a ring is read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Page {
+    /// The newest entries.
+    #[default]
+    Newest,
+    /// The newest entries older than the one of this id.
+    Before(u64),
+    /// The oldest entries newer than the one of this id.
+    After(u64),
+}
+
+/// **A page taken from a ring and not yet masked for its read**: its words are reached only
+/// through [`Self::masked`].
+pub struct Taken {
+    /// Each entry, with the generation it was cut under where it was cut ([`Held::cut_under`]).
+    held: Vec<(Entry, Option<u64>)>,
+    older_held: bool,
+    from_start: bool,
+}
+
+impl fmt::Debug for Taken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Taken")
+            .field("entries", &self.held.len())
+            .field("older_held", &self.older_held)
+            .field("from_start", &self.from_start)
+            .finish()
+    }
+}
+
+impl Taken {
+    /// **The page, each entry masked again.** An entry that was cut is withheld once a value was
+    /// remembered since.
+    pub fn masked(self) -> Read {
+        self.masked_under(crate::secrets::seen::generation)
+    }
+
+    /// [`Self::masked`], as though `generation` answered how what is remembered stands. It is
+    /// asked after the entry is masked, so a value remembered while it was is newer than the cut.
+    fn masked_under(self, generation: impl Fn() -> u64) -> Read {
+        let earlier = self
+            .held
+            .first()
+            .filter(|_| self.older_held)
+            .map(|(entry, _)| entry.id);
+        Read {
+            entries: self
+                .held
+                .into_iter()
+                .map(|(entry, cut_under)| {
+                    let kind = entry.kind.masked();
+                    let vouched = cut_under.is_none_or(|under| under == generation());
+                    Entry {
+                        kind: if vouched { kind } else { Kind::Withheld },
+                        ..entry
+                    }
+                })
+                .collect(),
+            earlier,
+            from_start: self.from_start,
+        }
+    }
+}
+
 /// What a read of a ring answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Read {
     /// Oldest first, each masked again as it is read.
     pub entries: Vec<Entry>,
+    /// The id of the first of them, where the ring holds older ones: what to read
+    /// [`Page::Before`] for those.
+    pub earlier: Option<u64>,
     /// False where older entries were dropped at the bounds.
     pub from_start: bool,
 }
@@ -666,32 +743,71 @@ impl Turns {
         }
     }
 
-    /// **Chat `chat`'s ring for run `run`, each entry masked again**: none where it holds none
-    /// for that run. An entry that was cut is withheld once a value was remembered since.
-    pub fn read(&self, chat: u32, run: &str) -> Option<Read> {
+    /// **The page `page` of chat `chat`'s ring for run `run`**, to be masked once the caller has
+    /// let go of the ledger: none where it holds no ring for that run. At most
+    /// [`PAGE_MOST_ENTRIES`] entries and [`PAGE_MOST_BYTES`] bytes of text.
+    pub fn take(&self, chat: u32, run: &str, page: Page) -> Option<Taken> {
+        self.take_at_most(chat, run, page, PAGE_MOST_ENTRIES, PAGE_MOST_BYTES)
+    }
+
+    fn take_at_most(
+        &self,
+        chat: u32,
+        run: &str,
+        page: Page,
+        most_entries: usize,
+        most_bytes: usize,
+    ) -> Option<Taken> {
+        let ring = self.rings.get(&chat).filter(|ring| ring.run == run)?;
+        // Ids only go up in a ring, so its entries stand in their order.
+        let (from, to) = match page {
+            Page::Newest => (0, ring.held.len()),
+            Page::Before(id) => (0, ring.held.partition_point(|held| held.entry.id < id)),
+            Page::After(id) => (
+                ring.held.partition_point(|held| held.entry.id <= id),
+                ring.held.len(),
+            ),
+        };
+        let mut left = most_bytes;
+        let mut fits = |at: &usize| {
+            let bytes = ring.held[*at].entry.kind.clone().bytes();
+            let fits = bytes <= left;
+            left = left.saturating_sub(bytes);
+            fits
+        };
+        let (first, last) = if matches!(page, Page::After(_)) {
+            let taken = (from..to).take(most_entries).take_while(&mut fits).count();
+            (from, from + taken)
+        } else {
+            let taken = (from..to)
+                .rev()
+                .take(most_entries)
+                .take_while(&mut fits)
+                .count();
+            (to - taken, to)
+        };
+        Some(Taken {
+            held: ring
+                .held
+                .range(first..last)
+                .map(|held| (held.entry.clone(), held.cut_under))
+                .collect(),
+            older_held: first > 0,
+            from_start: !ring.dropped,
+        })
+    }
+
+    /// The whole of chat `chat`'s ring for run `run`, masked.
+    #[cfg(test)]
+    fn read(&self, chat: u32, run: &str) -> Option<Read> {
         self.read_under(chat, run, crate::secrets::seen::generation())
     }
 
     /// [`Self::read`], as though `generation` were what is remembered now.
+    #[cfg(test)]
     fn read_under(&self, chat: u32, run: &str, generation: u64) -> Option<Read> {
-        let ring = self.rings.get(&chat).filter(|ring| ring.run == run)?;
-        Some(Read {
-            entries: ring
-                .held
-                .iter()
-                .map(|held| Entry {
-                    id: held.entry.id,
-                    at: held.entry.at,
-                    turn: held.entry.turn,
-                    kind: if held.cut_under.is_some_and(|under| under != generation) {
-                        Kind::Withheld
-                    } else {
-                        held.entry.kind.clone().masked()
-                    },
-                })
-                .collect(),
-            from_start: !ring.dropped,
-        })
+        self.take_at_most(chat, run, Page::Newest, usize::MAX, usize::MAX)
+            .map(|taken| taken.masked_under(|| generation))
     }
 
     /// Chat `chat` has closed: its ring goes with it, and what is heard of it later is ignored.

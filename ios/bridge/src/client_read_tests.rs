@@ -4,7 +4,9 @@
 //! A paired phone's reads of a chat's report and changes (#10076), against the home's own end of
 //! the link, answered as `purlis-host`'s `of_phone_reads` answers them.
 
-use purlis_client_protocol::{DiffShown, FileChanged, Hunk, ReadOf, ReadShown, Reading, Reads};
+use purlis_client_protocol::{
+    DiffShown, EntryKind, EntryShown, FileChanged, Hunk, PageOf, ReadOf, ReadShown, Reading, Reads,
+};
 
 use super::*;
 
@@ -59,7 +61,7 @@ async fn a_chats_report_is_read_in_the_run_the_home_showed_and_handed_on_as_the_
     });
     let home = home_answering(&identity, home_end, 3, reading);
     carry(&client, &mut phone_end, connected(&client), linked).await;
-    let asked = client.read("c1".into(), "report".into());
+    let asked = client.read("c1".into(), "report".into(), None);
     let read = asked.read;
     let seen = carry(&client, &mut phone_end, asked.step, |seen| {
         answered(seen, read).is_some()
@@ -73,6 +75,7 @@ async fn a_chats_report_is_read_in_the_run_the_home_showed_and_handed_on_as_the_
             chat: "c1".into(),
             run: "r1".into(),
             what: Reads::Report,
+            page: None,
         },
         "the run is the one the home showed, never one the page names"
     );
@@ -125,7 +128,7 @@ async fn a_chats_changes_are_handed_on_with_each_files_hunks_as_the_page_draws_t
     });
     let home = home_answering(&identity, home_end, 3, reading);
     carry(&client, &mut phone_end, connected(&client), linked).await;
-    let asked = client.read("c1".into(), "changes".into());
+    let asked = client.read("c1".into(), "changes".into(), None);
     let read = asked.read;
     let seen = carry(&client, &mut phone_end, asked.step, |seen| {
         answered(seen, read).is_some()
@@ -211,7 +214,7 @@ async fn a_home_that_sends_no_reads_is_never_sent_one_and_the_page_says_to_open_
         io
     });
     carry(&client, &mut phone_end, connected(&client), linked).await;
-    let asked = client.read("c1".into(), "report".into());
+    let asked = client.read("c1".into(), "report".into(), None);
     assert!(
         asked.step.send.is_empty(),
         "a home at 1.1 does not know a read"
@@ -226,7 +229,7 @@ async fn a_home_that_sends_no_reads_is_never_sent_one_and_the_page_says_to_open_
 async fn a_read_with_no_link_or_of_a_chat_not_shown_is_answered_at_once_with_none() {
     let identity = Arc::new(home_identity());
     let client = client(&identity);
-    let unlinked = client.read("c1".into(), "report".into());
+    let unlinked = client.read("c1".into(), "report".into(), None);
     assert!(unlinked.step.send.is_empty());
     assert_eq!(answered(&unlinked.step.events, unlinked.read), Some(None));
 
@@ -241,10 +244,10 @@ async fn a_read_with_no_link_or_of_a_chat_not_shown_is_answered_at_once_with_non
         io
     });
     carry(&client, &mut phone_end, connected(&client), linked).await;
-    let elsewhere = client.read("c9".into(), "report".into());
+    let elsewhere = client.read("c9".into(), "report".into(), None);
     assert!(elsewhere.step.send.is_empty());
     assert_eq!(answered(&elsewhere.step.events, elsewhere.read), Some(None));
-    let unknown = client.read("c1".into(), "screen".into());
+    let unknown = client.read("c1".into(), "screen".into(), None);
     assert!(
         unknown.step.send.is_empty(),
         "the protocol has no read of a screen"
@@ -268,7 +271,7 @@ async fn a_read_the_home_does_not_answer_is_answered_with_none_once_its_link_goe
         io
     });
     carry(&client, &mut phone_end, connected(&client), linked).await;
-    let asked = client.read("c1".into(), "report".into());
+    let asked = client.read("c1".into(), "report".into(), None);
     assert!(!asked.step.send.is_empty(), "the read is sent");
     assert_eq!(answered(&asked.step.events, asked.read), None);
     let now = Instant::now();
@@ -283,4 +286,88 @@ async fn a_read_the_home_does_not_answer_is_answered_with_none_once_its_link_goe
         None,
         "a read is answered once"
     );
+}
+
+#[tokio::test]
+async fn a_page_of_a_chats_conversation_is_read_and_handed_on_as_the_page_reads_it() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let entry = |id, kind| EntryShown {
+        id,
+        at: 1_797_500_000 + id,
+        turn: Some(1),
+        kind,
+    };
+    let reading = Reading::Shown(ReadShown::Conversation {
+        entries: vec![
+            entry(
+                8,
+                EntryKind::Asked {
+                    text: "Fix the build.".into(),
+                },
+            ),
+            entry(9, EntryKind::Withheld {}),
+        ],
+        earlier: Some(8),
+        from_start: true,
+    });
+    let home = home_answering(&identity, home_end, 5, reading);
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let page = r#"{"before":10}"#.to_owned();
+    let asked = client.read("c1".into(), "conversation".into(), Some(page));
+    let read = asked.read;
+    let seen = carry(&client, &mut phone_end, asked.step, |seen| {
+        answered(seen, read).is_some()
+    })
+    .await;
+    drop(phone_end);
+    let read_of = home.await.unwrap();
+    assert_eq!(
+        (read_of.what, read_of.page),
+        (Reads::Conversation, Some(PageOf::Before(10)))
+    );
+    assert_eq!(
+        answered(&seen, read),
+        Some(Some(serde_json::json!({
+            "masked": true,
+            "shown": {
+                "entries": [
+                    { "id": 8, "at": 1_797_500_008, "turn": 1,
+                      "kind": { "asked": { "text": "Fix the build." } } },
+                    { "id": 9, "at": 1_797_500_009, "turn": 1, "kind": { "withheld": {} } }
+                ],
+                "earlier": 8,
+                "from_start": true
+            }
+        })))
+    );
+}
+
+#[tokio::test]
+async fn a_home_of_1_4_is_never_sent_a_read_of_a_conversation_which_would_end_its_link() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let _home = tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &home_identity, 4)
+            .await
+            .expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        io
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let asked = client.read("c1".into(), "conversation".into(), None);
+    assert!(asked.step.send.is_empty(), "nothing is sent");
+    assert_eq!(
+        answered(&asked.step.events, asked.read),
+        Some(Some(serde_json::json!({ "masked": false })))
+    );
+    for (what, page) in [("report", r#"{"before":10}"#), ("conversation", "10")] {
+        let asked = client.read("c1".into(), what.into(), Some(page.into()));
+        assert!(asked.step.send.is_empty(), "{what} has no page {page}");
+        assert_eq!(answered(&asked.step.events, asked.read), Some(None));
+    }
 }

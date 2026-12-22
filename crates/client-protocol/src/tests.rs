@@ -143,6 +143,15 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
         "open_on_your_computer",
         "too_large",
         "projects",
+        "conversation",
+        "sent",
+        "asked",
+        "ran",
+        "answered",
+        "task",
+        "withheld",
+        "before",
+        "after",
     ] {
         assert!(
             said.contains(&format!("{{\"{word}\":")),
@@ -469,4 +478,69 @@ fn an_ask_in_an_outcome_is_sent_as_the_phones_version_has_it() {
     };
     assert_eq!(at_1_3, Some(acted(without)));
     assert_eq!(acted(ask.clone()).known_at(4), Some(acted(ask)));
+}
+
+/// The recorded page of a conversation, as JSON.
+fn a_recorded_page() -> serde_json::Value {
+    RECORDED
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("JSON"))
+        .find(|value| value["read_answer"]["read"]["shown"]["conversation"]["earlier"].is_u64())
+        .expect("a recorded page")
+}
+
+/// A client leaves out an entry of a kind, or with a word, that a later home made up, and reads
+/// the rest.
+#[test]
+fn an_entry_of_a_kind_a_client_does_not_know_is_left_out_and_the_rest_still_reads() {
+    let known: FromHome = serde_json::from_value(a_recorded_page()).expect("a page");
+    let mut later = a_recorded_page();
+    let entries = later["read_answer"]["read"]["shown"]["conversation"]["entries"]
+        .as_array_mut()
+        .expect("entries");
+    entries.insert(
+        1,
+        json!({"id": 5, "at": 6, "kind": {"thought": {"text": "Hm."}}}),
+    );
+    entries.push(
+        json!({"id": 99, "at": 6, "kind": {"sent": {"text": "Hi", "by": "watch",
+        "state": "waiting"}}}),
+    );
+    entries[0]["read_aloud"] = true.into();
+
+    let read: FromHome = serde_json::from_value(later).expect("the page still reads");
+
+    assert_eq!(read, known);
+}
+
+/// A page is sent to a client of 1.5 whole, and nothing of it to one before.
+#[test]
+fn a_client_before_1_5_is_sent_nothing_of_a_conversation() {
+    let page: FromHome = serde_json::from_value(a_recorded_page()).expect("a page");
+
+    let at_1_4 = page.clone().known_at(4);
+
+    assert_eq!(
+        at_1_4,
+        Some(FromHome::ReadAnswer {
+            id: 13,
+            read: Box::new(Reading::OpenOnYourComputer {}),
+        })
+    );
+    assert_eq!(page.clone().known_at(5), Some(page));
+}
+
+/// A read before 1.5 names no page, and is written as it was.
+#[test]
+fn a_read_of_1_4_is_written_as_it_was() {
+    let read = ReadOf {
+        chat: "C".into(),
+        run: "R".into(),
+        what: Reads::Report,
+        page: None,
+    };
+    assert_eq!(
+        serde_json::to_value(read).unwrap(),
+        json!({"chat": "C", "run": "R", "what": "report"})
+    );
 }

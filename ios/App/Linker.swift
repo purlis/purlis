@@ -166,15 +166,15 @@ final class Linker {
         }
     }
 
-    /// **Reads `what` (`report` or `changes`) of the chat `chat`**: Rust names the run the
-    /// computer showed. The answer is the page's `Read`, or none where the computer did not
+    /// **Reads `what` (`report`, `changes` or `conversation`) of the chat `chat`**, and of a
+    /// conversation the page `page` names, in JSON: Rust names the run the computer showed. The answer is the page's `Read`, or none where the computer did not
     /// answer, which the page offers to try again. Rust answers every read, on the link or once
     /// it goes; one asked with no client is answered here.
-    func read(chat: String, what: String) async -> [String: Any]? {
+    func read(chat: String, what: String, page: String?) async -> [String: Any]? {
         guard let client else { return nil }
         return await withCheckedContinuation { continuation in
             MainActor.assumeIsolated {
-                let asked = client.read(chat: chat, what: what)
+                let asked = client.read(chat: chat, what: what, page: page)
                 reads[asked.read] = continuation
                 took(asked.step)
             }

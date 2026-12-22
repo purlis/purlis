@@ -15,12 +15,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use purlis_client_protocol::{
-    self as client, DiffShown, FileChanged, Hunk, ReadOf, ReadShown, Reading, Reads as ClientReads,
+    self as client, DiffShown, EntryKind, EntryShown, FileChanged, Hunk, PageOf, ReadOf, ReadShown,
+    Reading, Reads as ClientReads,
 };
 use purlis_session_protocol::asks::AskOutcome;
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    MarkForAPhone, PhoneDiff, PhoneMark, PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
+    MOST_PAGE_ENTRIES, MarkForAPhone, PhoneDiff, PhoneEntry, PhoneEntryKind, PhoneMark, PhonePage,
+    PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
 };
 use purlis_session_protocol::session::{Answer, Peer, ProgramKind, Pushed, Refusal};
 
@@ -411,6 +413,7 @@ impl Hosting {
             phones: false,
             delivers: false,
             reads: false,
+            converses: false,
             at_a_phone: true,
             marks: false,
         });
@@ -548,7 +551,17 @@ impl Hosting {
                 let what = match read.what {
                     ClientReads::Report => PhoneReads::Report,
                     ClientReads::Changes => PhoneReads::Changes,
+                    ClientReads::Conversation => PhoneReads::Conversation,
                 };
+                if read.page.is_some() && what != PhoneReads::Conversation {
+                    return Err(Reading::Refused {
+                        why: "only a conversation is read by the page".to_owned(),
+                    });
+                }
+                let page = read.page.map(|page| match page {
+                    PageOf::Before(id) => PhonePage::Before(id),
+                    PageOf::After(id) => PhonePage::After(id),
+                });
                 if state
                     .phone_reads
                     .at_work
@@ -565,14 +578,21 @@ impl Hosting {
                     .map(|held| held.links.keys().copied().collect())
                     .unwrap_or_default();
                 // The newest subscription first, as a message is handed (#9764).
-                let windows: Vec<(u64, tokio::sync::mpsc::Sender<Pushed>)> = state
+                let mut windows: Vec<(u64, bool, tokio::sync::mpsc::Sender<Pushed>)> = state
                     .subscribers
                     .iter()
                     .rev()
                     .filter(|one| one.reads && holders.contains(&one.link) && !one.told.is_closed())
-                    .map(|one| (one.link, one.told.clone()))
+                    .map(|one| (one.link, one.converses, one.told.clone()))
                     .collect();
-                for (link, told) in windows {
+                if what == PhoneReads::Conversation && !windows.is_empty() {
+                    windows.retain(|(_, converses, _)| *converses);
+                    // The window is there and too old to be asked: the conversation is in it.
+                    if windows.is_empty() {
+                        return Err(Reading::OpenOnYourComputer {});
+                    }
+                }
+                for (link, _, told) in windows {
                     let (question, answered) = state.phone_reads.ask(link);
                     let pushed = Pushed::ReadForAPhone(ReadForAPhone {
                         question,
@@ -582,6 +602,7 @@ impl Hosting {
                         run: read.run.clone(),
                         by: format!("{}:{device}", Scope::Phone.word()),
                         what,
+                        page,
                     });
                     if told.try_send(pushed).is_ok() {
                         *state
@@ -624,6 +645,11 @@ impl Hosting {
                 };
             }
         };
+        if let PhoneRead::Conversation { entries, .. } = &read
+            && entries.len() > MOST_PAGE_ENTRIES
+        {
+            return Reading::TooLarge {};
+        }
         // An answer of another kind than was asked shows nothing.
         if read_what(&read).is_some_and(|answered| answered != what) {
             return Reading::OpenOnYourComputer {};
@@ -641,7 +667,59 @@ fn read_what(read: &PhoneRead) -> Option<PhoneReads> {
     match read {
         PhoneRead::Report { .. } => Some(PhoneReads::Report),
         PhoneRead::Changes { .. } => Some(PhoneReads::Changes),
+        PhoneRead::Conversation { .. } => Some(PhoneReads::Conversation),
         PhoneRead::OpenOnYourComputer {} | PhoneRead::TooLarge {} | PhoneRead::Gone {} => None,
+    }
+}
+
+/// One entry of a conversation, in the client protocol's words.
+fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
+    EntryShown {
+        id: entry.id,
+        at: entry.at,
+        turn: entry.turn,
+        kind: match entry.kind {
+            PhoneEntryKind::Sent {
+                text,
+                from_a_phone,
+                act,
+                delivered,
+            } => EntryKind::Sent {
+                text,
+                by: if from_a_phone {
+                    client::SentBy::Phone
+                } else {
+                    client::SentBy::Purlis
+                },
+                act,
+                state: if delivered {
+                    client::Delivery::Delivered
+                } else {
+                    client::Delivery::Waiting
+                },
+            },
+            PhoneEntryKind::Asked { text } => EntryKind::Asked { text },
+            PhoneEntryKind::Ran { line, exit, failed } => EntryKind::Ran { line, exit, failed },
+            PhoneEntryKind::Answered { text } => EntryKind::Answered { text },
+            PhoneEntryKind::Ask {
+                ask,
+                title,
+                outcome,
+            } => EntryKind::Ask {
+                ask,
+                title,
+                outcome,
+            },
+            PhoneEntryKind::Task { chat, name, ended } => EntryKind::Task {
+                chat,
+                name,
+                ended: ended.map(|ended| client::TaskEnded {
+                    outcome: ended.outcome,
+                    says: ended.says,
+                }),
+            },
+            PhoneEntryKind::Withheld {} => EntryKind::Withheld {},
+        },
     }
 }
 
@@ -681,6 +759,15 @@ fn for_a_phone(read: PhoneRead) -> Reading {
                     },
                 })
                 .collect(),
+        }),
+        PhoneRead::Conversation {
+            entries,
+            earlier,
+            from_start,
+        } => Reading::Shown(ReadShown::Conversation {
+            entries: entries.into_iter().map(entry_for_a_phone).collect(),
+            earlier,
+            from_start,
         }),
         PhoneRead::OpenOnYourComputer {} => Reading::OpenOnYourComputer {},
         PhoneRead::TooLarge {} => Reading::TooLarge {},
