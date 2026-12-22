@@ -1836,8 +1836,9 @@ impl ForgeRoutes {
 
     /// When the oldest desktop start still opening its chat began, if one is: its route is live
     /// and no session holds it yet, or it kept only what it left out (#10047) and no session
-    /// holds that yet, or it is still reading the forge (#9833). A runner's route is never
-    /// committed to a session, so it is not one.
+    /// holds that yet, or it is still reading the forge (#9833). A runner's route is not one,
+    /// so no exit is kept for it: one put back asks its host once it is committed instead
+    /// ([`RouteGuard::commit_while_it_runs`]).
     /// `Some(None)` where one is a put-back chat's, which is older than every numbered start.
     fn oldest_pending(&self, sessions: &Sessions) -> Option<Option<u64>> {
         let committed: HashSet<&String> = sessions.of_run.values().collect();
@@ -2178,12 +2179,13 @@ impl ForgeRoutes {
                 armed: false,
                 unhanded: false,
                 began: None,
-                put_back: false,
+                put_back: true,
             });
         }
         let mut guard = self.guard_runner_of(peer, chat, run, sandbox, of).ok()??;
         guard.params = None;
         guard.unhanded = true;
+        guard.put_back = true;
         Some(guard)
     }
 
@@ -2435,11 +2437,20 @@ pub struct RouteGuard<'a> {
     /// its chat (#10047). `None` where it made no start of its own, or its program was running
     /// before it (a put-back chat's), so any exit kept for its session stops it.
     began: Option<u64>,
-    /// **A desktop chat put back from the session host** ([`ForgeRoutes::guard_reattached`]):
-    /// its program may have ended before this start began, with nothing pending to keep that
-    /// exit (#10201), so it is committed only once its host says the program still runs
-    /// ([`Self::commit_while_it_runs`]).
+    /// **A chat put back from the session host** ([`ForgeRoutes::guard_reattached`], and a
+    /// runner's, [`ForgeRoutes::guard_runner_reattached`]): its program may have ended before
+    /// this start began, with nothing pending to keep that exit (#10201), so its route is kept
+    /// only where its host says the program still runs ([`Self::commit_while_it_runs`]).
     put_back: bool,
+}
+
+/// **Why a put-back chat's route was not kept** ([`RouteGuard::commit_while_it_runs`], #10230).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotKept {
+    /// Its host says its program has ended: nothing is left to use a route.
+    ItsProgramEnded,
+    /// Its host could not say, so its program may run on, with no route.
+    ItsHostDidNotSay,
 }
 
 impl RouteGuard<'_> {
@@ -2458,27 +2469,52 @@ impl RouteGuard<'_> {
         self.unhanded && self.routes.is_live(&self.run)
     }
 
+    /// Whether the run has a live route now: made by this start, or held already.
+    pub fn holds_a_route(&self) -> bool {
+        self.routes.is_live(&self.run)
+    }
+
     /// [`Self::commit`], for a start that may be a put-back chat's: **its route is kept only
     /// where `runs` says its program still runs** (#10201). An exit that came before this start
     /// began, with no start pending then, was kept for none ([`ForgeRoutes::stop_session`]), so
-    /// nothing else stops a route made for a program already gone. `runs` is asked once the
-    /// route is held and before the commit, so an exit after the answer is kept for this start
-    /// and stops it at the commit. Where `runs` says the program has ended, or cannot say, the
-    /// run's route stops now and nothing is committed (fail closed). Any other start is
-    /// committed as [`Self::commit`] commits it, and `runs` is not asked. Answers `false` where
-    /// it stopped the route for want of that word, and `true` where it committed.
+    /// nothing else stops a route made for a program already gone.
+    ///
+    /// **`runs` is asked once the run is committed to `session`** (#10230), so no exit is missed:
+    /// one from before the commit is in the answer, and one after it finds the run by its
+    /// session and stops it there. That holds for a runner's route too, which no exit is kept
+    /// for, and for one this app already held. The commit also takes any exit kept for
+    /// `session`, so none is left for a later start.
+    ///
+    /// Where `runs` says the program has ended, or cannot say, the run's route stops now (fail
+    /// closed), and the log says which. Any other start is committed as [`Self::commit`] commits
+    /// it, and `runs` is not asked.
     pub fn commit_while_it_runs(
-        mut self,
+        self,
         session: u32,
         runs: impl FnOnce(u32) -> Option<bool>,
-    ) -> bool {
-        if self.put_back && runs(session) != Some(true) {
-            self.armed = false;
-            self.routes.stop(&self.run);
-            return false;
-        }
+    ) -> Result<(), NotKept> {
+        let (routes, run, put_back) = (self.routes, self.run.clone(), self.put_back);
+        let had_a_route = self.holds_a_route();
         self.commit(session);
-        true
+        if !put_back {
+            return Ok(());
+        }
+        let (why, said) = match runs(session) {
+            Some(true) => return Ok(()),
+            Some(false) => (
+                NotKept::ItsProgramEnded,
+                "its host says its program has ended",
+            ),
+            None => (
+                NotKept::ItsHostDidNotSay,
+                "its host did not say whether its program still runs",
+            ),
+        };
+        routes.stop(&run);
+        if had_a_route {
+            tracing::warn!("purlis: chat {session}, put back, keeps no forge route: {said}");
+        }
+        Err(why)
     }
 
     /// The chat is open as `session`: the route, or what its start left out where it made none
