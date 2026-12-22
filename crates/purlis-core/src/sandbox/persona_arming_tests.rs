@@ -177,7 +177,12 @@ fn a_chat_on_a_persona_the_project_declares_nothing_for_is_armed_with_nothing() 
 
 // ---- a kept state per tool line (#10138) ----------------------------------------------------
 
-use super::persona::{LineState, Press, allow_all, keep_line, line_waits};
+use super::persona::{LineState, Press, keep_line, line_waits};
+
+/// The person presses the one Allow of all that waits in `seen`.
+fn allow_all(root: &std::path::Path, seen: &super::persona::Shown) -> std::io::Result<()> {
+    super::persona::allow_all(root, seen, &seen.waits())
+}
 
 /// What a chat as devops at `root` is armed with under no lock, as a start judges it.
 fn here(root: &std::path::Path, text: &str) -> Armed {
@@ -576,6 +581,46 @@ fn the_one_allow_from_a_view_taken_before_a_refuse_keeps_the_refuse() {
     assert_eq!(
         here(root.path(), SENTRY),
         arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+}
+
+#[test]
+fn the_one_allow_is_of_the_lines_that_waited_when_it_was_shown() {
+    let root = tempfile::tempdir().expect("a project");
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    // The Notice asks about the hosts and the read line ...
+    let asked = shown(root.path(), SENTRY).waits();
+    assert_eq!(asked.len(), 2);
+    // ... the person takes their answer on the write line back in Settings ...
+    press(root.path(), SENTRY, "sentry-write", Press::Revoke);
+    // ... and then presses the Notice's one Allow.
+    super::persona::allow_all(root.path(), &shown(root.path(), SENTRY), &asked).expect("kept");
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    assert_eq!(
+        state_of(root.path(), SENTRY, "sentry-write"),
+        LineState::Waiting
+    );
+}
+
+#[test]
+fn the_one_allow_leaves_hosts_that_did_not_wait_when_it_was_shown_as_they_stand() {
+    use super::persona::{digest, keep_hosts};
+    let root = tempfile::tempdir().expect("a project");
+    let first = shown(root.path(), SENTRY);
+    let hosts = digest(&first.hosts, false);
+    keep_hosts(root.path(), &first, &hosts, true).expect("kept");
+    // The Notice asks about the two lines alone: the hosts are allowed ...
+    let asked = shown(root.path(), SENTRY).waits();
+    assert_eq!(asked.len(), 2);
+    // ... until the person takes that back in Settings, and then presses the one Allow.
+    keep_hosts(root.path(), &shown(root.path(), SENTRY), "", false).expect("kept");
+    super::persona::allow_all(root.path(), &shown(root.path(), SENTRY), &asked).expect("kept");
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&[], &["sentry-read", "sentry-write"])
     );
 }
 

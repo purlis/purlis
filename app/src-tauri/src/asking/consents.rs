@@ -296,6 +296,7 @@ fn persona_allow(
         AnswerPath::PersonaAllow {
             persona: one.persona.clone(),
             digest: one.digest.clone(),
+            waits: one.waits.clone().unwrap_or_default(),
         },
     );
     shown.risk = hosts
@@ -439,6 +440,7 @@ mod tests {
             hosts_digest: None,
             hosts_held: None,
             lines: None,
+            waits: Some(vec![format!("{name}-line")]),
         }
     }
 
@@ -477,6 +479,7 @@ mod tests {
             AnswerPath::PersonaAllow {
                 persona: "steward".to_owned(),
                 digest: "steward-digest".to_owned(),
+                waits: vec!["steward-line".to_owned()],
             }
         );
         assert_eq!(shown.risk, None);

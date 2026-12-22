@@ -1164,12 +1164,17 @@ fn a_persona_s_hosts_are_allowed_as_shown_listed_for_the_persona_and_revoked() {
     assert!(!shown.allowed);
     assert!(grants_of(root, &chats, &crate::chatbrowsers::ChatBrowsers::default()).is_empty());
 
+    let waits = shown.waits.clone().expect("its hosts wait");
+    // An Allow of nothing that waits allows nothing.
+    let none = allow_persona(root, "devops", &shown.digest, &[], &no_audit(), 7)
+        .expect_err("nothing asked about");
+    assert!(none.contains("changed after they were shown"), "{none}");
     // A digest that is not the list's as it stands allows nothing.
-    let stale = allow_persona(root, "devops", "not-what-stands", &no_audit(), 7)
+    let stale = allow_persona(root, "devops", "not-what-stands", &waits, &no_audit(), 7)
         .expect_err("changed since");
     assert!(stale.contains("changed after they were shown"), "{stale}");
     // An Allow that is not audited is no Allow.
-    assert!(allow_persona(root, "devops", &shown.digest, &no_audit(), 7).is_err());
+    assert!(allow_persona(root, "devops", &shown.digest, &waits, &no_audit(), 7).is_err());
     assert!(!state_of(root).persona_hosts[0].allowed);
 
     let heard = std::sync::Mutex::new(Vec::new());
@@ -1182,7 +1187,7 @@ fn a_persona_s_hosts_are_allowed_as_shown_listed_for_the_persona_and_revoked() {
         ));
         Ok(())
     };
-    allow_persona(root, "devops", &shown.digest, &audit, 42).expect("allowed");
+    allow_persona(root, "devops", &shown.digest, &waits, &audit, 42).expect("allowed");
     assert!(state_of(root).persona_hosts[0].allowed);
     let listed = grants_of(root, &chats, &crate::chatbrowsers::ChatBrowsers::default());
     assert_eq!(
@@ -1725,6 +1730,7 @@ fn settings_is_handed_each_personas_own_hosts() {
         hosts_digest: Some(digest.clone()),
         hosts_held: None,
         lines: None,
+        waits: (!allowed).then(|| vec![digest.clone()]),
     };
     assert_eq!(
         persona_hosts_of(root.path(), &plane, &none),
@@ -4182,10 +4188,10 @@ fn a_pool_tools_standing_allow_says_the_cautions_its_line_has_on_the_desktop() {
     );
 }
 
-/// #10138: the Notice's one Allow keeps a refused line refused, so its audit names only the
-/// hosts and the lines it allows.
+/// #10138: the Notice's one Allow is of what waited as it was drawn, so it leaves any other line
+/// as it stands, and its audit names only the hosts and the lines it allows.
 #[test]
-fn the_one_allow_is_audited_without_a_line_the_person_refused() {
+fn the_one_allow_is_kept_and_audited_for_the_lines_it_showed_waiting() {
     let project = tempfile::tempdir().expect("a project");
     let root = project.path();
     std::fs::write(
@@ -4223,7 +4229,19 @@ fn the_one_allow_is_audited_without_a_line_the_person_refused() {
     .expect("refused");
     heard.lock().unwrap().clear();
     let shown = state_of(root).persona_hosts[0].clone();
-    allow_persona(root, "devops", &shown.digest, &audit, 9).expect("allowed");
+    let waits = shown.waits.clone().expect("the hosts and the read line");
+    // Settings puts the write line back to waiting after the Notice was drawn.
+    press_line(
+        root,
+        "devops",
+        Some("sentry-write"),
+        "",
+        PersonaLinePress::Revoke,
+        &audit,
+    )
+    .expect("revoked");
+    heard.lock().unwrap().clear();
+    allow_persona(root, "devops", &shown.digest, &waits, &audit, 9).expect("allowed");
     let heard = heard.into_inner().unwrap();
     assert_eq!(heard.len(), 1, "{heard:?}");
     let (what, target) = &heard[0];
@@ -4232,7 +4250,7 @@ fn the_one_allow_is_audited_without_a_line_the_person_refused() {
     assert!(target.contains("sentry-read"), "{target}");
     assert!(
         !target.contains("sentry-write"),
-        "the refused line is not granted: {target}"
+        "a line it did not ask about is not granted: {target}"
     );
     let now = state_of(root).persona_hosts[0].clone();
     let state = now
@@ -4240,7 +4258,7 @@ fn the_one_allow_is_audited_without_a_line_the_person_refused() {
         .as_ref()
         .and_then(|lines| lines.iter().find(|line| line.name == "sentry-write"))
         .map(|line| line.state);
-    assert_eq!(state, Some(PersonaLineState::Refused));
+    assert_eq!(state, Some(PersonaLineState::Waiting));
 }
 
 /// #10139: one tool line of a persona is allowed on its own, audited as that line, listed as a

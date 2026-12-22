@@ -81,7 +81,12 @@ const PERSONA_ALLOW: Shown = {
   ],
   source: "persona-allow",
   chain: ["steward"],
-  answer: { via: "persona-allow", persona: "steward", digest: "steward-digest-2" },
+  answer: {
+    via: "persona-allow",
+    persona: "steward",
+    digest: "steward-digest-2",
+    waits: ["gh-line"],
+  },
 };
 
 /** `purlis profile sign-in --pool` waiting on the person's yes in the window (#6000). */

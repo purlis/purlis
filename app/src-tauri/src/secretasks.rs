@@ -617,6 +617,7 @@ fn run_grant_carried_out(
             && let Err(why) = crate::sandboxing::allow_shown(
                 held.root(),
                 &shown,
+                &written.asked,
                 &held.audit_then_record(network),
                 crate::sandboxing::now_secs(),
             )

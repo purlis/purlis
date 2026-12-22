@@ -591,7 +591,7 @@ fn always_under_a_lock_on_persona_tools_keeps_the_state_of_each_line_it_did_not_
             .find(|one| one.persona == "qa")
             .expect("declared")
     };
-    sandbox::persona::allow_all(root, &qa(root)).expect("allowed");
+    sandbox::persona::allow_all(root, &qa(root), &qa(root).waits()).expect("allowed");
     let locks = Locks::parse(
         r#"{"sandbox": {"persona-tools": false}}"#,
         Path::new("/etc/purlis/policy.json"),

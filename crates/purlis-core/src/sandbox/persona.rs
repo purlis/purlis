@@ -1061,20 +1061,26 @@ pub enum Press {
     Revoke,
 }
 
-/// **The Allow of everything `shown` shows** (#10138): its hosts and every tool line a chat
-/// would get, each bound to itself, but a line the person refused, which stays refused: one
-/// Allow never undoes a Refuse. What the arrival Notice's one Allow keeps, checked by
-/// [`shown_now`] first; never a chat's.
-pub fn allow_all(root: &Path, shown: &Shown) -> std::io::Result<()> {
-    let hosts = digest(&shown.hosts, shown.default);
+/// **The one Allow of what waited as it was shown** (#10138): of `asked`, the digests of the hosts
+/// and of each tool line that waited when the person was asked ([`Shown::waits`]), those that
+/// wait now, each bound to itself. Whatever else waits now, a line put back to waiting since
+/// among it, goes on waiting; a line the person refused stays refused; and hosts not among
+/// `asked`, or none of which a chat would reach here, keep the Allow kept for them as it is. What
+/// the arrival Notice's one Allow keeps, checked by [`shown_now`] first; never a chat's.
+pub fn allow_all(root: &Path, shown: &Shown, asked: &[String]) -> std::io::Result<()> {
+    let hosts = shown
+        .hosts_waiting()
+        .filter(|digest| asked.contains(digest));
     let waiting: Vec<super::local::PersonaLineKept> = shown
         .lines
         .iter()
-        .filter(|line| line.state == LineState::Waiting)
+        .filter(|line| line.state == LineState::Waiting && asked.contains(&line.digest))
         .map(|line| kept_line(&line.tool, shown.default, false))
         .collect();
     edit(root, &shown.persona, |now, lines| {
-        *now = (hosts, false);
+        if let Some(hosts) = hosts {
+            *now = (hosts, false);
+        }
         for line in waiting {
             // A state kept for the line as shown since, a Refuse above all, stands.
             if !lines
@@ -1086,6 +1092,16 @@ pub fn allow_all(root: &Path, shown: &Shown) -> std::io::Result<()> {
             }
         }
     })
+}
+
+/// **Has the Allow kept for `persona` in the shape of lines** (#10138), judged against its list as
+/// `text`, the project's file as just read, has it: what a write to that list asks first, so
+/// that the rest of the list keeps its own answers whatever the write changes.
+pub fn keep_by_line(root: &Path, text: &str, persona: &str) {
+    let said = super::Plane::of(Some(text)).said();
+    if let Some(policy) = said.policy.or(said.unset) {
+        arming(root, &policy.personas, persona, &Locks::of(root), true);
+    }
 }
 
 /// **Whether a press on `tool`'s line of `shown`'s persona would be kept** ([`keep_line`]):
@@ -1262,8 +1278,8 @@ pub struct Shown {
     /// Whether it is the project's default persona, so its hosts reach every chat that names
     /// no persona too: part of what an Allow is of.
     pub default: bool,
-    /// What an Allow of exactly this is bound to ([`digest_of`]): the token of the Allow of
-    /// everything shown, its hosts and every line ([`allow_all`]).
+    /// The digest of exactly this list ([`digest_of`]), whatever the state of each line: what
+    /// the one Allow checks first ([`shown_now`]). Which lines it is of is [`Self::waits`]'s.
     pub digest: String,
     /// Where the Allow of its hosts kept here stands (#10138): hosts keep one Allow.
     pub standing: Standing,
@@ -1304,6 +1320,28 @@ impl Shown {
                 .lines
                 .iter()
                 .all(|line| line.state != LineState::Waiting)
+    }
+
+    /// What an Allow of its hosts is bound to, where they wait for one: `None` where they are
+    /// allowed as they are, or a chat would reach none.
+    fn hosts_waiting(&self) -> Option<String> {
+        (!self.hosts.is_empty() && self.standing != Standing::Allowed)
+            .then(|| digest(&self.hosts, self.default))
+    }
+
+    /// **What of it waits for the person here, each by its digest**: its hosts ([`digest`]) and
+    /// each waiting tool line ([`line_digest`]). What an Allow of what is shown sends back, so it
+    /// is of these alone ([`allow_all`]).
+    pub fn waits(&self) -> Vec<String> {
+        self.hosts_waiting()
+            .into_iter()
+            .chain(
+                self.lines
+                    .iter()
+                    .filter(|line| line.state == LineState::Waiting)
+                    .map(|line| line.digest.clone()),
+            )
+            .collect()
     }
 
     /// **Whether the person here allowed every host and every line a chat would get**

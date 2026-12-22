@@ -3747,7 +3747,10 @@ fn a_personas_allow_waiting_on_this_machine_is_counted_until_it_is_allowed_or_pu
         panic!("one ask for devops: {asks:?}");
     };
     assert_eq!(ask.ask, "persona-allow:devops");
-    let AnswerPath::PersonaAllow { persona, digest } = &ask.answer else {
+    let AnswerPath::PersonaAllow {
+        persona, digest, ..
+    } = &ask.answer
+    else {
         panic!("answered as its Notice is: {:?}", ask.answer);
     };
     assert_eq!(persona, "devops");

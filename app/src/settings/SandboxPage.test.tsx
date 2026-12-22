@@ -770,6 +770,7 @@ describe("Settings › Project › Sandbox", () => {
             allowed: false,
             default: false,
             waiting: false,
+            waits: ["qa-hosts"],
           },
         ],
       }),
@@ -793,7 +794,12 @@ describe("Settings › Project › Sandbox", () => {
     // Settings has the same Allow as the project's notice: the same call, the same digest.
     await userEvent.click(within(page).getByRole("button", { name: "Allow for qa chats" }));
     await waitFor(() =>
-      expect(allowed).toContainEqual({ plane: PLANE, persona: "qa", digest: "d2" }),
+      expect(allowed).toContainEqual({
+        plane: PLANE,
+        persona: "qa",
+        digest: "d2",
+        waits: ["qa-hosts"],
+      }),
     );
     expect(
       await within(page).findByText(
