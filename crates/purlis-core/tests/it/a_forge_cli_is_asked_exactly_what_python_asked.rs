@@ -691,7 +691,7 @@ mod child {
             "groups/g/projects?per_page=100&page=1&include_subgroups=true&archived=false&with_shared=false",
             1,
             "",
-            "404 Group Not Found",
+            "glab: 404 Group Not Found (HTTP 404)",
         );
         neither.glab_api(
             "users/g/projects?per_page=100&page=1&archived=false",
