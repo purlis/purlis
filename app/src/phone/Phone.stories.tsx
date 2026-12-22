@@ -92,15 +92,13 @@ async function toChats(keys: Keys) {
 /** Back's words are whole: nothing cuts them, and the title starts after them (#10128). */
 async function expectBackWhole(back: HTMLElement) {
   const words = back.querySelector('[data-part="label"]');
-  const title = back.closest(".phone-head")?.querySelector(".phone-title");
+  const title = back.closest(".phone-head")?.querySelector<HTMLElement>(".phone-title");
   if (!words || !title) throw new Error("Back has no words, or its bar no title");
-  // Measured at one moment, since the screen may still be sliding in.
-  const said = words.getBoundingClientRect();
-  const button = back.getBoundingClientRect();
-  const named = title.getBoundingClientRect();
-  await expect(words.scrollWidth).toBeLessThanOrEqual(words.clientWidth + 1);
-  await expect(said.right).toBeLessThanOrEqual(button.right);
-  await expect(button.right).toBeLessThanOrEqual(named.left + 1);
+  // By layout, which the slide in moves nothing of: WebKit moves a box it is asked for twice.
+  for (const one of [words, back])
+    await expect(one.scrollWidth).toBeLessThanOrEqual(one.clientWidth + 1);
+  await expect(back.offsetParent).toBe(title.offsetParent);
+  await expect(back.offsetLeft + back.offsetWidth).toBeLessThanOrEqual(title.offsetLeft + 1);
 }
 
 /** Opens `name` from the list of chats by the keyboard, and waits for its heading to have it. */
