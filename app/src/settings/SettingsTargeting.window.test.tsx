@@ -19,7 +19,7 @@ import { forgetEntering } from "./entering";
 import { forgetGroups } from "./links";
 import { showSettings } from "./show";
 import type { Level } from "./groups";
-import { levelLabels, levelRadio, levelShown, levelWords } from "./levels.testkit";
+import { levelNames, levelRadio, levelShown, levelWords } from "./levels.testkit";
 
 /**
  * **Settings' target, made obvious and easy to change** (#9999, spec #9987 § Targeting): the
@@ -91,7 +91,7 @@ const SHAPE = { projects: 2, chats: 1, workspaces: 3 };
 const covering = () => screen.getByRole("region", { name: "Settings" });
 const cover = () => screen.queryByRole("region", { name: "Settings" });
 /** The level switcher's names, in order, and the level shown, by its id. */
-const labels = () => levelLabels(covering());
+const labels = () => levelNames(covering());
 const level = () => levelShown(covering());
 /** What the header says Settings edits. */
 const editing = () => within(covering()).getByTestId("settings-editing").textContent;

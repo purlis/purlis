@@ -571,9 +571,10 @@ refuses all four (`purlis/select-family`, an error).
   filter row holding the keyboard, and what is typed narrows it while ↑ and ↓ still move in it;
   the filter never names an option the typing has filtered out (D-2906-14).
 - **Named by what it holds, then its own name**, as React Aria names it: a settings row's select
-  by its row's label (`aria-labelledby`), one with no row by its `aria-label`. An unavailable
-  select with a reason (`tooltip`) stays in reach of the keyboard so its reason is heard, and
-  opens nothing.
+  by its row's label (`aria-labelledby`), one with no row by its `aria-label`, or by a hidden
+  element of its own where one stands (Settings' Workspace select, #10161: with an `aria-label`
+  the button names itself by its own id too). An unavailable select with a reason (`tooltip`)
+  stays in reach of the keyboard so its reason is heard, and opens nothing.
 - **Refused** (`error`, #3110, #3334): a select whose value the form will not take, or a
   combobox whose typed value is not allowed, draws the danger colour on its edge, inside the box
   as the text input's, and is marked `aria-invalid` and `data-invalid`. `error` says why in the

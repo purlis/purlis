@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { Segment, SegmentedControl } from "../ui/choice/Radio";
-import { levelLabels, levelRadio, levelShown, levelWords } from "./levels.testkit";
+import { levelNames, levelRadio, levelShown, levelWords } from "./levels.testkit";
 
 /** A level switcher as Settings draws it: levels whose names say what each edits. */
 function Switcher({ at }: { at: string }) {
@@ -45,7 +45,7 @@ describe("the level testkit", () => {
       </>,
     );
     expect(levelShown()).toBe("you");
-    expect(levelLabels()).toEqual(["You", "Project purlis", "Workspace ide"]);
+    expect(levelNames()).toEqual(["You", "Project purlis", "Workspace ide"]);
     expect(levelWords()).toEqual(["You", "Project", "Workspace"]);
   });
 

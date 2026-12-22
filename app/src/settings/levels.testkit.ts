@@ -5,7 +5,7 @@
  * **Settings' level switcher, as a window test reads it.** A level's name says what it edits
  * after the level ("Project purlis", "Workspace ide", #9999) while its segment draws the level
  * alone (#10161), so a test that asks which level is shown reads the level's id, the radio's
- * value, never its words. Only a test about the words themselves reads them: {@link levelLabels}
+ * value, never its words. Only a test about the words themselves reads them: {@link levelNames}
  * what each is called, {@link levelWords} what each draws. e2e has the same reader in
  * `e2e/settings.ts`.
  */
@@ -38,5 +38,5 @@ export const levelWords = (where?: HTMLElement): string[] =>
   );
 
 /** What each level is called, in order, as a screen reader says it. */
-export const levelLabels = (where?: HTMLElement): string[] =>
+export const levelNames = (where?: HTMLElement): string[] =>
   radios(where).map((one, at) => one.getAttribute("aria-label") ?? levelWords(where)[at] ?? "");

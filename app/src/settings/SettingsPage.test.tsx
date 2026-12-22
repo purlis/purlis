@@ -11,7 +11,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { drawnWith } from "../cascade.testkit";
 import { Field, SettingGroup, SettingRow, SettingsLayout, type LevelOffer } from "./components";
-import { levelLabels, levelWords } from "./levels.testkit";
+import { levelNames, levelWords } from "./levels.testkit";
 import { MenuItem } from "../ui/menu/Menu";
 import { hoverTipOf } from "../ui/tooltip/tooltip.testkit";
 import { SETTINGS_GROUPS, setGroupOpen, useFolds } from "./navGroups";
@@ -91,7 +91,7 @@ describe("the side column at its width (#10161)", () => {
     ]);
 
     expect(levelWords()).toEqual(["You", "Project", "Workspace"]);
-    expect(levelLabels()).toEqual([
+    expect(levelNames()).toEqual([
       "You",
       "Project a-project-with-a-long-name",
       "Workspace smart-ide",

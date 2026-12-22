@@ -206,10 +206,11 @@ export const ALongPageAtAShortWindow: Story = {
   },
 };
 
-/** **Over a project, at a laptop's width** (#10161): the default window's, 1280 px. */
+/** **Over a project, at a laptop's width** (#10161): 1160 px, where the page has its full 860 px
+ *  beside the side column, and the widest the stories' browser draws whole. */
 export const AtALaptopsWidth: Story = {
   beforeEach: overAProject,
-  render: () => <OverAProject width={1280} />,
+  render: () => <OverAProject width={1160} />,
   play: ({ canvasElement }) => keepsToItsWidths(canvasElement),
 };
 
