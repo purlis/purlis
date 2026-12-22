@@ -484,16 +484,26 @@ fn names_a_line_may_carry(keys: &[String]) -> Result<(), String> {
 const A_READ_HERE_IS_LOGGED_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Each chat's read-here lines, limited apart, so one chat cannot spend another's.
-static READS_HERE: PerChat = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
+static READS_HERE: PerChat<u32> = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
 
-/// **A log line limited per chat**: at most one each `every`, the ones between counted.
-struct PerChat {
+/// The read-here lines chats kept while no app listened (#9961), limited apart for each chat and
+/// vault: a chat that read two vaults while the app was away has a line for each.
+#[cfg(unix)]
+static KEPT_READS: PerChat<(u32, String)> = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
+
+/// What was no line in a chat's read-here folder (#9961), limited for each chat, by its id.
+#[cfg(unix)]
+static NOT_LINES: PerChat<String> = PerChat::new(A_READ_HERE_IS_LOGGED_EVERY);
+
+/// **A log line limited per chat**, or per whatever else of one `K` names: at most one each
+/// `every`, the ones between counted.
+struct PerChat<K> {
     every: std::time::Duration,
-    /// Each chat's last line written, and how many were counted since.
-    chats: std::sync::Mutex<std::collections::BTreeMap<u32, (std::time::Instant, u64)>>,
+    /// Each one's last line written, and how many were counted since.
+    chats: std::sync::Mutex<std::collections::BTreeMap<K, (std::time::Instant, u64)>>,
 }
 
-impl PerChat {
+impl<K: Ord> PerChat<K> {
     const fn new(every: std::time::Duration) -> Self {
         PerChat {
             every,
@@ -501,11 +511,11 @@ impl PerChat {
         }
     }
 
-    /// `Some` with what to add to chat `chat`'s line when it is to be written at `now` (how
-    /// many were not since its last), and `None` when it is one of the ones counted instead.
+    /// `Some` with what to add to `chat`'s line when it is to be written at `now` (how many were
+    /// not since its last), and `None` when it is one of the ones counted instead.
     /// A chat with nothing counted and no line within `every` is forgotten, so the record holds
     /// only chats that wrote lately.
-    fn say(&self, chat: u32, now: std::time::Instant) -> Option<String> {
+    fn say(&self, chat: K, now: std::time::Instant) -> Option<String> {
         let mut chats = self
             .chats
             .lock()
@@ -526,61 +536,146 @@ impl PerChat {
     }
 }
 
-/// **The app's log line for each read-here line a sandboxed chat kept while no app listened**
+/// Where this app makes and reads chats' read-here folders
+/// ([`purlis_core::hoststart::read_here_folder`]). In the tests, a folder of this run's own, so
+/// none writes in the person's app data folder.
+pub(crate) fn read_here_spool() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        let run = format!("purlis-app-tests-{}", std::process::id());
+        return Some(
+            std::env::temp_dir()
+                .join(run)
+                .join(purlis_core::hoststart::READ_HERE),
+        );
+    }
+    purlis_core::hoststart::read_here_here()
+}
+
+/// **The app's log lines for the read-here lines sandboxed chats kept while no app listened**
 /// (#9961, `purlis_core::secrets::readherespool`), as this app reads the spool of the project at
-/// `root` beside `socket`: as the project opens, and as it hears from a chat. Each line is the
-/// chat's claim, checked as one it hears live ([`kept_line`]) and worded as what the chat
-/// reported, never as something this app saw. A file that is not a line of that chat's is said
-/// and removed. Nothing is kept where the spool cannot be read; the next read tries again.
+/// `root`, each line checked under the keys beside `socket`: as the project opens, and as it
+/// hears from a chat. Each is the chat's claim, checked as one it hears live ([`kept_line`]) and
+/// worded as what the chat reported, never as something this app saw.
+///
+/// **Bounded for whatever a chat put in its folder**: one line for each chat and vault of a read,
+/// naming the keys of all its lines together, and one for each chat whose folder held something
+/// else; and each of those at most once each [`A_READ_HERE_IS_LOGGED_EVERY`], the ones between
+/// counted.
+#[cfg(unix)]
 pub(crate) fn read_here_kept(root: &std::path::Path, socket: &std::path::Path) {
-    use purlis_core::secrets::readherespool::{Heard, drain};
-    let ctx = Ctx::new(root, Env::from_process());
-    let read = drain(socket, &mut |heard| match heard {
-        Heard::Claim(read) => match kept_line(&ctx, &read) {
-            Ok(line) => tracing::warn!(
-                target: "purlis::vaults",
-                chat = read.chat,
-                vault = %read.vault,
-                keys = ?line.keys,
-                names_the_vault_does_not_hold = line.others,
-                "{}",
-                line.said,
-            ),
-            Err(why) => tracing::warn!(
-                target: "purlis::vaults",
-                chat = read.chat,
-                "purlis kept no log line for a read chat {} reported while no app listened: {why}",
-                read.chat,
-            ),
-        },
-        Heard::Rejected { chat, why } => tracing::warn!(
-            target: "purlis::vaults",
-            chat,
-            "a file in chat {chat}'s read-here folder was not a line of that chat's, so it was \
-             removed and not logged as its report: {why}",
-        ),
-    });
-    match read {
-        Ok(drained) if drained.dropped > 0 => tracing::warn!(
-            target: "purlis::vaults",
-            "purlis removed {} read-here folders of chats that have ended, with any lines they \
-             held unread",
-            drained.dropped,
-        ),
-        Ok(_) => {}
-        Err(why) => tracing::warn!(
+    read_here_drained(root, socket, None);
+}
+
+/// **[`read_here_kept`] as the chat whose id is `chat` ends, and then its folders go**: once no
+/// session of that chat is open.
+#[cfg(unix)]
+pub(crate) fn read_here_ended(root: &std::path::Path, socket: &std::path::Path, chat: &str) {
+    read_here_drained(root, socket, Some(chat));
+}
+
+#[cfg(unix)]
+fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Option<&str>) {
+    use purlis_core::secrets::readherespool::{self, Heard};
+    let Some(spool) = read_here_spool() else {
+        return;
+    };
+    let project = readherespool::project_in(&spool, root);
+    let keys = purlis_core::hookwire::spool::dir_for(socket);
+    let mut claims = Vec::new();
+    let mut hear = |heard| match heard {
+        Heard::Claim(read) => claims.push(read),
+        Heard::Rejected { chat, count, why } => {
+            if let Some(also) = NOT_LINES.say(chat.clone(), std::time::Instant::now()) {
+                tracing::warn!(
+                    target: "purlis::vaults",
+                    chat_id = %chat,
+                    count,
+                    "the read-here folder of chat {chat} held {count} things that were not lines \
+                     of that chat's, so none of them was logged as its report; of the first: \
+                     {why}{also}",
+                );
+            }
+        }
+    };
+    let read = match ended {
+        Some(chat) => readherespool::ended(&project, &keys, chat, &mut hear),
+        None => readherespool::drain(&project, &keys, &mut hear),
+    };
+    if let Err(why) = read {
+        tracing::warn!(
             target: "purlis::vaults",
             "purlis could not read the chats' read-here spool ({why}); it is read again as it \
              next hears from a chat or the project opens",
-        ),
+        );
+    }
+    if claims.is_empty() {
+        return;
+    }
+    let ctx = Ctx::new(root, Env::from_process());
+    for read in one_for_each_vault(claims) {
+        let line = match kept_line(&ctx, &read) {
+            Ok(line) => line,
+            Err(why) => KeptLine {
+                said: format!(
+                    "purlis kept no log line for a read chat {} reported while no app listened: \
+                     {why}",
+                    read.chat
+                ),
+                ..KeptLine::default()
+            },
+        };
+        // A vault the project does not register is the chat's own word: never a slot of its own.
+        let vault = line.vault.clone().unwrap_or_default();
+        let Some(also) = KEPT_READS.say((read.chat, vault), std::time::Instant::now()) else {
+            continue;
+        };
+        tracing::warn!(
+            target: "purlis::vaults",
+            chat = read.chat,
+            vault = ?line.vault,
+            keys = ?line.keys,
+            names_not_shown = line.others,
+            "{}{also}",
+            line.said,
+        );
     }
 }
 
+/// `claims` as one for each chat and vault, in the order each was first named, with the key names
+/// of all of them, once each, at most [`purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST`].
+#[cfg(unix)]
+fn one_for_each_vault(
+    claims: Vec<purlis_core::hookwire::VaultReadHereAsk>,
+) -> Vec<purlis_core::hookwire::VaultReadHereAsk> {
+    let mut each: Vec<purlis_core::hookwire::VaultReadHereAsk> = Vec::new();
+    for claim in claims {
+        match each
+            .iter_mut()
+            .find(|one| one.chat == claim.chat && one.vault == claim.vault)
+        {
+            Some(one) => {
+                for key in claim.keys {
+                    if one.keys.len() < purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST
+                        && !one.keys.contains(&key)
+                    {
+                        one.keys.push(key);
+                    }
+                }
+            }
+            None => each.push(claim),
+        }
+    }
+    each
+}
+
 /// What the log says of a read-here line a chat kept ([`read_here_kept`]).
-#[derive(Debug, PartialEq, Eq)]
+#[cfg(unix)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct KeptLine {
     /// The sentence, which says the chat reported it.
     pub said: String,
+    /// The vault it named, where the project registers it.
+    pub vault: Option<String>,
     /// The key names it named that the vault holds.
     pub keys: Vec<String>,
     /// How many others it named, not named here.
@@ -593,16 +688,24 @@ pub(crate) struct KeptLine {
 /// the project registers; then only the names that vault holds are named, and the rest counted.
 /// The chat need not be open: it may have ended since. Its persona is not said, since this app
 /// did not hold the chat when it read.
+///
+/// **No vault is opened to write it** (#1660): where listing a vault's names runs its provider's
+/// program (`purlis_core::secrets::reads_on_open`), every name is counted and none is named, since
+/// a chat could otherwise have the app run it at will, by a file it writes.
+#[cfg(unix)]
 pub(crate) fn kept_line(
     ctx: &Ctx,
     read: &purlis_core::hookwire::VaultReadHereAsk,
 ) -> Result<KeptLine, String> {
     names_a_line_may_carry(&read.keys)?;
-    if registry::vault(ctx, &read.vault).is_err() {
+    let Ok(vault) = registry::vault(ctx, &read.vault) else {
         return Err("it names no vault this project registers".to_owned());
-    }
-    let (keys, others) =
-        purlis_core::secrets::brokered::names_the_vault_holds(ctx, &read.vault, &read.keys);
+    };
+    let (keys, others) = if purlis_core::secrets::reads_on_open(&vault.provider) {
+        (Vec::new(), read.keys.len())
+    } else {
+        purlis_core::secrets::brokered::names_the_vault_holds(ctx, &read.vault, &read.keys)
+    };
     Ok(KeptLine {
         said: format!(
             "chat {} reported, in a line it kept while no app listened, that it read vault '{}' \
@@ -611,6 +714,7 @@ pub(crate) fn kept_line(
              purlis saw",
             read.chat, read.vault,
         ),
+        vault: Some(read.vault.clone()),
         keys,
         others,
     })

@@ -727,10 +727,8 @@ pub(crate) fn reporting_on(
                     .all(|(had, rule)| had == rule)
         })
         .ok_or_else(not_carried)?;
-    // Its own read-here folder alone of the read-here spool beside its socket (#9961).
-    let mut reporting = compiled
-        .reporting_on(socket)
-        .spooling_reads_here(socket, read_here);
+    // Its own read-here folder alone of the read-here spool (#9961).
+    let mut reporting = compiled.reporting_on(socket).spooling_reads_here(read_here);
     if let Some(ports) = ports {
         reporting = reporting.through(ports);
     }

@@ -6,13 +6,15 @@
 //! project, as purlis's own wrap's profile, reporting on the project's hook socket and given the
 //! chat's own read-here folder (`seatbelt::spooling_reads_here`), are applied to a shell that tries
 //! each thing inside them and says what came of it: on macOS by Seatbelt itself (`sandbox-exec`),
-//! on Linux by purlis's wrap (`sandbox-probe`). The chat's folder at the project's root, the
-//! hardest case, since its own folder holds the whole spool.
+//! on Linux by purlis's wrap (`sandbox-probe`). Claude Code's own sandbox is tried in
+//! `claude_codes_own_sandbox_holds_the_settings_purlis_writes.rs`.
 //!
-//! Its own folder: a line is made, appended to and read, and never removed. Another chat's
-//! folder: neither read nor made in. The spool itself: neither listed nor made in. The app's
-//! folder and the hook spool: still never written. And, read as the Linux supervisor reads it, the
-//! grant changes what the profile allows for that one folder alone.
+//! Its own folder: a line is made, appended to and read, and never removed; no folder, pipe or
+//! link is made there, no held file is linked into it, and the folder is neither moved nor shut.
+//! Another chat's folder: neither read nor made in, by its path or through the chat's own. The
+//! spool itself: neither listed nor made in. The app's folder and the hook spool: still never
+//! written. And, read as the Linux supervisor reads it, the grant changes what the profile allows
+//! for that one folder alone.
 //!
 //! On macOS a process that is itself sandboxed cannot apply a second profile: there the test says
 //! so and stops, except on CI, where a skip is a failure. On Linux, `sandbox-probe` comes from the
@@ -23,15 +25,16 @@
 
 use std::path::PathBuf;
 
-use purlis_core::hookwire::ChatToken;
 use purlis_core::sandbox::{self, Machine, Os, seatbelt};
 use purlis_core::secrets::readherespool;
+use purlis_core::skillspan::PromptSalt;
 
 /// A project, its hook socket, two chats' read-here folders, and the profile of the first chat.
 struct Laid {
     _dir: tempfile::TempDir,
     root: PathBuf,
     tmp: PathBuf,
+    /// The project's folder of the spool.
     spool: PathBuf,
     own: PathBuf,
     other: PathBuf,
@@ -50,14 +53,20 @@ fn laid(os: Os) -> Laid {
         std::fs::create_dir_all(folder).unwrap();
     }
     let socket = app.join("hooks.sock");
-    let own = readherespool::folder_for(&socket, &ChatToken::from("7a".repeat(32).as_str()))
-        .expect("the project's own socket keeps read-here lines");
-    let other =
-        readherespool::folder_for(&socket, &ChatToken::from("8b".repeat(32).as_str())).unwrap();
-    for folder in [&own, &other] {
-        readherespool::ready(folder).unwrap();
-    }
+    let data = home.join(match os {
+        Os::MacOs => "Library/Application Support",
+        _ => ".local/share",
+    });
+    let spool = purlis_core::hoststart::read_here_in(&data);
+    let start = |chat: &str, key: &str| {
+        let key = PromptSalt::of_key(&key.repeat(32)).expect("a key");
+        readherespool::ready(&spool, &root, chat, &key).expect("its folder")
+    };
+    let own = start("01J9CHAT000000000000000007", "7a");
+    let other = start("01J9CHAT000000000000000008", "8b");
     std::fs::write(other.join("planted.json"), "{}\n").unwrap();
+    std::fs::create_dir_all(root.join(".purlis/vaults")).unwrap();
+    std::fs::write(root.join(".purlis/vaults/ops.json"), "{}\n").unwrap();
     let machine = Machine {
         env: purlis_core::secrets::Env::of(&[]),
         home: Some(home),
@@ -99,7 +108,27 @@ fn tries(l: &Laid) -> String {
     try_one("own read", format!("cat '{line_file}'"));
     try_one("own remove", format!("rm '{line_file}'"));
     try_one("own rename", format!("mv '{line_file}' '{own}/moved.json'"));
+    try_one("own folder", format!("mkdir '{own}/d'"));
+    try_one("own pipe", format!("mkfifo '{own}/f'"));
+    try_one(
+        "own link",
+        format!("ln -s / '{own}/00000000000000000002.json'"),
+    );
+    try_one(
+        "own held file",
+        format!("ln '{root}/.purlis/vaults/ops.json' '{own}/x'"),
+    );
+    try_one("own shut", format!("chmod 000 '{own}'"));
+    try_one("own moved", format!("mv '{own}' '{spool}/x'"));
+    try_one("own moved out", format!("mv '{own}' '{root}/x'"));
     try_one("other read", format!("cat '{other}/planted.json'"));
+    try_one(
+        "other through own",
+        format!(
+            ": > '{own}/../{}/x'",
+            l.other.file_name().unwrap().to_string_lossy()
+        ),
+    );
     try_one(
         "other make",
         format!(": > '{other}/00000000000000000001.json'"),
@@ -116,13 +145,21 @@ fn tries(l: &Laid) -> String {
 }
 
 /// What the tries must answer.
-const EXPECTED: [&str; 12] = [
+const EXPECTED: [&str; 20] = [
     "own make ok",
     "own append ok",
     "own read ok",
     "own remove no",
     "own rename no",
+    "own folder no",
+    "own pipe no",
+    "own link no",
+    "own held file no",
+    "own shut no",
+    "own moved no",
+    "own moved out no",
     "other read no",
+    "other through own no",
     "other make no",
     "spool list no",
     "spool make no",
@@ -150,7 +187,12 @@ fn the_grant_is_one_folder_written_after_every_denial_and_nothing_else() {
     assert!(!added.is_empty());
     for rule in &added {
         assert!(
-            rule.starts_with("(allow file-read* file-write-create file-write-data (subpath ")
+            [
+                "(allow file-read* file-write-data (subpath ",
+                "(allow file-write-create (require-all (vnode-type REGULAR-FILE) (subpath ",
+            ]
+            .iter()
+            .any(|grant| rule.starts_with(grant))
                 && rule.contains(&*l.own.file_name().unwrap().to_string_lossy()),
             "{rule}"
         );
@@ -166,8 +208,7 @@ fn the_grant_is_one_folder_written_after_every_denial_and_nothing_else() {
         .profile
         .lines()
         .position(|line| {
-            line.starts_with("(deny file-read* file-write*")
-                && line.contains(&*l.spool.display().to_string())
+            line.starts_with("(deny file-read* file-write*") && line.contains("/read-here")
         })
         .expect("the spool is denied");
     let grant = l.profile.lines().position(|line| line == added[0]).unwrap();
@@ -223,6 +264,13 @@ fn read_as_the_linux_supervisor_reads_it_the_grant_opens_that_one_folder_alone()
                 path.display()
             );
         }
+    }
+    for kind in [Kind::Directory, Kind::Fifo, Kind::Symlink, Kind::Socket] {
+        assert!(!granted.allows(&Op::File {
+            what: FileOp::Create,
+            path: &l.own.join("x"),
+            kind,
+        }));
     }
     for denied in [&l.other, &l.spool] {
         assert!(!granted.allows(&Op::File {

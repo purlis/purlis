@@ -1835,6 +1835,7 @@ fn a_read_here_line_kept_while_no_app_listened_is_logged_as_the_chats_report_and
         "{}",
         line.said
     );
+    assert_eq!(line.vault.as_deref(), Some("files"));
     assert_eq!(line.keys, ["TOKEN"]);
     assert_eq!(line.others, 1);
     assert!(!line.said.contains("kept-value-9c1"));
@@ -1849,4 +1850,57 @@ fn a_read_here_line_kept_while_no_app_listened_is_logged_as_the_chats_report_and
     ] {
         assert!(kept_line(&ctx, &refused).is_err(), "{refused:?}");
     }
+}
+
+/// #9961: a file a chat writes never has the app run a vault's program (#1660): for a vault whose
+/// names only its program can list, the line counts the names and names none.
+#[test]
+fn a_kept_read_here_line_of_a_1password_vault_runs_no_program_and_counts_its_names() {
+    let (dir, ctx) = team(&[("OP_TEAM_TOKEN", TOKEN)]);
+    let ran = op_now(&dir, "exit 1");
+    let line = kept_line(
+        &ctx,
+        &purlis_core::hookwire::VaultReadHereAsk {
+            chat: 7,
+            vault: "team".to_owned(),
+            keys: vec!["DEPLOY".to_owned(), "_tok3nLike9q".to_owned()],
+        },
+    )
+    .expect("logged");
+    assert_eq!(line.vault.as_deref(), Some("team"));
+    assert!(line.keys.is_empty(), "{line:?}");
+    assert_eq!(line.others, 2);
+    assert!(!ran.exists(), "its program was run");
+}
+
+/// #9961: whatever number of lines a chat kept, a read of them writes one for each vault, naming
+/// the keys of all of them once, and no more than a line carries.
+#[test]
+fn the_read_here_lines_a_chat_kept_are_one_for_each_vault_with_the_keys_of_all_of_them() {
+    let read = |chat: u32, vault: &str, keys: &[&str]| purlis_core::hookwire::VaultReadHereAsk {
+        chat,
+        vault: vault.to_owned(),
+        keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+    };
+    assert_eq!(
+        one_for_each_vault(vec![
+            read(7, "files", &["A", "B"]),
+            read(7, "ops", &["A"]),
+            read(7, "files", &["B", "C"]),
+            read(8, "files", &["A"]),
+        ]),
+        [
+            read(7, "files", &["A", "B", "C"]),
+            read(7, "ops", &["A"]),
+            read(8, "files", &["A"]),
+        ]
+    );
+    let most = purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST;
+    let each: Vec<_> = (0..most + 5)
+        .map(|n| read(7, "files", &[&format!("KEY_{n}")]))
+        .collect();
+    let [one] = &one_for_each_vault(each)[..] else {
+        panic!("one line");
+    };
+    assert_eq!(one.keys.len(), most);
 }

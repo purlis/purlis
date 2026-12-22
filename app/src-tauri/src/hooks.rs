@@ -2682,6 +2682,7 @@ impl Hooks {
             watching_spools(move |chat| {
                 // And the chats' read-here lines, kept while no app listened (#9961): this
                 // app's log, not the event log, so read whoever holds that.
+                #[cfg(unix)]
                 crate::vaults::read_here_kept(&root, &socket);
                 let held = events
                     .lock()
@@ -3642,6 +3643,7 @@ impl Hooks {
         let Some(socket) = &self.socket else { return };
         // The chats' read-here lines, kept while no app listened (#9961), go to this app's log
         // wherever the event log is written, so they are read here either way.
+        #[cfg(unix)]
         crate::vaults::read_here_kept(self.plane.root(), socket);
         let events = self
             .events
@@ -3670,7 +3672,8 @@ impl Hooks {
         // What its sandbox refused again within the minute is told as it ends.
         tell_repeats(&self.throttle, &self.repeated, |t| t.repeats_of(chat));
         let Some(socket) = &self.socket else { return };
-        // Its read-here lines (#9961) before its spool keys go, which name its folder.
+        // Its read-here lines (#9961) before its spool keys go, which they are checked under.
+        #[cfg(unix)]
         crate::vaults::read_here_kept(self.plane.root(), socket);
         let events = self
             .events
@@ -3687,6 +3690,18 @@ impl Hooks {
                 chat,
             ),
         }
+    }
+
+    /// **No session of the chat whose id is `id` is open any more**, after [`Self::chat_ended`]: its
+    /// read-here folders go (#9961), and not before, since a chat started again in its own place
+    /// keeps its id and ends its old run while the new one goes on.
+    pub fn read_here_goes(&self, id: &str) {
+        #[cfg(unix)]
+        if let Some(socket) = &self.socket {
+            crate::vaults::read_here_ended(self.plane.root(), socket, id);
+        }
+        #[cfg(not(unix))]
+        let _ = id;
     }
 
     /// Stops listening and releases the socket. The plane on disk is untouched.

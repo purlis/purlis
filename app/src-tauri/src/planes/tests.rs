@@ -4000,6 +4000,46 @@ fn a_curation_prompt_is_typed_on_its_chat_s_start_as_one_paste_and_nothing_is_se
     held.close_chat(session).unwrap();
 }
 
+/// #9961: a chat's read-here folder lives while the chat does. Started again in its own place it
+/// keeps its id, and the old run's end takes no folder from the new one; closed, its folders go.
+#[cfg(unix)]
+#[test]
+fn a_chats_read_here_folder_stays_while_it_starts_again_in_its_place_and_goes_as_it_closes() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let (planes, _told) = planes_telling();
+    let plane = planes.open(&root);
+    let held = planes.held(&plane).expect("it is held");
+    assert!(held.hooks().socket().is_some(), "its hooks are heard");
+    let first = held
+        .chats()
+        .start(&one_chat_on("/bin/cat").chats[0], STARTING)
+        .expect("the chat starts");
+    let id = held.chats().id_of(first).expect("its id");
+    let spool = crate::vaults::read_here_spool().expect("a spool");
+    let made = |key: &str| {
+        let key = purlis_core::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
+        purlis_core::secrets::readherespool::ready(&spool, held.root(), &id, &key).expect("made")
+    };
+    let (old, new) = (made("7a"), made("8b"));
+
+    let again = held
+        .chats()
+        .start_ready_instead_of(
+            first,
+            &one_chat_on("/bin/cat").chats[0],
+            &crate::chats::tests::a_shell_ready(),
+            STARTING,
+        )
+        .expect("it starts again");
+    assert_eq!(held.chats().id_of(again).as_deref(), Some(id.as_str()));
+    held.in_its_place(first, again);
+    assert!(new.is_dir(), "the run that goes on keeps its folder");
+
+    held.close_chat(again).unwrap();
+    assert!(becomes(|| !old.exists() && !new.exists()), "they stayed");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_curation_prompt_waits_for_a_harness_still_editing_lines_when_it_starts() {

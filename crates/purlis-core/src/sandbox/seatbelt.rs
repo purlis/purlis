@@ -681,45 +681,20 @@ pub fn served(own: &mut Own, folder: &Path, ports: &[u16]) -> Result<(), &'stati
     Ok(())
 }
 
-/// **Every chat's read-here folders, beside the hook socket at `hook_socket`, neither read nor
-/// written** (#9961, [`crate::secrets::readherespool`]): one chat never lists, reads or writes
-/// another's. A chat's own folder is given back after it ([`spooling_reads_here`]). Nothing
-/// where the socket is not a project's own, where nothing is kept.
-fn read_here_denied(hook_socket: Option<&Path>) -> Option<Denial> {
-    Some(Denial {
-        class: super::Class::Integrity,
-        path: read_here_dir(hook_socket?)?,
-        access: Access::ReadWrite,
-        named: None,
-        reach: Reach::AndBelow,
-        any_case: false,
-    })
-}
-
-/// The read-here spool beside the hook socket at `socket`, where there is one: a unix socket's
-/// project alone keeps one ([`crate::secrets::readherespool::dir_for`]).
-#[cfg(unix)]
-pub(crate) fn read_here_dir(socket: &Path) -> Option<PathBuf> {
-    crate::secrets::readherespool::dir_for(socket)
-}
-
-/// Where there is no unix socket there is no read-here spool.
-#[cfg(not(unix))]
-pub(crate) fn read_here_dir(_socket: &Path) -> Option<PathBuf> {
-    None
-}
-
 /// **Gives a chat back its own read-here folder `folder`** (#9961,
-/// [`crate::secrets::readherespool`]), after every denial, the read-here spool's own included
-/// ([`read_here_denied`]): to read what is in it, make a file in it and write that file, under
-/// each name the kernel may give it. Never to remove, rename, link or change the mode of one, so
-/// a line once written stays for the app to read; Seatbelt cannot tell an append from a write,
-/// so a chat may still rewrite a line of its own, which only ever spoils its own claim. The one
-/// path this gives, and nothing else.
+/// [`crate::secrets::readherespool`]), after every denial, the whole read-here spool's among them
+/// (`sandbox::kept_by_purlis`): to read what is in it, make a plain file in it and write that
+/// file, under each name the kernel may give it. Never a folder, a link or a pipe in it, and never
+/// to remove, rename or change the mode of what is there, so a line once written stays for the
+/// app to read; Seatbelt cannot tell an append from a write, so a chat may still rewrite a line of
+/// its own, which only ever spoils its own claim. The one path this gives, and nothing else.
 pub fn spooling_reads_here(own: &mut Own, folder: &Path) -> Result<(), &'static str> {
     for name in kernel_strings(folder)? {
         own.after.push(format!(
-            "(allow file-read* file-write-create file-write-data (subpath {name}))"
+            "(allow file-read* file-write-data (subpath {name}))"
+        ));
+        own.after.push(format!(
+            "(allow file-write-create (require-all (vnode-type REGULAR-FILE) (subpath {name})))"
         ));
     }
     Ok(())
@@ -811,7 +786,6 @@ pub fn profile(
             any_case: false,
         });
     }
-    held.extend(read_here_denied(hook_socket));
     let denied = held.as_slice();
 
     let cwd_real = real(cwd);
@@ -1002,7 +976,6 @@ pub fn floor_profile(
             });
         }
     }
-    all.extend(read_here_denied(hook_socket));
     all.extend(held.iter().map(|path| Denial {
         class: super::Class::LaterCode,
         path: path.clone(),

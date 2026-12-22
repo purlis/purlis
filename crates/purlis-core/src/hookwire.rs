@@ -64,6 +64,11 @@ pub const CHAT_ID_ENV: &str = "PURLIS_CHAT_ULID";
 /// chat another chat's shell starts gets its own.
 pub const PROMPT_KEY_ENV: &str = "PURLIS_PROMPT_KEY";
 
+/// The sandboxed chat's own read-here folder (#9961, `secrets::readherespool`): where its
+/// `secret exec` keeps the line no app heard. Set by its start, with the one grant its sandbox
+/// has for that folder ([`crate::sandbox::Applied::line`]); absent where it has none.
+pub const READ_HERE_ENV: &str = "PURLIS_READ_HERE_DIR";
+
 /// Set to `1` in the environment of a chat the app actually started under a sandbox, and in no
 /// other (#1338, #1345). Read through [`crate::sandbox::chat_is_sandboxed`]. The app sets it at
 /// the launch, so a chat's own shell cannot claim it for the harness the hooks run under.
@@ -133,6 +138,7 @@ pub const NOT_INHERITED: &[&str] = &[
     CHAT_ID_ENV,
     crate::enforcement::ENV,
     PROMPT_KEY_ENV,
+    READ_HERE_ENV,
     crate::sandbox::tools::POOL_IMAGE_VAR,
     HARNESS_INTERNAL_ENV,
     crate::shellguard::SHELL_TAB_ENV,

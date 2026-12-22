@@ -1084,9 +1084,16 @@ fn glob_matches(glob: &str, path: &str) -> bool {
         } else if chars[at] == '*' {
             regex.push_str("[^/]*");
             at += 1;
-        } else if chars[at] == '[' || chars[at] == ']' {
-            regex.push(chars[at]);
-            at += 1;
+        } else if chars[at] == '[' {
+            // Claude Code writes a class as it stands, but for a backslash before a dot.
+            let end = at + rest.find(']').expect("a class that closes");
+            for &c in &chars[at..=end] {
+                if c == '.' {
+                    regex.push('\\');
+                }
+                regex.push(c);
+            }
+            at = end + 1;
         } else {
             regex.push_str(&regex::escape(&chars[at].to_string()));
             at += 1;
@@ -1197,96 +1204,147 @@ fn listed(settings: &claude::Settings, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// #9961: a Claude Code chat's own read-here folder is the one path of the read-here spool its
-/// commands read and write, and the whole spool is read by none of its commands nor its tools.
-/// Nothing else in its settings changes, and `denyWrite` gains nothing that would take the folder
-/// back.
+/// Whether one of `globs` holds `path`: matches it, or a folder above it, since Claude Code's
+/// sandbox holds all that is below what an entry names.
+fn holds(globs: &[String], path: &std::path::Path) -> bool {
+    path.ancestors().any(|at| {
+        let at = at.display().to_string();
+        globs.iter().any(|glob| glob_matches(glob, &at))
+    })
+}
+
+/// #9961: at the full sandbox and at the floor, a Claude Code chat's commands write its own
+/// read-here folder, which no `denyWrite` entry holds, path or glob, since Claude Code holds one
+/// over any `allowWrite`; and they write nothing else of the spool, nor anything of the project's
+/// state folder. Nothing but the spool's own entries leaves the settings a chat without a folder
+/// starts with.
 #[test]
-fn a_claude_code_chat_writes_its_own_read_here_folder_alone_and_reads_no_others() {
-    let root = tempfile::tempdir().expect("a project");
-    let root = root.path().canonicalize().expect("resolved");
-    let app = root.join(".purlis/app");
-    std::fs::create_dir_all(&app).expect("the app folder");
-    let socket = app.join("hooks.sock");
-    let token = crate::hookwire::ChatToken::from("7a".repeat(32).as_str());
-    let own = crate::secrets::readherespool::folder_for(&socket, &token).expect("its folder");
-    crate::secrets::readherespool::ready(&own).expect("made");
-    let spool = own.parent().expect("the spool").display().to_string();
-    let own = own.display().to_string();
-
-    let compiled = compiled_at(&root, None, &Grants::default());
-    let reporting = claude::settings(&compiled)
-        .expect("compiles")
-        .reporting_on(Some(&socket));
-    let spooling = reporting.spooling_reads_here(Some(&socket), Some(std::path::Path::new(&own)));
-
-    let gained = |key: &str| -> Vec<String> {
-        let before = listed(&reporting, key);
-        listed(&spooling, key)
-            .into_iter()
-            .filter(|name| !before.contains(name))
-            .collect()
-    };
-    // Each under every name a rule on it is written by: as written first, then any other.
-    let named = |path: &str| -> String {
-        std::path::Path::new(path)
-            .file_name()
-            .expect("a name")
-            .to_string_lossy()
-            .into_owned()
-    };
-    for (key, path) in [
-        ("allowWrite", &own),
-        ("allowRead", &own),
-        ("denyRead", &spool),
-    ] {
-        let gained = gained(key);
-        assert_eq!(gained.first(), Some(path), "{key}: {gained:?}");
-        assert!(
-            gained.iter().all(|name| name.ends_with(&named(path))),
-            "{key}: {gained:?}"
+fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either_level() {
+    for (level, manifest) in [(Level::Full, PROJECT), (Level::Floor, "schema = 1\n")] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let base = dir.path().canonicalize().expect("resolved");
+        let (root, home) = (base.join("project"), base.join("home"));
+        std::fs::create_dir_all(root.join(".purlis/app/spool")).expect("the state folder");
+        std::fs::create_dir_all(&home).expect("a home");
+        std::fs::write(root.join("charter.toml"), manifest).expect("the manifest");
+        let on_this_mac = Machine {
+            home: Some(home.clone()),
+            ..machine()
+        };
+        let decided = super::decide(
+            Harness::ClaudeCode,
+            &root,
+            &on_this_mac,
+            &|_| true,
+            None,
+            None,
         );
-    }
-    assert!(
-        gained("denyWrite").is_empty(),
-        "denyWrite would win over the grant"
-    );
-    let rules: Vec<&String> = spooling
-        .deny
-        .iter()
-        .filter(|rule| !reporting.deny.contains(rule))
-        .collect();
-    for rule in &rules {
-        assert!(rule.contains(&spool), "{rule}");
-    }
-    for rule in [format!("Read(/{spool}/**)"), format!("Edit(/{spool}/**)")] {
-        assert!(spooling.deny.contains(&rule), "{rule}");
-    }
-    let mut rest = spooling.sandbox.clone();
-    let mut had = reporting.sandbox.clone();
-    for key in ["allowWrite", "allowRead", "denyRead"] {
-        rest["filesystem"][key] = json!(null);
-        had["filesystem"][key] = json!(null);
-    }
-    assert_eq!(rest, had, "nothing else in the sandbox changes");
+        let Ok(Some(super::Decided::Sandboxed(applied))) = decided else {
+            panic!("not sandboxed: {decided:?}");
+        };
+        assert_eq!(applied.level(), level);
+        let super::Form::ClaudeCode(compiled) = applied.form() else {
+            panic!("not Claude Code's settings");
+        };
 
-    // Another chat's token names another folder, which this chat is not given.
-    let other = crate::secrets::readherespool::folder_for(
-        &socket,
-        &crate::hookwire::ChatToken::from("8b".repeat(32).as_str()),
-    )
-    .expect("its folder")
-    .display()
-    .to_string();
-    assert!(!listed(&spooling, "allowWrite").contains(&other));
-    assert!(!listed(&spooling, "allowRead").contains(&other));
+        let spool = crate::hoststart::read_here_in(&home.join("Library/Application Support"));
+        let start = |root: &std::path::Path, chat: &str, key: &str| {
+            let key = crate::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
+            crate::secrets::readherespool::ready(&spool, root, chat, &key).expect("made")
+        };
+        let own = start(&root, "01J9CHAT000000000000000007", "7a");
+        let other = start(&root, "01J9CHAT000000000000000008", "8b");
+        let elsewhere = start(&home, "01J9CHAT000000000000000007", "7a");
+        let project = own.parent().expect("the project's folder");
 
-    // A folder that is not in the spool beside the socket is given nothing, and a socket that is
-    // not the project's own keeps nothing.
-    let elsewhere = reporting.spooling_reads_here(Some(&socket), Some(root.as_path()));
-    assert!(!listed(&elsewhere, "allowWrite").contains(&root.display().to_string()));
-    assert_eq!(
-        reporting.spooling_reads_here(Some(std::path::Path::new("/tmp/x/hooks.sock")), None),
-        reporting
-    );
+        let before = compiled.reporting_on(Some(&root.join(".purlis/app/hooks.sock")));
+        let after = before.spooling_reads_here(Some(&own));
+        let (had, has) = (listed(&before, "denyWrite"), listed(&after, "denyWrite"));
+
+        // A chat with no folder is denied the spool whole, and one with a folder writes there.
+        let line = own.join("00000000000000000001.json");
+        assert!(holds(&had, &own) && holds(&had, &line), "{level:?}");
+        for open in [&own, &line] {
+            let held = has
+                .iter()
+                .find(|one| holds(std::slice::from_ref(*one), open));
+            assert_eq!(held, None, "{level:?}: {}", open.display());
+        }
+
+        // Everything else of the spool stays denied, whatever its name.
+        let name = own.file_name().expect("its name").to_string_lossy();
+        let other_spelling = if name.ends_with('0') { "1" } else { "0" };
+        for shut in [
+            other.clone(),
+            other.join("00000000000000000001.json"),
+            elsewhere,
+            project.join("planted"),
+            project.join(".hidden"),
+            project.join("-x"),
+            project.join("_x"),
+            project.join(" x"),
+            project.join("!x"),
+            project.join("\"x"),
+            project.join(&name[..1]),
+            project.join(&name[..name.len() - 1]),
+            project.join(format!("{name}x")),
+            project.join(format!("{name}.x")),
+            project.join(format!("{}{other_spelling}", &name[..name.len() - 1])),
+            spool.join("planted"),
+            spool.join(".hidden"),
+            spool.join(format!(
+                "{}0",
+                project.file_name().expect("its key").to_string_lossy()
+            )),
+        ] {
+            assert!(holds(&has, &shut), "{level:?}: {} is open", shut.display());
+        }
+        // And so does every other path that was, the project's state folder first.
+        for shut in [
+            ".purlis",
+            ".purlis/vaults/ops.json",
+            ".purlis/app/planted",
+            ".purlis/app/spool/7/x",
+            ".purlis/read-here/x",
+        ] {
+            let shut = root.join(shut);
+            assert_eq!(
+                holds(&had, &shut),
+                holds(&has, &shut),
+                "{level:?}: {}",
+                shut.display()
+            );
+        }
+        assert!(holds(&has, &root.join(".purlis/vaults/ops.json")));
+        for gone in had.iter().filter(|one| !has.contains(one)) {
+            assert!(
+                claude::uncased(gone).ends_with(&*spool.display().to_string()),
+                "{level:?}: {gone} left denyWrite"
+            );
+        }
+        // Its own folder is not moved, nor one above it: Claude Code pins what is above a path.
+        let pin = own.join(super::PIN).display().to_string();
+        assert!(has.contains(&pin), "{level:?}");
+
+        // Reads: its own folder alone again, and no tool reads or edits any of it.
+        for key in ["allowRead", "allowWrite"] {
+            let (had, has) = (listed(&before, key), listed(&after, key));
+            let gained: Vec<&String> = has.iter().filter(|one| !had.contains(one)).collect();
+            assert_eq!(gained[0], &own.display().to_string(), "{level:?} {key}");
+            assert!(
+                gained.iter().all(|one| one.ends_with(&*name)),
+                "{level:?} {key}: {gained:?}"
+            );
+        }
+        assert!(holds(&listed(&after, "denyRead"), &other), "{level:?}");
+        assert_eq!(after.deny, before.deny, "{level:?}");
+        let mut rest = after.sandbox.clone();
+        let mut was = before.sandbox.clone();
+        for key in ["allowWrite", "allowRead", "denyWrite"] {
+            rest["filesystem"][key] = json!(null);
+            was["filesystem"][key] = json!(null);
+        }
+        assert_eq!(rest, was, "{level:?}: nothing else in the sandbox changes");
+        assert_eq!(before.spooling_reads_here(None), before);
+    }
 }
