@@ -669,7 +669,7 @@ mod child {
             "groups/g/projects?per_page=100&page=1&include_subgroups=true&archived=false&with_shared=false",
             1,
             "",
-            "403 Forbidden",
+            "glab: 403 Forbidden (HTTP 403)",
         );
         assert_eq!(
             scene
@@ -679,7 +679,7 @@ mod child {
             Err(ForgeError::new(
                 "listing repos for GitLab group 'g' failed: GitLab API call failed \
                  (groups/g/projects?per_page=100&page=1&include_subgroups=true&archived=false\
-                 &with_shared=false): 403 Forbidden"
+                 &with_shared=false): glab: 403 Forbidden (HTTP 403)"
                     .into()
             )),
             "only a group that is not found is asked of the user endpoint"
@@ -697,7 +697,7 @@ mod child {
             "users/g/projects?per_page=100&page=1&archived=false",
             1,
             "",
-            "404 User Not Found",
+            "glab: 404 User Not Found (HTTP 404)",
         );
         assert_eq!(
             neither
@@ -707,7 +707,7 @@ mod child {
             Err(ForgeError::new(
                 "listing repos for GitLab user 'g' (no group has that name) failed: GitLab API \
                  call failed (users/g/projects?per_page=100&page=1&archived=false): \
-                 404 User Not Found"
+                 glab: 404 User Not Found (HTTP 404)"
                     .into()
             ))
         );
