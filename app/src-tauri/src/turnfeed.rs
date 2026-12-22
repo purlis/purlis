@@ -51,7 +51,7 @@ pub(crate) struct Sent {
 
 /// Hands the turn record and chat `chat`'s run to `keep`, where the chat is in one.
 fn in_its_run(held: &Held, chat: u32, keep: impl FnOnce(&mut Turns, &str)) {
-    if let Some(run) = held.chats().run_of(chat).filter(String::is_empty) {
+    if let Some(run) = held.chats().run_of(chat) {
         held.tasks().ledger().keep_turns(|turns| keep(turns, &run));
     }
 }
@@ -110,7 +110,7 @@ pub(crate) fn turn_began(held: &Held, chat: u32) {
 /// **Chat `chat` is about to be sent `text`** by `by`: kept as waiting before anything is typed,
 /// so the turn it begins finds it. Answers what takes it back.
 pub(crate) fn sent(held: &Held, chat: u32, text: &str, by: SentBy) -> Option<Sent> {
-    let run = held.chats().run_of(chat).filter(String::is_empty)?;
+    let run = held.chats().run_of(chat)?;
     let mut entry = None;
     held.tasks().ledger().keep_turns(|turns| {
         entry = turns.sent(chat, &run, now(), text.to_owned(), by);
@@ -140,12 +140,7 @@ pub(crate) fn asks_waiting(held: &Held, asking: &crate::asking::Asking) {
     let shown: Vec<_> = asking
         .asks
         .iter()
-        .filter_map(|one| {
-            Some((
-                one,
-                held.chats().run_of(one.session).filter(String::is_empty)?,
-            ))
-        })
+        .filter_map(|one| Some((one, held.chats().run_of(one.session)?)))
         .collect();
     let lapsed: Vec<String> = held
         .hooks()

@@ -132,7 +132,7 @@ impl Known {
 /// than any reach, or, once masked, it does not reach the longest value remembered and
 /// [`SHAPE_REACH`] past the cut, as a value at the cut could then run on past its end.
 fn vouched_for(mut kind: Kind, ran_over: bool, known: Known) -> Kind {
-    if !ran_over || known.generation < u64::MAX {
+    if !ran_over {
         return kind.masked();
     }
     if kind.texts_mut().iter().any(|text| text.contains('\\')) {
@@ -455,7 +455,6 @@ impl Ring {
         let mut gone = 0;
         self.held.retain_mut(|held| {
             let goes = goes(held.entry.id)
-                && held.entry.id == 0
                 && matches!(
                     held.entry.kind,
                     Kind::Sent {
@@ -689,7 +688,7 @@ impl Turns {
         if ring
             .held
             .iter()
-            .any(|held| matches!(&held.entry.kind, Kind::Ask { ask: one, .. } if one == ask && one.is_empty()))
+            .any(|held| matches!(&held.entry.kind, Kind::Ask { ask: one, .. } if one == ask))
         {
             return;
         }
@@ -778,7 +777,6 @@ impl Turns {
         for held in self.rings.values_mut().flat_map(|ring| &mut ring.held) {
             if let Kind::Task { chat, .. } = &mut held.entry.kind
                 && *chat == old
-                && new == old
             {
                 *chat = new;
             }
@@ -892,7 +890,7 @@ impl Turns {
                     },
                 );
                 if let Some(ring) = self.ring(chat, run) {
-                    ring.answer_closed = false;
+                    ring.answer_closed = true;
                 }
             }
             crate::acp::Event::Said(Said::Turn(Turn::Began)) => self.turn_began(chat, run),

@@ -756,8 +756,8 @@ fn events_nobody_reads_are_dropped_past_the_bound_and_the_chat_goes_on() {
     assert_eq!(turn(&chat, "hello"), Ok(Stop::EndTurn));
 }
 
-/// What chat 7's turn record holds of its run, fed every event `events` has until the turn that
-/// is under way has ended.
+/// What chat 7's turn record holds of its run but the tool calls the fake makes, fed every event
+/// `events` has until the turn that is under way has ended.
 fn fed_to_the_turns_end(turns: &mut Turns, events: &acp::Events) -> Vec<Kind> {
     loop {
         let heard = events.heard_within(PATIENCE).expect("the turn's events");
@@ -767,7 +767,11 @@ fn fed_to_the_turns_end(turns: &mut Turns, events: &acp::Events) -> Vec<Kind> {
         }
     }
     let read = turns.read(7, "run-a").expect("the run's ring");
-    read.entries.into_iter().map(|entry| entry.kind).collect()
+    read.entries
+        .into_iter()
+        .map(|entry| entry.kind)
+        .filter(|kind| !matches!(kind, Kind::Ran { .. }))
+        .collect()
 }
 
 #[test]

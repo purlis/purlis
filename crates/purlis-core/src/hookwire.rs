@@ -3570,7 +3570,7 @@ impl std::fmt::Debug for Output {
         match self {
             Self::Prompt { text } => f
                 .debug_struct("Prompt")
-                .field("bytes", text)
+                .field("bytes", &text.len())
                 .finish_non_exhaustive(),
             Self::Final { text } => f
                 .debug_struct("Final")
@@ -3686,7 +3686,7 @@ impl Output {
     /// more character might not have fitted. The line does not say, so a text that only just
     /// fits is taken as cut.
     pub fn may_be_cut(text: &str) -> bool {
-        text.len() > Self::MOST_BYTES * 2
+        text.len() + char::MAX.len_utf8() > Self::MOST_BYTES
             || text.chars().map(written_as).sum::<usize>() + WRITTEN_AT_MOST > MOST_WRITTEN
     }
 

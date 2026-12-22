@@ -2970,7 +2970,7 @@ fn hook(name: &str, now: Option<&str>) -> ExitCode {
     // of its own, sent once and never spooled, so no file holds it.
     if event == Event::UserPromptSubmit
         && let Some(report) = &report
-        && report.agent.is_some()
+        && report.agent.is_none()
         && let Some(turn_output) = hookwire::Output::of_prompt(&text)
     {
         let _ = hookwire::tell_turn_output(
