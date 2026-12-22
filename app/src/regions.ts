@@ -930,6 +930,8 @@ onLayoutMovedAside(() => {
   changedIn.clear();
   // The word about a write that failed went with the file, and so does what it was about.
   keeping.owed.clear();
+  keeping.failed.clear();
+  keeping.letGo.clear();
 });
 
 /** Forgets what this launch changed, as a new launch would. For tests, which are many launches
@@ -1073,13 +1075,92 @@ let hearing = false;
 type Keeping = {
   /** How many changes of each key are not yet answered: settling, waiting their turn, or sent. */
   waiting: Map<Key, number>;
-  /** What the file was last told to hold of a key while a change of it waited here. */
-  told: Map<Key, unknown>;
+  /** What the file was last told to hold of a key while a change of it waited here, and whether
+   *  this window's own write told it. */
+  told: Map<Key, { held: unknown; mine: boolean }>;
   /** The keys whose write failed, sent again with the next write. */
   owed: Set<Key>;
+  /** How many writes of each owed key failed in a row. */
+  failed: Map<Key, number>;
+  /** The keys purlis stopped trying to write after {@link MOST_TRIES} failed in a row: this
+   *  window keeps drawing its own, and the Inbox says so until the key is changed again and
+   *  lands, or another window changes it. */
+  letGo: Set<Key>;
+  /** What the core said when the last write failed. */
+  refused: string;
 };
-const nothingKeeping = (): Keeping => ({ waiting: new Map(), told: new Map(), owed: new Set() });
+const nothingKeeping = (): Keeping => ({
+  waiting: new Map(),
+  told: new Map(),
+  owed: new Set(),
+  failed: new Map(),
+  letGo: new Set(),
+  refused: "",
+});
 let keeping = nothingKeeping();
+
+/** **A key refused this many times in a row is let go of** (#10254): a value the core always
+ *  refuses would otherwise go with every later write and make each one fail, the rest of the
+ *  layout with it. */
+export const MOST_TRIES = 3;
+
+/** What each key is called where the Inbox says it could not be kept. */
+const NAMED: Record<Key, string> = {
+  regions: "the arrangement",
+  projects: "the projects' arrangements",
+  text: "the text sizes",
+  editor: "your editor",
+  appearance: "the appearance",
+  chats: "how the Chats list is drawn",
+  explorer: "Explorer's folded sections",
+  screenReader: "screen reader mode",
+  notifications: "when you are notified",
+  status: "what the status bar shows",
+  rail: "whether the project rail hides itself",
+  skills: "the Skills view's folded groups",
+  notices: "how notices in a pane are drawn",
+  offers: "the offers you turned off",
+  questions: "where you answer questions",
+  settings: "the folded groups of Settings",
+};
+
+/** Says in the Inbox what this window keeps that the file does not have, or takes the word back
+ *  once nothing is left. */
+function sayWhatIsKept(state: Keeping): void {
+  if (state.owed.size === 0 && state.letGo.size === 0) {
+    sayAboutThisMachine("layout", undefined);
+    return;
+  }
+  const lost = [...state.letGo].map((key) => NAMED[key]);
+  const named =
+    lost.length < 2 ? lost.join("") : `${lost.slice(0, -1).join(", ")} and ${lost.at(-1)}`;
+  const shown = `this window shows ${lost.length < 2 ? "it" : "them"} until you quit`;
+  const remedy =
+    lost.length === 0
+      ? "purlis tries again with your next change; if you quit before that, the next launch starts from the last layout kept"
+      : state.owed.size === 0
+        ? `${shown}, and the next launch starts from the last layout kept; change it again to try once more`
+        : `${shown}, and changing it tries again; the rest is tried again with your next change`;
+  sayAboutThisMachine("layout", {
+    severity: "warn",
+    detail:
+      lost.length > 0
+        ? `purlis could not keep ${named} in the layout, and stopped trying: ${state.refused}`
+        : `purlis could not keep the layout: ${state.refused}`,
+    remedy,
+  });
+}
+
+/** Nothing of `key` is left to keep: the file holds a later choice than the one that failed. */
+function nothingOwed(state: Keeping, key: Key): void {
+  const owed = state.owed.delete(key);
+  const letGo = state.letGo.delete(key);
+  state.failed.delete(key);
+  if (owed || letGo) sayWhatIsKept(state);
+}
+
+/** Whether this window keeps its own of `key` over what the file holds. */
+const keptHere = (state: Keeping, key: Key) => state.owed.has(key) || state.letGo.has(key);
 
 /** One more change of each of `keys` waits. */
 function changeWaits(state: Keeping, keys: readonly Key[]): void {
@@ -1087,7 +1168,8 @@ function changeWaits(state: Keeping, keys: readonly Key[]): void {
 }
 
 /** One change of each of `keys` is answered. A key nothing waits on any more takes what was told
- *  of it meanwhile, unless its write failed: then this window keeps its own, which it owes. */
+ *  of it meanwhile, unless its write failed: then this window keeps its own, which it owes —
+ *  until another window's choice was told, which is later than the one that failed. */
 function changeAnswered(state: Keeping, keys: readonly Key[]): void {
   for (const key of keys) {
     const left = (state.waiting.get(key) ?? 0) - 1;
@@ -1096,8 +1178,11 @@ function changeAnswered(state: Keeping, keys: readonly Key[]): void {
       continue;
     }
     state.waiting.delete(key);
-    if (state.told.has(key) && !state.owed.has(key)) takeIn(key, state.told.get(key));
+    const told = state.told.get(key);
     state.told.delete(key);
+    if (told === undefined) continue;
+    if (!told.mine) nothingOwed(state, key);
+    if (!keptHere(state, key)) takeIn(key, told.held);
   }
 }
 
@@ -1122,15 +1207,14 @@ function heard({ from, patch }: LayoutChanged): void {
   for (const key of HEARD) {
     if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
     if (keeping.waiting.has(key)) {
-      keeping.told.set(key, patch[key]);
+      keeping.told.set(key, { held: patch[key], mine: from === thisWindow() });
       continue;
     }
-    if (keeping.owed.has(key)) {
+    if (keptHere(keeping, key)) {
       // This window's own write told late: older than the one that failed.
       if (from === thisWindow()) continue;
       // Another window's choice, later than the one that failed: there is nothing left to keep.
-      keeping.owed.delete(key);
-      if (keeping.owed.size === 0) sayAboutThisMachine("layout", undefined);
+      nothingOwed(keeping, key);
     }
     takeIn(key, patch[key]);
   }
@@ -1462,7 +1546,8 @@ function remember(
     const owed = [...state.owed];
     // A word that is not about a write that failed said the next change replaces the file, and
     // only a write with `regions` is one it can be taken back for.
-    const alsoSent = (said && owed.length === 0 ? (["regions"] as const) : owed).filter(
+    const aboutAFailure = owed.length > 0 || state.letGo.size > 0;
+    const alsoSent = (said && !aboutAFailure ? (["regions"] as const) : owed).filter(
       (key) => !keys.includes(key),
     );
     changeWaits(state, alsoSent);
@@ -1472,17 +1557,25 @@ function remember(
       .writeLayout(JSON.stringify(sent))
       .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
     if (kept.status === "error") {
-      for (const key of [...keys, ...alsoSent]) state.owed.add(key);
-      sayAboutThisMachine("layout", {
-        severity: "warn",
-        detail: `purlis could not keep the layout: ${kept.error}`,
-        remedy:
-          "purlis tries again with your next change; if you quit before that, the next launch starts from the last layout kept",
-      });
+      for (const key of [...keys, ...alsoSent]) {
+        const times = (state.failed.get(key) ?? 0) + 1;
+        state.failed.set(key, times);
+        state.owed.add(key);
+        if (times < MOST_TRIES) continue;
+        state.failed.delete(key);
+        state.owed.delete(key);
+        state.letGo.add(key);
+      }
+      state.refused = kept.error;
+      sayWhatIsKept(state);
     } else {
       // Every key owed was in it.
       state.owed.clear();
-      if (sent.regions !== undefined || owed.length > 0) sayAboutThisMachine("layout", undefined);
+      for (const key of [...keys, ...alsoSent]) {
+        state.failed.delete(key);
+        state.letGo.delete(key);
+      }
+      if (sent.regions !== undefined || aboutAFailure) sayWhatIsKept(state);
     }
     changeAnswered(state, [...keys, ...alsoSent]);
   });

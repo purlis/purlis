@@ -225,6 +225,56 @@ describe("a preference changed in this window", () => {
     expect(written[2].rail).toBe("auto");
   });
 
+  it("whose write failed twice is let go of when another window changed it in between", async () => {
+    stop = listenForLayoutChanges();
+    held().refuse("the disk is full");
+    RAIL_MODE.set("shown");
+    await waitFor(() => expect(inTheInbox()).toContain("layout"));
+
+    // The next change sends it again; another window's choice lands while that write waits.
+    const retry = held();
+    NOTIFICATIONS.set({ ...DEFAULT_NOTIFICATIONS, finishedAfter: 12 });
+    await waitFor(() => expect(written).toHaveLength(2));
+    expect(written[1]).toMatchObject({ rail: null });
+    await tell("split-1", { rail: "auto" });
+    retry.refuse("the disk is full");
+
+    // The later choice wins: this window draws it, and does not write its own over it.
+    await waitFor(() => expect(RAIL_MODE.value()).toBe("auto"));
+    NOTIFICATIONS.set({ ...DEFAULT_NOTIFICATIONS, finishedAfter: 13 });
+    await waitFor(() => expect(written).toHaveLength(3));
+    expect(Object.keys(written[2]).sort()).toEqual(["notifications", "version"]);
+  });
+
+  it("refused every time is let go of after three tries, and the rest is kept", async () => {
+    for (let one = 0; one < 3; one++) held().refuse("rail: not a mode");
+    RAIL_MODE.set("shown");
+    await waitFor(() => expect(written).toHaveLength(1));
+    for (const after of [12, 13]) {
+      NOTIFICATIONS.set({ ...DEFAULT_NOTIFICATIONS, finishedAfter: after });
+      await waitFor(() => expect(written).toHaveLength(after - 10));
+      expect(written[after - 11]).toMatchObject({ rail: null });
+    }
+    await settled();
+    const word = aboutThisMachine().find((one) => one.subject === "layout");
+    expect(`${word?.detail} ${word?.remedy}`).toMatch(/project rail.*stopped trying/);
+
+    // The change refused beside it is still owed, and goes with the next write, which lands.
+    setTextSize("window", 18);
+    await waitFor(() => expect(written).toHaveLength(4));
+    expect(Object.keys(written[3]).sort()).toEqual(["notifications", "text", "version"]);
+    expect(written[3]).toMatchObject({ notifications: { finishedAfter: 13 } });
+    // What was let go of is still said: it is not in the file.
+    await settled();
+    expect(inTheInbox()).toContain("layout");
+
+    // Changed again, it is tried again, and once it lands nothing is left to say.
+    RAIL_MODE.set("auto");
+    await waitFor(() => expect(written).toHaveLength(5));
+    expect(Object.keys(written[4]).sort()).toEqual(["rail", "version"]);
+    await waitFor(() => expect(inTheInbox()).not.toContain("layout"));
+  });
+
   it("whose write failed is not sent again once the default layout is used", async () => {
     held().refuse("the disk is full");
     RAIL_MODE.set("shown");
