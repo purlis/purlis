@@ -8137,6 +8137,21 @@ impl SessionHost for HostedSessions {
         ids
     }
 
+    /// Asked of the host as the project's programs are now (`ProgramsOf`): a program it no
+    /// longer lists, or lists as ended, does not run.
+    fn still_runs(&self, id: u32) -> Option<bool> {
+        let program = lock(&self.running).get(&id)?.id.clone();
+        let (link, project) = self.link().ok()?;
+        match link.call(Command::ProgramsOf { project }).ok()? {
+            Answer::Programs(programs) => Some(
+                programs
+                    .iter()
+                    .any(|held| held.program == program && held.exit.is_none()),
+            ),
+            _ => None,
+        }
+    }
+
     fn readiness(&self, id: u32) -> Result<Readiness, String> {
         let (link, program) = self.program(id)?;
         match link.call(Command::Readiness { program })? {

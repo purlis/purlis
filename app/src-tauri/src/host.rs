@@ -1014,6 +1014,16 @@ pub trait SessionHost: Send + Sync {
     /// Whether a session's program is ready to be typed at. Refused for a session that is gone.
     fn readiness(&self, id: u32) -> Result<Readiness, String>;
 
+    /// **Whether chat `id`'s program still runs, as its host says it now** (#10201): what a
+    /// chat put back asks before its forge route is kept, since its program may have ended
+    /// before anything was waiting to hear it. `None` where the host could not say, which the
+    /// caller takes as not running. A host in the window's own process reattaches no chat, and
+    /// says nothing.
+    fn still_runs(&self, id: u32) -> Option<bool> {
+        let _ = id;
+        None
+    }
+
     /// A number no chat in this plane has had, taken now for a chat about to be started with
     /// it — for a caller that has to NAME the chat by its number before it starts: a handed-off
     /// chat with no task name is `<persona> <N>` (charter-app#258). Passed to [`Self::open`] as
@@ -2641,6 +2651,10 @@ pub(crate) mod pretend {
         }
         fn running(&self) -> Vec<u32> {
             lock(&self.seen.running).clone()
+        }
+        /// As a host that runs it: one of its programs not ended.
+        fn still_runs(&self, id: u32) -> Option<bool> {
+            Some(lock(&self.seen.running).contains(&id))
         }
         fn readiness(&self, id: u32) -> Result<Readiness, String> {
             self.here(id).map(|()| Readiness {
