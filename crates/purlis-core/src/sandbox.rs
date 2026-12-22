@@ -3129,6 +3129,16 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 reach: Reach::AndBelow,
                 any_case: machine.os == Os::MacOs,
             });
+            // ...and every chat's read-here folder (#9961, `secrets::readherespool`): no chat
+            // lists, reads or writes another's. Its own is given back after this ([`At::read_here`]).
+            paths.push(Denial {
+                class: Class::Integrity,
+                path: data.join(id).join(crate::hoststart::READ_HERE),
+                access: Access::ReadWrite,
+                named: None,
+                reach: Reach::AndBelow,
+                any_case: machine.os == Os::MacOs,
+            });
         }
     }
     // A list that is not whole is never held by the store alone.
@@ -5636,6 +5646,13 @@ impl Applied {
                 .retain(|(key, _)| !caches.env.iter().any(|(set, _)| set == key));
             line.env.extend(caches.env.iter().cloned());
         }
+        // Its own read-here folder (#9961), named to its `secret exec` where its sandbox has it.
+        if let Some(folder) = at.read_here {
+            line.env.push((
+                crate::hookwire::READ_HERE_ENV.to_owned(),
+                folder.display().to_string(),
+            ));
+        }
         // A wrapped chat at the floor on macOS connects over IPv4: asked for here, and set where
         // its whole environment is known ([`ipv4`]).
         if ipv4::wanted(self.level()) && !matches!(*self.form, Form::ClaudeCode(_)) {
@@ -6156,6 +6173,11 @@ pub struct At<'a> {
     pub cwd: Option<&'a Path>,
     /// The socket its hooks report on, where the app listens on one.
     pub hook_socket: Option<&'a Path>,
+    /// **Its own read-here folder** (#9961, [`crate::secrets::readherespool`]): the one folder of
+    /// the read-here spool its sandbox lets it write, made by its start before it runs
+    /// ([`crate::hoststart::read_here_folder`], for a window's start and a host's alike). None
+    /// where its socket is not the project's own, or it runs on a pool's runner.
+    pub read_here: Option<&'a Path>,
     /// What [`Applied::confine`] started for it.
     pub confinement: Option<&'a Confinement>,
     /// Whether an administrator's policy forbids starting a chat without the sandbox

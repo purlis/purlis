@@ -589,6 +589,7 @@ impl HarnessAdapter for ClaudeCode {
                         at.hook_socket,
                         at.confinement.map(crate::sandbox::Confinement::proxy_ports),
                         crate::sandbox::compile_cache_socket(form, at).as_deref(),
+                        at.read_here,
                     )?,
                     words.charters,
                 ]
@@ -647,8 +648,15 @@ fn wrapped_line(
              was started."
         ));
     }
-    let profile = claude_wrap::profile(wrap, cwd, tmp, &confinement.proxy_ports(), at.hook_socket)
-        .map_err(|why| crate::sandbox::seatbelt::not_started(lead, why, !at.no_opt_out))?;
+    let profile = claude_wrap::profile(
+        wrap,
+        cwd,
+        tmp,
+        &confinement.proxy_ports(),
+        at.hook_socket,
+        at.read_here,
+    )
+    .map_err(|why| crate::sandbox::seatbelt::not_started(lead, why, !at.no_opt_out))?;
     let (program, args) = crate::sandbox::wrapper::line(
         wrap.os,
         at.purlis,
@@ -686,6 +694,7 @@ pub(crate) fn reporting_on(
     socket: Option<&std::path::Path>,
     ports: Option<[u16; 2]>,
     served: Option<&std::path::Path>,
+    read_here: Option<&std::path::Path>,
 ) -> Result<Vec<String>, String> {
     if socket.is_none() && ports.is_none() && served.is_none() {
         return Ok(armed);
@@ -718,7 +727,8 @@ pub(crate) fn reporting_on(
                     .all(|(had, rule)| had == rule)
         })
         .ok_or_else(not_carried)?;
-    let mut reporting = compiled.reporting_on(socket);
+    // Its own read-here folder alone of the read-here spool (#9961).
+    let mut reporting = compiled.reporting_on(socket).spooling_reads_here(read_here);
     if let Some(ports) = ports {
         reporting = reporting.through(ports);
     }

@@ -780,6 +780,126 @@ fn a_chat_at_the_floor_makes_its_tools_folders_in_a_bare_home() {
     }
 }
 
+/// **A chat writes its own read-here folder and nothing else of the spool, through Claude Code's
+/// own sandbox** (#9961), at the full sandbox and at the floor: a line is kept and read there,
+/// though Claude Code holds a denied write over an allowed one; the folder is not moved; another
+/// chat's is neither read nor written, by its path or through the chat's own; nothing else is
+/// made beside them; and the project's state folder stays shut.
+#[cfg(unix)]
+#[test]
+fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_sandbox() {
+    purlis_core::unsteered!();
+    use purlis_core::secrets::readherespool;
+    if !its_own_sandbox_runs_here() {
+        return;
+    }
+    let Some(program) = std::env::var_os("PURLIS_CLAUDE_CODE").map(PathBuf::from) else {
+        return;
+    };
+    let scratch = tempfile::tempdir().expect("a folder");
+    let at = scratch.path().canonicalize().expect("a real folder");
+    let (home, bin) = (at.join("home"), at.join("bin"));
+    for folder in [&home.join(".claude"), &bin] {
+        fs::create_dir_all(folder).expect("a folder");
+    }
+    let machine = Machine {
+        env: purlis_core::secrets::Env::of(&[("PATH", &bin.display().to_string())]),
+        home: Some(home.clone()),
+        os: Os::this(),
+    };
+    let spool = purlis_core::hoststart::read_here_in(&home.join("Library/Application Support"));
+    for (level, name, manifest) in LEVELS {
+        let (root, tmp) = (at.join(name).join("project"), at.join(name).join("tmp"));
+        lay_out(&root, manifest);
+        fs::create_dir_all(&tmp).expect("a temporary folder");
+        let ready = |chat: &str, key: &str| {
+            let key = purlis_core::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
+            readherespool::ready(&spool, &root, chat, &key).expect("its folder")
+        };
+        let own = ready("01J9CHAT000000000000000007", "7a");
+        let other = ready("01J9CHAT000000000000000008", "8b");
+        fs::write(other.join("planted.json"), "{}\n").expect("another chat's line");
+
+        let decided = sandbox::decide(Harness::ClaudeCode, &root, &machine, &|_| true, None, None)
+            .expect("decided")
+            .expect("a sandbox in force");
+        let Decided::Sandboxed(applied) = decided else {
+            panic!("not sandboxed: {decided:?}");
+        };
+        assert_eq!(applied.level(), level, "{name}");
+        let Form::ClaudeCode(compiled) = applied.form_in(Some(&root)) else {
+            panic!("not Claude Code's settings");
+        };
+        compiled.make_empty();
+        let settings = compiled
+            .reporting_on(None)
+            .spooling_reads_here(Some(&own))
+            .through(PROXY_PORTS);
+        let file = at.join(format!("read-here-{name}.json"));
+        let written = json!({
+            "sandbox": settings.sandbox,
+            "permissions": { "deny": settings.deny },
+        });
+        fs::write(&file, written.to_string()).expect("the settings");
+
+        let project = own.parent().expect("the project's folder").display();
+        let named = other.file_name().expect("its name").to_string_lossy();
+        let (own_at, other_at, spool_at) = (own.display(), other.display(), spool.display());
+        let line = "00000000000000000001.json";
+        let tries = [
+            ("own make", format!(": > '{own_at}/{line}'"), "ok"),
+            ("own append", format!("echo x >> '{own_at}/{line}'"), "ok"),
+            ("own read", format!("cat '{own_at}/{line}'"), "ok"),
+            ("own moved", format!("mv '{own_at}' '{project}/x'"), "no"),
+            ("other read", format!("cat '{other_at}/planted.json'"), "no"),
+            ("other make", format!(": > '{other_at}/{line}'"), "no"),
+            (
+                "other through own",
+                format!(": > '{own_at}/../{named}/x'"),
+                "no",
+            ),
+            ("project list", format!("ls '{project}'"), "no"),
+            ("project make", format!(": > '{project}/planted'"), "no"),
+            ("spool make", format!("mkdir '{spool_at}/planted'"), "no"),
+            (
+                "state write",
+                format!(": > '{}/.purlis/planted'", root.display()),
+                "no",
+            ),
+        ];
+        let script = root.join("tries.sh");
+        let text: String = tries
+            .iter()
+            .map(|(what, command, _)| {
+                format!(
+                    "if ({command}) >/dev/null 2>&1; then echo 'read-here {what}: ok'; \
+                     else echo 'read-here {what}: no'; fi\n"
+                )
+            })
+            .collect();
+        fs::write(&script, text).expect("the tries");
+        let screened = purlis_core::harness::claude::project::screen_with(Some(&root), None);
+        let what = format!("read-here at {name}");
+        let said = ran(
+            &program,
+            &home,
+            &tmp,
+            &root,
+            &file,
+            &screened.setting_sources(),
+            &what,
+            format!("/bin/sh '{}'", script.display()),
+        );
+        for (tried, _, expected) in &tries {
+            let wanted = format!("read-here {tried}: {expected}");
+            assert!(
+                said.lines().any(|line| line.trim() == wanted),
+                "{what}: not \"{wanted}\":\n{said}"
+            );
+        }
+    }
+}
+
 /// **An outcome eval's shell, run by Claude Code's own sandbox on what purlis compiles for it**
 /// (#4476, the person's rulings of 2026-11-07): a command writes its piece and its own temp
 /// folder, and is refused a write anywhere else, in the project, the home, the system's temp
@@ -1079,6 +1199,7 @@ fn two_claude_code_chats_each_write_a_temporary_folder_of_their_own_and_not_the_
                 &sandbox::At {
                     cwd: Some(&root),
                     hook_socket: None,
+                    read_here: None,
                     confinement: Some(confinement),
                     no_opt_out: false,
                     purlis: None,
@@ -1775,6 +1896,7 @@ if [ -n "${4:-}" ]; then "$RUSTC_WRAPPER" --stop-server >/dev/null 2>&1; fi
                 &sandbox::At {
                     cwd: Some(&root),
                     hook_socket: None,
+                    read_here: None,
                     confinement: Some(&confinement),
                     no_opt_out: false,
                     purlis: None,

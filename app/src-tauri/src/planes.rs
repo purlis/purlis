@@ -339,6 +339,8 @@ pub(crate) struct AfterClose {
     timeline: Option<String>,
     /// Its id, where its kept screen goes with it (SC-4b, #7631).
     screen: Option<String>,
+    /// Its id, where no session of it is left open: its read-here folder goes (#9961).
+    gone: Option<String>,
 }
 
 /// A gate a test puts before a close's files ([`Held::closed_after`]), for one project by its
@@ -2323,6 +2325,7 @@ impl Held {
             worktree,
             timeline,
             screen,
+            gone: ended,
         };
         (closed, after)
     }
@@ -2337,6 +2340,7 @@ impl Held {
             worktree,
             timeline,
             screen,
+            gone: no_longer_open,
         } = after;
         #[cfg(test)]
         tests_pause::at_the_files_of_a_close(&self.root);
@@ -2348,6 +2352,9 @@ impl Held {
         }
         // Its spool key does not outlive it (V99i): what its hooks spooled is recorded.
         self.hooks.chat_ended(session);
+        if let Some(id) = no_longer_open {
+            self.hooks.read_here_goes(&id);
+        }
         // A worktree whose branch is merged goes with its chat (#1453). On a thread of its
         // own, which holds no lock of this app's: it reads the dispatch's record and runs git,
         // and neither a close nor the thread that hears a program end waits for it.

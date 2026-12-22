@@ -49,6 +49,9 @@ pub struct Kit {
     /// Where a chat's settings too long for its command line are kept ([`settings_in_a_file`]):
     /// `<app data>/chat-settings`, where purlis has a data folder.
     pub chat_settings: Option<PathBuf>,
+    /// Where sandboxed chats' read-here folders are made ([`read_here_folder`]):
+    /// `<app data>/read-here`, where purlis has a data folder.
+    pub read_here: Option<PathBuf>,
 }
 
 impl Kit {
@@ -77,6 +80,7 @@ impl Kit {
             git_hooks,
             skill_sets: skill_sets_here(),
             chat_settings: chat_settings_here(),
+            read_here: read_here_here(),
         }
     }
 
@@ -109,6 +113,7 @@ impl Kit {
             git_hooks,
             skill_sets: Some(skill_sets_in(data)),
             chat_settings: Some(chat_settings_in(data)),
+            read_here: Some(read_here_in(data)),
         }
     }
 
@@ -123,6 +128,7 @@ impl Kit {
                 git_hooks: None,
                 skill_sets: None,
                 chat_settings: None,
+                read_here: None,
             },
         }
     }
@@ -157,6 +163,80 @@ pub fn chat_settings_here() -> Option<PathBuf> {
 /// [`CHAT_SETTINGS`] in the app data folder of the data home `data`.
 pub fn chat_settings_in(data: &Path) -> PathBuf {
     data.join(crate::names::BUNDLE_ID.write).join(CHAT_SETTINGS)
+}
+
+/// The folder of the app's data folder every sandboxed chat's read-here folder is in, one folder
+/// per project by its clone key ([`read_here_folder`]).
+pub const READ_HERE: &str = "read-here";
+
+/// [`READ_HERE`] in this user's app data folder.
+pub fn read_here_here() -> Option<PathBuf> {
+    dirs::data_dir().map(|data| read_here_in(&data))
+}
+
+/// [`READ_HERE`] in the app data folder of the data home `data`.
+pub fn read_here_in(data: &Path) -> PathBuf {
+    data.join(crate::names::BUNDLE_ID.write).join(READ_HERE)
+}
+
+/// **A sandboxed chat's own read-here folder** (#9961, `secrets::readherespool`), made before the
+/// chat runs: where its read of a vault in its own process is kept while no app listens, and the
+/// one folder of that spool its sandbox lets it write ([`crate::sandbox::At::read_here`]). **The
+/// one place it is made**, for a start the window composes and one the host composes alike.
+///
+/// `chat` is the chat's lasting id and `key` the prompt key minted for this start; `spool` is
+/// where the folders go ([`Kit::read_here`]) and `socket` where its hooks report. `None`, and the
+/// chat starts without it and keeps no line, where it lacks one of them, where that socket is not
+/// a project's own (the host keeps no key a line could be checked under), on a pool's runner
+/// (whose own disk no app reads), and where the folder could not be made, which is logged.
+///
+/// `persona` is the one the chat runs as, kept beside the keys the host checks its lines under and
+/// never in the folder the chat writes (`readherespool::keep_started_as`). Where it could not be
+/// kept, which is logged, the app takes the chat's persona as not known.
+#[cfg(unix)]
+pub fn read_here_folder(
+    spool: Option<&Path>,
+    root: &Path,
+    chat: Option<&str>,
+    key: Option<&crate::skillspan::PromptSalt>,
+    socket: Option<&Path>,
+    persona: Option<&str>,
+) -> Option<PathBuf> {
+    use crate::hookwire::spool as hooks;
+    use crate::secrets::readherespool;
+    let (spool, chat, key) = (spool?, chat?, key?);
+    let keys = hooks::dir_for(socket?);
+    if !hooks::covered(&keys) || crate::sandbox::Machine::this().is_a_runner() {
+        return None;
+    }
+    let folder = readherespool::ready(spool, root, chat, key)
+        .inspect_err(|why| {
+            tracing::warn!(
+                "purlis: chat {chat}'s read-here folder was not made ({why}); a vault read it \
+                 makes in its own process while no app listens leaves no line"
+            );
+        })
+        .ok()?;
+    if let Err(why) = readherespool::keep_started_as(&keys, &folder, persona) {
+        tracing::warn!(
+            "purlis: chat {chat}'s persona was not kept beside its spool key ({why}); a line it \
+             keeps while no app listens is logged with no key named"
+        );
+    }
+    Some(folder)
+}
+
+/// Where there is no unix socket no chat keeps such a line.
+#[cfg(not(unix))]
+pub fn read_here_folder(
+    _spool: Option<&Path>,
+    _root: &Path,
+    _chat: Option<&str>,
+    _key: Option<&crate::skillspan::PromptSalt>,
+    _socket: Option<&Path>,
+    _persona: Option<&str>,
+) -> Option<PathBuf> {
+    None
 }
 
 /// **The folder of links a chat in `root` is handed its set's folder by**, laid out by the host
@@ -1089,6 +1169,7 @@ fn compose_probe(
         &crate::sandbox::At {
             cwd: Some(&cwd),
             hook_socket: None,
+            read_here: None,
             confinement: Some(&confinement),
             no_opt_out: false,
             purlis: applied.wrap_program(),
@@ -1402,6 +1483,20 @@ pub fn compose_ready(
     let socket = starting
         .reporting
         .map(|reporting| PathBuf::from(&reporting.socket));
+    // Its own read-here folder (#9961), as the window's own start makes one.
+    let read_here = sandbox.and_then(|_| {
+        read_here_folder(
+            kit.read_here.as_deref(),
+            root,
+            start.program.as_deref(),
+            starting
+                .prompt_key
+                .and_then(crate::skillspan::PromptSalt::answered)
+                .as_ref(),
+            socket.as_deref(),
+            persona.as_deref(),
+        )
+    });
     let (program, args, wrapped) = match sandbox {
         Some(applied) => {
             let line = applied.line(
@@ -1414,6 +1509,7 @@ pub fn compose_ready(
                 &crate::sandbox::At {
                     cwd: Some(&cwd),
                     hook_socket: socket.as_deref(),
+                    read_here: read_here.as_deref(),
                     confinement: confinement.as_ref(),
                     no_opt_out: false,
                     // purlis's own program as the start checked it (#1040).

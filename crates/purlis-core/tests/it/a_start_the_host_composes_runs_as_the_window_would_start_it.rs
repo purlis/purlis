@@ -78,6 +78,7 @@ impl Project {
             // Claude Code chat's on macOS, which denies each held name under every spelling,
             // passes that length on a runner.
             chat_settings: Some(self.bin.path().join("chat-settings")),
+            read_here: Some(self.bin.path().join("read-here")),
         }
     }
 
@@ -620,6 +621,70 @@ fn a_sandboxed_composed_start_runs_in_the_confinement_the_host_started_for_it() 
         set(&launch, purlis_core::hookwire::SANDBOXED_ENV).as_deref(),
         Some("1")
     );
+}
+
+/// #9961: a sandboxed start the host composes is given its own read-here folder, in the kit's
+/// spool, as a start the window composes is (`chats/tests.rs` in the app, the same helper): the
+/// folder is there, its line names it, and its sandbox lets it write that folder. Not where its
+/// hooks do not report on the project's own socket, whose host alone keeps the key a line is
+/// checked under.
+#[cfg(unix)]
+#[test]
+fn a_sandboxed_composed_start_is_given_its_own_read_here_folder_and_the_grant_for_it() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let key = session::PromptKey::mint().expect("a key");
+    let started = |socket: &Path| {
+        let host = Host {
+            tmp: Some(tempfile::tempdir().unwrap()),
+            ..Host::default()
+        };
+        hoststart::compose_ready(
+            &Starting {
+                root: project.root(),
+                number: 3,
+                start: &asking(|_| {}),
+                reporting: Some(&session::Reporting {
+                    socket: socket.display().to_string(),
+                    token: "token-3".into(),
+                }),
+                started_by: "remote-link",
+                prompt_key: Some(&key),
+            },
+            a_sandboxed_opencode_start(&project),
+            &project.kit(),
+            &host,
+        )
+        .expect("composed")
+    };
+
+    let launch = started(&project.root().join(".purlis/app/hooks.sock"));
+    let folder = set(&launch, purlis_core::hookwire::READ_HERE_ENV).expect("its folder");
+    assert!(Path::new(&folder).is_dir(), "{folder}");
+    assert!(
+        Path::new(&folder).starts_with(project.bin.path().join("read-here")),
+        "{folder}"
+    );
+    let name = Path::new(&folder).file_name().unwrap().to_string_lossy();
+    assert!(name.starts_with("01J9CHAT000000000000000000."), "{name}");
+    assert!(
+        words(&launch).iter().any(|word| word.lines().any(|rule| {
+            rule.starts_with("(allow file-read* file-write-data (subpath ") && rule.contains(&*name)
+        })),
+        "its profile opens that folder"
+    );
+
+    assert_eq!(
+        purlis_core::secrets::readherespool::started_as(
+            &project.root().join(".purlis/app/spool"),
+            &name
+        ),
+        purlis_core::secrets::readherespool::StartedAs::As(Some("steward".to_owned())),
+        "its persona is kept beside its key"
+    );
+
+    let elsewhere = started(Path::new("/tmp/purlis-sockets/abc/hooks.sock"));
+    assert_eq!(set(&elsewhere, purlis_core::hookwire::READ_HERE_ENV), None);
 }
 
 /// R-227, Q238: a start the host composes reads no level of the person's, so its start event

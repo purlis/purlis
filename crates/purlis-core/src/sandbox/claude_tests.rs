@@ -332,8 +332,15 @@ fn the_line_names_the_chat_s_own_ports_beside_its_hook_socket() {
     let armed = armed_with(&settings);
 
     // Ports alone.
-    let line =
-        reporting_on(armed.clone(), &settings, None, Some([41_000, 41_001]), None).expect("starts");
+    let line = reporting_on(
+        armed.clone(),
+        &settings,
+        None,
+        Some([41_000, 41_001]),
+        None,
+        None,
+    )
+    .expect("starts");
     assert_eq!(
         settings_in(&line)["sandbox"],
         settings.through([41_000, 41_001]).sandbox
@@ -348,6 +355,7 @@ fn the_line_names_the_chat_s_own_ports_beside_its_hook_socket() {
         Some(&socket),
         Some([41_000, 41_001]),
         None,
+        None,
     )
     .expect("starts");
     let network = &settings_in(&line)["sandbox"]["network"];
@@ -360,7 +368,7 @@ fn the_line_names_the_chat_s_own_ports_beside_its_hook_socket() {
 
     // Neither: as armed.
     assert_eq!(
-        reporting_on(armed.clone(), &settings, None, None, None).expect("starts"),
+        reporting_on(armed.clone(), &settings, None, None, None, None).expect("starts"),
         armed
     );
 }
@@ -385,12 +393,19 @@ fn the_compile_cache_socket_is_never_added_to_a_sandbox_the_adapter_did_not_comp
             r#"{"sandbox":{"enabled":false}}"#.to_owned(),
         ],
     ] {
-        let why =
-            reporting_on(armed.clone(), &settings, None, None, Some(&socket)).expect_err("refused");
+        let why = reporting_on(armed.clone(), &settings, None, None, Some(&socket), None)
+            .expect_err("refused");
         assert!(why.contains("nothing was started"), "{armed:?}: {why}");
     }
-    let line =
-        reporting_on(armed_with(&settings), &settings, None, None, Some(&socket)).expect("starts");
+    let line = reporting_on(
+        armed_with(&settings),
+        &settings,
+        None,
+        None,
+        Some(&socket),
+        None,
+    )
+    .expect("starts");
     assert_eq!(
         settings_in(&line)["sandbox"],
         settings.serving_compile_cache(&socket).sandbox
@@ -412,8 +427,15 @@ fn ports_are_never_added_to_a_sandbox_the_adapter_did_not_compile() {
             r#"{"sandbox":{"enabled":false}}"#.to_owned(),
         ],
     ] {
-        let why = reporting_on(armed.clone(), &settings, None, Some([41_000, 41_001]), None)
-            .expect_err("refused");
+        let why = reporting_on(
+            armed.clone(),
+            &settings,
+            None,
+            Some([41_000, 41_001]),
+            None,
+            None,
+        )
+        .expect_err("refused");
         assert!(why.contains("nothing was started"), "{armed:?}: {why}");
     }
 }
@@ -462,6 +484,7 @@ fn ports_are_never_added_where_the_compiled_deny_rules_do_not_lead_the_list() {
             None,
             Some([41_000, 41_001]),
             None,
+            None,
         )
         .expect_err(case);
         assert!(why.contains("nothing was started"), "{case}: {why}");
@@ -477,6 +500,7 @@ fn ports_are_never_added_where_the_compiled_deny_rules_do_not_lead_the_list() {
         &settings,
         None,
         Some([41_000, 41_001]),
+        None,
         None,
     )
     .expect("the compiled rules lead the list");
@@ -556,6 +580,7 @@ fn a_claude_code_chat_through_the_proxy_does_not_open_without_its_ports() {
             &super::At {
                 cwd: Some(&cwd),
                 hook_socket: None,
+                read_here: None,
                 confinement: None,
                 no_opt_out: false,
                 purlis: None,
@@ -620,6 +645,7 @@ fn a_claude_code_chats_bare_ssh_takes_its_route_through_the_file_read_before_eac
             &super::At {
                 cwd: Some(&cwd),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,
@@ -689,6 +715,7 @@ fn two_claude_code_chats_are_each_given_a_temporary_folder_of_their_own() {
                 &super::At {
                     cwd: Some(&cwd),
                     hook_socket: None,
+                    read_here: None,
                     confinement: Some(confinement),
                     no_opt_out: false,
                     purlis: None,
@@ -750,6 +777,7 @@ fn a_claude_code_chat_is_started_with_no_xcrun_cache_it_could_write() {
             &super::At {
                 cwd: Some(&cwd),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,
@@ -1042,6 +1070,11 @@ fn a_claude_code_chats_ssh_route_runs_the_purlis_beside_the_app_as_its_proxy() {
 /// class as it is, every other character as itself. Matched in either case, as macOS's volumes
 /// fold names.
 fn glob_matches(glob: &str, path: &str) -> bool {
+    glob_regex(glob).is_match(path)
+}
+
+/// `glob` as the regex [`glob_matches`] reads it by, for a test that asks it of many paths.
+fn glob_regex(glob: &str) -> regex::Regex {
     let mut regex = String::from("(?i)^");
     let chars: Vec<char> = glob.chars().collect();
     let mut at = 0;
@@ -1056,16 +1089,23 @@ fn glob_matches(glob: &str, path: &str) -> bool {
         } else if chars[at] == '*' {
             regex.push_str("[^/]*");
             at += 1;
-        } else if chars[at] == '[' || chars[at] == ']' {
-            regex.push(chars[at]);
-            at += 1;
+        } else if chars[at] == '[' {
+            // Claude Code writes a class as it stands, but for a backslash before a dot.
+            let end = at + rest.find(']').expect("a class that closes");
+            for &c in &chars[at..=end] {
+                if c == '.' {
+                    regex.push('\\');
+                }
+                regex.push(c);
+            }
+            at = end + 1;
         } else {
             regex.push_str(&regex::escape(&chars[at].to_string()));
             at += 1;
         }
     }
     regex.push('$');
-    regex::Regex::new(&regex).expect("a regex").is_match(path)
+    regex::Regex::new(&regex).expect("a regex")
 }
 
 /// Round 6 of #7105: no wrap covers a Claude Code chat on macOS, so its own settings hold the
@@ -1154,4 +1194,181 @@ fn a_claude_code_chat_allowed_to_listen_still_cannot_write_the_serve_folder() {
     assert!(denied.contains(&json!("/**/purlis-serve/**")));
     let allowed = filesystem["allowWrite"].as_array().expect("a list");
     assert_eq!(allowed, &[json!("/")], "no folder is lifted for a server");
+}
+
+/// The strings `settings` lists under `filesystem.<key>`, none where it lists nothing.
+fn listed(settings: &claude::Settings, key: &str) -> Vec<String> {
+    settings.sandbox["filesystem"][key]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether one of `globs` holds `path`: matches it, or a folder above it, since Claude Code's
+/// sandbox holds all that is below what an entry names.
+fn holds(globs: &[regex::Regex], path: &std::path::Path) -> bool {
+    path.ancestors().any(|at| {
+        let at = at.display().to_string();
+        globs.iter().any(|glob| glob.is_match(&at))
+    })
+}
+
+/// #9961: at the full sandbox and at the floor, a Claude Code chat's commands write its own
+/// read-here folder, which no `denyWrite` entry holds, path or glob, since Claude Code holds one
+/// over any `allowWrite`; and they write nothing else of the spool, nor anything of the project's
+/// state folder. Nothing but the spool's own entries leaves the settings a chat without a folder
+/// starts with.
+#[test]
+fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either_level() {
+    for (level, manifest) in [(Level::Full, PROJECT), (Level::Floor, "schema = 1\n")] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let base = dir.path().canonicalize().expect("resolved");
+        let (root, home) = (base.join("project"), base.join("home"));
+        std::fs::create_dir_all(root.join(".purlis/app/spool")).expect("the state folder");
+        std::fs::create_dir_all(&home).expect("a home");
+        std::fs::write(root.join("charter.toml"), manifest).expect("the manifest");
+        let on_this_mac = Machine {
+            home: Some(home.clone()),
+            ..machine()
+        };
+        let decided = super::decide(
+            Harness::ClaudeCode,
+            &root,
+            &on_this_mac,
+            &|_| true,
+            None,
+            None,
+        );
+        let Ok(Some(super::Decided::Sandboxed(applied))) = decided else {
+            panic!("not sandboxed: {decided:?}");
+        };
+        assert_eq!(applied.level(), level);
+        let super::Form::ClaudeCode(compiled) = applied.form() else {
+            panic!("not Claude Code's settings");
+        };
+
+        let spool = crate::hoststart::read_here_in(&home.join("Library/Application Support"));
+        let start = |root: &std::path::Path, chat: &str, key: &str| {
+            let key = crate::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
+            crate::secrets::readherespool::ready(&spool, root, chat, &key).expect("made")
+        };
+        let own = start(&root, "01J9CHAT000000000000000007", "7a");
+        let other = start(&root, "01J9CHAT000000000000000008", "8b");
+        let elsewhere = start(&home, "01J9CHAT000000000000000007", "7a");
+        let project = own.parent().expect("the project's folder");
+
+        let before = compiled.reporting_on(Some(&root.join(".purlis/app/hooks.sock")));
+        let after = before.spooling_reads_here(Some(&own));
+        let (had, has) = (listed(&before, "denyWrite"), listed(&after, "denyWrite"));
+        let read = |globs: &[String]| {
+            globs
+                .iter()
+                .map(|glob| glob_regex(glob))
+                .collect::<Vec<_>>()
+        };
+        let (held_before, held_after) = (read(&had), read(&has));
+
+        // A chat with no folder is denied the spool whole, and one with a folder writes there.
+        let line = own.join("00000000000000000001.json");
+        assert!(
+            holds(&held_before, &own) && holds(&held_before, &line),
+            "{level:?}"
+        );
+        for open in [&own, &line] {
+            let held = held_after
+                .iter()
+                .zip(&has)
+                .find(|(regex, _)| holds(std::slice::from_ref(*regex), open))
+                .map(|(_, glob)| glob);
+            assert_eq!(held, None, "{level:?}: {}", open.display());
+        }
+
+        // Everything else of the spool stays denied, whatever its name.
+        let name = own.file_name().expect("its name").to_string_lossy();
+        let other_spelling = if name.ends_with('0') { "1" } else { "0" };
+        for shut in [
+            other.clone(),
+            other.join("00000000000000000001.json"),
+            elsewhere,
+            project.join("planted"),
+            project.join(".hidden"),
+            project.join("-x"),
+            project.join("_x"),
+            project.join(" x"),
+            project.join("!x"),
+            project.join("\"x"),
+            project.join(&name[..1]),
+            project.join(&name[..name.len() - 1]),
+            project.join(format!("{name}x")),
+            project.join(format!("{name}.x")),
+            project.join(format!("{}{other_spelling}", &name[..name.len() - 1])),
+            spool.join("planted"),
+            spool.join(".hidden"),
+            spool.join(format!(
+                "{}0",
+                project.file_name().expect("its key").to_string_lossy()
+            )),
+        ] {
+            assert!(
+                holds(&held_after, &shut),
+                "{level:?}: {} is open",
+                shut.display()
+            );
+        }
+        // And so does every other path that was, the project's state folder first.
+        for shut in [
+            ".purlis",
+            ".purlis/vaults/ops.json",
+            ".purlis/app/planted",
+            ".purlis/app/spool/7/x",
+            ".purlis/read-here/x",
+        ] {
+            let shut = root.join(shut);
+            assert_eq!(
+                holds(&held_before, &shut),
+                holds(&held_after, &shut),
+                "{level:?}: {}",
+                shut.display()
+            );
+        }
+        assert!(holds(&held_after, &root.join(".purlis/vaults/ops.json")));
+        for gone in had.iter().filter(|one| !has.contains(one)) {
+            assert!(
+                claude::uncased(gone).ends_with(&*spool.display().to_string()),
+                "{level:?}: {gone} left denyWrite"
+            );
+        }
+        // Its own folder is not moved, nor one above it: Claude Code pins what is above a path.
+        let pin = own.join(super::PIN).display().to_string();
+        assert!(has.contains(&pin), "{level:?}");
+
+        // Reads: its own folder alone again, and no tool reads or edits any of it.
+        for key in ["allowRead", "allowWrite"] {
+            let (had, has) = (listed(&before, key), listed(&after, key));
+            let gained: Vec<&String> = has.iter().filter(|one| !had.contains(one)).collect();
+            assert_eq!(gained[0], &own.display().to_string(), "{level:?} {key}");
+            assert!(
+                gained.iter().all(|one| one.ends_with(&*name)),
+                "{level:?} {key}: {gained:?}"
+            );
+        }
+        assert!(
+            holds(&read(&listed(&after, "denyRead")), &other),
+            "{level:?}"
+        );
+        assert_eq!(after.deny, before.deny, "{level:?}");
+        let mut rest = after.sandbox.clone();
+        let mut was = before.sandbox.clone();
+        for key in ["allowWrite", "allowRead", "denyWrite"] {
+            rest["filesystem"][key] = json!(null);
+            was["filesystem"][key] = json!(null);
+        }
+        assert_eq!(rest, was, "{level:?}: nothing else in the sandbox changes");
+        assert_eq!(before.spooling_reads_here(None), before);
+    }
 }

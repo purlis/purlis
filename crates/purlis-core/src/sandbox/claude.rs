@@ -810,6 +810,79 @@ impl Settings {
         out
     }
 
+    /// **These settings for a chat whose own read-here folder is `folder`**,
+    /// `<spool>/<project>/<its own>` (#9961, [`crate::secrets::readherespool`]): its commands read
+    /// and write that one folder, and nothing else of the spool. Without one, the settings as they
+    /// are, which deny the whole spool.
+    ///
+    /// Claude Code holds `denyWrite` over `allowWrite`, so a folder cannot be given back inside one
+    /// that is denied: the spool's own `denyWrite` entries go, and in their place every other
+    /// name in the spool, and every other name in the project's folder, is denied
+    /// ([`every_name_but`]). Nothing else leaves `denyWrite`. The chat's folder and each one above
+    /// it stay where they are, pinned by [`super::PIN`] in it: Claude Code pins every folder above
+    /// a denied path. Reads need no such thing (`allowRead` wins over `denyRead`), so the spool
+    /// stays in `denyRead`, and its Read and Edit rules stay too, over the chat's own folder with
+    /// the rest: only its commands use it.
+    pub fn spooling_reads_here(&self, folder: Option<&Path>) -> Settings {
+        let mut out = self.clone();
+        let Some((folder, project, spool)) = folder.and_then(|folder| {
+            let project = folder.parent()?;
+            Some((folder, project, project.parent()?))
+        }) else {
+            return out;
+        };
+        let (Some(project_name), Some(own_name)) = (
+            project.file_name().and_then(|name| name.to_str()),
+            folder.file_name().and_then(|name| name.to_str()),
+        ) else {
+            return out;
+        };
+        let texts = |path: &Path| -> Vec<String> {
+            names_for(path)
+                .iter()
+                .map(|name| name.display().to_string())
+                .collect()
+        };
+        let whole: Vec<String> = texts(spool)
+            .into_iter()
+            .flat_map(|name| [either_case(&name), name])
+            .collect();
+        let mut others = Vec::new();
+        for (dir, name) in [(spool, project_name), (project, own_name)] {
+            for dir in texts(dir) {
+                others.extend(every_name_but(&either_case(&dir), name));
+            }
+        }
+        let own = texts(folder);
+        others.extend(own.iter().map(|name| format!("{name}/{}", super::PIN)));
+        let files = &mut out.sandbox["filesystem"];
+        if let Some(denied) = files["denyWrite"].as_array_mut() {
+            denied.retain(|one| {
+                !one.as_str()
+                    .is_some_and(|one| whole.iter().any(|it| it == one))
+            });
+        }
+        for (key, names) in [
+            ("denyWrite", others),
+            ("allowRead", own.clone()),
+            ("allowWrite", own),
+        ] {
+            let list = &mut files[key];
+            if !list.is_array() {
+                *list = json!([]);
+            }
+            if let Some(list) = list.as_array_mut() {
+                for name in names {
+                    let name = json!(name);
+                    if !list.contains(&name) {
+                        list.push(name);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// These settings with `denied` denied too, after the compiled rules: each path as written
     /// and as the kernel names it where that differs, to the sandbox and to the Read and Edit
     /// tools, as [`settings`] writes the compiled ones. The manifests between the project root
@@ -903,6 +976,54 @@ pub fn either_case(name: &str) -> String {
         }
     }
     out
+}
+
+/// **Globs for the names in the folder `dir`, a glob itself, other than `name`**, in either case:
+/// for each letter of `name`, the name that stops before it and the names that differ from it
+/// there first, and then the names that go on past its end. A glob can state no exception, so the
+/// names around one are what is written.
+fn every_name_but(dir: &str, name: &str) -> Vec<String> {
+    let mut out = Vec::with_capacity(2 * name.len() + 1);
+    let mut head = String::new();
+    for c in name.chars() {
+        if !head.is_empty() {
+            out.push(format!("{dir}/{head}"));
+        }
+        out.push(format!("{dir}/{head}{}*", any_but(c)));
+        head.push_str(&either_case(c.encode_utf8(&mut [0; 4])));
+    }
+    out.push(format!("{dir}/{head}{}*", any_but('/')));
+    out
+}
+
+/// A glob's class of the characters from a space to `~`, but `not` in either case and `/`. Claude Code
+/// writes a backslash before each of `.^$+{}()|\` in a glob, in a class too, so none of those, and
+/// no bracket, wildcard or hyphen, ever ends a range: a range that would end on one stops short of
+/// it. `.` and `-` stand on their own.
+fn any_but(not: char) -> String {
+    let ends = |c: char| !".^$+{}()|\\[]*?-!\"".contains(c);
+    let left_out = |c: char| c == '/' || c.eq_ignore_ascii_case(&not);
+    let all: Vec<char> = (' '..='~').collect();
+    let mut class = String::from("[");
+    if !left_out('.') {
+        class.push('.');
+    }
+    for run in all.split(|c| left_out(*c)) {
+        let first = run.iter().find(|c| ends(**c));
+        let last = run.iter().rev().find(|c| ends(**c));
+        if let (Some(first), Some(last)) = (first, last) {
+            class.push(*first);
+            if first != last {
+                class.push('-');
+                class.push(*last);
+            }
+        }
+    }
+    if !left_out('-') {
+        class.push('-');
+    }
+    class.push(']');
+    class
 }
 
 /// `prefix` and the glob tail `name` as two globs: as written, and in either case
