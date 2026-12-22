@@ -487,7 +487,13 @@ export function useRunnerChange(pool: PoolRow, plane?: string): PoolChange | und
     before.current = now;
     if (now !== "runs") void readAfterANewRunner(name, plane);
   }, [now, name, plane]);
-  return usePools().putAway[name] === change?.id ? undefined : change;
+  return changeShown(pool, usePools().putAway);
+}
+
+/** The change of `pool`'s runner as it is said: one whose end the person put away is not. */
+export function changeShown(pool: PoolRow, putAway: Held["putAway"]): PoolChange | undefined {
+  const change = pool.changing ?? undefined;
+  return putAway[pool.name] === change?.id ? undefined : change;
 }
 
 /** Puts away how change `id` of pool `name`'s runner ended. */
