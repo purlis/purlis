@@ -33,8 +33,10 @@
 //! A `VaultReadHereAsk`: the chat's number, the vault and the keys its `secret exec` read, never
 //! a value. Each is signed with the chat's spool key over a label of its own ([`LABEL`]), so it is
 //! never taken for a hook line or a queued message, and the app checks it under the key it issued
-//! that chat ([`crate::hookwire::spool::checks_as`]): the folder a line is in proves nothing. A
-//! chat keeps at most [`A_CHAT_KEEPS_AT_MOST`] lines, each at most [`A_LINE_IS_AT_MOST`] bytes.
+//! that chat ([`crate::hookwire::spool::checks_as`]): the folder a line is in never says whose it
+//! is. It says only which start of a chat could write there, and so which persona that start runs
+//! as, by the app's own record ([`keep_started_as`]), kept where no sandboxed chat reads or
+//! writes. A chat keeps at most [`A_CHAT_KEEPS_AT_MOST`] lines, each at most [`A_LINE_IS_AT_MOST`] bytes.
 //!
 //! **The reader trusts nothing a chat put there.** It opens `read-here` and every folder below it
 //! once, as a folder itself and never through a link, and lists, reads and removes relative to
@@ -81,6 +83,10 @@ const TAKEN_OUT_AT_AN_END: usize = 16 * 1024;
 
 /// How many folders deep what is no line is taken out: deeper, it is left where it is.
 const DEEPEST: usize = 16;
+
+/// The folder of the project's hook spool that keeps which persona each start of a chat runs as, one
+/// file for each read-here folder by its name ([`keep_started_as`]).
+pub const STARTED_AS: &str = "read-here";
 
 /// The version of a read-here line's file.
 const VERSION: u32 = 1;
@@ -184,6 +190,60 @@ pub fn ready(spool: &Path, root: &Path, chat: &str, key: &PromptSalt) -> io::Res
     let held = made_in(made_in(parent, spool_name)?, clone.as_str())?;
     made_in(&held, &name)?;
     Ok(project.join(name))
+}
+
+/// **Which persona a chat runs as**, by the app's own record of its start ([`keep_started_as`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartedAs {
+    /// No record says: none was kept, or it does not read. Never read as a chat with no persona.
+    Unknown,
+    /// It started as this persona, or as none.
+    As(Option<String>),
+}
+
+/// A start's record, as its file holds it.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartedAsFile {
+    v: u32,
+    persona: Option<String>,
+}
+
+/// Where the hook spool `keys` keeps the record of the start whose folder is named `name`.
+fn started_as_file(keys: &Path, name: &str) -> PathBuf {
+    keys.join(STARTED_AS).join(format!("{name}.json"))
+}
+
+/// **Keeps that the start whose read-here folder is `folder` runs as `persona`**, beside the keys
+/// its lines are checked under: in the project's hook spool `keys`, which every sandboxed chat is
+/// denied, and never in the folder the chat writes. By whoever made the folder, before the chat
+/// runs. Refused where `keys` is no spool that denial reaches, or `folder` is not named as a
+/// chat's.
+pub fn keep_started_as(keys: &Path, folder: &Path, persona: Option<&str>) -> io::Result<()> {
+    let name = folder.file_name().and_then(|name| name.to_str());
+    let Some(name) = name.filter(|name| spool::covered(keys) && chat_of(name).is_some()) else {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "there is no record a sandboxed chat is denied to keep its persona in",
+        ));
+    };
+    crate::secrets::make_private_dir(keys)?;
+    let bytes = serde_json::to_vec(&StartedAsFile {
+        v: VERSION,
+        persona: persona.map(str::to_owned),
+    })?;
+    purlis_same_user::PrivateDirectory::open(&keys.join(STARTED_AS))?
+        .replace_file(&format!("{name}.json"), &bytes)
+}
+
+/// The persona the start whose read-here folder is named `name` runs as, by the record in `keys`
+/// ([`keep_started_as`]).
+pub fn started_as(keys: &Path, name: &str) -> StartedAs {
+    crate::contain::read_no_link(keys, &started_as_file(keys, name))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<StartedAsFile>(&bytes).ok())
+        .filter(|kept| kept.v == VERSION)
+        .map_or(StartedAs::Unknown, |kept| StartedAs::As(kept.persona))
 }
 
 /// The first `most` names in the folder open at `dir`, but `.` and `..`, that are text; what is
@@ -318,8 +378,9 @@ pub fn append(folder: &Path, token: &ChatToken, read: &VaultReadHereAsk) -> io::
 /// What a read of the read-here spool found, each item handed on as it is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heard {
-    /// A line that checks under the key the host issued chat `read.chat`: that chat's claim.
-    Claim(VaultReadHereAsk),
+    /// A line that checks under the key the host issued chat `read.chat`: that chat's claim, and
+    /// the persona the start it was kept by runs as, which is the app's own record.
+    Claim(VaultReadHereAsk, StartedAs),
     /// The folder of the chat whose id is `chat` held `count` things that were not its lines, or
     /// did not open: said once for the folder, with why of the first. Never a path, nor anything
     /// the chat wrote.
@@ -401,9 +462,12 @@ pub fn drain(project: &Path, keys: &Path, each: &mut dyn FnMut(Heard)) -> io::Re
                 found.reject("the folder itself could not be opened as this chat's");
             }
         }
-        for claim in found.claims {
-            drained.claims += 1;
-            each(Heard::Claim(claim));
+        if !found.claims.is_empty() {
+            let runs_as = started_as(keys, &name);
+            for claim in found.claims {
+                drained.claims += 1;
+                each(Heard::Claim(claim, runs_as.clone()));
+            }
         }
         if let Some(why) = found.why {
             drained.rejected += found.rejected;
@@ -417,7 +481,8 @@ pub fn drain(project: &Path, keys: &Path, each: &mut dyn FnMut(Heard)) -> io::Re
     Ok(drained)
 }
 
-/// **Chat `chat`, by its id, has ended: its folders go**, after a last [`drain`]. A line it writes
+/// **Chat `chat`, by its id, has ended: its folders go**, each with the record of the persona it
+/// started as, after a last [`drain`]. A line it writes
 /// after that has nowhere to go and is lost, as a hook line of an ended chat is.
 pub fn ended(
     project: &Path,
@@ -431,8 +496,8 @@ pub fn ended(
     };
     let mut most = TAKEN_OUT_AT_AN_END;
     for name in names_in(&held, FOLDERS_LOOKED_AT)? {
-        if chat_of(&name).as_deref() == Some(chat) {
-            take_out(&held, &name, &mut most, 0);
+        if chat_of(&name).as_deref() == Some(chat) && take_out(&held, &name, &mut most, 0) {
+            let _ = std::fs::remove_file(started_as_file(keys, &name));
         }
     }
     Ok(drained)

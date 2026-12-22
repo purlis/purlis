@@ -189,6 +189,10 @@ pub fn read_here_in(data: &Path) -> PathBuf {
 /// chat starts without it and keeps no line, where it lacks one of them, where that socket is not
 /// a project's own (the host keeps no key a line could be checked under), on a pool's runner
 /// (whose own disk no app reads), and where the folder could not be made, which is logged.
+///
+/// `persona` is the one the chat runs as, kept beside the keys the host checks its lines under and
+/// never in the folder the chat writes (`readherespool::keep_started_as`). Where it could not be
+/// kept, which is logged, the app takes the chat's persona as not known.
 #[cfg(unix)]
 pub fn read_here_folder(
     spool: Option<&Path>,
@@ -196,20 +200,30 @@ pub fn read_here_folder(
     chat: Option<&str>,
     key: Option<&crate::skillspan::PromptSalt>,
     socket: Option<&Path>,
+    persona: Option<&str>,
 ) -> Option<PathBuf> {
     use crate::hookwire::spool as hooks;
+    use crate::secrets::readherespool;
     let (spool, chat, key) = (spool?, chat?, key?);
-    if !hooks::covered(&hooks::dir_for(socket?)) || crate::sandbox::Machine::this().is_a_runner() {
+    let keys = hooks::dir_for(socket?);
+    if !hooks::covered(&keys) || crate::sandbox::Machine::this().is_a_runner() {
         return None;
     }
-    crate::secrets::readherespool::ready(spool, root, chat, key)
+    let folder = readherespool::ready(spool, root, chat, key)
         .inspect_err(|why| {
             tracing::warn!(
                 "purlis: chat {chat}'s read-here folder was not made ({why}); a vault read it \
                  makes in its own process while no app listens leaves no line"
             );
         })
-        .ok()
+        .ok()?;
+    if let Err(why) = readherespool::keep_started_as(&keys, &folder, persona) {
+        tracing::warn!(
+            "purlis: chat {chat}'s persona was not kept beside its spool key ({why}); a line it \
+             keeps while no app listens is logged with no key named"
+        );
+    }
+    Some(folder)
 }
 
 /// Where there is no unix socket no chat keeps such a line.
@@ -220,6 +234,7 @@ pub fn read_here_folder(
     _chat: Option<&str>,
     _key: Option<&crate::skillspan::PromptSalt>,
     _socket: Option<&Path>,
+    _persona: Option<&str>,
 ) -> Option<PathBuf> {
     None
 }
@@ -1479,6 +1494,7 @@ pub fn compose_ready(
                 .and_then(crate::skillspan::PromptSalt::answered)
                 .as_ref(),
             socket.as_deref(),
+            persona.as_deref(),
         )
     });
     let (program, args, wrapped) = match sandbox {

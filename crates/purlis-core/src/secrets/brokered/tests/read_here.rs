@@ -279,6 +279,7 @@ fn no_app_listening(root: &Path) -> Away {
         Some("01J9CHAT000000000000000007"),
         prompt_key.as_ref(),
         Some(&socket),
+        Some("devops"),
     )
     .expect("its folder");
     let env = vec![
@@ -323,7 +324,7 @@ impl Away {
     }
 }
 
-/// The one claim of chat 7 that it read `keys` of `vault`.
+/// The one claim of chat 7, started as `devops`, that it read `keys` of `vault`.
 fn claimed(vault: &str, keys: &[&str]) -> [crate::secrets::readherespool::Heard; 1] {
     [crate::secrets::readherespool::Heard::Claim(
         crate::hookwire::VaultReadHereAsk {
@@ -331,6 +332,7 @@ fn claimed(vault: &str, keys: &[&str]) -> [crate::secrets::readherespool::Heard;
             vault: vault.into(),
             keys: keys.iter().map(|key| (*key).to_owned()).collect(),
         },
+        crate::secrets::readherespool::StartedAs::As(Some("devops".to_owned())),
     )]
 }
 

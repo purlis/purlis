@@ -2163,6 +2163,7 @@ fn a_sandboxed_chat_the_window_starts_is_given_its_own_read_here_folder_and_the_
     );
     let chat = Chat {
         cwd: Some(plane.path().to_path_buf()),
+        persona: Some("steward".to_owned()),
         ..chat("/bin/sh", "c", None)
     };
     let session = chats.start_ready(&chat, &ready, SIZE).expect("starts");
@@ -2191,6 +2192,14 @@ fn a_sandboxed_chat_the_window_starts_is_given_its_own_read_here_folder_and_the_
     );
 
     let socket = plane.path().join(".charter/app/hooks.sock");
+    assert_eq!(
+        purlis_core::secrets::readherespool::started_as(
+            &purlis_core::hookwire::spool::dir_for(&socket),
+            &name
+        ),
+        purlis_core::secrets::readherespool::StartedAs::As(Some("steward".to_owned())),
+        "its persona is kept beside its key"
+    );
     crate::vaults::read_here_kept(&no_project(), &socket);
     assert!(folder.is_dir(), "it lives as long as its chat");
     crate::vaults::read_here_ended(&no_project(), &socket, &id);

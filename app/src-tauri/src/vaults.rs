@@ -622,7 +622,7 @@ fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Op
     let keys = purlis_core::hookwire::spool::dir_for(socket);
     let mut claims = Vec::new();
     let mut hear = |heard: Heard| match heard {
-        Heard::Claim(read) => claims.push(read),
+        Heard::Claim(read, runs_as) => claims.push((read, runs_as)),
         Heard::Rejected { chat, count, why } => {
             if let Some(also) = NOT_LINES.say(chat.clone(), std::time::Instant::now()) {
                 tracing::warn!(
@@ -651,8 +651,8 @@ fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Op
         return;
     }
     let ctx = Ctx::new(root, Env::from_process());
-    for read in one_for_each_vault(claims) {
-        let line = match kept_line(&ctx, &read) {
+    for (read, runs_as) in one_for_each_vault(claims) {
+        let line = match kept_line(&ctx, &runs_as, &read) {
             Ok(line) => line,
             Err(why) => KeptLine {
                 said: format!(
@@ -674,28 +674,34 @@ fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Op
         tracing::warn!(
             target: "purlis::vaults",
             chat = read.chat,
+            persona = ?runs_as,
             vault = ?line.vault,
             keys = ?line.keys,
             names_not_shown = line.others,
+            persona_may_use = line.persona_may_use,
             "{}{also}",
             line.said,
         );
     }
 }
 
-/// `claims` as one for each chat and vault, in the order each was first named, with the key names
-/// of all of them, once each, at most [`purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST`].
+/// A line a chat kept, and the persona the start that kept it runs as, by the app's own record.
 #[cfg(unix)]
-fn one_for_each_vault(
-    claims: Vec<purlis_core::hookwire::VaultReadHereAsk>,
-) -> Vec<purlis_core::hookwire::VaultReadHereAsk> {
-    let mut each: Vec<purlis_core::hookwire::VaultReadHereAsk> = Vec::new();
-    for claim in claims {
-        match each
-            .iter_mut()
-            .find(|one| one.chat == claim.chat && one.vault == claim.vault)
-        {
-            Some(one) => {
+type KeptClaim = (
+    purlis_core::hookwire::VaultReadHereAsk,
+    purlis_core::secrets::readherespool::StartedAs,
+);
+
+/// `claims` as one for each chat, persona and vault, in the order each was first named, with the
+/// key names of all of them, once each, at most [`purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST`].
+#[cfg(unix)]
+fn one_for_each_vault(claims: Vec<KeptClaim>) -> Vec<KeptClaim> {
+    let mut each: Vec<KeptClaim> = Vec::new();
+    for (claim, runs_as) in claims {
+        match each.iter_mut().find(|(one, as_one)| {
+            one.chat == claim.chat && one.vault == claim.vault && *as_one == runs_as
+        }) {
+            Some((one, _)) => {
                 for key in claim.keys {
                     if one.keys.len() < purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST
                         && !one.keys.contains(&key)
@@ -704,7 +710,7 @@ fn one_for_each_vault(
                     }
                 }
             }
-            None => each.push(claim),
+            None => each.push((claim, runs_as)),
         }
     }
     each
@@ -722,6 +728,8 @@ pub(crate) struct KeptLine {
     pub keys: Vec<String>,
     /// How many others it named, not named here.
     pub others: usize,
+    /// Whether the persona the chat started as may use the vault: never for one not known.
+    pub persona_may_use: bool,
 }
 
 /// **`read`, a line a chat kept while no app listened, checked as a chat's claim** (#9961): the
@@ -737,16 +745,36 @@ pub(crate) struct KeptLine {
 #[cfg(unix)]
 pub(crate) fn kept_line(
     ctx: &Ctx,
+    runs_as: &purlis_core::secrets::readherespool::StartedAs,
     read: &purlis_core::hookwire::VaultReadHereAsk,
 ) -> Result<KeptLine, String> {
+    kept_line_listing(ctx, runs_as, read, |vault, keys| {
+        purlis_core::secrets::brokered::names_the_vault_holds(ctx, vault, keys)
+    })
+}
+
+/// [`kept_line`], with which of some names a vault holds asked of `list`, the one place the vault
+/// is read.
+#[cfg(unix)]
+fn kept_line_listing(
+    ctx: &Ctx,
+    runs_as: &purlis_core::secrets::readherespool::StartedAs,
+    read: &purlis_core::hookwire::VaultReadHereAsk,
+    list: impl FnOnce(&str, &[String]) -> (Vec<String>, usize),
+) -> Result<KeptLine, String> {
+    use purlis_core::secrets::{brokered, readherespool::StartedAs};
     names_a_line_may_carry(&read.keys)?;
     let Ok(vault) = registry::vault(ctx, &read.vault) else {
         return Err("it names no vault this project registers".to_owned());
     };
+    let persona_may_use = match runs_as {
+        StartedAs::As(persona) => brokered::authorise(ctx, persona.as_deref(), &read.vault).is_ok(),
+        StartedAs::Unknown => false,
+    };
     let (keys, others) = if purlis_core::secrets::reads_on_open(&vault.provider) {
         (Vec::new(), read.keys.len())
     } else {
-        purlis_core::secrets::brokered::names_the_vault_holds(ctx, &read.vault, &read.keys)
+        list(&read.vault, &read.keys)
     };
     Ok(KeptLine {
         said: format!(
@@ -759,6 +787,7 @@ pub(crate) fn kept_line(
         vault: Some(read.vault.clone()),
         keys,
         others,
+        persona_may_use,
     })
 }
 

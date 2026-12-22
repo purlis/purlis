@@ -7072,6 +7072,7 @@ impl Chats {
                     identity.id.as_deref(),
                     prompt_key.as_ref(),
                     socket.as_deref(),
+                    chat.persona.as_deref(),
                 )
             });
         // A chat reattached starts nothing: no line is built for it, so none refuses it (#2006).

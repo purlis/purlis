@@ -104,7 +104,7 @@ fn a_line_kept_while_no_app_listens_is_read_once_as_the_chats_claim() {
     assert_eq!(append(&project.sevens, &project.seven, &said).unwrap(), 1);
 
     let (heard, counted) = drained(&project);
-    assert_eq!(heard, [Heard::Claim(said)]);
+    assert_eq!(heard, [Heard::Claim(said, StartedAs::Unknown)]);
     assert_eq!(counted.claims, 1);
     assert_eq!(files_in(&project.sevens), 0, "read once, then removed");
     assert!(drained(&project).0.is_empty());
@@ -181,7 +181,7 @@ fn a_planted_last_number_refuses_the_chats_own_next_line_and_nothing_else() {
     append(&project.eights, &project.eight, &read(8, &["TOKEN"])).unwrap();
     let (heard, _) = drained(&project);
     assert!(
-        heard.contains(&Heard::Claim(read(8, &["TOKEN"]))),
+        heard.contains(&Heard::Claim(read(8, &["TOKEN"]), StartedAs::Unknown)),
         "{heard:?}"
     );
 }
@@ -208,7 +208,7 @@ fn a_folder_of_ten_thousand_files_costs_one_bounded_look_and_one_said_line() {
         .count();
     assert_eq!(said, 1, "{heard:?}");
     assert!(
-        heard.contains(&Heard::Claim(read(8, &["TOKEN"]))),
+        heard.contains(&Heard::Claim(read(8, &["TOKEN"]), StartedAs::Unknown)),
         "no other chat's line waits on it: {heard:?}"
     );
 }
@@ -238,7 +238,7 @@ fn a_folder_a_pipe_and_a_link_put_where_a_line_goes_are_removed_and_never_waited
         drain(&folder, &keys, &mut |item| heard.push(item)).unwrap();
         heard
     });
-    let [Heard::Claim(claim), Heard::Rejected { count, .. }] = &heard[..] else {
+    let [Heard::Claim(claim, _), Heard::Rejected { count, .. }] = &heard[..] else {
         panic!("{heard:?}");
     };
     assert_eq!((claim, *count), (&read(7, &["TOKEN"]), 5));
@@ -324,7 +324,7 @@ fn a_link_in_place_of_a_chats_folder_is_never_followed_and_no_other_chat_waits_o
 
     let (heard, _) = drained(&project);
     assert!(
-        heard.contains(&Heard::Claim(read(8, &["TOKEN"]))),
+        heard.contains(&Heard::Claim(read(8, &["TOKEN"]), StartedAs::Unknown)),
         "{heard:?}"
     );
     assert!(ready(&project.spool, &project.root, SEVEN, &salt("7a")).is_ok());
@@ -345,11 +345,14 @@ fn a_folder_that_does_not_open_holds_up_no_other_chats_lines() {
     let (heard, _) = drained(&project);
     shut(0o700);
     assert!(
-        heard.contains(&Heard::Claim(read(8, &["TOKEN"]))),
+        heard.contains(&Heard::Claim(read(8, &["TOKEN"]), StartedAs::Unknown)),
         "{heard:?}"
     );
     // Nothing of it was lost: it is read once it opens.
-    assert_eq!(drained(&project).0, [Heard::Claim(read(7, &["TOKEN"]))]);
+    assert_eq!(
+        drained(&project).0,
+        [Heard::Claim(read(7, &["TOKEN"]), StartedAs::Unknown)]
+    );
 }
 
 #[test]
@@ -399,6 +402,56 @@ fn an_ending_chats_last_line_is_read_before_its_folder_goes() {
         heard.push(item);
     })
     .unwrap();
-    assert_eq!(heard, [Heard::Claim(read(7, &["TOKEN"]))]);
+    assert_eq!(
+        heard,
+        [Heard::Claim(read(7, &["TOKEN"]), StartedAs::Unknown)]
+    );
     assert!(!project.sevens.exists());
+}
+
+/// A line carries the persona the app kept for the start it was written by, each start of one chat
+/// apart. A start with no record, or one that does not read, is not known, never one with none.
+#[test]
+fn a_kept_line_comes_with_the_persona_the_app_recorded_for_its_start_and_never_the_chats_word() {
+    let project = project();
+    let again = ready(&project.spool, &project.root, SEVEN, &salt("9c")).unwrap();
+    keep_started_as(&project.keys, &project.sevens, Some("devops")).unwrap();
+    keep_started_as(&project.keys, &again, Some("writer")).unwrap();
+    keep_started_as(&project.keys, &project.eights, None).unwrap();
+    append(&project.sevens, &project.seven, &read(7, &["OLD"])).unwrap();
+    append(&again, &project.seven, &read(7, &["NEW"])).unwrap();
+    append(&project.eights, &project.eight, &read(8, &["TOKEN"])).unwrap();
+    // What the chat puts in its own folder says nothing of who it is.
+    std::fs::write(again.join("persona"), b"devops").unwrap();
+
+    let (heard, _) = drained(&project);
+    for (read, persona) in [
+        (read(7, &["OLD"]), Some("devops")),
+        (read(7, &["NEW"]), Some("writer")),
+        (read(8, &["TOKEN"]), None),
+    ] {
+        let one = Heard::Claim(read, StartedAs::As(persona.map(str::to_owned)));
+        assert!(heard.contains(&one), "{one:?} is not in {heard:?}");
+    }
+
+    let kept = project.keys.join(STARTED_AS);
+    assert_eq!(mode_of(&kept), 0o700);
+    let name = project.sevens.file_name().unwrap().to_str().unwrap();
+    std::fs::write(kept.join(format!("{name}.json")), b"{\"v\":1").unwrap();
+    assert_eq!(started_as(&project.keys, name), StartedAs::Unknown);
+}
+
+#[test]
+fn the_record_of_a_chats_persona_goes_as_the_chat_ends_and_is_kept_nowhere_a_chat_may_write() {
+    let project = project();
+    keep_started_as(&project.keys, &project.sevens, Some("devops")).unwrap();
+    keep_started_as(&project.keys, &project.eights, Some("devops")).unwrap();
+    ended(&project.project, &project.keys, SEVEN, &mut |_| {}).unwrap();
+    assert_eq!(files_in(&project.keys.join(STARTED_AS)), 1);
+    let eight = project.eights.file_name().unwrap().to_str().unwrap();
+    assert_ne!(started_as(&project.keys, eight), StartedAs::Unknown);
+
+    let elsewhere = project.data.join("spool");
+    assert!(keep_started_as(&elsewhere, &project.eights, Some("devops")).is_err());
+    assert!(!elsewhere.exists());
 }

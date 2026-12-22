@@ -1825,6 +1825,7 @@ fn a_read_here_line_kept_while_no_app_listened_is_logged_as_the_chats_report_and
 
     let line = kept_line(
         &ctx,
+        &started_as(Some("devops")),
         &read("files", vec!["TOKEN".to_owned(), "_tok3nLike9q".to_owned()]),
     )
     .expect("logged");
@@ -1848,7 +1849,10 @@ fn a_read_here_line_kept_while_no_app_listened_is_logged_as_the_chats_report_and
         read("files", vec!["\u{202e}reversed".to_owned()]),
         read("nowhere", vec!["TOKEN".to_owned()]),
     ] {
-        assert!(kept_line(&ctx, &refused).is_err(), "{refused:?}");
+        assert!(
+            kept_line(&ctx, &started_as(Some("devops")), &refused).is_err(),
+            "{refused:?}"
+        );
     }
 }
 
@@ -1860,6 +1864,7 @@ fn a_kept_read_here_line_of_a_1password_vault_runs_no_program_and_counts_its_nam
     let ran = op_now(&dir, "exit 1");
     let line = kept_line(
         &ctx,
+        &started_as(Some("devops")),
         &purlis_core::hookwire::VaultReadHereAsk {
             chat: 7,
             vault: "team".to_owned(),
@@ -1877,32 +1882,99 @@ fn a_kept_read_here_line_of_a_1password_vault_runs_no_program_and_counts_its_nam
 /// the keys of all of them once, and no more than a line carries.
 #[test]
 fn the_read_here_lines_a_chat_kept_are_one_for_each_vault_with_the_keys_of_all_of_them() {
-    let read = |chat: u32, vault: &str, keys: &[&str]| purlis_core::hookwire::VaultReadHereAsk {
-        chat,
-        vault: vault.to_owned(),
-        keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+    let read_as = |persona: &str, chat: u32, vault: &str, keys: &[&str]| {
+        let read = purlis_core::hookwire::VaultReadHereAsk {
+            chat,
+            vault: vault.to_owned(),
+            keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+        };
+        (read, started_as(Some(persona)))
     };
+    let read = |chat: u32, vault: &str, keys: &[&str]| read_as("devops", chat, vault, keys);
     assert_eq!(
         one_for_each_vault(vec![
             read(7, "files", &["A", "B"]),
             read(7, "ops", &["A"]),
             read(7, "files", &["B", "C"]),
             read(8, "files", &["A"]),
+            read_as("writer", 7, "files", &["D"]),
         ]),
         [
             read(7, "files", &["A", "B", "C"]),
             read(7, "ops", &["A"]),
             read(8, "files", &["A"]),
+            // Another start of the chat, as another persona: its names stay its own.
+            read_as("writer", 7, "files", &["D"]),
         ]
     );
     let most = purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST;
     let each: Vec<_> = (0..most + 5)
         .map(|n| read(7, "files", &[&format!("KEY_{n}")]))
         .collect();
-    let [one] = &one_for_each_vault(each)[..] else {
+    let [(one, _)] = &one_for_each_vault(each)[..] else {
         panic!("one line");
     };
     assert_eq!(one.keys.len(), most);
+}
+
+/// The app's record that a chat started as `persona`.
+fn started_as(persona: Option<&str>) -> purlis_core::secrets::readherespool::StartedAs {
+    purlis_core::secrets::readherespool::StartedAs::As(persona.map(str::to_owned))
+}
+
+/// A line a chat kept is checked against the persona it started as before its vault is read. For
+/// a keyring or plain-file vault, whose names need no program to list, a chat of another persona, of
+/// none, or of one not known has the vault listed not once, and its line has the count of the names
+/// alone. The control: for the vault's own persona it is listed once.
+#[test]
+fn a_kept_read_here_line_outside_the_chats_persona_lists_no_vault_and_names_no_key() {
+    use purlis_core::secrets::readherespool::StartedAs;
+    let (dir, ctx) = plane();
+    std::fs::write(
+        dir.path().join("charter.toml"),
+        "schema = 1\n[policy]\ntemplate = \"strict\"\n",
+    )
+    .unwrap();
+    for provider in ["plain-file", "keyring"] {
+        let vault = format!("theirs-{provider}");
+        let mut config = serde_json::Map::new();
+        if provider == "plain-file" {
+            let file = ctx.vaults_dir().join(format!("{vault}.json"));
+            config.insert("file".into(), serde_json::json!(file.to_string_lossy()));
+        }
+        registry::add_vault(&ctx, &vault, provider, config, Some("devops"), false, false).unwrap();
+        let read = purlis_core::hookwire::VaultReadHereAsk {
+            chat: 7,
+            vault: vault.clone(),
+            keys: vec!["DEPLOY".to_owned(), "GUESSED".to_owned()],
+        };
+        let listed = std::cell::Cell::new(0);
+        let line = |runs_as: &StartedAs| {
+            kept_line_listing(&ctx, runs_as, &read, |_, keys| {
+                listed.set(listed.get() + 1);
+                (keys[..1].to_vec(), 1)
+            })
+            .expect("logged")
+        };
+
+        for runs_as in [
+            StartedAs::Unknown,
+            started_as(None),
+            started_as(Some("writer")),
+        ] {
+            let said = line(&runs_as);
+            assert!(!said.persona_may_use, "{provider} {runs_as:?}");
+            assert_eq!(listed.get(), 0, "{provider} {runs_as:?}: it was listed");
+            assert!(said.keys.is_empty(), "{provider} {runs_as:?}: {said:?}");
+            assert_eq!(said.others, 2, "{provider} {runs_as:?}");
+        }
+
+        let said = line(&started_as(Some("devops")));
+        assert!(said.persona_may_use, "{provider}");
+        assert_eq!(listed.get(), 1, "{provider}");
+        assert_eq!(said.keys, ["DEPLOY"]);
+        assert_eq!(said.others, 1);
+    }
 }
 
 /// A chat's claim that it read vault `team` reads the vault's listing only where the chat's persona

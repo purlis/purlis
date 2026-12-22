@@ -674,6 +674,15 @@ fn a_sandboxed_composed_start_is_given_its_own_read_here_folder_and_the_grant_fo
         "its profile opens that folder"
     );
 
+    assert_eq!(
+        purlis_core::secrets::readherespool::started_as(
+            &project.root().join(".purlis/app/spool"),
+            &name
+        ),
+        purlis_core::secrets::readherespool::StartedAs::As(Some("steward".to_owned())),
+        "its persona is kept beside its key"
+    );
+
     let elsewhere = started(Path::new("/tmp/purlis-sockets/abc/hooks.sock"));
     assert_eq!(set(&elsewhere, purlis_core::hookwire::READ_HERE_ENV), None);
 }
