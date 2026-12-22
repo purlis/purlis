@@ -5785,4 +5785,24 @@ mod tests {
             assert_eq!(release_floor_reason(comment, true), None, "{comment:?}");
         }
     }
+
+    /// A reading [`keeping_readings`] kept reports a word split inside its `${…}` as the one read
+    /// afresh did, so the line is judged on both readings each time.
+    #[test]
+    fn a_kept_reading_of_a_word_split_in_its_braces_is_read_both_ways_each_time() {
+        keeping_readings(|| {
+            for round in 0..3 {
+                let afresh = floor_readings_afresh();
+                let mut readings = 0;
+                let _: Option<()> = shellseg::on_either_reading(|| {
+                    readings += 1;
+                    let _ = metered("echo ${x:-a b}", true);
+                    None
+                });
+                assert_eq!(readings, 2, "round {round}");
+                let read = floor_readings_afresh() - afresh;
+                assert_eq!(read > 0, round == 0, "round {round} read {read} afresh");
+            }
+        });
+    }
 }

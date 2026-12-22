@@ -417,7 +417,8 @@ fn each_reading_of_a_line_adds_what_it_finds() {
 }
 
 /// The guards keep the reading of a large text, and a reading kept by the caps answers the guards
-/// after them as one read afresh does.
+/// after them as one read afresh does. What each guard reads from the start is counted, so the
+/// kept readings are known to have answered.
 #[test]
 fn a_large_script_the_caps_have_read_is_held_as_one_read_afresh() {
     purlis_core::unsteered!();
@@ -425,7 +426,8 @@ fn a_large_script_the_caps_have_read_is_held_as_one_read_afresh() {
         |cmd| mergehold::held(cmd).is_some(),
         |cmd| release_floor_reason(cmd, true).is_some(),
     ];
-    // Each guard's answer. A thread keeps its own readings, so each is asked on a new one.
+    // Each guard's answer, and how many large texts it read from the start. A thread keeps its
+    // own readings, so each is asked on a new one.
     let answers = |cmd: &str, after_the_caps: bool| {
         guards.map(|refuses| {
             std::thread::scope(|scope| {
@@ -435,7 +437,9 @@ fn a_large_script_the_caps_have_read_is_held_as_one_read_afresh() {
                         let _ = guardcaps::function_body_refusal(cmd);
                         let _ = guardcaps::steering_refusal(cmd);
                     }
-                    refuses(cmd)
+                    let before = shellseg::large_texts_read_cold().read;
+                    let refused = refuses(cmd);
+                    (refused, shellseg::large_texts_read_cold().read - before)
                 });
                 read.join().expect("the reading ends")
             })
@@ -454,10 +458,19 @@ fn a_large_script_the_caps_have_read_is_held_as_one_read_afresh() {
     {
         let script = format!("echo {}; {call}", "y".repeat(4096));
         let cmd = format!("bash -c '{script}'");
-        assert_eq!(answers(&cmd, false), [true; 2], "script {at}, read afresh");
+        let afresh = answers(&cmd, false);
         let after_the_caps = answers(&cmd, true);
-        if after_the_caps != [true; 2] {
-            differ.push((at, after_the_caps));
+        for ((refused, read), (refused_after, read_after)) in afresh.into_iter().zip(after_the_caps)
+        {
+            assert!(refused, "script {at}, read afresh");
+            // The line and its script, at least, are answered by what the caps' reading kept.
+            assert!(
+                read_after + 2 <= read,
+                "script {at}: {read} read afresh, {read_after} after the caps"
+            );
+            if !refused_after {
+                differ.push(at);
+            }
         }
     }
     assert!(differ.is_empty(), "{differ:?}");

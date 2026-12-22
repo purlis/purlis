@@ -5174,6 +5174,19 @@ mod tests {
             }
         }
 
+        /// A hit says why the text was not read whole as the walk did: a part with no end found
+        /// for certain is not a nesting too deep.
+        #[test]
+        fn a_long_text_with_no_certain_end_is_reported_as_one_each_time() {
+            forget_everything();
+            let text = padded("cat <<'EOF'\nx\nEOF\necho ${x:-$(true) # a}");
+            assert!(text.len() >= 1024);
+            for round in 0..3 {
+                let (_, unread) = shellseg::unread_within(|| heredoc_layout(&text));
+                assert_eq!(unread, Some(shellseg::Unread::NoEnd), "round {round}");
+            }
+        }
+
         #[test]
         fn the_first_text_is_answered_as_read_after_as_many_others_as_are_kept_push_it_out() {
             forget_everything();
