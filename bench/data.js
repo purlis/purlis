@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797979253924,
+  "lastUpdate": 1797981726157,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84168,6 +84168,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0471765,
             "unit": "ms",
             "extra": "median of 5 runs: 100.225, 100.400, 101.047, 101.943, 102.066 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "574b55d46729c8fb7964ebee7194cd1f12373d5c",
+          "message": "Persona answers that cannot be read are set aside, and a Notice says so (#10239) (#10256)\n\n* Tests: persona answers that cannot be read are set aside, and their lines wait\n\nThe next write sets the unreadable file aside as it was. Every line waits until\nit is answered here again, and no desktop's word arms one meanwhile. A second\ndamaged file never takes the first one's place.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* Persona answers that cannot be read are set aside, never written over\n\nThe next write keeps the unreadable file beside the new one under a name with\nthe time, and the new one says so. While it does, or while the file does not\nread, a tool line with no answer here waits and no desktop's word arms it.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* A Notice says your answers about personas could not be read\n\nIn the project's view and in Settings > Sandbox, with Open Sandbox settings, for\nas long as a persona waits to be answered again. It grants nothing.\n\nCloses #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* Story pictures of the Notice that answers about personas could not be read\n\nDrawn by the pull request's stories run.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* Tests: the write-sites guard knows answers_unread only reads\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* Tests: a set-aside file is never missing, its Notice ends, and a runner says why\n\nFor the review of #10256: no start sees the file missing and takes a\ndesktop's word, a failed write leaves the unreadable file where it was,\na file this user may not read is set aside, the newest five are kept,\nthe ask to answer again ends once each was answered, and a runner's\nrefusal says that answers kept there could not be read.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* A set-aside file is never missing, its Notice ends, and a runner says why\n\nFrom the review of #10256:\n- The new file is whole before the unreadable one gives up its name: a\n  second name, else a swap in one step. Where neither exists, a missing\n  file with one set aside beside it reads as answers lost.\n- The Notice ends once everything that waited was answered. The mark\n  that keeps a desktop's word out stays.\n- A runner's log names the file and the ways out, and its refusal of the\n  tool says why the desktop's Allow is not taken.\n- A name another writer took is skipped, and the newest five are kept.\n- The Notice says other things allowed here may be asked about again.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* A file set aside is an Aside: the module has a SetAside already\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* Story pictures of the Notice with its new sentence\n\nDrawn by the pull request's stories run.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T22:34:51Z",
+          "tree_id": "cc591b94e8d27b159ee681af657c15ed08941e67",
+          "url": "https://github.com/purlis/purlis/commit/574b55d46729c8fb7964ebee7194cd1f12373d5c"
+        },
+        "date": 1797981710322,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.701705,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.671, 0.685, 0.702, 0.708, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5258615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.094, 16.442, 16.526, 16.618, 16.791 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5029605,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.628, 101.467, 101.503, 101.641, 102.198 ms"
           }
         ]
       }
