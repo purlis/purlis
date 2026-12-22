@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797975586008,
+  "lastUpdate": 1797978638236,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84084,6 +84084,48 @@ window.BENCHMARK_DATA = {
             "value": 101.95452599999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.353, 101.811, 101.955, 102.190, 102.381 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2377438be666e25856fe650f8d27378853724c62",
+          "message": "A put-back chat with no word from its host is owed its forge route back, and runner chats are checked too (#10230) (#10258)\n\n* A put-back chat with no word from its host is owed its forge route back, and runner chats are checked too (#10230)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF19CZH15CC749VF20ASMFT\nPurlis-Persona: steward\n\n* Name the test host's answer type, as clippy asks (#10230)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF19CZH15CC749VF20ASMFT\nPurlis-Persona: steward\n\n* An end told as a put-back chat is owed its restart leaves nothing owed (#10230)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF19CZH15CC749VF20ASMFT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T21:44:43Z",
+          "tree_id": "aca1f809664449180ba89dca235cb353ab368ca6",
+          "url": "https://github.com/purlis/purlis/commit/2377438be666e25856fe650f8d27378853724c62"
+        },
+        "date": 1797978618183,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5602024999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.558, 0.560, 0.569, 0.570 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.352479,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.315, 16.327, 16.352, 16.360, 16.383 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.038691,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.579, 100.667, 101.039, 102.313, 103.631 ms"
           }
         ]
       }
