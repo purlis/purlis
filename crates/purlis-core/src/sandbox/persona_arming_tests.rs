@@ -806,3 +806,33 @@ fn revoking_locked_hosts_of_an_allow_kept_whole_keeps_its_tool_lines() {
         arms(&[], &["sentry-read", "sentry-write"])
     );
 }
+
+/// #10208: under a policy that locks out every host, the one Allow is of the tool lines alone,
+/// and the Allow of the hosts stays as it was kept.
+#[test]
+fn the_one_allow_under_a_policy_that_locks_the_hosts_leaves_their_allow_as_kept() {
+    let forbidding = Locks::parse(
+        r#"{"sandbox": {"persona-hosts": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    );
+    let root = tempfile::tempdir().expect("a project");
+    let under = || {
+        arming(
+            root.path(),
+            &policy(SENTRY).personas,
+            "devops",
+            &forbidding,
+            true,
+        )
+        .expect("declared")
+    };
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    press(root.path(), SENTRY, "sentry-write", Press::Revoke);
+    allow_all(root.path(), &under()).expect("kept");
+    assert_eq!(under().hosts_held, Some(HostsHeld::AsListed));
+    // The policy lifted, the hosts are in force as they were allowed.
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read", "sentry-write"])
+    );
+}

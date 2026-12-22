@@ -4389,6 +4389,112 @@ fn a_persona_s_tool_line_is_allowed_alone_listed_as_its_own_row_and_revoked_from
     );
 }
 
+/// An answer kept for a tool line that is not listed now, here because the project's chats are not
+/// sandboxed, has its row in the Allowed list, and its Remove takes it away by the line's name.
+#[test]
+fn an_answer_kept_for_an_unlisted_tool_line_has_a_row_and_is_revoked_by_name() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    let sandbox_is = |mode: &str| {
+        std::fs::write(
+            root.join("charter.toml"),
+            format!(
+                "schema = 1\n\n[sandbox]\nmode = \"{mode}\"\n\n[sandbox.personas.devops]\n\
+                 tools = {{ sentry-read = {{ program = \"sentry-cli\", vault = \"devops\", as = \
+                 \"SENTRY_TOKEN env\", key = \"read\" }}, sentry-write = {{ program = \
+                 \"sentry-cli\", vault = \"devops\", as = \"SENTRY_TOKEN env\", key = \
+                 \"write\" }} }}\n"
+            ),
+        )
+        .expect("toml");
+    };
+    sandbox_is("on");
+    let chats = crate::chats::Chats::new();
+    let browsers = crate::chatbrowsers::ChatBrowsers::default();
+    let audited = std::cell::RefCell::new(Vec::new());
+    let audit = |_: Option<u32>, one: &sandbox::grant::Audited<'_>| {
+        audited
+            .borrow_mut()
+            .push((one.granted, one.what.to_owned(), one.target.to_owned()));
+        Ok(())
+    };
+    let lines = || {
+        state_of(root).persona_hosts[0]
+            .lines
+            .clone()
+            .expect("its lines")
+    };
+    for (line, press) in lines()
+        .iter()
+        .zip([PersonaLinePress::Allow, PersonaLinePress::Refuse])
+    {
+        press_line(
+            root,
+            "devops",
+            Some(&line.name),
+            &line.digest,
+            press,
+            &audit,
+        )
+        .expect("kept");
+    }
+    audited.borrow_mut().clear();
+
+    sandbox_is("off");
+    let rows = grants_of(root, &chats, &browsers);
+    let named: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|one| (one.id.as_str(), one.target.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (
+                "you\u{1f}persona-tool\u{1f}devops\u{1f}sentry-read",
+                "sentry-read"
+            ),
+            (
+                "you\u{1f}persona-tool\u{1f}devops\u{1f}sentry-write",
+                "sentry-write"
+            ),
+        ]
+    );
+    let said = |at: usize| rows[at].waiting.clone().expect("not in force, and why");
+    assert!(said(0).contains("your Allow of it is kept"), "{}", said(0));
+    assert!(said(1).contains("you refused it"), "{}", said(1));
+
+    for row in &rows {
+        revoke(root, &chats, &row.id, &audit).expect("revoked");
+    }
+    assert!(grants_of(root, &chats, &browsers).is_empty());
+    assert_eq!(
+        *audited.borrow(),
+        [
+            (
+                false,
+                PERSONA_TOOL.to_owned(),
+                "devops: sentry-read".to_owned()
+            ),
+            (
+                false,
+                PERSONA_TOOL.to_owned(),
+                "devops: sentry-write".to_owned()
+            ),
+        ]
+    );
+    let again = revoke(root, &chats, &rows[0].id, &audit).expect_err("nothing is kept");
+    assert!(again.contains("has no tool sentry-read"), "{again}");
+    assert_eq!(audited.borrow().len(), 2, "a press refused is not audited");
+
+    sandbox_is("on");
+    assert!(
+        lines()
+            .iter()
+            .all(|line| line.state == PersonaLineState::Waiting),
+        "each waits for a new answer"
+    );
+}
+
 /// #10177: a persona's hosts allowed here and then locked out whole by a policy keep their row,
 /// as not in force, and its Revoke takes the Allow away, so the policy lifted arms none of them.
 /// Their time is recorded with the press and goes with the Revoke.
