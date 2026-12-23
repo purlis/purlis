@@ -1411,12 +1411,12 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
     }
 }
 
-/// #9961: at the floor, what keeps a chat out of the other read-here folders is how Claude Code reads
-/// a glob, measured on the version purlis supports. A newer one, or one whose version does not read,
-/// is given no folder there, so its settings go on denying the whole spool; at the full sandbox, which
-/// allows no write there to begin with, it is given one. Binds the chat's ports.
+/// #9961: what keeps a chat's commands, at the floor, and its Edit tool, at either level, out of the
+/// other read-here folders is how Claude Code reads a glob, measured on the version purlis supports. A
+/// chat on a newer one, or one whose version does not read, is given no folder, so its settings go on
+/// denying the whole spool. Binds the chat's ports.
 #[test]
-fn a_floor_chat_on_a_claude_code_newer_than_the_one_measured_is_given_no_read_here_folder() {
+fn a_chat_on_a_claude_code_newer_than_the_one_measured_is_given_no_read_here_folder() {
     const SUPPORTED: &str = include_str!("../../../../tests/fixtures/harness-versions/claude.txt");
     assert_eq!(
         super::program::claude_code_version(SUPPORTED),
@@ -1426,7 +1426,10 @@ fn a_floor_chat_on_a_claude_code_newer_than_the_one_measured_is_given_no_read_he
     for (level, manifest, version, given) in [
         (Level::Floor, "schema = 1\n", SUPPORTED, true),
         (Level::Floor, "schema = 1\n", "9.9.9 (Claude Code)", false),
-        (Level::Full, PROJECT, "9.9.9 (Claude Code)", true),
+        (Level::Floor, "schema = 1\n", "no version", false),
+        (Level::Full, PROJECT, SUPPORTED, true),
+        (Level::Full, PROJECT, "9.9.9 (Claude Code)", false),
+        (Level::Full, PROJECT, "no version", false),
     ] {
         let dir = tempfile::tempdir().expect("a folder");
         let base = dir.path().canonicalize().expect("resolved");

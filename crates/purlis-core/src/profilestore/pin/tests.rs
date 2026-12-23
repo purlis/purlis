@@ -3,12 +3,12 @@
 
 use super::*;
 
-/// What each harness answered `--version` with, recorded on 2026-10-15.
+/// What each harness answers `--version` with, at the version purlis supports.
 const RECORDED: [(&str, &str, &str); 3] = [
     (
         "claude",
         include_str!("../../../../../tests/fixtures/harness-versions/claude.txt"),
-        "2.1.300",
+        "2.1.355",
     ),
     (
         "codex",

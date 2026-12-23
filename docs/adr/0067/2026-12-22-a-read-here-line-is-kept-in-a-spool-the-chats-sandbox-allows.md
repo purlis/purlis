@@ -48,11 +48,10 @@ sandbox (#7178). The person found no line for the read. Now the line is kept for
     and links included, by a command or by its Edit tool. Reads stay denied but for the chat's own
     folder, which its commands read, and the Read tool is denied all of it.
   - How Claude Code reads those globs is measured, by its own sandbox run in CI on the version purlis
-    supports. At the floor they are all that keeps a chat out of the other folders, so a floor chat on
-    a newer Claude Code, or on one that does not say its version, is given no folder: the whole spool
-    stays denied to it and it keeps no line. At the full sandbox the chat's commands have no write
-    there to begin with, so it is given one on any version; its Edit tool, which no sandbox holds, is
-    kept out of the other folders by its rules alone, at either level.
+    supports. They are all that keeps a floor chat's commands out of the other folders, and the Edit
+    tool, which no sandbox holds, at either level. So a chat on a newer Claude Code, or on one that
+    does not say its version, is given no folder: the whole spool stays denied to it and it keeps no
+    line.
   - The globs cannot hold every name (none holds a control character), nor the mode, the flags and
     the access list of `read-here` and of the project's folder. The app puts those two folders back
     where it finds them changed, and refuses them only where another user owns them.

@@ -5103,12 +5103,13 @@ pub struct Applied {
 /// `sandbox.network.httpProxyPort` and `socksProxyPort`.
 pub const CLAUDE_CODE_TAKES_PROXY_PORTS: (u32, u32, u32) = (2, 1, 285);
 
-/// **The newest Claude Code whose reading of a `denyWrite` glob was measured** (#9961): at the floor
-/// those globs are all that keeps a chat from writing in another's read-here folder
-/// ([`claude::Settings::spooling_reads_here`]), so a newer one is given no folder there and the whole
-/// spool stays denied ([`Applied::keeps_reads_here`]). Raised with the version purlis supports
+/// **The newest Claude Code whose reading of a `denyWrite` or Edit rule's glob was measured**
+/// (#9961): those globs are all that keeps a chat's commands, at the floor, and its Edit tool, at
+/// either level, from writing in another's read-here folder
+/// ([`claude::Settings::spooling_reads_here`]), so a chat on a newer one is given no folder and the
+/// whole spool stays denied ([`Applied::keeps_reads_here`]). Raised with the version purlis supports
 /// (`tests/fixtures/harness-versions/claude.txt`), whose own sandbox CI runs on those settings.
-pub const CLAUDE_CODE_GLOBS_MEASURED_ON: (u32, u32, u32) = (2, 1, 300);
+pub const CLAUDE_CODE_GLOBS_MEASURED_ON: (u32, u32, u32) = (2, 1, 355);
 
 /// A Claude Code version, as `--version` answers it: (0, 0, 0) for an answer with none.
 pub type ClaudeCodeVersion = (u32, u32, u32);
@@ -5176,12 +5177,11 @@ impl Applied {
         ));
     }
 
-    /// **Whether this chat may be given a read-here folder of its own** (#9961): not at the floor in
-    /// Claude Code's own sandbox on a version newer than [`CLAUDE_CODE_GLOBS_MEASURED_ON`], or one
-    /// that did not say which it is.
+    /// **Whether this chat may be given a read-here folder of its own** (#9961): not in Claude Code's
+    /// own sandbox, at either level, on a version newer than [`CLAUDE_CODE_GLOBS_MEASURED_ON`], or
+    /// one that did not say which it is.
     pub fn keeps_reads_here(&self) -> bool {
         !matches!(*self.form, Form::ClaudeCode(_))
-            || self.level() != Level::Floor
             || self
                 .claude_code
                 .is_some_and(|it| it <= CLAUDE_CODE_GLOBS_MEASURED_ON)
