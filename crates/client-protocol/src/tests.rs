@@ -668,3 +668,19 @@ fn a_screen_says_nothing_of_its_words_in_a_log() {
     assert!(!said.contains("words"), "{said}");
     assert!(said.contains("rows: 3"), "{said}");
 }
+
+#[test]
+fn a_page_of_history_says_nothing_of_its_words_in_a_log() {
+    let frame = FromHome::ReadAnswer {
+        id: 1,
+        read: Box::new(Reading::Shown(ReadShown::History {
+            rows: vec!["plain words".into(); 3],
+            earlier: Some(50),
+        })),
+    };
+    assert!(serde_json::to_string(&frame).unwrap().contains("words"));
+    let said = format!("{frame:?}");
+    assert!(!said.contains("words"), "{said}");
+    assert!(said.contains("rows: 3"), "{said}");
+    assert!(said.contains("earlier: Some(50)"), "{said}");
+}

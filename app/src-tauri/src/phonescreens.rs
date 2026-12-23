@@ -18,7 +18,8 @@
 //! screen says how many it learned, so the phone lets go of the earlier lines it read before.
 //!
 //! **A terminal where nothing moves still asks whether it is watched** ([`ASKS_AGAIN`]): the word
-//! that nobody watches any more can be lost where a link is behind.
+//! that nobody watches any more can be lost where a link is behind. The host takes a window that
+//! says nothing for longer as gone, so a watch that ends on this side says so ([`shows`]).
 //!
 //! Which chats: those whose last message a phone may read (`forphone::may_read`), in the run the
 //! phone saw, asked again at each look. A resize ends the view and opens another, as a view is told
@@ -56,9 +57,12 @@ const LOOKS_AGAIN: Duration = Duration::from_millis(250);
 /// How long nothing is sent before the host is asked whether the phone still watches.
 const ASKS_AGAIN: Duration = Duration::from_secs(5);
 
-/// How many times a page of history is masked before it is not shown: each time but the first
-/// because this process learned a value meanwhile.
+/// How many times a screen or a page of history is masked before it is not shown: each time but
+/// the first because this process learned a value meanwhile.
 const MASKED_AT_MOST: usize = 5;
+
+/// Whether a watch masks again as a page of history does, and says that it ended.
+const ON: bool = false;
 
 /// How long a view's snapshot takes to come whole before the phone is told to open the screen on
 /// the computer.
@@ -325,12 +329,76 @@ struct View {
     opened: Instant,
 }
 
+/// A view of `terminal`, closed as this is dropped, however its watch ends.
+struct Open<'a> {
+    terminal: &'a dyn Terminal,
+    view: View,
+}
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        self.terminal.closes(self.view.view);
+    }
+}
+
+/// What the host made of a screen it was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Took {
+    /// It has it, and the phone still watches.
+    Watched,
+    /// Nobody watches any more.
+    NotWatched,
+    /// It did not answer, or could not take it.
+    Failed,
+}
+
+/// **Runs one watch, `show`, and says so where it breaks off**: a panic in it, or a screen the host
+/// did not take, ends it, and the host is told in one more word that the screen is on the computer.
+/// A shipped build ends the process on a panic (`purlis_core::panicend`), and the host then sees
+/// the window's link go.
+pub(crate) fn shows(
+    send: &mut dyn FnMut(PhoneScreen) -> Took,
+    show: impl FnOnce(&mut dyn FnMut(PhoneScreen) -> bool),
+) {
+    let mut failed = false;
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        show(&mut |screen| {
+            let took = send(screen);
+            failed = took == Took::Failed;
+            took == Took::Watched
+        });
+    }));
+    if ON && (failed || ended.is_err()) {
+        send(PhoneScreen::OpenOnYourComputer {});
+    }
+}
+
+/// What `masks` made, once this process learned no value as it did: made again where it learned
+/// one, which the masks may have looked past, and none after [`MASKED_AT_MOST`] times.
+fn settled<T>(mut masks: impl FnMut() -> T) -> Option<T> {
+    (0..MASKED_AT_MOST).find_map(|_| {
+        let knew = seen::generation();
+        let made = masks();
+        (seen::generation() == knew).then_some(made)
+    })
+}
+
 /// **Shows `terminal` to the phone that watches it, until it is stopped**, or `send` says nobody
 /// watches: each screen whole and masked, and only where it moved.
 pub(crate) fn follow(
     terminal: &dyn Terminal,
     following: &Arc<Following>,
     send: &mut dyn FnMut(PhoneScreen) -> bool,
+) {
+    follow_masked_by(terminal, following, send, &mut masked);
+}
+
+/// [`follow`], each screen masked by `mask`.
+fn follow_masked_by(
+    terminal: &dyn Terminal,
+    following: &Arc<Following>,
+    send: &mut dyn FnMut(PhoneScreen) -> bool,
+    mask: &mut dyn FnMut(Grid, u64) -> PhoneScreen,
 ) {
     let told: seen::Remembered = {
         let following = Arc::downgrade(following);
@@ -341,7 +409,7 @@ pub(crate) fn follow(
         })
     };
     seen::when_remembered(&told);
-    let mut view: Option<View> = None;
+    let mut view: Option<Open<'_>> = None;
     let mut shown: Option<PhoneScreen> = None;
     let mut sent = None;
     let mut asked = Instant::now();
@@ -359,14 +427,14 @@ pub(crate) fn follow(
         // A view is told of no resize: another is opened, drawn for the size it has now.
         if view
             .as_ref()
-            .is_none_or(|view| view.sized != terminal.size())
+            .is_none_or(|open| open.view.sized != terminal.size())
         {
-            if let Some(old) = view.take() {
-                terminal.closes(old.view);
-            }
-            view = following.opens(terminal, ROWS_ABOVE);
+            drop(view.take());
+            view = following
+                .opens(terminal, ROWS_ABOVE)
+                .map(|view| Open { terminal, view });
         }
-        let Some(open) = &view else {
+        let Some(Open { view: open, .. }) = &view else {
             send(PhoneScreen::OpenOnYourComputer {});
             break;
         };
@@ -376,7 +444,9 @@ pub(crate) fn follow(
             Woke::Grid(..) if open.sized != terminal.size() || terminal.why_not().is_some() => {
                 continue;
             }
-            Woke::Grid(grid, learned) => masked(grid, learned),
+            Woke::Grid(grid, learned) if ON => settled(|| mask(grid.clone(), learned))
+                .unwrap_or(PhoneScreen::OpenOnYourComputer {}),
+            Woke::Grid(grid, learned) => mask(grid, learned),
             Woke::Nothing if !following.is_whole() && open.opened.elapsed() > WHOLE_WITHIN => {
                 PhoneScreen::OpenOnYourComputer {}
             }
@@ -391,9 +461,6 @@ pub(crate) fn follow(
         asked = Instant::now();
         sent = Some(asked);
         shown = Some(screen);
-    }
-    if let Some(open) = view {
-        terminal.closes(open.view);
     }
 }
 
@@ -456,12 +523,7 @@ fn history_masked_by(
     };
     terminal.closes(view.view);
     let grid = grid?;
-    let screen = (0..MASKED_AT_MOST).find_map(|_| {
-        let knew = seen::generation();
-        let screen = mask(&grid);
-        (seen::generation() == knew).then_some(screen)
-    })?;
-    match screen {
+    match settled(|| mask(&grid))? {
         Screen::Shown(shown) => Some(page_of(shown.history, newer)),
         Screen::Withheld => None,
         Screen::TooLarge => Some(PhoneRead::TooLarge {}),
@@ -770,6 +832,113 @@ mod tests {
 
         // Nothing more was written.
         assert_eq!(phone.rows(), ["token ***"]);
+    }
+
+    /// The masks had looked, and the screen was not sent yet.
+    #[test]
+    fn a_value_learned_as_a_screen_is_masked_is_never_sent() {
+        let value = a_value("between");
+        let terminal = Fake::default();
+        terminal.writes(&format!("token {value}"));
+        let (mut looked, mut sent) = (0, None);
+
+        follow_masked_by(
+            &terminal,
+            &Arc::new(Following::default()),
+            &mut |screen| {
+                if screen == (PhoneScreen::Unchanged {}) {
+                    return true;
+                }
+                sent = Some(screen);
+                false
+            },
+            &mut |grid, learned| {
+                looked += 1;
+                let screen = masked(grid, learned);
+                if looked == 1 {
+                    let PhoneScreen::Shown { rows, .. } = &screen else {
+                        panic!("not shown: {screen:?}");
+                    };
+                    assert_eq!(rows[0], format!("token {value}"));
+                    seen::remember(&value);
+                }
+                screen
+            },
+        );
+
+        let Some(PhoneScreen::Shown { rows, .. }) = sent else {
+            panic!("not shown: {sent:?}");
+        };
+        assert_eq!(rows[0], "token ***");
+        assert!(terminal.wrote().views.is_empty(), "its view is closed");
+    }
+
+    #[test]
+    fn nothing_is_shown_while_values_keep_being_learned() {
+        let terminal = Fake::default();
+        terminal.writes("a line");
+        let (mut looked, mut sent) = (0, None);
+        follow_masked_by(
+            &terminal,
+            &Arc::new(Following::default()),
+            &mut |screen| {
+                sent = Some(screen);
+                false
+            },
+            &mut |grid, learned| {
+                looked += 1;
+                seen::remember(&a_value(&format!("keeps{looked}")));
+                masked(grid, learned)
+            },
+        );
+        assert_eq!(sent, Some(PhoneScreen::OpenOnYourComputer {}));
+        assert_eq!(looked, MASKED_AT_MOST);
+    }
+
+    /// Every screen a watch sent, where the host answers each with `took`.
+    fn sent_by(
+        took: Took,
+        show: impl FnOnce(&mut dyn FnMut(PhoneScreen) -> bool),
+    ) -> Vec<PhoneScreen> {
+        let mut sent = Vec::new();
+        shows(
+            &mut |screen| {
+                sent.push(screen);
+                took
+            },
+            show,
+        );
+        sent
+    }
+
+    #[test]
+    fn a_watch_that_breaks_off_says_so_to_the_host() {
+        let terminal = Fake::default();
+        let following = Arc::new(Following::default());
+        // The host did not take a screen: it is sent no other, and one last word.
+        let sent = sent_by(Took::Failed, |send| follow(&terminal, &following, send));
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert!(matches!(sent[0], PhoneScreen::Shown { .. }));
+        assert_eq!(sent[1], PhoneScreen::OpenOnYourComputer {});
+
+        let sent = sent_by(Took::Watched, |send| {
+            follow_masked_by(
+                &terminal,
+                &Arc::new(Following::default()),
+                send,
+                &mut |_, _| panic!("made up by a test"),
+            );
+        });
+        assert_eq!(sent, [PhoneScreen::OpenOnYourComputer {}]);
+        assert!(terminal.wrote().views.is_empty(), "no view is left open");
+    }
+
+    #[test]
+    fn a_watch_nobody_watches_any_more_ends_with_no_other_word() {
+        let terminal = Fake::default();
+        let following = Arc::new(Following::default());
+        let sent = sent_by(Took::NotWatched, |send| follow(&terminal, &following, send));
+        assert_eq!(sent.len(), 1, "{sent:?}");
     }
 
     /// The earlier lines a phone read before then were masked without it.

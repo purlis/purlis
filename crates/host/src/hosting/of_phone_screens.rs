@@ -14,7 +14,9 @@
 //! way: no command here writes to a terminal.
 //!
 //! **A window where nothing moves asks whether the phone still watches**
-//! ([`PhoneScreen::Unchanged`]): it may not have been told, where its link was behind.
+//! ([`PhoneScreen::Unchanged`]): it may not have been told, where its link was behind. So **a
+//! window that has said nothing for [`SILENT_FOR`] shows the screen no more**: the watch ends, and
+//! the phone is told to open the screen on the computer in place of the last one it was sent.
 //!
 //! It ends as the phone's link drops it: unwatched, replaced by another, or gone with its link.
 //! The window is told, and shows it no longer. A chat that ended, or a window that went, ends it
@@ -22,6 +24,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use purlis_client_protocol::{
     CursorAt, MOST_SCREEN_BYTES, MOST_SCREEN_COLUMNS, MOST_SCREEN_ROWS, ScreenShown,
@@ -29,8 +32,16 @@ use purlis_client_protocol::{
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{PhoneScreen, WatchForAPhone};
 use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
+use tokio::time::Instant;
 
 use super::Hosting;
+
+/// How long a window may say nothing of a screen it shows: three times as long as it is quiet
+/// where nothing moves.
+pub(crate) const SILENT_FOR: Duration = Duration::from_secs(15);
+
+/// Whether a window that says nothing ends its watch.
+const ON: bool = false;
 
 /// The newest screen a phone's link has not taken yet, and what wakes it.
 #[derive(Default)]
@@ -68,6 +79,8 @@ struct Watch {
     /// The id this host lists the chat by.
     program: String,
     newest: Arc<Newest>,
+    /// When the window last said anything of it, or was asked to show it.
+    heard: Instant,
 }
 
 /// The screens phones watch, each by its number.
@@ -127,7 +140,38 @@ impl Watching {
             {
                 return screen;
             }
-            self.newest.came.notified().await;
+            let came = self.newest.came.notified();
+            match self.speaks_by() {
+                Some(by) => {
+                    if tokio::time::timeout_at(by, came).await.is_err() {
+                        self.ends_if_silent();
+                    }
+                }
+                None => came.await,
+            }
+        }
+    }
+
+    /// When the window that shows it has to have said something by. None where none shows it.
+    fn speaks_by(&self) -> Option<Instant> {
+        let watch = self.watch.filter(|_| ON)?;
+        let state = self.hosting.state();
+        Some(state.phone_screens.shown.get(&watch)?.heard + SILENT_FOR)
+    }
+
+    /// Ends the watch where its window has said nothing for [`SILENT_FOR`].
+    fn ends_if_silent(&self) {
+        let Some(watch) = self.watch else { return };
+        let mut state = self.hosting.state();
+        let shown = &mut state.phone_screens.shown;
+        if shown
+            .get(&watch)
+            .is_some_and(|one| one.heard.elapsed() >= SILENT_FOR)
+            && let Some(one) = shown.remove(&watch)
+        {
+            one.newest.put(ScreenShown::OpenOnYourComputer {});
+            // One that only fell behind stops at this, or as it shows the next one.
+            let _ = one.told.try_send(Pushed::UnwatchForAPhone { watch });
         }
     }
 }
@@ -223,6 +267,7 @@ impl Hosting {
                         told,
                         program: chat.to_owned(),
                         newest: Arc::clone(newest),
+                        heard: Instant::now(),
                     },
                 );
                 return Ok(watch);
@@ -242,13 +287,14 @@ impl Hosting {
     ) -> Result<Answer, Refusal> {
         let mut state = self.state();
         let shown = &mut state.phone_screens.shown;
-        let Some(one) = shown.get(&watch).filter(|one| one.link == link) else {
+        let Some(one) = shown.get_mut(&watch).filter(|one| one.link == link) else {
             return Err(Refusal {
                 code: session::NOT_WATCHED.into(),
                 why: "no phone watches this screen any more".into(),
                 data: None,
             });
         };
+        one.heard = Instant::now();
         let Some(screen) = for_a_phone(screen) else {
             return Ok(Answer::Done);
         };

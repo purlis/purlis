@@ -683,6 +683,21 @@ describe("what a chat made", () => {
     expect(watch).toHaveBeenCalledTimes(1);
   });
 
+  it("asks for a screen again when Try again is pressed on one that isn't shown", async () => {
+    const { watch, says } = followed();
+    const { user } = await openScreen({ screen: watch });
+    says({ is: "withheld" });
+    await screen.findByText("This screen can't be shown here");
+    expect(watch).toHaveBeenCalledTimes(1);
+
+    await user.click(button("Try again"));
+
+    await screen.findByText("Reading the screen");
+    expect(watch).toHaveBeenCalledTimes(2);
+    says(shows("first"));
+    await reads("first");
+  });
+
   it("stops following a chat's screen when its page is left, or its tab is", async () => {
     const { watch, says, open } = followed();
     const { user } = await openScreen({ screen: watch });

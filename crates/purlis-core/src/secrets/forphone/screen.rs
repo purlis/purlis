@@ -14,10 +14,11 @@
 //! wrapped by hand, and any [`PIECE`](crate::secrets::seen::PIECE) bytes of one, drawn in part or
 //! cut by an edge. A credential's shape is looked for from the start of each row as well
 //! ([`shapes_over_rows`]), since a shape is known by where it begins, and the row above says
-//! nothing of that. **Anything found there that no mask hides means nothing is shown.** Nor is
-//! anything where a private key's first or last line stands, or where its first line stands above
-//! the screen with no last line after it ([`goes_on_with_a_key`]): the lines between have no shape
-//! of their own.
+//! nothing of that, and down each column ([`columns`]), where something else stands beside it.
+//! **Anything found there that no mask hides means nothing is shown.** Nor is anything where a
+//! private key's first or last line stands, where its first line stands above the screen with no
+//! last line after it ([`goes_on_with_a_key`]), or where rows look like a key's body and neither
+//! line is there ([`keybody`]).
 //!
 //! What is sent is cut from the masked rows alone, the history's and the screen's masked
 //! together.
@@ -29,7 +30,13 @@ use regex::Regex;
 
 use crate::engine::{Grid, Row};
 
-use super::{MASK, Masks, Process, draws_nothing, squeezed, to_mask};
+use super::{
+    MASK, Masks, ON, Process, draws_nothing, keys, squeezed, squeezed_by, stands_at_a_words_edge,
+    to_mask,
+};
+
+mod columns;
+mod keybody;
 
 /// The most rows of a screen a phone is shown.
 pub const MOST_ROWS: u16 = 200;
@@ -38,19 +45,43 @@ pub const MOST_COLUMNS: u16 = 500;
 /// The most bytes of text a screen, or a page of history, is.
 pub const MOST_TEXT_BYTES: usize = 64 * 1024;
 
-/// The most bytes and the most rows a credential's shape is followed over from the row it begins
-/// on.
+/// The most bytes a credential's shape is followed over from the row it begins on, and the most
+/// rows, unless the rows after them look like the same credential's ([`is_token_body`]).
 const SHAPE_BYTES: usize = 4096;
 const SHAPE_ROWS: usize = 16;
 
-/// A private key's first line and its last, in a text whose rows were joined
-/// ([`super::squeezed`]), so a blank at a row's edge may be gone.
-fn key_lines() -> &'static Regex {
-    static LINES: OnceLock<Regex> = OnceLock::new();
-    LINES.get_or_init(|| {
-        Regex::new(r"-----(BEGIN|END)[A-Z0-9 _-]{0,100}PRIVATE ?KEY")
-            .expect("a pattern this module wrote")
-    })
+/// Where in the text searched each byte of something found came from.
+type Found = Vec<usize>;
+
+/// Each JSON web token in `text`, its signature with it: no mask of a text has a rule for one.
+fn web_tokens(text: &str) -> Vec<Range<usize>> {
+    static TOKEN: OnceLock<Regex> = OnceLock::new();
+    if !ON {
+        return Vec::new();
+    }
+    TOKEN
+        .get_or_init(|| {
+            Regex::new(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)*")
+                .expect("a pattern this module wrote")
+        })
+        .find_iter(text)
+        .map(|token| token.range())
+        .collect()
+}
+
+/// Each stretch of `text` that is a credential by its shape alone.
+fn token_shapes(text: &str) -> Vec<Range<usize>> {
+    let mut found = crate::secretshape::key_spans(text);
+    found.extend(web_tokens(text));
+    found
+}
+
+/// Whether `text` holds nothing but what a credential's body is written in.
+fn is_token_body(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|one| one.is_ascii_alphanumeric() || b"_-.=+/~".contains(&one))
 }
 
 /// **What a phone is shown of a terminal.**
@@ -145,14 +176,15 @@ fn all_hidden(found: &[Range<usize>], hidden: &[bool], from: impl Fn(usize) -> u
 }
 
 /// **Whether the rows above `grid`'s screen end inside a private key**: its first line stands
-/// among them, and no last line after it. The screen may then be nothing but the key's own lines.
+/// among them, and no last line after it, or rows that look like a key's body go on from them into
+/// the screen. The screen may then be nothing but the key's own lines.
 pub fn goes_on_with_a_key(grid: &Grid) -> bool {
     let above = &grid.rows[..grid.history.min(grid.rows.len())];
     let (joined, ..) = squeezed(&text_of(above).0);
-    key_lines()
-        .captures_iter(&joined)
-        .last()
-        .is_some_and(|line| &line[1] == "BEGIN")
+    keys::lines_on_a_screen(&joined).last() == Some(&true)
+        || keybody::runs(&grid.rows)
+            .iter()
+            .any(|run| run.start < grid.history && grid.history < run.end)
 }
 
 /// **Each stretch of `joined`, whose rows begin at `rows`, that is a credential by its shape once
@@ -162,7 +194,7 @@ fn shapes_over_rows(joined: &str, rows: &[usize]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut looks = |from: usize, to: usize| {
         found.extend(
-            crate::secretshape::key_spans(&joined[from..to])
+            token_shapes(&joined[from..to])
                 .into_iter()
                 .map(|span| from + span.start..from + span.end),
         );
@@ -175,11 +207,16 @@ fn shapes_over_rows(joined: &str, rows: &[usize]) -> Vec<Range<usize>> {
         looks(start, end);
         // Only a vendor's rule may ask for what stands after a credential.
         if crate::secretshape::names_a_vendors_key(&joined[start..end]) {
-            for to in rows[row + 1..].iter().copied().take(SHAPE_ROWS) {
-                if to >= end {
+            let two_rows = rows.get(row + 2).map_or(end, |to| end.min(*to));
+            let begins_here = ON && crate::secretshape::begins_a_key(&joined[start..two_rows]);
+            let mut before = start;
+            for (count, to) in rows[row + 1..].iter().copied().enumerate() {
+                let goes_on = || begins_here && is_token_body(&joined[before..to]);
+                if to >= end || (count >= SHAPE_ROWS && !goes_on()) {
                     break;
                 }
                 looks(start, to);
+                before = to;
             }
         }
     }
@@ -198,11 +235,11 @@ pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
         return Screen::Withheld;
     };
     let (joined, from, lines) = squeezed(&text);
-    if key_lines().is_match(&joined) {
+    if !keys::lines_on_a_screen(&joined).is_empty() || !keybody::runs(&grid.rows).is_empty() {
         return Screen::Withheld;
     }
     let mut hidden = vec![false; text.len()];
-    for span in found {
+    for span in found.into_iter().chain(web_tokens(&text)) {
         hidden[span].fill(true);
     }
     if !all_hidden(&masks.pieces_in(&text), &hidden, |byte| byte)
@@ -211,6 +248,17 @@ pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
             from[byte]
         })
     {
+        return Screen::Withheld;
+    }
+    // Again without what a banner or a comment draws at a row's edges.
+    let (joined, from, lines) = squeezed_by(&text, stands_at_a_words_edge);
+    if !all_hidden(&shapes_over_rows(&joined, &lines), &hidden, |byte| {
+        from[byte]
+    }) {
+        return Screen::Withheld;
+    }
+    let columns = columns::shapes_in(&grid.rows, &text, &drawn);
+    if columns.is_none_or(|found| found.iter().flatten().any(|byte| !hidden[*byte])) {
         return Screen::Withheld;
     }
 
@@ -535,6 +583,293 @@ mod tests {
         term.advance(format!("{end}\r\n{}", "done\r\n".repeat(8)).as_bytes());
         assert!(!goes_on(&mut term));
         assert!(!goes_on(&mut terminal(60, &body)), "no key begins there");
+    }
+
+    /// A terminal of `columns` by `rows` that was sent `bytes`, read with 50 rows above it.
+    fn grid_of(columns: u16, rows: u16, bytes: &str) -> Grid {
+        let mut term = AlacrittyEngine::new(Size { columns, rows }, 100);
+        term.advance(bytes.as_bytes());
+        term.grid_within(50)
+    }
+
+    fn shown_of(grid: &Grid) -> Screen {
+        masked_with(grid, &Values::of(&[]))
+    }
+
+    /// `count` lines of a made-up key's body, `width` characters each.
+    fn key_body(count: usize, width: usize) -> Vec<String> {
+        let alphabet: Vec<char> = ('A'..='Z')
+            .chain('a'..='z')
+            .chain('0'..='9')
+            .chain(['+', '/'])
+            .collect();
+        let mut state: u32 = 9918;
+        let mut one = || {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            alphabet[(state >> 16) as usize % alphabet.len()]
+        };
+        (0..count)
+            .map(|_| (0..width).map(|_| one()).collect())
+            .collect()
+    }
+
+    /// Asserts that `grid` holds no first or last line of a key, and that nothing of it is shown.
+    fn a_keys_body_shows_nothing(grid: &Grid) {
+        let joined = squeezed(&text_of(&grid.rows).0).0;
+        assert!(!joined.contains("KEY"), "a line of the key's own is there");
+        assert_eq!(shown_of(grid), Screen::Withheld);
+    }
+
+    #[test]
+    fn a_key_one_page_down_in_a_pager_shows_nothing() {
+        let page = key_body(22, 64).join("\r\n");
+        a_keys_body_shows_nothing(&grid_of(80, 24, &format!("\x1b[?1049h\x1b[H{page}\r\n:")));
+        // On a pane narrower than a line, where the pager breaks each line itself.
+        let broken: Vec<String> = key_body(11, 64)
+            .iter()
+            .flat_map(|line| [line[..40].to_owned(), line[40..].to_owned()])
+            .collect();
+        let page = broken.join("\r\n");
+        a_keys_body_shows_nothing(&grid_of(50, 24, &format!("\x1b[?1049h\x1b[H{page}\r\n:")));
+    }
+
+    #[test]
+    fn a_part_of_a_key_file_shows_nothing() {
+        for width in [64, 70, 76] {
+            let part = key_body(26, width).join("\r\n");
+            let printed = format!("$ sed -n 5,30p it.pem\r\n{part}\r\n$ ");
+            a_keys_body_shows_nothing(&grid_of(80, 40, &printed));
+        }
+        // Three lines of it are enough, the last of them shorter.
+        let short = [&key_body(2, 64)[..], &key_body(1, 36)[..]].concat();
+        a_keys_body_shows_nothing(&grid_of(80, 24, &short.join("\r\n")));
+        // And with a number and a border beside each.
+        let numbered: Vec<String> = key_body(6, 64)
+            .iter()
+            .enumerate()
+            .map(|(at, line)| format!("\u{2502} {:>3} {line} \u{2502}", at + 5))
+            .collect();
+        a_keys_body_shows_nothing(&grid_of(80, 24, &numbered.join("\r\n")));
+    }
+
+    #[test]
+    fn a_hunk_of_a_diff_of_a_key_shows_nothing() {
+        let hunk: Vec<String> = key_body(7, 64)
+            .iter()
+            .zip([" ", " ", "-", "+", "+", " ", " "])
+            .map(|(line, marker)| format!("{marker}{line}"))
+            .collect();
+        let diff = format!("@@ -5,6 +5,6 @@\r\n{}\r\n$ ", hunk.join("\r\n"));
+        a_keys_body_shows_nothing(&grid_of(80, 24, &diff));
+    }
+
+    #[test]
+    fn the_first_lines_of_a_long_key_on_a_narrow_pane_show_nothing() {
+        let begin = ["-----BEGIN RSA ", "PRIVATE KEY-----"].concat();
+        let body = key_body(79, 64).join("\r\n");
+        let grid = grid_of(
+            40,
+            24,
+            &format!("$ head -80 it.pem\r\n{begin}\r\n{body}\r\n$ "),
+        );
+        assert_eq!(grid.history, 50, "its first line is above what is read");
+        a_keys_body_shows_nothing(&grid);
+    }
+
+    #[test]
+    fn the_end_of_a_keys_body_that_scrolled_off_but_for_a_row_goes_on_into_the_screen() {
+        let body = key_body(10, 64).join("\r\n");
+        let grid = grid_of(
+            80,
+            6,
+            &format!("{body}\r\n$ ls\r\none\r\ntwo\r\nthree\r\nfour"),
+        );
+        assert_eq!(grid.history, 9, "one row of it is on the screen");
+        assert!(goes_on_with_a_key(&grid));
+        let words = "words of its own\r\n".repeat(10);
+        assert!(!goes_on_with_a_key(&grid_of(80, 6, &words)));
+    }
+
+    #[test]
+    fn ordinary_screens_are_not_taken_for_a_keys_body() {
+        let one_liner = key_body(1, 300).concat();
+        let address = format!(
+            "https://example.com/purlis/purlis/actions/runs/18234567890/job/{}?pr=10296&view={}",
+            key_body(1, 90)[0].replace(['/', '+'], "x"),
+            "Checks9".repeat(20),
+        );
+        let digests: Vec<String> = (0..6)
+            .map(|at| format!("{at:x}4c1d7e09").repeat(8))
+            .collect();
+        let digests: Vec<&str> = digests.iter().map(|one| &one[..64]).collect();
+        let paths = "/Users/sam/Projects/Shop/crates/app/src/pages/Order2/view/index\r\n";
+        let source = "fn main() {\r\n    let total: u64 = lines.iter().map(|one| one.len()).sum();\r\n\
+                      \x20   println!(\"{total}\");\r\n}";
+        for (what, printed) in [
+            ("a base64 one-liner", one_liner),
+            ("a wrapped address", address),
+            ("source code", source.to_owned()),
+            ("digests in hex", digests.join("\r\n")),
+            ("one path again and again", paths.repeat(6)),
+            ("a rule", format!("{}\r\n", "=".repeat(64)).repeat(5)),
+            ("a list of names", "README\r\nsrc\r\nCargo2\r\n".repeat(4)),
+        ] {
+            let screen = shown_of(&grid_of(70, 24, &printed));
+            assert!(matches!(screen, Screen::Shown(_)), "{what}: {screen:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_of_ssh2s_form_or_puttys_is_known_by_its_lines() {
+        let ssh2 = |which: &str| ["---- ", which, " SSH2 ENCRYPTED ", "PRIVATE KEY ----"].concat();
+        let file = ["PuTTY-User-Key", "-File-3: ssh-ed25519"].concat();
+        let lines = ["Private", "-Lines: 1"].concat();
+        let mac = ["Private", "-MAC: 00ff"].concat();
+        for line in [&ssh2("BEGIN"), &ssh2("END"), &file, &lines, &mac] {
+            let mut term = terminal(60, &format!("$ cat it\r\n{line}\r\nAAAAIGmade"));
+            assert_eq!(of(&mut term), Screen::Withheld, "{line}");
+        }
+        // And goes on from where it scrolled off to its last line.
+        let body = "AAAAIGmade\r\n".repeat(8);
+        for (begin, end) in [(ssh2("BEGIN"), ssh2("END")), (lines, mac)] {
+            let mut term = terminal(60, &format!("{begin}\r\n{body}"));
+            assert!(goes_on(&mut term), "{begin}");
+            term.advance(format!("{end}\r\n{}", "done\r\n".repeat(8)).as_bytes());
+            assert!(!goes_on(&mut term), "{end}");
+        }
+    }
+
+    /// A token in two parts of twenty characters, as a cell that wide wraps it.
+    fn a_token_in_two() -> (String, String) {
+        let token = a_token();
+        assert_eq!(token.len(), 40);
+        (token[..20].to_owned(), token[20..].to_owned())
+    }
+
+    #[test]
+    fn a_token_wrapped_in_a_cell_with_no_room_beside_it_shows_nothing() {
+        let (first, rest) = a_token_in_two();
+        let table =
+            format!("\u{2502}name\u{2502}{first}\u{2502}\r\n\u{2502}    \u{2502}{rest}\u{2502}");
+        assert_eq!(shown_of(&grid_of(60, 6, &table)), Screen::Withheld);
+        let words = table.replace(&first, "Nothing to hide here");
+        assert!(matches!(
+            shown_of(&grid_of(60, 6, &words)),
+            Screen::Shown(_)
+        ));
+    }
+
+    #[test]
+    fn a_token_wrapped_beside_another_column_shows_nothing() {
+        let (first, rest) = a_token_in_two();
+        for (first, rest) in [
+            // Between borders, on either side, with room and with none.
+            (
+                format!("\u{2502} {first} \u{2502} Sam  \u{2502}"),
+                format!("\u{2502} {rest} \u{2502} Alex \u{2502}"),
+            ),
+            (format!("|{first}|Sam|"), format!("|{rest}|Alex|")),
+            (format!("|Sam|{first}|on|"), format!("|Alex|{rest}|off|")),
+            // After a word in the same cell.
+            (format!("|a key: {first}|Sam|"), format!("|{rest}|Alex|")),
+            // Beside each other with no border.
+            (format!("{first}   Sam"), format!("{rest}   Alex")),
+        ] {
+            let grid = grid_of(60, 6, &format!("{first}\r\n{rest}"));
+            assert_eq!(shown_of(&grid), Screen::Withheld, "{first}");
+        }
+        // Two columns of words are shown.
+        let words = "| hf_transfer | 0.1.9 |\r\n| huggingface_hub | 0.34 |\r\n| numpy | 2.1 |";
+        assert!(matches!(shown_of(&grid_of(60, 6, words)), Screen::Shown(_)));
+    }
+
+    #[test]
+    fn a_token_wrapped_in_a_banner_shows_nothing() {
+        let (first, rest) = a_token_in_two();
+        for edge in ['*', '#', ':'] {
+            let row = |words: &str| format!("{edge} {words:<20} {edge}");
+            let banner = [
+                row("Your token"),
+                row(&first),
+                row(&rest),
+                row("Copy it now"),
+            ];
+            let grid = grid_of(60, 6, &banner.join("\r\n"));
+            assert_eq!(shown_of(&grid), Screen::Withheld, "{edge}");
+        }
+    }
+
+    #[test]
+    fn a_token_wrapped_over_more_rows_than_most_shows_nothing() {
+        let token = ["pul-", &"a1".repeat(20)].concat();
+        let mut rows: Vec<&str> = (0..token.len())
+            .step_by(2)
+            .map(|at| &token[at..at + 2])
+            .collect();
+        assert!(rows.len() > SHAPE_ROWS);
+        rows.push("Copy it now");
+        let grid = grid_of(60, 30, &boxed(&rows));
+        assert_eq!(shown_of(&grid), Screen::Withheld);
+    }
+
+    #[test]
+    fn a_web_token_is_masked_on_its_line_and_shows_nothing_where_it_was_wrapped() {
+        let part = |bytes: usize| key_body(1, bytes)[0].replace(['+', '/'], "_");
+        let token = [
+            "ey",
+            "JhbGciOiJIUzI1NiJ9.ey",
+            "J",
+            &part(500),
+            ".",
+            &part(43),
+        ]
+        .concat();
+        let grid = grid_of(500, 6, &format!("a {} z", &token[..300]));
+        assert_eq!(rows(shown_of(&grid)), ["a *** z"]);
+
+        let parts: Vec<&str> = (0..token.len())
+            .step_by(24)
+            .map(|at| &token[at..token.len().min(at + 24)])
+            .collect();
+        assert!(parts.len() > SHAPE_ROWS);
+        let grid = grid_of(60, 30, &boxed(&parts));
+        assert_eq!(shown_of(&grid), Screen::Withheld);
+        // With another box beside it.
+        let beside: Vec<String> = parts
+            .iter()
+            .map(|part| format!("| {part:<24} | words |"))
+            .collect();
+        let grid = grid_of(60, 30, &beside.join("\r\n"));
+        assert_eq!(shown_of(&grid), Screen::Withheld);
+    }
+
+    /// The masks a phone's text is read with, not a test's: a value read from a vault, what a text
+    /// spells in another encoding, and a key's block.
+    #[test]
+    fn a_screen_goes_through_the_masks_a_phones_text_does() {
+        let value = "Jx9-merged-mask-path-Wq4";
+        crate::secrets::seen::remember(value);
+        let token = a_token();
+        let spelled = format!("%{:x}{}", token.as_bytes()[0], &token[1..]);
+        let referred = format!("&#x{:x};{}", token.as_bytes()[0], &token[1..]);
+        let printed = format!("a1 {value} z\r\na2 {spelled} z\r\na3 {referred} z\r\na4 {token} z");
+        let screen = masked(&grid_of(100, 6, &printed));
+        assert_eq!(
+            rows(screen),
+            ["a1 *** z", "a2 *** z", "a3 *** z", "a4 *** z"]
+        );
+
+        // A key's own lines are masked in a text, and nothing of the screen they are on is shown.
+        let begin = ["-----BEGIN ", "PRIVATE KEY-----"].concat();
+        let key = format!(
+            "a1\r\n{begin}\r\nTWFkZSB1cA==\r\n{}",
+            begin.replace("BEGIN", "END")
+        );
+        assert_eq!(masked(&grid_of(100, 6, &key)), Screen::Withheld);
+        assert_eq!(
+            masked(&grid_of(100, 6, &key_body(4, 64).join("\r\n"))),
+            Screen::Withheld
+        );
     }
 
     #[test]

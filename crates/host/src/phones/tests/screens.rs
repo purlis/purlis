@@ -10,6 +10,7 @@ use purlis_session_protocol::phones::{
 };
 
 use super::*;
+use crate::hosting::SILENT_FOR;
 
 /// How long a test waits to say something did not come.
 const A_MOMENT: Duration = Duration::from_millis(300);
@@ -252,31 +253,85 @@ async fn a_second_watch_replaces_the_first() {
     assert_eq!(on.screen().await, (2, 1, shown("second")));
 }
 
-/// Each watch asks a window for a view of the terminal, and is recorded.
+/// Each asks a window for a view of the terminal. A phone holds up to four links.
 #[tokio::test]
-async fn a_link_begins_no_more_than_so_many_watches_a_minute() {
+async fn a_phone_looks_at_no_more_than_so_many_screens_a_minute_over_all_its_links() {
     let (mut home, mut on, snapshot, _) = a_watched_chat().await;
     let chat = &snapshot.chats[0].chat;
-    let most = u64::from(super::super::serving::MOST_WATCHES);
-    for id in 2..=most {
+    let most = u64::from(MOST_LOOKS);
+    // The first watch is one, and a page of history is another.
+    let id = on.asks_to_read(&snapshot, RUN, Reads::History).await;
+    home.reads_for_a_phone(PhoneRead::History {
+        rows: Vec::new(),
+        earlier: None,
+    })
+    .await;
+    assert!(matches!(on.reading(id).await, Reading::Shown(_)));
+    for id in 2..most - 1 {
         on.watches(id, chat, RUN).await;
         home.is_watched().await;
     }
+    // The last of them is on another link.
+    let mut another = home.linked().await;
+    another.reads().await;
+    another.watches(1, chat, RUN).await;
+    home.is_watched().await;
 
-    on.watches(most + 1, chat, RUN).await;
+    for on in [&mut on, &mut another] {
+        on.watches(most, chat, RUN).await;
+        assert_eq!(
+            on.screen().await,
+            (most, 1, ScreenShown::OpenOnYourComputer {})
+        );
+        let id = on.asks_to_read(&snapshot, RUN, Reads::History).await;
+        let Reading::Refused { why } = on.reading(id).await else {
+            panic!("a page of history was read past the most");
+        };
+        assert!(why.contains("try again"), "{why}");
+    }
+    assert!(!home.was_asked_to_show().await);
+    assert!(!home.was_handed_a_read().await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_looks_at_screens_again_once_the_minute_is_over() {
+    let phones = Phones::in_memory(HOME);
+    for _ in 0..MOST_LOOKS {
+        assert!(phones.may_look(PHONE));
+    }
+    assert!(!phones.may_look(PHONE));
+    assert!(phones.may_look(OTHER), "each phone has its own");
+    tokio::time::advance(LOOKS_EVERY - Duration::from_millis(1)).await;
+    assert!(!phones.may_look(PHONE));
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(phones.may_look(PHONE));
+}
+
+/// It speaks every five seconds where nothing moves, so one that says nothing is stuck or gone.
+#[tokio::test]
+async fn a_window_that_goes_silent_leaves_its_screen_to_be_opened_on_the_computer() {
+    let (mut home, mut on, _, watch) = a_watched_chat().await;
+    assert!(home.shows(watch.watch, a_screen("one")).await);
+    assert_eq!(on.screen().await, (1, 1, shown("one")));
+
+    // Its word that the screen still stands keeps the watch.
+    tokio::time::pause();
+    for _ in 0..4 {
+        tokio::time::advance(SILENT_FOR / 3).await;
+        assert!(home.shows(watch.watch, PhoneScreen::Unchanged {}).await);
+    }
+    assert!(!on.is_sent_a_screen().await);
+
+    tokio::time::advance(SILENT_FOR).await;
+    tokio::time::resume();
 
     assert_eq!(
         on.screen().await,
-        (most + 1, 1, ScreenShown::OpenOnYourComputer {})
+        (1, 2, ScreenShown::OpenOnYourComputer {})
     );
-    assert!(!home.was_asked_to_show().await);
-    let watched = home
-        .log
-        .said()
-        .iter()
-        .filter(|line| line.contains(" watched "))
-        .count();
-    assert_eq!(watched as u64, most);
+    assert_eq!(home.is_unwatched().await, watch.watch);
+    assert!(!home.shows(watch.watch, a_screen("late")).await);
+    assert!(!on.is_sent_a_screen().await);
 }
 
 /// A window whose terminal writes nothing hears that nobody watches when it asks.

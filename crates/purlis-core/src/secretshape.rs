@@ -2787,6 +2787,14 @@ pub fn names_a_vendors_key(text: &str) -> bool {
     vendor_keywords().0.is_match(text)
 }
 
+/// Whether `text` holds the beginning of a credential known by how it begins: a prefix of
+/// [`CREDENTIAL_PREFIXES`], AgentMail's, or a vendor's ([`names_a_vendors_key`]).
+pub fn begins_a_key(text: &str) -> bool {
+    CREDENTIAL_PREFIXES.iter().any(|one| text.contains(one))
+        || text.contains("am_us_")
+        || names_a_vendors_key(text)
+}
+
 /// [`leak_spans`] of `text`, then of each of its lines (split after each `\n`), each line's
 /// spans moved to where the line sits in `text`: what a caller that masks a text the way a save
 /// reads it, whole and a line at a time, asks.

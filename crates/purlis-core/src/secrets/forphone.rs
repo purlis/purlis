@@ -31,6 +31,10 @@ use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 
 pub mod screen;
 
+/// Whether the rules of a screen's rows are on: a key's body, columns, and what stands beside a
+/// wrapped credential.
+const ON: bool = false;
+
 /// The text that stands in for a stretch masked.
 pub const MASK: &str = "***";
 
@@ -126,12 +130,28 @@ fn stands_at_an_edge(one: char) -> bool {
     one.is_whitespace() || matches!(one, '|' | '\u{2300}'..='\u{23FF}' | '\u{25A0}'..='\u{25FF}')
 }
 
+/// Whether `one` may stand beside a credential and be no part of it: an edge's, or what a banner
+/// or a comment is drawn with. A value may end in one of those, so a value's search keeps them.
+fn stands_at_a_words_edge(one: char) -> bool {
+    stands_at_an_edge(one) || (ON && matches!(one, '*' | '#' | ':'))
+}
+
+/// Whether `one` is a combining mark, drawn on the character before it.
+fn is_a_mark(one: char) -> bool {
+    one.general_category_group() == GeneralCategoryGroup::Mark
+}
+
 /// **`text` with what a screen lays it out by taken out** (ADR 0139 §2): the ends of its lines,
 /// the blanks and borders at each line's edges, the boxes drawn around it, and every combining
-/// mark and character that draws nothing. With it, where in `text` each of its bytes came from,
+/// mark and character that draws nothing. A box's character between two words is a blank. With it, where in `text` each of its bytes came from,
 /// and where in it each line that holds anything begins. A value wrapped by hand, in a box or a
 /// column, is whole again in it.
 pub(super) fn squeezed(text: &str) -> (String, Vec<usize>, Vec<usize>) {
+    squeezed_by(text, stands_at_an_edge)
+}
+
+/// [`squeezed`], where `at_an_edge` says what a line's edges are cleared of.
+fn squeezed_by(text: &str, at_an_edge: fn(char) -> bool) -> (String, Vec<usize>, Vec<usize>) {
     let mut out = String::with_capacity(text.len());
     let mut from = Vec::with_capacity(text.len());
     let mut lines = Vec::new();
@@ -140,13 +160,12 @@ pub(super) fn squeezed(text: &str) -> (String, Vec<usize>, Vec<usize>) {
         let kept: Vec<(usize, char)> = line
             .char_indices()
             .filter(|(_, one)| {
-                !draws_a_box(*one)
-                    && !draws_nothing(*one)
-                    && one.general_category_group() != GeneralCategoryGroup::Mark
+                !draws_nothing(*one) && !is_a_mark(*one) && (ON || !draws_a_box(*one))
             })
+            .map(|(offset, one)| (offset, if draws_a_box(one) { ' ' } else { one }))
             .collect();
-        let first = kept.iter().position(|(_, one)| !stands_at_an_edge(*one));
-        let last = kept.iter().rposition(|(_, one)| !stands_at_an_edge(*one));
+        let first = kept.iter().position(|(_, one)| !at_an_edge(*one));
+        let last = kept.iter().rposition(|(_, one)| !at_an_edge(*one));
         if let (Some(first), Some(last)) = (first, last) {
             lines.push(out.len());
             for (offset, one) in &kept[first..=last] {

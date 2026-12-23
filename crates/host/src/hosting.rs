@@ -90,6 +90,8 @@ use crate::killswitch::{NoStopsElsewhere, StopsElsewhere, Switch};
 use crate::recording::{Ended, Record, RecordsNothing, Stopped};
 use crate::serving::Window;
 
+#[cfg(test)]
+pub(crate) use of_phone_screens::SILENT_FOR;
 pub(crate) use of_phone_screens::Watching;
 
 /// A start, as the host hands it to its [`Compose`]: the project it is in, the number the chat

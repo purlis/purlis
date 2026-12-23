@@ -700,4 +700,19 @@ mod tests {
         assert!(!said.contains("words"), "{said}");
         assert!(said.contains("rows: 3"), "{said}");
     }
+
+    #[test]
+    fn a_page_of_history_says_nothing_of_its_words_in_a_log() {
+        let command = crate::session::Command::PhoneRead {
+            question: 1,
+            read: PhoneRead::History {
+                rows: vec!["plain words".into(); 3],
+                earlier: Some(50),
+            },
+        };
+        let said = format!("{command:?}");
+        assert!(!said.contains("words"), "{said}");
+        assert!(said.contains("rows: 3"), "{said}");
+        assert!(said.contains("earlier: Some(50)"), "{said}");
+    }
 }
