@@ -2391,6 +2391,33 @@ fn outside_single_quotes(spelled: &str) -> String {
     out
 }
 
+/// **Reports a line none of whose readings may be the shell's, for the `#`s in it** (#9844), to
+/// the [`shellseg::unread_within`] around it: `cmd` itself, or a text it hands a shell at any
+/// level ([`crate::shellsubst::hashes_no_reading_settles`]).
+pub(crate) fn meets_hashes_no_reading_settles(cmd: &str) {
+    // An ANSI-C string may spell one.
+    if !cmd.contains('#') && !cmd.contains("$'") {
+        return;
+    }
+    let met = shellseg::on_either_reading(|| {
+        // Never answered there, and the reading before it has asked for the one that answers.
+        if shellseg::hash_reading() == shellseg::HashReading::AsBefore {
+            return None;
+        }
+        let read = heredoc::Heredocs::of(cmd);
+        let unsettled = |read: &heredoc::Heredocs| {
+            crate::shellsubst::hashes_no_reading_settles(&read.text).then_some(())
+        };
+        unsettled(&read).or_else(|| {
+            crate::consentspelling::in_shell_strings_at_every_level_by(&read, &unsettled)
+                .map(|_| ())
+        })
+    });
+    if met.is_some() {
+        shellseg::met_an_unreadable_line();
+    }
+}
+
 /// Why `cmd` is too big for the guards to read in time, or `None` when it is inside every cap.
 pub fn refusal(cmd: &str) -> Option<String> {
     if cmd.len() > MAX_COMMAND_BYTES {
