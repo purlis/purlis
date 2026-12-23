@@ -600,9 +600,6 @@ async function expectOnOneLine(row: HTMLElement, { body, lines }: { body: number
   };
   const sizeOf = (one: HTMLElement) => parseFloat(getComputedStyle(one).fontSize);
   const [mark, name, time, under] = ["lead", "label", "trail", "below"].map(part);
-  await expect(sizeOf(name)).toBeCloseTo(body, 0);
-  for (const one of [time, under]) await expect(sizeOf(one)).toBeCloseTo((body * 12) / 13, 0);
-
   const line = body * 1.4;
   const box = row.getBoundingClientRect();
   const [marked, named, timed, below] = [mark, name, time, under].map((one) =>
@@ -619,6 +616,9 @@ async function expectOnOneLine(row: HTMLElement, { body, lines }: { body: number
   await expect(timed.right).toBeCloseTo(box.right - room, 0);
   await expect(below.top).toBeGreaterThanOrEqual(named.bottom - 1);
   await expect(below.left).toBeCloseTo(named.left, 0);
+
+  await expect(sizeOf(name)).toBeCloseTo(body, 0);
+  for (const one of [time, under]) await expect(sizeOf(one)).toBeCloseTo((body * 12) / 13, 0);
 }
 
 /** Every row whose name is too long, in the lists drawn now. */
