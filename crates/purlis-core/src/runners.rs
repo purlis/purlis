@@ -1670,6 +1670,74 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
     Ok(())
 }
 
+/// **Has the Docker pool `from` be called `to`** (#10265), with all this file keeps of it, and what
+/// is kept beside it: whether it warms as a project opens, its code settings and what Pool setup
+/// noted of it. Its runners keep the names they were made with and are its runners still. Refused,
+/// with nothing changed, where no Docker pool is called `from`, where a pool or a runner of
+/// another pool holds `to`, and where its code settings can't be read, which would be lost.
+///
+/// [`crate::pools::rename`] renames what else names a pool, and is what a caller wants.
+pub(crate) fn rename_pool_locked(
+    config_root: &Path,
+    from: &str,
+    to: &str,
+    locked: &Locked,
+) -> Result<(), Refused> {
+    usable_pool_name(to).map_err(Refused::Other)?;
+    let mut held = load(config_root)?;
+    let Some(at) = held.pools.iter().position(|pool| pool.name() == from) else {
+        return Err(Refused::Other(format!(
+            "no Docker pool named {} is on this machine",
+            crate::shown::short(from)
+        )));
+    };
+    // A runner of this very pool may hold the name: the pool is only going back to it.
+    let of_another = held
+        .runners
+        .iter()
+        .any(|kept| kept.name() == to && kept.pool() != from);
+    let taken = held.pools.iter().any(|pool| pool.name() == to)
+        || held.clusters.iter().any(|pool| pool.name() == to)
+        || held.cluster_runners.iter().any(|kept| kept.name == to);
+    if taken || of_another {
+        return Err(Refused::Other(format!(
+            "a pool or a runner named {to} is on this machine already; name the pool otherwise"
+        )));
+    }
+    for kept in held.runners.iter_mut().filter(|kept| kept.pool() == from) {
+        kept.of = (kept.name() != to).then(|| to.to_owned());
+    }
+    if let Some(RemoteEngine::Tls(remote)) = held.pools[at].remote_engine() {
+        // What this process holds for it by its old name goes: it is reached anew by the new one.
+        crate::tlsroute::pool::forget_pool(from, remote);
+    }
+    held.pools[at].name = to.to_owned();
+    crate::poolcode::rename_locked(config_root, from, to, locked).map_err(|why| {
+        Refused::Other(format!(
+            "pool {from}'s code settings could not be carried to {to}, so it was not renamed: {why}"
+        ))
+    })?;
+    if let Err(why) = write(config_root, &held) {
+        if let Err(back) = crate::poolcode::rename_locked(config_root, to, from, locked) {
+            tracing::warn!("purlis: pool {from}'s code settings are kept under {to}: {back}");
+        }
+        return Err(why);
+    }
+    // From here the pool is renamed: what is beside the record never takes that back.
+    if let Some(mut cold) = not_warmed(config_root).filter(|cold| cold.contains(from)) {
+        cold.remove(from);
+        cold.insert(to.to_owned());
+        if let Err(why) = write_not_warmed(config_root, &cold) {
+            tracing::warn!("purlis: pool {to} warms as a project opens, as {from} did not: {why}");
+        }
+    }
+    crate::poolsetup::pinchange::holds(from);
+    if let Err(why) = crate::poolsetup::rename_pool_locked(config_root, from, to) {
+        tracing::warn!("purlis: pool {from}'s Pool setup choices did not follow it: {why}");
+    }
+    Ok(())
+}
+
 /// Keep `answered`, what `made`'s runner's pairing answered, for `made`, on the desktop that is
 /// `ours` on its links (its device id and the public half of its link key, as the pairing
 /// handed them to the runner): once.
@@ -3446,6 +3514,57 @@ pub fn set_pool_warms_on_open(config_root: &Path, name: &str, on: bool) -> Resul
         cold.insert(name.to_owned());
     }
     write_not_warmed(config_root, &cold)
+}
+
+/// **Has pool `name` declare `price` per hour of its runner, or none** (#10265, #3491), and nothing
+/// else of it changed. Refused where no Docker pool is kept by that name.
+pub fn set_pool_price(
+    config_root: &Path,
+    name: &str,
+    price: Option<Price>,
+) -> Result<(), Refused> {
+    changing_pool(config_root, name, |pool| Ok(pool.clone().priced(price)))
+}
+
+/// **Has pool `name`'s browsers watched at `frames` a second and `width` pixels** (#10265,
+/// #3297), each `None` the default: from the next browser started on its runner, which stays as it
+/// is. Refused where no Docker pool is kept by that name, or for a value [`LinkFrames`] refuses.
+pub fn set_pool_watching(
+    config_root: &Path,
+    name: &str,
+    frames: Option<u32>,
+    width: Option<u16>,
+) -> Result<(), Refused> {
+    changing_pool(config_root, name, |pool| {
+        pool.with_set(Set {
+            frames,
+            width,
+            ..pool.set
+        })
+    })
+}
+
+/// Keeps the Docker pool `name` as `change` makes it, under the file's lock; what it refuses
+/// changes nothing, and a pool it leaves as it was is not written.
+fn changing_pool(
+    config_root: &Path,
+    name: &str,
+    change: impl FnOnce(&Pool) -> Result<Pool, Refused>,
+) -> Result<(), Refused> {
+    let _locked = lock(config_root);
+    let mut held = load(config_root)?;
+    let Some(at) = held.pools.iter().position(|pool| pool.name() == name) else {
+        return Err(Refused::Other(format!(
+            "no Docker pool named {} is on this machine",
+            crate::shown::short(name)
+        )));
+    };
+    let changed = change(&held.pools[at])?;
+    if changed == held.pools[at] {
+        return Ok(());
+    }
+    held.pools[at] = changed;
+    write(config_root, &held)
 }
 
 /// **Has pool `name` keep that it uses the image of `kind`** (#9610), and nothing else of it

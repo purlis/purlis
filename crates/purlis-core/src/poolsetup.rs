@@ -3126,6 +3126,33 @@ pub(crate) fn forget_pool_locked(config: &Path, pool: &str) -> Result<(), Refuse
     Ok(())
 }
 
+/// **Carries what was chosen for pool `from` to `to`**, as the pool is renamed (#10265), under the
+/// runners' lock. Nothing is written where nothing was chosen for it.
+pub(crate) fn rename_pool_locked(config: &Path, from: &str, to: &str) -> Result<(), Refused> {
+    let mut choices = read_choices(config)?;
+    let mut changed = false;
+    if choices.pool.as_deref() == Some(from) {
+        choices.pool = Some(to.to_owned());
+        changed = true;
+    }
+    if choices.name.as_deref() == Some(from) {
+        choices.name = Some(to.to_owned());
+        changed = true;
+    }
+    if let Some(at) = choices.tried.remove(from) {
+        choices.tried.insert(to.to_owned(), at);
+        changed = true;
+    }
+    if let Some(steps) = choices.skipped.remove(from) {
+        choices.skipped.insert(to.to_owned(), steps);
+        changed = true;
+    }
+    if changed {
+        write_choices(config, choices)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "poolsetup/confirm_tests.rs"]
 mod confirm_tests;

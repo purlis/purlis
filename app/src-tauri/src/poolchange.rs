@@ -31,6 +31,10 @@ pub struct PoolChange {
     pub id: u32,
     /// Which of purlis's two images the new runner is of.
     pub kind: PoolImageKind,
+    /// **The new runner is of an image the person named** (#10265), not one of purlis's two: left
+    /// out for a change of kind.
+    #[specta(optional)]
+    pub named_image: Option<bool>,
     pub at: PoolChangeAt,
 }
 
@@ -118,6 +122,22 @@ impl Changing {
         kind: PoolImageKind,
         told: Told,
     ) -> Result<Changing, String> {
+        Changing::begin_to(config, pool, kind, None, told)
+    }
+
+    /// [`Changing::begin`], to one of the image the person named (#10265), for the pool's row.
+    pub fn begin_to_named_image(config: &Path, pool: &str) -> Result<Changing, String> {
+        let kind = PoolImageKind::Runner;
+        Changing::begin_to(config, pool, kind, Some(true), Told::Row)
+    }
+
+    fn begin_to(
+        config: &Path,
+        pool: &str,
+        kind: PoolImageKind,
+        named_image: Option<bool>,
+        told: Told,
+    ) -> Result<Changing, String> {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
         let of = (config.to_path_buf(), pool.to_owned());
         let mut changes = changes();
@@ -129,7 +149,15 @@ impl Changing {
         }
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let at = PoolChangeAt::Pulling;
-        changes.insert(of.clone(), PoolChange { id, kind, at });
+        changes.insert(
+            of.clone(),
+            PoolChange {
+                id,
+                kind,
+                named_image,
+                at,
+            },
+        );
         Ok(Changing { of, id, told })
     }
 

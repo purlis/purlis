@@ -1225,6 +1225,25 @@ impl Recent {
             self.project_chats_run_on = None;
         }
     }
+
+    /// **Pool `from` is called `to` at every level that names it** (#10265): the project, the
+    /// workspaces, the chats kept on it and the branches to fetch from it.
+    pub fn rename_pool(&mut self, from: &str, to: &str) {
+        let named = self
+            .project_chats_run_on
+            .iter_mut()
+            .chain(self.chats_run_on.values_mut())
+            .chain(self.chats_on_pools.values_mut().map(|chat| &mut chat.pool));
+        for pool in named.filter(|pool| pool.as_str() == from) {
+            to.clone_into(pool);
+        }
+        if let Some(workspaces) = self.branches_to_fetch.remove(from) {
+            self.branches_to_fetch
+                .entry(to.to_owned())
+                .or_default()
+                .extend(workspaces);
+        }
+    }
 }
 
 /// **What a workspace itself says of where its chats run** (#4536), so a move that doesn't happen

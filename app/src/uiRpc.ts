@@ -2223,7 +2223,11 @@ export const commands = {
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
 	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
+	renameDockerPool: __WINDOW_ONLY_RESULT,
+	setDockerPoolPrice: __WINDOW_ONLY_RESULT,
+	setDockerPoolWatching: __WINDOW_ONLY_RESULT,
 	setDockerPoolImageKind: __WINDOW_ONLY_RESULT,
+	setDockerPoolImage: __WINDOW_ONLY_RESULT,
 	poolsMintingWithoutAsking: __WINDOW_ONLY_RESULT,
 	putAwayPoolMintingNotice: __WINDOW_ONLY_RESULT,
 	poolProfiles: __WINDOW_ONLY_RESULT,
@@ -3386,7 +3390,7 @@ export type AnswerPath =
  */
 { via: "signing" } | 
 /**
- *  Open Pool setup sends `pool_setup_stop_waiting` and opens the project's Pool setup tab;
+ *  Open Pool setup sends `pool_setup_stop_waiting` and shows Pool setup in Settings › Pools;
  *  Dismiss sends `pool_setup_stop_waiting` alone (#4496).
  */
 { via: "pool-setup" } | 
@@ -12602,6 +12606,11 @@ export type PoolChange = {
 	id: number,
 	/**  Which of purlis's two images the new runner is of. */
 	kind: PoolImageKind,
+	/**
+	 *  **The new runner is of an image the person named** (#10265), not one of purlis's two: left
+	 *  out for a change of kind.
+	 */
+	named_image?: boolean | null,
 	at: PoolChangeAt,
 };
 
@@ -12908,6 +12917,15 @@ export type PoolPinChanged = {
 	said: string,
 };
 
+/**
+ *  **What an hour of a pool's runner costs** (#3491): a decimal as it was typed, never a float,
+ *  and its currency's ISO 4217 code.
+ */
+export type PoolPrice = {
+	amount: string,
+	currency: string,
+};
+
 /**  One of this machine's profiles, as a pool's runner stands with it. */
 export type PoolProfileRow = {
 	name: string,
@@ -13046,6 +13064,20 @@ export type PoolRow = {
 	 *  where there was none since the app started.
 	 */
 	changing?: PoolChange | null,
+	/**
+	 *  **What an hour of its runner costs, as the person declared it** (#3491, #10265): left out
+	 *  where none is, and no money is shown for it.
+	 */
+	price?: PoolPrice | null,
+	/**  The most frames a second its browsers are watched at (#3297), where the person set it. */
+	frames?: number | null,
+	/**  The widest frame its browsers are watched at, in pixels (#3297), where the person set it. */
+	width?: number | null,
+	/**
+	 *  **It runs an image that is not purlis's own** (#10265), which only the person moves: left
+	 *  out for purlis's.
+	 */
+	own_image?: boolean | null,
 };
 
 /**  One step's next action. */

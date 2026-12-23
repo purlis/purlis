@@ -239,6 +239,38 @@ pub fn remove_discarding(
     Ok(removed)
 }
 
+/// **Has the Docker pool `from` be called `to`** (#10265), wherever this machine names it: its record
+/// and what is kept beside it, its runners' hours, and every project and workspace that runs its
+/// chats on it. Its runner is not touched, so its sign-ins stay.
+///
+/// What the person let chats do on it is not carried: a dispatch grant names the pool it was given
+/// for, and is asked for again under the new name.
+///
+/// Refused, with nothing changed, as [`runners::rename_pool_locked`] says. **Its caller makes sure
+/// no chat runs on it**: a chat holds the name of the pool it runs on.
+pub fn rename(config_root: &Path, from: &str, to: &str) -> Result<(), Refused> {
+    if from == to {
+        return Ok(());
+    }
+    let locked = runners::lock(config_root);
+    runners::rename_pool_locked(config_root, from, to, &locked)?;
+    drop_dispatch_grants_of(config_root, from);
+    if let Err(why) = crate::runnerhours::renamed(config_root, from, to) {
+        tracing::warn!("purlis: the hours of pool {from} did not follow it to {to}: {why}");
+    }
+    crate::machine::update(config_root, |store| {
+        for recent in &mut store.recents {
+            recent.rename_pool(from, to);
+        }
+    })
+    .map_err(|why| {
+        Refused::Other(format!(
+            "pool {from} is called {to} now, but the workspaces that run their chats on it could \
+             not be told: {why}. Choose {to} for them again"
+        ))
+    })
+}
+
 /// **Takes the dispatch grants that name the pool `name` away in every project this machine has
 /// opened** (#9677): a pool removed and added again under its name inherits none of what the
 /// person answered for the old one. Best effort, as the record is: a grant that could not be
@@ -1125,6 +1157,29 @@ pub fn change_kind(
     )
 }
 
+/// **Moves the pool `name` to `image`, which the person named by its digest** (#10265): a team's
+/// own image, or purlis's runner image again. A runner of it is made beside the pool's as
+/// [`change_kind`] makes one, and the old runner drains. purlis moves a pool of a team's own image
+/// by the person's word alone, which this is; an image that is no runner's fails to pair, and the
+/// pool stays as it was. The pool runs chats from then on, not the image that builds code, which is
+/// purlis's own alone. The runner kept, or `None` where the pool is of `image` already.
+pub fn change_image(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+) -> Result<Option<Kept>, Refused> {
+    follow_with(
+        config_root,
+        docker,
+        name,
+        To::Named(crate::runnerimage::Kind::Runner, image),
+        desktop,
+        &crate::dockerpool::remade_name,
+    )
+}
+
 /// What [`follow_with`] moves a pool to.
 #[derive(Clone, Copy)]
 enum To<'a> {
@@ -1132,9 +1187,11 @@ enum To<'a> {
     Same(crate::runnerimage::Kind, &'a crate::dockerpool::Image),
     /// The image of this kind, whichever the pool is of: the pool is of it from then on.
     Changed(crate::runnerimage::Kind, &'a crate::dockerpool::Image),
+    /// The image the person named, purlis's own or not: the pool is of this kind from then on.
+    Named(crate::runnerimage::Kind, &'a crate::dockerpool::Image),
 }
 
-/// [`follow_as`] or [`change_kind`], as `to` says, a name for the new runner drawn by `draw` where
+/// [`follow_as`], [`change_kind`] or [`change_image`], as `to` says, a name for the new runner drawn by `draw` where
 /// its own is taken ([`runners::name_for_a_new_runner`]).
 fn follow_with(
     config_root: &Path,
@@ -1144,7 +1201,7 @@ fn follow_with(
     desktop: &Pinned,
     draw: &runners::Draw<'_>,
 ) -> Result<Option<Kept>, Refused> {
-    let (To::Same(kind, image) | To::Changed(kind, image)) = to;
+    let (To::Same(kind, image) | To::Changed(kind, image) | To::Named(kind, image)) = to;
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
@@ -1164,7 +1221,8 @@ fn follow_with(
         runners::set_pool_image_kind_locked(config_root, name, kind, &locked)?;
         return Ok(None);
     }
-    if !pool.image().is_purlis_own() || !image.is_purlis_own() {
+    let named = matches!(to, To::Named(..));
+    if !named && (!pool.image().is_purlis_own() || !image.is_purlis_own()) {
         return Err(Refused::Other(format!(
             "pool {name} runs {}, which is not purlis's own runner image, so purlis does not \
              move it to another",
