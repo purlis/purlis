@@ -172,6 +172,8 @@ interface Line {
 /** One target under a persona, with every line about it. */
 interface Target {
   readonly name: string;
+  /** Whether it is a pool a dispatch may run on (#9677), which is no persona and never one gone. */
+  readonly pool: boolean;
   readonly lines: Line[];
 }
 
@@ -201,6 +203,9 @@ const named = (offer: Offer) => `${offer.yes}: ${offer.about}`;
  *   for everyone**, which edits the committed file and says so before it does, and **Not on my
  *   machine**, which leaves the file to the team. A teammate's grant nobody here has accepted
  *   is drawn waiting, with **Accept**.
+ * - **A grant for a dispatch that names a pool** (#9694) is listed the same way, under `pool
+ *   <name>`: a persona's for one workspace, and a chat's own while the chat is open. One whose
+ *   pool is not on this machine says so, is drawn greyed and offers **Remove**.
  * - **Any persona** is set and cleared here and nowhere else, per persona, for me and for the
  *   project, and its confirmation says it covers personas added later.
  * - **Never** is a row with **Lift**, and says it also holds for chats working for that
@@ -617,17 +622,31 @@ export function DispatchGrantsList({
     const who = one.asking ?? "this chat";
     const pair = `${who} to ${one.target}`;
     const key = `grant:${one.id}`;
-    const names = one.asking === null ? [one.target] : [one.asking, one.target];
+    // The personas it names: a pool is none (#9694).
+    const names = [one.asking, one.pool === null ? one.target : null].filter(
+      (name) => name !== null,
+    );
     const stalled = notInForce(names) ?? one.nowhere ?? undefined;
     const workspace = one.workspace;
     const within = workspace === null ? "" : ` in ${workspace}`;
+    // A chat's grant to a persona is for where its task worked; its grant for a pool holds
+    // wherever it works.
+    const everywhere =
+      one.level === "chat" && one.pool === null
+        ? dispatchWorkspaceSaid(workspace, "chat")
+        : undefined;
+    // Mine to change here: never a pool's, which is made for the workspace a dispatch asked in.
+    const mine: Changes | undefined =
+      one.level === "you" && one.asking !== null && one.pool === null
+        ? { level: "you", asking: one.asking, target: one.target }
+        : undefined;
     if (one.locked !== null)
       return {
         key,
         says: dispatchSourceSaid(one),
         note: one.locked,
         workspace,
-        everywhere: one.level === "chat" ? dispatchWorkspaceSaid(workspace, "chat") : undefined,
+        everywhere,
         offers: [],
         fixed: "Locked by policy",
       };
@@ -637,16 +656,11 @@ export function DispatchGrantsList({
         says: dispatchSourceSaid(one),
         note: one.nowhere ?? countsNote(names),
         workspace,
-        everywhere: one.level === "chat" ? dispatchWorkspaceSaid(workspace, "chat") : undefined,
-        changes:
-          one.level === "you" && one.asking !== null
-            ? { level: "you", asking: one.asking, target: one.target }
-            : undefined,
+        everywhere,
+        changes: mine,
         dormant: stalled !== undefined,
         offers: [
-          ...(one.level === "you" && one.asking !== null
-            ? countAgain({ level: "you", asking: one.asking, target: one.target }, one)
-            : []),
+          ...(mine === undefined ? [] : countAgain(mine, one)),
           {
             yes: one.nowhere === null ? "Revoke" : "Remove",
             machine: true,
@@ -1049,18 +1063,19 @@ export function DispatchGrantsList({
       }
       return one;
     };
-    const target = (asking: string | null, name: string): Target => {
+    const target = (asking: string | null, name: string, pool = false): Target => {
       const within = group(asking);
       let one = within.targets.find((each) => each.name === name);
       if (one === undefined) {
-        one = { name, lines: [] };
+        one = { name, pool, lines: [] };
         within.targets.push(one);
       }
       return one;
     };
     // A row group for every persona, whether or not anything is granted for it.
     for (const persona of personas ?? []) group(persona);
-    for (const one of grants) target(one.asking, one.target).lines.push(grantLine(one));
+    for (const one of grants)
+      target(one.asking, one.target, one.pool !== null).lines.push(grantLine(one));
     if (unread === null)
       for (const one of standing.nevers) target(one.asking, one.target).lines.push(neverLine(one));
     standing.kept_blocked.forEach((one, at) =>
@@ -1462,6 +1477,8 @@ export function DispatchGrantsList({
                               </OutLink>
                             )}
                           </>
+                        ) : target.pool ? (
+                          target.name
                         ) : (
                           <>
                             {target.name} <span className="granted-note">(not a persona)</span>

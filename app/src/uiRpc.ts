@@ -6533,9 +6533,15 @@ export type DispatchGrant = {
 	workspace: string | null,
 	/**
 	 *  Why it covers nothing because of its workspace, where it does not: the workspace is
-	 *  gone, or one was made again under its name since. Null where its workspace stands.
+	 *  gone, or one was made again under its name since. Or, for a pool's, because its pool is
+	 *  not on this machine (#9694). Null where they stand.
 	 */
 	nowhere: string | null,
+	/**
+	 *  The pool it lets dispatches run on, for a grant for a dispatch that names one (#9677):
+	 *  `target` is then `pool <name>`, and no persona. Null for a grant to a persona.
+	 */
+	pool: string | null,
 };
 
 /**  Everything Settings shows of dispatch grants: the grants, and what policy locks. */
@@ -12587,6 +12593,29 @@ export type PoolAdding = {
 	image_kind?: PoolImageKind | null,
 };
 
+/**  **A change of a pool's runner**, as its row says it. */
+export type PoolChange = {
+	/**
+	 *  Which change it is, of those since the app started: a window that puts one's end away
+	 *  still says the next one's.
+	 */
+	id: number,
+	/**  Which of purlis's two images the new runner is of. */
+	kind: PoolImageKind,
+	at: PoolChangeAt,
+};
+
+/**  **Where a change of a pool's runner has got to.** */
+export type PoolChangeAt = 
+/**  The pool's engine is getting the image. */
+{ state: "pulling" } | 
+/**  It holds the image, and the new runner is being made, checked and paired. */
+{ state: "making" } | 
+/**  New chats start on the new runner. */
+{ state: "done" } | 
+/**  It did not happen, `why`, and the pool is as it was. */
+{ state: "failed"; why: string };
+
 /**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
 export type PoolCodeFile = 
 /**
@@ -13012,6 +13041,11 @@ export type PoolRow = {
 	 *  runs chats, as a team's own image is.
 	 */
 	image_kind?: PoolImageKind | null,
+	/**
+	 *  **The change of its runner that runs now, or how the last one ended** (#10241): left out
+	 *  where there was none since the app started.
+	 */
+	changing?: PoolChange | null,
 };
 
 /**  One step's next action. */
@@ -16276,6 +16310,12 @@ export type SandboxState = {
 	presets: SandboxPreset[],
 	/**  Each persona's own hosts, where the project has the sandbox on (#1362). */
 	persona_hosts: PersonaHosts[],
+	/**
+	 *  `true` where answers kept on this machine could not be read (#10239): the personas'
+	 *  hosts and tools wait to be answered again, the refused ones too. `null` where they read,
+	 *  and once each was answered again.
+	 */
+	persona_answers_unread?: boolean | null,
 	/**
 	 *  What every chat here reaches and writes on this machine besides its presets (#1340), as
 	 *  the core grants it (`sandbox::besides`): none where the sandbox is off.

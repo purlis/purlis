@@ -140,12 +140,12 @@ export function setSectionOpen(section: SectionId, open: boolean, project?: stri
     keepExplorer(project, { closed: SECTIONS.filter((one) => now.has(one)) }, [
       EXPLORER_SECTIONS.key,
     ]);
+    for (const draw of drawers) draw();
   }
-  for (const draw of drawers) draw();
 }
 
-// The machine's sections heard from another window (#9988) are drawn here too: a project with
-// none of its own follows them.
+// The machine's sections, folded with no project open or heard from another window (#9988), are
+// drawn here: a project with none of its own follows them.
 EXPLORER_SECTIONS.on(() => {
   for (const draw of drawers) draw();
 });

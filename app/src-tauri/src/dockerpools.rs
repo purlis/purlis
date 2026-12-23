@@ -74,6 +74,10 @@ pub struct PoolRow {
     /// runs chats, as a team's own image is.
     #[specta(optional)]
     pub image_kind: Option<PoolImageKind>,
+    /// **The change of its runner that runs now, or how the last one ended** (#10241): left out
+    /// where there was none since the app started.
+    #[specta(optional)]
+    pub changing: Option<crate::poolchange::PoolChange>,
 }
 
 /// **Which of purlis's two images a pool uses** (#9610), as the window says it.
@@ -84,6 +88,16 @@ pub enum PoolImageKind {
     Runner,
     /// purlis's dev-lane image: it runs chats and builds code.
     DevLane,
+}
+
+#[cfg(unix)]
+impl From<purlis_core::runnerimage::Kind> for PoolImageKind {
+    fn from(kind: purlis_core::runnerimage::Kind) -> Self {
+        match kind {
+            purlis_core::runnerimage::Kind::Runner => Self::Runner,
+            purlis_core::runnerimage::Kind::DevLane => Self::DevLane,
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -475,6 +489,7 @@ fn row(pool: &Pool, unfinished: &std::collections::BTreeSet<String>) -> PoolRow 
         warms_on_open: pool.over_ssh().then(|| pool.warms_on_open()),
         image_kind: (pool.image_kind() == purlis_core::runnerimage::Kind::DevLane)
             .then_some(PoolImageKind::DevLane),
+        changing: None,
     }
 }
 
@@ -565,7 +580,10 @@ pub fn pools_on(config: &std::path::Path) -> Result<PoolsShown, String> {
         pools: purlis_core::runners::pools(config)
             .map_err(|why| why.to_string())?
             .iter()
-            .map(|pool| row(pool, &unfinished))
+            .map(|pool| PoolRow {
+                changing: crate::poolchange::of(config, pool.name()),
+                ..row(pool, &unfinished)
+            })
             .collect(),
         defaults: shown(Limits::default()),
         suspend_after: after_shown(purlis_core::dockerpool::SUSPEND_AFTER),
@@ -1154,6 +1172,7 @@ pub async fn docker_pool_make_again(
             "making a pool's runner again",
             move || {
                 let config = config_root()?;
+                let _changing = being_remade(&config, &name)?;
                 let made = make_again_on(&Machine::here(&config)?, &name)?;
                 if let Some(host) =
                     tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
@@ -1190,6 +1209,20 @@ pub fn make_again_on(machine: &Machine, name: &str) -> Result<MadeAgain, String>
     })
 }
 
+/// **Pool `name`'s runner is being made again, of the image it is of**, for as long as this is
+/// held, so no kind change and no update runs over it (#10241). Refused while one of those runs.
+#[cfg(unix)]
+fn being_remade(
+    config: &std::path::Path,
+    name: &str,
+) -> Result<crate::poolchange::Changing, String> {
+    use crate::poolchange::{Changing, Told};
+    let kind = crate::poolsetuptab::kind_of(config, name);
+    let changing = Changing::begin(config, name, kind.into(), Told::Caller)?;
+    changing.making();
+    Ok(changing)
+}
+
 /// **Replaces pool `name`'s runner, as the person pressed** (#4286, Q13): one of the pool's limits
 /// as they stand is made beside it, new chats start there, and the old one's chats carry on on it
 /// until they end. Nothing happens where no change waits. The window's alone: a chat only proposes
@@ -1203,7 +1236,9 @@ pub async fn docker_pool_replace_runner(name: String) -> Result<(), String> {
             "docker_pool_replace_runner",
             "replacing a pool's runner",
             move || {
-                let machine = Machine::here(&config_root()?)?;
+                let config = config_root()?;
+                let _changing = being_remade(&config, &name)?;
+                let machine = Machine::here(&config)?;
                 let desktop = machine.desktop()?.pinned();
                 let docker = machine.for_pool(&name)?.docker;
                 purlis_core::pools::replace(&machine.config, &docker, &name, &desktop)
@@ -1449,8 +1484,13 @@ pub async fn runner_image_of_this_version(
 /// **The person changes which of purlis's two images pool `name` uses** (#9610): a runner of
 /// this version's image of `kind` is made beside its runner, new chats start there, and the old
 /// runner keeps its chats until they end, then drains as after an update
-/// ([`purlis_core::pools::change_kind`]). Refused where the release names no such image, and
+/// ([`purlis_core::pools::change_kind`]). Not made where the release names no such image, nor
 /// for a team's own image. The window's alone: no chat reaches it.
+///
+/// **It answers once the change has begun** (#10241): the image's download can take minutes on
+/// another machine's engine, so it goes on in the background, and the pool's row says where it
+/// has got to and how it ended ([`PoolRow::changing`]). Refused while another change of the
+/// pool's runner runs.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_docker_pool_image_kind(
@@ -1460,39 +1500,95 @@ pub async fn set_docker_pool_image_kind(
 ) -> Result<(), String> {
     #[cfg(unix)]
     {
-        let image = match crate::poolfollow::image_offered_as(&app, kind.into()).await? {
-            RunnerImageOffered::Ours { image } | RunnerImageOffered::Newer { image, .. } => image,
-            RunnerImageOffered::NoneNamed | RunnerImageOffered::LocalBuild => {
-                return Err(image_kind_not_named(kind));
-            }
-        };
-        crate::answer(
+        use crate::poolchange::{Changing, Told};
+        let pool = name.clone();
+        let (config, changing) = crate::answer(
             "set_docker_pool_image_kind",
-            "changing the pool's image",
+            "beginning the change of the pool's image",
             move || {
-                let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
-                let machine = Machine::here(&config_root()?)?;
-                let desktop = machine.desktop()?.pinned();
-                let docker = machine.for_pool(&name)?.docker;
-                purlis_core::pools::change_kind(
-                    &machine.config,
-                    &docker,
-                    &name,
-                    kind.into(),
-                    &image,
-                    &desktop,
-                )
-                .map(|_| ())
-                .map_err(|why| refused_said(&why.to_string()))
+                let config = config_root()?;
+                let changing = Changing::begin(&config, &pool, kind, Told::Row)?;
+                Ok((config, changing))
             },
         )
-        .await
+        .await?;
+        tauri::async_runtime::spawn(kind_changed(app, config, name, kind, changing));
+        Ok(())
     }
     #[cfg(not(unix))]
     {
         let _ = (app, name, kind);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// **The change [`set_docker_pool_image_kind`] began, carried out**: no command answers with it,
+/// and how it ends is told to `changing`, for the pool's row.
+#[cfg(unix)]
+async fn kind_changed(
+    app: tauri::AppHandle,
+    config: std::path::PathBuf,
+    name: String,
+    kind: PoolImageKind,
+    changing: crate::poolchange::Changing,
+) {
+    let changing = std::sync::Arc::new(changing);
+    let done = match image_of_kind(&app, kind).await {
+        Ok(image) => {
+            let (on, pool) = (changing.clone(), name.clone());
+            crate::off_the_window_background(
+                "pool_kind_changed",
+                "changing the pool's image",
+                move || change_kind_on(&Machine::here(&config)?, &pool, kind, &image, &on),
+            )
+            .await
+        }
+        Err(why) => Err(why),
+    };
+    if let Err(why) = &done {
+        tracing::warn!("purlis: what pool {name} runs was not changed: {why}");
+    }
+    changing.ended(done);
+}
+
+/// The image of `kind` a pool is changed to, or why there is none.
+#[cfg(unix)]
+async fn image_of_kind(app: &tauri::AppHandle, kind: PoolImageKind) -> Result<String, String> {
+    match crate::poolfollow::image_offered_as(app, kind.into()).await? {
+        RunnerImageOffered::Ours { image } | RunnerImageOffered::Newer { image, .. } => Ok(image),
+        RunnerImageOffered::NoneNamed | RunnerImageOffered::LocalBuild => {
+            Err(image_kind_not_named(kind))
+        }
+    }
+}
+
+/// [`set_docker_pool_image_kind`]'s work on `machine`, to `image`, each step told to `changing`.
+#[cfg(unix)]
+fn change_kind_on(
+    machine: &Machine,
+    name: &str,
+    kind: PoolImageKind,
+    image: &str,
+    changing: &crate::poolchange::Changing,
+) -> Result<(), String> {
+    let image = purlis_core::dockerpool::Image::pinned(image).map_err(|why| why.0)?;
+    let desktop = machine.desktop()?.pinned();
+    let docker = machine.for_pool(name)?.docker;
+    // Pulled before the pools' lock is taken, which a pull would hold for minutes.
+    if let Err(why) = docker.declared(&image) {
+        return Err(refused_said(&why.0));
+    }
+    changing.making();
+    purlis_core::pools::change_kind(
+        &machine.config,
+        &docker,
+        name,
+        kind.into(),
+        &image,
+        &desktop,
+    )
+    .map(|_| ())
+    .map_err(|why| refused_said(&why.to_string()))
 }
 
 /// Why a pool can't be moved to the image of `kind`: this build's release names none.

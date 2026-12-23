@@ -40,8 +40,10 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// its workspace, the chat that started it, its kind, its Chat state, when it last did
 /// something, its last line, its persona, harness and branch and how much it changed
 /// ([`ChatShown`]); on an ask the chat that asks ([`AskShown::ask_chat`]); in the snapshot the
-/// projects and the computer's name ([`Snapshot::projects`], [`Snapshot::home_name`]).
-pub const VERSION: (u16, u16) = (1, 4);
+/// projects and the computer's name ([`Snapshot::projects`], [`Snapshot::home_name`]). 1.5
+/// (#10104): a chat's conversation, read a page at a time ([`Reads::Conversation`],
+/// [`ReadOf::page`]).
+pub const VERSION: (u16, u16) = (1, 5);
 
 /// The version whose home sends names, finished work and marks, and answers a read (#9913).
 pub const READS: (u16, u16) = (1, 2);
@@ -51,6 +53,13 @@ pub const MARKS: (u16, u16) = (1, 3);
 
 /// The version whose home sends what the Chats tab needs, and the projects (#10098).
 pub const CHATS: (u16, u16) = (1, 4);
+
+/// The version whose home answers a read of a chat's conversation (#10104). A home before it
+/// cannot read that frame at all and ends the link, so a client never sends it one.
+pub const CONVERSATION: (u16, u16) = (1, 5);
+
+/// The most entries a page of a conversation holds.
+pub const MOST_PAGE_ENTRIES: usize = 50;
 
 /// The most bytes a client's frame is: an action's words and its names. A longer one ends the
 /// link.
@@ -81,6 +90,20 @@ pub struct ReadOf {
     pub chat: String,
     pub run: String,
     pub what: Reads,
+    /// Which page of a conversation (1.5): none for the newest. No other read has pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageOf>,
+}
+
+/// **Which page of a conversation is read** (1.5), by an entry's id ([`EntryShown::id`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageOf {
+    /// The newest entries older than this one.
+    Before(u64),
+    /// The oldest entries newer than this one: a client that follows reads on until a page has
+    /// none.
+    After(u64),
 }
 
 /// The long things of a chat a client may read.
@@ -91,6 +114,8 @@ pub enum Reads {
     Report,
     /// What the chat's branch changed against the branch it was cut from.
     Changes,
+    /// What was asked of the chat, what it ran and what it answered, a page at a time (1.5).
+    Conversation,
 }
 
 /// **What a read came to** (1.2).
@@ -123,6 +148,114 @@ pub enum ReadShown {
         base: String,
         files: Vec<FileChanged>,
     },
+    /// A page of the chat's conversation (1.5): at most [`MOST_PAGE_ENTRIES`] entries and 64 KiB
+    /// of text, of what the home heard in this run since the chat's start.
+    Conversation {
+        /// Oldest first. One of a kind this version does not know is left out as it is read.
+        #[serde(default, deserialize_with = "entries_known")]
+        entries: Vec<EntryShown>,
+        /// Where the home holds older entries than these: the id to read [`PageOf::Before`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        earlier: Option<u64>,
+        /// Whether the home still holds the first entry of the run: false where it let older
+        /// ones go.
+        #[serde(default)]
+        from_start: bool,
+    },
+}
+
+/// The entries of a page this version can read, in their order: one it cannot is left out, and
+/// the rest still reads.
+fn entries_known<'de, D: serde::Deserializer<'de>>(said: D) -> Result<Vec<EntryShown>, D::Error> {
+    let said = Vec::<serde_json::Value>::deserialize(said)?;
+    Ok(said
+        .into_iter()
+        .filter_map(|one| serde_json::from_value(one).ok())
+        .collect())
+}
+
+/// **One entry of a conversation** (1.5): what the home heard, as itself and not as any
+/// harness's screen or transcript has it, so a client draws it in its own way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryShown {
+    /// Its number in the run, going up and never used again. An entry that changes, as an ask
+    /// that ends, keeps its id.
+    pub id: u64,
+    /// When it was heard, in the home's time.
+    pub at: u64,
+    /// The turn it was heard in, counted from 1 by the window that heard it: none before the
+    /// first. Not the turn a message names ([`ChatShown::turn`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u32>,
+    pub kind: EntryKind,
+}
+
+/// What an entry is, each text masked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    /// A message sent to the chat, by the action `act` where a phone's action sent it.
+    Sent {
+        text: String,
+        by: SentBy,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        act: Option<u64>,
+        state: Delivery,
+    },
+    /// What the chat was asked: a prompt typed at the computer, or one purlis sent.
+    Asked { text: String },
+    /// A command it ran, on one line, or a tool call's title.
+    Ran {
+        line: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit: Option<i32>,
+        #[serde(default)]
+        failed: bool,
+    },
+    /// The message a turn ended on, Markdown.
+    Answered { text: String },
+    /// An ask of the chat's, by its id, and how it ended.
+    Ask {
+        ask: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<String>,
+    },
+    /// A task the chat started, by its number in the project ([`ChatShown::number`]), and how it
+    /// ended.
+    Task {
+        chat: u32,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended: Option<TaskEnded>,
+    },
+    /// An entry that could not be masked: it is on the computer.
+    Withheld {},
+}
+
+/// Who sent a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SentBy {
+    Phone,
+    Purlis,
+}
+
+/// Whether a message sent has reached the chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    /// No turn has begun since it was sent.
+    Waiting,
+    Delivered,
+}
+
+/// How a task ended, and the first line of its report where it sent one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskEnded {
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
 }
 
 /// One file a chat's branch changed.
@@ -231,6 +364,16 @@ impl FromHome {
                 Self::Acted {
                     id,
                     acted: Box::new(Acted { class, outcome }),
+                }
+            }
+            // Refused before it is read (the home's serving), and never sent if it came so far.
+            Self::ReadAnswer { id, read }
+                if minor < CONVERSATION.1
+                    && matches!(*read, Reading::Shown(ReadShown::Conversation { .. })) =>
+            {
+                Self::ReadAnswer {
+                    id,
+                    read: Box::new(Reading::OpenOnYourComputer {}),
                 }
             }
             frame @ Self::ReadAnswer { .. } => frame,

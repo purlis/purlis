@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   commands,
   type ClusterContexts,
@@ -13,6 +13,7 @@ import {
   type RunnerStage,
   type RunsOnPick,
   type PoolAdding,
+  type PoolChange,
   type PoolImageKind,
   type PoolLink,
   type PoolLimitRow,
@@ -21,6 +22,7 @@ import {
   type PoolProfiles as PoolProfilesAnswered,
   type PoolRemoval,
   type PoolRemoved,
+  type PoolRow,
   type PoolSetupPrefill,
   type PoolVersion,
   type PoolsShown,
@@ -95,6 +97,8 @@ export type Held = {
    *  words, and the machine, for the row's Forget it here to offer, until the pool is forgotten,
    *  removed or the Notice dismissed. */
   unreachable: Readonly<Record<string, Unreachable>>;
+  /** The runner change of each pool whose end the person put away, by the pool's name (#10241). */
+  putAway: Readonly<Record<string, number>>;
 };
 
 /** A pool's machine that doesn't answer, as its Remove found: `host`, and why in Pool setup's words. */
@@ -121,6 +125,7 @@ const START: Held = {
   remade: {},
   said: undefined,
   unreachable: {},
+  putAway: {},
 };
 let held: Held = START;
 const listeners = new Set<() => void>();
@@ -163,6 +168,7 @@ function subscribe(listener: () => void) {
       added: held.added,
       kind: held.kind,
       setupOf: held.setupOf,
+      putAway: held.putAway,
     };
     void rereadPools();
   }
@@ -426,9 +432,10 @@ export async function setPoolWarmsOnOpen(name: string, on: boolean): Promise<str
   return said.status === "error" ? said.error : undefined;
 }
 
-/** Moves pool `name` to purlis's image of `kind` (#9610): a runner of it is made beside the old
- *  one, which keeps its chats until they end, then drains. `undefined` once it is moved, else why
- *  not. The window's alone. */
+/** Starts moving pool `name` to purlis's image of `kind` (#9610): a runner of it is made beside the
+ *  old one, which keeps its chats until they end, then drains. `undefined` once it has begun, else
+ *  why not: the pool's row says where it has got to and how it ends ({@link useRunnerChange},
+ *  #10241). The window's alone. */
 export async function setPoolImageKind(
   name: string,
   kind: PoolImageKind,
@@ -436,6 +443,56 @@ export async function setPoolImageKind(
   const said = await caught(commands.setDockerPoolImageKind(name, kind));
   await rereadPools();
   return said.status === "error" ? said.error : undefined;
+}
+
+/** Whether `change`, of a pool's runner, still runs. */
+export const underWay = (change: PoolChange | undefined): boolean =>
+  change?.at.state === "pulling" || change?.at.state === "making";
+
+/** How long after a pool's row is read it is read again while its runner is being changed. */
+export const READ_A_CHANGE_AGAIN_MS = 2000;
+
+/**
+ * **The change of `pool`'s runner, watched to its end** (#10241): it runs in the core, minutes
+ * where an image is pulled onto another machine, so the pools are read again until it is over.
+ * Then the runner now in force is asked what it was asked before: its link, its version, its
+ * profiles and its limits. What it answers is the change its row says, one put away left out.
+ */
+export function useRunnerChange(pool: PoolRow, plane?: string): PoolChange | undefined {
+  const change = pool.changing ?? undefined;
+  const { name } = pool;
+  const runs = underWay(change);
+  useEffect(() => {
+    if (!runs) return;
+    let over = false;
+    let timer: ReturnType<typeof setTimeout>;
+    // The next read waits for the last one's answer, so a slow one is never dropped for a newer.
+    const again = () => {
+      timer = setTimeout(() => {
+        void rereadPools().finally(() => {
+          if (!over) again();
+        });
+      }, READ_A_CHANGE_AGAIN_MS);
+    };
+    again();
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
+  }, [runs]);
+  const now = runs ? "runs" : change?.id;
+  const before = useRef(now);
+  useEffect(() => {
+    if (before.current === now) return;
+    before.current = now;
+    if (now !== "runs") void readAfterANewRunner(name, plane);
+  }, [now, name, plane]);
+  return usePools().putAway[name] === change?.id ? undefined : change;
+}
+
+/** Puts away how change `id` of pool `name`'s runner ended. */
+export function putAwayChange(name: string, id: number) {
+  set((was) => ({ ...was, putAway: { ...was.putAway, [name]: id } }));
 }
 
 /** What a pool's runner keeps of this machine's profiles, as last asked: the ones chosen for

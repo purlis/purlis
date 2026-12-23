@@ -272,7 +272,7 @@ fn a_chat_that_closes_takes_its_ring_with_it() {
     let mut ledger = Ledger::default();
     ledger.keep_turns(|turns| turns.keeps(7, RUN, 1, answered("said")));
     ledger.forget(7, None);
-    assert_eq!(ledger.read_turns(7, RUN), None);
+    assert!(ledger.read_turns(7, RUN, Page::Newest).is_none());
 }
 
 #[test]
@@ -289,7 +289,7 @@ fn what_is_heard_of_a_chat_after_it_closed_is_ignored() {
         turns.hears(7, RUN, 6, &whole(Event::Said(Said::Turn(Turn::Ended))));
     });
 
-    assert_eq!(ledger.read_turns(7, RUN), None);
+    assert!(ledger.read_turns(7, RUN, Page::Newest).is_none());
     assert!(ledger.turns.rings.is_empty());
 }
 
@@ -1356,4 +1356,113 @@ fn a_task_started_again_ends_under_its_new_number_and_a_close_says_nothing_over_
             (9, Some("closed".to_owned()))
         ]
     );
+}
+
+/// The ids of the page `page` of chat 7's run, the one to read before for older ones, and whether
+/// the ring holds its start.
+fn page_of(turns: &Turns, page: Page) -> (Vec<u64>, Option<u64>, bool) {
+    let read = turns.take(7, RUN, page).expect("the run's ring").masked();
+    let ids = read.entries.iter().map(|entry| entry.id).collect();
+    (ids, read.earlier, read.from_start)
+}
+
+/// A ring of `count` short answers, their ids from 1.
+fn a_ring_of(count: u64) -> Turns {
+    let mut turns = Turns::default();
+    for at in 1..=count {
+        turns.keeps(7, RUN, at, answered(&format!("message {at}")));
+    }
+    turns
+}
+
+#[test]
+fn a_page_is_the_newest_50_entries_and_names_the_one_to_read_before() {
+    let turns = a_ring_of(120);
+    assert_eq!(
+        page_of(&turns, Page::Newest),
+        ((71..=120).collect(), Some(71), true)
+    );
+    assert_eq!(
+        page_of(&turns, Page::Before(71)),
+        ((21..=70).collect(), Some(21), true)
+    );
+    assert_eq!(
+        page_of(&turns, Page::Before(21)),
+        ((1..=20).collect(), None, true),
+        "nothing older is held"
+    );
+}
+
+#[test]
+fn a_page_after_an_entry_starts_at_the_next_one_and_leaves_none_out() {
+    let turns = a_ring_of(120);
+    assert_eq!(
+        page_of(&turns, Page::After(10)),
+        ((11..=60).collect(), Some(11), true)
+    );
+    assert_eq!(
+        page_of(&turns, Page::After(110)),
+        ((111..=120).collect(), Some(111), true)
+    );
+    assert_eq!(page_of(&turns, Page::After(120)), (Vec::new(), None, true));
+    assert_eq!(
+        page_of(&turns, Page::After(u64::MAX)),
+        (Vec::new(), None, true)
+    );
+    assert_eq!(page_of(&turns, Page::Before(0)), (Vec::new(), None, true));
+}
+
+#[test]
+fn a_page_past_what_was_dropped_says_it_is_not_from_the_start() {
+    let turns = a_ring_of(ENTRIES_KEPT as u64 + 10);
+    assert_eq!(
+        page_of(&turns, Page::Before(13)),
+        (vec![11, 12], None, false)
+    );
+}
+
+#[test]
+fn a_page_holds_at_most_64_kib_of_text() {
+    let mut turns = Turns::default();
+    for at in 1..=20 {
+        turns.keeps(7, RUN, at, answered(&"a".repeat(ENTRY_MOST_BYTES)));
+    }
+    let most = (PAGE_MOST_BYTES / ENTRY_MOST_BYTES) as u64;
+    assert_eq!(
+        page_of(&turns, Page::Newest),
+        ((21 - most..=20).collect(), Some(21 - most), true)
+    );
+    assert_eq!(
+        page_of(&turns, Page::After(2)),
+        ((3..3 + most).collect(), Some(3), true)
+    );
+}
+
+#[test]
+fn a_value_remembered_after_a_page_was_taken_is_masked_in_it() {
+    let value = format!("{}-{}", "taken page words", "h2v9");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&format!("the key is {value}")));
+    let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+    assert!(!format!("{taken:?}").contains(&value), "{taken:?}");
+    crate::secrets::seen::remember(&value);
+
+    assert_eq!(
+        taken.masked().entries[0].kind,
+        answered(&format!("the key is {}", crate::secrets::forphone::MASK))
+    );
+}
+
+#[test]
+fn an_entry_cut_before_a_value_was_remembered_while_its_page_was_masked_is_withheld() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&"a".repeat(ENTRY_MOST_BYTES + 1)));
+    let under = turns.rings[&7].held[0].cut_under().expect("it was cut");
+    let taken = || turns.take(7, RUN, Page::Newest).expect("the run's ring");
+
+    let same = taken().masked_under(|| under);
+    let moved = taken().masked_under(|| under + 1);
+
+    assert!(matches!(same.entries[0].kind, Kind::Answered { .. }));
+    assert_eq!(moved.entries[0].kind, Kind::Withheld);
 }

@@ -94,6 +94,7 @@ import {
   expectsRows,
   sandboxControls,
   sandboxNotes,
+  personaAnswersUnreadRow,
   personaHostsRows,
   sandboxReasons,
   sandboxSentence,
@@ -667,6 +668,8 @@ function declaredGroups(
       after: [
         // What the project expects and this machine has not allowed (ADR 0093).
         ...(read.plane !== undefined ? expectsRows(read.plane, read.sandbox) : []),
+        // Why they wait again, where the answers kept here could not be read (#10239).
+        ...(read.plane !== undefined ? personaAnswersUnreadRow(read.plane) : []),
         ...(read.plane !== undefined ? personaHostsRows(read.plane, read.sandbox) : []),
         ...(sharedOk ? sandboxReasons(read.shared, read.local, read.sandbox) : []),
       ],

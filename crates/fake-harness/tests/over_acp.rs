@@ -774,7 +774,8 @@ fn fed_to_the_turns_end(turns: &mut Turns, events: &acp::Events) -> Vec<Kind> {
             break;
         }
     }
-    let read = turns.read(7, "run-a").expect("the run's ring");
+    let taken = turns.take(7, "run-a", purlis_core::dispatched::turns::Page::Newest);
+    let read = taken.expect("the run's ring").masked();
     read.entries
         .into_iter()
         .map(|entry| entry.kind)

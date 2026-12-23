@@ -235,9 +235,14 @@ fn an_ask(ask: &str) -> AskShown {
 }
 
 async fn linked_to(host: &Hosting, scope: Scope) -> (Client, Events) {
+    linked_speaking_to(host, scope, session::speaks()).await
+}
+
+/// [`linked_to`], by a window that speaks `speaks`.
+async fn linked_speaking_to(host: &Hosting, scope: Scope, speaks: Speaks) -> (Client, Events) {
     let (ours, theirs) = duplex(1 << 16);
     let (linked, served) = tokio::join!(
-        link::connect(ours, session::speaks(), scope, HELD.of(scope)),
+        link::connect(ours, speaks, scope, HELD.of(scope)),
         link::serve_any(theirs, session::speaks(), &HELD),
     );
     tokio::spawn(session::serve(served.unwrap(), host.clone(), None));
@@ -267,12 +272,22 @@ impl Home {
     }
 
     async fn of(folder: tempfile::TempDir, host: Hosting, asks: Vec<AskShown>) -> Home {
+        Self::with_a_window_of(folder, host, asks, session::speaks()).await
+    }
+
+    /// [`Self::of`], its window speaking `speaks`.
+    async fn with_a_window_of(
+        folder: tempfile::TempDir,
+        host: Hosting,
+        asks: Vec<AskShown>,
+        speaks: Speaks,
+    ) -> Home {
         let log = Log::default();
         let host = host
             .recording_with(log.clone())
             .keeping_phones_in(folder.path(), HOME);
         host.phones().unwrap().add(phone().record()).unwrap();
-        let (window, told) = linked_to(&host, Scope::LocalUi).await;
+        let (window, told) = linked_speaking_to(&host, Scope::LocalUi, speaks).await;
         window
             .hold_project(PROJECT, folder.path().to_str().unwrap())
             .await
@@ -1482,11 +1497,23 @@ impl OnThePhone {
         run: &str,
         what: purlis_client_protocol::Reads,
     ) -> u64 {
+        self.asks_to_read_page(snapshot, run, what, None).await
+    }
+
+    /// [`Self::asks_to_read`], of the page `page`.
+    async fn asks_to_read_page(
+        &mut self,
+        snapshot: &Snapshot,
+        run: &str,
+        what: purlis_client_protocol::Reads,
+        page: Option<purlis_client_protocol::PageOf>,
+    ) -> u64 {
         self.acts += 1;
         let read = purlis_client_protocol::ReadOf {
             chat: snapshot.chats[0].chat.clone(),
             run: run.into(),
             what,
+            page,
         };
         self.says(&FromClient::Read {
             id: self.acts,
@@ -1537,6 +1564,134 @@ async fn a_read_is_handed_to_the_window_and_what_it_masked_reaches_the_phone() {
     assert_eq!(handed.what, PhoneReads::Report);
     // A read is not an action: nothing of it is recorded.
     assert_eq!(home.log.said(), [format!("linked {PHONE}")]);
+}
+
+/// A window's page of `count` answers.
+fn a_page_of(count: u64) -> purlis_session_protocol::phones::PhoneRead {
+    use purlis_session_protocol::phones::{PhoneEntry, PhoneEntryKind, PhoneRead};
+    PhoneRead::Conversation {
+        entries: (1..=count)
+            .map(|id| PhoneEntry {
+                id,
+                at: 1_797_500_000 + id,
+                turn: Some(1),
+                kind: PhoneEntryKind::Answered {
+                    text: "The token is ***.".into(),
+                },
+            })
+            .collect(),
+        earlier: Some(1),
+        from_start: true,
+    }
+}
+
+#[tokio::test]
+async fn a_page_of_a_conversation_is_asked_of_the_window_and_reaches_the_phone_as_it_masked_it() {
+    use purlis_client_protocol::{EntryKind, EntryShown, PageOf, ReadShown, Reading, Reads};
+    use purlis_session_protocol::phones::{PhonePage, PhoneReads};
+    let mut home = Home::with(Vec::new()).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let page = Some(PageOf::Before(51));
+    let id = on
+        .asks_to_read_page(&snapshot, RUN, Reads::Conversation, page)
+        .await;
+    let handed = home.reads_for_a_phone(a_page_of(1)).await;
+
+    assert_eq!(
+        on.reading(id).await,
+        Reading::Shown(ReadShown::Conversation {
+            entries: vec![EntryShown {
+                id: 1,
+                at: 1_797_500_001,
+                turn: Some(1),
+                kind: EntryKind::Answered {
+                    text: "The token is ***.".into()
+                },
+            }],
+            earlier: Some(1),
+            from_start: true,
+        })
+    );
+    assert_eq!(handed.what, PhoneReads::Conversation);
+    assert_eq!(handed.page, Some(PhonePage::Before(51)));
+    assert_eq!(handed.run, RUN);
+}
+
+#[tokio::test]
+async fn a_page_of_more_entries_than_a_page_holds_is_too_large() {
+    use purlis_client_protocol::{Reading, Reads};
+    let mut home = Home::with(Vec::new()).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let id = on.asks_to_read(&snapshot, RUN, Reads::Conversation).await;
+    home.reads_for_a_phone(a_page_of(51)).await;
+
+    assert_eq!(on.reading(id).await, Reading::TooLarge {});
+}
+
+#[tokio::test]
+async fn a_phone_of_1_4_that_asks_for_a_conversation_is_refused_and_no_window_is_asked() {
+    use purlis_client_protocol::{Reading, Reads};
+    let mut home = Home::with(Vec::new()).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked_speaking(Pace::default(), 4).await;
+    let snapshot = on.reads().await;
+
+    let id = on.asks_to_read(&snapshot, RUN, Reads::Conversation).await;
+
+    let Reading::Refused { why } = on.reading(id).await else {
+        panic!("a phone before 1.5 has no conversation");
+    };
+    assert!(why.contains("1.5"), "{why}");
+    assert!(!home.was_handed_a_read().await);
+}
+
+#[tokio::test]
+async fn a_window_before_1_123_is_never_asked_for_a_conversation_and_the_phone_opens_it_there() {
+    use purlis_client_protocol::{Reading, Reads};
+    use purlis_session_protocol::phones::PhoneRead;
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default());
+    let at_1_122 = Speaks::new([Version {
+        major: 1,
+        minor: 122,
+    }]);
+    let mut home = Home::with_a_window_of(folder, host, Vec::new(), at_1_122).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let id = on.asks_to_read(&snapshot, RUN, Reads::Conversation).await;
+
+    assert_eq!(on.reading(id).await, Reading::OpenOnYourComputer {});
+    assert!(!home.was_handed_a_read().await);
+    // What it does know, it is still asked.
+    let id = on.asks_to_read(&snapshot, RUN, Reads::Report).await;
+    home.reads_for_a_phone(PhoneRead::Report { text: None })
+        .await;
+    assert!(matches!(on.reading(id).await, Reading::Shown(_)));
+}
+
+#[tokio::test]
+async fn a_page_of_anything_but_a_conversation_is_refused() {
+    use purlis_client_protocol::{PageOf, Reading, Reads};
+    let mut home = Home::with(Vec::new()).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let page = Some(PageOf::After(1));
+    let id = on
+        .asks_to_read_page(&snapshot, RUN, Reads::Report, page)
+        .await;
+
+    assert!(matches!(on.reading(id).await, Reading::Refused { .. }));
+    assert!(!home.was_handed_a_read().await);
 }
 
 #[tokio::test]

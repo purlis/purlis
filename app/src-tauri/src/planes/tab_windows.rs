@@ -94,8 +94,8 @@ impl Showing {
             return Ok(());
         }
         Err(
-            "purlis cannot change this project's settings from this window, since it does not \
-             show the project. Change them in the project window or one of its tab windows."
+            "Nothing was changed: this window does not show the project. Do it in the project's \
+             own window or one of its tab windows."
                 .to_owned(),
         )
     }

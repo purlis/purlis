@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use purlis_core::dispatched::turns::{Delivery, Kind, SentBy, TaskEnded};
+use purlis_core::dispatched::turns::{Delivery, Kind, Page, SentBy, TaskEnded};
 use purlis_core::hookwire::{Output, TurnOutput};
 use purlis_session_protocol::asks::AskOutcome;
 
@@ -15,10 +15,16 @@ use super::*;
 /// What chat `chat`'s record holds of the run it is in, oldest first.
 fn kept(held: &Held, chat: u32) -> Vec<Kind> {
     let run = held.chats().run_of(chat).expect("the chat is in a run");
-    held.tasks()
-        .ledger()
-        .read_turns(chat, &run)
-        .map(|read| read.entries.into_iter().map(|entry| entry.kind).collect())
+    let taken = held.tasks().ledger().read_turns(chat, &run, Page::Newest);
+    taken
+        .map(|taken| {
+            taken
+                .masked()
+                .entries
+                .into_iter()
+                .map(|entry| entry.kind)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -117,7 +123,8 @@ fn a_turn_reads_as_what_was_asked_what_it_ran_and_what_it_answered() {
         ]
     );
     let run = held.chats().run_of(chat).expect("a run");
-    let read = held.tasks().ledger().read_turns(chat, &run).expect("read");
+    let taken = held.tasks().ledger().read_turns(chat, &run, Page::Newest);
+    let read = taken.expect("the run's record").masked();
     assert!(
         read.entries.iter().all(|entry| entry.turn == 1),
         "all of the one turn: {read:?}"
