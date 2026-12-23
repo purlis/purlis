@@ -316,6 +316,9 @@ fn the_contract_names_every_top_level_step_and_a_rename_fails_here() {
             "image_pull",
             "link_wait",
             "code_resend",
+            "worktree_cut",
+            "worktree_take_back",
+            "runner_busy",
         ]
     );
     // Each is a name of its own, in the shape a filter or a grep finds.

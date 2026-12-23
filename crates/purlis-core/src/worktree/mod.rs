@@ -1909,7 +1909,7 @@ fn remove_present(
     argv.push("--");
     let shown = path.display().to_string();
     argv.push(&shown);
-    let done = walk::run(clone, &argv, git::READ)?;
+    let done = walk::run_untimed(clone, &argv)?;
     if !done.ok() {
         return Err(Refusal::GitRefused {
             what: GitStep::Remove,
@@ -2000,6 +2000,45 @@ fn guard(
         }
     }
     Ok(())
+}
+
+/// **Sets aside the files already gone from the folder of `piece`**, where deletions are all it
+/// has changed: what a removal stopped part-way leaves (#10245). True where that was so, and
+/// a removal not forced then reads the folder as clean. False, with nothing changed, where the
+/// folder holds anything new, edited or staged, or git would not say.
+///
+/// For a folder no chat has started in ([`crate::chatpiece::undo`]): the deletions are then
+/// purlis's own, and every file is still in the commit the folder is at. The files are marked in
+/// the folder's index, which goes with the folder, so git's own guard still judges the rest and
+/// nothing is forced.
+pub(crate) fn set_aside_deleted(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+) -> Result<bool, Refusal> {
+    let path = within_workspace(plane, ws, &path_for(plane, ws, repo, piece)?)?;
+    let only_deletions = changes(&path)
+        .is_some_and(|all| !all.is_empty() && all.iter().all(|one| one.starts_with(" D ")));
+    if !only_deletions {
+        return Ok(false);
+    }
+    let gone = git::run_with_input(
+        &path,
+        &["ls-files", "--deleted", "-z"],
+        Vec::new(),
+        git::READ,
+    )?;
+    if gone.code != Some(0) || gone.out.is_empty() {
+        return Ok(false);
+    }
+    let marked = git::run_with_input(
+        &path,
+        &["update-index", "--skip-worktree", "-z", "--stdin"],
+        gone.out,
+        git::WRITES_INDEX,
+    )?;
+    Ok(marked.code == Some(0))
 }
 
 /// **The refusal a removal of `piece` not forced would meet, read without removing it**

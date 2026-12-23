@@ -35,6 +35,9 @@ const SAID: Record<string, string> = {
   image_pull: "Downloading the runner image to {pool}",
   link_wait: "Waiting for {pool} to link again…",
   code_resend: "Sending it again from the start",
+  worktree_cut: "Making the task's branch folder",
+  worktree_take_back: "Taking the branch folder back",
+  runner_busy: "Waiting for {pool}, which is busy",
 };
 
 /**

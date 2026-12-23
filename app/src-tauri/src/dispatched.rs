@@ -2734,6 +2734,8 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
     };
     let until = Instant::now() + Duration::from_secs(u64::from(dispatched::wait_secs(within_secs)));
     let mut parked = None;
+    // When this wait last saw the task being started, and by what name (#10245).
+    let mut was_starting: Option<(Instant, String)> = None;
     loop {
         let Some(held) = held.upgrade() else {
             return no("this project has been closed".to_owned());
@@ -2743,6 +2745,10 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
         deliver_queued(&held, asked.chat, None);
         deliver_queued(&held, of, None);
         let tasks = Arc::clone(held.tasks_shared());
+        // Read before the task is looked for: one that starts in between is found there.
+        if let Some(starting) = its_starting_task(&held, asked.chat, of) {
+            was_starting = Some((Instant::now(), starting.name));
+        }
         let (from, name) = match owned(&held, asked.chat, of) {
             Ok(owned) => owned,
             // Its tab was closed: the chat that asked is told how it ended, not that the
@@ -2751,6 +2757,36 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
                 let ledger = tasks.ledger();
                 let Some(gone) = ledger.gone(asked.chat, of) else {
                     drop(ledger);
+                    // **Still being started, or just now over** (#10245): waited on as a task that
+                    // works is. Its chat opens, or its end is told, a moment after it is no
+                    // longer starting.
+                    if let Some((seen, name)) = &was_starting
+                        && seen.elapsed() < ITS_END_IS_TOLD_WITHIN
+                    {
+                        if parked.is_none() {
+                            match tasks.park(asked.chat) {
+                                Ok(place) => parked = Some(place),
+                                Err(why) => return no(why),
+                            }
+                        }
+                        if held.hooks().asker_gone(connection) || Instant::now() >= until {
+                            return task(Answered::Waited {
+                                of,
+                                name: name.clone(),
+                                what: Waited::Running {
+                                    state: being_started(asked.chat, name),
+                                },
+                            });
+                        }
+                        // Only the ledger is kept while this sleeps, as below.
+                        drop(held);
+                        let left = until.saturating_duration_since(Instant::now());
+                        let _ = tasks
+                            .moved
+                            .wait_timeout(tasks.ledger(), left.min(A_WAIT_LOOKS_EVERY))
+                            .unwrap_or_else(PoisonError::into_inner);
+                        continue;
+                    }
                     // One a launch could not start again is still this chat's task (#1497):
                     // it is told where it stands, at once, and not that the task is not its
                     // own. Its report comes if the person ends it.
@@ -2985,6 +3021,28 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
 /// What a task whose start is under way is said to be doing (#8371).
 const BEING_STARTED: &str = "being started";
 
+/// How long after a task was last seen starting a wait on it still looks for what became of it:
+/// its start's end is told a moment after its slot is let go (#10245).
+const ITS_END_IS_TOLD_WITHIN: Duration = Duration::from_secs(10);
+
+/// What chat `asker`'s task `name` whose start is under way is said to be doing, with the stage
+/// its start has reached where the chat is told them (#10245, `crate::startnotes`).
+fn being_started(asker: u32, name: &str) -> String {
+    match crate::startnotes::stage_of(None, asker, name) {
+        Some(stage) => format!("{BEING_STARTED}: {stage}"),
+        None => BEING_STARTED.to_owned(),
+    }
+}
+
+/// Chat `asker`'s own task numbered `of`, while its start is under way. Never one the person
+/// asked for from its tab.
+fn its_starting_task(held: &Held, asker: u32, of: u32) -> Option<crate::chats::StartingTask> {
+    held.chats()
+        .starting_tasks_of(asker)
+        .into_iter()
+        .find(|starting| starting.number == of && !starting.by_person)
+}
+
 /// **The rows of chat `asker`'s tasks whose start is under way** (#8371): each under the
 /// number its start was dealt, with the name it was reserved under. A cancel of one is
 /// carried out as soon as its chat has started.
@@ -2994,14 +3052,14 @@ fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
         .into_iter()
         .map(|starting| Row {
             chat: starting.number,
-            name: starting.name,
-            persona: starting.persona,
-            place: Place::PlaneRoot.word().to_owned(),
             state: if held.tasks().cancelled_once_started(starting.number) {
                 format!("{BEING_STARTED}, cancelled once it has")
             } else {
-                BEING_STARTED.to_owned()
+                being_started(asker, &starting.name)
             },
+            name: starting.name,
+            persona: starting.persona,
+            place: Place::PlaneRoot.word().to_owned(),
             age_secs: None,
             by_person: starting.by_person,
             branch: None,

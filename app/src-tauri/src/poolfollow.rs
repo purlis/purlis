@@ -781,6 +781,8 @@ fn on_the_other_kinds_image(pool: &purlis_core::runners::Pool, named: &Named) ->
 /// done, what failed, and each pool that builds code left where it is, a line each.
 #[cfg(unix)]
 pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
+    use purlis_core::driver::{Driver as _, OnDocker, Release};
+
     let mut said = Vec::new();
     let pools = purlis_core::runners::pools(&machine.config).unwrap_or_default();
     let desktop = machine.desktop().map(|desktop| desktop.pinned());
@@ -803,27 +805,26 @@ pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
         }
         let kind = pool.image_kind();
         let moved = desktop.clone().and_then(|desktop| {
-            // A pool on another machine follows on its own engine (ADR 0123 §1).
-            let docker = machine.for_pool(pool.name())?.docker;
             // Only where its runner needs it (#10066): one that keeps this build's runner
             // contract is kept, with the sign-ins in its home. **One on the other kind's image
             // needs it whatever its contract** (#10241): an update that ran over a kind change
             // left a pool said to build code on the image with no tools.
-            let moves = if on_the_other_kinds_image(pool, named) {
-                purlis_core::pools::follow_as
-            } else {
-                purlis_core::pools::follow_when_needed_as
+            let to = Release {
+                kind,
+                image,
+                only_where_needed: !on_the_other_kinds_image(pool, named),
             };
-            let config = &machine.config;
-            moves(kind, config, &docker, pool.name(), image, &desktop)
+            // A pool on another machine follows on its own engine (ADR 0123 §1).
+            OnDocker::of(machine.for_drivers(), pool.name())
+                .update(&to, &desktop)
                 .map_err(|why| why.to_string())
         });
         said.push(match moved {
-            Ok(Some(kept)) => format!(
+            Ok(Some(place)) => format!(
                 "pool {} starts its new chats on runner {}, of this version; its older \
                  runner keeps its chats until they end",
                 pool.name(),
-                kept.name()
+                place.runner
             ),
             Ok(None) => continue,
             Err(why) => format!(
