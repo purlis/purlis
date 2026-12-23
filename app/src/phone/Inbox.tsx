@@ -61,8 +61,7 @@ export function PhoneInbox({
   heading?: (element: HTMLHeadingElement | null) => void;
   /** What stands at the bar's end: the computer button. */
   end?: ReactNode;
-  /** What stands under the title: the computer's reach, Quiet and away (`Standing`), drawn
-   *  in the tab in view alone, so a reader hears it once. */
+  /** What stands under the title: the computer's reach, Quiet and away (`Standing`). */
   standing?: ReactNode;
   onAsk: (ask: string) => void;
   onChat: (chat: string) => void;
@@ -86,7 +85,9 @@ export function PhoneInbox({
         <section aria-labelledby="phone-waiting">
           <h2 className="phone-section ui-text-label">
             <span id="phone-waiting">Waiting for you</span>
-            <Count variant="waiting">{asks.length}</Count>
+            <Count variant="waiting" said={waitingSaid(asks.length)}>
+              {asks.length}
+            </Count>
           </h2>
           <List aria-labelledby="phone-waiting" size="touch" onAction={(key) => onAsk(String(key))}>
             {asks.map((ask) => {

@@ -61,6 +61,9 @@ export const TheCheatSheet: Story = {
       expect(
         within(list).getAllByText(new RegExp(escape(keySaid(id, true)))).length,
       ).toBeGreaterThan(0);
+    // An act's words are whole beside the longest line about where it applies (#10008).
+    const act = within(row(list, /previous region/)).getByText("Focus the previous region");
+    await expect(act.scrollWidth).toBeLessThanOrEqual(act.clientWidth);
     await userEvent.tab();
     await untilFocused(() => filter, "The cheat sheet: Tab onto its filter");
     expectFocusInSight();
@@ -106,7 +109,7 @@ export const OffAMac: Story = {
     await userEvent.keyboard("sidebar");
     const left = row(list, /left sidebar/);
     expect(left).toHaveTextContent("Ctrl+B");
-    expect(left).toHaveTextContent("Not in a terminal or a browser you drive");
+    expect(left).toHaveTextContent("Not in a terminal, a browser you drive or Settings");
     await userEvent.clear(filter);
     await userEvent.keyboard("pinned");
     expect(row(list, /pinned workspaces/)).toHaveTextContent("Ctrl+1–Ctrl+9");

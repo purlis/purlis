@@ -263,6 +263,66 @@ describe("in the window holding the project", () => {
     expect(levelShown(cover() as HTMLElement)).toBe("project");
   }, 60_000);
 
+  /** What ⌘, in a tab window of project `n` asks. */
+  const plainAsk = (n: number): SettingsInHolder => ({
+    level: "project",
+    plane: rootOf(n),
+    workspace: null,
+    link: null,
+    origin: null,
+  });
+
+  /** What a way in that waits for something open over the window says. */
+  const waits = () => screen.queryByText("Settings opens once this closes.");
+
+  it("says it waits while something is open over it, and stops as Settings shows", async () => {
+    const core = await aWindow({ projects: 1, chats: 1, workspaces: 1 }, SETTINGS);
+    fireEvent.contextMenu(within(stripNamed("Projects")).getAllByRole("tab")[0] as HTMLElement);
+    await screen.findByRole("menuitem", { name: "Settings…" });
+    expect(waits()).toBeNull();
+
+    await core.say("settings-asked-here", plainAsk(0));
+
+    await waitFor(() => expect(waits()).not.toBeNull());
+    expect(waits()?.closest('[role="status"]')).not.toBeNull();
+    expect(cover()).toBeNull();
+    // The menu is still the person's: the line took neither it nor the keyboard.
+    expect(screen.getByRole("menu").contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(waits()).toBeNull();
+  }, 60_000);
+
+  it("a hidden menu or dialog holds nothing up", async () => {
+    // jsdom lays nothing out, so it is told what is hidden.
+    Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+      configurable: true,
+      value(this: HTMLElement) {
+        return this.closest("[data-hidden-here]") === null;
+      },
+    });
+    const hidden = document.body.appendChild(document.createElement("div"));
+    hidden.dataset.hiddenHere = "";
+    for (const role of ["menu", "listbox", "dialog"])
+      hidden.appendChild(document.createElement("div")).setAttribute("role", role);
+    try {
+      const core = await aWindow({ projects: 1, chats: 1, workspaces: 1 }, SETTINGS);
+
+      await core.say("settings-asked-here", plainAsk(0));
+      await settled(core.asked);
+
+      await waitFor(() => expect(cover()).not.toBeNull());
+      expect(waits()).toBeNull();
+      // Nor does it keep a second ⌘, from leaving Settings.
+      await core.say("settings-asked");
+      await waitFor(() => expect(cover()).toBeNull());
+    } finally {
+      hidden.remove();
+      delete (HTMLElement.prototype as Partial<HTMLElement>).checkVisibility;
+    }
+  }, 60_000);
+
   it("⌘, from a tab window while Settings shows keeps it shown", async () => {
     const core = await aWindow({ projects: 1, chats: 1, workspaces: 1 }, SETTINGS);
     const asked: SettingsInHolder = {
@@ -286,15 +346,6 @@ describe("in the window holding the project", () => {
     expect(cover()).toBe(shown);
     expect(levelShown(cover() as HTMLElement)).toBe("project");
   }, 60_000);
-
-  /** What ⌘, in a tab window of project `n` asks. */
-  const plainAsk = (n: number): SettingsInHolder => ({
-    level: "project",
-    plane: rootOf(n),
-    workspace: null,
-    link: null,
-    origin: null,
-  });
 
   it("⌘, from another project's tab window shows that project's Settings", async () => {
     const core = await aWindow({ projects: 2, chats: 1, workspaces: 1 }, SETTINGS);

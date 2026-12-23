@@ -412,7 +412,7 @@ describe("every way into Settings that names no setting leaves the keyboard on i
   });
 });
 
-/** A Settings tab's half alone: its nav's current group, in a pane of the window. */
+/** A Settings view's half alone: its nav's current group, in a pane of the window. */
 function Holder({ place, group, front }: { place: string; group: string; front?: boolean }) {
   const own = useRef<HTMLDivElement>(null);
   useEnteringFocus(place, own);
@@ -502,7 +502,7 @@ describe("a way in the person has moved on from (#1600)", () => {
   });
 });
 
-describe("two Settings tabs of one level side by side (#1600, #1292)", () => {
+describe("two Settings views of one level side by side (#1600, #1292)", () => {
   afterEach(() => forgetEntering());
 
   it("the one in the focused pane takes the keyboard, not the first one opened", async () => {
@@ -535,7 +535,7 @@ describe("two Settings tabs of one level side by side (#1600, #1292)", () => {
 describe("a way in that moves the window's focus to another pane (#1600)", () => {
   afterEach(() => forgetEntering());
 
-  /** Two Settings tabs of one level split side by side; `focused` is the pane with the focus. */
+  /** Two Settings views of one level split side by side; `focused` is the pane with the focus. */
   function Split({ focused }: { focused: "left" | "right" }) {
     return (
       <>

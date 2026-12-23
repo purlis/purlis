@@ -315,7 +315,7 @@ fn every_dispatch_command_that_may_settle_against_git_answers_off_the_thread_tha
             allow_dispatch_to_any,
             set_dispatch_workspace,
             crate::dispatchgrants::accept_project_dispatch_in,
-            crate::dispatchgrants::give_back_dispatch,
+            give_back_dispatch,
             add_dispatch_grant,
             crate::dispatchgrants::keep_dispatch_blocked,
         ])
@@ -494,6 +494,17 @@ async fn allow_dispatch_to_any(
 ) -> Result<crate::dispatchgrants::DispatchStanding, String> {
     let allow = crate::dispatchgrants::allowing_any(&planes, plane, asking, level)?;
     crate::answer("allow_dispatch_to_any", "allowing any persona", allow).await
+}
+
+/// See [`set_dispatch_workspace`] (#10087).
+#[tauri::command]
+async fn give_back_dispatch(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    name: String,
+) -> Result<crate::dispatchgrants::DispatchStanding, String> {
+    let give = crate::dispatchgrants::giving_back(&planes, plane, name)?;
+    crate::answer("give_back_dispatch", "giving the grants back", give).await
 }
 
 /// See [`set_dispatch_workspace`].

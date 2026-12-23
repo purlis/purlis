@@ -89,6 +89,18 @@ async function toChats(keys: Keys) {
   );
 }
 
+/** Back's words are whole: nothing cuts them, and the title starts after them (#10128). */
+async function expectBackWhole(back: HTMLElement) {
+  const words = back.querySelector('[data-part="label"]');
+  const title = back.closest(".phone-head")?.querySelector<HTMLElement>(".phone-title");
+  if (!words || !title) throw new Error("Back has no words, or its bar no title");
+  // By layout, which the slide in moves nothing of: WebKit moves a box it is asked for twice.
+  for (const one of [words, back])
+    await expect(one.scrollWidth).toBeLessThanOrEqual(one.clientWidth + 1);
+  await expect(back.offsetParent).toBe(title.offsetParent);
+  await expect(back.offsetLeft + back.offsetWidth).toBeLessThanOrEqual(title.offsetLeft + 1);
+}
+
 /** Opens `name` from the list of chats by the keyboard, and waits for its heading to have it. */
 async function openRow(keys: Keys, list: string, name: RegExp, heading: string) {
   const row = within(screen.getByRole("grid", { name: list })).getByRole("row", { name });
@@ -138,6 +150,7 @@ export const Inbox: Story = {
     await userEvent.tab({ shift: true });
     const back = canvas.getByRole("button", { name: "Back to Inbox" });
     await untilFocused(() => back, "Back is before the heading");
+    await expectBackWhole(back);
     await userEvent.keyboard("{Enter}");
     await untilFocused(
       () => canvas.getByRole("row", { name: /^Opening hours › Release/ }),
@@ -179,7 +192,9 @@ export const NothingWaits: Story = {
 export const NotReached: Story = {
   args: { shown: { ...withAsks([INSTALL]), reached: false } satisfies Shown },
   play: async ({ canvas, userEvent }) => {
-    await expect(canvas.getByText(/can't be reached\. This is what it last sent/)).toBeVisible();
+    await expect(canvas.getByRole("status")).toHaveTextContent(
+      /can't be reached\. This is what it last sent/,
+    );
     await openInstall(userEvent);
     await expect(canvas.getByText(/To allow this, wait until it can be reached/)).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Allow once" })).toBeNull();
@@ -585,7 +600,7 @@ export const ChatsAtALargerText = chatsAtTheSize(PHONE_BODIES.larger);
 /** The grouped chats at the accessibility text sizes: body 28. */
 export const ChatsAtAnAccessibilityText = chatsAtTheSize(PHONE_BODIES.accessibility);
 
-/** **Settings is the computer button's**, pushed over the tab it was opened from. */
+/** **Settings is the computer button's**, pushed over the tab it was opened from. Drawn open. */
 export const Settings: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.tab();
@@ -606,6 +621,11 @@ export const Settings: Story = {
     expectFocusInSight();
     await userEvent.keyboard("{Enter}");
     await untilFocused(() => computer, "Back returns to the computer button");
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(
+      () => canvas.getByRole("heading", { level: 2, name: "Settings" }),
+      "Settings opens again",
+    );
   },
 };
 
@@ -637,19 +657,30 @@ export const ALongBack: Story = {
   },
 };
 
-/** A finger at a pushed screen's left edge: as far as it is carried, then let go past a third. */
-async function swipeBack(page: Element, to: number) {
+/** A finger at a pushed screen's left edge, on `from`: a way to put it `x` px from the edge. */
+function finger(from: Element) {
+  const page = from.closest(".phone-page");
+  if (page === null) throw new Error("the finger is on no screen");
   const box = page.getBoundingClientRect();
-  const at = (type: string, x: number) =>
-    page.dispatchEvent(
+  return (type: string, x: number) =>
+    from.dispatchEvent(
       new PointerEvent(type, {
         bubbles: true,
+        cancelable: true,
         pointerId: 7,
         pointerType: "touch",
+        // A finger's own size: one with none is taken for a screen reader's press.
+        width: 20,
+        height: 20,
         clientX: box.left + x,
         clientY: box.top + box.height / 2,
       }),
     );
+}
+
+/** A finger at a pushed screen's left edge, carried `to` px and let go. */
+function swipeBack(page: Element, to: number) {
+  const at = finger(page);
   at("pointerdown", 8);
   for (let x = 24; x <= to; x += 24) at("pointermove", x);
   at("pointerup", to);
@@ -663,13 +694,34 @@ export const SwipeBack: Story = {
   play: async ({ canvas, userEvent }) => {
     await openInstall(userEvent);
     const page = () => canvas.getByRole("region", { name: "Order page" });
-    await swipeBack(page(), 60);
+    swipeBack(page(), 60);
     await expect(page()).toBeVisible();
-    await swipeBack(page(), 260);
+    swipeBack(page(), 260);
     await untilFocused(
       () => canvas.getByRole("row", { name: /^Order page/ }),
       "the swipe returns to the row that was opened",
     );
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **A swipe that starts on a button does not press it** (#10128): the button is let go as the
+ * swipe begins, and a short one leaves the screen where it was.
+ */
+export const SwipeFromAButton: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await openInstall(userEvent);
+    const back = canvas.getByRole("button", { name: "Back to Inbox" });
+    const at = finger(back);
+    at("pointerdown", 12);
+    await waitFor(() => expect(back).toHaveAttribute("data-pressed"));
+    at("pointermove", 40);
+    await waitFor(() => expect(back).not.toHaveAttribute("data-pressed"));
+    at("pointerup", 40);
+    await userEvent.tab();
+    await untilFocused(() => canvas.getByRole("button", { name: "Allow once" }), "Allow once");
+    await expect(canvas.getByRole("region", { name: "Order page" })).toBeVisible();
     expectFocusInSight();
   },
 };
@@ -712,6 +764,16 @@ const atTheSize = (body: number): Story => ({
     await userEvent.tab();
     await untilFocused(() => rows[0], "Tab lands on what waits first");
     expectFocusInSight();
+    await openInstall(userEvent);
+    const back = canvas.getByRole("button", { name: "Back to Inbox" });
+    await expectBackWhole(back);
+    await userEvent.tab({ shift: true });
+    await untilFocused(() => back, "Back");
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(
+      () => canvas.getByRole("row", { name: /^Order page/ }),
+      "Back returns to the row",
+    );
   },
 });
 
@@ -741,6 +803,10 @@ export const OnAWideScreen: Story = {
     await inAWindow(960, 720);
     await expect(canvas.getByText("Nothing is open")).toBeVisible();
     await openInstall(userEvent);
+    // Beside the list, the keyboard's place is shown on the heading it opens on.
+    await expect(
+      getComputedStyle(canvas.getByRole("heading", { level: 2, name: "Order page" })).outlineStyle,
+    ).toBe("solid");
     await expect(canvas.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Back to Inbox" })).toBeNull();
     await userEvent.tab();

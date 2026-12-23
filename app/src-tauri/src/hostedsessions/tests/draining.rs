@@ -728,6 +728,42 @@ fn a_chat_put_back_from_a_draining_runner_names_the_runner_its_link_reached() {
     assert_eq!(sessions.runner_reached_by(stayed + 1000), None);
 }
 
+/// **Whether a chat put back on a pool's runner still runs is its runner's word, over the relayed
+/// link** (#10230): the draining runner's for the chat on it, the pool's runner now's for its own.
+/// A forge route is kept for each on it.
+#[test]
+fn whether_a_chat_put_back_on_a_runner_still_runs_is_its_own_runners_word() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let before = routed(&pool, &root);
+    let stayed = started(&before).expect("it starts on the runner");
+    pool.follows();
+    let moved_on = started(&before).expect("it starts on the pool's runner");
+    until("both run", || {
+        pool.old.ran().len() == 1 && pool.new.ran().len() == 1
+    });
+
+    let window = pool.window_restarts(&runtime);
+    let sessions = routed_on(&window, &root)
+        .every_start_on("builds")
+        .taking_back_from(Arc::new(|_| vec![Ok::<_, String>(format!("{OLD}/{OLD}"))]));
+    for chat in [stayed, moved_on] {
+        until("its runner gives the chat back", || {
+            sessions.left_running_in(chat, None)
+        });
+        sessions.reattach(chat, &|_| {}).expect("taken back");
+        assert_eq!(sessions.still_runs(chat), Some(true));
+    }
+
+    pool.old.ran()[0].1.ends(Exit::Code(0));
+
+    until("the draining runner says its program ended", || {
+        sessions.still_runs(stayed) == Some(false)
+    });
+    assert_eq!(sessions.still_runs(moved_on), Some(true));
+}
+
 /// **A browser left on a draining runner that nothing takes back is ended there** (#8484), over
 /// that runner's own link, whether a chat came back there or none did (#8485): none runs on with
 /// no row or tab.
@@ -4172,6 +4208,37 @@ fn a_start_nobody_can_cancel_ends_at_its_pools_answer_wait_when_the_runner_never
         said.starts_with("the runner did not answer in time"),
         "{said}"
     );
+}
+
+/// **A start told as it moves waits its turn on a busy runner** (#10245): past the pool's answer
+/// wait it says the runner is busy, and starts once the runner answers. Waits that long, for real.
+#[test]
+fn a_start_told_as_it_moves_waits_on_a_busy_runner_and_says_so() {
+    use purlis_session_protocol::steps::{StartId, starting, under_way_for};
+    let runtime = a_runtime();
+    let pool =
+        Pool::whose_old_runner_starts_after(Duration::from_secs(LEAST_ANSWER_WAIT + 3), &runtime);
+    answers_awaited_for(pool.config.path(), LEAST_ANSWER_WAIT);
+    let (_dir, root) = a_project();
+    let sessions = Arc::new(routed(&pool, &root));
+    let start = StartId::mint();
+
+    let begun = std::thread::spawn({
+        let (sessions, start) = (Arc::clone(&sessions), start.clone());
+        move || {
+            let _named = starting(start);
+            waits_on_a_busy_runner(|| started(sessions.as_ref()))
+        }
+    });
+
+    until("the start says the runner is busy", || {
+        under_way_for(&start) == Some("runner_busy")
+    });
+    begun
+        .join()
+        .unwrap()
+        .unwrap_or_else(|why| panic!("it starts once the runner answers: {why}"));
+    assert_eq!(pool.old.ran().len(), 1, "once, and never asked twice");
 }
 
 /// **A start the window gave up on at its pool's answer wait stays one that may have run**

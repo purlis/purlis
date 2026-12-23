@@ -16,10 +16,11 @@
 use std::path::{Path, PathBuf};
 
 use purlis_core::clusterpool::Kubectl;
+use purlis_core::driver::{Driver as _, Here, OnACluster, Place, Starting};
 use purlis_core::runners::{ClusterKept, ClusterPool};
 
 use crate::dockerpools::PoolLink;
-use crate::runnerlinks::ToARunner;
+use crate::runnerlinks::{ToARunner, here_in};
 
 /// One cluster pool, as its row draws it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -340,14 +341,35 @@ pub fn fresh_runner(
     let desktop = purlis_core::linkkey::desktop(config, &*keyring)
         .map_err(|why| why.to_string())?
         .pinned();
-    let within = purlis_core::runners::cluster_pools(config)
-        .map_err(|why| why.to_string())?
-        .iter()
-        .find(|one| one.name() == pool)
-        .map_or(purlis_core::pools::VOUCHED_WITHIN, ClusterPool::vouch_wait);
-    purlis_core::pools::claim_fresh(config, &kubectl(config)?, pool, chat, of, &desktop, within)
-        .map(|kept| kept.link_name())
+    let desktop = &desktop;
+    OnACluster::of(here_in(config), pool)
+        .start(&Starting::New { chat, of, desktop })
+        .map(|started| started.place.name())
         .map_err(|why| why.to_string())
+}
+
+/// This machine, its `kubectl` the one given.
+fn through(config: &Path, kubectl: &Kubectl) -> Here {
+    let kubectl = kubectl.clone();
+    Here {
+        kubectl: std::sync::Arc::new(move || Ok(kubectl.clone())),
+        ..here_in(config)
+    }
+}
+
+/// The fresh runner of the chat `chat` goes, with its claim ([`Driver::stop`]); nothing where it
+/// has none.
+///
+/// [`Driver::stop`]: purlis_core::driver::Driver::stop
+fn let_go_of(
+    config: &Path,
+    kubectl: &Kubectl,
+    chat: &str,
+) -> Result<(), purlis_core::runners::Refused> {
+    let Some((pool, kept)) = purlis_core::runners::fresh_runner_of(config, chat)? else {
+        return Ok(());
+    };
+    OnACluster::of(through(config, kubectl), pool.name()).stop(&Place::on_a_cluster(&kept))
 }
 
 /// **The fresh Claims of this desktop that a crash left with no record go** (#4569), off the
@@ -435,7 +457,7 @@ pub fn fresh_runner_ended(config: &Path, chat: &str, missing: &[String], proved:
             return kept;
         }
     }
-    match purlis_core::pools::release_fresh(config, &kubectl, chat) {
+    match let_go_of(config, &kubectl, chat) {
         Ok(()) => FreshEnd::Went,
         Err(why) => {
             tracing::warn!("purlis: a chat's fresh runner stays for now: {why}");
@@ -710,14 +732,13 @@ pub fn add_on(
     let desktop =
         purlis_core::linkkey::desktop(config, &*purlis_core::linkkey::this_builds_keyring(config))?
             .pinned();
-    purlis_core::pools::add_cluster(
-        config,
-        kubectl,
-        &pool,
+    OnACluster::adding(
+        through(config, kubectl),
+        pool.clone(),
         adding.pasted.as_deref(),
-        &desktop,
         within,
     )
+    .prepare(&desktop)
     .map_err(|why| add_refused(adding.name.trim(), within, &why))?;
     Ok(row(&pool))
 }

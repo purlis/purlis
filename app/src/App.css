@@ -5577,6 +5577,12 @@ body {
   overflow-y: auto;
 }
 
+/* An act's words are what a person looks for, so where it applies gives way first (#10008). */
+.shortcuts-list [data-part="label"] {
+  flex-shrink: 0;
+  max-inline-size: 70%;
+}
+
 /* **Devices** (#2052, `DevicesView.tsx`): no heading of its own (#3147). Refresh is its first
    row, keeping the room the pane's actions take at its end; the devices and the use scroll under
    it. */
@@ -7254,10 +7260,11 @@ nav.piece-files-head {
 .ui-settings {
   display: grid;
   flex: 1 1 auto;
-  /* 236 px (R37) at every width beside the page, so the level switcher's words are whole there
-     (#10161). It gave way to a quarter of the pane while Settings shared the window with the
-     sidebars (#1859); over the window it has the room. */
-  grid-template-columns: 236px minmax(0, 1fr);
+  /* 236 px (R37) at the default text's root of 14 px, at every width beside the page, so the level
+     switcher's words are whole there (#10161), and wider as the text grows, so they stay whole at
+     the largest (#10008). It gave way to a quarter of the pane while Settings shared the window
+     with the sidebars (#1859); over the window it has the room. */
+  grid-template-columns: calc(236rem / 14) minmax(0, 1fr);
   /* One row, the view's height: an `auto` row takes its tallest column's content, so neither
      column would be the one that scrolls, and a short one would stop above the bottom (#10160). */
   grid-template-rows: minmax(0, 1fr);
@@ -8039,17 +8046,137 @@ nav.piece-files-head {
   margin: 0;
 }
 
-/* **The pools, a table of controls** (#6301): under each pool's heading row, what is said and
-   set about it, one thing under another across the table. */
-.pools-about {
+/* **The pools, a list and a detail** (#10265, variant C of #10240, `PoolCard.tsx`): the pools at
+   the start, a hairline, and one of them beside it. Where their own room is narrow the list
+   stands over the detail. */
+.pools-room {
+  container: pools / inline-size;
+  min-inline-size: 0;
+  margin-block-end: var(--space-6);
+}
+
+.pools-beside {
+  display: grid;
+  grid-template-columns: 13.5rem minmax(0, 1fr);
+  border-radius: var(--radius-xl);
+  background-color: var(--surface-base);
+  overflow-wrap: anywhere;
+}
+
+.pools-list {
+  padding: var(--space-4);
+  border-inline-end: 1px solid var(--border-subtle);
+}
+
+.pools-list ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pool-detail {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  padding: var(--space-5) var(--space-6) var(--space-6);
+}
+
+.pool-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.pool-detail-head h3,
+.pool-detail-head p,
+.pool-detail-group h4,
+.pool-detail-group p,
+.pool-detail-panel > p,
+.pool-detail-remove p {
+  margin: 0;
+}
+
+.pool-detail-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--space-6);
+  min-inline-size: 0;
+  padding-block-start: var(--space-6);
+}
+
+/* A button of the panel's own (Check sign-ins again) is as wide as its words. */
+.pool-detail-panel > button {
+  justify-self: start;
+}
+
+.pool-detail-group {
   display: grid;
   justify-items: start;
   gap: var(--space-3);
+  min-inline-size: 0;
 }
 
-/* A pool's profiles, rows of the list family inside it, along the cell's width. */
-.pools-about .pool-profiles {
-  inline-size: 100%;
+/* Remove, apart from what the tab changes: what it deletes, then its button. */
+.pool-detail-remove {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding-block-start: var(--space-6);
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.pool-detail-remove p {
+  flex: 1 1 14rem;
+}
+
+/* The work an older runner holds, one item under another. */
+.pool-held-work {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+  padding-inline-start: var(--space-6);
+}
+
+/* A change of a pool's runner: what is said of it, then its steps, each with its mark. */
+.pool-change {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.pool-change-steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pool-change-steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.pool-change-steps li[aria-current="step"] {
+  color: var(--text-primary);
+}
+
+@container pools (max-width: 36rem) {
+  .pools-beside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pools-list {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--border-subtle);
+  }
 }
 
 /* **A record's lines in a table's cell** (#6301): one under another (a name and where it is,

@@ -1693,7 +1693,7 @@ pub struct ProjectExtensionSetting {
     pub source: String,
 }
 
-/// One extension in one project, as the Settings tab draws it.
+/// One extension in one project, as Settings draws it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct ProjectExtension {
     pub id: String,
@@ -1713,7 +1713,7 @@ pub struct ProjectExtension {
 pub struct ProjectExtensions {
     pub extensions: Vec<ProjectExtension>,
     /// The ignore check's sentence while git would carry `charter.local.toml` and it sets an
-    /// extension — the one the Settings tab says at the Project level — so the Extensions
+    /// extension — the one Settings says at the Project level — so the Extensions
     /// group says why a value set there is not applied. The core's `Choices::local_left_out`.
     pub local_left_out: Option<String>,
 }
@@ -1812,7 +1812,7 @@ fn project_rows(
     }
 }
 
-/// The file a source is, as a section of a settings tab names it: a workspace's by its path
+/// The file a source is, as a section of Settings names it: a workspace's by its path
 /// (`workspace_file`, which a reader's `Choices::workspace_file` gives). The extensions and the
 /// harness plugins commands both name it here, so their sentences land in the same section.
 pub(crate) fn file_of(
@@ -2041,7 +2041,7 @@ pub struct ThemeOption {
     pub label: String,
 }
 
-/// A project's theme, as the Settings tab draws it —
+/// A project's theme, as Settings draws it —
 /// `extension::project::theme::resolve`, shaped for the wire.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct ProjectTheme {

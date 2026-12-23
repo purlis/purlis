@@ -29,7 +29,7 @@ const PICKED = PURLIS_LIGHT.values["accent.base"];
 const HELD = BUILT_IN["purlis-dark"].values["accent.base"];
 
 /**
- * **The Settings tab at the Workspace level** (SE-20, #1170; the spec on #558, V89b, V89e,
+ * **Settings at the Workspace level** (SE-20, #1170; the spec on #558, V89b, V89e,
  * V89h): one workspace's settings — Live · Repos · Extensions · Appearance · Plugins — each file
  * setting written as its own key through the core as it changes, with Undo and a refused write
  * said beside it, as the Project level's are. It replaces the Workspace settings page

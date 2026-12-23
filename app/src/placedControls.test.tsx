@@ -90,7 +90,7 @@ function SettingAt({ group, id }: { group: SettingsGroup; id: string }) {
   );
 }
 
-/** A setting's row in a Settings tab at You, which lands the keyboard a link asks for. */
+/** A setting's row in Settings at You, which lands the keyboard a link asks for. */
 function Row({
   id,
   at = YOU,
@@ -330,7 +330,9 @@ describe("each window message that names a control links to it focused", () => {
         </>,
       );
       await userEvent.click(await screen.findByRole("button", { name: "See what this does" }));
-      await screen.findByRole("button", { name: "Remove pool tests" });
+      // Another pool is the one shown, at its Overview: the link shows this one's Settings.
+      await screen.findByRole("region", { name: "builds" });
+      expect(screen.queryByRole("button", { name: "Remove pool tests" })).toBeNull();
 
       await go("Remove on the pool");
 
@@ -390,7 +392,7 @@ describe("Make a new key and accept", () => {
 
 describe("a link whose control never appears", () => {
   it("forgets itself when it lapses, so a later plain way into Settings lands on the group nav", async () => {
-    /** A Settings tab at You: its nav, and a row whose control the link names is never drawn. */
+    /** Settings at You: its nav, and a row whose control the link names is never drawn. */
     function Tab() {
       const holder = useRef<HTMLDivElement>(null);
       useEnteringFocus(YOU, holder);

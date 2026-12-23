@@ -422,6 +422,8 @@ pub struct Held {
     hooks: Hooks,
     /// The window, for a move no hook reports: a chat closed, or a request ignored.
     tell: Teller,
+    /// Tells the window of a chat a dispatch opened once its command had been answered (#10245).
+    arrivals: crate::handoff::Arrivals,
     chats: Chats,
     /// Reads the window asks again on every burst of moves, each read once per burst (H15).
     bursts: ReadBursts,
@@ -1063,6 +1065,12 @@ impl Held {
     /// The personas whose Allow was put away with Not now while it is open (ADR 0121).
     pub fn persona_later(&self) -> &crate::asking::PersonaLater {
         &self.persona_later
+    }
+
+    /// Tells the window a dispatch opened a chat, where the command that asked was answered
+    /// before it did (#10245).
+    pub(crate) fn arrived(&self, arrived: crate::handoff::Arrived) {
+        (self.arrivals)(arrived);
     }
 
     /// [`Self::tasks`], for a wait that outlives its hold on the project.
@@ -6487,7 +6495,7 @@ impl Planes {
             .filter_map(|root| {
                 // A record charter refuses to read puts nothing back, so it is not asked about;
                 // the refusal is said where it always was, when the project is opened.
-                // A launch puts back no Settings tab (#9996), so one alone is nothing to ask about.
+                // A launch puts back no tab of Settings (#9996): one alone is nothing to ask about.
                 let record = reopen::read_or_refusal(&root).ok()?.without_settings();
                 flagged |= record.relaunch_after_update;
                 record.holds_anything().then_some(Waiting {
@@ -7707,6 +7715,7 @@ impl Planes {
             put_back: Mutex::new(PutBack::NotAsked),
             hooks,
             tell: Arc::clone(&tell),
+            arrivals: Arc::clone(&self.arrivals),
             chats,
             bursts: ReadBursts::default(),
             records,

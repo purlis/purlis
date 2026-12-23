@@ -722,8 +722,8 @@ export function keepView(tabs: Tabs, view: ViewRef): Tabs {
  * tab keeps its place and whether it is kept. Answers `tabs` itself when `from` is not shown.
  *
  * **One view, one surface**, as {@link openView} keeps it: when another pane already shows `to`,
- * that one is brought forward and `from` is left as it was — the Settings tab moved to a level
- * whose tab is open (SE-17), a Search asked what another Search tab already shows.
+ * that one is brought forward and `from` is left as it was — a view moved to a place
+ * whose tab is open, a Search asked what another Search tab already shows.
  */
 export function showInstead(tabs: Tabs, from: ViewRef, to: ViewRef, name: string): Tabs {
   const open = findView(tabs, from);

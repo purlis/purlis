@@ -886,7 +886,7 @@ impl Workspace {
     }
 
     /// [`Self::write_manifest`], stamping the digest only when `stamped`: a writer that must not
-    /// make a hand's manifest charter's — the Workspace settings tab's save — writes one it found
+    /// make a hand's manifest charter's — the save of Settings' Workspace level — writes one it found
     /// unstamped, unstamped (charter-app#280).
     pub fn write_manifest_as(&self, doc: &serde_json::Value, stamped: bool) -> io::Result<()> {
         self.writable(&self.dir.join("workspace.json"))?;

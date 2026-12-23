@@ -8,6 +8,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
 import type {
   ClusterPoolRow,
+  PoolChangeAt,
   PoolLink,
   PoolNamedBy,
   PoolProfileRow,
@@ -21,7 +22,14 @@ import { doneWithTheAddedPool, stopAddingAPool, usePools } from "../pools";
 import { forgetThisLaunch } from "../regions";
 import { SettingGroup, SettingRow } from "./components";
 import type { LiveSetting } from "./groups";
-import { leftSaid, owedSaid, poolsGroup as thePoolsGroup } from "./pools";
+import {
+  endedUnseen,
+  memorySaid,
+  olderRunners,
+  owedSaid,
+  poolsGroup as thePoolsGroup,
+  stateOf,
+} from "./pools";
 import { GLOBAL } from "../windowprefs";
 import { findGrid } from "../ui/table/table.testkit";
 
@@ -95,6 +103,8 @@ let despiteChecks: boolean[] = [];
 /** What Remove answers, where a test says: a `throw`n refusal or a PoolRemoval. */
 let removeCame: { refused: string } | PoolRemoval | undefined;
 let forgotten: unknown[];
+/** What Update runner comes to, where a test holds it back (#10265). */
+let moving: Promise<unknown> | undefined;
 /** Every command the window sent, in order (#6271). */
 let calls: { cmd: string; args: unknown }[];
 
@@ -153,6 +163,7 @@ beforeEach(() => {
   despiteChecks = [];
   removeCame = undefined;
   forgotten = [];
+  moving = undefined;
   mockIPC(
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -217,6 +228,7 @@ beforeEach(() => {
         );
         return null;
       }
+      if (cmd === "pool_setup_move_runner" && moving !== undefined) return moving;
       if (cmd === "docker_pool_link") return link;
       if (cmd === "docker_pool_make_again") {
         madeAgain.push(a.name as string);
@@ -305,6 +317,25 @@ async function yourSettings() {
   return screen.findByRole("navigation", { name: "Groups" });
 }
 
+/** Shows a tab of the pool shown: its Settings, its Profiles, its Older runners. */
+async function openTab(group: HTMLElement, name: "Settings" | "Profiles" | "Older runners") {
+  await userEvent.click(await within(group).findByRole("tab", { name }));
+}
+
+/** Your settings at Pools: its page. */
+async function poolsPage() {
+  render(<App />);
+  const nav = await yourSettings();
+  await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
+  return screen.findByRole("region", { name: "Pools" });
+}
+
+/** The pools' list, and the line of pool `name` in it. */
+const inTheList = (group: HTMLElement, name: string) =>
+  within(within(group).getByRole("navigation", { name: "Your pools" })).getByRole("button", {
+    name,
+  });
+
 describe("You › This machine › Pools", () => {
   it("is listed while this machine keeps no pool, says what a pool is, and adds the first", async () => {
     // The person's ruling of 2026-10-30: shown, it announces pools; in the palette alone it hid
@@ -354,11 +385,15 @@ describe("You › This machine › Pools", () => {
         "Its setup isn't finished: no chat has started on builds yet.",
       ),
     ).toBeInTheDocument();
+    expect(within(group).queryByRole("button", { name: "Open setup of pool builds" })).toBeNull();
+    expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeInTheDocument();
+
+    await userEvent.click(inTheList(group, "tests"));
     expect(
       within(group).getByRole("button", { name: "Open setup of pool tests" }),
     ).toBeInTheDocument();
-    expect(within(group).queryByRole("button", { name: "Open setup of pool builds" })).toBeNull();
-    expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeInTheDocument();
+    expect(within(group).queryByRole("button", { name: "Finish setup of pool builds" })).toBeNull();
+    await userEvent.click(inTheList(group, "builds"));
 
     await userEvent.click(
       within(group).getByRole("button", { name: "Finish setup of pool builds" }),
@@ -373,37 +408,144 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Settings");
     expect(
       await within(group).findByRole("button", { name: "Remove pool builds" }),
     ).toBeInTheDocument();
     expect(within(group).queryByText(/No pool yet/)).toBeNull();
     expect(
-      within(group).getByText(/Remove takes this machine out of the runner's peers/),
+      within(group).getByText(
+        /Removing the pool deletes its runner, with everything chats left there/,
+      ),
     ).toBeInTheDocument();
     expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeInTheDocument();
   });
 
-  it("draws the pools as a table: a pool's heading row, its Remove at its end, then a row about it, its profiles a list in it (#6301)", async () => {
+  it("lists the pools beside one pool's detail, the first until another is picked (#10265)", async () => {
     pools = [a_pool("builds"), a_pool("tests")];
+    clusters = [a_cluster_pool("team")];
+    chosen = ["claude"];
     render(<App />);
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
-    const table = await within(group).findByRole("table", { name: "Pools on this machine" });
+    expect(await within(group).findByRole("region", { name: "builds" })).toBeInTheDocument();
+    expect(inTheList(group, "builds")).toHaveAttribute("aria-current", "page");
+    expect(inTheList(group, "tests")).not.toHaveAttribute("aria-current");
+    // What each needs is in its line, whichever is shown.
+    await waitFor(() => expect(inTheList(group, "tests")).toHaveAccessibleDescription("Linked"));
+    expect(inTheList(group, "team")).toHaveAccessibleDescription("Linked");
+
+    await userEvent.click(inTheList(group, "tests"));
+
+    const detail = within(group).getByRole("region", { name: "tests" });
+    expect(within(group).queryByRole("region", { name: "builds" })).toBeNull();
+    expect(inTheList(group, "tests")).toHaveAttribute("aria-current", "page");
     expect(
-      within(table)
-        .getAllByRole("columnheader")
-        .map((one) => one.getAttribute("aria-label") ?? one.textContent),
-    ).toEqual(["Pool", "Runner", "Actions"]);
-    const headings = within(table).getAllByRole("rowheader");
-    expect(headings.map((one) => one.textContent?.startsWith("builds"))).toEqual([true, false]);
-    const builds = headings[0]?.closest("tr") as HTMLElement;
-    const actions = builds.querySelector("[data-actions]") as HTMLElement;
-    expect(within(actions).getByRole("button", { name: "Remove pool builds" })).toBeTruthy();
-    // What is said about the pool is the row under it, across the table, its profiles in it.
-    const about = builds.nextElementSibling as HTMLElement;
-    expect(about.querySelector("td")?.colSpan).toBe(3);
-    expect(await findGrid(within(about), "Profiles on pool builds")).toBeInTheDocument();
+      within(detail)
+        .getAllByRole("tab")
+        .map((one) => one.querySelector('[data-part="label"]')?.textContent),
+    ).toEqual(["Overview", "Settings", "Profiles"]);
+    expect(within(detail).getByText("2 CPUs · 4 GB of memory")).toBeInTheDocument();
+    await openTab(group, "Profiles");
+    expect(await findGrid(within(detail), "Profiles on pool tests")).toBeInTheDocument();
+
+    await userEvent.click(inTheList(group, "team"));
+    expect(within(group).getByText("Cluster pool in team, namespace op")).toBeInTheDocument();
+  });
+
+  it("says a profile is signed out in the pool's line and on its Overview, which leads to it (#10240)", async () => {
+    pools = [a_pool("builds")];
+    chosen = ["work"];
+    const group = await poolsPage();
+    await within(group).findByText(/^work is signed out on pool builds\./);
+    expect(inTheList(group, "builds")).toHaveAccessibleDescription("Sign-in needed");
+    expect(within(group).getByRole("tab", { name: "Profiles" })).toHaveAccessibleDescription(
+      "1 signed out",
+    );
+    await userEvent.click(within(group).getByRole("button", { name: "Show profiles" }));
+    // The button went with its panel: the keyboard is on the tab it showed (WCAG 2.4.3).
+    await waitFor(() => expect(within(group).getByRole("tab", { name: "Profiles" })).toHaveFocus());
+    expect(
+      await within(group).findByRole("button", { name: "Sign in: work on pool builds" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says an update was refused, whichever tab or pool was looked at meanwhile (#10265)", async () => {
+    pools = [a_pool("builds"), a_pool("tests")];
+    chosen = ["claude"];
+    version = { ...version, newer: true };
+    const update = async (group: HTMLElement) => {
+      let refuse: (why: string) => void = () => undefined;
+      moving = new Promise((_, reject) => (refuse = reject));
+      await userEvent.click(await within(group).findByRole("button", { name: "Update runner…" }));
+      const asked = await screen.findByRole("alertdialog");
+      await userEvent.click(within(asked).getByRole("button", { name: "Replace the runner" }));
+      return refuse;
+    };
+    const group = await poolsPage();
+
+    const refuse = await update(group);
+    await openTab(group, "Profiles");
+    expect(inTheList(group, "builds")).toHaveAccessibleDescription("Changing its runner…");
+    refuse("no space left on device");
+    await waitFor(() =>
+      expect(inTheList(group, "builds")).toHaveAccessibleDescription("Update failed"),
+    );
+    expect(within(group).getByText("Pool builds: Update failed.")).toBeInTheDocument();
+    await userEvent.click(within(group).getByRole("tab", { name: "Overview" }));
+    expect(
+      within(group).getByText(
+        "purlis couldn't update pool builds's runner: no space left on device",
+      ),
+    ).toBeInTheDocument();
+
+    const again = await update(group);
+    await userEvent.click(inTheList(group, "tests"));
+    again("Docker did not answer.");
+    await waitFor(() =>
+      expect(inTheList(group, "builds")).toHaveAccessibleDescription("Update failed"),
+    );
+    await userEvent.click(inTheList(group, "builds"));
+    expect(
+      within(group).getByText(
+        "purlis couldn't update pool builds's runner: Docker did not answer.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a choice not saved yet as another tab is looked at (#10265)", async () => {
+    pools = [a_pool("builds")];
+    const group = await poolsPage();
+    await openTab(group, "Settings");
+    await userEvent.click(
+      await within(group).findByRole("radio", { name: "Runs chats and builds code" }),
+    );
+    await userEvent.click(within(group).getByRole("tab", { name: "Overview" }));
+    await openTab(group, "Settings");
+    expect(within(group).getByRole("radio", { name: "Runs chats and builds code" })).toBeChecked();
+    expect(within(group).getByRole("button", { name: "Change runner" })).toBeInTheDocument();
+  });
+
+  it("says an older runner holds work, and lists it folded under its count (#10240)", async () => {
+    pools = [a_pool("builds")];
+    chosen = ["claude"];
+    version = { ...version, draining: 1, left: ["in project alpha: refs/stash of the web", "b"] };
+    const group = await poolsPage();
+    await waitFor(() =>
+      expect(inTheList(group, "builds")).toHaveAccessibleDescription("Holds work"),
+    );
+    await userEvent.click(within(group).getByRole("button", { name: "Show older runners" }));
+    await waitFor(() =>
+      expect(within(group).getByRole("tab", { name: "Older runners" })).toHaveFocus(),
+    );
+    expect(
+      await within(group).findByText(/purlis can't bring 2 items back on its own/),
+    ).toHaveTextContent(/Let it go in Devices removes only that runner, and deletes the work/);
+    const fold = within(group).getByRole("button", { name: "What it holds: 2 items" });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(fold);
+    expect(within(group).getByText("in project alpha: refs/stash of the web")).toBeVisible();
   });
 
   it("asks before the row's Remove removes a pool", async () => {
@@ -412,6 +554,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Settings");
     await userEvent.click(await within(group).findByRole("button", { name: "Remove pool builds" }));
     const asked = await screen.findByRole("alertdialog", { name: "Remove pool builds?" });
     expect(removed).toEqual([]);
@@ -430,6 +573,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Settings");
     await userEvent.click(await within(group).findByRole("button", { name: "Remove pool builds" }));
     const asked = await screen.findByRole("alertdialog", { name: "Remove pool builds?" });
     const list = await within(asked).findByRole("list", { name: "These go back to this machine:" });
@@ -448,6 +592,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Settings");
     await userEvent.click(await within(group).findByRole("button", { name: "Remove pool builds" }));
     const asked = await screen.findByRole("alertdialog", { name: "Remove pool builds?" });
     const list = await within(asked).findByRole("list", {
@@ -486,6 +631,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Settings");
     await userEvent.click(await within(group).findByRole("button", { name: "Remove pool builds" }));
     const asked = await screen.findByRole("alertdialog", { name: "Remove pool builds?" });
     await userEvent.click(await within(asked).findByRole("button", { name: "Remove pool…" }));
@@ -505,6 +651,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Settings");
     await userEvent.click(await within(group).findByRole("button", { name: "Remove pool builds" }));
     const asked = await screen.findByRole("alertdialog", { name: "Remove pool builds?" });
     // Once the question has read what names the pool, it says nothing of any.
@@ -572,6 +719,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Profiles");
     const list = await findGrid(within(group), "Profiles on pool builds");
     expect(within(list).getByText("work")).toBeInTheDocument();
     expect(within(list).queryByText("claude")).toBeNull();
@@ -813,17 +961,18 @@ describe("You › This machine › Pools", () => {
     expect(image).toHaveAttribute("placeholder", "ghcr.io/purlis/purlis-runner@sha256:…");
   });
 
-  it("says on each row how long its runner is left without a link before it suspends", async () => {
+  it("says of each pool how long its runner is left without a link before it suspends", async () => {
     pools = [a_pool("nightly", "12h"), a_pool("builds")];
     render(<App />);
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
-      await within(group).findByText("Suspends after 12h without a link from this machine"),
+      await within(group).findByText("After 12h without a link from this machine"),
     ).toBeInTheDocument();
+    await userEvent.click(inTheList(group, "builds"));
     expect(
-      within(group).getByText("Suspends after 24h without a link from this machine"),
+      within(group).getByText("After 24h without a link from this machine"),
     ).toBeInTheDocument();
   });
 
@@ -835,11 +984,9 @@ describe("You › This machine › Pools", () => {
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
-      await within(group).findByText(
-        "Never suspends: its runner was made before purlis suspended runners",
-      ),
+      await within(group).findByText("Never: its runner was made before purlis suspended runners"),
     ).toBeInTheDocument();
-    expect(within(group).queryByText(/^Suspends after/)).toBeNull();
+    expect(within(group).queryByText(/^After .* without a link/)).toBeNull();
   });
 
   it("says the time a runner was made with where it is not the pool's (#3717)", async () => {
@@ -851,12 +998,10 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
       await within(group).findByText(
-        "Suspends after 24h without a link from this machine, as its runner was made (the pool says 12h)",
+        "After 24h without a link from this machine, as its runner was made (the pool says 12h)",
       ),
     ).toBeInTheDocument();
-    expect(
-      within(group).queryByText("Suspends after 12h without a link from this machine"),
-    ).toBeNull();
+    expect(within(group).queryByText("After 12h without a link from this machine")).toBeNull();
   });
 
   it("says a runner whose key changed in a Notice, whose Remove removes the pool", async () => {
@@ -906,7 +1051,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
-    await within(group).findByText("removed outside purlis");
+    await within(group).findAllByText("Removed outside purlis");
     const notice = await waitFor(() => {
       const found = group.querySelector('[data-cause="pool-runner-removed:builds"]');
       expect(found).not.toBeNull();
@@ -918,7 +1063,7 @@ describe("You › This machine › Pools", () => {
     await userEvent.click(within(notice).getByRole("button", { name: "Make the runner again" }));
 
     await waitFor(() => expect(madeAgain).toEqual(["builds"]));
-    await within(group).findByText("linked");
+    await within(group).findAllByText("Linked");
     expect(group.querySelector('[data-cause="pool-runner-removed:builds"]')).toBeNull();
     expect(group).toHaveTextContent(/made again, with its sign-ins/);
     // Its profiles are kept there again, as after Add a pool.
@@ -988,9 +1133,9 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
-    await within(group).findByText("on another Docker engine");
+    await within(group).findAllByText("On another Docker engine");
     expect(group).toHaveTextContent(/Point Docker back at that engine/);
-    expect(group).not.toHaveTextContent(/removed outside purlis/);
+    expect(group).not.toHaveTextContent(/removed outside purlis/i);
     expect(within(group).queryByRole("button", { name: "Make the runner again" })).toBeNull();
   });
 
@@ -1001,7 +1146,8 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
-    await within(group).findByText("on another Docker engine");
+    await openTab(group, "Settings");
+    await within(group).findAllByText("On another Docker engine");
     await userEvent.click(within(group).getByRole("button", { name: "Remove pool builds" }));
     const asked = await screen.findByRole("alertdialog", { name: "Remove pool builds?" });
     expect(asked).toHaveTextContent(/stay there/);
@@ -1015,8 +1161,8 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
-    await within(group).findByText("suspended");
-    expect(group).not.toHaveTextContent(/not linked/);
+    await within(group).findAllByText("Suspended");
+    expect(group).not.toHaveTextContent(/not linked/i);
   });
 
   it("says nothing of a runner of this machine's version", async () => {
@@ -1025,7 +1171,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
-    await within(group).findByText("linked");
+    await within(group).findAllByText("Linked");
     expect(group).not.toHaveTextContent(/runs purlis/);
   });
 
@@ -1054,9 +1200,16 @@ describe("You › This machine › Pools", () => {
       await within(group).findByText(
         /Its runner runs purlis 0\.4\.2-dev\.16, and this machine runs 0\.4\.2-dev\.17\. The pool stays on its runner, with its sign-ins, until 0\.4\.2-dev\.17 needs a newer one\./,
       ),
-    ).toHaveTextContent(
-      /1 older runner keeps its chats until they end, then purlis removes it once their work is brought back\./,
+    ).toBeInTheDocument();
+    await openTab(group, "Older runners");
+    expect(within(group).getByRole("tab", { name: "Older runners" })).toHaveAccessibleDescription(
+      "1 older runner",
     );
+    expect(
+      within(group).getByText(
+        /1 older runner keeps its chats until they end, then purlis removes it once their work is brought back\./,
+      ),
+    ).toBeInTheDocument();
     expect(
       within(group).getByText(
         /2 chats still run there: end them to let purlis remove the older runners\./,
@@ -1086,6 +1239,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Older runners");
     expect(
       await within(group).findByText("2 runners belong to another desktop."),
     ).toBeInTheDocument();
@@ -1131,6 +1285,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Older runners");
 
     const stopped = await within(group).findByText(/^Older runner builds-0a1b2c3d stays/);
     expect(stopped).toHaveTextContent(
@@ -1164,6 +1319,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Older runners");
     const said = await within(group).findByText(
       /An older runner stays until 2 projects bring back the work their chats saved on that runner: alpha, beta\./,
     );
@@ -1174,7 +1330,7 @@ describe("You › This machine › Pools", () => {
     expect(said).toHaveTextContent(
       "Removing the pool lets the runner go now too, but anything not brought back is deleted with it.",
     );
-    expect(said.closest("tbody")).toHaveTextContent("builds");
+    expect(said.closest("section")).toHaveAccessibleName("builds");
   });
 
   it("says nothing of removing the pool when the one project waited on is open", async () => {
@@ -1195,6 +1351,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Older runners");
     expect(
       await within(group).findByText(
         "An older runner stays until project alpha brings back the work its chats saved on that runner. alpha is open, so purlis brings it back on its own.",
@@ -1210,6 +1367,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Older runners");
     expect(
       await within(group).findByText(
         "purlis could not read which projects still have work on an older runner, so the runner stays: machine.json is not valid JSON",
@@ -1238,6 +1396,7 @@ describe("You › This machine › Pools", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Older runners");
     expect(
       await within(group).findByText(/1 older runner stopped with what its chats left/),
     ).toHaveTextContent(/until you bring their conversations back or discard them in Devices\./);
@@ -1295,7 +1454,7 @@ describe("You › This machine › Pools", () => {
       "The runner that alpha's chats run on does not hold alpha, so no chat starts or answers there.",
     );
     // On the row of the pool its chats run on, the runner's words set apart.
-    expect(notice.closest("tbody")).toHaveTextContent("builds");
+    expect(notice.closest("section.pool-detail")).toHaveAccessibleName("builds");
     expect(notice.querySelector("bdi")).toHaveTextContent("that folder is not there");
 
     await userEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
@@ -1564,6 +1723,7 @@ describe("A cluster pool (#3292)", () => {
   it("on another machine asks who can sign in there, not sure until the person says otherwise and saves (#6271)", async () => {
     pools = [onAnother(false)];
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     await within(group).findByRole("radiogroup", { name: "Who can sign in to lab?" });
     expect(
       within(group).getByRole("radio", { name: /Others might, or I.m not sure/ }),
@@ -1583,7 +1743,9 @@ describe("A cluster pool (#3292)", () => {
     pools = [a_pool("build-box")];
     const group = await poolsGroup();
     // Its runner has said where each stands: claude is signed in there, and work is not.
+    await openTab(group, "Profiles");
     await within(group).findByText(/^Signed in on pool build-box\.$/);
+    await openTab(group, "Settings");
     await userEvent.click(
       await within(group).findByRole("radio", { name: "Runs chats and builds code" }),
     );
@@ -1595,6 +1757,7 @@ describe("A cluster pool (#3292)", () => {
   it("changes what a pool runs on a press, to the image that builds code (#9610)", async () => {
     pools = [a_pool("build-box")];
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     const kinds = await within(group).findByRole("radiogroup", {
       name: "What pool build-box runs",
     });
@@ -1614,9 +1777,80 @@ describe("A cluster pool (#3292)", () => {
     );
   });
 
+  /** The pool `build-box`, its runner being changed to build code, as far as `at` says. */
+  const changingTo = (at: PoolChangeAt, id = 1): PoolRow => ({
+    ...a_pool("build-box"),
+    ...(at.state === "done" ? { image_kind: "dev_lane" as const } : {}),
+    changing: { id, kind: "dev_lane", at },
+  });
+
+  it("says where a runner's change has got to, and its end, however long it takes (#10241)", async () => {
+    // Settings opened while it runs: the window asked for it earlier, and waits on no answer.
+    pools = [changingTo({ state: "pulling" })];
+    version = { ...version, newer: true };
+    const group = await poolsGroup();
+    const said = await within(group).findByText(/Changing pool build-box's runner/);
+    expect(said).toHaveTextContent(/getting the image that builds code, about 2 GB/);
+    // Nothing else changes its runner meanwhile.
+    const update = await within(group).findByRole("button", { name: "Update runner…" });
+    expect(update).toHaveAttribute("aria-disabled", "true");
+    expect(inTheList(group, "build-box")).toHaveAccessibleDescription("Changing its runner…");
+    const steps = within(group).getByRole("list", { name: "Steps of the change" });
+    const now = () => steps.querySelector('[aria-current="step"]');
+    expect(now()).toHaveTextContent("Get the image, about 2 GB");
+
+    pools = [changingTo({ state: "making" })];
+    await waitFor(() => expect(said).toHaveTextContent(/making the new runner/), { timeout: 4000 });
+    expect(now()).toHaveTextContent("Make the new runner");
+    await openTab(group, "Settings");
+    const kinds = within(group).getByRole("radiogroup", { name: "What pool build-box runs" });
+    for (const kind of within(kinds).getAllByRole("radio")) expect(kind).toBeDisabled();
+
+    // The new runner is of this version's image, so nothing newer is offered once it is asked.
+    version = { ...version, newer: false };
+    pools = [changingTo({ state: "done" })];
+    await within(group).findByText(/Pool build-box now runs chats and builds code/, undefined, {
+      timeout: 4000,
+    });
+    expect(within(kinds).getByRole("radio", { name: "Runs chats and builds code" })).toBeChecked();
+    expect(within(group).queryByRole("button", { name: /Chang(e runner|ing…)/ })).toBeNull();
+    await userEvent.click(within(group).getByRole("tab", { name: "Overview" }));
+    await within(group).findByText(/Pool build-box now runs chats and builds code/);
+    await waitFor(() =>
+      expect(within(group).queryByRole("button", { name: "Update runner…" })).toBeNull(),
+    );
+  }, 15_000);
+
+  it("says why a runner's change failed until the person puts it away (#10241)", async () => {
+    pools = [changingTo({ state: "failed", why: "Docker did not answer." })];
+    const group = await poolsGroup();
+    const said = await waitFor(() => {
+      const found = group.querySelector('[data-cause="pool-image-not-changed:build-box"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(said).toHaveTextContent(
+      "purlis couldn't change pool build-box's runner: Docker did not answer.",
+    );
+    await userEvent.click(within(said).getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "set_docker_pool_image_kind",
+        args: { name: "build-box", kind: "dev_lane" },
+      }),
+    );
+    await userEvent.click(within(said).getByRole("button", { name: /Dismiss/ }));
+    await waitFor(() =>
+      expect(group.querySelector('[data-cause="pool-image-not-changed:build-box"]')).toBeNull(),
+    );
+    await openTab(group, "Settings");
+    expect(within(group).getByRole("radio", { name: "Runs chats and builds code" })).toBeChecked();
+  });
+
   it("over SSH connects when a project opens until the person turns it off (#7866)", async () => {
     pools = [{ ...onAnother(true), warms_on_open: true }];
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     const warm = await within(group).findByRole("switch", {
       name: "Connect to lab when a project opens",
     });
@@ -1635,6 +1869,7 @@ describe("A cluster pool (#3292)", () => {
   it("on this machine has no connection to make when a project opens (#7866)", async () => {
     pools = [a_pool("builds")];
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     await within(group).findByRole("button", { name: "Remove pool builds" });
     expect(within(group).queryByRole("switch", { name: /when a project opens/ })).toBeNull();
   });
@@ -1642,6 +1877,7 @@ describe("A cluster pool (#3292)", () => {
   it("on another machine sends nothing while the keyboard moves through the answers (#6271)", async () => {
     pools = [onAnother(true)];
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     const mine = await within(group).findByRole("radio", { name: MINE });
     mine.focus();
     await userEvent.keyboard("{ArrowUp}");
@@ -1654,6 +1890,7 @@ describe("A cluster pool (#3292)", () => {
   it("on another machine asks before taking back the mark, which forgets the pool's logins (#6271)", async () => {
     pools = [onAnother(true)];
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     await userEvent.click(
       await within(group).findByRole("radio", { name: /Others might, or I.m not sure/ }),
     );
@@ -1702,6 +1939,7 @@ describe("A cluster pool (#3292)", () => {
       },
     };
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     await within(group).findByText(/shows another key than the one you trusted/);
     expect(within(group).queryByRole("radio", { name: MINE })).toBeNull();
     expect(within(group).queryByText(MINE)).toBeNull();
@@ -1710,6 +1948,7 @@ describe("A cluster pool (#3292)", () => {
   it("over TLS says its CA is what is pinned, not a key (#6271)", async () => {
     pools = [{ ...onAnother(false), over: "tls" }];
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     await within(group).findByRole("radiogroup", { name: "Who can sign in to lab?" });
     expect(within(group).getByText(/If lab's CA ever changes/)).toBeInTheDocument();
     expect(within(group).queryByText(/key ever changes/)).toBeNull();
@@ -1732,6 +1971,7 @@ describe("A cluster pool (#3292)", () => {
     pools = [onAnother(true)];
     removeCame = { state: "unreachable", why: NO_ANSWER, host: "lab" };
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     expect(within(group).queryByRole("button", { name: "Forget it here" })).toBeNull();
     await removeIt(group, "build-box");
     const forget = await within(group).findByRole("button", { name: "Forget it here" });
@@ -1764,6 +2004,7 @@ describe("A cluster pool (#3292)", () => {
       host: "lab",
     };
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     await removeIt(group, "build-box");
     expect(await within(group).findByRole("button", { name: "Forget it here" })).toBeEnabled();
     expect(despiteChecks).toEqual([false]);
@@ -1783,6 +2024,7 @@ describe("A cluster pool (#3292)", () => {
     pools = [onAnother(true)];
     removeCame = { refused: "lab didn't accept your sign-in." };
     const group = await poolsGroup();
+    await openTab(group, "Settings");
     await removeIt(group, "build-box");
     expect(await screen.findByText(/lab didn.t accept your sign-in/)).toBeInTheDocument();
     expect(within(group).queryByRole("button", { name: "Forget it here" })).toBeNull();
@@ -1795,7 +2037,8 @@ describe("A cluster pool (#3292)", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
-    await within(group).findByText("here");
+    await openTab(group, "Settings");
+    await within(group).findByRole("heading", { name: "here" });
     expect(within(group).queryByRole("radiogroup", { name: /Who can sign in/ })).toBeNull();
   });
 
@@ -1805,6 +2048,7 @@ describe("A cluster pool (#3292)", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Settings");
     const mine = await within(group).findByRole("switch", { name: "This is my own" });
     expect(mine).not.toBeChecked();
     expect(mine).toHaveAccessibleDescription(/cluster's admins.*can read what it holds/);
@@ -1823,6 +2067,7 @@ describe("A cluster pool (#3292)", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Profiles");
     expect(
       await within(group).findByText(
         /go to pool team's runner, and sign in there, only once you turn on This is my own/,
@@ -1830,9 +2075,11 @@ describe("A cluster pool (#3292)", () => {
     ).toBeInTheDocument();
     expect(within(group).queryByRole("grid", { name: "Profiles on pool team" })).toBeNull();
     expect(profilesAsked).toEqual([]);
+    await openTab(group, "Settings");
     await userEvent.click(within(group).getByRole("switch", { name: "This is my own" }));
+    await waitFor(() => expect(profilesAsked).toContain("team"));
+    await openTab(group, "Profiles");
     const profiles = await findGrid(within(group), "Profiles on pool team");
-    expect(profilesAsked).toContain("team");
     expect(
       within(profiles).getByRole("button", { name: "Sign in: work on pool team" }),
     ).toBeInTheDocument();
@@ -1846,6 +2093,7 @@ describe("A cluster pool (#3292)", () => {
     const nav = await yourSettings();
     await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
     const group = await screen.findByRole("region", { name: "Pools" });
+    await openTab(group, "Profiles");
     expect(
       await within(group).findByText(
         "Pool team's runner keeps nothing once it ends, so a sign-in there lasts only as long as the runner.",
@@ -1916,39 +2164,70 @@ describe("owedSaid", () => {
   });
 });
 
-describe("leftSaid", () => {
-  const version = (left: string[]): PoolVersion => ({
-    runner: "0.4.2",
-    why: null,
-    desktop: "0.4.2",
-    follows: true,
-    draining: 1,
-    held: 0,
-    named: null,
-    newer: false,
-    waiting: 0,
-    owed: [],
-    owed_why: null,
-    left,
-    not_checked: [],
-  });
+describe("a pool's line in the list", () => {
+  const LINKED: PoolLink = { state: "linked" };
+  const at = (over: Partial<PoolVersion>): PoolVersion => ({ ...version, ...over });
+  const out = { kept: [a_profile("work", "signed-out")], addable: [], fresh_claim: false };
 
-  it("says what an older runner holds that can't be brought back, and what lets it go", () => {
-    const said = leftSaid(
-      version(["in project alpha: refs/stash of the repository workspaces/app/web"]),
+  it("says the first thing the pool needs, a runner's change before all", () => {
+    const failed = { id: 1, kind: "runner" as const, at: { state: "failed" as const, why: "no" } };
+    const all = { link: LINKED, version: at({ newer: true, held: 1 }), profiles: out };
+    expect(stateOf({ ...all, change: { ...failed, at: { state: "pulling" } } }).says).toBe(
+      "Changing its runner…",
     );
-    expect(said).toContain("An older runner stays");
-    expect(said).toContain("refs/stash of the repository workspaces/app/web");
-    expect(said).toContain("Let it go in Devices removes only that runner");
+    expect(stateOf({ ...all, link: { state: "key_changed" }, change: failed }).says).toBe(
+      "Key changed",
+    );
+    expect(stateOf({ ...all, change: failed }).says).toBe("Change failed");
+    expect(stateOf(all).says).toBe("Sign-in needed");
+    expect(stateOf({ ...all, profiles: undefined }).says).toBe("Holds work");
+    expect(stateOf({ link: LINKED, version: at({ newer: true }) }).says).toBe("Update available");
+    expect(stateOf({ link: LINKED, version: at({}) })).toEqual({ tone: "ok", says: "Linked" });
+    expect(stateOf({ link: "asking" }).says).toBe("Asking its runner…");
   });
 
-  it("names the first five and counts the rest", () => {
-    const said = leftSaid(version(["a", "b", "c", "d", "e", "f", "g"]));
-    expect(said).toContain("a; b; c; d; e; and 2 more.");
+  it("says an update or a replacement that runs, or was refused, before a sign-in", () => {
+    const all = { link: LINKED, version: at({ newer: true }), profiles: out };
+    expect(stateOf({ ...all, work: { runs: true, failed: undefined } }).says).toBe(
+      "Changing its runner…",
+    );
+    expect(stateOf({ ...all, work: { runs: false, failed: "Update failed" } }).says).toBe(
+      "Update failed",
+    );
   });
 
-  it("says nothing where nothing is left", () => {
-    expect(leftSaid(version([]))).toBeUndefined();
-    expect(leftSaid(undefined)).toBeUndefined();
+  it("says its sign-ins could not be read, where nothing else is needed", () => {
+    const profiles = { trouble: "The runner did not answer." };
+    expect(stateOf({ link: LINKED, version: at({}), profiles }).says).toBe("Sign-ins not read");
+    expect(stateOf({ link: LINKED, version: at({ newer: true }), profiles }).says).toBe(
+      "Update available",
+    );
+  });
+
+  it("is heard how a change ended only where no Notice of it is on screen", () => {
+    const failed = { id: 1, kind: "runner" as const, at: { state: "failed" as const, why: "no" } };
+    const said = (tab: "overview" | "settings" | undefined, work?: string) =>
+      endedUnseen("a", { change: work === undefined ? failed : undefined, failed: work, tab });
+    expect(said(undefined)).toBe("Pool a: Change failed.");
+    expect(said("settings")).toBeUndefined();
+    expect(said("overview", "Update failed")).toBeUndefined();
+    expect(said("settings", "Update failed")).toBe("Pool a: Update failed.");
+    expect(said("overview", "Replace failed")).toBe("Pool a: Replace failed.");
+  });
+
+  it("counts an older runner once, however it is said of", () => {
+    expect(olderRunners(undefined)).toBe(0);
+    expect(olderRunners(at({}))).toBe(0);
+    expect(olderRunners(at({ draining: 1, left: ["a", "b"] }))).toBe(1);
+    expect(olderRunners(at({ draining: 2, held: 1 }))).toBe(3);
+    expect(olderRunners(at({ owed_why: "machine.json is not valid JSON" }))).toBe(1);
+  });
+});
+
+describe("memorySaid", () => {
+  it("says gigabytes as a person does, and less than one in MiB", () => {
+    expect(memorySaid(4096)).toBe("4 GB");
+    expect(memorySaid(1536)).toBe("1.5 GB");
+    expect(memorySaid(512)).toBe("512 MiB");
   });
 });

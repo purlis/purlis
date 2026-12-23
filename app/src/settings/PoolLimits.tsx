@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { PoolCodeFile, PoolCodeSettingRow, PoolLimitGroup, PoolLimitRow } from "../bindings";
 import { Notice } from "../Notice";
 import {
+  KEPT,
   askLimits,
   checkLimit,
   namesSaid,
@@ -14,6 +15,7 @@ import {
   saveLimits,
   setPoolCode,
   signedInThere,
+  useKept,
   usePools,
 } from "../pools";
 import { Badge } from "../ui/badge/Badge";
@@ -83,8 +85,8 @@ function ChangeWaits({
   waiting: readonly string[];
 }) {
   const [asking, setAsking] = useState(false);
-  const [replacing, setReplacing] = useState(false);
-  const [why, setWhy] = useState<string>();
+  const [replacing, setReplacing] = useKept(pool, KEPT.replacing, false);
+  const [why, setWhy] = useKept<string | undefined>(pool, KEPT.replaceRefused, undefined);
   const replace = async () => {
     setAsking(false);
     setReplacing(true);
@@ -153,6 +155,8 @@ export function PoolLimits({ pool, plane }: { pool: string; plane?: string }) {
     void askLimits(pool);
   }, [pool]);
   const shown = read !== undefined && "groups" in read ? read : undefined;
+  // Left open, it is open as the person comes back, over a value refused there.
+  const [open, setOpen] = useKept(pool, "limits.open", false);
   // The pool's row says its limits in a line: a value changed here reaches it.
   const values = shown
     ? [...shown.groups.flatMap((group) => group.limits), ...shown.advanced]
@@ -173,11 +177,13 @@ export function PoolLimits({ pool, plane }: { pool: string; plane?: string }) {
     <Disclosure
       className="pool-limits"
       label={`Limits of pool ${pool}`}
-      level={3}
+      level={4}
+      isExpanded={open}
       trail={set > 0 ? <Badge variant="accent">{`${set} set by you`}</Badge> : undefined}
       // Saved elsewhere meanwhile, say from a refused start in another window.
-      onExpandedChange={(open) => {
-        if (open) void askLimits(pool);
+      onExpandedChange={(to) => {
+        setOpen(to);
+        if (to) void askLimits(pool);
       }}
     >
       {read === undefined && <p className="ui-setting-help ui-text-secondary">Reading…</p>}
@@ -201,7 +207,7 @@ export function PoolLimits({ pool, plane }: { pool: string; plane?: string }) {
             <Group key={group.label} pool={pool} group={group} />
           ))}
           {shown.advanced.length > 0 && (
-            <Disclosure className="pool-limits-advanced" label="Advanced" level={4}>
+            <Disclosure className="pool-limits-advanced" label="Advanced" level={5}>
               {shown.advanced.map((row) => (
                 <LimitRow key={row.key} pool={pool} row={row} />
               ))}
@@ -271,9 +277,9 @@ function Group({ pool, group }: { pool: string; group: PoolLimitGroup }) {
   return (
     <section className="pool-limits-group" aria-labelledby={heading}>
       <header className="pool-limits-head">
-        <h4 id={heading} className="ui-text-heading">
+        <h5 id={heading} className="ui-text-heading">
           {group.label}
-        </h4>
+        </h5>
         <p className="ui-setting-help ui-text-secondary">
           {group.help}
           {group.applies !== null && ` ${group.applies}`}
@@ -314,7 +320,7 @@ function originSaid(setting: PoolCodeSettingRow): string | undefined {
  * of reach: the Code group's own Reset writes the file anew.
  */
 function CodeSettingRow({ pool, setting }: { pool: string; setting: PoolCodeSettingRow }) {
-  const [why, setWhy] = useState<string>();
+  const [why, setWhy] = useKept<string | undefined>(pool, `code.why.${setting.key}`, undefined);
   // One save after another, and only the newest pick's answer is shown.
   const saves = useRef<Promise<unknown>>(Promise.resolve());
   const picking = useRef(0);
@@ -381,8 +387,8 @@ function LimitRow({ pool, row }: { pool: string; row: PoolLimitRow }) {
   const says = useId();
   const refusal = useId();
   // What is typed, until what the core holds replaces it.
-  const [typed, setTyped] = useState<string>();
-  const [why, setWhy] = useState<string>();
+  const [typed, setTyped] = useKept<string | undefined>(pool, `limit.typed.${row.key}`, undefined);
+  const [why, setWhy] = useKept<string | undefined>(pool, `limit.why.${row.key}`, undefined);
   // The newest typing: an answer about older words is dropped.
   const typing = useRef(0);
   const isSet = row.set !== null;

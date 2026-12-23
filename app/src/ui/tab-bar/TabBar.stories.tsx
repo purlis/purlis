@@ -7,8 +7,8 @@
  * each tab is a finger's target, choosing one moves none, and the count is heard after the name.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
-import { expect, waitFor } from "storybook/test";
+import { useState, type CSSProperties } from "react";
+import { expect, waitFor, within } from "storybook/test";
 import { Inbox, MessagesSquare } from "lucide-react";
 import {
   atAPhonesTextSize,
@@ -91,6 +91,57 @@ export const TwoPlaces: Story = {
     await waitFor(() =>
       expect(canvas.getByRole("status")).toHaveTextContent("chats, pressed 2 times"),
     );
+  },
+};
+
+/**
+ * **A pressed tab fills its button** (#10128), over a home indicator's safe area as an iPhone has
+ * one: its ground reaches the bar's edges and the other tab, with nothing of the bar around it,
+ * and its icon and words stay clear of the safe area. Drawn with the Inbox held down.
+ */
+export const PressedOverASafeArea: Story = {
+  args: { waiting: 3 },
+  decorators: [
+    (Story) => (
+      <div style={{ "--tab-bar-safe-area": "calc(var(--space-6) * 3)" } as CSSProperties}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvas, userEvent }) => {
+    const bar = canvas.getByRole("navigation", { name: "Places" });
+    const inbox = canvas.getByRole("link", { name: "Inbox" });
+    const chats = canvas.getByRole("link", { name: "Chats" });
+    const inside = bar.getBoundingClientRect();
+    const first = inbox.getBoundingClientRect();
+    const second = chats.getBoundingClientRect();
+    await expect(first.left).toBeCloseTo(inside.left, 0);
+    await expect(second.left).toBeCloseTo(first.right, 0);
+    await expect(second.right).toBeCloseTo(inside.right, 0);
+    for (const one of [first, second]) {
+      // Under the bar's own hairline, down to the screen's edge.
+      await expect(one.top).toBeCloseTo(inside.top + bar.clientTop, 0);
+      await expect(one.bottom).toBeCloseTo(inside.bottom, 0);
+    }
+    const words = within(inbox).getByText("Inbox").getBoundingClientRect();
+    const clear = parseFloat(getComputedStyle(inbox).paddingBlockEnd);
+    await expect(clear).toBeGreaterThan(20);
+    await expect(words.bottom).toBeLessThanOrEqual(inside.bottom - clear + 1);
+    await userEvent.tab();
+    await untilFocused(() => inbox, "Tab lands on the Inbox");
+    expectFocusInSight();
+    // A finger held on it, of a finger's size: one with none is taken for a screen reader's press.
+    inbox.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 7,
+        pointerType: "touch",
+        width: 20,
+        height: 20,
+      }),
+    );
+    await waitFor(() => expect(inbox).toHaveAttribute("data-pressed"));
   },
 };
 

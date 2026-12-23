@@ -16,7 +16,7 @@ import { chooseInRow, offeredInRow } from "./rowMenu.testkit";
 import { levelRadio } from "./levels.testkit";
 
 /**
- * **The Settings tab at the You level** (SE-16, #1166; the spec on #558, rulings V89a–i): a
+ * **Settings at the You level** (SE-16, #1166; the spec on #558, rulings V89a–i): a
  * level switcher, a nav of groups, and the chosen group on the right. Driven the way a person
  * drives it — pick a group, change a value — and read back from what is on screen and from what
  * the value now is, never from the tab's insides.
@@ -43,7 +43,7 @@ const group = (name: string) => within(nav()).getByRole("button", { name });
 const shown = () => screen.getByRole("region", { name: /./ });
 const slider = (name: RegExp) => screen.getByRole("slider", { name });
 
-describe("the Settings tab, at the You level", () => {
+describe("Settings, at the You level", () => {
   it("opens at You, with Text, Editor, Chats list and This machine in the nav and Text's settings on the right", () => {
     render(<SettingsTab />);
 
@@ -253,7 +253,7 @@ describe("your editor, in Settings", () => {
   });
 });
 
-describe("the Settings tab, by keyboard", () => {
+describe("Settings, by keyboard", () => {
   it("moves between groups with the arrow keys, and Enter shows the one reached", async () => {
     render(<SettingsTab />);
 
@@ -320,7 +320,7 @@ describe("a link that names a setting (NO-7, #1292)", () => {
   afterEach(() => forgetGroups());
 
   it("focuses the setting in its own tab, not a row of that name elsewhere in the window", async () => {
-    // What a second Settings tab of the same level, split beside this one, draws first.
+    // What a second Settings view of the same level, split beside this one, draws first.
     render(
       <>
         <div data-setting="you.editor.yours">

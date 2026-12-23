@@ -452,7 +452,7 @@ fn forget_all_held(root: &Path, locked: bool) -> Result<usize, String> {
 
 /// **Whether this machine keeps a dispatched task's last screen** in the project at `root`:
 /// `[task_screens] keep` in its `charter.local.toml`, `true` where it is not set or does not
-/// read as a bool. The Settings tab says why of one that does not read ([`keyed_at`]).
+/// read as a bool. Settings says why of one that does not read ([`keyed_at`]).
 pub fn keeps(root: &Path) -> bool {
     let LayerText::Text(text) = crate::settings::local_layer_holding(root, TABLE) else {
         return true;

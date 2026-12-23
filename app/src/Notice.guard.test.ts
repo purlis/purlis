@@ -812,12 +812,15 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: "the reference picker saying it found no chat, inside its menu",
   },
   "settings/pools.tsx": {
-    count: 2,
+    count: 4,
     why:
       ACTION +
       ". The Pools group's read refusing (#2679), in the core's words: the group is read again " +
       "as it comes on screen, and This is my own refused on its row (#4071), which the switch " +
-      "pressed again retries. A runner whose key changed has a Notice of its own",
+      "pressed again retries. A runner whose key changed has a Notice of its own. And where " +
+      "a change of a pool's runner has got to (#10241), while it runs: how it ended is a Notice. " +
+      "How it ended on a pool, or a tab, that is not the one shown is heard and never drawn " +
+      "(#10265): the pool's line says it, and the pool's own Notice is the way on",
   },
   "phone/AskPage.tsx": {
     count: 7,
@@ -894,7 +897,7 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 3,
     why:
       ACTION +
-      ". A pool's profiles refusing (#2049), in the core's words: its Ask again is the way on;" +
+      ". A pool's profiles refusing (#2049), in the core's words: its Check sign-ins again is the way on;" +
       " what adding or removing one of them said (#4047), beside the buttons that did it; and" +
       " what a profile's Sign out said (#4043), beside its line",
   },
@@ -962,6 +965,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why:
       "the needs-you hand's new count, said aloud while Settings covers the question band " +
       "(#10000, spec #9987 story 44): heard and never drawn; its way out is the hand",
+  },
+  "ui/popover/WindowNote.tsx": {
+    count: 1,
+    why:
+      "that Settings, asked for from a tab window, waits for the dialog or menu open over the " +
+      "window (#10250): it goes as that closes, which is its way out",
   },
   "settings/SettingsTab.tsx": {
     count: 1,

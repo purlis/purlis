@@ -197,6 +197,19 @@ struct Inner {
     refused_moves: Vec<(u32, StartChoice)>,
     /// The pools the person let a chat's dispatches run on, while the chat runs (#9677).
     chat_pools: Vec<ChatPool>,
+    /// The starts that go on behind their command's answer (#10245).
+    behind: Vec<Behind>,
+}
+
+/// **A start that goes on behind its command's answer** (`crate::handoff`, #10245): nothing to
+/// answer in the window, and in the project's record, so a restart tells its chat it was lost.
+#[derive(Debug, Clone)]
+struct Behind {
+    id: u32,
+    /// The asking chat, by its number now.
+    session: u32,
+    task: String,
+    pool: Option<String>,
 }
 
 /// **A pool a chat's dispatches may run on** (#9677), while the chat runs.
@@ -210,6 +223,18 @@ struct ChatPool {
     /// The chat it was let for, by its number then: its rule's grant names it, and a restart
     /// carries it on (#9922 review).
     kept_for: u32,
+}
+
+/// One pool a chat's dispatches were let use, as Settings lists it (#9694).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatPoolLet {
+    /// The chat, by its number now.
+    pub chat: u32,
+    pub pool: String,
+    /// What [`RunnerDispatches::forget_kept`] takes it away by.
+    pub grant: String,
+    /// Whether the pool was removed since, so it lets nothing.
+    pub gone: bool,
 }
 
 impl Inner {
@@ -376,6 +401,21 @@ impl RunnerDispatches {
         }
     }
 
+    /// **Every pool the person let a chat's dispatches use** (#9694), in the order they were
+    /// let: what Settings lists beside the personas' own grants.
+    pub fn chat_pools(&self) -> Vec<ChatPoolLet> {
+        self.lock()
+            .chat_pools
+            .iter()
+            .map(|one| ChatPoolLet {
+                chat: one.chat,
+                pool: one.pool.clone(),
+                grant: chat_keep_id(one.kept_for, &one.pool),
+                gone: one.born != pools_gone(&one.pool),
+            })
+            .collect()
+    }
+
     /// **Undo of a rule a kept Approve made for its chat** (#9922): the chat's dispatches to that
     /// pool wait on the person again, under whatever number a restart gave it. Whether anything
     /// was taken away: false for a grant that names no chat's keep (one for a persona is
@@ -443,6 +483,27 @@ impl RunnerDispatches {
         lost
     }
 
+    /// **The start of `wanted`, on `pool` where it runs on one, goes on behind its command's
+    /// answer** (#10245): in the project's record until [`Self::start_over`] is given the id
+    /// answered here.
+    pub(crate) fn starts_behind(&self, wanted: &Wanted, pool: Option<String>) -> u32 {
+        let mut inner = self.lock();
+        inner.next = inner.next.wrapping_add(1).max(1);
+        let id = inner.next;
+        inner.behind.push(Behind {
+            id,
+            session: wanted.chat,
+            task: wanted.shown().unwrap_or_default(),
+            pool,
+        });
+        id
+    }
+
+    /// The start [`Self::starts_behind`] answered `id` for is over, and its chat was told.
+    pub(crate) fn start_over(&self, id: u32) {
+        self.lock().behind.retain(|one| one.id != id);
+    }
+
     /// Every dispatch held, oldest first.
     pub fn every(&self) -> Vec<HeldDispatch> {
         self.lock().held.clone()
@@ -499,6 +560,11 @@ impl RunnerDispatches {
     /// doesn't ask them again.
     pub fn followed(&self, session: u32, started: u32) {
         let mut inner = self.lock();
+        for one in &mut inner.behind {
+            if one.session == session {
+                one.session = started;
+            }
+        }
         let carried: Vec<StartChoice> = inner
             .refused_moves
             .iter()
@@ -536,6 +602,7 @@ impl RunnerDispatches {
     pub fn forget(&self, session: u32) -> Vec<String> {
         let mut inner = self.lock();
         inner.held.retain(|one| one.session != session);
+        inner.behind.retain(|one| one.session != session);
         inner.refused_moves.retain(|(chat, _)| *chat != session);
         let (gone, kept): (Vec<ChatPool>, Vec<ChatPool>) = std::mem::take(&mut inner.chat_pools)
             .into_iter()
@@ -599,6 +666,12 @@ impl Drop for Locked<'_> {
                     one.starting.is_some(),
                 )
             })
+            .chain(
+                self.inner
+                    .behind
+                    .iter()
+                    .map(|one| (one.session, one.task.clone(), one.pool.clone(), true)),
+            )
             .collect();
         record.keep(&now);
     }
@@ -790,6 +863,17 @@ const CHAT_KEEP: &str = "pool-chat";
 /// The grant a rule made by Approve kept for chat `session` names.
 pub(crate) fn chat_keep_id(session: u32, pool: &str) -> String {
     format!("{CHAT_KEEP}\u{1f}{session}\u{1f}{pool}")
+}
+
+/// Whether `grant` is one for a dispatch that names a pool: a chat's keep, or a persona's
+/// ([`crate::dispatchgrants::pool_grant_id`]).
+pub(crate) fn is_pool_grant(grant: &str) -> bool {
+    is_chat_keep(grant) || grant.starts_with("pool\u{1f}")
+}
+
+/// Whether `grant` names a chat's keep ([`chat_keep_id`]).
+pub(crate) fn is_chat_keep(grant: &str) -> bool {
+    chat_keep_of(grant).is_some()
 }
 
 /// The chat and pool a [`chat_keep_id`] names, or none for any other grant.
@@ -1286,7 +1370,9 @@ fn started(
         let watch = watched(held, &one.wanted, start);
         // Its limits kept as data, so a stop names the one change that lets it start (#9928).
         let (said, _) = purlis_core::poollimits::attempt(|| {
-            crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+            crate::hostedsessions::waits_on_a_busy_runner(|| {
+                crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+            })
         });
         (said, watch.is_none_or(crate::startnotes::Watch::finished))
     };
@@ -1331,7 +1417,7 @@ fn watched(
 
 /// **The pool `wanted` starts on**, where it starts on one: the one it names, else where its
 /// workspace's levels put its chats. `None` for this machine, or levels that can't be read.
-fn starts_on(held: &Held, wanted: &crate::handoff::Wanted) -> Option<String> {
+pub(crate) fn starts_on(held: &Held, wanted: &crate::handoff::Wanted) -> Option<String> {
     match &wanted.runs_on {
         Some(StartChoice::Pool(pool)) => return Some(pool.clone()),
         Some(StartChoice::ThisMachine) => return None,

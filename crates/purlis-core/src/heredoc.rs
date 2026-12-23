@@ -1909,12 +1909,13 @@ pub fn as_a_shell_joins(script: &str) -> String {
     let hashes = Hashes::of(&chars);
     let mut out = String::with_capacity(script.len());
     let mut open: Option<char> = None;
-    let mut comment = false;
+    // Where the comment the walk is in ends.
+    let mut comment_to = 0;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        if comment {
-            comment = c != '\n';
+        if i < comment_to {
+            // A comment's text, as written.
         } else if open == Some('\'') {
             if c == '\'' {
                 open = None;
@@ -1940,7 +1941,7 @@ pub fn as_a_shell_joins(script: &str) -> String {
         } else if c == '\'' || c == '"' {
             open = Some(c);
         } else if c == '#' && hashes.begins_a_comment(&chars, i) {
-            comment = true;
+            comment_to = hashes.comment_end(&chars, i);
         }
         out.push(c);
         i += 1;
@@ -1958,8 +1959,9 @@ fn continues_onto_the_next(line: &str) -> bool {
 /// The offset of the `#` that begins an unquoted comment on `line`, or `-1` — `_comment_index`.
 ///
 /// Read off the quote map so a `#` inside quotes (`grep '#'`) or in a substitution is not one, and
-/// required at a WORD START so `a#b` is not. A comment runs to the end of the line, so a trailing
-/// backslash after this index is inside the comment and splices nothing — the fact
+/// required at a WORD START so `a#b` is not. One in a backtick's body ends at the backtick that
+/// closes it, and is not one of these (#10224). A comment runs to the end of the line, so a
+/// trailing backslash after this index is inside the comment and splices nothing: the fact
 /// [`heredoc_layout`] needs to stop folding a comment line into the next.
 pub fn comment_index(line: &Line) -> isize {
     let hashes = Hashes::of(&line.chars);
@@ -1968,6 +1970,7 @@ pub fn comment_index(line: &Line) -> isize {
             && !line.quoted(i)
             && (i == 0 || !line.quoted(i - 1))
             && hashes.begins_a_comment(&line.chars, i)
+            && line.chars.get(hashes.comment_end(&line.chars, i)) != Some(&'`')
         {
             return i as isize;
         }
@@ -2205,10 +2208,8 @@ impl SubstitutionContext {
                 }
                 i = k;
             } else if self.comments && c == '#' && hashes.begins_a_comment(chars, i) {
-                // A comment, to the end of the line.
-                while i + 1 < n && chars[i + 1] != '\n' {
-                    i += 1;
-                }
+                // A comment, to the last character of it.
+                i = hashes.comment_end(chars, i) - 1;
             } else if c == '"' {
                 self.push(Frame::DoubleQuoted);
             } else if c == '(' && opens_process_substitution(chars, i) {
@@ -2677,15 +2678,16 @@ pub struct LayoutLine {
 }
 
 /// A verdict asks every guard for the layout of the same command, each reading it afresh: the
-/// layout is a function of the text alone, so the last few are kept, with whether the walk met a
-/// string nested too deep, which a hit reports again as a fresh walk would.
+/// layout is a function of the text alone, so the last few are kept, with why the walk did not read
+/// the text whole, if it did not ([`shellseg::Unread`]), which a hit reports again as a fresh walk
+/// would.
 /// Each is kept with the reading it was read on ([`shellseg::reading_now`]), and with what the
 /// walk met that is read twice ([`shellseg::Met`]), which a hit reports again too.
 type Recent = std::collections::VecDeque<(
     String,
     shellseg::ReadingNow,
     Vec<LayoutLine>,
-    bool,
+    Option<shellseg::Unread>,
     shellseg::Met,
 )>;
 
@@ -2739,27 +2741,22 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
             .borrow()
             .iter()
             .find(|(text, read, ..)| text == cmd && *read == reading)
-            .map(|(_, _, layout, too_deep, met)| (layout.clone(), *too_deep, *met))
+            .map(|(_, _, layout, unread, met)| (layout.clone(), *unread, *met))
     });
-    if let Some((layout, too_deep, met)) = hit {
-        if too_deep {
-            shellseg::met_a_string_too_deep();
-        }
+    if let Some((layout, unread, met)) = hit {
+        shellseg::report_unread(unread);
         met.report();
         return layout;
     }
     shellseg::read_cold(shellseg::Memo::Layout, cmd, reading);
-    let ((layout, too_deep), met) =
-        shellseg::met_within(|| shellseg::too_deep_within(|| layout_of(cmd)));
-    if too_deep {
-        shellseg::met_a_string_too_deep();
-    }
+    let ((layout, unread), met) =
+        shellseg::met_within(|| shellseg::unread_within(|| layout_of(cmd)));
     RECENT.with(|recent| {
         let mut recent = recent.borrow_mut();
         if recent.len() == KEPT {
             recent.pop_back();
         }
-        recent.push_front((cmd.to_owned(), reading, layout.clone(), too_deep, met));
+        recent.push_front((cmd.to_owned(), reading, layout.clone(), unread, met));
     });
     layout
 }
@@ -3152,6 +3149,16 @@ fn walked_layout_of(cmd: &str) -> Vec<LayoutLine> {
                             && by_a_shell.get(&k) == Some(&true))
                 }),
             });
+        }
+    }
+    // A body only a program of another language runs is read as commands on the readings before
+    // the one that takes each `#` in doubt for text (#9844). No shell reads its `#`s, and most
+    // would be in doubt there (`f(  # so`), so on that one it is the data it is to a shell. What
+    // the shell expands in it first stays.
+    if shellseg::hashes_read_as_text() {
+        for line in layout.iter_mut().filter(|line| line.foreign) {
+            line.drop = !line.expands;
+            (line.executed, line.fed) = (false, false);
         }
     }
     layout
@@ -3597,10 +3604,8 @@ fn quote_left_open(text: &str) -> Option<char> {
                 '\\' => i += 1,
                 '\'' | '"' => open = Some(c),
                 '#' if hashes.begins_a_comment(&chars, i) => {
-                    // A comment, to the end of its line.
-                    while i < chars.len() && chars[i] != '\n' {
-                        i += 1;
-                    }
+                    // The newline or the backtick that ends it is no quote.
+                    i = hashes.comment_end(&chars, i);
                 }
                 _ => {}
             },
@@ -5145,7 +5150,7 @@ mod tests {
                     text.clone(),
                     shellseg::reading_now(),
                     layout_of(&text),
-                    true,
+                    Some(shellseg::Unread::TooDeep),
                     shellseg::Met::default(),
                 ));
             });
@@ -5154,6 +5159,37 @@ mod tests {
             assert!(too_deep, "a hit on a too-deep reading reports it");
             let (_, too_deep) = through_the_memo(&text);
             assert!(too_deep, "and every time after");
+        }
+
+        /// A hit reports a word split inside a `${…}` as the walk did, so the text is judged on
+        /// both readings of it each time.
+        #[test]
+        fn a_long_text_with_a_word_split_in_its_braces_is_read_both_ways_each_time() {
+            forget_everything();
+            let text = padded("cat <<'EOF'\nx\nEOF\necho ${x:-a b}");
+            assert!(text.len() >= 1024);
+            for round in 0..3 {
+                let mut readings = 0;
+                let _: Option<()> = shellseg::on_either_reading(|| {
+                    readings += 1;
+                    let _ = heredoc_layout(&text);
+                    None
+                });
+                assert_eq!(readings, 2, "round {round}");
+            }
+        }
+
+        /// A hit says why the text was not read whole as the walk did: a part with no end found
+        /// for certain is not a nesting too deep.
+        #[test]
+        fn a_long_text_with_no_certain_end_is_reported_as_one_each_time() {
+            forget_everything();
+            let text = padded("cat <<'EOF'\nx\nEOF\necho ${x:-$(true) # a}");
+            assert!(text.len() >= 1024);
+            for round in 0..3 {
+                let (_, unread) = shellseg::unread_within(|| heredoc_layout(&text));
+                assert_eq!(unread, Some(shellseg::Unread::NoEnd), "round {round}");
+            }
         }
 
         #[test]
@@ -5212,10 +5248,8 @@ mod tests {
         fn reported(
             lay: impl FnOnce() -> Vec<LayoutLine>,
         ) -> (Vec<LayoutLine>, Option<shellseg::Unread>, bool, bool) {
-            let (((layout, unread), met), split) = shellseg::split_in_braces_within(|| {
-                shellseg::met_within(|| shellseg::unread_within(lay))
-            });
-            (layout, unread, met.a_case, split)
+            let ((layout, unread), met) = shellseg::met_within(|| shellseg::unread_within(lay));
+            (layout, unread, met.a_case, met.split)
         }
 
         proptest! {

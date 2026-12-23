@@ -69,7 +69,7 @@ fn of_value(value: &toml::Value, file: &str) -> Result<u64, String> {
 }
 
 /// **The cap a grade in the project at `root` is held to**: this machine's, where it is set and
-/// reads, else [`DEFAULT`]. A value that does not read is the default, and the Settings tab says
+/// reads, else [`DEFAULT`]. A value that does not read is the default, and Settings says
 /// why ([`keyed`]).
 pub fn token_cap(root: &Path) -> Cap {
     let default = Cap {

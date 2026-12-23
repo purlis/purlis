@@ -76,7 +76,7 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, GLOBAL);
 });
 
-/** A Settings tab whose level switcher changes its level, as the window's tabs do. */
+/** Settings, whose level switcher changes its level, as the window's does. */
 function Tab({ at = "you", plane }: { at?: Level; plane?: string }) {
   const [level, setLevel] = useState<Level>(at);
   return <SettingsTab plane={plane as never} level={level} onLevelChange={setLevel} />;

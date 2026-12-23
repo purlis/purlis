@@ -27,7 +27,7 @@ import { chooseInRow, offeredInRow, unfold } from "./rowMenu.testkit";
 
 /**
  * **What the old Project settings page held, at the Project level** (SE-19, #1169): the page
- * (charter-app#252) is retired, and these are its tests carried over to the Settings tab — what
+ * (charter-app#252) is retired, and these are its tests carried over to Settings — what
  * each group says of the files and of what is in force, and the keys a change writes. The
  * Extensions (charter-app#253), Theme (#273), Plane and Repos (#300), left-out Local (#319) and
  * sandbox (ADR 0067 §7) behaviour each page held is held here, on the groups V89h put them in.

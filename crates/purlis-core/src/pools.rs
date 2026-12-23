@@ -1024,7 +1024,25 @@ pub fn pools_run_on(
 /// Refused, with nothing changed, for a pool of a team's own image, which is never moved, and
 /// for an `image` that is not purlis's own. What fails takes back the runner this made; the
 /// pool and its runner stay as they were.
+///
+/// `image` is the runner image, so a pool that builds code is refused ([`follow_as`]).
 pub fn follow(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+) -> Result<Option<Kept>, Refused> {
+    let kind = crate::runnerimage::Kind::Runner;
+    follow_as(kind, config_root, docker, name, image, desktop)
+}
+
+/// [`follow`], to the image of `kind`, `image` (#9610). **Refused where the pool is not of `kind`
+/// once this has the lock** (#10241): the caller chose `image` by the kind it read earlier, and the
+/// person may have changed the pool's kind since. Moved all the same, a pool said to build code
+/// would start its chats on the image with no tools.
+pub fn follow_as(
+    kind: crate::runnerimage::Kind,
     config_root: &Path,
     docker: &Docker,
     name: &str,
@@ -1035,7 +1053,7 @@ pub fn follow(
         config_root,
         docker,
         name,
-        image,
+        To::Same(kind, image),
         desktop,
         &crate::dockerpool::remade_name,
         &|kept: &Kept, profile: &str| stands_on(docker, kept, profile),
@@ -1049,6 +1067,19 @@ pub fn follow(
 /// another contract, or none, is moved as [`follow`] moves it. The person's own press moves a
 /// pool whatever its runner says ([`follow`]).
 pub fn follow_when_needed(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+) -> Result<Option<Kept>, Refused> {
+    let kind = crate::runnerimage::Kind::Runner;
+    follow_when_needed_as(kind, config_root, docker, name, image, desktop)
+}
+
+/// [`follow_when_needed`], to the image of `kind`, `image`, as [`follow_as`] moves a pool.
+pub fn follow_when_needed_as(
+    kind: crate::runnerimage::Kind,
     config_root: &Path,
     docker: &Docker,
     name: &str,
@@ -1069,14 +1100,15 @@ pub fn follow_when_needed(
     if keeps {
         return Ok(None);
     }
-    follow(config_root, docker, name, image, desktop)
+    follow_as(kind, config_root, docker, name, image, desktop)
 }
 
 /// **Moves the pool `name` to the image of `kind`, `image`, as the person changed it** (#9610):
 /// a runner of `image` is made beside the pool's as [`follow`] makes one, whatever the old
 /// runner's contract says, since the two kinds keep the same one; the old runner drains as it does
-/// after an update. Only once the new runner is kept does the pool say it is of `kind`, so a
-/// change that fails leaves the pool as it was. The runner kept, or `None` where the pool is of
+/// after an update. The pool says it is of `kind` in the same write that keeps the new runner
+/// ([`runners::succeed_as_locked`]), so a change that fails leaves the pool as it was, and nothing
+/// reads the new image with the old kind (#10241). The runner kept, or `None` where the pool is of
 /// `image` already.
 pub fn change_kind(
     config_root: &Path,
@@ -1086,9 +1118,15 @@ pub fn change_kind(
     image: &crate::dockerpool::Image,
     desktop: &Pinned,
 ) -> Result<Option<Kept>, Refused> {
-    let kept = follow(config_root, docker, name, image, desktop)?;
-    runners::set_pool_image_kind(config_root, name, kind)?;
-    Ok(kept)
+    follow_with(
+        config_root,
+        docker,
+        name,
+        To::Changed(kind, image),
+        desktop,
+        &crate::dockerpool::remade_name,
+        &|kept: &Kept, profile: &str| stands_on(docker, kept, profile),
+    )
 }
 
 /// Where a profile stands on a runner, as its own harness says, fetching nothing there; `None`
@@ -1173,24 +1211,45 @@ fn noted_sign_ins(
     kept
 }
 
-/// [`follow`], a name for the new runner drawn by `draw` where its own is taken
-/// ([`runners::name_for_a_new_runner`]), and `stands` asked where each profile stands on the old
-/// one.
+/// What [`follow_with`] moves a pool to.
+#[derive(Clone, Copy)]
+enum To<'a> {
+    /// A newer image of the kind the pool is of already, which it has to be of still.
+    Same(crate::runnerimage::Kind, &'a crate::dockerpool::Image),
+    /// The image of this kind, whichever the pool is of: the pool is of it from then on.
+    Changed(crate::runnerimage::Kind, &'a crate::dockerpool::Image),
+}
+
+/// [`follow_as`] or [`change_kind`], as `to` says, a name for the new runner drawn by `draw` where
+/// its own is taken ([`runners::name_for_a_new_runner`]), and `stands` asked where each profile
+/// stands on the old one.
 fn follow_with(
     config_root: &Path,
     docker: &Docker,
     name: &str,
-    image: &crate::dockerpool::Image,
+    to: To<'_>,
     desktop: &Pinned,
     draw: &runners::Draw<'_>,
     stands: &Stands<'_>,
 ) -> Result<Option<Kept>, Refused> {
+    let (To::Same(kind, image) | To::Changed(kind, image)) = to;
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
         .find(|pool| pool.name() == name)
         .ok_or_else(|| Refused::Other(format!("no pool named {name} is on this machine")))?;
+    if matches!(to, To::Same(..)) && pool.image_kind() != kind {
+        let now = match pool.image_kind() {
+            crate::runnerimage::Kind::Runner => "runs chats and no longer builds code",
+            crate::runnerimage::Kind::DevLane => "builds code",
+        };
+        return Err(Refused::Other(format!(
+            "pool {name} {now}, so purlis did not move it to the {}",
+            kind.said()
+        )));
+    }
     if pool.image() == image {
+        runners::set_pool_image_kind_locked(config_root, name, kind, &locked)?;
         return Ok(None);
     }
     if !pool.image().is_purlis_own() || !image.is_purlis_own() {
@@ -1235,7 +1294,15 @@ fn follow_with(
         .pair(&made, desktop)
         .map_err(|why| Refused::Other(why.0))
         .and_then(|answered| {
-            runners::succeed_locked(config_root, name, &made, &answered, desktop, &locked)
+            runners::succeed_as_locked(
+                Some(kind),
+                config_root,
+                name,
+                &made,
+                &answered,
+                desktop,
+                &locked,
+            )
         })
         .map(|kept| noted_where_made(config_root, docker, kept, &locked))
         .map(|kept| noted_sign_ins(config_root, kept, signed_in, &locked))
