@@ -1953,7 +1953,11 @@ pub(crate) async fn vault_entries(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
 ) -> Result<Vec<crate::secretasks::EntriesOf>, String> {
-    blocking(ctx_of(&planes, &plane)?, entries).await
+    let ctx = ctx_of(&planes, &plane)?;
+    crate::answer("vault_entries", "listing the vaults' entries", move || {
+        entries(&ctx)
+    })
+    .await
 }
 
 /// One vault's secrets: names, size bands and when each was written. Never a value.
