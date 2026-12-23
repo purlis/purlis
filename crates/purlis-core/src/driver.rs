@@ -6,8 +6,8 @@
 //! reached. What runs in the place, and all that holds it, is above: sessions, the sandbox
 //! policy, the push gate and the window know a place and the link to it, never its driver.
 //!
-//! - **Two drivers today**: [`OnDocker`], Docker on this machine or another, and [`OnACluster`],
-//!   a team's cluster. Each runs what the pools always ran ([`crate::pools`]).
+//! - **Three drivers today**: [`OnDocker`], Docker on this machine or another; [`OnACluster`], a
+//!   team's cluster; and [`OnSshHost`], a machine reached over SSH, with no container.
 //! - **A place is reached through a command** ([`Attachment`], ADR 0078 §2), its standard input
 //!   and output the link's bytes. The link's own keys say who is at the other end, so a driver
 //!   gives reachability and never identity.
@@ -17,7 +17,7 @@
 //! - **A driver reads the pool as it is kept now** (`runners.json`) at each call, and finds its
 //!   program (`docker`, `kubectl`) only where a call needs it ([`Here`]).
 //!
-//! A driver is done when it passes the conformance suite, which runs on Docker today
+//! A driver is done when it passes the conformance suite, which runs on Docker and on an SSH host
 //! (`tests/it/every_driver_passes_one_conformance_suite.rs`): the cluster has no rig there yet.
 
 use std::path::{Path, PathBuf};
@@ -28,16 +28,18 @@ use purlis_session_protocol::hostlink::{BeforeEachChecked, Pinned, Prepare};
 
 use crate::clusterpool::Kubectl;
 use crate::dockerpool::{Docker, Image};
-use crate::runners::{self, ClusterKept, ClusterPool, FreshOf, Kept, Refused};
+use crate::runners::{self, ClusterKept, ClusterPool, FreshOf, HostKept, Kept, Refused};
 
 mod cluster;
 mod docker;
+mod ssh_host;
 
 pub use cluster::{OnACluster, a_cluster_runner_runs, not_checked};
 pub use docker::{
     CHECK_WITHIN, OnDocker, a_remote_docker_runner_runs, checked_or_woken, hours_seen,
     not_checked_as,
 };
+pub use ssh_host::{Asset, FindAsset, OnSshHost};
 
 /// **One pool's machine, and the places chats have on it.** Every call may wait on the machine,
 /// so none is made on a thread that draws.
@@ -122,6 +124,16 @@ impl Place {
             runner: kept.runner_name(),
             pinned: kept.pinned.clone(),
             chat: kept.chat.clone(),
+        }
+    }
+
+    /// The place on the native SSH host's runner `kept`, called by its pool's name.
+    pub fn on_ssh_host(kept: &HostKept) -> Place {
+        Place {
+            pool: kept.name.clone(),
+            runner: kept.name.clone(),
+            pinned: kept.pinned.clone(),
+            chat: None,
         }
     }
 
@@ -216,6 +228,18 @@ pub fn reach(here: &Here, name: &str) -> Result<(Box<dyn Driver>, Place), String
         let place = Place::on_a_cluster(&kept);
         return Ok((Box::new(OnACluster::of(here.clone(), pool.name())), place));
     }
+    let (pool, runner) = name.split_once('/').unwrap_or((name, name));
+    if let Some((_, kept)) =
+        runners::host_runner_for(&here.config, pool).map_err(|why| why.to_string())?
+    {
+        if runner != kept.name {
+            return Err(format!(
+                "pool {pool} has no runner {runner} on this machine, so nothing was reached"
+            ));
+        }
+        let place = Place::on_ssh_host(&kept);
+        return Ok((Box::new(OnSshHost::of(here.clone(), pool)), place));
+    }
     let (kept, _) = runners::reachable(&here.config, name).map_err(|why| why.to_string())?;
     let place = Place::on_docker(&kept);
     Ok((Box::new(OnDocker::of(here.clone(), &place.pool)), place))
@@ -240,7 +264,11 @@ pub fn every(here: &Here) -> Result<Vec<Box<dyn Driver>>, Refused> {
         })
         .into_iter()
         .map(|pool| Box::new(OnACluster::of(here.clone(), pool.name())) as Box<dyn Driver>);
-    Ok(docker.chain(clusters).collect())
+    let hosts = runners::host_pools(&here.config)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|pool| Box::new(OnSshHost::of(here.clone(), pool.name())) as Box<dyn Driver>);
+    Ok(docker.chain(clusters).chain(hosts).collect())
 }
 
 /// **The cluster runner a link that names `name` reaches** (#3292): the runner of the cluster

@@ -727,6 +727,19 @@ fn ran_ok(reach: &Reach, ran: sshroute::Ran) -> Result<String, Refused> {
     }
 }
 
+/// **What `command` printed there**, run through the pinned route with `input` on its standard
+/// input, within `within`: refused, with what it said, where it did not succeed.
+#[cfg(unix)]
+pub(crate) fn run_ok_there(
+    reach: &Reach,
+    command: String,
+    input: Option<&[u8]>,
+    within: Duration,
+) -> Result<String, Refused> {
+    let ran = run_there(reach, command, input, 64 * 1024, within)?;
+    ran_ok(reach, ran)
+}
+
 /// **The probe run on the runner through `reach`**, and what it found.
 pub fn probe(reach: &Reach) -> Result<Probed, Refused> {
     let ran = run_there(
@@ -967,4 +980,4 @@ pub fn host_folder_of(daemon_folder: &Path, version: &str) -> PathBuf {
 pub mod prune;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

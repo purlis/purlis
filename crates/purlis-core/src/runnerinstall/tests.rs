@@ -36,6 +36,13 @@ impl Key {
     }
 }
 
+/// `bytes` signed as `version`'s asset for `target` with a key of the test's own, and verified.
+pub(crate) fn verified_for_a_test(bytes: &[u8], version: &str, target: Target) -> Verified {
+    let key = Key::new();
+    let signature = key.sign(bytes, version, &asset_name(version, target));
+    verify(&key.public(), bytes, &signature, version, target).unwrap()
+}
+
 const BYTES: &[u8] = b"\x7fELF a runner's purlis";
 
 #[test]
