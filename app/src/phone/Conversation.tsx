@@ -44,11 +44,15 @@ const TASK_ENDED: Readonly<Record<string, string>> = {
 const olderSaid: Record<NotRead, string> = {
   failed: "Earlier messages couldn't be read: your computer didn't answer. Try again.",
   withheld: "Earlier messages can't be shown on a phone. Open the chat on your computer.",
+  ended:
+    "Earlier messages can't be read now that this chat has ended. Open it on your computer to read them.",
 };
 
 const newerSaid: Record<NotRead, string> = {
   failed: "Newer messages couldn't be read: your computer didn't answer.",
   withheld: "Newer messages can't be shown on a phone. Open the chat on your computer.",
+  ended:
+    "This chat has ended, so its newest messages may be missing here. Open it on your computer to read them.",
 };
 
 /** How long ago an entry was, as its line says it. */
@@ -215,7 +219,7 @@ function drawn({ at, kind }: Entry, around: Around): Drawn | undefined {
   if ("task" in kind) return taskDrawn(kind.task, around);
   if ("withheld" in kind)
     return note(
-      "Not shown on a phone.",
+      "Not shown on a phone",
       `${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`,
     );
   return undefined;
@@ -321,13 +325,26 @@ export function Conversation({
   const { shown } = around;
   if (talk.is === "reading") return <BeingRead what="conversation" />;
   if (talk.is === "failed") return <NotAnswered what="conversation" onAgain={onAgain} />;
+  if (talk.is === "ended")
+    return (
+      <EmptyState
+        role="status"
+        variant="panel"
+        headline="This chat has ended"
+        body="A phone can read a chat only while it runs. Open it on your computer to read it."
+      />
+    );
   if (talk.is === "withheld") return <OnTheComputer what="conversation" tooLarge={talk.tooLarge} />;
   const { entries, earlier, fromStart, older, newer } = talk;
-  const olderNotRead = older === "failed" || older === "withheld" ? older : undefined;
+  const olderNotRead = older === "reading" ? undefined : older;
   return (
     <div ref={list} className="phone-talk">
       {earlier !== undefined ? (
-        <Button size="touch" aria-disabled={older === "reading" || undefined} onPress={onOlder}>
+        <Button
+          size="touch"
+          aria-disabled={older === "reading" || older === "ended" || undefined}
+          onPress={onOlder}
+        >
           {older === "reading" ? "Reading earlier messages…" : "Show earlier messages"}
         </Button>
       ) : fromStart ? (

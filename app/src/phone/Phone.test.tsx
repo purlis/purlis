@@ -831,7 +831,7 @@ describe("what a chat made", () => {
         ? Promise.reject(new Error("lost"))
         : Promise.resolve({ masked: true, shown: { entries: [], from_start: true } });
     const { user } = phone({ shown: SHOWN, home: { conversation } });
-    await openChat(user, /^Footer links/);
+    await openChat(user, /^Order page/);
     await screen.findByText("The conversation couldn't be read");
     isLost = false;
     await user.click(button("Try again"));
