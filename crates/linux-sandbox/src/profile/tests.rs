@@ -501,6 +501,38 @@ fn a_socket_pattern_that_does_not_compile_is_refused_never_allowed() {
     assert!(why.to_string().contains("the socket pattern"), "{why}");
 }
 
+/// #10320: a folder is moved whole, so a move across the edge of where a held name may be written
+/// would carry the name past its rule.
+#[test]
+fn a_folder_moves_only_between_places_that_hold_the_same_names() {
+    let profile = read(
+        "(version 1)\n(deny default)\n(allow file-write* (subpath \"/w\") (subpath \"/c\"))\n\
+         (deny file-write* (regex \"^/w/(.*/)?\\\\.vscode(/.*)?$\"))\n\
+         (deny file-write* file-link (require-all (regex \"^/c/(.*/)?\\\\.vscode(/.*)?$\") (require-not (subpath \"/c/src\"))))\n\
+         (deny file-write* (require-all (subpath \"/h\") (require-not (subpath \"/h/packages\"))))\n",
+    );
+    assert!(profile.allows(&write("/c/src/a/.vscode/tasks.json")));
+    assert!(!profile.allows(&write("/c/a/.vscode/tasks.json")));
+    let moves = |from: &str, to: &str| profile.moves_a_folder(Path::new(from), Path::new(to));
+    for (from, to) in [
+        ("/c/src/a", "/w/a"),
+        ("/w/a", "/c/src/a"),
+        ("/c/src/a", "/c/a"),
+        ("/c/src", "/c/aside"),
+    ] {
+        assert!(!moves(from, to), "{from} to {to}");
+    }
+    for (from, to) in [
+        ("/c/src/a", "/c/src/b"),
+        ("/w/a", "/w/b"),
+        ("/c/a", "/c/src-beside"),
+        // A rule on a whole folder, and not on a name at any depth, is no such edge.
+        ("/h/packages/a", "/w/a"),
+    ] {
+        assert!(moves(from, to), "{from} to {to}");
+    }
+}
+
 /// #7352: Codex's profile allows `file-lock` on its state stores for SQLite under Seatbelt. A
 /// Linux lock needs nothing beyond opening the file, so the rule reads and grants no path.
 #[test]

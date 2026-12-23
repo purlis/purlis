@@ -425,14 +425,27 @@ fn a_claude_code_chat_on_a_runner_unpacks_a_crate_that_ships_editor_settings() {
         unpacks(&caches.join("cargo/git/checkouts/editor-crate-0123456789abcdef")),
         unpacks(&root.join("vendor")),
         unpacks(&branch),
+        // A project's folder sent there for the name and brought back does not bring it.
+        tries(&format!(
+            "mkdir '{0}/sub' && mv '{0}/sub' '{1}/sub' && mkdir '{1}/sub/.vscode'",
+            root.display(),
+            caches.join("cargo/registry/src").display()
+        )),
+        tries(&format!(
+            "mv '{}/sub' '{}/sub'",
+            caches.join("cargo/registry/src").display(),
+            root.display()
+        )),
     ]
     .join("; ");
     let said = under(&profile, &root, &script);
     assert_eq!(
         said.lines().collect::<Vec<_>>(),
-        ["yes", "yes", "no", "no"],
-        "cargo's registry sources, its git checkouts, the project and a branch folder"
+        ["yes", "yes", "no", "no", "yes", "no"],
+        "cargo's registry sources, its git checkouts, the project, a branch folder, and a folder \
+         sent to the cache and brought back"
     );
+    assert!(!root.join("sub/.vscode").exists());
     assert!(root.join("vendor/editor-crate-0.1.0").is_dir());
     assert!(!root.join("vendor/editor-crate-0.1.0/.vscode").exists());
     assert!(!branch.join("editor-crate-0.1.0/.vscode").exists());

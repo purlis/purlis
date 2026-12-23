@@ -5887,11 +5887,7 @@ fn the_toolchains_preset_gives_a_chat_its_projects_own_caches_and_only_with_it()
                 on.find(&pin) > on.find(&grant),
                 "{harness:?}: pinned before granted"
             );
-            // The later-code names stay denied at any depth inside each, but where cargo unpacks
-            // a crate ([`cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it`]).
-            if tree.starts_with(home.join("cargo")) {
-                continue;
-            }
+            // The later-code names stay denied at any depth inside each.
             let regex = format!(
                 "^{}/(.*/)?\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$",
                 seatbelt::escaped(&tree.display().to_string())
@@ -5914,13 +5910,16 @@ fn the_toolchains_preset_gives_a_chat_its_projects_own_caches_and_only_with_it()
 }
 
 /// #10320: a crate may ship a `.vscode`, an `.idea` or an `.envrc`, and a git dependency's checkout
-/// is a repository, so a chat purlis wraps (every chat on a runner) writes those names where cargo
-/// unpacks, and nowhere else: not in its project, a branch folder, its temp folder, the rest of
-/// cargo's home or another tool's cache. Judged as the Linux wrap judges the profile.
+/// is a repository, so a chat purlis wraps on Linux writes those names where cargo unpacks, and
+/// nowhere else: not in its project, a branch folder, its temp folder, the rest of cargo's home or
+/// another tool's cache. No folder is moved out of there into any of those, or back.
 #[test]
 fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
     use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
-    let machine = mac_with(&[]);
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
     let home = cache_home(&machine, StdPath::new(PROJECT));
     let shipped = [
         (".vscode", Kind::Directory),
@@ -5940,10 +5939,11 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
                 kind,
             })
         };
-        for unpacked in [
+        let crates = [
             "cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.9.1",
             "cargo/git/checkouts/a-crate-0123456789abcdef/89abcde",
-        ] {
+        ];
+        for unpacked in crates {
             for (name, kind) in shipped {
                 let path = home.join(unpacked).join(name);
                 assert!(makes(&path, kind), "{harness:?}: {}", path.display());
@@ -5969,6 +5969,16 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
             for (name, kind) in shipped {
                 let path = held.join(name);
                 assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+            for unpacked in crates {
+                let (inside, outside) = (home.join(unpacked), held.join("a-folder"));
+                assert!(
+                    !profile.moves_a_folder(&inside, &outside)
+                        && !profile.moves_a_folder(&outside, &inside),
+                    "{harness:?}: a folder moves between {} and {}",
+                    inside.display(),
+                    outside.display()
+                );
             }
         }
     }

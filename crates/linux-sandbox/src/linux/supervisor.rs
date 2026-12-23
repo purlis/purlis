@@ -628,6 +628,13 @@ impl Supervisor {
             }
         }
         self.judge(chat, &ops)?;
+        // Not across the edge of where a held name may be written (#10320). As between disks, so
+        // a tool copies instead, and each name it copies is judged.
+        if (kind == Kind::Directory || there == Some(Kind::Directory))
+            && !self.profile.moves_a_folder(&old, &new)
+        {
+            return Err(Errno::EXDEV);
+        }
         renameat2(
             &old_folder,
             old_name.as_os_str(),

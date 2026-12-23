@@ -113,8 +113,10 @@ pub const CARGO_TREES: [&str; 2] = ["registry", "git/checkouts"];
 
 /// Where in cargo's home cargo unpacks what others publish: a crate's sources, and a git
 /// dependency's checkout with its `.git`. Either may ship any name a program run later loads
-/// (`.vscode`, `.idea`, `.envrc`), so a wrap holds none of [`super::PLANTED`] there (#10320).
-/// What a chat writes there is already code its project's later sandboxed builds run.
+/// (`.vscode`, `.idea`, `.envrc`), so purlis's wrap on Linux holds none of [`super::PLANTED`]
+/// there (#10320). What a chat writes there is already code its project's later sandboxed builds
+/// run. On Linux alone: only there does the wrap keep a folder from being moved out whole, with
+/// the names it holds, into the chat's project.
 pub const CARGO_UNPACKED: [&str; 2] = ["registry/src", "git/checkouts"];
 
 /// cargo's git database: one bare repository per git dependency. A chat writes inside each one
@@ -147,6 +149,9 @@ pub struct CacheHome {
     /// Folders of bare repositories, of which a chat writes only what is inside each entry,
     /// never an entry, and never an entry's [`BARE_RUN`].
     pub bare: Vec<PathBuf>,
+    /// Folders in [`Self::trees`], or below one, where a wrap lets the later-code names be
+    /// written ([`CARGO_UNPACKED`]). None but on Linux.
+    pub unpacked: Vec<PathBuf>,
     /// Single files a chat writes.
     pub files: Vec<PathBuf>,
     /// The variables that point each tool at its folder.
@@ -213,12 +218,6 @@ impl CacheHome {
         out.extend(self.bare.iter().cloned());
         out.extend(self.files.iter().cloned());
         out
-    }
-
-    /// The folders cargo unpacks into ([`CARGO_UNPACKED`]).
-    pub fn unpacked(&self) -> Vec<PathBuf> {
-        let cargo = self.root.join("cargo");
-        CARGO_UNPACKED.iter().map(|dir| cargo.join(dir)).collect()
     }
 
     /// Takes out every link where purlis keeps a folder or file of this home, without following
@@ -406,6 +405,11 @@ pub fn home_of(machine: &Machine, root: &Path, denied: &Denied) -> Option<CacheH
             .map(|tool| base.join(tool.dir))
             .collect(),
         bare: vec![cargo.join(CARGO_GIT_DB)],
+        unpacked: if machine.os == super::Os::Linux {
+            CARGO_UNPACKED.iter().map(|dir| cargo.join(dir)).collect()
+        } else {
+            Vec::new()
+        },
         files: CARGO_FILES.iter().map(|file| cargo.join(file)).collect(),
         env: Vec::new(),
         cargo_config: {

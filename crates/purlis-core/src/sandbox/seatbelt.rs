@@ -83,7 +83,7 @@ pub struct Own {
     pub allow: Vec<String>,
     /// Directories it writes into, which get the later-code names denied at any depth too.
     pub roots: Vec<PathBuf>,
-    /// Folders in [`Self::roots`], or one of them, that hold none of the later-code names: where
+    /// Folders in [`Self::roots`], or below one, where the later-code names may be written: where
     /// cargo unpacks crates ([`super::caches::CARGO_UNPACKED`]).
     pub unpacked: Vec<PathBuf>,
     /// Whole rules, after every denial class.
@@ -342,19 +342,19 @@ pub fn planted_rules(root: &Path) -> Result<Vec<String>, &'static str> {
     planted_rules_but(root, &[])
 }
 
-/// [`planted_rules`], with every name written in each of `unpacked`: none of the rules where
-/// `root` is in one, and each rule leaving out the ones below `root`. Each by its own name, never
-/// where a link there points: a chat may write beside `registry/src`, and one it swapped for a
-/// link to its project would otherwise free every name in the project at the next start.
+/// [`planted_rules`], but every name may be written in each of `unpacked` that is `root` or below
+/// it. A rule names each one it leaves out, though it then hold nothing: the Linux wrap reads from
+/// it where no folder may be moved across
+/// ([`moves_a_folder`](purlis_linux_sandbox::profile::Profile::moves_a_folder)). Each by its own
+/// name, never where a link there points: a chat may write beside `registry/src`, and one it
+/// swapped for a link to its project would otherwise free every name in the project at the next
+/// start.
 pub fn planted_rules_but(root: &Path, unpacked: &[PathBuf]) -> Result<Vec<String>, &'static str> {
     let root = real(root);
     let unpacked: Vec<PathBuf> = unpacked
         .iter()
         .flat_map(|folder| super::kernel_names_itself(folder))
         .collect();
-    if unpacked.iter().any(|folder| root.starts_with(folder)) {
-        return Ok(Vec::new());
-    }
     let mut but = String::new();
     for folder in unpacked.iter().filter(|folder| folder.starts_with(&root)) {
         let folder = string(&folder.display().to_string())?;
@@ -424,7 +424,7 @@ pub fn widen(own: &mut Own, widened: &super::Widened) -> Result<(), &'static str
             own.allow.push(format!("(subpath {})", quote(tree)?));
             own.roots.push(tree.clone());
         }
-        own.unpacked.extend(caches.unpacked());
+        own.unpacked.extend(caches.unpacked.iter().cloned());
         for bare in &caches.bare {
             own.allow
                 .push(format!("(regex {})", string(&under(bare, "[^/]+/.+$"))?));
@@ -887,9 +887,7 @@ pub fn profile(
     }
     // On every directory the chat may write, so a protected name made in one cannot be moved
     // into another with its parent. But where cargo unpacks crates, which ship such names
-    // (#10320): a folder moved from there into a chat's own brings what it holds, and is told
-    // rather than refused ([`super::arrived`]), as every cache home's is on Claude Code's own
-    // sandbox (ADR 0067, amended 2026-11-05).
+    // (#10320): from there the Linux wrap moves no folder out.
     let mut roots = vec![cwd.to_path_buf(), tmp.to_path_buf()];
     roots.extend(own.roots.iter().cloned());
     for root in &roots {
