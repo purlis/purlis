@@ -154,3 +154,43 @@ fn revoking_a_chat_s_own_pool_grant_is_audited_first_and_the_chat_is_asked_again
     assert_eq!(revoked(&world, &persona_s), None);
     assert_eq!(world.audited().len(), 1);
 }
+
+/// **A revoke is recorded only where it takes something away** (#10286): the grant's chat may
+/// close, or another Revoke land, after the open chats were read.
+#[test]
+fn revoking_a_chat_s_pool_grant_that_went_since_the_chats_were_read_records_nothing() {
+    let world = World::new();
+    let dispatches = RunnerDispatches::default();
+    dispatches.let_chat_use(4, "builds");
+    dispatches.let_chat_use(5, "builds");
+    let chats = chats_of(&dispatches);
+    let revoked =
+        |id: &str| world.on(|ground| revoke_chat_pool(&dispatches, &chats, id, ground.audit));
+
+    dispatches.forget(4);
+    assert!(matches!(revoked(&chats[0].id), Some(Err(_))));
+    assert_eq!(world.audited(), [], "its chat closed first");
+
+    assert_eq!(revoked(&chats[1].id), Some(Ok(())));
+    assert!(matches!(revoked(&chats[1].id), Some(Err(_))));
+    assert_eq!(world.audited().len(), 1, "the second Revoke found it gone");
+}
+
+/// #10286: a revoke that was recorded never answers that it failed, though the chat closed while
+/// the event log wrote it.
+#[test]
+fn a_chat_closing_while_its_pool_grant_s_revoke_is_recorded_leaves_it_revoked() {
+    let dispatches = RunnerDispatches::default();
+    dispatches.let_chat_use(4, "builds");
+    let chats = chats_of(&dispatches);
+    let audit = |_: Option<u32>, _: &dispatchgrant::Audited<'_>| {
+        dispatches.forget(4);
+        Ok(())
+    };
+
+    assert_eq!(
+        revoke_chat_pool(&dispatches, &chats, &chats[0].id, &audit),
+        Some(Ok(()))
+    );
+    assert!(!dispatches.chat_may_use(4, "builds"));
+}

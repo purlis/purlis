@@ -3810,6 +3810,9 @@ export const commands = {
 	 *  shows (a plugin's is the plugin's, and refused, #3467): at the project's root on this machine alone (`charter.local.toml`), in a
 	 *  workspace in its own settings, as `purlis_core::harness_plugin::switch_in_the_studio` writes
 	 *  it. A chat started after it is handed the change.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10286).
 	 */
 	skillStudioSwitch: (plane: PlaneId, workspace: string | null, harness: HarnessKind, id: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("skill_studio_switch", { plane, workspace, harness, id, on })),
 	/**
@@ -4962,9 +4965,14 @@ export const commands = {
 	poolSetupPool: (name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { name })),
 	/**
 	 *  **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
-	 *  left unfinished; a pool such a setup made is offered on its own row in Pools.
+	 *  left unfinished; a pool such a setup made is offered on its own row in Pools. `on` is the
+	 *  machine Connect again starts it on (#6268), kept in the same press. Answers the setup it
+	 *  replaced, where anything was chosen in one, and tells every window (#9952).
 	 */
-	poolSetupAdd: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_add")),
+	poolSetupAdd: (on: {
+	route: string,
+	context: string | null,
+} | null) => typedError<PoolSetupAdded, string>(__TAURI_INVOKE("pool_setup_add", { on })),
 	/**
 	 *  **The command that does what the Pool step's button would do with `adding`**: See what this
 	 *  does, from the value the button sends (Q30). It reads nothing and changes nothing.
@@ -16901,6 +16909,14 @@ export type PoolSetupAction = {
 	url: string | null,
 };
 
+/**  **What Add a pool did** (#9952). */
+export type PoolSetupAdded = {
+	/**  The setup it replaced, where anything was chosen in one. */
+	left: PoolSetupLeft | null,
+	/**  Why the machine it was asked to start on was not kept. The new setup stands without it. */
+	unpicked: string | null,
+};
+
 /**  A CA, as Connect shows it to confirm (#6267). */
 export type PoolSetupCa = {
 	fingerprint: string,
@@ -17021,6 +17037,19 @@ export type PoolSetupForge = {
 export type PoolSetupKey = {
 	algorithm: string,
 	fingerprint: string,
+};
+
+/**
+ *  **The setup Add a pool replaced** (#9952): the pool it was on, which stays, or what was chosen
+ *  for one not made, which goes.
+ */
+export type PoolSetupLeft = {
+	/**  The pool it was on. None where it had made none, so nothing of it is kept. */
+	pool: string | null,
+	/**  The name typed for a pool not made. */
+	name: string | null,
+	/**  The kind chosen on Where: `docker`, `cluster` or `remote-docker`. */
+	kind: string | null,
 };
 
 /**  The machine of a pool on another machine, as Connect shows it (#6266). */

@@ -5279,10 +5279,34 @@ fn finish_view(shared: &Shared, view: u32) {
     }
 }
 
+/// Shows the phone that watches `watch` the screen `screen`, and says what the host made of it. A
+/// host that does not answer for ten seconds did not take it.
+async fn a_phones_screen(
+    client: &Client,
+    watch: u64,
+    screen: purlis_session_protocol::phones::PhoneScreen,
+) -> crate::phonescreens::Took {
+    use crate::phonescreens::Took;
+    let told = client.phone_screen(watch, screen);
+    match tokio::time::timeout(Duration::from_secs(10), told).await {
+        Ok(Ok(())) => Took::Watched,
+        Ok(Err(why))
+            if why.refusal().is_some_and(|refusal| {
+                refusal.code == purlis_session_protocol::session::NOT_WATCHED
+            }) =>
+        {
+            Took::NotWatched
+        }
+        Ok(Err(_)) | Err(_) => Took::Failed,
+    }
+}
+
 /// What the host pushes: a program's end, a view's, and its projects' hook lines.
 async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, lines: HookLines) {
     // Whether this link said a phone has the person, which its loss takes back (#9757).
     let mut said_at_a_phone = false;
+    // The screens phones watch through this link, which end with it (#9918).
+    let mut screens = crate::phonescreens::Screens::default();
     while let Some(told) = events.recv().await {
         match told {
             Told::Pushed(Pushed::Heard {
@@ -5469,6 +5493,37 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A phone watches a chat's screen (#9918): shown on a thread of its own for as long as
+            // it does, since it waits on the terminal.
+            Told::Pushed(Pushed::WatchForAPhone(watch)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&watch.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let following = screens.begins(&watch);
+                let number = watch.watch;
+                let (client, told) = (Arc::clone(&client), Arc::clone(&client));
+                let on = tokio::runtime::Handle::current();
+                let spawned = std::thread::Builder::new()
+                    .name("a phone's screen".to_owned())
+                    .spawn(move || {
+                        let mut send =
+                            |screen| on.block_on(a_phones_screen(&client, number, screen));
+                        crate::phonescreens::shows(&mut send, |send| match here {
+                            Some(here) => here.show_a_phone(&watch, &following, send),
+                            None => {
+                                send(purlis_session_protocol::phones::PhoneScreen::Gone {});
+                            }
+                        });
+                    });
+                if let Err(why) = spawned {
+                    tracing::warn!("purlis: a phone could not be shown a chat's screen ({why})");
+                    tokio::spawn(async move {
+                        use purlis_session_protocol::phones::PhoneScreen;
+                        a_phones_screen(&told, number, PhoneScreen::OpenOnYourComputer {}).await
+                    });
+                }
+            }
+            Told::Pushed(Pushed::UnwatchForAPhone { watch }) => screens.ends(watch),
             // A phone's mark of an ask (#9757): kept in the project's records off the runtime,
             // since it writes a file.
             Told::Pushed(Pushed::MarkForAPhone(mark)) => {

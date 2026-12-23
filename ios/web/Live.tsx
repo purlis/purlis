@@ -10,8 +10,8 @@
  * - **A link that will not come back by itself says why** and what to do: the computer removed
  *   this phone, it no longer takes this phone's keys, or the two do not understand each other.
  * - **A chat's report and changes are read from the computer** (#10076), which says where one
- *   is opened there instead. **Its screen is not sent yet** (#9913): it says to open it on the
- *   computer.
+ *   is opened there instead. **Its terminal screen is watched** (#9918) while it is open here, as
+ *   masked text, and never typed into.
  * - **This phone's pairing is in Settings**, from the computer button at the top of each tab.
  */
 import { useEffect, useMemo, useState } from "react";
@@ -23,6 +23,7 @@ import type {
   Home,
   KeptAnswer,
   Report,
+  ScreenHistory,
   Snapshot,
 } from "../../app/src/phone/home";
 import { Phone } from "../../app/src/phone/Phone";
@@ -47,9 +48,6 @@ const ENDED: Record<LinkEnded, { headline: string; body: string }> = {
     body: "Remove this pairing here, then pair again from Settings, Phones on your computer.",
   },
 };
-
-/** What a read the computer does not send answers. */
-const NOT_SENT_YET = () => Promise.resolve({ masked: false as const });
 
 /** **Follows `link`** for as long as the screen is drawn: what it says now. */
 function useLink(link: Link): LinkSaid | undefined {
@@ -97,7 +95,9 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
       report: (chat) => link.read<Report>(chat, "report"),
       changes: (chat) => link.read<Changes>(chat, "changes"),
       conversation: (chat, page) => link.read<Conversation>(chat, "conversation", page),
-      screen: NOT_SENT_YET,
+      screen: (chat, told) => link.watch(chat, told),
+      history: (chat, before) =>
+        link.read<ScreenHistory>(chat, "history", before === undefined ? undefined : { before }),
     }),
     [link],
   );

@@ -66,7 +66,7 @@ fn claude_code_gets_a_copy_whose_hooks_run_this_charter_enabled_in_the_user_sett
     let hooks = std::fs::read_to_string(dir.join("hooks/hooks.json")).unwrap();
     // The app's variable is unset in a terminal, and a hook that cannot start lets the tool
     // run: the copy names the binary itself.
-    assert!(!hooks.contains("CHARTER_HOOK_BINARY"), "{hooks}");
+    assert!(!hooks.contains("HOOK_BINARY"), "{hooks}");
     let guard = &serde_json::from_str::<Value>(&hooks).unwrap()["hooks"]["PreToolUse"][0];
     assert_eq!(guard["matcher"], "Bash");
     assert_eq!(

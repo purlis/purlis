@@ -49,6 +49,7 @@ mod gradelink;
 mod guard;
 mod handoff;
 mod hooks;
+mod hookwait;
 mod internal;
 #[cfg(unix)]
 mod listen;
@@ -2485,9 +2486,9 @@ const SAYS_ITS_GITS_GROUP_ENV: &str = "PURLIS_TEST_SAYS_ITS_GITS_GROUP";
 /// the whole report.
 ///
 /// This exists only against a harness that opens the hook's stdin and never writes, which
-/// would otherwise hang the turn for good. Two seconds is well under the plugin's own 5 s
-/// hook timeout, so the harness's deadline is still the one that fires first, and no ordinary
-/// payload can reach this one.
+/// would otherwise hang the turn for good. Two seconds is well under the hook's own
+/// timeout (`hookwait` holds the sum of a hook's waits under it), and no ordinary payload can
+/// reach it.
 ///
 /// A reporting hook only. A `PreToolUse` hook reads its payload inside its budget, and one that
 /// does not arrive in time is a refusal, never an empty payload (#928).
@@ -2965,6 +2966,24 @@ fn hook(name: &str, now: Option<&str>) -> ExitCode {
             "purlis: this {} names no chat (`${}` is not a chat number), so the app was not told",
             event.word(),
             hookwire::CHAT_ENV
+        );
+    }
+    // The prompt the turn begins on (ADR 0138, #10244), before the report that begins it: for the
+    // chat's turn record, which the window keeps in memory. The chat's own run alone, on a line
+    // of its own, sent once and never spooled, so no file holds it.
+    if event == Event::UserPromptSubmit
+        && let Some(report) = &report
+        && report.agent.is_none()
+        && let Some(turn_output) = hookwire::Output::of_prompt(&text)
+    {
+        let _ = hookwire::tell_turn_output(
+            std::path::Path::new(&socket),
+            hookwire::ChatToken::from_env().as_ref(),
+            &hookwire::TurnOutput {
+                chat: report.chat,
+                turn_output,
+                speaker: hookwire::Speaker::read(&text, &purlis_core::envvar::var),
+            },
         );
     }
     // What it left running of its own (#5750), which the record takes as the authority. The

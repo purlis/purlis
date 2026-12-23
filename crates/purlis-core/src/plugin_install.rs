@@ -29,7 +29,7 @@
 //!   `enabledPlugins["charter@<m>"] = true` loads that plugin in every session, with no install
 //!   step, no cache copy and no `installed_plugins.json` entry. The session reads the directory
 //!   itself, so a later rewrite of it is seen.
-//! - A plugin whose hooks name the binary as `"${CHARTER_HOOK_BINARY}"` does NOT guard a
+//! - A plugin whose hooks name the binary as `"${PURLIS_HOOK_BINARY}"` does NOT guard a
 //!   terminal chat: the variable is the app's, it is unset there, the command exits 127, and
 //!   Claude Code treats that as a non-blocking error and runs the tool. So the plugin this
 //!   command registers is a **copy** of the bundled one, in charter's own directory
@@ -37,7 +37,7 @@
 //! - `--plugin-dir` wins the name `charter`: an app chat still loads `charter@inline` and not
 //!   this copy, so installing changes nothing about an app chat.
 //! - A setting's `env` overrides the process's own environment, so writing
-//!   `CHARTER_HOOK_BINARY` into user settings would override the app's value in its own chats.
+//!   `PURLIS_HOOK_BINARY` into user settings would override the app's value in its own chats.
 //!   That is why the path goes into the copy's hooks and not into an `env` key.
 //!
 //! # Codex

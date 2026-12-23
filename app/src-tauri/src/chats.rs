@@ -9790,6 +9790,12 @@ impl Chats {
         })
     }
 
+    /// The run chat `session` is in (ADR 0066), as [`Self::how_it_runs_for_a_phone`] names it:
+    /// what its turn record is kept under.
+    pub fn run_of(&self, session: u32) -> Option<String> {
+        lock(&self.open).get(&session)?.chat.identity.run.clone()
+    }
+
     /// **When this process started chat `session`** (#9913): none for a chat it took back from
     /// the session host. What a phone may read of what it said was heard after this.
     pub fn started_here_at(&self, session: u32) -> Option<std::time::Instant> {

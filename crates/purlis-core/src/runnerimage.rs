@@ -100,10 +100,10 @@ pub const CONTRACT_LABEL: &str = "dev.purlis.runner-contract";
 /// Raise it, and the `runner-image/Dockerfile` label with it, in the same pull request. A test
 /// fails at each change to the Dockerfile or the plugin until `runner-image/contract.sha256` is
 /// written again, so each such change is a decision about this number.
-pub const RUNNER_CONTRACT: u16 = 1;
+pub const RUNNER_CONTRACT: u16 = 2;
 
 /// **The runner contract of this build** (#10066): the session protocol's major, the host link's
-/// and [`RUNNER_CONTRACT`], as `session-1.link-1.runner-1`. A pool's runner whose image's
+/// and [`RUNNER_CONTRACT`], as `session-1.link-1.runner-2`. A pool's runner whose image's
 /// [`CONTRACT_LABEL`] says the same is kept after an update ([`crate::pools::follow_when_needed`]).
 pub fn contract() -> String {
     format!(
