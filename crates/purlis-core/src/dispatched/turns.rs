@@ -339,14 +339,16 @@ impl Kind {
     /// not on one line counts as cut: a value of several lines is not found on it later.
     fn kept(self) -> (Self, bool) {
         let mut kind = self.masked();
+        let mut was_joined = false;
         if let Self::Ran { line, .. } = &mut kind
             && line.contains(['\n', '\r'])
         {
             *line = line.replace(['\n', '\r'], " ");
+            was_joined = true;
             kind = kind.masked();
         }
         let was_cut = kind.cut_to_share();
-        (kind, was_cut)
+        (kind, was_cut || was_joined)
     }
 
     /// Cuts each text to its share of [`ENTRY_MOST_BYTES`]; true where any was cut.
@@ -386,6 +388,23 @@ fn first_line(text: &str) -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(str::to_owned)
+}
+
+/// **Whether the first line of `report` may hold the head of a value cut in two**, where purlis
+/// made it from a long last message and cut its middle out
+/// ([`crate::handback::its_middle_may_be_cut_at`]). A value remembered between the two is not
+/// found in the report, as only its head is there.
+///
+/// It may where the line ends at the cut, and where the longest value remembered, `longest`,
+/// reaches from the line to the cut over the lines between them.
+fn first_line_may_be_parted(report: &str, longest: Option<usize>) -> bool {
+    let report = report.trim();
+    let Some(cut_at) = crate::handback::its_middle_may_be_cut_at(report) else {
+        return false;
+    };
+    let line_ends = report.find('\n').unwrap_or(report.len());
+    let between = cut_at.saturating_sub(line_ends);
+    between == 0 || longest.is_some_and(|longest| longest > between)
 }
 
 /// **An entry's words, masked and cut before the record is reached for**: the only form it takes
@@ -458,7 +477,7 @@ impl Masked {
     /// run from it into what was left out.
     ///
     /// **No line where it may hold the head of a value cut in two before the report came**
-    /// (switched off in this commit).
+    /// ([`first_line_may_be_parted`]).
     pub fn task_reported(outcome: String, report: &str) -> Self {
         // Read before the report is masked, so a value remembered meanwhile is newer than it.
         Self::task_reported_as(outcome, report, Known::now())
@@ -466,8 +485,9 @@ impl Masked {
 
     /// [`Self::task_reported`], as though `known` were what the process remembers.
     fn task_reported_as(outcome: String, report: &str, known: Known) -> Self {
-        let says =
-            crate::secrets::forphone::masked_for_a_phone(report).and_then(|text| first_line(&text));
+        let says = crate::secrets::forphone::masked_for_a_phone(report)
+            .filter(|_| !first_line_may_be_parted(report, known.longest))
+            .and_then(|text| first_line(&text));
         let goes_on = says.is_some() && report.trim().contains('\n');
         let ended = TaskEnded { outcome, says };
         let kind = Kind::Task {
@@ -984,7 +1004,7 @@ impl Turns {
     pub fn phone_read(&mut self, chat: u32, numbers: &[u32]) {
         if let Some(ring) = self.rings.get_mut(&chat) {
             ring.delivered(|by, number| {
-                by == SentBy::Phone && number.is_some() && !numbers.is_empty()
+                by == SentBy::Phone && number.is_some_and(|number| numbers.contains(&number))
             });
         }
     }

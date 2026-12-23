@@ -34,6 +34,7 @@ use purlis_core::dispatched::PhoneMessage;
 use purlis_core::dispatched::turns::{Kind, Masked, SentBy, TaskEnded, Turns};
 use purlis_core::dispatchtalk::PersonSaid;
 use purlis_core::handback;
+use purlis_core::harness::hooked::shown_in_full;
 use purlis_core::hookwire::{Output, TurnOutput};
 use purlis_core::reopen::Mode;
 
@@ -228,14 +229,22 @@ pub(crate) fn asks_waiting(held: &Held) {
         .pending(std::time::Instant::now())
         .into_iter()
         .filter_map(|raised| {
+            // One answered since is held no more, so nothing says what its line was cut under.
+            let under = asks.summed_under(&raised.id).unwrap_or_default();
+            let in_full = shown_in_full(&raised.ask).then(|| raised.ask.summary.clone());
             let one = crate::asking::permission(raised)?;
             let run = held.chats().run_of(one.session)?;
+            let word_for_word = in_full.is_some_and(|said| said.as_str() == one.says);
             let kind = Kind::Ask {
                 ask: one.ask.clone(),
                 title: one.says,
                 outcome: None,
             };
-            let words = Masked::of(kind);
+            let words = if word_for_word {
+                Masked::of(kind)
+            } else {
+                Masked::already_cut(kind, under)
+            };
             Some((one.session, one.ask, run, words))
         })
         .collect();
@@ -329,7 +338,7 @@ fn said_in_its_run(held: &Held, task: u32, report: &handback::Handback) -> bool 
         return false;
     };
     let mut ledger = held.tasks().ledger();
-    ledger.last_said_since(task, since).is_some()
+    ledger.last_said_since(task, since) == Some(report.summary.as_str())
 }
 
 /// Task `task` of chat `asker` closed, whether or not it reported.
