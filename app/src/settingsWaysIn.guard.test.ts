@@ -39,11 +39,11 @@ describe("the ways into Settings", () => {
   });
 
   /**
-   * **No way in opens a Settings tab** (#10011): Settings is shown over the window, never as a
+   * **No way in opens a tab of Settings** (#10011): Settings is shown over the window, never as a
    * tab, so nothing makes a Settings view. `tabs.ts` alone names one, to put none back at a
    * launch.
    */
-  it("open no Settings tab: nothing makes a Settings view", () => {
+  it("open no tab of Settings: nothing makes a Settings view", () => {
     const MAKES =
       /\b(?:settingsView|workspaceSettingsView)\b|view: ["'](?:settings|workspace-settings|preferences)["']/g;
     const found: Record<string, number> = {};

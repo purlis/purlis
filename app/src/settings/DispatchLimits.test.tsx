@@ -606,6 +606,7 @@ describe("Settings › Project › Dispatch", () => {
           declined: false,
           workspace: null,
           nowhere: null,
+          pool: null,
         },
       ],
       all_locked: null,

@@ -1399,7 +1399,7 @@ fn read_keyed(text: Option<&str>, file: &str) -> (Table, Vec<Refusal>) {
 }
 
 /// Everything in `text`'s `[dispatch]` that purlis would not read as written, as `file` holds
-/// it: what the Settings tab's save refuses to write. A depth above [`DEEPEST`] is one.
+/// it: what Settings' save refuses to write. A depth above [`DEEPEST`] is one.
 pub fn refusals(text: &str, file: &str) -> Vec<String> {
     read(Some(text), file).refused
 }

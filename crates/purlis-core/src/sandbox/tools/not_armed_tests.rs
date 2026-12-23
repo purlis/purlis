@@ -213,6 +213,56 @@ fn a_runner_s_refusal_still_names_every_condition_since_its_allow_is_its_desktop
     );
 }
 
+/// #10239: a runner whose kept answers could not be read takes no desktop's Allow of a line with no
+/// answer there. Its refusal says so, and what the person can do, since their desktop shows the
+/// line allowed. Its log names the file.
+#[test]
+fn a_runner_that_could_not_read_its_answers_says_so_in_its_refusal() {
+    let here = Here::new(Locks::none());
+    let file = vec!["KUBECONFIG=kubeconfig".to_owned()];
+    let asked = Asked {
+        vault: "devops",
+        env: &[],
+        file: &file,
+        dotenv: &[],
+        program: "kubectl",
+    };
+    let refused = || {
+        super::declared_on_a_runner(&here.root, &[], &here.listed(), "devops", &asked)
+            .expect_err("not armed")
+    };
+    assert!(!refused().contains("could not be read"), "{}", refused());
+
+    here.allow();
+    let kept = super::super::local::path(&here.root);
+    std::fs::write(&kept, "damaged").expect("damaged");
+    for when in ["as it was found", "once set aside"] {
+        let why = refused();
+        assert!(why.contains("could not be read"), "{when}: {why}");
+        assert!(
+            why.contains("Settings › Sandbox on that machine"),
+            "{when}: {why}"
+        );
+        super::super::local::count(&here.root, super::super::local::Started::Sandboxed)
+            .expect("counted");
+    }
+    let logged = super::super::persona::word_not_taken(&here.root, "devops", &["kubectl"]);
+    assert!(logged.contains(&kept.display().to_string()), "{logged}");
+    assert!(logged.contains("kubectl"), "{logged}");
+
+    // A line refused there is that, not a lost answer.
+    let shown = super::super::persona::shown(&here.root).remove(0);
+    super::super::persona::keep_line(
+        &here.root,
+        &shown,
+        "kubectl",
+        &shown.lines[0].digest,
+        super::super::persona::Press::Refuse,
+    )
+    .expect("kept");
+    assert!(!refused().contains("could not be read"), "{}", refused());
+}
+
 /// A vault's Allow arms no tool: the tools declared with the vault wait until this machine
 /// allows the persona's hosts and tools, and only those declared with that vault.
 #[test]

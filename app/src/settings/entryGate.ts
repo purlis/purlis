@@ -1,7 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { aModalIsUp } from "../keys/contexts";
+import { MODAL } from "../keys/contexts";
+import { isDrawn } from "../ui/drawn";
 
 /**
  * **What is open over the window, as Settings comes and goes** (#10011, spec #9987 § The
@@ -38,10 +39,10 @@ export function closeTheDialog(dialog: Element): void {
   );
 }
 
-/** Whether a dialog, a menu or a list is open over the window, outside Settings' own element. */
+/** Whether a dialog, a menu or a list is open over the window, outside Settings' own element. Only
+ *  one that is drawn: a hidden one holds neither Settings out nor the person in it (#10250). */
 export function openOverSettings(cover: Element | null): boolean {
-  if (aModalIsUp()) return true;
-  return [...document.querySelectorAll(`${DIALOG}, [role="menu"], [role="listbox"]`)].some(
-    (one) => cover === null || !cover.contains(one),
-  );
+  return [
+    ...document.querySelectorAll(`${MODAL}, ${DIALOG}, [role="menu"], [role="listbox"]`),
+  ].some((one) => (one.matches(MODAL) || !(cover?.contains(one) ?? false)) && isDrawn(one));
 }

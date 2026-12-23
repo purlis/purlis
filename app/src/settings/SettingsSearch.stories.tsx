@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **One settings search across every level** (#2920, N27; #2814·4): the Settings tab itself, at
+ * **One settings search across every level** (#2920, N27; #2814·4): Settings itself, at
  * the Project level, with the core faked at its command boundary. The box searches every
  * setting of every level the tab offers; the nav's first page is every match, under the level
  * and page each is on; a match here is drawn with its control and one at another level is a way
@@ -42,11 +42,11 @@ const LOCAL: SettingsFile = {
   fields: [],
 };
 
-/** A Settings tab whose level switcher changes its level, as the window's tabs do. */
+/** Settings, whose level switcher changes its level, as the window's does. */
 function Tab() {
   const [level, setLevel] = useState<Level>("project");
   return (
-    // The view's body, as a Settings tab is drawn in it: the side column takes its height.
+    // The view's body, as Settings is drawn in it: the side column takes its height.
     <div className="view-body" style={{ blockSize: 680, inlineSize: 1040 }}>
       <SettingsTab plane={PLANE} level={level} onLevelChange={setLevel} />
     </div>

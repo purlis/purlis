@@ -89,6 +89,18 @@ describe("while Settings shows", () => {
     await waitFor(() => expect(drawn(CLASSIC_THEME)).toBe(true));
   }, 60_000);
 
+  it("Settings is never drawn in the project's theme first (#10250)", async () => {
+    const { asked } = await aWindow({ projects: 1, chats: 1, workspaces: 1 }, ANSWERS);
+    await waitFor(() => expect(drawn(CLASSIC_THEME)).toBe(true));
+    await settled(asked);
+
+    act(() => showSettings({ level: "project", plane: rootOf(0) }));
+
+    // The commit that draws Settings, with nothing awaited: no answer has come in.
+    expect(cover()).not.toBeNull();
+    expect(drawn(DEFAULT_THEME)).toBe(true);
+  }, 60_000);
+
   it("a workspace's colour is taken off the window, and put back once it is left", async () => {
     const { asked } = await aWindow(
       { projects: 1, chats: 1, workspaces: 1, colour: WORKSPACE_COLOURS[0] },

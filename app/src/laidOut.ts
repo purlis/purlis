@@ -289,7 +289,7 @@ export function tabsOf(laid: LaidOut, tabs: Tabs, reopening: Reopening, window =
     // A tab window shows its first front tab, whatever strip it is on.
     if (one.front && window !== 0 && inFront === undefined) inFront = id;
   }
-  // **A strip whose front tab was not put back** (a Settings tab, #10011) brings its first tab
+  // **A strip whose front tab was not put back** (a tab of Settings, #10011) brings its first tab
   // left to the front in its place, so the strip never comes back with none in front.
   for (const workspace of frontGone) {
     const first = firsts[workspace];

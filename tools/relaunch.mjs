@@ -33,9 +33,10 @@
 // a record holding a studio chat brings it back with the chip on its pane foot that names its
 // skill and its job, and the record the app writes again still holds the link and its start.
 //
-// **And old Settings tabs in the record come back as nothing** (#9998, spec #9987): Settings covers
-// the window and is never a tab, so a record from before holding Settings tabs (pinned, in front,
-// under its old keys, alone in a tab window) puts back the rest, with no empty strip or window.
+// **And old tabs of Settings in the record come back as nothing** (#9998, spec #9987): Settings
+// covers the window and is never a tab, so a record from before holding tabs of Settings (pinned,
+// in front, under its old keys, alone in a tab window) puts back the rest, with no empty strip or
+// window.
 //
 // **And every launch runs its chats in the session host** (#2004, #2005): there is no other place
 // a chat runs, so the second launch has to bring the chat the first ran back on its conversation.
@@ -839,7 +840,7 @@ check(
   `the record holds ${JSON.stringify(asleepKept.map((chat) => [chat.name, chat.hibernated]))}`,
 );
 
-// Old Settings tabs in the record (#9998, spec #9987 stories 82 and 83): Settings covers the
+// Old tabs of Settings in the record (#9998, spec #9987 stories 82 and 83): Settings covers the
 // window since #10011 and is never a tab, so none comes back. A pinned one in front of its strip,
 // the legacy keys (the Project settings page's empty key, the Preferences tab), and a tab window
 // that held only Settings, beside a chat and the Saving view, which stay. The strip keeps a tab
@@ -932,19 +933,19 @@ async function whatCameBack(port, session, until, steps) {
 }
 
 const seventh = await theAppRuns(
-  "the seventh launch, with old Settings tabs in the record",
+  "the seventh launch, with old tabs of Settings in the record",
   plane,
   () => startsOn(SETTINGS_CHAT) >= 1,
   pressing("Reopen all sessions", argvFile, 0, whatCameBack),
 );
 const cameBack = seventh.answered?.read;
 check(
-  "a launch with old Settings tabs in its record comes up and reopens its chat",
+  "a launch with old tabs of Settings in its record comes up and reopens its chat",
   seventh.ok && startsOn(SETTINGS_CHAT) >= 1,
   seventh.ok ? `it was started ${startsOn(SETTINGS_CHAT)} time(s)` : seventh.output,
 );
 check(
-  "and puts back no Settings tab, pinned or not, under any of its old keys",
+  "and puts back no tab of Settings, pinned or not, under any of its old keys",
   cameBack !== undefined &&
     !cameBack.tabs.some((tab) => /^(Settings|Project settings|Preferences)\b/.test(tab.name)),
   `the strip holds ${JSON.stringify(cameBack?.tabs)}`,
@@ -955,7 +956,7 @@ check(
   `the strip holds ${JSON.stringify(cameBack?.tabs)}`,
 );
 check(
-  "and the strip whose front tab was a Settings tab has another tab in front, never none",
+  "and the strip whose front tab was one of Settings has another tab in front, never none",
   cameBack?.tabs.filter((tab) => tab.front).length === 1,
   `the strip holds ${JSON.stringify(cameBack?.tabs)}`,
 );

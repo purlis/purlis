@@ -4,7 +4,7 @@
 import { $, browser, expect } from "@wdio/globals";
 import { READY } from "../harness.js";
 import { closesTheTabsItOpens } from "../reach.js";
-import { leaveSettings, openProjectSettings, pickLevel, type LevelId } from "../settings.js";
+import { leaveSettings, openProjectSettings, toLevel, type LevelId } from "../settings.js";
 import { endChatsStartedHere, startAChat, type Started, HEAD_TASKS } from "../started.js";
 
 /**
@@ -37,7 +37,7 @@ type Box = { left: number; right: number; top: number; bottom: number };
 
 /** Presses the level `level` (its id) on the switcher, then the nav's group called `group`. */
 async function goTo(level: LevelId, group: string): Promise<void> {
-  await pickLevel(level);
+  await toLevel(level);
   await browser.waitUntil(
     async () =>
       browser.execute((called: string) => {

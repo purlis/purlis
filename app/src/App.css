@@ -5577,6 +5577,12 @@ body {
   overflow-y: auto;
 }
 
+/* An act's words are what a person looks for, so where it applies gives way first (#10008). */
+.shortcuts-list [data-part="label"] {
+  flex-shrink: 0;
+  max-inline-size: 70%;
+}
+
 /* **Devices** (#2052, `DevicesView.tsx`): no heading of its own (#3147). Refresh is its first
    row, keeping the room the pane's actions take at its end; the devices and the use scroll under
    it. */
@@ -7254,10 +7260,11 @@ nav.piece-files-head {
 .ui-settings {
   display: grid;
   flex: 1 1 auto;
-  /* 236 px (R37) at every width beside the page, so the level switcher's words are whole there
-     (#10161). It gave way to a quarter of the pane while Settings shared the window with the
-     sidebars (#1859); over the window it has the room. */
-  grid-template-columns: 236px minmax(0, 1fr);
+  /* 236 px (R37) at the default text's root of 14 px, at every width beside the page, so the level
+     switcher's words are whole there (#10161), and wider as the text grows, so they stay whole at
+     the largest (#10008). It gave way to a quarter of the pane while Settings shared the window
+     with the sidebars (#1859); over the window it has the room. */
+  grid-template-columns: calc(236rem / 14) minmax(0, 1fr);
   /* One row, the view's height: an `auto` row takes its tallest column's content, so neither
      column would be the one that scrolls, and a short one would stop above the bottom (#10160). */
   grid-template-rows: minmax(0, 1fr);

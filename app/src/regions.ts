@@ -656,9 +656,9 @@ type Key = Exclude<keyof Document, "version">;
 export type Patch = { version: typeof VERSION } & { [K in Key]?: Document[K] | null };
 
 /** **A layout changed** (#9988): told to every window by the core's `write_layout` command, under
- *  the file's lock once a write landed, so each other window takes the keys into its own copy and
- *  the stores that read them, in the order the file took them. A write a session link's client
- *  made is told too, from a label no window has. */
+ *  the file's lock once a write landed, so each window takes the keys into its own copy and the
+ *  stores that read them, in the order the file took them ({@link heard}). A write
+ *  a session link's client made is told too, from a label no window has. */
 export const LAYOUT_CHANGED = "layout-changed";
 
 /** What {@link LAYOUT_CHANGED} carries: the window that wrote, and what it wrote. */
@@ -928,6 +928,10 @@ onLayoutMovedAside(() => {
   movedAside = true;
   changed = undefined;
   changedIn.clear();
+  // The word about a write that failed went with the file, and so does what it was about.
+  keeping.owed.clear();
+  keeping.failed.clear();
+  keeping.letGo.clear();
 });
 
 /** Forgets what this launch changed, as a new launch would. For tests, which are many launches
@@ -937,6 +941,7 @@ export function forgetThisLaunch(): void {
   changedIn.clear();
   movedAside = false;
   writing = Promise.resolve();
+  keeping = nothingKeeping();
   forgetTextSizes();
   for (const pref of LAYOUT_PREFS) pref.forget();
   forgetDismissals();
@@ -944,6 +949,7 @@ export function forgetThisLaunch(): void {
   forgetGroups();
   forgetEntering();
   clearTimeout(textWrite);
+  textWrite = undefined;
 }
 
 /**
@@ -1061,34 +1067,170 @@ function patchOf(keys: readonly Key[], regions: Arrangement): Patch {
   return patch as Patch;
 }
 
-/** Whether the window is taking in another window's change (#9988), when nothing it hears is
+/** Whether the window is taking in a change the file took (#9988), when nothing it hears is
  *  written again. */
 let hearing = false;
 
-/**
- * **Takes in what other windows write** (#9988), from now until the answered stop: each
- * {@link LAYOUT_CHANGED} told by another window puts its text sizes and preferences in force here,
- * in this window's copy and in the stores that read them, and writes nothing. The arrangement
- * and the projects' entries are each window's own, and are not taken in. Called once by
- * `main.tsx`.
- */
-export function listenForLayoutChanges(): () => void {
-  return untilStopped(
-    listen<LayoutChanged>(LAYOUT_CHANGED, ({ payload }) => {
-      if (payload.from !== thisWindow()) heardElsewhere(payload.patch);
-    }),
-  );
+/** What stands between this window's own copy and the file (#10063). */
+type Keeping = {
+  /** How many changes of each key are not yet answered: settling, waiting their turn, or sent. */
+  waiting: Map<Key, number>;
+  /** What the file was last told to hold of a key while a change of it waited here, and whether
+   *  this window's own write told it. */
+  told: Map<Key, { held: unknown; mine: boolean }>;
+  /** The keys whose write failed, sent again with the next write. */
+  owed: Set<Key>;
+  /** How many writes of each owed key failed in a row. */
+  failed: Map<Key, number>;
+  /** The keys purlis stopped trying to write after {@link MOST_TRIES} failed in a row: this
+   *  window keeps drawing its own, and the Inbox says so until the key is changed again and
+   *  lands, or another window changes it. */
+  letGo: Set<Key>;
+  /** What the core said when the last write failed. */
+  refused: string;
+};
+const nothingKeeping = (): Keeping => ({
+  waiting: new Map(),
+  told: new Map(),
+  owed: new Set(),
+  failed: new Map(),
+  letGo: new Set(),
+  refused: "",
+});
+let keeping = nothingKeeping();
+
+/** **A key refused this many times in a row is let go of** (#10254): a value the core always
+ *  refuses would otherwise go with every later write and make each one fail, the rest of the
+ *  layout with it. */
+export const MOST_TRIES = 3;
+
+/** What each key is called where the Inbox says it could not be kept. */
+const NAMED: Record<Key, string> = {
+  regions: "the arrangement",
+  projects: "the projects' arrangements",
+  text: "the text sizes",
+  editor: "your editor",
+  appearance: "the appearance",
+  chats: "how the Chats list is drawn",
+  explorer: "Explorer's folded sections",
+  screenReader: "screen reader mode",
+  notifications: "when you are notified",
+  status: "what the status bar shows",
+  rail: "whether the project rail hides itself",
+  skills: "the Skills view's folded groups",
+  notices: "how notices in a pane are drawn",
+  offers: "the offers you turned off",
+  questions: "where you answer questions",
+  settings: "the folded groups of Settings",
+};
+
+/** Says in the Inbox what this window keeps that the file does not have, or takes the word back
+ *  once nothing is left. */
+function sayWhatIsKept(state: Keeping): void {
+  if (state.owed.size === 0 && state.letGo.size === 0) {
+    sayAboutThisMachine("layout", undefined);
+    return;
+  }
+  const lost = [...state.letGo].map((key) => NAMED[key]);
+  const named =
+    lost.length < 2 ? lost.join("") : `${lost.slice(0, -1).join(", ")} and ${lost.at(-1)}`;
+  const shown = `this window shows ${lost.length < 2 ? "it" : "them"} until you quit`;
+  const remedy =
+    lost.length === 0
+      ? "purlis tries again with your next change; if you quit before that, the next launch starts from the last layout kept"
+      : state.owed.size === 0
+        ? `${shown}, and the next launch starts from the last layout kept; change it again to try once more`
+        : `${shown}, and changing it tries again; the rest is tried again with your next change`;
+  sayAboutThisMachine("layout", {
+    severity: "warn",
+    detail:
+      lost.length > 0
+        ? `purlis could not keep ${named} in the layout, and stopped trying: ${state.refused}`
+        : `purlis could not keep the layout: ${state.refused}`,
+    remedy,
+  });
 }
 
-function heardElsewhere(patch: Patch): void {
+/** Nothing of `key` is left to keep: the file holds a later choice than the one that failed. */
+function nothingOwed(state: Keeping, key: Key): void {
+  const owed = state.owed.delete(key);
+  const letGo = state.letGo.delete(key);
+  state.failed.delete(key);
+  if (owed || letGo) sayWhatIsKept(state);
+}
+
+/** Whether this window keeps its own of `key` over what the file holds. */
+const keptHere = (state: Keeping, key: Key) => state.owed.has(key) || state.letGo.has(key);
+
+/** One more change of each of `keys` waits. */
+function changeWaits(state: Keeping, keys: readonly Key[]): void {
+  for (const key of keys) state.waiting.set(key, (state.waiting.get(key) ?? 0) + 1);
+}
+
+/** One change of each of `keys` is answered. A key nothing waits on any more takes what was told
+ *  of it meanwhile, unless its write failed: then this window keeps its own, which it owes —
+ *  until another window's choice was told, which is later than the one that failed. */
+function changeAnswered(state: Keeping, keys: readonly Key[]): void {
+  for (const key of keys) {
+    const left = (state.waiting.get(key) ?? 0) - 1;
+    if (left > 0) {
+      state.waiting.set(key, left);
+      continue;
+    }
+    state.waiting.delete(key);
+    const told = state.told.get(key);
+    state.told.delete(key);
+    if (told === undefined) continue;
+    if (!told.mine) nothingOwed(state, key);
+    if (!keptHere(state, key)) takeIn(key, told.held);
+  }
+}
+
+/**
+ * **Takes in what the file took** (#9988), from now until the answered stop: each
+ * {@link LAYOUT_CHANGED} puts its text sizes and preferences in force here, in this window's copy
+ * and in the stores that read them, and writes nothing. The arrangement and the projects' entries
+ * are each window's own, and are not taken in. Called once by `main.tsx`.
+ */
+export function listenForLayoutChanges(): () => void {
+  return untilStopped(listen<LayoutChanged>(LAYOUT_CHANGED, ({ payload }) => heard(payload)));
+}
+
+/**
+ * **Every window ends on the write the file took last** (#10063), its own writes among them: they
+ * are told in the file's order, and the last one told is the one in force. While a change of a key
+ * waits here the person sees their own, and what is told of that key is held until the change is
+ * answered ({@link changeAnswered}). A window whose write failed keeps its own, as the Inbox says,
+ * until that lands or another window changes the key.
+ */
+function heard({ from, patch }: LayoutChanged): void {
+  for (const key of HEARD) {
+    if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
+    if (keeping.waiting.has(key)) {
+      keeping.told.set(key, { held: patch[key], mine: from === thisWindow() });
+      continue;
+    }
+    if (keptHere(keeping, key)) {
+      // This window's own write told late: older than the one that failed.
+      if (from === thisWindow()) continue;
+      // Another window's choice, later than the one that failed: there is nothing left to keep.
+      nothingOwed(keeping, key);
+    }
+    takeIn(key, patch[key]);
+  }
+}
+
+/** The keys every window takes in. */
+const HEARD: readonly Key[] = ["text", ...LAYOUT_PREFS.map((pref) => pref.key)];
+
+/** Puts in force what the file holds of `key`: `null` where it is back at its default. */
+function takeIn(key: Key, held: unknown): void {
   // Read as a document is: a key at its default is one the document leaves out.
-  const document = Object.fromEntries(Object.entries(patch).filter(([, held]) => held !== null));
+  const document = held === null ? {} : { [key]: held };
   hearing = true;
   try {
-    if (Object.prototype.hasOwnProperty.call(patch, "text"))
-      keepTextSizes(loadText(document).sizes);
-    for (const pref of LAYOUT_PREFS)
-      if (Object.prototype.hasOwnProperty.call(patch, pref.key)) pref.heard(document);
+    if (key === "text") keepTextSizes(loadText(document).sizes);
+    else LAYOUT_PREFS.find((pref) => pref.key === key)?.heard(document);
   } finally {
     hearing = false;
   }
@@ -1103,14 +1245,20 @@ export const TEXT_WRITE_SETTLES_MS = 300;
 let textWrite: ReturnType<typeof setTimeout> | undefined;
 onTextSizes(() => {
   if (hearing) return;
+  // Settling counts as waiting, once however many steps it takes.
+  if (textWrite === undefined) changeWaits(keeping, ["text"]);
   clearTimeout(textWrite);
-  textWrite = setTimeout(() => remember(["text"]), TEXT_WRITE_SETTLES_MS);
+  textWrite = setTimeout(() => {
+    textWrite = undefined;
+    remember(["text"]);
+    changeAnswered(keeping, ["text"]);
+  }, TEXT_WRITE_SETTLES_MS);
 });
 
 /** One of the preferences the file keeps beside the arrangement changed: your editor (RC-20),
  *  how the Chats list is drawn (#1499), Explorer's folded sections (#1677). One change, written
- *  at once, as its one key. One heard from another window is that window's write, not this
- *  one's. */
+ *  at once, as its one key. One heard is already in the file, and is not
+ *  written again. */
 for (const pref of LAYOUT_PREFS)
   pref.on(() => {
     if (!hearing) remember([pref.key]);
@@ -1371,9 +1519,10 @@ function onDisk(arrangement: Arrangement): Arrangement {
  * tells every window ({@link LAYOUT_CHANGED}).
  *
  * A write that fails is said in the Inbox and costs nothing else: the window keeps
- * drawing what the operator did, and only the next launch would not know. While the Inbox says
- * anything about the file, each write carries the arrangement too, and one that lands takes the
- * word back, because the file's arrangement is now one this window wrote.
+ * drawing what the operator did, and only the next launch would not know. **Its keys go with the
+ * next write** (#10063), and the word is taken back once they have landed. While the Inbox says
+ * anything else about the file, each write carries the arrangement too, and one that lands takes
+ * the word back, because the file's arrangement is now one this window wrote.
  */
 function remember(
   keys: readonly Key[],
@@ -1388,28 +1537,47 @@ function remember(
     touch(project);
     if (changedIn.size > MOST_PROJECTS) changedIn.delete(changedIn.keys().next().value as string);
   }
-  // While the Inbox says anything about the file, the write carries the arrangement drawn: the
-  // word said the next change replaces the file, and only a write with `regions` is one the word
-  // can be taken back for.
-  const said = aboutThisMachine().some((one) => one.subject === "layout");
-  const patch = patchOf(
-    said && !keys.includes("regions") ? [...keys, "regions"] : keys,
-    arrangement,
-  );
-  const text = JSON.stringify(patch);
+  const patch = patchOf(keys, arrangement);
+  const state = keeping;
+  changeWaits(state, keys);
   writing = writing.then(async () => {
+    // Read as the write is sent, so one that waited behind a write that failed carries its keys.
+    const said = aboutThisMachine().some((one) => one.subject === "layout");
+    const owed = [...state.owed];
+    // A word that is not about a write that failed said the next change replaces the file, and
+    // only a write with `regions` is one it can be taken back for.
+    const aboutAFailure = owed.length > 0 || state.letGo.size > 0;
+    const alsoSent = (said && !aboutAFailure ? (["regions"] as const) : owed).filter(
+      (key) => !keys.includes(key),
+    );
+    changeWaits(state, alsoSent);
+    const sent: Patch =
+      alsoSent.length === 0 ? patch : { ...patchOf(alsoSent, remembered()), ...patch };
     const kept = await commands
-      .writeLayout(text)
+      .writeLayout(JSON.stringify(sent))
       .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
     if (kept.status === "error") {
-      sayAboutThisMachine("layout", {
-        severity: "warn",
-        detail: `purlis could not keep the layout: ${kept.error}`,
-        remedy: "the window keeps it until you quit; the next launch starts from the last one kept",
-      });
-    } else if (patch.regions !== undefined) {
-      sayAboutThisMachine("layout", undefined);
+      for (const key of [...keys, ...alsoSent]) {
+        const times = (state.failed.get(key) ?? 0) + 1;
+        state.failed.set(key, times);
+        state.owed.add(key);
+        if (times < MOST_TRIES) continue;
+        state.failed.delete(key);
+        state.owed.delete(key);
+        state.letGo.add(key);
+      }
+      state.refused = kept.error;
+      sayWhatIsKept(state);
+    } else {
+      // Every key owed was in it.
+      state.owed.clear();
+      for (const key of [...keys, ...alsoSent]) {
+        state.failed.delete(key);
+        state.letGo.delete(key);
+      }
+      if (sent.regions !== undefined || aboutAFailure) sayWhatIsKept(state);
     }
+    changeAnswered(state, [...keys, ...alsoSent]);
   });
 }
 

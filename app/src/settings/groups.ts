@@ -8,7 +8,7 @@ import type { Badge, Option, Reset, RowIds } from "./components";
 
 /**
  * **Settings groups are data** (V89b, the spec on #558): each group is declared once, with a
- * stable id, a label, a line of help and its settings, and the Settings tab draws whatever it is
+ * stable id, a label, a line of help and its settings, and Settings draws whatever it is
  * handed. The group's half of that shape is what every level shares.
  *
  * **A setting is one of two shapes** ({@link Setting}). A value kept in a settings file is

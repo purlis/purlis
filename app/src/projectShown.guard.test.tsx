@@ -53,6 +53,9 @@ const PORTALS = [
   "ui/dialog/Dialog.tsx",
   // A list's field, into the top of the view it is in (`InPanelTop`, #3340).
   "ui/panel/Panel.tsx",
+  // A line about what is open over the window, over it: it asks nothing and is no project's, so it
+  // neither costs a project its view nor holds Settings up (#10250).
+  "ui/popover/WindowNote.tsx",
 ];
 
 const sources = sourceFiles(isView).map((file) => ({

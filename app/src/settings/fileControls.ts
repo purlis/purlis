@@ -20,7 +20,7 @@ import type {
 /**
  * **What a project's settings files hold, as controls** (charter-app#252): each key a form can
  * write, how it reads its value out of the file, and the edits a new value makes. First the old
- * Project settings page's two sections (retired by SE-19); now drawn by the Settings tab's
+ * Project settings page's two sections (retired by SE-19); now drawn by Settings'
  * Project level (`project.ts`, SE-17), which regroups the same controls into V89h's groups. A workspace's (its extensions, theme, colour
  * and plugins) are drawn only by the Workspace level (`workspace.tsx`, SE-20).
  */
@@ -472,7 +472,7 @@ export function themeGroup(unset: string, here: "project" | "workspace" = "proje
 /** Which of the project's two files a section is. */
 export type Which = "shared" | "local";
 
-/** Which file a group's controls are about: one of the two, or `either` — the Settings tab's one
+/** Which file a group's controls are about: one of the two, or `either` — Settings' one
  *  row per key, whose value may be kept in either file (SE-18) and whose row says which. */
 export type Section = Which | "either";
 

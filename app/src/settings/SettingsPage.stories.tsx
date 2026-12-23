@@ -55,7 +55,7 @@ function Page({
   const [share, setShare] = useState("local");
   const [folded, setFolded] = useState<readonly string[]>([]);
   return (
-    // The view's body, as a Settings tab is drawn in it: the side column takes its height.
+    // The view's body, as Settings is drawn in it: the side column takes its height.
     <div className="view-body" style={{ blockSize: 680, inlineSize: narrow ? 640 : 1040 }}>
       <SettingsLayout
         levels={[

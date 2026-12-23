@@ -735,7 +735,7 @@ impl fmt::Display for Refusal {
 }
 
 impl Refusal {
-    /// **The key it is about** (#1292), one step per table or key, so the Settings tab links it
+    /// **The key it is about** (#1292), one step per table or key, so Settings links it
     /// to the setting that mends it. A `[[forge]]` host's is the array as a whole.
     pub fn key(&self) -> Vec<String> {
         let at = |key: &str| vec![TABLE.to_owned(), key.to_owned()];
@@ -976,7 +976,7 @@ impl Said {
 }
 
 /// Everything in `text`'s `[sandbox]` that charter would not honour as written, as `file`
-/// holds it — for the Settings tab's save, which refuses to write it. The committed file's
+/// holds it — for Settings' save, which refuses to write it. The committed file's
 /// whole table, and this machine's `charter.local.toml`, which holds the person's own hosts and
 /// nothing else of the sandbox ([`hosts`], #1341).
 pub fn refusals(text: &str, file: &str) -> Vec<String> {
@@ -984,7 +984,7 @@ pub fn refusals(text: &str, file: &str) -> Vec<String> {
 }
 
 /// [`refusals`] for the project at `root`, which also refuses a grant for a persona it does not
-/// define ([`Said::of_known`], #1407): what the Settings tab's save asks.
+/// define ([`Said::of_known`], #1407): what Settings' save asks.
 pub fn refusals_at(root: &Path, text: &str, file: &str) -> Vec<String> {
     whys(keyed_at(root, text, file))
 }

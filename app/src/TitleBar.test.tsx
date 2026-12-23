@@ -570,7 +570,7 @@ describe("the title bar in the window, and the project rail below it (#2915)", (
       if (cmd === "running_sessions") return [];
       if (cmd === "recent_planes") return { planes: [], dropped: [], forgetful: null };
       if (cmd === "extensions_on") return [];
-      // A Settings tab opened here reads no workspace's settings: refused, as a core can.
+      // Settings opened here reads no workspace's settings: refused, as a core can.
       if (cmd === "workspace_settings") throw new Error("not read in this test");
       return null;
     });
