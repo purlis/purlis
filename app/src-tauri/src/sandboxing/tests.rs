@@ -1734,6 +1734,7 @@ fn settings_is_handed_each_personas_own_hosts() {
         hosts_held: None,
         lines: None,
         waits: (!allowed).then(|| vec![digest.clone()]),
+        answers_lost: false,
     };
     assert_eq!(
         persona_hosts_of(root.path(), &plane, &none),

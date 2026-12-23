@@ -22,6 +22,8 @@
 //!   however many of its chats are refused. Its Notice (`PersonaHostsNotice.tsx`) stays and is
 //!   drawn from this same ask in the window, so one answer settles both. Not now puts it away
 //!   until the project is opened again or the list changes ([`Later`]); nothing is kept.
+//!   Where the answers kept on this machine could not be read, its row says so first, until
+//!   what waits of it is answered (#10281).
 
 use super::{AnswerPath, AskSource, Offered, Shown, said_inertly};
 use crate::poolsignin_confirm::{Asks, PoolSignInAsk};
@@ -238,6 +240,13 @@ pub fn persona_allows(
         .collect()
 }
 
+/// **What a persona's row opens with where its earlier answers were lost** (#10281, ADR 0067 as
+/// amended 2026-12-23): why it is asked about again, and that a refusal may be among them. Fixed
+/// words, with nothing in them from a chat or the project's file. It grants nothing.
+const EARLIER_ANSWERS_LOST: &str = "purlis could not read your earlier answers about this \
+                                    project's personas on this machine, the ones you refused \
+                                    included. ";
+
 /// One persona's ask ([`persona_allows`]).
 fn persona_allow(
     one: &PersonaHosts,
@@ -275,6 +284,11 @@ fn persona_allow(
              Allowed, they {lets}.",
             one.persona
         )
+    };
+    let said = if one.answers_lost {
+        format!("{EARLIER_ANSWERS_LOST}{said}")
+    } else {
+        said
     };
     let allow = if one.default {
         format!(
@@ -441,6 +455,7 @@ mod tests {
             hosts_held: None,
             lines: None,
             waits: Some(vec![format!("{name}-line")]),
+            answers_lost: false,
         }
     }
 
