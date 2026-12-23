@@ -5508,6 +5508,18 @@ write into this folder cannot make its own text arrive as the person's.
   verifies is dropped, and shown read-only in Settings › Project › Dispatch. A pair is granted
   again only through the ordinary per-pair ask. Absent before the first grant or acceptance
   this build made; the lists an older build wrote are then all unsealed.
+  **A file here that cannot be read is set aside, never written over** (#10239, ADR 0067 as
+  amended 2026-12-22): one that is not this shape, or that this user may not read, is kept as it
+  was beside the new one as `<clone key>.json.unread-<seconds since 1970>` (`-2`, `-3` … after it
+  where that name is taken), by the next write. The new one keeps the vault grants that read, and
+  `answers_set_aside`, the name of the file set aside (the newest, where there were several).
+  While that key is there, or the file does not read, or it is missing with one set aside beside
+  it, a persona's tool line with no answer here waits until it is answered here, and no desktop's
+  start word arms it. Nothing takes the key out, since a refusal that was lost is not known.
+  `answered_again` is written once nothing waits for the person any more: until then the window
+  asks them to answer again. The newest five files set aside are kept, and the oldest dropped.
+  purlis reads the contents of none again. Deleting this file and every one set aside beside it
+  starts the project's answers here afresh.
 - **`every-project.json`**, in the same folder: what you allowed **for every project on this
   machine** (the operator's ruling of 2026-10-13): `sockets` (local sockets, each as the kernel
   names it), `services` (system services, each by its whole name) and `granted` (when each was
@@ -7240,7 +7252,8 @@ down rather than read off the code.
   doctor`'s `sandbox` row and Settings show it, and nothing else reads it.
 - **Format:** JSON, pretty-printed, trailing `\n`, read and replaced whole under purlis's lock
   on the directory (`rewrite::update`). A file that is not this shape reads as empty, and the
-  next count starts it again.
+  next write starts it again; the file on this machine is
+  [set aside first](#configpurlissandbox-grantsclone-keyjson-outside-the-plane).
 - **Keys:** `offer` — `"taken"` or `"kept-off"` once a person answered the offer, absent
   before; `chats` — `{"sandboxed": n, "opted_out": n, "no_backend": n}`, each new chat counted
   once as it starts (a relaunch is not a new chat). The rate is `opted_out` of `sandboxed +

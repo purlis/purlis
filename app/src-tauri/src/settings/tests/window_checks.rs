@@ -43,6 +43,8 @@ const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
     ("skillchange.rs", "skill_router_choose"),
     ("skillchange.rs", "skill_pin"),
     ("skillchange.rs", "skill_grant"),
+    // #10087: the switch beside them, which turns a project skill on or off in a workspace.
+    ("skillchange.rs", "skill_turn"),
     ("piecefiles.rs", "workspace_save_with_the_project"),
     // #10038: Settings' Dispatch grants table, as its sibling `revoke_sandbox_grant` is.
     ("dispatchgrants.rs", "add_dispatch_grant"),
@@ -50,6 +52,11 @@ const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
     ("dispatchgrants.rs", "set_dispatch_workspace"),
     ("dispatchgrants.rs", "revoke_dispatch_to_any"),
     ("dispatchgrants.rs", "allow_dispatch_to_any"),
+    // #10087: the rest of that table. They are this machine's consent records, kept with the
+    // project, but only the table writes them.
+    ("dispatchgrants.rs", "lift_dispatch_never"),
+    ("dispatchgrants.rs", "give_back_dispatch"),
+    ("dispatchgrants.rs", "remove_dormant_dispatch"),
 ];
 
 /// The source of a file [`WINDOW_CHECKED_WRITES`] names.
@@ -122,13 +129,32 @@ fn commands_in(source: &str) -> Vec<(&str, &str)> {
         .split(concat!("#[tauri::", "command]"))
         .skip(1)
         .filter_map(|after| {
-            let at = after.find("fn ")? + 3;
-            let rest = &after[at..];
+            let item = past_comments_and_attributes(after);
+            let rest = &item[item.find("fn ")? + 3..];
             let name = &rest[..rest.find('(')?];
             let (params, _) = parameters_of(rest)?;
             Some((name, params))
         })
         .collect()
+}
+
+/// `text` from its first line of code: past the comments and the other attributes that may
+/// stand between a command's marker and its `fn`, whose words are none of its signature.
+fn past_comments_and_attributes(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    loop {
+        // The last character of what is passed over.
+        let end = if rest.starts_with("//") {
+            rest.find('\n')
+        } else if rest.starts_with("/*") {
+            rest.find("*/").map(|at| at + 1)
+        } else if rest.starts_with("#[") {
+            rest.find("]\n")
+        } else {
+            return rest;
+        };
+        rest = end.map_or("", |at| rest[at + 1..].trim_start());
+    }
 }
 
 /// The words of `text`: its runs of letters, digits and `_`.
@@ -139,10 +165,10 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 
 /// **Every type that carries a project** in `sources`: `PlaneId`, and each struct or enum a
 /// window can send (it derives `Deserialize`) with a field (or a variant's) of one of them, or
-/// an `Option`, a `Box` or an `Arc` of one (`ThemeAt`, `OpenProject`), to a fixed point, so a
-/// type holding a type holding a `PlaneId` carries one too. A type that only keys or lists
-/// projects (`HashMap<PlaneId, _>`) carries none, and nor does the app's own state, which no
-/// window sends (`Planes`).
+/// of a wrapper of one (`Option`, `Vec`, `Rc`; `ThemeAt`, `OpenProject`), to a fixed point, so
+/// a type holding a type holding a `PlaneId` carries one too. A type that only keys by project
+/// (`HashMap<PlaneId, _>`) carries none, and nor does the app's own state, which no window
+/// sends (`Planes`).
 fn types_carrying_a_project<'a>(sources: &[&'a str]) -> std::collections::BTreeSet<&'a str> {
     let mut definitions: Vec<(&str, &str)> = Vec::new();
     for source in sources {
@@ -224,8 +250,9 @@ fn body_of(after: &str) -> &str {
     after
 }
 
-/// The type of each field of a definition's `body` that is one type, or an `Option` of one,
-/// by its name (`crate::planes::PlaneId` is `PlaneId`), a `Box` or an `Arc` of one too. A field is a `name: Type` or an item
+/// The type of each field of a definition's `body` that is one type, or a wrapper of one
+/// (`Option`, `Box`, `Vec`, any type of one argument, and one in another), by its name
+/// (`crate::planes::PlaneId` is `PlaneId`) with its wrappers' names. A field is a `name: Type` or an item
 /// of a tuple's parens, so a variant's name (`Project` of a `GrantLevel`) is none. Fields part
 /// at a line, a `,`, a paren or a brace outside any `<…>`, so a map's `HashMap<PlaneId, Held>`
 /// stays one field of three types. Comments and attributes are left out.
@@ -261,25 +288,40 @@ fn fields_of(body: &str) -> Vec<&str> {
     }
     items
         .into_iter()
-        .filter_map(|(item, in_a_tuple)| {
-            let ty = match item.find(':') {
-                Some(at) if !item[at..].starts_with("::") => &item[at + 1..],
-                _ if in_a_tuple => item,
-                _ => return None,
-            };
-            let mut types = words(ty)
-                .filter(|word| word.starts_with(char::is_uppercase))
-                .filter(|word| !matches!(*word, "Option" | "Box" | "Arc"));
-            let one = types.next()?;
-            types.next().is_none().then_some(one)
+        .filter_map(|(item, in_a_tuple)| match item.find(':') {
+            Some(at) if !item[at..].starts_with("::") => Some(&item[at + 1..]),
+            _ => in_a_tuple.then_some(item),
         })
+        // A `,` left in a type is between two arguments: a map, which holds no one type.
+        .filter(|ty| !ty.contains(','))
+        .flat_map(|ty| words(ty).filter(|word| word.starts_with(char::is_uppercase)))
+        .collect()
+}
+
+/// Each parameter of a parameter list, as (name, type): the list parted at each `,` outside
+/// any `<…>` or `(…)`.
+fn each_parameter(params: &str) -> Vec<(&str, &str)> {
+    let mut depth = 0usize;
+    params
+        .split(|c: char| {
+            match c {
+                '<' | '(' => depth += 1,
+                '>' | ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            c == ',' && depth == 0
+        })
+        .filter_map(|one| one.split_once(':'))
+        .map(|(name, ty)| (name.trim(), ty.trim()))
         .collect()
 }
 
 /// Whether the body of `command`, a command's text from its `fn` line, opens with the window
 /// check: its first statement is the call of [`written_from`](super::written_from) on the
-/// calling window, or, for an optional place, `if let Some(at) = &at` whose first statement
-/// that call is.
+/// calling window and **the command's own place**, with its refusal ending the command (`?`);
+/// or, for an optional place, `if let Some(at) = &at` whose first statement that call is. The
+/// own place is its one `PlaneId`, or, where it takes none, the `plane` of a parameter
+/// (`at.plane`).
 fn opens_with_the_window_check(command: &str) -> bool {
     let Some((params, after)) = parameters_of(command) else {
         return false;
@@ -287,8 +329,22 @@ fn opens_with_the_window_check(command: &str) -> bool {
     let Some(open) = after.find(OPEN) else {
         return false;
     };
-    let call = "crate::settings::written_from(&window, ";
+    let params_each = each_parameter(params);
+    let planes: Vec<&str> = params_each
+        .iter()
+        .filter(|(_, ty)| words(ty).last() == Some("PlaneId"))
+        .map(|(name, _)| *name)
+        .collect();
+    let places: Vec<String> = match planes[..] {
+        [one] => vec![one.to_owned()],
+        [] => params_each
+            .iter()
+            .map(|(name, _)| format!("{name}.plane"))
+            .collect(),
+        _ => return false,
+    };
     let body = after[open + 1..].trim_start();
+    let mut some = None;
     let first = match body.strip_prefix("if let Some(") {
         Some(rest) => {
             let Some((name, rest)) = rest.split_once(") = &") else {
@@ -300,11 +356,21 @@ fn opens_with_the_window_check(command: &str) -> bool {
             let Some(rest) = rest.trim_start().strip_prefix(OPEN) else {
                 return false;
             };
+            some = Some(name);
             rest.trim_start()
         }
         None => body,
     };
-    params.contains("window: tauri::Window") && first.starts_with(call)
+    params_each.contains(&("window", "tauri::Window"))
+        && places
+            .iter()
+            // A check under `if let Some(at)` is of that place, never of one always there.
+            .filter(|place| some.is_none_or(|at| place.split('.').next() == Some(at)))
+            .any(|place| {
+                first.starts_with(&format!(
+                    "crate::settings::written_from(&window, &{place})?;"
+                ))
+            })
 }
 
 /// #10038: the scan reads a command whose `fn` line has no return type, which ended its
@@ -323,6 +389,42 @@ fn the_scan_reads_a_command_with_no_return_type() {
             ("repos_view_closed", "plane: PlaneId, open: bool"),
             ("other", "\n    plane: PlaneId,\n"),
         ]
+    );
+}
+
+/// #10087: the name is the one after the command's own `fn`, whatever a comment or another
+/// attribute between the marker and the `fn` says.
+#[test]
+fn the_scan_reads_a_command_s_name_past_a_comment_that_says_fn() {
+    let source = concat!(
+        "#[tauri::",
+        "command]\n// The fn other(x: u32) does the rest.\n/* and fn third(y: u32) */\n\
+         #[specta::specta]\npub(crate) async fn real(plane: PlaneId) {}\n",
+        "#[tauri::",
+        "command]\n/// See fn first(\n#[doc = \"fn quoted(z: u32)\"]\npub fn second(plane: \
+         PlaneId) {}\n",
+    );
+    assert_eq!(
+        commands_in(source),
+        [("real", "plane: PlaneId"), ("second", "plane: PlaneId")]
+    );
+}
+
+/// #10087: a project inside any wrapper of one type (`Vec`, `Rc`, and one in another) is
+/// carried as one in an `Option` is; a map's key still is not.
+#[test]
+fn a_project_in_a_wrapper_of_one_type_is_carried() {
+    let source = concat!(
+        "#[derive(Deserialize)]\npub struct Many {\n    pub planes: Vec<PlaneId>,\n}\n",
+        "#[derive(Deserialize)]\npub struct Shared {\n    pub plane: \
+         Rc<crate::planes::PlaneId>,\n}\n",
+        "#[derive(Deserialize)]\npub struct Nested(Option<Vec<Many>>);\n",
+        "#[derive(Deserialize)]\npub struct Names {\n    pub names: Vec<String>,\n}\n",
+        "#[derive(Deserialize)]\npub struct Keyed {\n    pub held: HashMap<PlaneId, Held>,\n}\n",
+    );
+    assert_eq!(
+        types_carrying_a_project(&[source]),
+        std::collections::BTreeSet::from(["Many", "Nested", "PlaneId", "Shared"])
     );
 }
 
@@ -402,6 +504,66 @@ fn the_window_check_counts_only_as_the_first_statement() {
         .map(opens_with_the_window_check),
         [true, false, true, false, true, false, false]
     );
+}
+
+/// #10087: the check counts only where its refusal ends the command (`?`), and only of the
+/// project the command itself names.
+#[test]
+fn the_window_check_counts_only_with_its_refusal_kept_and_of_the_command_s_own_place() {
+    let command = |params: &str, first: &str| {
+        format!(
+            "pub async fn a(window: tauri::Window, {params}) -> Result<(), String> {OPEN}\n    \
+             {first}\n    Ok(())\n{CLOSE}"
+        )
+    };
+    let check = "crate::settings::written_from(&window, ";
+    let optional = |place: &str| {
+        format!("if let Some(at) = &at {OPEN}\n        {check}&{place})?;\n    {CLOSE}")
+    };
+    let cases = [
+        ("plane: PlaneId", format!("{check}&plane)?;"), true),
+        (
+            "project: crate::planes::PlaneId",
+            format!("{check}&project)?;"),
+            true,
+        ),
+        ("at: ThemeAt", format!("{check}&at.plane)?;"), true),
+        ("at: Option<ThemeAt>", optional("at.plane"), true),
+        // Its refusal dropped, or only looked at.
+        ("plane: PlaneId", format!("{check}&plane).ok();"), false),
+        ("plane: PlaneId", format!("{check}&plane);"), false),
+        // Another place than the command's own.
+        ("plane: PlaneId", format!("{check}&other)?;"), false),
+        (
+            "plane: PlaneId",
+            format!("{check}&planes.front())?;"),
+            false,
+        ),
+        (
+            "at: ThemeAt, plane: String",
+            format!("{check}&plane)?;"),
+            false,
+        ),
+        ("at: Option<ThemeAt>", optional("other.plane"), false),
+        (
+            "plane: PlaneId, at: Option<String>",
+            optional("plane"),
+            false,
+        ),
+        // Two projects, and only one of them checked.
+        (
+            "from: PlaneId, to: PlaneId",
+            format!("{check}&from)?;"),
+            false,
+        ),
+    ];
+    let wrong: Vec<_> = cases
+        .iter()
+        .filter(|(params, first, counts)| {
+            opens_with_the_window_check(&command(params, first)) != *counts
+        })
+        .collect();
+    assert!(wrong.is_empty(), "read the other way: {wrong:#?}");
 }
 
 /// #10003: a Project or Workspace settings write that does not take the calling window, or
@@ -645,16 +807,6 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "dispatch_arrival",
             "answer_dispatch_arrival",
             "dispatch_gone_told",
-        ],
-    ),
-    (
-        "dispatchgrants.rs",
-        "Settings' Dispatch grants table: a never lifted, a set-aside grant given back or \
-         removed; not named by #10038, left for a ruling",
-        &[
-            "lift_dispatch_never",
-            "give_back_dispatch",
-            "remove_dormant_dispatch",
         ],
     ),
     (
@@ -973,6 +1125,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         "opener.rs",
         "opens or reviews a project",
         &["retry_project", "review_plane"],
+    ),
+    (
+        "opener.rs",
+        "a window saying which projects its tabs hold, the window's own state",
+        &["window_holds_planes"],
     ),
     (
         "pausing.rs",
@@ -1317,7 +1474,6 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "skills_deleted",
             "skill_deleted_text",
             "skill_restore",
-            "skill_turn",
             "skill_routers",
             "skill_budget_preview",
             "skill_router_reads_prompts",
@@ -1438,8 +1594,14 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "chat_skills_missing",
             "chat_branch_folder_skills",
             "put_away_chat_skills_missing",
-            "skill_studio_switch",
         ],
+    ),
+    (
+        "skillstudio.rs",
+        "Skill studio: turns one of a harness's own skills on or off for the chats it shows, \
+         under `skills` in this machine's local project file, never committed, or in the \
+         workspace's own settings file where it names a workspace",
+        &["skill_studio_switch"],
     ),
     (
         "smartclose.rs",

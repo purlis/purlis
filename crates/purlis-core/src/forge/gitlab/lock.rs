@@ -876,10 +876,29 @@ fn levels<'a>(rule: &'a Value, list: &str, name: &str) -> Result<&'a [Value], St
     }
 }
 
+/// The keys of an access level entry that name someone, each by an id.
+const GRANT_KEYS: [&str; 3] = ["user_id", "group_id", "deploy_key_id"];
+
 /// Who one access level entry names: a user, a group or a deploy key by its id (the user by
 /// login where it is the sign-in; a group with its `access_level_description` for showing), or
-/// else a role, which is no one at level 0.
+/// else a role, which is no one at level 0. An entry with any other key filled, as a custom
+/// role's or one GitLab adds later, or with one of those ids in a shape purlis does not know,
+/// may name someone else, and is an error (#10232), never read by its role alone.
 fn actors_of(entry: &Value, person: &Person, rule: &str) -> Result<Vec<Actor>, String> {
+    let unknown = entry
+        .as_object()
+        .into_iter()
+        .flatten()
+        .find(|(key, value)| {
+            !value.is_null()
+                && !super::super::held::GITLAB_LEVEL_KEYS.contains(&key.as_str())
+                && !(GRANT_KEYS.contains(&key.as_str()) && value.is_u64())
+        });
+    if let Some((key, _)) = unknown {
+        return Err(format!(
+            "{rule} lists an entry with a {key} purlis does not know"
+        ));
+    }
     if let Some(id) = entry["user_id"].as_u64() {
         return Ok(vec![Actor::User(Named {
             id,
@@ -1096,6 +1115,45 @@ mod tests {
         });
         let why = branch_rule(&rule, "main", &[], &person()).unwrap_err();
         assert!(why.contains("has no id"), "{why}");
+    }
+
+    /// **An entry's named grants are the ones purlis knows** (#10232): a user, a group or a
+    /// deploy key by its id. Any other key GitLab answers filled (a custom role's, or one it adds
+    /// later), and a known one whose id is no number, cannot be read, never an entry read by its
+    /// role alone.
+    #[test]
+    fn a_gitlab_access_level_with_a_grant_purlis_does_not_know_cannot_be_read() {
+        let entry = |key: &str, value: Value| {
+            let mut entry = json!({"id": 1, "access_level": 40, "access_level_description": "Maintainers",
+                "user_id": null, "group_id": null, "deploy_key_id": null, "added_later_id": null});
+            entry[key] = value;
+            entry
+        };
+        let read = |entry: &Value| actors_of(entry, &person(), "protected branch main");
+        let maintainers = role(MAINTAINER, &person(), "protected branch main");
+        assert_eq!(read(&entry("id", json!(2))), maintainers);
+        assert_eq!(
+            read(&entry("deploy_key_id", json!(5))),
+            Ok(vec![Actor::DeployKey(5)])
+        );
+        for (key, value) in [
+            ("member_role_id", json!(5)),
+            ("added_later_id", json!("x")),
+            ("added_later_id", json!(false)),
+            ("user_id", json!("5")),
+            ("group_id", json!(-5)),
+            ("deploy_key_id", json!([5])),
+        ] {
+            let got = read(&entry(key, value.clone()));
+            assert!(
+                got.as_ref()
+                    .is_err_and(|why| why.contains(&format!("a {key} purlis does not know"))),
+                "{key} {value}: {got:?}"
+            );
+        }
+        let mut named = entry("user_id", json!(9));
+        named["member_role_id"] = json!(5);
+        assert!(read(&named).is_err_and(|why| why.contains("member_role_id")));
     }
 
     /// **A wildcard names a branch only where GitLab's `*` would, whichever way it reads a `/`**

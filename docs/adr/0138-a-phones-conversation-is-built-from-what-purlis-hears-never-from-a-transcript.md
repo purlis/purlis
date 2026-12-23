@@ -14,6 +14,8 @@ decides the source of is #10104 (client protocol 1.5). It leans on
 [ADR 0135](0135-a-client-reads-a-snapshot-follows-changes-and-acts-once.md) (a client reads
 long things by id). Nothing here changes code.
 
+Amendments are files of their own, in [`0138/`](0138/).
+
 ## The question
 
 A chat opened on the phone should read as a conversation: what was asked, what the chat did and

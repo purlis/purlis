@@ -56,7 +56,9 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             guard let chat = said["chat"] as? String, let what = said["what"] as? String else {
                 return (nil, "which read?")
             }
-            guard let read = await Linker.shared.read(chat: chat, what: what) else {
+            // Which page of a conversation: one that is not JSON is no page Rust reads.
+            let page = said["page"].map { json($0) ?? "" }
+            guard let read = await Linker.shared.read(chat: chat, what: what, page: page) else {
                 return (nil, "your computer didn't answer")
             }
             return (read, nil)

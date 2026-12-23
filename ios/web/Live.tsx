@@ -17,7 +17,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../../app/src/ui/button/Button";
 import { EmptyState } from "../../app/src/ui/empty-state/EmptyState";
-import type { Changes, Home, KeptAnswer, Report, Snapshot } from "../../app/src/phone/home";
+import type {
+  Changes,
+  Conversation,
+  Home,
+  KeptAnswer,
+  Report,
+  Snapshot,
+} from "../../app/src/phone/home";
 import { Phone } from "../../app/src/phone/Phone";
 import type { Link, LinkEnded, LinkSaid } from "./bridge";
 
@@ -89,6 +96,7 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
       act: (doing, proof) => link.act(doing, proof),
       report: (chat) => link.read<Report>(chat, "report"),
       changes: (chat) => link.read<Changes>(chat, "changes"),
+      conversation: (chat, page) => link.read<Conversation>(chat, "conversation", page),
       screen: NOT_SENT_YET,
     }),
     [link],

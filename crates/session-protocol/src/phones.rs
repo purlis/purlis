@@ -231,6 +231,19 @@ pub struct ReadForAPhone {
     /// Who asked: `phone:<its device id>`.
     pub by: String,
     pub what: PhoneReads,
+    /// Which page of a conversation (1.123): none for the newest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PhonePage>,
+}
+
+/// Which page of a chat's conversation a phone reads, by an entry's id (1.123, #10104).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhonePage {
+    /// The newest entries older than this one.
+    Before(u64),
+    /// The oldest entries newer than this one.
+    After(u64),
 }
 
 /// What a phone reads of a chat.
@@ -239,6 +252,8 @@ pub struct ReadForAPhone {
 pub enum PhoneReads {
     Report,
     Changes,
+    /// A page of the chat's conversation, to a window of 1.123 or later (#10104).
+    Conversation,
 }
 
 /// **The most bytes a read's answer is, as JSON**: half a control frame, so the answer and what
@@ -260,12 +275,86 @@ pub enum PhoneRead {
         base: String,
         files: Vec<PhoneFileChanged>,
     },
+    /// A page of what the window heard of the chat in this run, each entry masked (1.123,
+    /// #10104).
+    Conversation {
+        /// Oldest first.
+        entries: Vec<PhoneEntry>,
+        /// Where the window holds older entries: the id to read [`PhonePage::Before`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        earlier: Option<u64>,
+        /// False where the window let older entries go.
+        from_start: bool,
+    },
     /// Not sent: the window could not be sure every secret in it is masked.
     OpenOnYourComputer {},
     /// Not sent: larger than [`MOST_READ_BYTES`].
     TooLarge {},
     /// The chat, or the run the phone saw, is there no more.
     Gone {},
+}
+
+/// The most entries a page of a conversation holds ([`PhoneRead::Conversation`]).
+pub const MOST_PAGE_ENTRIES: usize = 50;
+
+/// One entry of a chat's conversation, as a phone is shown it (1.123, #10104).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneEntry {
+    pub id: u64,
+    /// When the window heard it, in seconds since 1970.
+    pub at: u64,
+    /// The turn it was heard in, from 1: none before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u32>,
+    pub kind: PhoneEntryKind,
+}
+
+/// What an entry is, each text masked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneEntryKind {
+    /// A message sent to the chat: from a phone where `from_a_phone`, and else by purlis.
+    Sent {
+        text: String,
+        from_a_phone: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        act: Option<u64>,
+        delivered: bool,
+    },
+    Asked {
+        text: String,
+    },
+    Ran {
+        line: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit: Option<i32>,
+        failed: bool,
+    },
+    Answered {
+        text: String,
+    },
+    Ask {
+        ask: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<String>,
+    },
+    Task {
+        chat: u32,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended: Option<PhoneTaskEnded>,
+    },
+    /// The masks could not vouch for it.
+    Withheld {},
+}
+
+/// How a task a chat started ended, and the first line of its report where it sent one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneTaskEnded {
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
 }
 
 /// One file a chat's branch changed, as a phone is shown it.

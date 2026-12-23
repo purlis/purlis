@@ -1744,6 +1744,39 @@ fn settings_is_handed_each_personas_own_hosts() {
     assert!(persona_hosts_of(root.path(), &sandbox::Plane::of(None), &none).is_empty());
 }
 
+/// #10239: the window is told that the answers kept here could not be read, before a write sets
+/// their file aside and after it.
+#[test]
+fn answers_that_cannot_be_read_are_said_before_and_after_their_file_is_set_aside() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    std::fs::write(
+        root.join("charter.toml"),
+        "[sandbox]\nmode = \"on\"\n\n[sandbox.personas.devops]\nhosts = [\"10.0.0.5:6443\"]\n",
+    )
+    .expect("toml");
+    let digest = state_of(root).persona_hosts[0].digest.clone();
+    sandbox::local::allow_persona_hosts(root, "devops", &digest).expect("kept");
+    let state = state_of(root);
+    assert!(state.persona_hosts[0].allowed);
+    assert_eq!(state.persona_answers_unread, None);
+
+    std::fs::write(sandbox::local::path(root), "{ \"persona_hosts_mine\": [").expect("cut");
+    let unread = |when: &str| {
+        let state = state_of(root);
+        assert_eq!(state.persona_answers_unread, Some(true), "{when}");
+        assert!(!state.persona_hosts[0].allowed, "{when}");
+    };
+    unread("as it was found");
+    sandbox::local::count(root, sandbox::local::Started::Sandboxed).expect("counted");
+    unread("once a write set it aside");
+
+    let shown = sandbox::persona::shown(root).remove(0);
+    let digest = sandbox::persona::digest(&shown.hosts, shown.default);
+    sandbox::persona::keep_hosts(root, &shown, &digest, true).expect("answered again");
+    assert_eq!(state_of(root).persona_answers_unread, None, "each answered");
+}
+
 /// #1411 C3 (D-1410e): a project whose own manifest has gone, or cannot be read as TOML,
 /// refuses every chat, so Settings says so as its own state, never as "off", and offers
 /// nothing that would write a manifest in its place.
@@ -1928,6 +1961,7 @@ fn taking_the_offer_turns_the_project_on_and_it_is_not_offered_again() {
                 &sandbox::policy::Locks::none(),
             ),
             persona_hosts: Vec::new(),
+            persona_answers_unread: None,
             besides: SandboxBesides::default(),
             policy: None,
             manifest: None,
@@ -1959,6 +1993,7 @@ fn taking_the_offer_turns_the_project_on_and_it_is_not_offered_again() {
                 &sandbox::policy::Locks::none(),
             ),
             persona_hosts: Vec::new(),
+            persona_answers_unread: None,
             besides: SandboxBesides::default(),
             policy: None,
             manifest: None,
@@ -1998,6 +2033,7 @@ fn keeping_it_off_leaves_the_project_as_it_was_and_asks_no_more() {
                 &sandbox::policy::Locks::none(),
             ),
             persona_hosts: Vec::new(),
+            persona_answers_unread: None,
             besides: SandboxBesides::default(),
             policy: None,
             manifest: None,
