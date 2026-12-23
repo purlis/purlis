@@ -4284,6 +4284,23 @@ pub const A_TOOL_HOOK_TELLS_WITHIN: std::time::Duration = std::time::Duration::f
         + 2 * A_NOTICE_IS_SEEN_WITHIN.as_millis()) as u64,
 );
 
+/// The longest a chat's report can take a hook, with an app that has stopped reading
+/// ([`deliver_report`], and the spool it falls back to): all that a session's start and a prompt
+/// tell it (#10297).
+#[cfg(unix)]
+pub const A_REPORT_IS_DELIVERED_WITHIN: std::time::Duration = std::time::Duration::from_millis(
+    (A_NOTICE_TAKES_AT_MOST.as_millis() + spool::A_LINE_IS_SPOOLED_WITHIN.as_millis()) as u64,
+);
+
+/// The longest any other hook that is not a guard can spend telling an app that has stopped
+/// reading (#10297): what a tool hook does ([`A_TOOL_HOOK_TELLS_WITHIN`]), then what the call put
+/// out, a piece of the chat's own work and a sandbox block, each a line nothing records. A turn's
+/// end tells it less.
+#[cfg(unix)]
+pub const A_REPORTING_HOOK_TELLS_WITHIN: std::time::Duration = std::time::Duration::from_millis(
+    (A_TOOL_HOOK_TELLS_WITHIN.as_millis() + 3 * A_NOTICE_IS_SEEN_WITHIN.as_millis()) as u64,
+);
+
 /// One conversation with the app: lines written, and each answered on the same connection.
 ///
 /// **The same connection is the point.** A ticket is bound to the connection it was minted

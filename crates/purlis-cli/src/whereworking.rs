@@ -21,9 +21,9 @@ use crate::brokered::NotTaken;
 /// How long the command and the tool wait on the app.
 const ASKED_WITHIN: Duration = Duration::from_secs(10);
 
-/// How long a hook waits on the app, for each of the ask and the answer: it holds a chat's
-/// start or a turn, and the harness gives `sessionstart` five seconds in all, so an app that
-/// is slow costs the line and never the briefing or the turn.
+/// How long a hook waits on the app, for each of the ask and the answer, inside what its asks
+/// have together ([`crate::hookwait`]): it holds a chat's start or a turn, so an app that is slow
+/// costs the line and never the briefing or the turn.
 const A_HOOK_WAITS: Duration = Duration::from_millis(750);
 
 /// What came of asking the app where this chat is working.
@@ -129,11 +129,16 @@ pub fn tool() -> (Result<String, String>, Vec<hookwire::framed::Attached>) {
     (said, attached)
 }
 
+/// [`asked`], as a chat's hook asks it.
+fn asked_by_a_hook(tell: Tell) -> Option<Asked> {
+    crate::hookwait::asked(move || asked(tell, A_HOOK_WAITS)).answer()
+}
+
 /// What a chat's start briefing says of where it is working, where the app has anything to
 /// say. From then that is what the app counts the chat as told.
 pub fn briefing(now: jiff::Timestamp) -> Option<String> {
-    match asked(Tell::Start, A_HOOK_WAITS) {
-        Asked::Working(working) => awareness::briefing(&working.picture, &local(now)),
+    match asked_by_a_hook(Tell::Start) {
+        Some(Asked::Working(working)) => awareness::briefing(&working.picture, &local(now)),
         _ => None,
     }
 }
@@ -141,8 +146,8 @@ pub fn briefing(now: jiff::Timestamp) -> Option<String> {
 /// The one line a turn is told when where the chat is working has changed since it was last
 /// told, and nothing when it has not.
 pub fn update(now: jiff::Timestamp) -> Option<String> {
-    match asked(Tell::Turn, A_HOOK_WAITS) {
-        Asked::Working(working) => awareness::update(&working, &local(now)),
+    match asked_by_a_hook(Tell::Turn) {
+        Some(Asked::Working(working)) => awareness::update(&working, &local(now)),
         _ => None,
     }
 }

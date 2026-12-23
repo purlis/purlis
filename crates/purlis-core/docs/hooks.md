@@ -9,7 +9,7 @@ the app extends with its bundle's directory.
 
 The app ships a Claude Code plugin in its bundle and loads it into each chat it starts, with
 `claude --plugin-dir`, so the hooks arrive with the chat and there is nothing to install per
-project or per machine. Its hooks name the app's `purlis` through `$CHARTER_HOOK_BINARY`,
+project or per machine. Its hooks name the app's `purlis` through `$PURLIS_HOOK_BINARY`,
 which the app sets in the chat's environment. The four guards before a tool runs
 (`pretooluse`, `pretooluse-read`, `pretooluse-edit`, `pretooluse-dispatch`) are not in that
 plugin: they ride on the chat's `--settings`, by the binary's path, beside the permission hook
@@ -1005,7 +1005,7 @@ the harness's choice. Read from each harness's own source and changelog (2026-10
 
 | Harness | Timeout when none is set | The timeout purlis sets | When it passes |
 | --- | --- | --- | --- |
-| Claude Code (2.1.291) | 10 minutes for a tool hook (60 seconds before 2.1.3) | 10 s on `Bash`, 5 s on the others (the plugin's `timeout`) | the hook is cancelled (`hook_cancelled`, `timedOut: true`), which is not a block: **the tool call runs** |
+| Claude Code (2.1.291) | 10 minutes for a tool hook (60 seconds before 2.1.3) | 10 s on `Bash`, 5 s on the other guards | the hook is cancelled (`hook_cancelled`, `timedOut: true`), which is not a block: **the tool call runs** |
 | Codex (0.147.0) | 600 seconds (`timeout`, in seconds) | the same, through `-c hooks.PreToolUse=…` | the run is marked failed and the hook killed; only a block stops the call, so **the tool call runs** |
 | opencode (1.18) | none: a plugin's `tool.execute.before` is awaited for as long as it takes | the same, enforced by purlis's own plugin | purlis's plugin kills the hook and **refuses the call**; a hook opencode itself waited on for ever would hold the call for ever |
 
@@ -1026,6 +1026,12 @@ purlis never lets it come to that:
   `purlis report; gh pr merge 1` is judged as the merge it holds. So does a report that is filed
   (`--yes`, `-y`) or that reads a file (`--from-file`, `--stdin`): those keep their consent
   rules (`purlis report *--yes*`) and the person's own rules.
+- **A hook that is not a guard is never waited on for its whole timeout either** (#10297).
+  Claude Code discards what a hook that timed out had printed, and warns the person. Such a
+  hook's timeout is ten seconds, and it ends by itself before that: what `sessionstart` and
+  `userpromptsubmit` ask the app shares 2.5 s of waiting, after which the chat is told what is on
+  disk (reports and messages) and the rest is left for a later turn. A report the app does not
+  take in a quarter of a second goes to the chat's spool.
 - **The budget starts when `hook` does, not when the process does.** What comes before it,
   starting the process, is outside it, and on macOS the first run of a binary just installed or
   updated can wait seconds while the system assesses it. Nothing inside the process can bound

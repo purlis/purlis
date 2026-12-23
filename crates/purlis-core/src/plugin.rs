@@ -63,7 +63,7 @@
 //! `--plugin-dir` load no longer wins the name over them, and each old id is pinned off by its
 //! whole id instead ([`FORMERLY`]), beside the Python charter's ([`SUPERSEDED`]).
 //!
-//! # Why the hook command names `$CHARTER_HOOK_BINARY` and not a path
+//! # Why the hook command names `$PURLIS_HOOK_BINARY` and not a path
 //!
 //! The command has to reach the `charter` the app shipped, by an absolute path, and the
 //! plugin directory cannot spell one. `${CLAUDE_PLUGIN_ROOT}` is fixed, but where the binary
@@ -112,14 +112,12 @@ pub const FORMERLY: [(&str, &str); 3] = [
     (PLUGIN_INSTALLED_AS.history[0], PLUGIN_INSTALLED_AS.write),
 ];
 
-/// The variable a hook command reads the app's own `charter` from.
+/// The variable a hook command reads the app's own `purlis` from.
 ///
-/// **It keeps its old name until 1.0** (D-RN8-1), as the hook commands in a project's settings
-/// keep `charter …` (D-RN7-11): the bundled `hooks.json` and the opencode shim ship in the same
-/// bundle as the binary that sets it, and a chat is handed it under both prefixes
-/// ([`crate::envvar::twinned`]), so nothing reads it under the old name alone. RN-14 renames it
-/// with the window's other old names.
-pub const BINARY_ENV: &str = "CHARTER_HOOK_BINARY";
+/// A chat is handed it under its old name too ([`crate::envvar::twinned`]): a chat that loaded
+/// the plugin before an update runs hooks that read `CHARTER_HOOK_BINARY` (#10297, ADR 0091 as
+/// amended 2026-12-23).
+pub const BINARY_ENV: &str = "PURLIS_HOOK_BINARY";
 
 /// Where the plugin's hooks file sits inside the plugin directory.
 pub const HOOKS_FILE: &str = "hooks/hooks.json";

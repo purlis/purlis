@@ -437,18 +437,18 @@ fn reached_from(
         Under::App(app) => {
             // The app is above: sockets of its that could not be listed refuse the ask, never
             // read as an app that holds none.
-            let held = purlis_same_user::sockets_held_by(&app, crate::forklock::output).map_err(
-                |why| {
+            let held = || {
+                purlis_same_user::sockets_held_by(&app, crate::forklock::output).map_err(|why| {
                     Unreached::Refused(format!(
                         "the sockets of the app this process runs under could not be listed \
                          ({why})"
                     ))
-                },
-            )?;
+                })
+            };
             let hinted = env(super::SOCKET_ENV)
                 .filter(|it| !it.is_empty())
                 .map(PathBuf::from);
-            let sockets = to_ask_under_the_app(held, hinted, claimed.is_some());
+            let sockets = to_ask_under_the_app(held, hinted, claimed.is_some())?;
             (sockets, Admit::Ancestors(app))
         }
         Under::Boxed => {
@@ -523,31 +523,29 @@ fn reached_from(
 /// **The sockets an ask under the app knocks at** (#6995): the hook sockets `held` by the app's
 /// processes, and the one the environment names, `hinted`, where it names one.
 ///
-/// Where the environment names a chat (`claimed`), the hinted socket alone, where the app holds
-/// it: the socket the app handed this chat, so no other plane's is asked. One the app is not
-/// seen to hold is asked all the same, and believed only where what listens there is the app's
-/// own process, above this one. Where it names no chat, the hint narrows nothing: every socket
-/// the app holds is asked, and each must say this process is in none of its chats, so one
-/// plane's listener that truthfully knows nothing of this process never answers for another's.
+/// Where the environment names a chat (`claimed`), the hinted socket alone: the socket the app
+/// handed this chat, so no other plane's is asked. It is believed only where what listens there is
+/// the app's own process, above this one ([`admit`]), so **what the app holds is not listed for
+/// it** (#10297): on macOS the listing runs `lsof`, which a prompt's hook would wait on at every
+/// ask. Where it names no chat, the hint narrows nothing: every socket the app holds is asked, and
+/// each must say this process is in none of its chats, so one plane's listener that truthfully
+/// knows nothing of this process never answers for another's.
 fn to_ask_under_the_app(
-    held: Vec<Vec<PathBuf>>,
+    held: impl FnOnce() -> Result<Vec<Vec<PathBuf>>, Unreached>,
     hinted: Option<PathBuf>,
     claimed: bool,
-) -> Vec<PathBuf> {
-    let mut sockets: Vec<PathBuf> = held
+) -> Result<Vec<PathBuf>, Unreached> {
+    if let Some(hinted) = hinted.filter(|_| claimed) {
+        return Ok(vec![hinted]);
+    }
+    let listed = held()?;
+    let mut sockets: Vec<PathBuf> = listed
         .into_iter()
         .flatten()
         .filter(|path| path.file_name().is_some_and(|name| name == HOOK_SOCKET))
         .collect();
     sockets.dedup();
-    match hinted.filter(|_| claimed) {
-        Some(hinted) if sockets.iter().any(|socket| same_socket(socket, &hinted)) => {
-            sockets.retain(|socket| same_socket(socket, &hinted));
-            sockets
-        }
-        Some(hinted) => vec![hinted],
-        None => sockets,
-    }
+    Ok(sockets)
 }
 
 /// What the sockets asked said, where none named the chat.

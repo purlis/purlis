@@ -1586,9 +1586,13 @@ fn answer_waited_for(
 }
 
 /// How long a turn's hook waits on the app for what the person said, for each of the ask and
-/// the answer: it holds the turn, so an app that is slow costs the turn nothing, and what the
-/// person said is handed to the next one.
+/// the answer, inside what its asks have together ([`crate::hookwait`]): it holds the turn, so an
+/// app that is slow costs the turn nothing, and what the person said is handed to the next one.
 const A_HOOK_WAITS: std::time::Duration = std::time::Duration::from_millis(750);
+
+/// The longest [`FromThePerson::handed_over`] holds a turn's hook, which has printed by then.
+pub(crate) const AN_ACKNOWLEDGEMENT_TAKES_AT_MOST: std::time::Duration =
+    std::time::Duration::from_millis(500);
 
 /// What the person said to this chat, as its turn is told it, and the means of saying the
 /// turn has it ([`from_the_person`]).
@@ -1614,7 +1618,9 @@ impl FromThePerson {
                 numbers: self.numbers,
             },
         }));
-        let _ = self.asking.ask(&has, A_HOOK_WAITS / 3);
+        let _ = crate::hookwait::bounded(AN_ACKNOWLEDGEMENT_TAKES_AT_MOST, move || {
+            let _ = self.asking.ask(&has, AN_ACKNOWLEDGEMENT_TAKES_AT_MOST / 2);
+        });
     }
 }
 
@@ -1629,6 +1635,13 @@ impl FromThePerson {
 /// **Reading is not having.** The app keeps each one until the turn says it has it
 /// ([`FromThePerson::handed_over`]), which the hook does after it has printed.
 pub fn from_the_person() -> Option<FromThePerson> {
+    crate::hookwait::asked(what_the_person_said)
+        .answer()
+        .flatten()
+}
+
+/// The ask [`from_the_person`] makes.
+fn what_the_person_said() -> Option<FromThePerson> {
     let (mut asking, chat) = the_app()?;
     let asked = Ask::Task(Box::new(Asked {
         chat,
@@ -1653,6 +1666,13 @@ pub fn from_the_person() -> Option<FromThePerson> {
 /// 0084 §8): asked of the app, which holds the event log. `None` for none, outside a chat the
 /// app started, and where the app does not answer.
 pub fn human_edits() -> Option<String> {
+    crate::hookwait::asked(what_the_operator_edited)
+        .answer()
+        .flatten()
+}
+
+/// The ask [`human_edits`] makes.
+fn what_the_operator_edited() -> Option<String> {
     let (mut asking, chat) = the_app()?;
     let asked = Ask::Task(Box::new(Asked {
         chat,
@@ -1696,15 +1716,21 @@ impl Reports {
 }
 
 /// Says `what`, a take, to the app that started this chat: whether the taking is the app's.
-/// `false` where no app can be reached or it refuses, and the caller's to do. An app that
+/// `false` where no app can be reached, it refuses, or this hook has no time left to ask it
+/// ([`crate::hookwait`]), and the caller's to do. An app that
 /// answers late carries it out all the same, and one that never does leaves the files, which
 /// the next turn is handed again.
 fn taken_by_the_app(what: What) -> bool {
-    let Some((mut asking, chat)) = the_app() else {
-        return false;
-    };
-    let said = asking.ask(&Ask::Task(Box::new(Asked { chat, what })), A_HOOK_WAITS);
-    !matches!(said, Ok(Answer::No { .. }))
+    use crate::hookwait::Waited;
+    let said = crate::hookwait::asked(move || {
+        let (mut asking, chat) = the_app()?;
+        Some(asking.ask(&Ask::Task(Box::new(Asked { chat, what })), A_HOOK_WAITS))
+    });
+    match said {
+        Waited::Answered(Some(said)) => !matches!(said, Ok(Answer::No { .. })),
+        Waited::Answered(None) | Waited::NotAsked => false,
+        Waited::OutOfTime => true,
+    }
 }
 
 /// **The reports waiting for `whose` that this turn is handed**, read and left where they are
@@ -1726,14 +1752,13 @@ pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) 
         return Reports::default();
     };
     let names: Vec<String> = waiting.iter().map(|one| one.name.clone()).collect();
-    let by_the_app = the_app().and_then(|(mut asking, chat)| {
-        let asked = Ask::Task(Box::new(Asked {
-            chat,
-            what: What::OwnHandbacks {
-                folder: folder.clone(),
-                names: names.clone(),
-            },
-        }));
+    let what = What::OwnHandbacks {
+        folder: folder.clone(),
+        names: names.clone(),
+    };
+    let by_the_app = crate::hookwait::asked(move || {
+        let (mut asking, chat) = the_app()?;
+        let asked = Ask::Task(Box::new(Asked { chat, what }));
         match asking.ask(&asked, A_HOOK_WAITS) {
             Ok(Answer::Task(answered)) => match *answered {
                 Answered::Took { taken } => Some(taken),
@@ -1741,7 +1766,9 @@ pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) 
             },
             _ => None,
         }
-    });
+    })
+    .answer()
+    .flatten();
     let judged = match by_the_app {
         Some(judged) => judged,
         None if purlis_core::sandbox::writes_are_sandboxed() => return Reports::default(),
@@ -1803,16 +1830,18 @@ pub fn messages(root: &std::path::Path, chat: u32) -> Messages {
 /// nothing in time, or the router points at nothing.
 pub fn pointed(prompt: &str) -> Option<String> {
     use purlis_core::hookwire::PromptAsk;
-    let (mut asking, chat) = the_app()?;
     // Cut here, so no more of it crosses to the app than the router is handed.
-    let asked = Ask::Prompt(Box::new(PromptAsk {
-        chat,
-        prompt: purlis_core::extension::studio::prompt_handed(prompt).to_owned(),
-    }));
-    match asking.ask(&asked, A_ROUTER_IS_ANSWERED_WITHIN) {
-        Ok(Answer::Pointed { pointer }) => pointer,
-        _ => None,
-    }
+    let prompt = purlis_core::extension::studio::prompt_handed(prompt).to_owned();
+    crate::hookwait::asked(move || {
+        let (mut asking, chat) = the_app()?;
+        let asked = Ask::Prompt(Box::new(PromptAsk { chat, prompt }));
+        match asking.ask(&asked, A_ROUTER_IS_ANSWERED_WITHIN) {
+            Ok(Answer::Pointed { pointer }) => pointer,
+            _ => None,
+        }
+    })
+    .answer()
+    .flatten()
 }
 
 /// How long a prompt hook waits for the app's answer about its router: the router's own 100 ms

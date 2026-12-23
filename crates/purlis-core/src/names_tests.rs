@@ -422,6 +422,16 @@ fn every_variable_the_product_sets_is_written_under_the_purlis_prefix() {
     }
 }
 
+#[test]
+fn a_chat_is_handed_the_hook_binary_under_the_name_an_older_plugin_reads() {
+    let handed = crate::envvar::twinned(vec![(crate::plugin::BINARY_ENV.into(), "/purlis".into())]);
+    let names: Vec<_> = handed.iter().map(|(name, _)| name.to_str()).collect();
+    assert_eq!(
+        names,
+        [Some("PURLIS_HOOK_BINARY"), Some("CHARTER_HOOK_BINARY")]
+    );
+}
+
 // --------------------------------------------------------------------------------------- //
 // on disk                                                                                   //
 // --------------------------------------------------------------------------------------- //
