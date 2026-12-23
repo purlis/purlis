@@ -725,6 +725,8 @@ while (accept(my $c, $s)) {
             &mut ready,
         );
         let port = free_port();
+        // Temporary, for the red run: something takes the port before the door opens on it.
+        let _taken = std::net::TcpListener::bind(("127.0.0.1", port)).expect("the port");
         let carried = if ready.trim() == "yes" {
             let door = door::Door::open(port, &socket).expect("the door opens");
             let carried = ask(port, &format!("127.0.0.1:{port}"));

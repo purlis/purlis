@@ -100,7 +100,8 @@ fn a_push_refused_for_unsigned_commits_is_told_apart_and_sign_and_retry_sends_it
     let waiting = retry::waiting(&w.plane);
     assert_eq!(waiting.len(), 1);
 
-    let signer = Signer::generate().unwrap();
+    // Temporary, for the red run: a key whose signature reads as a Square token.
+    let signer = Signer::from_seed([5; 32]).unwrap();
     let mut lines = Vec::new();
     let retried = brokered(|| {
         retry::sign_and_retry(
