@@ -414,6 +414,7 @@ impl Hosting {
             delivers: false,
             reads: false,
             converses: false,
+            screens: false,
             at_a_phone: true,
             marks: false,
         });
@@ -552,10 +553,18 @@ impl Hosting {
                     ClientReads::Report => PhoneReads::Report,
                     ClientReads::Changes => PhoneReads::Changes,
                     ClientReads::Conversation => PhoneReads::Conversation,
+                    ClientReads::History => PhoneReads::History,
                 };
-                if read.page.is_some() && what != PhoneReads::Conversation {
+                let paged = match (what, read.page) {
+                    (_, None) | (PhoneReads::Conversation, Some(_)) => true,
+                    (PhoneReads::History, Some(page)) => matches!(page, PageOf::Before(_)),
+                    _ => false,
+                };
+                if !paged {
                     return Err(Reading::Refused {
-                        why: "only a conversation is read by the page".to_owned(),
+                        why: "only a conversation is read by the page, and a screen's history \
+                              back from the screen"
+                            .to_owned(),
                     });
                 }
                 let page = read.page.map(|page| match page {
@@ -583,11 +592,18 @@ impl Hosting {
                     .iter()
                     .rev()
                     .filter(|one| one.reads && holders.contains(&one.link) && !one.told.is_closed())
-                    .map(|one| (one.link, one.converses, one.told.clone()))
+                    .map(|one| {
+                        let knows = match what {
+                            PhoneReads::Report | PhoneReads::Changes => true,
+                            PhoneReads::Conversation => one.converses,
+                            PhoneReads::History => one.screens,
+                        };
+                        (one.link, knows, one.told.clone())
+                    })
                     .collect();
-                if what == PhoneReads::Conversation && !windows.is_empty() {
-                    windows.retain(|(_, converses, _)| *converses);
-                    // The window is there and too old to be asked: the conversation is in it.
+                if !windows.is_empty() {
+                    windows.retain(|(_, knows, _)| *knows);
+                    // The window is there and too old to be asked: it is read in it.
                     if windows.is_empty() {
                         return Err(Reading::OpenOnYourComputer {});
                     }
@@ -650,6 +666,16 @@ impl Hosting {
         {
             return Reading::TooLarge {};
         }
+        if let PhoneRead::History { rows, .. } = &read {
+            if rows.len() > client::MOST_HISTORY_PAGE
+                || super::of_phone_screens::bytes_of(rows) > client::MOST_SCREEN_BYTES
+            {
+                return Reading::TooLarge {};
+            }
+            if super::of_phone_screens::holds_a_control(rows) {
+                return Reading::OpenOnYourComputer {};
+            }
+        }
         // An answer of another kind than was asked shows nothing.
         if read_what(&read).is_some_and(|answered| answered != what) {
             return Reading::OpenOnYourComputer {};
@@ -668,6 +694,7 @@ fn read_what(read: &PhoneRead) -> Option<PhoneReads> {
         PhoneRead::Report { .. } => Some(PhoneReads::Report),
         PhoneRead::Changes { .. } => Some(PhoneReads::Changes),
         PhoneRead::Conversation { .. } => Some(PhoneReads::Conversation),
+        PhoneRead::History { .. } => Some(PhoneReads::History),
         PhoneRead::OpenOnYourComputer {} | PhoneRead::TooLarge {} | PhoneRead::Gone {} => None,
     }
 }
@@ -769,6 +796,9 @@ fn for_a_phone(read: PhoneRead) -> Reading {
             earlier,
             from_start,
         }),
+        PhoneRead::History { rows, earlier } => {
+            Reading::Shown(ReadShown::History { rows, earlier })
+        }
         PhoneRead::OpenOnYourComputer {} => Reading::OpenOnYourComputer {},
         PhoneRead::TooLarge {} => Reading::TooLarge {},
         PhoneRead::Gone {} => Reading::Gone {},

@@ -20,7 +20,9 @@ use purlis_session_protocol::asks::{
     OutcomeClass,
 };
 use purlis_session_protocol::auth::Scope;
-use purlis_session_protocol::phones::{MarkForAPhone, PhoneRead, PhoneSummary, ReadForAPhone};
+use purlis_session_protocol::phones::{
+    MarkForAPhone, PhoneRead, PhoneScreen, PhoneSummary, ReadForAPhone, WatchForAPhone,
+};
 use purlis_session_protocol::session::{self, Answer, Command};
 
 use purlis_core::harness::asks::{Admitted, Answerer, Raised};
@@ -68,6 +70,18 @@ pub(crate) trait AsksHere: Send + Sync {
     /// (#9913). A side that reads none says the chat is gone.
     fn read_for_a_phone(&self, _read: &ReadForAPhone) -> PhoneRead {
         PhoneRead::Gone {}
+    }
+
+    /// **Shows a phone the screen of a chat it watches** (#9918), each masked and handed to `send`
+    /// as it moves, until `following` is stopped or `send` says nobody watches. A side that shows
+    /// none says the chat is gone.
+    fn show_a_phone(
+        &self,
+        _watch: &WatchForAPhone,
+        _following: &Arc<crate::phonescreens::Following>,
+        send: &mut dyn FnMut(PhoneScreen) -> bool,
+    ) {
+        send(PhoneScreen::Gone {});
     }
 
     /// **Keeps a phone's mark of an ask** in the project's seen or snooze record (#9757), a snooze
@@ -335,6 +349,22 @@ impl AsksInTheHost {
                 let said = host.some_phone_paired();
                 *paired = Some((said, std::time::Instant::now()));
                 said
+            }
+        }
+    }
+
+    /// **Shows a phone the screen the host asked this window to** (#9918), on the project's own
+    /// side ([`AsksHere::show_a_phone`]), until it is stopped.
+    pub(crate) fn show_a_phone(
+        &self,
+        watch: &WatchForAPhone,
+        following: &Arc<crate::phonescreens::Following>,
+        send: &mut dyn FnMut(PhoneScreen) -> bool,
+    ) {
+        match self.here() {
+            Some(here) => here.show_a_phone(watch, following, send),
+            None => {
+                send(PhoneScreen::Gone {});
             }
         }
     }

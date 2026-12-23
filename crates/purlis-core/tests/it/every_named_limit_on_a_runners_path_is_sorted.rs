@@ -35,6 +35,8 @@ const TREES: &[&str] = &[
     "crates/purlis-core/src/dockerpool",
     "crates/purlis-core/src/clusterpool.rs",
     "crates/purlis-core/src/clusterpool",
+    "crates/purlis-core/src/driver.rs",
+    "crates/purlis-core/src/driver",
     "crates/purlis-core/src/runners.rs",
     "crates/purlis-core/src/forge/forwarding.rs",
     "crates/purlis-core/src/poolcode.rs",
@@ -408,7 +410,7 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "purlis's own tuning",
     ),
     (
-        "app/src-tauri/src/runnerlinks.rs",
+        "crates/purlis-core/src/driver/docker.rs",
         "CHECK_WITHIN",
         Internal,
         "how long the check before a link to a Docker runner is waited for",

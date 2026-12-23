@@ -32,12 +32,30 @@
 //! That much is counted as the text reads with its percent-encoding and its HTML character
 //! references decoded, however long they spell a character ([`goes_far_enough`]).
 //! So is a reply parted by the next turn beginning before it ended, or by an event of it that was
-//! never heard ([`Turns::missed`]).
+//! never heard ([`Turns::missed`]). A text a hook had already cut is held to the same rule
+//! ([`Masked::may_be_cut`]).
+//!
+//! **A level-3 turn's final message is the last text of the turn**: what the agent wrote after
+//! its last tool call that text followed, and not the first of everything it wrote. A value that
+//! runs from the text before into it would lose its head, so such a message is withheld, and one
+//! that had text before it counts as cut.
+//!
+//! **Fed by the window** (#10244): the hooks its chats' harnesses run, and what purlis sends,
+//! shows and records itself, in `dispatched.rs` of the app; at level 3, each event with the count
+//! of those dropped before it ([`crate::acp::Heard`]).
 //!
 //! **A cut entry is vouched for only against the values known when it was cut.** What was cut
 //! off is gone, so its kept end could be the head of a value remembered later, which the mask
 //! at read can no longer find whole. An entry that was cut is therefore withheld when it is read
 //! once any value has been remembered since it was cut ([`crate::secrets::seen::generation`]).
+//!
+//! So is one whose words were changed as they were put on one line: a value that held a line break
+//! or other white space there no longer stands in it as it is remembered.
+//!
+//! **Masked before any lock is taken.** Finding every value in a text takes time, and the ledger
+//! that holds this record is one lock for the whole project. So the record takes its words only
+//! as [`Masked`], made before the ledger is taken; what a level-3 turn's end lets go of is handed
+//! back as [`Unmasked`], to be masked once the ledger is let go and kept by [`Turns::keep_heard`].
 //!
 //! **Bounded.** At most [`ENTRIES_KEPT`] entries and [`BYTES_KEPT`] bytes of text per ring, the
 //! oldest dropped first; an entry's text at most [`ENTRY_MOST_BYTES`], cut with [`CUT_MARK`]. A
@@ -139,6 +157,51 @@ impl Known {
     }
 }
 
+/// **`kind` masked, or withheld where `ran_over` says its text had lost its end and what is left
+/// cannot be vouched for**: it holds a backslash anywhere, as a shape is read through one further
+/// than any reach, or, once masked and however it is read, it does not reach the longest value
+/// remembered and [`SHAPE_REACH`] past the cut ([`goes_far_enough`]), as a value at the cut could
+/// then run on past its end.
+fn vouched_for(mut kind: Kind, ran_over: bool, known: Known) -> Kind {
+    if !ran_over {
+        return kind.masked();
+    }
+    if kind.texts_mut().iter().any(|text| text.contains('\\')) {
+        return Kind::Withheld;
+    }
+    let mut kind = kind.masked();
+    if !goes_far_enough(&kind.joined(), known.longest) {
+        return Kind::Withheld;
+    }
+    kind
+}
+
+/// **Whether a value or a shape runs from `before` into `text`**, which was written right after
+/// it: masked together, the end is not what `text` is masked alone. Its head would be left out of
+/// the message, and its tail shown.
+fn runs_in_from(before: &str, text: &str) -> bool {
+    use crate::secrets::forphone::masked_for_a_phone;
+    if before.is_empty() || text.is_empty() {
+        return false;
+    }
+    match (
+        masked_for_a_phone(&format!("{before}{text}")),
+        masked_for_a_phone(text),
+    ) {
+        (Some(both), Some(alone)) => !both.ends_with(&alone),
+        _ => true,
+    }
+}
+
+/// Cuts `text` from its start to at most `most` bytes, on a character's edge.
+fn keep_end(text: &mut String, most: usize) {
+    let mut from = text.len().saturating_sub(most);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    text.drain(..from);
+}
+
 /// Who sent a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SentBy {
@@ -149,9 +212,10 @@ pub enum SentBy {
 /// Whether a message sent has reached the chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
-    /// Sent, and no turn has begun since.
+    /// Sent, and not known to have reached the chat.
     Waiting,
-    /// A turn began after it was sent.
+    /// A phone's message once the chat's hook read it, and purlis's own line once a turn began
+    /// after it.
     Delivered,
 }
 
@@ -271,6 +335,14 @@ impl Kind {
         self.texts_mut().iter().map(|text| text.len()).sum()
     }
 
+    /// Its texts, one after another.
+    fn joined(&mut self) -> String {
+        self.texts_mut()
+            .into_iter()
+            .map(|text| text.as_str())
+            .collect()
+    }
+
     /// **Itself with every text masked for a phone**, or [`Kind::Withheld`] where any one cannot
     /// be.
     fn masked(mut self) -> Self {
@@ -285,22 +357,31 @@ impl Kind {
 
     /// **Itself masked and cut to [`ENTRY_MOST_BYTES`]**, and whether any text was cut: masked
     /// whole first, so a value the cut would part is still found, then each text cut to its
-    /// share of what is left. A command is put on one line, and masked again on it.
+    /// share of what is left. A command is put on one line, and masked again on it. One that was
+    /// not on one line counts as cut: a value of several lines is not found on it later.
     fn kept(self) -> (Self, bool) {
         let mut kind = self.masked();
+        let mut was_joined = false;
         if let Self::Ran { line, .. } = &mut kind
             && line.contains(['\n', '\r'])
         {
             *line = line.replace(['\n', '\r'], " ");
+            was_joined = true;
             kind = kind.masked();
         }
-        let texts = kind.texts_mut();
+        let was_cut = kind.cut_to_share();
+        (kind, was_cut || was_joined)
+    }
+
+    /// Cuts each text to its share of [`ENTRY_MOST_BYTES`]; true where any was cut.
+    fn cut_to_share(&mut self) -> bool {
+        let texts = self.texts_mut();
         let share = ENTRY_MOST_BYTES / texts.len().max(1);
         let mut was_cut = false;
         for text in texts {
             was_cut |= cut(text, share);
         }
-        (kind, was_cut)
+        was_cut
     }
 }
 
@@ -321,6 +402,226 @@ fn cut(text: &mut String, most: usize) -> bool {
     text.truncate(at);
     text.push_str(CUT_MARK);
     true
+}
+
+/// The first line of `text` that is not blank, trimmed.
+fn first_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+/// **Whether the first line of `report` may hold the head of a value cut in two**, where purlis
+/// made it from a long last message and cut its middle out
+/// ([`crate::handback::its_middle_may_be_cut_at`]). A value remembered between the two is not
+/// found in the report, as only its head is there.
+///
+/// It may where the line ends at the cut, and where the longest value remembered, `longest`,
+/// reaches from the line to the cut over the lines between them.
+fn first_line_may_be_parted(report: &str, longest: Option<usize>) -> bool {
+    let report = report.trim();
+    let Some(cut_at) = crate::handback::its_middle_may_be_cut_at(report) else {
+        return false;
+    };
+    let line_ends = report.find('\n').unwrap_or(report.len());
+    let between = cut_at.saturating_sub(line_ends);
+    between == 0 || longest.is_some_and(|longest| longest > between)
+}
+
+/// **An entry's words, masked and cut before the record is reached for**: the only form it takes
+/// them in, so nothing is masked while the ledger is held.
+#[derive(Debug, Clone)]
+pub struct Masked {
+    kind: Kind,
+    /// The [`crate::secrets::seen::generation`] read before its words were masked.
+    under: u64,
+    /// Whether any of its words were cut or put on one line, here or before they came.
+    cut: bool,
+}
+
+impl Masked {
+    /// `kind`, masked whole, then cut.
+    pub fn of(kind: Kind) -> Self {
+        Self::under(kind, crate::secrets::seen::generation(), false)
+    }
+
+    /// **[`Self::of`] of a text that had already been cut** where `cut` says so: withheld where a
+    /// value or a shape could run on past where it was cut, as a level-3 reply that ran over is
+    /// ([`vouched_for`]).
+    pub fn may_be_cut(kind: Kind, cut: bool) -> Self {
+        let known = Known::now();
+        Self::under(vouched_for(kind, cut, known), known.generation, cut)
+    }
+
+    /// **[`Self::of`] of words that were masked, then cut or put on one line, before they came**, as
+    /// an ask's line is ([`crate::harness::model::Summary`]). They were whole when they were masked,
+    /// so they are shown; a value remembered later may not be found in them, so they are withheld
+    /// from then on. `under` is the [`crate::secrets::seen::generation`] read before they were
+    /// masked, as a value may have been remembered since.
+    pub fn already_cut(kind: Kind, under: u64) -> Self {
+        Self::under(kind, under, true)
+    }
+
+    /// A message `by` sends, which waits for the chat's next turn.
+    pub fn sent(text: String, by: SentBy) -> Self {
+        Self::of(Kind::Sent {
+            text,
+            by,
+            act: None,
+            state: Delivery::Waiting,
+        })
+    }
+
+    /// How an ask ended: `outcome`.
+    pub fn ask_ended(outcome: &str) -> Self {
+        Self::of(Kind::Ask {
+            ask: String::new(),
+            title: String::new(),
+            outcome: Some(outcome.to_owned()),
+        })
+    }
+
+    /// How a task ended.
+    pub fn task_ended(ended: TaskEnded) -> Self {
+        Self::of(Kind::Task {
+            chat: 0,
+            name: String::new(),
+            ended: Some(ended),
+        })
+    }
+
+    /// **How a task ended that sent `report`**: `outcome`, and the report's first line, taken once
+    /// the whole of it is masked, so a value of several lines is found. No line where the masks
+    /// cannot vouch for the report.
+    ///
+    /// **The line counts as cut where the report goes on past it**: a value remembered later could
+    /// run from it into what was left out.
+    ///
+    /// **No line where it may hold the head of a value cut in two before the report came**
+    /// ([`first_line_may_be_parted`]).
+    pub fn task_reported(outcome: String, report: &str) -> Self {
+        // Read before the report is masked, so a value remembered meanwhile is newer than it.
+        Self::task_reported_as(outcome, report, Known::now())
+    }
+
+    /// [`Self::task_reported`], as though `known` were what the process remembers.
+    fn task_reported_as(outcome: String, report: &str, known: Known) -> Self {
+        let says = crate::secrets::forphone::masked_for_a_phone(report)
+            .filter(|_| !first_line_may_be_parted(report, known.longest))
+            .and_then(|text| first_line(&text));
+        let goes_on = says.is_some() && report.trim().contains('\n');
+        let ended = TaskEnded { outcome, says };
+        let kind = Kind::Task {
+            chat: 0,
+            name: String::new(),
+            ended: Some(ended),
+        };
+        Self::under(kind, known.generation, goes_on)
+    }
+
+    /// `kind` masked and cut, where `generation` was read before, and `ran_over` says its text had
+    /// already lost its end: it then counts as cut, though its masks left it too short to be cut
+    /// here.
+    fn under(kind: Kind, generation: u64, ran_over: bool) -> Self {
+        let (kind, was_cut) = kind.kept();
+        Self {
+            kind,
+            under: generation,
+            cut: was_cut || ran_over,
+        }
+    }
+}
+
+/// **What a level-3 event gave the record to keep, not masked yet** ([`Turns::heard_over_acp`]).
+/// [`Self::masked`] once the record is let go, then [`Turns::keep_heard`], before the chat's next
+/// event is heard, so its entries stay in order.
+#[must_use = "what was heard is kept only once it is masked and handed back"]
+pub struct Unmasked {
+    chat: u32,
+    run: String,
+    at: u64,
+    turn: u32,
+    words: Words,
+    known: Known,
+}
+
+/// It says its numbers, never its words.
+impl fmt::Debug for Unmasked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Unmasked")
+            .field("chat", &self.chat)
+            .field("turn", &self.turn)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The words of [`Unmasked`].
+enum Words {
+    /// A tool call's title.
+    Title(String),
+    /// A turn's message.
+    Answer {
+        text: String,
+        /// The end of the turn's text before it.
+        after: String,
+        /// Whether it ran past what was gathered of it.
+        ran_over: bool,
+    },
+    /// A message with a hole in it.
+    Parted,
+}
+
+/// [`Unmasked`] once it is masked, for [`Turns::keep_heard`].
+#[derive(Debug)]
+pub struct HeardMasked {
+    chat: u32,
+    run: String,
+    at: u64,
+    turn: u32,
+    words: Masked,
+}
+
+impl Unmasked {
+    /// Itself masked whole, then cut, or withheld where the masks cannot vouch for it.
+    pub fn masked(self) -> HeardMasked {
+        let known = self.known;
+        let (kind, lost_an_end) = match self.words {
+            Words::Title(line) => (
+                Kind::Ran {
+                    line,
+                    exit: None,
+                    failed: false,
+                },
+                false,
+            ),
+            Words::Parted => (Kind::Withheld, false),
+            Words::Answer {
+                text,
+                mut after,
+                ran_over,
+            } => {
+                // What came before the message is gone from it, as what is cut off is: a value
+                // remembered later could run into it from there, so it counts as cut.
+                let lost_an_end = ran_over || !after.is_empty();
+                let too_far = !after.is_empty() && reach(known.longest) > GATHER_MOST;
+                keep_end(&mut after, reach(known.longest));
+                let kind = if too_far || runs_in_from(&after, &text) {
+                    Kind::Withheld
+                } else {
+                    vouched_for(Kind::Answered { text }, ran_over, known)
+                };
+                (kind, lost_an_end)
+            }
+        };
+        HeardMasked {
+            chat: self.chat,
+            run: self.run,
+            at: self.at,
+            turn: self.turn,
+            words: Masked::under(kind, known.generation, lost_an_end),
+        }
+    }
 }
 
 /// One entry of a ring.
@@ -349,10 +650,17 @@ impl fmt::Debug for Entry {
 /// An entry as its ring holds it.
 struct Held {
     entry: Entry,
-    /// Where its text was cut, or ran past what was gathered of it, the
-    /// [`crate::secrets::seen::generation`] it was masked under before the cut: past it, what was
-    /// cut off could have ended a value now remembered.
+    /// The oldest [`crate::secrets::seen::generation`] any of its text was masked under.
+    under: u64,
+    /// Where any of its text was cut, or ran past what was gathered of it, the oldest generation
+    /// text so cut was masked under before the cut: past it, what was cut off could have ended a
+    /// value now remembered. Text kept whole counts for nothing here, as it is masked again when
+    /// it is read.
     cut_under: Option<u64>,
+    /// The ask it was kept as ([`Turns::asked`]), which stays known though it is withheld.
+    ask: Option<String>,
+    /// The number a phone's message is kept for the chat's hook under ([`Turns::sent`]).
+    message: Option<u32>,
 }
 
 /// **One chat's ring, for one run.**
@@ -366,8 +674,17 @@ struct Ring {
     next: u64,
     turn: u32,
     dropped: bool,
-    /// At level 3, the message of the turn under way, so far.
+    /// At level 3, the message of the turn under way, so far: its last text.
     answer: String,
+    /// Whether a tool call came since that text, so the next text begins the message afresh.
+    answer_closed: bool,
+    /// The end of the turn's text before that message began, long enough to find a value that
+    /// runs from it into the message.
+    answer_after: String,
+    /// The end of all the turn's text so far, as long: what `answer_after` is taken from.
+    answer_tail: String,
+    /// How many of the chat's level-3 events were dropped before the last one heard.
+    events_dropped: u64,
     /// Whether that message ran past what was gathered of it.
     answer_ran_over: bool,
     /// Whether the next turn began before that message ended, or something of it was missed
@@ -400,11 +717,51 @@ impl Ring {
         }
     }
 
-    /// Keeps `kind`, heard at `at` in turn `turn`, masked and cut; `generation` is the one read
-    /// before its text was first masked, and `ran_over` whether its text had already lost its
-    /// end: it then counts as cut, though its masks left it too short to be cut here.
-    fn keep(&mut self, at: u64, turn: u32, kind: Kind, generation: u64, ran_over: bool) {
-        let (mut kind, was_cut) = kind.kept();
+    /// Forgets the level-3 message gathered so far, and what was before it.
+    fn answer_dropped(&mut self) {
+        self.answer.clear();
+        self.answer_ran_over = false;
+        self.answer_closed = false;
+        self.answer_after.clear();
+        self.answer_tail.clear();
+    }
+
+    /// Every message sent that `reached` picks, by its sender and its number, is delivered.
+    fn delivered(&mut self, reached: impl Fn(SentBy, Option<u32>) -> bool) {
+        for held in &mut self.held {
+            if let Kind::Sent { state, by, .. } = &mut held.entry.kind
+                && reached(*by, held.message)
+            {
+                *state = Delivery::Delivered;
+            }
+        }
+    }
+
+    /// Lets go of each entry `goes` picks.
+    fn let_go(&mut self, goes: impl Fn(&Entry) -> bool) {
+        let mut gone = 0;
+        self.held.retain_mut(|held| {
+            let goes = goes(&held.entry);
+            if goes {
+                gone += held.entry.kind.bytes();
+            }
+            !goes
+        });
+        self.bytes -= gone;
+    }
+
+    /// Keeps `words`, heard at `at` in turn `turn`.
+    fn keep(&mut self, at: u64, turn: u32, words: Masked) {
+        self.keep_as(at, turn, words, None);
+    }
+
+    /// [`Self::keep`], as the ask `ask` where it is one.
+    fn keep_as(&mut self, at: u64, turn: u32, words: Masked, ask: Option<String>) {
+        let Masked {
+            mut kind,
+            under,
+            cut,
+        } = words;
         let bytes = kind.bytes();
         self.held.push_back(Held {
             entry: Entry {
@@ -413,7 +770,10 @@ impl Ring {
                 turn,
                 kind,
             },
-            cut_under: (was_cut || ran_over).then_some(generation),
+            under,
+            cut_under: cut.then_some(under),
+            ask,
+            message: None,
         });
         self.next += 1;
         self.bytes += bytes;
@@ -431,34 +791,46 @@ impl Ring {
         }
     }
 
-    /// Changes the latest entry `pick` finds by `change`, and keeps the count of bytes and the
-    /// bounds as they would be had it come so. An entry cut before a value was remembered is
-    /// withheld in place of changed, as what was cut off cannot be masked again.
-    fn change(&mut self, pick: impl Fn(&Kind) -> bool, change: impl FnOnce(&mut Kind)) {
-        let generation = crate::secrets::seen::generation();
-        let Some(at) = self.held.iter().rposition(|held| pick(&held.entry.kind)) else {
+    /// Hands the latest entry `pick` finds, and what `words` holds, to `change`, and keeps the
+    /// count of bytes and the bounds as they would be had it come so. Where `words` could not be
+    /// masked, the entry is withheld.
+    ///
+    /// **Nothing is masked here**, so the entry keeps the older of the two generations: its own
+    /// words, cut to make room, are then withheld once a value was remembered since they were
+    /// masked, as what was cut off cannot be masked again. Where only `words` came cut, theirs is
+    /// the generation that counts.
+    fn change(
+        &mut self,
+        pick: impl Fn(&Kind) -> bool,
+        words: &Masked,
+        change: impl FnOnce(&mut Kind, Kind),
+    ) {
+        let Some(held) = self
+            .held
+            .iter_mut()
+            .rev()
+            .find(|held| pick(&held.entry.kind))
+        else {
             return;
         };
-        let Some(Held { entry, cut_under }) = self.held.remove(at) else {
-            return;
-        };
-        let mut kind = entry.kind;
+        let kind = &mut held.entry.kind;
         self.bytes -= kind.bytes();
-        let (mut kind, cut_under) = if cut_under.is_some_and(|under| under != generation) {
-            (Kind::Withheld, None)
+        if words.kind == Kind::Withheld {
+            *kind = Kind::Withheld;
         } else {
-            change(&mut kind);
-            let (kind, was_cut) = kind.kept();
-            (kind, cut_under.or(was_cut.then_some(generation)))
-        };
+            change(kind, words.kind.clone());
+        }
+        let was_cut = kind.cut_to_share();
         self.bytes += kind.bytes();
-        self.held.insert(
-            at,
-            Held {
-                entry: Entry { kind, ..entry },
-                cut_under,
-            },
-        );
+        held.under = held.under.min(words.under);
+        held.cut_under = [
+            held.cut_under,
+            words.cut.then_some(words.under),
+            was_cut.then_some(held.under),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         self.drop_past_bounds();
     }
 }
@@ -499,6 +871,16 @@ impl Taken {
     /// remembered since.
     pub fn masked(self) -> Read {
         self.masked_under(crate::secrets::seen::generation)
+    }
+
+    /// [`Self::masked`], as though nothing were remembered since any entry was cut, so a value
+    /// another test remembers meanwhile withholds none.
+    #[cfg(feature = "test-support")]
+    pub fn masked_as_cut(mut self) -> Read {
+        for (_, cut_under) in &mut self.held {
+            *cut_under = None;
+        }
+        self.masked()
     }
 
     /// [`Self::masked`], as though `generation` answered how what is remembered stands. It is
@@ -583,31 +965,85 @@ impl Turns {
         Some(ring)
     }
 
-    /// **Keeps `kind`, heard of chat `chat` in run `run` at `at`**, masked and cut.
-    pub fn keep(&mut self, chat: u32, run: &str, at: u64, kind: Kind) {
-        let generation = crate::secrets::seen::generation();
+    /// **Keeps `words`, heard of chat `chat` in run `run` at `at`.**
+    pub fn keep(&mut self, chat: u32, run: &str, at: u64, words: Masked) {
         if let Some(ring) = self.ring(chat, run) {
             let turn = ring.turn;
-            ring.keep(at, turn, kind, generation, false);
+            ring.keep(at, turn, words);
         }
     }
 
-    /// **A turn of chat `chat` began in run `run`**: every message sent that waited is
-    /// delivered. A level-3 message heard in part before it began is parted: nothing more of it
-    /// is gathered, and it is kept as withheld when its turn ends.
+    /// **Chat `chat` was sent `message` in run `run` at `at`** ([`Masked::sent`]), and it waits:
+    /// purlis's own line for the next turn, a phone's message for the chat's hook to read it
+    /// ([`Self::phone_read`]), which knows it by `number`. Answers its entry's number, which
+    /// [`Self::not_sent`] takes it back by; none where nothing is kept.
+    pub fn sent(
+        &mut self,
+        chat: u32,
+        run: &str,
+        at: u64,
+        message: Masked,
+        number: Option<u32>,
+    ) -> Option<u64> {
+        let ring = self.ring(chat, run)?;
+        let (id, turn) = (ring.next, ring.turn);
+        ring.keep(at, turn, message);
+        if let Some(held) = ring.held.back_mut().filter(|held| held.entry.id == id) {
+            held.message = number;
+        }
+        Some(id)
+    }
+
+    /// **What chat `chat` was sent as entry `id` of run `run` never reached it**: the entry goes,
+    /// though a turn that began meanwhile had it down as delivered.
+    pub fn not_sent(&mut self, chat: u32, run: &str, id: u64) {
+        if let Some(ring) = self.rings.get_mut(&chat).filter(|ring| ring.run == run) {
+            ring.let_go(|entry| entry.id == id);
+        }
+    }
+
+    /// **The line that would have handed chat `chat` what waits for it was not taken**: every
+    /// message sent that still waits goes, in the run it holds now. A phone's message its hook
+    /// read is the chat's, and stays.
+    pub fn none_sent(&mut self, chat: u32) {
+        if let Some(ring) = self.rings.get_mut(&chat) {
+            ring.let_go(|entry| {
+                matches!(
+                    entry.kind,
+                    Kind::Sent {
+                        state: Delivery::Waiting,
+                        ..
+                    }
+                )
+            });
+        }
+    }
+
+    /// **Chat `chat`'s hook read the messages from phones kept for it as `numbers`**: each of them
+    /// is delivered, in the run it holds now, and no other is. Said under the hold of the ledger
+    /// the messages were read under, as each is kept here under the hold it is kept for the hook
+    /// under, so one is delivered here exactly where it can no longer be taken back.
+    pub fn phone_read(&mut self, chat: u32, numbers: &[u32]) {
+        if let Some(ring) = self.rings.get_mut(&chat) {
+            ring.delivered(|by, number| {
+                by == SentBy::Phone && number.is_some_and(|number| numbers.contains(&number))
+            });
+        }
+    }
+
+    /// **A turn of chat `chat` began in run `run`**: every line of purlis's own that waited is
+    /// delivered. A phone's message is not: only the hook that reads it hands it over
+    /// ([`Self::phone_read`]), and until then it may still be taken back. A level-3 message heard
+    /// in part before it began is parted: nothing more of it is gathered, and it is kept as
+    /// withheld when its turn ends.
     pub fn turn_began(&mut self, chat: u32, run: &str) {
         let Some(ring) = self.ring(chat, run) else {
             return;
         };
         ring.turn += 1;
         ring.answer_parted |= !ring.answer.is_empty() || ring.answer_ran_over;
-        ring.answer.clear();
-        ring.answer_ran_over = false;
-        for held in &mut ring.held {
-            if let Kind::Sent { state, .. } = &mut held.entry.kind {
-                *state = Delivery::Delivered;
-            }
-        }
+        ring.answer_dropped();
+        ring.delivered(|by, _| by == SentBy::Purlis);
     }
 
     /// **At level 3, something chat `chat`'s agent reported in run `run` was never heard**, as an
@@ -615,57 +1051,120 @@ impl Turns {
     /// under way, or the next one where none is, may have a hole in it, so nothing more of it is
     /// gathered, and it is kept as withheld when its turn ends.
     ///
-    /// **The count moves before the hole is reached.** An event is dropped behind those still
-    /// unread, so the reply that ends next may be an older, whole one, which would take the mark
-    /// with it. Whoever feeds the record compares the count after it receives each event and
-    /// before it passes it on, and once it has moved calls this before each event, until it has
-    /// found nothing left unread, and once more then.
+    /// **[`Self::heard_over_acp`] calls it**, for each event that says more were dropped before it
+    /// than before the last. That count is the one that stood as the event was sent, so the hole
+    /// is where it says: the older, whole replies still unread when an event was dropped are heard
+    /// first and lose nothing.
     pub fn missed(&mut self, chat: u32, run: &str) {
         if let Some(ring) = self.ring(chat, run) {
             ring.answer_parted = true;
-            ring.answer.clear();
-            ring.answer_ran_over = false;
+            ring.answer_dropped();
         }
     }
 
-    /// **Chat `chat`'s ask `ask` ended as `outcome`**, in the run it holds now.
-    pub fn ask_ended(&mut self, chat: u32, ask: &str, outcome: &str) {
+    /// **Chat `chat` asks `ask` in run `run`, kept as `shown`**: kept once, however often it is
+    /// said to wait, and though it was kept as withheld.
+    pub fn asked(&mut self, chat: u32, run: &str, at: u64, ask: &str, shown: Masked) {
+        let Some(ring) = self.ring(chat, run) else {
+            return;
+        };
+        if ring
+            .held
+            .iter()
+            .any(|held| held.ask.as_deref() == Some(ask))
+        {
+            return;
+        }
+        let turn = ring.turn;
+        ring.keep_as(at, turn, shown, Some(ask.to_owned()));
+    }
+
+    /// **Every ask kept as open that `waits` says no longer does ended as `outcome`**: withdrawn,
+    /// or its time ran out, with no answer heard of it.
+    pub fn asks_no_longer_wait(&mut self, waits: impl Fn(u32, &str) -> bool, outcome: &Masked) {
+        let ended: Vec<(u32, String)> = self
+            .rings
+            .iter()
+            .flat_map(|(chat, ring)| ring.held.iter().map(move |held| (*chat, held)))
+            .filter_map(|(chat, held)| match &held.entry.kind {
+                Kind::Ask {
+                    ask, outcome: None, ..
+                } if !waits(chat, ask) => Some((chat, ask.clone())),
+                _ => None,
+            })
+            .collect();
+        for (chat, ask) in ended {
+            self.ask_ended(chat, &ask, outcome);
+        }
+    }
+
+    /// **Chat `chat`'s ask `ask` ended as `outcome`** ([`Masked::ask_ended`]), in the run it holds now. Said again, the
+    /// last word stands: an ask no longer waits a moment before what it was answered is known.
+    pub fn ask_ended(&mut self, chat: u32, ask: &str, outcome: &Masked) {
         if let Some(ring) = self.rings.get_mut(&chat) {
             ring.change(
-                |kind| matches!(kind, Kind::Ask { ask: one, outcome: None, .. } if one == ask),
-                |kind| {
-                    if let Kind::Ask { outcome: was, .. } = kind {
-                        *was = Some(outcome.to_owned());
+                |kind| matches!(kind, Kind::Ask { ask: one, .. } if one == ask),
+                outcome,
+                |kind, ended| {
+                    if let (Kind::Ask { outcome: was, .. }, Kind::Ask { outcome, .. }) =
+                        (kind, ended)
+                    {
+                        *was = outcome;
                     }
                 },
             );
         }
     }
 
-    /// **Task `task`, which chat `asker` started, ended as `ended`**, in the run `asker` holds
-    /// now.
-    pub fn task_ended(&mut self, asker: u32, task: u32, ended: TaskEnded) {
+    /// **Task `task`, which chat `asker` started, ended as `ended`** ([`Masked::task_ended`]), in the run `asker` holds
+    /// now. Said again, the last word stands.
+    pub fn task_ended(&mut self, asker: u32, task: u32, ended: &Masked) {
+        self.task_ends(
+            asker,
+            ended,
+            |kind| matches!(kind, Kind::Task { chat, .. } if *chat == task),
+        );
+    }
+
+    /// **Task `task`, which chat `asker` started, closed**: ended as `ended` where nothing said
+    /// how it ended before.
+    pub fn task_closed(&mut self, asker: u32, task: u32, ended: &Masked) {
+        self.task_ends(
+            asker,
+            ended,
+            |kind| matches!(kind, Kind::Task { chat, ended: None, .. } if *chat == task),
+        );
+    }
+
+    fn task_ends(&mut self, asker: u32, ended: &Masked, pick: impl Fn(&Kind) -> bool) {
         if let Some(ring) = self.rings.get_mut(&asker) {
-            ring.change(
-                |kind| matches!(kind, Kind::Task { chat, ended: None, .. } if *chat == task),
-                |kind| {
-                    if let Kind::Task { ended: was, .. } = kind {
-                        *was = Some(ended);
-                    }
-                },
-            );
+            ring.change(pick, ended, |kind, how| {
+                if let (Kind::Task { ended: was, .. }, Kind::Task { ended, .. }) = (kind, how) {
+                    *was = ended;
+                }
+            });
         }
     }
 
-    /// **At level 3, chat `chat`'s run `run` was sent the prompt `text` at `at`**: kept as what
-    /// was asked, as each turn's prompt is in the first version (ADR 0138), in the turn it
-    /// opens, since that turn begins only once it is sent.
-    pub fn prompted(&mut self, chat: u32, run: &str, at: u64, text: &str) {
-        let generation = crate::secrets::seen::generation();
+    /// **Task `old` is now `new`**: the same task, started again under a new number, so how it ends
+    /// is still found.
+    pub fn task_followed(&mut self, old: u32, new: u32) {
+        for held in self.rings.values_mut().flat_map(|ring| &mut ring.held) {
+            if let Kind::Task { chat, .. } = &mut held.entry.kind
+                && *chat == old
+            {
+                *chat = new;
+            }
+        }
+    }
+
+    /// **Chat `chat`'s run `run` was handed `prompt` at `at`**: typed at the computer, or at level
+    /// 3 the one purlis sent. Kept as what was asked, as each turn's prompt is in the first
+    /// version (ADR 0138), in the turn it opens, since that turn begins only once it is sent.
+    pub fn prompted(&mut self, chat: u32, run: &str, at: u64, prompt: Masked) {
         if let Some(ring) = self.ring(chat, run) {
             let turn = ring.turn.saturating_add(1);
-            let text = text.to_owned();
-            ring.keep(at, turn, Kind::Asked { text }, generation, false);
+            ring.keep(at, turn, prompt);
         }
     }
 
@@ -680,8 +1179,38 @@ impl Turns {
     /// ([`goes_far_enough`]), as a value at the cut could then run on past its end. A message
     /// parted by the next turn beginning before it ended is withheld, and nothing more of it is
     /// gathered. Nothing else is kept.
-    pub fn heard_over_acp(&mut self, chat: u32, run: &str, at: u64, event: &crate::acp::Event) {
-        self.heard_over_acp_as(chat, run, at, event, Known::now());
+    ///
+    /// **The message is the last text of the turn**: a text after a tool call begins it afresh,
+    /// and it is withheld where a value or a shape runs into it from the text before.
+    ///
+    /// **An event dropped before this one is said by the event itself**
+    /// ([`crate::acp::Heard::dropped`]), and calls [`Self::missed`] here before it is read, so
+    /// whoever feeds the record cannot leave that out. A reply the chat's end finds with a hole in
+    /// it is kept as withheld then, as the end of its turn may be what was dropped. A reply still
+    /// under way as the chat ends goes with it.
+    ///
+    /// **Nothing is masked or kept here**: what there is to keep is answered, to be masked once
+    /// the record is let go ([`Unmasked::masked`]) and handed back ([`Self::keep_heard`]).
+    pub fn heard_over_acp(
+        &mut self,
+        chat: u32,
+        run: &str,
+        at: u64,
+        heard: &crate::acp::Heard,
+    ) -> Option<Unmasked> {
+        let ring = self.ring(chat, run)?;
+        if heard.dropped != ring.events_dropped {
+            ring.events_dropped = heard.dropped;
+            self.missed(chat, run);
+        }
+        self.heard_over_acp_as(chat, run, at, &heard.event, Known::now())
+    }
+
+    /// Keeps what [`Self::heard_over_acp`] answered, now masked.
+    pub fn keep_heard(&mut self, heard: HeardMasked) {
+        if let Some(ring) = self.ring(heard.chat, &heard.run) {
+            ring.keep(heard.at, heard.turn, heard.words);
+        }
     }
 
     /// [`Self::heard_over_acp`], as though `known` were what the process remembers.
@@ -692,17 +1221,27 @@ impl Turns {
         at: u64,
         event: &crate::acp::Event,
         known: Known,
-    ) {
-        match event {
+    ) -> Option<Unmasked> {
+        let ring = self.ring(chat, run)?;
+        let words = match event {
             crate::acp::Event::Text(piece) => {
-                let Some(ring) = self.ring(chat, run) else {
-                    return;
-                };
                 // Once the reply ran over, nothing more of it is gathered, though a longer value
                 // remembered since would make room: what came after the drop would join the
                 // text across a hole, where a value the hole parts is never found whole.
-                if ring.answer_ran_over || ring.answer_parted {
-                    return;
+                if ring.answer_parted || piece.is_empty() {
+                    return None;
+                }
+                if ring.answer_closed {
+                    ring.answer_closed = false;
+                    ring.answer.clear();
+                    ring.answer_ran_over = false;
+                    ring.answer_after.clone_from(&ring.answer_tail);
+                }
+                ring.answer_tail.push_str(piece);
+                // As much as is ever gathered, as a longer value may be remembered before the end.
+                keep_end(&mut ring.answer_tail, GATHER_MOST);
+                if ring.answer_ran_over {
+                    return None;
                 }
                 let most = ENTRY_MOST_BYTES
                     .saturating_add(reach(known.longest))
@@ -715,44 +1254,51 @@ impl Turns {
                 }
                 ring.answer.push_str(&piece[..end]);
                 ring.answer_ran_over |= end < piece.len();
+                return None;
             }
-            crate::acp::Event::ToolCall { title, .. } => self.keep(
-                chat,
-                run,
-                at,
-                Kind::Ran {
-                    line: title.clone(),
-                    exit: None,
-                    failed: false,
-                },
-            ),
-            crate::acp::Event::Said(Said::Turn(Turn::Began)) => self.turn_began(chat, run),
+            crate::acp::Event::ToolCall { title, .. } => {
+                ring.answer_closed = true;
+                Words::Title(title.clone())
+            }
+            crate::acp::Event::Said(Said::Turn(Turn::Began)) => {
+                self.turn_began(chat, run);
+                return None;
+            }
             crate::acp::Event::Said(Said::Turn(Turn::Ended)) => {
-                let Some(ring) = self.ring(chat, run) else {
-                    return;
-                };
                 let text = std::mem::take(&mut ring.answer);
-                let ran_over = std::mem::take(&mut ring.answer_ran_over);
+                let after = std::mem::take(&mut ring.answer_after);
+                let ran_over = ring.answer_ran_over;
                 let parted = std::mem::take(&mut ring.answer_parted);
-                let kind = if parted || (ran_over && text.contains('\\')) {
-                    Kind::Withheld
+                ring.answer_dropped();
+                if parted {
+                    Words::Parted
                 } else if text.is_empty() {
-                    return;
+                    return None;
                 } else {
-                    match (Kind::Answered { text }).masked() {
-                        Kind::Answered { text }
-                            if ran_over && !goes_far_enough(&text, known.longest) =>
-                        {
-                            Kind::Withheld
-                        }
-                        kind => kind,
+                    Words::Answer {
+                        text,
+                        after,
+                        ran_over,
                     }
-                };
-                let turn = ring.turn;
-                ring.keep(at, turn, kind, known.generation, ran_over);
+                }
             }
-            _ => {}
-        }
+            crate::acp::Event::Ended => {
+                ring.answer_dropped();
+                if !std::mem::take(&mut ring.answer_parted) {
+                    return None;
+                }
+                Words::Parted
+            }
+            _ => return None,
+        };
+        Some(Unmasked {
+            chat,
+            run: run.to_owned(),
+            at,
+            turn: ring.turn,
+            words,
+            known,
+        })
     }
 
     /// **The page `page` of chat `chat`'s ring for run `run`**, to be masked once the caller has

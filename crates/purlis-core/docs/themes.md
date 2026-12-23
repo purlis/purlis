@@ -620,8 +620,9 @@ chosen tab's `panel` are drawn around it. No state changes a size. Both built-in
 default.
 
 **The tab bar** (`tab-bar`, since the next release, #10099) is a phone app's places along the
-bottom of its screen, a member of the tabs family. Its root is a `tab` (React Aria's state
-attributes, and `selected` on the place you are in), with its `icon`, its `label` under it and the
+bottom of its screen, a member of the tabs family. Its root is a `tab`, the capsule about a
+place's icon and words (React Aria's state attributes, and `selected` on the place you are in,
+which fills it), with its `icon`, its `label` under it and the
 `count` on the icon, on the needs-you count's own pill; the `bar` is drawn around it, over the
 screen's safe area. A press is drawn and a hover is not, and no state changes a size. Both
 built-ins draw the family default.

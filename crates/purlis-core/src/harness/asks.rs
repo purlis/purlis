@@ -458,6 +458,15 @@ impl Asks {
             .map(|open| open.raised.chat.clone())
     }
 
+    /// Every ask not yet closed, oldest first, its deadline passed or not.
+    pub fn open(&self) -> Vec<AskId> {
+        self.held()
+            .open
+            .iter()
+            .map(|open| open.raised.id.clone())
+            .collect()
+    }
+
     /// Every ask still waiting at `now`, oldest first.
     pub fn pending(&self, now: Instant) -> Vec<Raised> {
         self.held()

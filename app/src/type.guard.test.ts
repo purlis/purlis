@@ -64,6 +64,8 @@ import { property, TOKENS } from "./theme/theme";
  * which lets the text's own unit through (`1em`) and reads no weight, family or colour. A
  * migration that gives a word its role deletes its line from both lists.
  *
+ * **One size is fixed on purpose** (`FIXED`): a phone's tab bar does not grow with the text.
+ *
  * **There is no allowance** (#2319). The migrations took every literal the window had onto a
  * token or a role, and the list they shrank is gone: a literal in what this guard reads, as the
  * table says, fails here.
@@ -89,6 +91,13 @@ const MAY_BE: Readonly<Record<string, ReadonlySet<string>>> = {
   font: new Set(),
 };
 
+/**
+ * **The one size that does not scale with the text**, held to the declaration that writes it: every
+ * token is rem, and a phone's tab bar is not to grow, as iOS's own does not (#10128). The
+ * geometry guard passes the same one (`RESERVES`).
+ */
+const FIXED: readonly string[] = ['[data-scope="tab-bar"][data-part="label"] | font-size: 10px'];
+
 /** Whether a declaration's value is one of its property's tokens, or inherited. */
 export function isOnTheScale(name: string, value: string): boolean {
   const said = value.replace(/\s*!important$/i, "").trim();
@@ -105,7 +114,8 @@ export function cssLiterals(css: string): string[] {
   return declarations(css)
     .filter(({ property: name }) => unprefixed(name) in MAY_BE)
     .filter(({ property: name, value }) => !isOnTheScale(unprefixed(name), value))
-    .map(({ context, property: name, value }) => `${context.join(" › ")} | ${name}: ${value}`);
+    .map(({ context, property: name, value }) => `${context.join(" › ")} | ${name}: ${value}`)
+    .filter((entry) => !FIXED.includes(entry));
 }
 
 /** A React style key that ranks a word, and the property it sets. */

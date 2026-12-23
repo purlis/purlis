@@ -57,6 +57,13 @@ pub(crate) const MOST_REFUSALS: u32 = 10;
 
 const REFUSALS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The most screens one phone looks at in each [`LOOKS_EVERY`], over all its links: each watch of a
+/// screen and each page of history. Far above what a person opens: each asks a window for a view
+/// of a terminal.
+pub(crate) const MOST_LOOKS: u32 = 30;
+
+const LOOKS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The longest a phone's snooze holds, in seconds (#9757): a week, well past the window's own
 /// longest, until tomorrow at 09:00. A later time a phone gives is kept as this.
 pub(crate) const LONGEST_SNOOZE_SECS: u64 = 7 * 24 * 60 * 60;
@@ -137,6 +144,8 @@ pub(crate) struct Phones {
     state: Mutex<State>,
     /// The refusals of each phone.
     refusals: Mutex<HashMap<String, Refusals>>,
+    /// When the minute each phone looks at screens in began, and how many it has looked at.
+    looks: Mutex<HashMap<String, (Instant, u32)>>,
     /// What every phone is shown, and its revisions.
     pub(crate) view: Mutex<view::View>,
 }
@@ -207,6 +216,7 @@ impl Phones {
                 closed: false,
             }),
             refusals: Mutex::default(),
+            looks: Mutex::default(),
             view: Mutex::default(),
         }
     }
@@ -430,6 +440,18 @@ impl Phones {
         }
         one.written += 1;
         Some(std::mem::take(&mut one.unwritten))
+    }
+
+    /// **Whether the phone `device` may look at one more screen now**, which it then has: no more
+    /// than [`MOST_LOOKS`] in a minute, whatever links it asks on.
+    pub(crate) fn may_look(&self, device: &str) -> bool {
+        let now = Instant::now();
+        let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        looks.retain(|_, (began, _)| now.duration_since(*began) < LOOKS_EVERY);
+        let (_, count) = looks.entry(device.to_owned()).or_insert((now, 0));
+        let may = *count < MOST_LOOKS;
+        *count += u32::from(may);
+        may
     }
 
     fn write(&self, phones: &[PhoneRecord]) -> Result<(), String> {
