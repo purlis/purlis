@@ -202,6 +202,34 @@ fn keep_end(text: &mut String, most: usize) {
     text.drain(..from);
 }
 
+/// **Cuts `before`, the text a message came after, to an end as long as [`reach`]**, however it is
+/// read ([`crate::secrets::forphone::fewest_bytes_from`]), so a value that runs into the message
+/// from it is whole in the two. False where it was itself cut to [`GATHER_MOST`] and does not go
+/// back that far. One whose readings cannot be counted is left as long as it is.
+fn keep_what_reaches(before: &mut String, longest: Option<usize>) -> bool {
+    let needed = reach(longest);
+    if needed > GATHER_MOST {
+        return false;
+    }
+    let mut most = needed;
+    loop {
+        let mut from = before.len().saturating_sub(most);
+        while !before.is_char_boundary(from) {
+            from -= 1;
+        }
+        match crate::secrets::forphone::fewest_bytes_from(before, from) {
+            None => return true,
+            Some(held) if held >= needed => {
+                before.drain(..from);
+                return true;
+            }
+            // All of it is there, unless what was gathered of it was cut, on a character's edge.
+            Some(_) if from == 0 => return before.len() + char::MAX.len_utf8() <= GATHER_MOST,
+            Some(_) => most = most.saturating_mul(2),
+        }
+    }
+}
+
 /// Who sent a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SentBy {
@@ -604,8 +632,7 @@ impl Unmasked {
                 // What came before the message is gone from it, as what is cut off is: a value
                 // remembered later could run into it from there, so it counts as cut.
                 let lost_an_end = ran_over || !after.is_empty();
-                let too_far = !after.is_empty() && reach(known.longest) > GATHER_MOST;
-                keep_end(&mut after, reach(known.longest));
+                let too_far = !after.is_empty() && !keep_what_reaches(&mut after, known.longest);
                 let kind = if too_far || runs_in_from(&after, &text) {
                     Kind::Withheld
                 } else {

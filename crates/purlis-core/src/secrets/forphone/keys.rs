@@ -19,44 +19,38 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// The first or the last line of a private key.
-///
-/// - Between dashes: PEM's, OpenSSH's, PGP's (`KEY BLOCK`, and `SECRET` in its oldest), SSH2's
-///   (four dashes and a blank), and OpenVPN's static and `tls-crypt` keys.
-/// - PuTTY's, which have none: the file's first line, or the one that says how many lines of the
-///   key follow, and the one with the key's own digest, which is its last.
+/// A blank inside a line, whichever it is.
+const BLANK: &str = r"[\s&&[^\n]]";
+
+/// The first or the last line of a private key kept between dashes, up to what closes it, `_` for
+/// each blank: PEM's, OpenSSH's, PGP's (and `SECRET` in its oldest), SSH2's (four dashes and a
+/// blank), and OpenVPN's static and `tls-crypt` keys.
+const DASHED: &str = concat!(
+    r"-{4,}_?(?<dashed>BEGIN|END)_",
+    r"(?:(?:[A-Z0-9]|_)*(?:PRIVATE|SECRET)_KEY",
+    r"|OpenVPN_(?:[A-Za-z0-9-]+_){1,4}key)",
+);
+
+/// The first or the last line of a private key: [`DASHED`], closed, or PuTTY's, which has no
+/// dashes: the file's first line, or the one that says how many lines of the key follow, and the
+/// one with the key's own digest, which is its last.
 static EDGE: LazyLock<Regex> = LazyLock::new(|| {
-    /// A blank inside a line, whichever it is.
-    const BLANK: &str = r"[\s&&[^\n]]";
-    let dashed = [
-        r"-{4,}_?(?<dashed>BEGIN|END)_",
-        r"(?:(?:[A-Z0-9]|_)*(?:PRIVATE|SECRET)_KEY(?:_BLOCK)?",
-        r"|OpenVPN_(?:[A-Za-z0-9-]+_){1,4}key(?:_V[0-9]+)?)",
-        r"_?-{4,5}",
-    ]
-    .concat()
-    .replace('_', BLANK);
-    let putty = [
+    let closed = r"(?:_BLOCK|_V[0-9]+)?_?-{4,5}";
+    let putty = concat!(
         r"(?<putty>PuTTY-User-Key-File-[0-9]+:|Private-Lines:_*[0-9])",
         r"|Private-(?:MAC|Hash):_*[0-9a-fA-F]{40,}",
-    ]
-    .concat()
-    .replace('_', BLANK);
-    Regex::new(&format!("{dashed}|{putty}")).expect("the pattern of a key's edge is valid")
+    );
+    Regex::new(&format!("{DASHED}{closed}|{putty}").replace('_', BLANK))
+        .expect("the pattern of a key's edge is valid")
 });
 
-/// The first or the last line of a private key, up to the dashes that close it: PEM's, OpenSSH's,
-/// PGP's (`KEY BLOCK`) and SSH2's (four dashes and a blank). A blank in it may be gone where a
-/// screen's rows were joined.
-const LINE: &str = r"-{4,}[ \t]?(BEGIN|END)[ \t]?[A-Z0-9 \t]*PRIVATE[ \t]?KEY";
-
-/// [`LINE`] on a screen, whose edge may cut what closes it, and the lines of a PuTTY key's file:
-/// the first of the file and of the key in it, which begin one, and its last.
+/// [`EDGE`] on a screen, whose edge may cut what closes a line, and where a blank may be gone from
+/// one whose rows were joined.
 static ON_A_SCREEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r"{LINE}|(?<putty>PuTTY-User-Key-File-[0-9]|Private-Lines:)|Private-(?:MAC|Hash):"
-    ))
-    .expect("the pattern of a key's lines on a screen is valid")
+    let dashed = DASHED.replace("_?", "_").replace('_', &format!("{BLANK}?"));
+    let putty = r"(?<putty>PuTTY-User-Key-File-[0-9]|Private-Lines:)|Private-(?:MAC|Hash):";
+    Regex::new(&format!("{dashed}|{putty}"))
+        .expect("the pattern of a key's lines on a screen is valid")
 });
 
 /// **Each first or last line of a private key in `joined`**, a screen's text whose rows were
@@ -66,7 +60,9 @@ pub(super) fn lines_on_a_screen(joined: &str) -> Vec<bool> {
         .captures_iter(joined)
         .map(|line| {
             line.name("putty").is_some()
-                || line.get(1).is_some_and(|which| which.as_str() == "BEGIN")
+                || line
+                    .name("dashed")
+                    .is_some_and(|which| which.as_str() == "BEGIN")
         })
         .collect()
 }
