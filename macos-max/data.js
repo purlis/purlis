@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798017081320,
+  "lastUpdate": 1798026359507,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -44552,6 +44552,126 @@ window.BENCHMARK_DATA = {
             "value": 124,
             "unit": "ms",
             "extra": "median of 10 switches: 123, 116, 116, 130, 125, 128, 123, 119, 135, 133 ms; worst 135 ms; commit b0311a28c0a0093b00a0ec186c930c645e427b5e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65",
+          "message": "Two flaky tests: a door on a port nothing can take first, and a signing key that is known (#10233, #10253) (#10288)\n\n* Temporary: #10233 and #10253 made to fail every time, for a red run\n\nA listener takes the localport test's port before its door opens on it, and Sign and retry signs with a key whose signature reads as a Square token. Signer::from_seed makes a known key for a test (Refs #10253). The next commits fix both.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGHMH654970EZ8BC7M3TNNX\nPurlis-Persona: steward\n\n* The Claude Code socket-rules test opens its door on a port nothing can take first (#10233)\n\nThe test asked for a free port, let it go, and opened the door on it afterwards, so anything on the machine could take it in between. Its door is now opened on a listener bound once, on a port the system picks, and never let go. Door::open is as it was: the part after its binds is now a function both share.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGHMH654970EZ8BC7M3TNNX\nPurlis-Persona: steward\n\n* The sign-and-retry tests sign with a known key, so none is refused as a Square token (#10253)\n\nThe test made a random signing key on each run. The push scan reads a commit's signature with the rest of its header, and an SSH signature holds the public key right before fixed zero bytes: about 1 key in 512 makes that text read as a Square token, so the retried push was refused. The key is now the same on every run, here and in the two tests of signed.rs that push what a random key signed. Every assertion stays as it was.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGHMH654970EZ8BC7M3TNNX\nPurlis-Persona: steward\n\n* Temporary: each fixed test run 50 times, for its proof in CI\n\nThe localport test loops 50 times in one test. The sign-and-retry test runs ten times in each of five tests, so each stays inside nextest's limit. The next commit takes both out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGHMH654970EZ8BC7M3TNNX\nPurlis-Persona: steward\n\n* The temporary 50-run loops are taken out\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGHMH654970EZ8BC7M3TNNX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T08:03:32Z",
+          "tree_id": "54e7ee840afc40247d0a62625c77ee6efd083d5b",
+          "url": "https://github.com/purlis/purlis/commit/b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65"
+        },
+        "date": 1798026339971,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 44, 37, 43, 41, 41, 39, 43, 39 ms; worst 49 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 45, 44, 46, 52, 45, 44, 43, 44, 42 ms; worst 57 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 51, 51, 50, 51, 52, 52, 50, 53, 55 ms; worst 56 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 50, 51, 46, 49, 48, 50, 45, 52, 65 ms; worst 65 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 45, 37, 47, 36, 43, 37, 41, 52 ms; worst 52 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 308.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 311, 306, 315, 307, 309, 307, 308, 301, 331, 314 ms; worst 331 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 42, 40, 52, 40, 51, 42, 45, 40, 45 ms; worst 52 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 126, 125, 130, 114, 133, 129, 131, 121, 126 ms; worst 133 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 39, 40, 42, 44, 42, 37, 38, 39 ms; worst 45 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 40, 41, 41, 38, 38, 40, 39, 38, 39 ms; worst 41 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 43, 41, 43, 43, 44, 44, 42, 42 ms; worst 45 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 33, 40, 45, 43, 43, 40, 42, 44, 41 ms; worst 59 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 41, 42, 44, 49, 48, 42, 42, 39, 54 ms; worst 54 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 260.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 269, 284, 270, 259, 256, 259, 267, 262, 256, 256 ms; worst 284 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 50, 40, 53, 38, 41, 66, 53, 65, 42 ms; worst 66 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 127, 128, 123, 128, 127, 128, 129, 121, 125 ms; worst 129 ms; commit b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
