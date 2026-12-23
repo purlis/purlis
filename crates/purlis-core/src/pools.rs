@@ -536,7 +536,7 @@ pub fn keep_chat_on_pool(
                     // Only a Docker pool's runners drain, one at a time.
                     runner: match runner {
                         runners::Reached::Docker(kept) => Some(kept.name().to_owned()),
-                        runners::Reached::Cluster(..) => None,
+                        runners::Reached::Cluster(..) | runners::Reached::Host(..) => None,
                     },
                 },
             );
