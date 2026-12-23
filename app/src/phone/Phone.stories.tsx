@@ -401,18 +401,44 @@ export const AScreen: Story = {
     await userEvent.tab();
     await userEvent.keyboard("{Enter}");
     const region = await canvas.findByRole("region", { name: "The screen of Footer links" });
-    await waitFor(() => expect(region).toHaveTextContent("‹secret: SITE_KEY›"));
+    await waitFor(() => expect(region).toHaveTextContent("deploy --key *** --dry-run"));
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Show earlier lines" }),
+      "Tab reaches the lines above the screen",
+    );
     await userEvent.tab();
     await untilFocused(() => region, "Tab reaches the screen");
     expectFocusInSight();
   },
 };
 
-/** A screen holding a value that can't be masked is not shown, and says where to read it. */
-export const AScreenNotMasked: Story = {
+/** What scrolled off a chat's screen, read a page at a time, above the screen itself. */
+export const AScreensEarlierLines: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await openFooter(userEvent);
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    await canvas.findByRole("region", { name: "The screen of Footer links" });
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    const above = await canvas.findByRole("region", { name: "Earlier lines of Footer links" });
+    await waitFor(() => expect(above).toHaveTextContent("added 212 packages in 9s"));
+    await userEvent.tab();
+    await untilFocused(() => above, "Tab reaches the earlier lines");
+    expectFocusInSight();
+  },
+};
+
+/** A screen this phone follows no more is not left there, and is followed again when asked. */
+export const AScreenNoLongerFollowed: Story = {
   args: {
     home: sampleHome({
-      screen: (() => Promise.resolve({ masked: false })) satisfies Home["screen"],
+      screen: ((_chat, told) => {
+        told({ is: "ended" });
+        return () => undefined;
+      }) satisfies Home["screen"],
     }),
   },
   play: async ({ canvas, userEvent }) => {
@@ -421,8 +447,33 @@ export const AScreenNotMasked: Story = {
     await userEvent.tab();
     await userEvent.keyboard("{Enter}");
     await waitFor(() =>
-      expect(canvas.getByText("The screen can't be shown on a phone")).toBeVisible(),
+      expect(canvas.getByText("This phone no longer follows the screen")).toBeVisible(),
     );
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Follow it again" }),
+      "Tab reaches the way on",
+    );
+    expectFocusInSight();
+  },
+};
+
+/** A screen holding a value that can't be masked is not shown, and says where to read it. */
+export const AScreenNotMasked: Story = {
+  args: {
+    home: sampleHome({
+      screen: ((_chat, told) => {
+        told({ is: "withheld" });
+        return () => undefined;
+      }) satisfies Home["screen"],
+    }),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await openFooter(userEvent);
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.getByText("This screen can't be shown here")).toBeVisible());
     await userEvent.tab({ shift: true });
     await untilFocused(
       () => canvas.getByRole("button", { name: "Back to Footer links" }),

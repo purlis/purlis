@@ -25,12 +25,18 @@ import {
   type Marks,
   type Project,
   type Report,
+  type Screen,
+  type ScreenHistory,
   type Snapshot,
 } from "./home";
 import { INSTALL, NOW } from "./sample";
 import { outcomeSaid, waitSaid } from "./said";
 
-type Shown = { report: Report } | { changes: Changes } | { conversation: Conversation };
+type Shown =
+  | { report: Report }
+  | { changes: Changes }
+  | { conversation: Conversation }
+  | { history: ScreenHistory };
 
 type Frame = {
   snapshot?: Snapshot;
@@ -38,6 +44,7 @@ type Frame = {
   change?: {
     moved: { finished?: Finished; marks?: Marks; chat?: Chat; ask?: Ask; projects?: Project[] };
   };
+  screen?: { screen: { shown?: Screen } };
   read_answer?: { read: { shown?: Shown } & Record<string, unknown> };
 };
 
@@ -179,7 +186,28 @@ describe("the client protocol's recorded frames", () => {
     for (const one of marks) expect(unknown(one, MARKS)).toEqual([]);
   });
 
-  it("answer a read with a report, changes and a screen the phone draws as they come", () => {
+  it("show a watched screen and a page of its history with no field the phone does not know", () => {
+    const said = frames.flatMap((frame) => frame.screen?.screen ?? []);
+    const screens = said.map((one) => one.shown).filter((one) => one !== undefined);
+    const pages = frames.flatMap((frame) => {
+      const shown = frame.read_answer?.read.shown;
+      return shown !== undefined && "history" in shown ? [shown.history] : [];
+    });
+    expect(screens.some((one) => one.cursor !== undefined)).toBe(true);
+    expect(pages.some((one) => one.earlier !== undefined)).toBe(true);
+    for (const one of screens)
+      expect(unknown(one, { rows: true, columns: true, cursor: true })).toEqual([]);
+    for (const one of pages) expect(unknown(one, { rows: true, earlier: true })).toEqual([]);
+    // The words the iPhone's bridge says each in (`ScreenSaid`).
+    expect([...new Set(said.flatMap((one) => Object.keys(one)))].sort()).toEqual([
+      "gone",
+      "open_on_your_computer",
+      "shown",
+      "too_large",
+    ]);
+  });
+
+  it("answer a read with a report and changes the phone draws as they come", () => {
     const shown = frames.flatMap((frame) => frame.read_answer?.read.shown ?? []);
     const reports = shown.flatMap((one) => ("report" in one ? [one.report] : []));
     const changes = shown.flatMap((one) => ("changes" in one ? [one.changes] : []));

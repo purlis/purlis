@@ -173,4 +173,20 @@ final class LinkerTests: XCTestCase {
         XCTAssertTrue(keys.homes().isEmpty)
         XCTAssertNil(keys.linkKey(home.keys))
     }
+
+    func testAScreenWatchedWithNoLinkHasEndedAndKeepsNothing() async throws {
+        _ = try paired()
+        let linker = linker()
+        let first = linker.watch(chat: "c1")
+        let shown = await linker.followScreen(watch: first, after: 0)
+        XCTAssertEqual(shown.said?["is"] as? String, "ended")
+        XCTAssertFalse(linker.showsAScreen)
+
+        // Another takes its place, and what still follows the first hears that it ended.
+        let second = linker.watch(chat: "c1")
+        XCTAssertNotEqual(first, second)
+        let replaced = await linker.followScreen(watch: first, after: 7)
+        XCTAssertEqual(replaced.version, 8)
+        XCTAssertEqual(replaced.said?["is"] as? String, "ended")
+    }
 }

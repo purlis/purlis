@@ -2,44 +2,204 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **A chat's terminal screen, on a phone** (#9763): as it stood when it was read, with the secrets
- * purlis handed out masked by the home, drawn by the window's read-only terminal. It takes no
- * input. Where one could not be masked, nothing of it arrives and it says so (`Reading`).
+ * **A chat's terminal screen, on a phone** (#9763, #9918): followed while this page is open, as
+ * text the home masked, and drawn by the window's read-only terminal. It takes no input, and there
+ * is none to send: the phone never types into a terminal.
+ *
+ * - **Each screen takes the place of the one before it.** One the home could not mask is not
+ *   shown, and nor is the one before it: the page says to open it on the computer.
+ * - **It is followed only while it is open here.** Leaving the page ends it, and so does a link
+ *   that went or the app leaving the front. It never starts again by itself: the person asks.
+ * - **What scrolled off is read when it is asked for**, a page at a time, and stands above the
+ *   screen as it was when it was read.
  */
-import { useCallback } from "react";
+import { useEffect, useState } from "react";
 import { ReadOnlyTerminal } from "../ReadOnlyTerminal";
 import { DEFAULT_TEXT } from "../textDefaults";
-import type { Home } from "./home";
+import { Button } from "../ui/button/Button";
+import { EmptyState } from "../ui/empty-state/EmptyState";
+import type { Home, ScreenSaid } from "./home";
 import { PhonePage, type Back } from "./Page";
-import { Reading } from "./Reading";
+
+/** What the screen and the lines above it say of themselves. */
+const NOTE = "Read-only. The secrets purlis gave this chat are masked.";
+
+/** `rows` as the terminal is written them: text alone, whatever a row holds. */
+const written = (rows: readonly string[]) =>
+  rows.map((row) => row.replace(/\p{Cc}/gu, " ")).join("\r\n");
+
+/** The lines read above the screen, or why there are none more. */
+interface Above {
+  rows: readonly string[];
+  /** What to read the ones before them by: none where there are no more. */
+  earlier?: number;
+  reading?: boolean;
+  /** The last read of them came to nothing, and why. */
+  failed?: string;
+}
+
+function EarlierLines({
+  chat,
+  name,
+  columns,
+  history,
+}: {
+  chat: string;
+  name: string;
+  columns: number;
+  history: Home["history"];
+}) {
+  const [above, setAbove] = useState<Above>();
+  const read = () => {
+    const was: Above = above ?? { rows: [] };
+    setAbove({ ...was, reading: true, failed: undefined });
+    const failed = (why: string) => setAbove({ ...was, reading: false, failed: why });
+    history(chat, was.earlier).then(
+      (page) => {
+        if (page.masked)
+          setAbove({ rows: [...page.shown.rows, ...was.rows], earlier: page.shown.earlier });
+        else failed("Those lines can't be shown here. Open them on your computer.");
+      },
+      () => failed("Your computer didn't answer. Try again."),
+    );
+  };
+  const reading = above?.reading === true;
+  // The last page says nothing is before it. The button stays, so the keyboard stays on it.
+  const none =
+    above !== undefined && !reading && above.failed === undefined && above.earlier === undefined;
+  return (
+    <>
+      <Button size="touch" onPress={read} aria-disabled={reading || none || undefined}>
+        Show earlier lines
+      </Button>
+      <p className="phone-said ui-text-secondary" role="status">
+        {above?.failed ?? (none ? "Your phone can show no earlier lines." : "")}
+      </p>
+      {above !== undefined && above.rows.length > 0 && (
+        <ReadOnlyTerminal
+          screen={written(above.rows)}
+          label={`Earlier lines of ${name}`}
+          note="These lines were read once. They don't follow the screen."
+          cols={columns}
+          rows={above.rows.length}
+          fontSize={DEFAULT_TEXT.terminal}
+        />
+      )}
+    </>
+  );
+}
 
 export function ScreenPage({
   chat,
   name,
   back,
   screen,
+  history,
 }: {
   chat: string;
   /** The chat's name. */
   name: string;
   back: Back;
   screen: Home["screen"];
+  history: Home["history"];
 }) {
-  const read = useCallback(() => screen(chat), [screen, chat]);
+  const [asked, setAsked] = useState(0);
+  const [heard, setHeard] = useState<{ asked: number; said: ScreenSaid }>();
+  useEffect(() => {
+    let left = false;
+    const leave = screen(chat, (said) => {
+      if (!left) setHeard({ asked, said });
+    });
+    return () => {
+      left = true;
+      leave();
+    };
+  }, [screen, chat, asked]);
+  const said = heard?.asked === asked ? heard.said : undefined;
   return (
     <PhonePage title="Screen" back={back}>
-      <Reading read={read} what="screen">
-        {({ text, cols, rows }) => (
-          <ReadOnlyTerminal
-            screen={text}
-            label={`The screen of ${name}`}
-            note="Read-only. The secrets purlis gave this chat are masked."
-            cols={cols}
-            rows={rows}
-            fontSize={DEFAULT_TEXT.terminal}
-          />
-        )}
-      </Reading>
+      <Said
+        said={said}
+        chat={chat}
+        name={name}
+        history={history}
+        onAgain={() => setAsked((was) => was + 1)}
+      />
     </PhonePage>
   );
+}
+
+function Said({
+  said,
+  chat,
+  name,
+  history,
+  onAgain,
+}: {
+  said?: ScreenSaid;
+  chat: string;
+  name: string;
+  history: Home["history"];
+  onAgain: () => void;
+}) {
+  switch (said?.is) {
+    case undefined:
+      return <EmptyState role="status" variant="panel" headline="Reading the screen" />;
+    case "shown":
+      return (
+        <>
+          <EarlierLines chat={chat} name={name} columns={said.columns} history={history} />
+          <ReadOnlyTerminal
+            screen={written(said.rows)}
+            label={`The screen of ${name}`}
+            note={NOTE}
+            cols={said.columns}
+            rows={said.rows.length}
+            cursor={said.cursor}
+            fontSize={DEFAULT_TEXT.terminal}
+          />
+        </>
+      );
+    case "withheld":
+      return (
+        <EmptyState
+          role="status"
+          variant="panel"
+          headline="This screen can't be shown here"
+          body="Open it on your computer."
+        />
+      );
+    case "too_large":
+      return (
+        <EmptyState
+          role="status"
+          variant="panel"
+          headline="This screen is too large to show on a phone"
+          body="Open it on your computer."
+        />
+      );
+    case "gone":
+      return (
+        <EmptyState
+          role="status"
+          variant="panel"
+          headline="This chat has ended or started again"
+          body="Go back to the chat to see it as it is now."
+        />
+      );
+    case "ended":
+      return (
+        <EmptyState
+          role="status"
+          variant="panel"
+          headline="This phone no longer follows the screen"
+          body="It stops when your computer can't be reached, or when you leave the app."
+          action={
+            <Button size="touch" onPress={onAgain}>
+              Follow it again
+            </Button>
+          }
+        />
+      );
+  }
 }

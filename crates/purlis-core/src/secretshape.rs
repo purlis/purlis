@@ -2771,6 +2771,16 @@ pub fn leak_spans(line: &str) -> Vec<(std::ops::Range<usize>, &'static str)> {
     spans_of(line, every_leak(line))
 }
 
+/// Every stretch of `text` that is a credential by its shape alone: [`leak_spans`] with none of
+/// the personal-data rules, for a text whose lines were joined, where the end of one line beside
+/// the start of the next would read as an address or a number nobody wrote.
+pub fn key_spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    joined(impersonal_leaks(text, true))
+        .into_iter()
+        .map(|(span, _)| span)
+        .collect()
+}
+
 /// [`leak_spans`] of `text`, then of each of its lines (split after each `\n`), each line's
 /// spans moved to where the line sits in `text`: what a caller that masks a text the way a save
 /// reads it, whole and a line at a time, asks.

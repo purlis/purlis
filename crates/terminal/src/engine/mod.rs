@@ -14,6 +14,41 @@ mod snapshot;
 
 pub use alacritty::AlacrittyEngine;
 
+/// **A terminal's cells as they stand** ([`AlacrittyEngine::grid_within`]): the grid in use, which
+/// is the alternate one while a full-screen program has it, and never the one behind it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grid {
+    pub size: Size,
+    /// How many of [`Self::rows`] are history, above the screen.
+    pub history: usize,
+    /// Top to bottom.
+    pub rows: Vec<Row>,
+    /// The cursor's row, counted from the screen's first, and its column. None where the program
+    /// hid it.
+    pub cursor: Option<(u16, u16)>,
+}
+
+/// One row of a [`Grid`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// Each character it holds, a wide one once, at its first column.
+    pub cells: Vec<Cell>,
+    /// Whether the terminal wrapped it: the next row goes on with the same line.
+    pub wraps: bool,
+}
+
+/// One character of a [`Row`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cell {
+    pub column: u16,
+    /// What it draws: a blank for a cell that holds a control character.
+    pub c: char,
+    /// The characters of no width drawn on it.
+    pub marks: Vec<char>,
+    /// The program drew it as hidden.
+    pub hidden: bool,
+}
+
 /// How many lines of history a chat's terminal keeps, wherever it runs: in the window or in the
 /// session host. The pane showing it is told, so its own terminal keeps the same.
 pub const SCROLLBACK: u32 = 5_000;

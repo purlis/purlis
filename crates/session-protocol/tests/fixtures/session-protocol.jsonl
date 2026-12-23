@@ -410,3 +410,21 @@
 {"reply":{"re":277,"ok":"done"}}
 {"pushed":{"read_for_a_phone":{"question":9,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"conversation","page":{"before":71}}}}
 {"pushed":{"read_for_a_phone":{"question":10,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"conversation","page":{"after":81}}}}
+{"pushed":{"watch_for_a_phone":{"watch":1,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A"}}}
+{"call":{"id":278,"command":"phone_screen","watch":1,"screen":{"shown":{"rows":["$ export TOKEN=***","$ cargo test",""],"columns":80,"cursor":{"row":2,"column":0}}}}}
+{"reply":{"re":278,"ok":"done"}}
+{"call":{"id":279,"command":"phone_screen","watch":1,"screen":{"shown":{"rows":["$ export TOKEN=***","$ cargo test",""],"columns":80}}}}
+{"reply":{"re":279,"ok":"done"}}
+{"call":{"id":280,"command":"phone_screen","watch":1,"screen":{"open_on_your_computer":{}}}}
+{"reply":{"re":280,"ok":"done"}}
+{"call":{"id":281,"command":"phone_screen","watch":1,"screen":{"too_large":{}}}}
+{"reply":{"re":281,"ok":"done"}}
+{"call":{"id":282,"command":"phone_screen","watch":1,"screen":{"gone":{}}}}
+{"reply":{"re":282,"refused":{"code":"not_watched","why":"no phone watches this screen any more"}}}
+{"pushed":{"unwatch_for_a_phone":{"watch":1}}}
+{"pushed":{"read_for_a_phone":{"question":11,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"history"}}}
+{"call":{"id":283,"command":"phone_read","question":11,"read":{"history":{"rows":["$ export TOKEN=***","$ cargo test"],"earlier":50}}}}
+{"reply":{"re":283,"ok":"done"}}
+{"pushed":{"read_for_a_phone":{"question":12,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"history","page":{"before":50}}}}
+{"call":{"id":284,"command":"phone_read","question":12,"read":{"history":{"rows":["$ ls"]}}}}
+{"reply":{"re":284,"ok":"done"}}

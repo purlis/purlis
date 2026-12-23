@@ -151,3 +151,29 @@ describe("a read-only terminal", () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 });
+
+describe("a screen that is followed", () => {
+  it("is written over the one before it, on the same grid", async () => {
+    const draw = (said: string) => (
+      <ReadOnlyTerminal
+        screen={said}
+        label="A followed screen"
+        cols={40}
+        rows={3}
+        cursor={{ row: 0, column: 2 }}
+        fontSize={12}
+      />
+    );
+    const { rerender, container } = render(draw("one\r\ntwo"));
+    await screen.findByText("two");
+    const grid = container.querySelector(".xterm");
+    expect(grid).not.toBeNull();
+
+    rerender(draw("three"));
+
+    await screen.findByText("three");
+    expect(screen.queryByText("one")).toBeNull();
+    expect(screen.queryByText("two")).toBeNull();
+    expect(container.querySelector(".xterm")).toBe(grid);
+  });
+});

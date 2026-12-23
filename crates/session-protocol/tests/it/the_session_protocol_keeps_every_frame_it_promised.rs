@@ -92,6 +92,8 @@
 //! 1.121's summary that says what a phone's Chats tab shows of each open chat (#10098, id 276).
 //! 1.123's page of a chat's conversation read for a phone, each kind of entry in it, and the page
 //! before and after an entry (#10104, id 277).
+//! 1.124's screen of a chat a phone watches, each way the window may show it, the refusal once
+//! nobody watches, and a page of its history (#9918, ids 278 to 284).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

@@ -9,7 +9,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWN_JUST_NOW } from "./AskPage";
-import type { Acted, Ask, Home, KeptAnswer, Shown, Unlock, Unlocked } from "./home";
+import type { Acted, Ask, Home, KeptAnswer, ScreenSaid, Shown, Unlock, Unlocked } from "./home";
 import { backSaid } from "./Page";
 import { Phone } from "./Phone";
 import { SEARCH_LOOKS_IN } from "./Chats";
@@ -27,6 +27,16 @@ import {
 import { NOT_KNOWN } from "./said";
 
 afterEach(cleanup);
+
+// jsdom has no `matchMedia`, and xterm asks it for the display's pixel ratio as it opens.
+vi.stubGlobal("matchMedia", (query: string) => ({
+  matches: false,
+  media: query,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  addListener: () => {},
+  removeListener: () => {},
+}));
 
 /** A promise and the way to settle it. */
 function later<T>() {
@@ -621,7 +631,6 @@ describe("what a chat made", () => {
   it.each([
     ["report", "The report can't be shown on a phone"],
     ["changes", "The list of changes can't be shown on a phone"],
-    ["screen", "The screen can't be shown on a phone"],
   ] as const)("says to open a %s it could not mask on the computer", async (what, said) => {
     const { user } = phone({
       shown: SHOWN,
@@ -629,9 +638,127 @@ describe("what a chat made", () => {
     });
     await openChat(user, /^Footer links/);
     if (what === "changes") await user.click(button("See what changed"));
-    if (what === "screen") await user.click(button("See its screen"));
     await screen.findByText(said);
     expect(screen.getByText(/Open the chat on your computer to read it/)).toBeInTheDocument();
+  });
+
+  /** A home whose screen says what the test says, and how many of its watches are open. */
+  const followed = () => {
+    const open: ((said: ScreenSaid) => void)[] = [];
+    const watch = vi.fn<Home["screen"]>((_chat, told) => {
+      open.push(told);
+      return () => void open.splice(open.indexOf(told), 1);
+    });
+    const says = (said: ScreenSaid) => act(() => open.forEach((told) => told(said)));
+    return { watch, says, open };
+  };
+  const shows = (row: string): ScreenSaid => ({ is: "shown", rows: [row], columns: 40 });
+  const openScreen = async (home: Partial<Home>) => {
+    const drawn = phone({ shown: SHOWN, home });
+    await openChat(drawn.user, /^Footer links/);
+    await drawn.user.click(button("See its screen"));
+    return drawn;
+  };
+
+  it("follows a chat's screen, each in place of the one before, and none once it is withheld", async () => {
+    const { watch, says } = followed();
+    await openScreen({ screen: watch });
+    await screen.findByText("Reading the screen");
+    says(shows("first ***"));
+    await screen.findByText("first ***");
+    says(shows("second"));
+    await screen.findByText("second");
+    expect(screen.queryByText("first ***")).toBeNull();
+
+    says({ is: "withheld" });
+
+    await screen.findByText("This screen can't be shown here");
+    expect(screen.getByText("Open it on your computer.")).toBeInTheDocument();
+    expect(screen.queryByText("second")).toBeNull();
+    says(shows("third"));
+    await screen.findByText("third");
+    expect(watch).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops following a chat's screen when its page is left, or its tab is", async () => {
+    const { watch, says, open } = followed();
+    const { user } = await openScreen({ screen: watch });
+    says(shows("first"));
+    await screen.findByText("first");
+    expect(open.length).toBe(1);
+
+    await user.click(tab("Inbox"));
+
+    await waitFor(() => expect(open.length).toBe(0));
+    expect(screen.queryByText("first")).toBeNull();
+  });
+
+  it("never follows a screen again by itself once it ended", async () => {
+    const { watch, says } = followed();
+    const { user } = await openScreen({ screen: watch });
+    says(shows("first"));
+    await screen.findByText("first");
+
+    says({ is: "ended" });
+
+    await screen.findByText("This phone no longer follows the screen");
+    expect(screen.queryByText("first")).toBeNull();
+    expect(watch).toHaveBeenCalledTimes(1);
+    await user.click(button("Follow it again"));
+    await screen.findByText("Reading the screen");
+    expect(watch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [{ is: "too_large" }, "This screen is too large to show on a phone"],
+    [{ is: "gone" }, "This chat has ended or started again"],
+  ] as const)("says why a screen is not shown: %o", async (why, said) => {
+    const { watch, says } = followed();
+    await openScreen({ screen: watch });
+    says(why);
+    await screen.findByText(said);
+  });
+
+  it("reads the lines above a screen a page at a time, and none it may not show", async () => {
+    const { watch, says } = followed();
+    const history = vi
+      .fn<Home["history"]>()
+      .mockResolvedValueOnce({ masked: true, shown: { rows: ["newer"], earlier: 1 } })
+      .mockResolvedValueOnce({ masked: false })
+      .mockResolvedValueOnce({ masked: true, shown: { rows: ["older"] } });
+    const { user } = await openScreen({ screen: watch, history });
+    says(shows("now"));
+    await user.click(await screen.findByRole("button", { name: "Show earlier lines" }));
+    await screen.findByText("newer");
+    await user.click(button("Show earlier lines"));
+    await screen.findByText("Those lines can't be shown here. Open them on your computer.");
+    await user.click(button("Show earlier lines"));
+    await screen.findByText("older");
+    expect(screen.getByText("newer")).toBeInTheDocument();
+    expect(history.mock.calls.map(([, before]) => before)).toEqual([undefined, 1, 1]);
+    expect(button("Show earlier lines")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("Your phone can show no earlier lines.")).toBeInTheDocument();
+  });
+
+  it("draws a screen's rows as text alone, and has nowhere to type into it", async () => {
+    const { watch, says } = followed();
+    const { user } = await openScreen({ screen: watch });
+    says(shows("a\u001b[2Jb"));
+    await screen.findByText("a [2Jb");
+    // The screen takes no typing, and what a phone's home can be asked has no word for any.
+    const region = screen.getByRole("region", { name: "The screen of Footer links" });
+    region.focus();
+    await user.keyboard("ls{Enter}");
+    expect(region).not.toHaveTextContent("ls");
+    expect(within(region).queryByRole("textbox")).toBeNull();
+    expect(Object.keys(sampleHome()).sort()).toEqual([
+      "act",
+      "changes",
+      "conversation",
+      "history",
+      "report",
+      "screen",
+    ]);
   });
 
   it("offers to read again what the home did not send", async () => {

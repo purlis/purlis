@@ -93,7 +93,7 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
     let mut said = String::new();
     for line in RECORDED.lines() {
         let value: serde_json::Value = serde_json::from_str(line).expect("JSON");
-        let from_client = ["follow", "act", "read"]
+        let from_client = ["follow", "act", "read", "watch", "unwatch"]
             .iter()
             .any(|word| value.get(word).is_some());
         let back = if from_client {
@@ -152,6 +152,10 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
         "withheld",
         "before",
         "after",
+        "watch",
+        "unwatch",
+        "screen",
+        "history",
     ] {
         assert!(
             said.contains(&format!("{{\"{word}\":")),
@@ -543,4 +547,85 @@ fn a_read_of_1_4_is_written_as_it_was() {
         serde_json::to_value(read).unwrap(),
         json!({"chat": "C", "run": "R", "what": "report"})
     );
+}
+
+/// A screen and its history are sent to a client of 1.6 whole, and nothing of them to one before.
+#[test]
+fn a_client_before_1_6_is_sent_nothing_of_a_screen() {
+    let recorded = |has: &str| -> FromHome {
+        let line = RECORDED
+            .lines()
+            .find(|line| line.contains(has))
+            .unwrap_or_else(|| panic!("no recorded {has}"));
+        serde_json::from_str(line).expect(line)
+    };
+    let screen = recorded("{\"screen\":{\"id\"");
+    let history = recorded("{\"shown\":{\"history\"");
+
+    assert_eq!(screen.clone().known_at(5), None);
+    assert_eq!(
+        history.clone().known_at(5),
+        Some(FromHome::ReadAnswer {
+            id: 17,
+            read: Box::new(Reading::OpenOnYourComputer {}),
+        })
+    );
+    assert_eq!(screen.clone().known_at(6), Some(screen));
+    assert_eq!(history.clone().known_at(6), Some(history));
+}
+
+/// **A client has no way to type into a terminal** (ADR 0139 §2, step one). Every frame it can
+/// send and every action it can ask for is named here, with whether its words reach a terminal: a
+/// kind added does not compile until it is, and one that types is the decision of another ADR.
+#[test]
+fn no_frame_and_no_action_a_client_can_send_types_into_a_terminal() {
+    fn types(doing: &Doing) -> bool {
+        match doing {
+            // Words the home hands the chat as a message, never keys on its terminal.
+            Doing::Reply { .. } | Doing::Send { .. } => false,
+            Doing::Answer { .. }
+            | Doing::Stop { .. }
+            | Doing::StartAgain { .. }
+            | Doing::Start { .. }
+            | Doing::Mark { .. }
+            | Doing::RemoveThisPhone {} => false,
+        }
+    }
+    fn carries(frame: &FromClient) -> &'static [&'static str] {
+        match frame {
+            FromClient::Follow(_) => &["since"],
+            // Its action is one of those above, or is refused.
+            FromClient::Act { .. } => &["act", "id"],
+            FromClient::Read { .. } => &["id", "read"],
+            FromClient::Watch { .. } => &["chat", "id", "run"],
+            FromClient::Unwatch { .. } => &["id"],
+        }
+    }
+    assert!(!every_doing().iter().any(types));
+    let mut read = 0;
+    for line in RECORDED.lines() {
+        let Ok(frame) = serde_json::from_str::<FromClient>(line) else {
+            continue;
+        };
+        read += 1;
+        let written = serde_json::to_value(&frame).unwrap();
+        let body = written.as_object().unwrap().values().next().unwrap();
+        let mut fields: Vec<&str> = body
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert!(
+            fields.iter().all(|field| carries(&frame).contains(field)),
+            "{line} carries more than it is known to"
+        );
+    }
+    assert!(read > 10, "the recorded frames of a client were read");
+    for typed in ["input", "type", "keys", "write", "resize"] {
+        let frame = json!({typed: {"id": 1, "chat": "C", "run": "R", "keys": "ls\n"}});
+        assert!(serde_json::from_value::<FromClient>(frame.clone()).is_err());
+        assert!(read_act(json!({"doing": frame})).is_err());
+    }
 }

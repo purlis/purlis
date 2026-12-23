@@ -42,8 +42,10 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// ([`ChatShown`]); on an ask the chat that asks ([`AskShown::ask_chat`]); in the snapshot the
 /// projects and the computer's name ([`Snapshot::projects`], [`Snapshot::home_name`]). 1.5
 /// (#10104): a chat's conversation, read a page at a time ([`Reads::Conversation`],
-/// [`ReadOf::page`]).
-pub const VERSION: (u16, u16) = (1, 5);
+/// [`ReadOf::page`]). 1.6 (#9918): a chat's terminal screen watched as masked text, one at a time
+/// ([`FromClient::Watch`], [`FromHome::Screen`]), and its history read a page at a time
+/// ([`Reads::History`]).
+pub const VERSION: (u16, u16) = (1, 6);
 
 /// The version whose home sends names, finished work and marks, and answers a read (#9913).
 pub const READS: (u16, u16) = (1, 2);
@@ -57,6 +59,26 @@ pub const CHATS: (u16, u16) = (1, 4);
 /// The version whose home answers a read of a chat's conversation (#10104). A home before it
 /// cannot read that frame at all and ends the link, so a client never sends it one.
 pub const CONVERSATION: (u16, u16) = (1, 5);
+
+/// The version whose home shows a chat's terminal screen, and answers a read of its history
+/// (#9918). A home before it cannot read those frames at all and ends the link, so a client never
+/// sends it one.
+pub const SCREEN: (u16, u16) = (1, 6);
+
+/// The most rows of a screen a client is sent.
+pub const MOST_SCREEN_ROWS: usize = 200;
+
+/// The most columns of a screen a client is sent.
+pub const MOST_SCREEN_COLUMNS: u16 = 500;
+
+/// The most bytes of text of a screen, or of a page of its history.
+pub const MOST_SCREEN_BYTES: usize = 64 * 1024;
+
+/// The most rows a page of a screen's history holds.
+pub const MOST_HISTORY_PAGE: usize = 50;
+
+/// How many rows of a screen's history can be read, the newest.
+pub const MOST_HISTORY: usize = 200;
 
 /// The most entries a page of a conversation holds.
 pub const MOST_PAGE_ENTRIES: usize = 50;
@@ -79,6 +101,13 @@ pub enum FromClient {
     Act { id: u64, act: serde_json::Value },
     /// Read one long thing of a chat (1.2): answered by its `id` ([`FromHome::ReadAnswer`]).
     Read { id: u64, read: ReadOf },
+    /// Watch the terminal screen of the chat `chat`, in the run `run` (1.6): it is sent now and
+    /// each time it moves ([`FromHome::Screen`]), until the client unwatches it, the run ends or
+    /// the link does. A second watch replaces the first, and none goes on by itself on another
+    /// link. It only shows: a client has no frame that types into a terminal.
+    Watch { id: u64, chat: String, run: String },
+    /// Watch the screen watched as `id` no longer (1.6). Nothing where it is watched no more.
+    Unwatch { id: u64 },
 }
 
 /// **What a client reads of a chat** (1.2, #9913): of the chat it names, in the run it saw, and
@@ -90,12 +119,15 @@ pub struct ReadOf {
     pub chat: String,
     pub run: String,
     pub what: Reads,
-    /// Which page of a conversation (1.5): none for the newest. No other read has pages.
+    /// Which page of a conversation (1.5) or of a screen's history (1.6): none for the newest. No
+    /// other read has pages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<PageOf>,
 }
 
-/// **Which page of a conversation is read** (1.5), by an entry's id ([`EntryShown::id`]).
+/// **Which page is read**: of a conversation (1.5) by an entry's id ([`EntryShown::id`]), and of a
+/// screen's history (1.6) by how many of its rows, counted up from the screen, are newer than the
+/// page ([`ReadShown::History::earlier`]). A history is read only [`Self::Before`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PageOf {
@@ -116,6 +148,8 @@ pub enum Reads {
     Changes,
     /// What was asked of the chat, what it ran and what it answered, a page at a time (1.5).
     Conversation,
+    /// The rows of its terminal that scrolled off the top of the screen, a page at a time (1.6).
+    History,
 }
 
 /// **What a read came to** (1.2).
@@ -162,6 +196,48 @@ pub enum ReadShown {
         #[serde(default)]
         from_start: bool,
     },
+    /// A page of the terminal's history (1.6): at most [`MOST_HISTORY_PAGE`] rows, oldest first,
+    /// of its newest [`MOST_HISTORY`], masked together with the screen under them. A full-screen
+    /// program's screen has none. Rows move up as the chat writes more, so pages read one after
+    /// the other while it does can share a row or miss one.
+    History {
+        rows: Vec<String>,
+        /// Where there are older rows to read: what to read them [`PageOf::Before`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        earlier: Option<u64>,
+    },
+}
+
+/// **What a client is shown of the screen it watches** (1.6, ADR 0139 §2): each a whole one, in
+/// place of the last. Anything but [`Self::Shown`] takes away what was shown before it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenShown {
+    /// Its text, a row at a time, top to bottom, every value purlis handed out and every
+    /// credential-shaped stretch masked: at most [`MOST_SCREEN_ROWS`] rows and
+    /// [`MOST_SCREEN_BYTES`], with no control character, colour, link or title in it.
+    Shown {
+        rows: Vec<String>,
+        /// How many columns wide the terminal is, at most [`MOST_SCREEN_COLUMNS`].
+        columns: u16,
+        /// Where its cursor is. None where the program hid it, and on a row with a mask.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<CursorAt>,
+    },
+    /// Not sent: purlis could not be sure every secret on it is masked, or no window is open to
+    /// show it. Open it on the computer. A later one may be shown.
+    OpenOnYourComputer {},
+    /// Larger than is sent. A later one may be shown.
+    TooLarge {},
+    /// The chat, or the run named, is there no more: the watch is over.
+    Gone {},
+}
+
+/// A place on a screen, its row and its column counted from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CursorAt {
+    pub row: u16,
+    pub column: u16,
 }
 
 /// The entries of a page this version can read, in their order: one it cannot is left out, and
@@ -327,6 +403,15 @@ pub enum FromHome {
     Acted { id: u64, acted: Box<Acted> },
     /// What the read sent as `id` came to (1.2).
     ReadAnswer { id: u64, read: Box<Reading> },
+    /// The screen watched as `id`, as it is at `at` in the home's time (1.6). `n` goes up by one
+    /// with each. Sent only as it moves, at most twice a second, and only the newest where the
+    /// link is slow.
+    Screen {
+        id: u64,
+        n: u64,
+        at: u64,
+        screen: Box<ScreenShown>,
+    },
 }
 
 impl FromHome {
@@ -376,7 +461,17 @@ impl FromHome {
                     read: Box::new(Reading::OpenOnYourComputer {}),
                 }
             }
-            frame @ Self::ReadAnswer { .. } => frame,
+            Self::ReadAnswer { id, read }
+                if minor < SCREEN.1
+                    && matches!(*read, Reading::Shown(ReadShown::History { .. })) =>
+            {
+                Self::ReadAnswer {
+                    id,
+                    read: Box::new(Reading::OpenOnYourComputer {}),
+                }
+            }
+            Self::Screen { .. } if minor < SCREEN.1 => return None,
+            frame @ (Self::ReadAnswer { .. } | Self::Screen { .. }) => frame,
         })
     }
 }

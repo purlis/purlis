@@ -53,6 +53,7 @@
 //! moment; the window's own stop, or every window letting go of the project, ends it.
 
 mod of_phone_reads;
+mod of_phone_screens;
 mod of_phones;
 
 use std::collections::{HashMap, HashSet};
@@ -88,6 +89,8 @@ use crate::hostrecord::{HostRecord, Started};
 use crate::killswitch::{NoStopsElsewhere, StopsElsewhere, Switch};
 use crate::recording::{Ended, Record, RecordsNothing, Stopped};
 use crate::serving::Window;
+
+pub(crate) use of_phone_screens::Watching;
 
 /// A start, as the host hands it to its [`Compose`]: the project it is in, the number the chat
 /// was dealt there, and what the client asked for.
@@ -789,6 +792,8 @@ struct State {
     /// The phones' reads handed to a window and not yet answered, and what each window says a
     /// phone's screens show of its projects (#9913).
     phone_reads: of_phone_reads::Reads,
+    /// The screens phones watch (#9918).
+    phone_screens: of_phone_screens::Watches,
     /// The window that started this host, if one did.
     window: Option<Window>,
     /// Each project being saved, at the place it is held: one saver each (#2002, #2178).
@@ -834,6 +839,9 @@ struct Subscriber {
     reads: bool,
     /// Whether its link answers a phone's read of a conversation (1.123, #10104): a window's.
     converses: bool,
+    /// Whether its link shows a phone a chat's screen, and reads its history (1.124, #9918): a
+    /// window's.
+    screens: bool,
     /// Whether its link is told whether the person is at a phone (1.120, #9757): a window's.
     at_a_phone: bool,
     /// Whether its link keeps a phone's mark of an ask (1.120, #9757): a window's.
@@ -3214,6 +3222,8 @@ impl Hosting {
                     hosted.ended = true;
                     hosted.exit = Some(exit.clone());
                 }
+                // A phone that watches its screen is told it is there no more (#9918).
+                state.phone_screens.program_ended(&ended);
                 // A program's end is the moment its work is done: its project's saver hears it.
                 if let Some(saving) = state.saving.get(&at) {
                     saving.poke(Poke::ProgramEnded);
@@ -5441,6 +5451,9 @@ impl session::Host for Hosting {
                     .answered(link_of(peer), question, read);
                 Ok(Answer::Done)
             }
+            Command::PhoneScreen { watch, screen } => {
+                self.phone_screen(link_of(peer), watch, screen)
+            }
             Command::PhoneMarked { question, outcome } => {
                 self.state()
                     .phone_reads
@@ -5540,6 +5553,8 @@ impl session::Host for Hosting {
             state.deliveries.link_gone(link_of(peer));
             // A read it took and did not answer, and what it said of its projects (#9913).
             state.phone_reads.link_gone(link_of(peer));
+            // A screen it showed a phone: nothing shows it now (#9918).
+            state.phone_screens.link_gone(link_of(peer));
         }
         self.grades_of_a_link_gone(link_of(peer));
         // The last window going: what ends with its window ends first, and is gone before its
@@ -5609,6 +5624,8 @@ impl session::Host for Hosting {
                 reads: peer.version() >= session::READS_FOR_PHONES
                     && peer.scope().may(Power::HoldAsks),
                 converses: peer.version() >= session::READS_CONVERSATIONS
+                    && peer.scope().may(Power::HoldAsks),
+                screens: peer.version() >= session::SHOWS_SCREENS
                     && peer.scope().may(Power::HoldAsks),
                 at_a_phone: peer.version() >= session::TELLS_AT_A_PHONE
                     && peer.scope().may(Power::Phones),

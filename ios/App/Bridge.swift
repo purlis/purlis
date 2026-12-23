@@ -56,12 +56,28 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             guard let chat = said["chat"] as? String, let what = said["what"] as? String else {
                 return (nil, "which read?")
             }
-            // Which page of a conversation: one that is not JSON is no page Rust reads.
+            // Which page of a conversation or a screen's history: one that is not JSON is no page Rust reads.
             let page = said["page"].map { json($0) ?? "" }
             guard let read = await Linker.shared.read(chat: chat, what: what, page: page) else {
                 return (nil, "your computer didn't answer")
             }
             return (read, nil)
+        case "screen_watch":
+            guard let chat = said["chat"] as? String else { return (nil, "which chat?") }
+            return (["watch": Linker.shared.watch(chat: chat)], nil)
+        case "screen_follow":
+            guard let watch = (said["watch"] as? NSNumber)?.intValue else {
+                return (nil, "which watch?")
+            }
+            let after = (said["after"] as? NSNumber)?.intValue ?? 0
+            let screen = await Linker.shared.followScreen(watch: watch, after: after)
+            return (["version": screen.version, "screen": screen.said ?? Linker.Screen.ended], nil)
+        case "screen_unwatch":
+            guard let watch = (said["watch"] as? NSNumber)?.intValue else {
+                return (nil, "which watch?")
+            }
+            Linker.shared.unwatch(watch)
+            return ([String: Any](), nil)
         case "home_act":
             guard let doing = json(said["doing"]) else { return (nil, "which act?") }
             return (await Linker.shared.act(doing, proof: said["proof"] as? String), nil)

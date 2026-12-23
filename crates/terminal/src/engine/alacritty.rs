@@ -10,11 +10,11 @@ use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{NamedColor, Processor, Rgb};
 
 use super::pane_rules::{Beside, PaneRules};
-use super::{Engine, Screen, Size};
+use super::{Cell, Engine, Grid, Row, Screen, Size};
 
 pub struct AlacrittyEngine {
     term: Term<Replies>,
@@ -49,6 +49,59 @@ impl AlacrittyEngine {
         &self,
     ) -> &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell> {
         self.term.grid()
+    }
+
+    /// **The cells of the grid in use, with at most `history` rows of its history**, the newest.
+    /// A synchronized update the program has not ended is not in them until its time is up, as in
+    /// [`Engine::screen`]. The alternate grid keeps no history.
+    pub fn grid_within(&mut self, history: usize) -> Grid {
+        self.apply_expired_sync();
+        let grid = self.term.grid();
+        let history = history.min(grid.history_size());
+        let columns = grid.columns();
+        let rows = (-(history as i32)..grid.screen_lines() as i32)
+            .map(|line| {
+                let row = &grid[Line(line)];
+                let cells = (0..columns)
+                    .filter(|column| {
+                        // The second half of a wide character is drawn by the character, and the
+                        // blank left where one did not fit is no character of the line.
+                        let flags = row[Column(*column)].flags;
+                        let second_half = flags.contains(Flags::WIDE_CHAR_SPACER)
+                            && *column > 0
+                            && row[Column(*column - 1)].flags.contains(Flags::WIDE_CHAR);
+                        !second_half && !flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
+                    })
+                    .map(|column| {
+                        let cell = &row[Column(column)];
+                        Cell {
+                            column: column as u16,
+                            c: if cell.c.is_control() { ' ' } else { cell.c },
+                            marks: cell.zerowidth().unwrap_or_default().to_vec(),
+                            hidden: cell.flags.contains(Flags::HIDDEN),
+                        }
+                    })
+                    .collect();
+                Row {
+                    cells,
+                    wraps: row[Column(columns - 1)].flags.contains(Flags::WRAPLINE),
+                }
+            })
+            .collect();
+        let point = grid.cursor.point;
+        Grid {
+            size: Size {
+                columns: columns as u16,
+                rows: grid.screen_lines() as u16,
+            },
+            history,
+            rows,
+            cursor: self
+                .term
+                .mode()
+                .contains(TermMode::SHOW_CURSOR)
+                .then_some((point.line.0 as u16, point.column.0 as u16)),
+        }
     }
 
     fn apply_expired_sync(&mut self) {
@@ -313,6 +366,101 @@ mod tests {
         term.advance(b"1mtext\x1b[0m");
 
         assert_eq!(term.screen().lines[0], "red text");
+    }
+
+    /// Row `row` of `grid`, its cells as text.
+    fn row_text(grid: &Grid, row: usize) -> String {
+        let text: String = grid.rows[row].cells.iter().map(|cell| cell.c).collect();
+        text.trim_end().to_owned()
+    }
+
+    #[test]
+    fn the_grid_says_which_rows_wrapped_and_which_cells_are_hidden() {
+        let mut term = engine();
+
+        term.advance(b"abcdefghijklmnopqrstuvwx\r\n\x1b[8mhid\x1b[0m seen");
+
+        let grid = term.grid_within(0);
+        assert_eq!(row_text(&grid, 0), "abcdefghijklmnopqrst");
+        assert!(grid.rows[0].wraps);
+        assert_eq!(row_text(&grid, 1), "uvwx");
+        assert!(!grid.rows[1].wraps);
+        let hidden: String = grid.rows[2]
+            .cells
+            .iter()
+            .filter(|cell| cell.hidden)
+            .map(|cell| cell.c)
+            .collect();
+        assert_eq!(hidden, "hid");
+        assert_eq!(grid.cursor, Some((2, 8)));
+    }
+
+    #[test]
+    fn the_grid_holds_a_wide_character_once_and_its_marks_with_it() {
+        let mut term = engine();
+
+        term.advance("\u{4e2d}e\u{301}x".as_bytes());
+
+        let grid = term.grid_within(0);
+        let cells: Vec<(u16, char, &[char])> = grid.rows[0]
+            .cells
+            .iter()
+            .take(3)
+            .map(|cell| (cell.column, cell.c, cell.marks.as_slice()))
+            .collect();
+        assert_eq!(
+            cells,
+            [
+                (0, '\u{4e2d}', &[][..]),
+                (2, 'e', &['\u{301}'][..]),
+                (3, 'x', &[][..])
+            ]
+        );
+    }
+
+    #[test]
+    fn the_grid_holds_only_the_newest_history_asked_for() {
+        let mut term = engine();
+
+        term.advance(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7");
+
+        let grid = term.grid_within(2);
+        assert_eq!(grid.history, 2);
+        let rows: Vec<String> = (0..grid.rows.len())
+            .map(|row| row_text(&grid, row))
+            .collect();
+        assert_eq!(rows, ["2", "3", "4", "5", "6", "7"]);
+        assert_eq!(term.grid_within(100).history, 3);
+    }
+
+    #[test]
+    fn the_grid_of_a_full_screen_program_is_its_own_and_has_no_history() {
+        let mut term = engine();
+        term.advance(b"1\r\n2\r\n3\r\n4\r\n5\r\nbehind");
+        assert_eq!(
+            term.grid_within(100).history,
+            2,
+            "there is history behind it"
+        );
+
+        term.advance(b"\x1b[?1049h\x1b[H\x1b[?25lfull");
+
+        let grid = term.grid_within(100);
+        assert_eq!(grid.history, 0);
+        assert_eq!(grid.cursor, None, "the program hid its cursor");
+        let rows: Vec<String> = (0..grid.rows.len())
+            .map(|row| row_text(&grid, row))
+            .collect();
+        assert_eq!(rows, ["full", "", "", ""]);
+    }
+
+    #[test]
+    fn an_update_the_program_has_not_ended_is_not_in_the_grid() {
+        let mut term = engine();
+
+        term.advance(b"before\x1b[?2026h\x1b[H\x1b[2Jhalf");
+
+        assert_eq!(row_text(&term.grid_within(0), 0), "before");
     }
 
     #[test]
