@@ -289,6 +289,26 @@ describe("New secret…", () => {
     expect(document.body.innerHTML).not.toContain(LITERAL);
   });
 
+  it("is found by its words and pressed from the keyboard, the first time it is opened", async () => {
+    core();
+    render(<Drawn />);
+    await userEvent.tab();
+    expect(field()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    // The vaults are read after the list opens, under the row that is there already.
+    await screen.findByRole("option", { name: "SENTRY_DSN" });
+    await userEvent.keyboard("new secret");
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+
+    const dialog = await screen.findByRole("dialog", { name: "New secret" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(field()).toHaveFocus());
+  });
+
   it("keeps the field as it was when the vault refuses, saying why in the dialog", async () => {
     core({
       vault_secret_add: () => {

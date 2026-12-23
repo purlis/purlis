@@ -769,6 +769,10 @@ export function PopoverFilter({ children }: { children: ReactNode }) {
  * React Aria's Autocomplete holds back moving its `aria-activedescendant` for a moment, so the
  * letter typed is heard first; the option it still names may be one the typing has just filtered
  * out, which is an id nothing in the page has. Until the move lands, it names none.
+ *
+ * Nor does it name the row the aim has left, drawn or not (#3186): React Aria takes the row the
+ * filter names for the one aimed at, so an aim that came back to it before the move landed went
+ * unheard, and Enter was sent to the row in between, which the typing had filtered out.
  */
 export function HeldAim({
   typed,
@@ -784,6 +788,18 @@ export function HeldAim({
     const drawn = list.current?.querySelector(`[id="${CSS.escape(aimed)}"]`) ?? null;
     if (drawn === null) autocomplete?.setFocusedNodeId(null);
   }, [typed, aimed, list, autocomplete]);
+  useLayoutEffect(() => {
+    const drawn = list.current;
+    if (aimed === null || drawn === null) return;
+    // On the way down, before React Aria hears it: a move it makes at once is the last word.
+    const left = (event: FocusEvent) => {
+      const to = event.target;
+      if (event.isTrusted || !(to instanceof Element) || to === drawn || to.id === aimed) return;
+      autocomplete?.setFocusedNodeId(null);
+    };
+    drawn.addEventListener("focusin", left, true);
+    return () => drawn.removeEventListener("focusin", left, true);
+  }, [aimed, list, autocomplete]);
   return null;
 }
 

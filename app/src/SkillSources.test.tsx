@@ -524,6 +524,37 @@ describe("Add source…", () => {
     expect(document.body.innerHTML).not.toContain("stand-in-literal-3186");
   });
 
+  it("keeps what was typed when the person goes to the vault, until it is cancelled (#3186)", async () => {
+    core();
+    const user = userEvent.setup();
+    renderStudio(AT_THE_ROOT, "sources");
+    const open = async () => {
+      await user.click(await screen.findByRole("button", { name: "Add source…" }));
+      return screen.findByRole("dialog", { name: "Add a source" });
+    };
+    const dialog = await open();
+    await user.type(within(dialog).getByLabelText("Repository"), "https://forge.example.com/a");
+    await user.click(within(dialog).getByRole("button", { name: "More: branch, folder, sign-in" }));
+    await user.type(within(dialog).getByLabelText("Branch"), "next");
+    fireEvent.paste(selectNamed("Signs in with", dialog), {
+      clipboardData: { getData: () => "stand-in-literal-3186" },
+    });
+    await user.click(await within(dialog).findByRole("button", { name: "Open vault…" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Back from the vault, in a Settings drawn anew.
+    cleanup();
+    renderStudio(AT_THE_ROOT, "sources");
+    const back = await open();
+    expect(within(back).getByLabelText("Repository")).toHaveValue("https://forge.example.com/a");
+    expect(within(back).getByLabelText("Branch")).toHaveValue("next");
+
+    // Cancelled, it is let go.
+    await user.click(within(back).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(within(await open()).getByLabelText("Repository")).toHaveValue("");
+  });
+
   it("steps aside while a new secret is asked for, and comes back as it was (#3186)", async () => {
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
     core({ answers: { vault_secret_add: () => ({ name: "team", secrets: [] }) } });

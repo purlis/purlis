@@ -7,7 +7,7 @@
  * in. Every vault and key is a stand-in.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fireEvent, screen, waitFor, within } from "storybook/test";
+import { expect, screen, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { useState } from "react";
 import { SecretField } from "./SecretField";
@@ -77,9 +77,9 @@ export const PastedLiteral: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.tab();
     await untilFocused(theField, "PastedLiteral: Tab onto the field");
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text", "stand-in-literal");
-    await fireEvent.paste(theField(), { clipboardData });
+    // At what has the keyboard, its clipboard whole: `fireEvent.paste` copies only a
+    // DataTransfer's own properties, which a browser's has none of, so it pastes nothing.
+    await userEvent.paste("stand-in-literal");
     await expect(await canvas.findByRole("alert")).toHaveTextContent(/never holds a secret itself/);
     const way = await canvas.findByRole("button", { name: "Open vault…" });
     await userEvent.tab();

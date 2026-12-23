@@ -832,6 +832,17 @@ function SourcesList({
   );
 }
 
+/** What was typed in Add source… when the person left it for a vault (#3186), by project and
+ *  offered source: Settings closes for that, so it is kept here until the form is back. */
+const leftForAVault = new Map<string, SourceTyped>();
+type SourceTyped = {
+  url: string;
+  branch: string;
+  folder: string;
+  entry: VaultEntry | undefined;
+  kept: SkillSource["kept"];
+};
+
 /** **Add source…**: the repository and who can browse it, with its branch, its folder and its
  *  sign-in under More. Filled in with an offered source, it is the step that asks before that
  *  source is added. */
@@ -848,20 +859,24 @@ export function AddSourceDialog({
   onCancel: () => void;
   onAdd: (source: SkillSource) => void;
 }) {
-  const [url, setUrl] = useState(offered?.source.remote.url ?? "");
-  const [branch, setBranch] = useState(offered?.source.remote.branch ?? "");
-  const [folder, setFolder] = useState(offered?.source.folder ?? "");
-  const [entry, setEntry] = useState<VaultEntry>();
+  const formOf = `${plane}\u0000${offered?.source.remote.url ?? ""}`;
+  const [left] = useState(() => leftForAVault.get(formOf));
+  const [url, setUrl] = useState(left?.url ?? offered?.source.remote.url ?? "");
+  const [branch, setBranch] = useState(left?.branch ?? offered?.source.remote.branch ?? "");
+  const [folder, setFolder] = useState(left?.folder ?? offered?.source.folder ?? "");
+  const [entry, setEntry] = useState(left?.entry);
   // A new secret is asked for in this dialog's place, and this one comes back as it was, on the
   // field it left from: no dialog opens another.
   const [making, setMaking] = useState<readonly string[]>();
-  const [asked, setAsked] = useState(false);
-  const [kept, setKept] = useState<SkillSource["kept"]>(offered?.source.kept ?? "shared");
+  // Back from a vault, it is on that field too.
+  const [asked, setAsked] = useState(left !== undefined);
+  const [kept, setKept] = useState(left?.kept ?? offered?.source.kept ?? "shared");
   const blank = (text: string) => (text.trim() === "" ? null : text.trim());
   const missing = url.trim() === "";
   const why = missing ? "Type the repository first." : busy ? BUSY : undefined;
   const add = () => {
     if (why !== undefined) return;
+    leftForAVault.delete(formOf);
     onAdd({
       remote: { url: url.trim(), branch: blank(branch), label: url.trim() },
       folder: blank(folder),
@@ -900,7 +915,10 @@ export function AddSourceDialog({
           </span>
         )
       }
-      onClose={onCancel}
+      onClose={() => {
+        leftForAVault.delete(formOf);
+        onCancel();
+      }}
       data-testid="skill-source-add"
       main={{
         children: "Add source",
@@ -959,7 +977,10 @@ export function AddSourceDialog({
               plane={plane}
               picked={entry}
               onPick={setEntry}
-              onLeave={onCancel}
+              onLeave={() => {
+                leftForAVault.set(formOf, { url, branch, folder, entry, kept });
+                onCancel();
+              }}
               onNew={(vaults) => {
                 setAsked(true);
                 setMaking(vaults);

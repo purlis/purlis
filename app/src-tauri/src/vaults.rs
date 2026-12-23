@@ -664,33 +664,25 @@ pub(crate) fn list(ctx: &Ctx) -> Result<Vec<VaultSummary>, String> {
 }
 
 /// **The entries a field of the person's may name** (#3186), vault by vault: every key a program
-/// may be handed, a linked entry among them. A vault whose keys could not be listed is listed
-/// with why. Names only, never a value.
+/// may be handed, a linked entry among them ([`links::nameable`]). A vault whose keys could not
+/// be listed is listed with why. Names only, never a value.
 pub(crate) fn entries(ctx: &Ctx) -> Result<Vec<crate::secretasks::EntriesOf>, String> {
-    let doc = registry::load_registry(ctx).map_err(message_of)?;
     let handed = purlis_core::secrets::brokered::NoProgram::read(ctx);
-    let mut names: Vec<String> = registry::vaults(&doc).keys().cloned().collect();
-    names.sort();
-    Ok(names
+    Ok(links::nameable(ctx)
+        .map_err(message_of)?
         .into_iter()
-        .map(
-            |vault| match registry::vault_in(&doc, &vault).and_then(|v| cmd::keys(ctx, &v)) {
-                Ok(mut keys) => {
-                    keys.retain(|key| handed.refuses(&vault, &[key.as_str()]).is_none());
-                    keys.sort();
-                    crate::secretasks::EntriesOf {
-                        vault,
-                        keys,
-                        unlisted: None,
-                    }
-                }
-                Err(e) => crate::secretasks::EntriesOf {
-                    vault,
-                    keys: Vec::new(),
-                    unlisted: Some(e.message.lines().next().unwrap_or_default().to_owned()),
-                },
-            },
-        )
+        .map(|one| {
+            let (mut keys, unlisted) = match one.keys {
+                Ok(keys) => (keys, None),
+                Err(why) => (Vec::new(), Some(why)),
+            };
+            keys.retain(|key| handed.refuses(&one.vault, &[key.as_str()]).is_none());
+            crate::secretasks::EntriesOf {
+                vault: one.vault,
+                keys,
+                unlisted,
+            }
+        })
         .collect())
 }
 
