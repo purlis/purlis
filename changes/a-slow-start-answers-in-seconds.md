@@ -18,3 +18,6 @@
   was stopped after 30 seconds, and the files already gone then read as unsaved work, so the rest of
   the folder stayed. The removal now runs to its end. A folder that holds anything new or edited is
   still kept, and one left half gone by an earlier version is not cleaned up by this (#10245).
+- **purlis's first words to a chat in a new project keep their meaning.** Two written at the same
+  moment could each make the project's key, and one then read as an ordinary chat report instead of
+  purlis's own word (#10245).

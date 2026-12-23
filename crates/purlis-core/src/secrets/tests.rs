@@ -16,6 +16,30 @@ fn redaction_masks_the_longer_value_whole_before_the_shorter_one_inside_it() {
     assert_eq!(redact(b"x=abcdef y=abc", &values), b"x=*** y=***".to_vec());
 }
 
+/// Threads that all need a key nobody has made yet get one key, the one that stays (#10245).
+#[test]
+fn threads_that_need_a_key_at_once_all_get_the_one_that_stays() {
+    const THREADS: usize = 8;
+    for _ in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let (trust, path) = (dir.path(), dir.path().join("state").join("a.key"));
+        let at_once = std::sync::Barrier::new(THREADS);
+        let keys: Vec<Vec<u8>> = std::thread::scope(|scope| {
+            let asked: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        at_once.wait();
+                        key_file(trust, &path, 32).unwrap()
+                    })
+                })
+                .collect();
+            asked.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        let stays = std::fs::read(&path).unwrap();
+        assert!(keys.iter().all(|key| *key == stays));
+    }
+}
+
 #[test]
 fn redaction_ignores_an_empty_value_and_survives_output_that_is_not_text() {
     let values = vec![String::new(), "tok".to_string()];
