@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797985688610,
+  "lastUpdate": 1797988495924,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84336,6 +84336,48 @@ window.BENCHMARK_DATA = {
             "value": 101.607511,
             "unit": "ms",
             "extra": "median of 5 runs: 101.187, 101.204, 101.608, 101.621, 102.158 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fb354721c45b927c464b490ad2bc83aa9a3c62eb",
+          "message": "Window check on the last Settings writes, and pool grants that say when they stand (#10087, #9694) (#10279)\n\n* Window check: skill_turn and the rest of the Dispatch table, a tighter scan, and a refusal that fits any write (#10087)\n\nskill_turn, lift_dispatch_never, give_back_dispatch and remove_dormant_dispatch\nrefuse a window that does not show the project. The scan now asks for the check's\n`?` and the command's own place, sees a project in any one-argument wrapper, and\nreads a command's name past a comment. skill_studio_switch and\nwindow_holds_planes are listed with what they write.\n\nAlso: the e2e level press says when a level is missing, and two rename tests.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF9FFE1WWWB23M7A40SHW4R\nPurlis-Persona: steward\n\n* Settings › Dispatch: a pool grant says when its pool is gone, and a chat's own is listed and revoked (#9694)\n\nA pool grant is drawn as one: no longer greyed as naming a missing persona, and\nwith no workspace control that could not work on it. One whose pool is not on\nthis machine says so and offers Remove. A chat's own grant for a pool is listed\nwhile the chat is open; its Revoke is audited and lets go of its rule in Rules I\nmade.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF9FFE1WWWB23M7A40SHW4R\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T00:29:40Z",
+          "tree_id": "c78bfbecb2ec6c4805ba6e01f0636d29d4e6a4cc",
+          "url": "https://github.com/purlis/purlis/commit/fb354721c45b927c464b490ad2bc83aa9a3c62eb"
+        },
+        "date": 1797988478161,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7102665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.706, 0.708, 0.710, 0.714, 0.714 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4601765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.313, 16.354, 16.460, 16.605, 16.639 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.60893300000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.149, 101.459, 101.609, 101.946, 101.952 ms"
           }
         ]
       }
