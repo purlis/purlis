@@ -264,7 +264,7 @@ describe("what is drawn over the whole window, as a project leaves the front", (
     own.remove();
   });
 
-  it("is not a hidden one: a project switched from under it keeps its view (#10250)", async () => {
+  it("is not a hidden one: a project switched from under it keeps its view (#10262)", async () => {
     const { own, slot } = aWindow();
     const covered = vi.fn();
     const drawn = (shown: boolean) => <Leaving shown={shown} slot={slot} onLeftCovered={covered} />;

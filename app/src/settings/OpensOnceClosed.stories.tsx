@@ -27,7 +27,7 @@ function UnderAQuestion() {
           main={{ children: "Delete persona", variant: "danger", onPress: () => setAsked(false) }}
         />
       )}
-      {asked && <OpensOnceClosed />}
+      <OpensOnceClosed waiting={asked} />
     </div>
   );
 }
@@ -48,8 +48,7 @@ type Story = StoryObj<typeof meta>;
 export const OverADialog: Story = {
   play: async () => {
     const line = await screen.findByRole("status");
-    // Put in the document empty, so a reader announces the line as it arrives (#10262).
-    await waitFor(() => expect(line).toHaveTextContent("Settings opens once this closes."));
+    await expect(line).toHaveTextContent("Settings opens once this closes.");
     await waitFor(() => expect(line).toBeVisible());
     const cancel = screen.getByRole("button", { name: "Cancel" });
     await untilFocused(() => cancel, "on Cancel");
@@ -58,6 +57,7 @@ export const OverADialog: Story = {
 
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    // The region stays, empty, so the next wait is announced as it arrives (#10262).
+    await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement());
   },
 };

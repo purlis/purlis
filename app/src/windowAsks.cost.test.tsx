@@ -145,7 +145,8 @@ type Measured = {
  * of each reader's own, a focus asks `sandbox_state` five times.
  *
  * - **Listeners:** 75, one for each of 75 events: the window's one listener per event
- *   (`here.ts`, W1). Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
+ *   (`here.ts`, W1). `your-theme-chosen` (#10262) re-reads your theme when another window
+ *   chooses it. Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
  *   `asks-changed` 5, and two events once for each chat open and once more (51 each at 50
  *   chats).
  * - **A focus:** 14 asks, among them the asks, the saving rows, the alerts and the sandbox's
@@ -259,6 +260,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "window-hello": 1,
     "window-said": 1,
     "windows-changed": 1,
+    "your-theme-chosen": 1,
   },
   focus: {
     alerts_everywhere: 1,

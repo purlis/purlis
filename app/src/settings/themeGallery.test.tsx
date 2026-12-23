@@ -392,21 +392,26 @@ describe("Settings › Theme's cards (#2331)", () => {
   });
 
   it("tells every window you chose a theme of yours, and not of a project's choice (#10262)", async () => {
-    core();
+    const { asked } = core();
     const told: unknown[] = [];
     const stop = await listen(YOUR_THEME_CHOSEN, (said) => told.push(said.payload));
-    render(<Group at={null} />);
-    await cards();
-    fireEvent.click(named("Dusk"));
-    await waitFor(() => expect(told).toEqual([{ from: "main" }]));
-    cleanup();
+    try {
+      render(<Group at={null} />);
+      await cards();
+      fireEvent.click(named("Dusk"));
+      await waitFor(() => expect(told).toEqual([{ from: "main" }]));
+      cleanup();
 
-    render(<Group at={{ plane: PLANE, workspace: null }} />);
-    await cards();
-    fireEvent.click(named("Team"));
-    await new Promise((done) => setTimeout(done, 10));
-    expect(told).toHaveLength(1);
-    stop();
+      render(<Group at={{ plane: PLANE, workspace: null }} />);
+      await cards();
+      const galleries = asked("theme_gallery").length;
+      fireEvent.click(named("Team"));
+      // The gallery is asked again once the choice is written, after the window would have told.
+      await waitFor(() => expect(asked("theme_gallery").length).toBeGreaterThan(galleries));
+      expect(told).toHaveLength(1);
+    } finally {
+      stop();
+    }
   });
 
   it("writes a project's choice where the theme levels read it, and Undo puts the last back", async () => {

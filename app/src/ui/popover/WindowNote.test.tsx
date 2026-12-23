@@ -1,43 +1,37 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 import { WindowNote } from "./WindowNote";
 
 /**
  * **The line at the window's foot is announced** (#10262): a reader such as VoiceOver on WebKit
  * often says nothing of a live region that arrives with its text already in it, so the region is
- * put in the document empty, and the line arrives in it afterwards.
+ * in the document, empty, before the line arrives in it.
  */
 
-beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-});
+afterEach(cleanup);
 
 describe("a line about what is open over the window", () => {
   it("arrives in a status region that was already there, empty", () => {
-    render(<WindowNote>Settings opens once this closes.</WindowNote>);
-
+    const { rerender } = render(<WindowNote />);
     const region = screen.getByRole("status");
     expect(region).toBeEmptyDOMElement();
 
-    act(() => vi.runAllTimers());
+    rerender(<WindowNote>Settings opens once this closes.</WindowNote>);
 
     expect(screen.getByRole("status")).toBe(region);
     expect(region).toHaveTextContent("Settings opens once this closes.");
   });
 
-  it("is said again in the same region when it changes", () => {
-    const { rerender } = render(<WindowNote>One.</WindowNote>);
-    act(() => vi.runAllTimers());
+  it("leaves the region there, empty, once it is no longer said", () => {
+    const { rerender } = render(<WindowNote>Settings opens once this closes.</WindowNote>);
     const region = screen.getByRole("status");
 
-    rerender(<WindowNote>Two.</WindowNote>);
+    rerender(<WindowNote>{false}</WindowNote>);
 
     expect(screen.getByRole("status")).toBe(region);
-    expect(region).toHaveTextContent("Two.");
+    expect(region).toBeEmptyDOMElement();
   });
 });
