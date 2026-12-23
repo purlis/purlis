@@ -289,3 +289,134 @@ fn braces_people_type_in_ordinary_commands_are_let_through() {
         "python3 - <<'E'\nx = {\"|\",\"&&\",\";\"}\nE",
     ]);
 }
+
+#[test]
+fn a_brace_after_a_redirection_or_a_substitution_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        // Held as the redirect written plainly before the verb is held.
+        ("git >&2 ad{d..d} -A", "git >&2 add -A"),
+        ("git &>f comm{i..i}t -m x", "git &>f commit -m x"),
+        ("git $(:) pu{s..s}h origin main", "git push origin main"),
+        ("git -C `pwd` pu{s..s}h origin main", "git push origin main"),
+        ("git -C $(pwd) ad{d..d} -A", "git add -A"),
+        ("git ${zz:+;} pu{s..s}h origin main", "git push origin main"),
+        ("git {push,$(:)} origin main", "git push origin main"),
+        ("git {push,`:`} origin main", "git push origin main"),
+        (
+            "(( # )) ; git pu{s..s}h origin main",
+            "git push origin main",
+        ),
+        (
+            ": ${zz:- # } ; git pu{s..s}h origin main",
+            "git push origin main",
+        ),
+    ]);
+}
+
+#[test]
+fn a_brace_that_spells_the_program_or_its_words_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("{git,push,origin,HEAD:main}", "git push origin HEAD:main"),
+        ("{git,commit,-m,\"a b\"}", "git commit -m \"a b\""),
+        ("{git,-c,a.b=c,push}", "git -c a.b=c push"),
+        ("env {A=1,git,push}", "env A=1 git push"),
+        ("~/bin/g{i..i}t push origin main", "git push origin main"),
+        (
+            "$HOME/bin/g{i..i}t push origin main",
+            "git push origin main",
+        ),
+        ("${f-git} ad{d..d} -A", "git add -A"),
+        ("${f:-git} pu{s..s}h origin main", "git push origin main"),
+    ]);
+}
+
+#[test]
+fn a_brace_the_shells_read_differently_in_a_git_command_is_refused() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("git pu{\"s\"..s}h origin main", "git push origin main"),
+        ("git pu{\\s..s}h origin main", "git push origin main"),
+        ("git pu{s..'s'}h origin main", "git push origin main"),
+        ("a=s; git pu{$a..$a}h origin main", "git push origin main"),
+        ("git pu{${a}..s}h origin main", "git push origin main"),
+        (
+            "git -c a.b={a..c..2} pu{s..s}h origin main",
+            "git push origin main",
+        ),
+        (
+            "git -c a.b={+1..2} pu{s..s}h origin main",
+            "git push origin main",
+        ),
+    ]);
+}
+
+#[test]
+fn a_brace_in_a_script_handed_to_a_shell_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("sh -c $'git pu{s..s}h origin main'", "git push origin main"),
+        ("eval 'git pu{s.''.s}h origin main'", "git push origin main"),
+        (
+            "sh -c 'git pu{s..'\"s}h origin main\"",
+            "git push origin main",
+        ),
+        (
+            "bash <<E\ngit \\\npu{s..s}h origin main\nE",
+            "git push origin main",
+        ),
+        (
+            "bash <<E\ngit -c \"a.b=x\ny\" pu{s..s}h origin main\nE",
+            "git push origin main",
+        ),
+        (
+            "echo $((1<<2))\ngit \\\npu{s..s}h origin main",
+            "git push origin main",
+        ),
+    ]);
+}
+
+#[test]
+fn a_word_xargs_places_past_a_wrapper_or_a_long_option_is_held_as_any_word() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        (
+            "echo push | xargs -I% env git % origin main",
+            "git push origin main",
+        ),
+        (
+            "echo push | xargs -I% nice git % origin main",
+            "git push origin main",
+        ),
+        (
+            "echo push | xargs -I% sh -c 'git % origin main'",
+            "git push origin main",
+        ),
+        ("echo push | xargs --max-lines git", "git push"),
+        (
+            "echo push | xargs --repl git {} origin main",
+            "git push origin main",
+        ),
+        ("echo push | xargs --max-a 1 git", "git push"),
+        ("echo push | xargs --process-slot-var X git", "git push"),
+        (
+            "echo send-pack | xargs -I% git % git@github.com:o/r.git HEAD:refs/heads/x",
+            "git send-pack git@github.com:o/r.git HEAD:refs/heads/x",
+        ),
+        ("sh -c 'echo push | xargs git'", "git push"),
+        (
+            "echo git | xargs -I% % push origin main",
+            "git push origin main",
+        ),
+        (
+            "echo github.com | xargs -I% ssh git@%",
+            "ssh git@github.com",
+        ),
+    ]);
+}

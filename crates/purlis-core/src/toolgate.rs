@@ -686,19 +686,32 @@ fn judged_in_its_directory(
             })
             .or_else(|| {
                 // And once on each line as the shell expands its words where the arms match
-                // them by name (#10225): a brace the shell writes out (`pu{s..s}h`), and a git
-                // verb `xargs` fills in from its input. A brace too large to write out is
-                // refused as unreadable: what it makes may be any word.
-                let Some(texts) = crate::shellexpand::readings(call.command) else {
-                    shellseg::met_an_unreadable_line();
-                    return None;
-                };
-                texts.iter().find_map(|text| {
-                    let call = Call {
-                        command: text,
-                        ..*call
-                    };
-                    shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                // them by name (#10225): a brace the shell writes out (`pu{s..s}h`), and a word
+                // `xargs` fills in from its input, on the line and on each line with its
+                // `${…}` words taken. A brace the gate cannot write out is refused as
+                // unreadable: what it makes may be any word.
+                shellseg::on_either_hash_reading(|| {
+                    let mut lines = vec![call.command.to_owned()];
+                    lines.extend(
+                        crate::paramword::with_defaults_taken(call.command).unwrap_or_default(),
+                    );
+                    for line in &lines {
+                        let Some(texts) = crate::shellexpand::readings(line) else {
+                            shellseg::met_an_unreadable_line();
+                            return None;
+                        };
+                        let refused = texts.iter().find_map(|text| {
+                            let call = Call {
+                                command: text,
+                                ..*call
+                            };
+                            shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                        });
+                        if refused.is_some() {
+                            return refused;
+                        }
+                    }
+                    None
                 })
             })
     }) {
