@@ -7,7 +7,7 @@
 //! machine keeps, and asserts the hosts and tool lines a chat as the persona is armed with.
 
 use super::hosts::{Host, Locks};
-use super::persona::{HostsHeld, Standing, arming, digest_of};
+use super::persona::{HostsHeld, Standing, arming, digest, digest_of};
 use super::{Plane, Policy};
 
 /// A persona with one host and two named tools for one program (#6966).
@@ -177,7 +177,12 @@ fn a_chat_on_a_persona_the_project_declares_nothing_for_is_armed_with_nothing() 
 
 // ---- a kept state per tool line (#10138) ----------------------------------------------------
 
-use super::persona::{LineState, Press, allow_all, keep_line, line_waits};
+use super::persona::{LineState, Press, keep_line, line_waits};
+
+/// The person presses the one Allow of all that waits in `seen`.
+fn allow_all(root: &std::path::Path, seen: &super::persona::Shown) -> std::io::Result<()> {
+    super::persona::allow_all(root, seen, &seen.waits())
+}
 
 /// What a chat as devops at `root` is armed with under no lock, as a start judges it.
 fn here(root: &std::path::Path, text: &str) -> Armed {
@@ -315,6 +320,352 @@ fn a_line_removed_drops_its_state_so_putting_it_back_asks_again() {
         state_of(root.path(), SENTRY, "sentry-write"),
         LineState::Waiting
     );
+}
+
+/// A Refuse is of the line as it was, so it stands whenever that very line is listed.
+#[test]
+fn a_refusal_is_kept_while_its_line_is_not_listed_as_it_was() {
+    let root = tempfile::tempdir().expect("a project");
+    let desktop = tempfile::tempdir().expect("a desktop");
+    allow_all(desktop.path(), &shown(desktop.path(), SENTRY)).expect("kept");
+    let said = said_by(desktop.path(), SENTRY);
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    let is_refused = |when: &str| {
+        assert_eq!(
+            state_of(root.path(), SENTRY, "sentry-write"),
+            LineState::Refused,
+            "{when}"
+        );
+        assert_eq!(
+            on_the_runner(root.path(), SENTRY, &said),
+            ["sentry-read"],
+            "{when}"
+        );
+    };
+    is_refused("as pressed");
+
+    let removed = SENTRY.replace(
+        ", sentry-write = { program = \"sentry-cli\", vault = \"devops\", as = \"SENTRY_TOKEN \
+         env\", key = \"write\" }",
+        "",
+    );
+    assert_eq!(shown(root.path(), &removed).lines.len(), 1);
+    is_refused("taken out, and put back");
+
+    let edited = SENTRY.replace("key = \"write\"", "key = \"admin\"");
+    assert_eq!(
+        state_of(root.path(), &edited, "sentry-write"),
+        LineState::Waiting,
+        "another line, not answered"
+    );
+    press(root.path(), &edited, "sentry-write", Press::Allow);
+    is_refused("changed, the changed one allowed, and changed back");
+
+    let manifest = crate::names::manifest(root.path());
+    std::fs::write(&manifest, "[persona]\ndefault = \"devops\"\n").expect("the project file");
+    assert!(shown(root.path(), SENTRY).default);
+    std::fs::write(&manifest, "").expect("the project file");
+    is_refused("the default persona, and not any more");
+}
+
+#[test]
+fn a_desktop_s_word_is_taken_only_where_the_answers_kept_here_read() {
+    let root = tempfile::tempdir().expect("a project");
+    let desktop = tempfile::tempdir().expect("a desktop");
+    allow_all(desktop.path(), &shown(desktop.path(), SENTRY)).expect("kept");
+    let said = said_by(desktop.path(), SENTRY);
+    assert_eq!(
+        on_the_runner(root.path(), SENTRY, &said),
+        ["sentry-read", "sentry-write"],
+        "no answers kept yet"
+    );
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    std::fs::write(
+        super::local::path(root.path()),
+        "{ \"persona_hosts_mine\": [",
+    )
+    .expect("cut");
+    assert_eq!(
+        on_the_runner(root.path(), SENTRY, &said),
+        Vec::<String>::new()
+    );
+}
+
+/// The files set aside beside this machine's file for the project at `root`, each as its bytes.
+fn set_aside(root: &std::path::Path) -> Vec<Vec<u8>> {
+    let file = super::local::path(root);
+    let name = file.file_name().expect("a name").to_string_lossy();
+    let beside = format!("{name}.unread-");
+    std::fs::read_dir(file.parent().expect("a folder"))
+        .expect("read")
+        .map(|one| one.expect("an entry"))
+        .filter(|one| one.file_name().to_string_lossy().starts_with(&beside))
+        .map(|one| std::fs::read(one.path()).expect("kept"))
+        .collect()
+}
+
+/// #10239: the write after the kept answers stop reading sets their file aside as it was. Every
+/// line, the refused one too, waits until it is answered here again, and no desktop's word arms
+/// one meanwhile.
+#[test]
+fn answers_that_cannot_be_read_are_set_aside_and_every_line_waits_to_be_answered_again() {
+    let not_text: &[u8] = b"{ \"persona_hosts_mine\": [\xff";
+    let off_its_shape: &[u8] = b"{ \"persona_hosts_mine\": 5 }";
+    for damaged in [
+        b"{ \"persona_hosts_mine\": [".as_slice(),
+        b"",
+        not_text,
+        off_its_shape,
+    ] {
+        let root = tempfile::tempdir().expect("a project");
+        let desktop = tempfile::tempdir().expect("a desktop");
+        allow_all(desktop.path(), &shown(desktop.path(), SENTRY)).expect("kept");
+        let said = said_by(desktop.path(), SENTRY);
+        let none = Vec::<String>::new();
+        press(root.path(), SENTRY, "sentry-read", Press::Allow);
+        press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+        std::fs::write(super::local::path(root.path()), damaged).expect("damaged");
+
+        // A chat start's own write, which answers nothing.
+        super::local::count(root.path(), super::local::Started::Sandboxed).expect("counted");
+        assert_eq!(set_aside(root.path()), [damaged.to_vec()], "kept as it was");
+        for tool in ["sentry-read", "sentry-write"] {
+            assert_eq!(state_of(root.path(), SENTRY, tool), LineState::Waiting);
+        }
+        assert_eq!(here(root.path(), SENTRY), Armed::default());
+        assert_eq!(on_the_runner(root.path(), SENTRY, &said), none);
+
+        // One line answered again is as answered, and the other still waits.
+        press(root.path(), SENTRY, "sentry-read", Press::Allow);
+        assert_eq!(here(root.path(), SENTRY), arms(&[], &["sentry-read"]));
+        assert_eq!(
+            on_the_runner(root.path(), SENTRY, &said),
+            ["sentry-read"],
+            "the line refused before is not armed by a desktop's word"
+        );
+        assert_eq!(set_aside(root.path()).len(), 1, "set aside once");
+    }
+}
+
+/// #10239: a second damaged file is set aside beside the first, never over it.
+#[test]
+fn a_file_set_aside_is_never_written_over() {
+    let root = tempfile::tempdir().expect("a project");
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    for damaged in ["first", "second", "third"] {
+        std::fs::write(super::local::path(root.path()), damaged).expect("damaged");
+        press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    }
+    let mut kept = set_aside(root.path());
+    kept.sort();
+    assert_eq!(
+        kept,
+        [b"first".to_vec(), b"second".to_vec(), b"third".to_vec()]
+    );
+}
+
+/// A runner where the person refused sentry-write and whose file is damaged since, with the word of
+/// a desktop that allowed every line.
+fn refused_then_damaged() -> (tempfile::TempDir, super::persona::DesktopAllowed) {
+    let desktop = tempfile::tempdir().expect("a desktop");
+    allow_all(desktop.path(), &shown(desktop.path(), SENTRY)).expect("kept");
+    let said = said_by(desktop.path(), SENTRY);
+    let root = tempfile::tempdir().expect("a project");
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    std::fs::write(super::local::path(root.path()), "damaged").expect("damaged");
+    (root, said)
+}
+
+/// #10239: where a file can have no second name, the new file is whole before it takes the damaged
+/// one's place, in one step: at no moment is there no file.
+#[test]
+fn a_file_is_set_aside_without_ever_being_missing_where_it_can_have_no_second_name() {
+    let (root, said) = refused_then_damaged();
+    let file = super::local::path(root.path());
+    let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+    let (at, count) = (file.clone(), std::rc::Rc::clone(&seen));
+    let _hook = crate::rewrite::hook::set(move |_, _| {
+        assert_eq!(std::fs::read(&at).expect("still there"), b"damaged");
+        count.set(count.get() + 1);
+        Ok(())
+    });
+    super::local::lacking(super::local::Lacks::Links, || {
+        super::local::count(root.path(), super::local::Started::Sandboxed).expect("counted");
+    });
+    assert_eq!(seen.get(), 1, "the new file was written once");
+    assert_eq!(set_aside(root.path()), [b"damaged".to_vec()]);
+    let none = Vec::<String>::new();
+    assert_eq!(on_the_runner(root.path(), SENTRY, &said), none);
+}
+
+/// #10239: where two names cannot be swapped either, there is no file for a moment. A start then
+/// takes no desktop's word.
+#[test]
+fn no_desktop_s_word_is_taken_while_the_file_is_being_moved_aside() {
+    let (root, said) = refused_then_damaged();
+    let file = super::local::path(root.path());
+    let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+    let (at, count, project) = (
+        file.clone(),
+        std::rc::Rc::clone(&seen),
+        root.path().to_path_buf(),
+    );
+    let word = said.clone();
+    let _hook = crate::rewrite::hook::set(move |target, _| {
+        if target == at {
+            assert!(!at.exists(), "moved aside already");
+            assert_eq!(on_the_runner(&project, SENTRY, &word), Vec::<String>::new());
+            count.set(count.get() + 1);
+        }
+        Ok(())
+    });
+    super::local::lacking(super::local::Lacks::LinksAndSwaps, || {
+        super::local::count(root.path(), super::local::Started::Sandboxed).expect("counted");
+    });
+    assert_eq!(seen.get(), 1, "the moment was seen");
+    assert_eq!(set_aside(root.path()), [b"damaged".to_vec()]);
+    let none = Vec::<String>::new();
+    assert_eq!(on_the_runner(root.path(), SENTRY, &said), none);
+}
+
+/// #10239: purlis killed after it moved the file aside and before it wrote the new one leaves no
+/// file and no mark. The one set aside still says answers were lost, and the next write marks it.
+#[test]
+fn a_missing_file_beside_one_set_aside_is_not_read_as_no_answers() {
+    let (root, said) = refused_then_damaged();
+    let file = super::local::path(root.path());
+    let name = file.file_name().expect("a name").to_string_lossy();
+    let aside = file.with_file_name(format!("{name}.unread-1766400000"));
+    std::fs::rename(&file, &aside).expect("moved, and killed");
+    let none = Vec::<String>::new();
+    assert_eq!(on_the_runner(root.path(), SENTRY, &said), none);
+    super::local::count(root.path(), super::local::Started::Sandboxed).expect("counted");
+    std::fs::remove_file(&aside).expect("removed");
+    assert_eq!(
+        on_the_runner(root.path(), SENTRY, &said),
+        none,
+        "the new file says so itself"
+    );
+    // The person's way out: neither the file nor one set aside is left.
+    std::fs::remove_file(&file).expect("removed");
+    assert_eq!(
+        on_the_runner(root.path(), SENTRY, &said),
+        ["sentry-read", "sentry-write"]
+    );
+}
+
+/// #10239: a new file that cannot be written leaves the damaged one as it was, and nothing aside,
+/// whichever way the file system lets it be set aside.
+#[test]
+fn a_write_that_fails_leaves_the_unreadable_file_where_it_was() {
+    use super::local::Lacks;
+    for lacks in [Lacks::Nothing, Lacks::Links, Lacks::LinksAndSwaps] {
+        let (root, _) = refused_then_damaged();
+        let file = super::local::path(root.path());
+        let at = file.clone();
+        let _hook = crate::rewrite::hook::set(move |target, _| {
+            // Where the names cannot be swapped, the write that fails is the one after the move.
+            if lacks == Lacks::LinksAndSwaps && target != at {
+                return Ok(());
+            }
+            Err(std::io::Error::other("the disk is full"))
+        });
+        super::local::lacking(lacks, || {
+            super::local::count(root.path(), super::local::Started::Sandboxed)
+                .expect_err("not written");
+        });
+        assert_eq!(
+            std::fs::read(&file).expect("there"),
+            b"damaged",
+            "{lacks:?}"
+        );
+        assert_eq!(set_aside(root.path()), Vec::<Vec<u8>>::new(), "{lacks:?}");
+    }
+}
+
+/// #10239: a file this user may not read is set aside like a damaged one.
+#[cfg(unix)]
+#[test]
+fn a_file_this_user_may_not_read_is_set_aside_and_every_line_waits() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return; // Root reads it whatever its mode.
+    }
+    let (root, said) = refused_then_damaged();
+    let file = super::local::path(root.path());
+    let closed = std::fs::Permissions::from_mode(0o000);
+    std::fs::set_permissions(&file, closed).expect("closed");
+    let none = Vec::<String>::new();
+    assert_eq!(on_the_runner(root.path(), SENTRY, &said), none);
+    super::local::count(root.path(), super::local::Started::Sandboxed).expect("counted");
+    assert!(std::fs::read(&file).is_ok(), "the new file can be read");
+    assert_eq!(on_the_runner(root.path(), SENTRY, &said), none);
+    for one in std::fs::read_dir(file.parent().expect("a folder")).expect("read") {
+        let one = one.expect("an entry").path();
+        if one.to_string_lossy().contains(".unread-") {
+            let open = std::fs::Permissions::from_mode(0o600);
+            std::fs::set_permissions(&one, open).expect("opened");
+        }
+    }
+    assert_eq!(set_aside(root.path()), [b"damaged".to_vec()]);
+}
+
+/// #10239: only the newest few files set aside are kept, the oldest dropped first.
+#[test]
+fn only_the_newest_few_files_set_aside_are_kept() {
+    let root = tempfile::tempdir().expect("a project");
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    for nth in 1..=8 {
+        std::fs::write(super::local::path(root.path()), format!("damage {nth}")).expect("damaged");
+        press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    }
+    let mut kept = set_aside(root.path());
+    kept.sort();
+    let newest: Vec<Vec<u8>> = (4..=8).map(|nth| format!("damage {nth}").into()).collect();
+    assert_eq!(kept, newest);
+}
+
+/// #10239: the person is asked to answer again until everything that waited was answered once. A
+/// line listed later is new, not lost, so they are not told so again; but no desktop's word arms it,
+/// since a refusal of it may be what was lost. Damaged again, they are.
+#[test]
+fn answers_are_asked_for_again_until_each_is_given_once_and_the_word_is_not_taken_after() {
+    let with = |more: &str| SENTRY.replace(" } }\n", &format!(" }}{more} }}\n"));
+    let longer = with(
+        ", sentry-admin = { program = \"sentry-cli\", vault = \"devops\", as = \"SENTRY_TOKEN \
+         env\", key = \"admin\" }",
+    );
+    assert_eq!(policy(&longer).personas["devops"].tools.len(), 3);
+    let (root, _) = refused_then_damaged();
+    let project = root.path();
+    let to_give = || super::local::answers_to_give_again(project);
+    std::fs::write(crate::names::manifest(project), SENTRY).expect("the project file");
+    assert!(to_give(), "as it was found");
+    press(project, SENTRY, "sentry-read", Press::Allow);
+    press(project, SENTRY, "sentry-write", Press::Refuse);
+    assert!(to_give(), "its hosts still wait");
+    let now = shown(project, SENTRY);
+    let hosts = digest(&now.hosts, now.default);
+    super::persona::keep_hosts(project, &now, &hosts, true).expect("kept");
+    assert!(!to_give(), "each was answered");
+
+    std::fs::write(crate::names::manifest(project), &longer).expect("the project file");
+    assert_eq!(
+        state_of(project, &longer, "sentry-admin"),
+        LineState::Waiting
+    );
+    assert!(!to_give(), "a new line is not a lost answer");
+    let desktop = tempfile::tempdir().expect("a desktop");
+    allow_all(desktop.path(), &shown(desktop.path(), &longer)).expect("kept");
+    assert_eq!(
+        on_the_runner(project, &longer, &said_by(desktop.path(), &longer)),
+        ["sentry-read"],
+        "neither the refused line nor the new one"
+    );
+
+    std::fs::write(super::local::path(project), "damaged again").expect("damaged");
+    super::local::count(project, super::local::Started::Sandboxed).expect("counted");
+    assert!(to_give(), "lost again");
 }
 
 #[test]
@@ -579,6 +930,41 @@ fn the_one_allow_from_a_view_taken_before_a_refuse_keeps_the_refuse() {
     );
 }
 
+#[test]
+fn the_one_allow_is_of_the_lines_that_waited_when_it_was_shown() {
+    let root = tempfile::tempdir().expect("a project");
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+    let asked = shown(root.path(), SENTRY).waits();
+    assert_eq!(asked.len(), 2);
+    press(root.path(), SENTRY, "sentry-write", Press::Revoke);
+    super::persona::allow_all(root.path(), &shown(root.path(), SENTRY), &asked).expect("kept");
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    assert_eq!(
+        state_of(root.path(), SENTRY, "sentry-write"),
+        LineState::Waiting
+    );
+}
+
+#[test]
+fn the_one_allow_leaves_hosts_that_did_not_wait_when_it_was_shown_as_they_stand() {
+    use super::persona::{digest, keep_hosts};
+    let root = tempfile::tempdir().expect("a project");
+    let first = shown(root.path(), SENTRY);
+    let hosts = digest(&first.hosts, false);
+    keep_hosts(root.path(), &first, &hosts, true).expect("kept");
+    let asked = shown(root.path(), SENTRY).waits();
+    assert_eq!(asked.len(), 2);
+    keep_hosts(root.path(), &shown(root.path(), SENTRY), "", false).expect("kept");
+    super::persona::allow_all(root.path(), &shown(root.path(), SENTRY), &asked).expect("kept");
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&[], &["sentry-read", "sentry-write"])
+    );
+}
+
 // ---- a runner arms the same lines (#10140) ---------------------------------------------------
 
 /// What a runner at `runner` arms of devops as `text` lists it there, told `said` by the start.
@@ -680,6 +1066,22 @@ fn a_line_declared_otherwise_on_the_runner_is_not_armed_there() {
     let said = said_by(desktop.path(), SENTRY);
     let there = SENTRY.replace("key = \"write\"", "key = \"admin\"");
     assert_eq!(on_the_runner(runner.path(), &there, &said), ["sentry-read"]);
+}
+
+#[test]
+fn both_words_a_start_carries_are_of_the_one_read_they_were_taken_from() {
+    let desktop = tempfile::tempdir().expect("a project");
+    allow_all(desktop.path(), &shown(desktop.path(), SENTRY)).expect("kept");
+    let read = shown(desktop.path(), SENTRY);
+    press(desktop.path(), SENTRY, "sentry-write", Press::Refuse);
+
+    let said = read.said_to_a_runner();
+    assert_eq!(said.whole.as_ref(), Some(&read.digest));
+    assert_eq!(said.lines.map(|lines| lines.len()), Some(2));
+
+    let after = said_by(desktop.path(), SENTRY);
+    assert_eq!(after.whole, None);
+    assert_eq!(after.lines.map(|lines| lines.len()), Some(1));
 }
 
 // ---- when a line was pressed, and a hosts' Allow a policy holds back (#10177) ----------------
@@ -805,4 +1207,130 @@ fn revoking_locked_hosts_of_an_allow_kept_whole_keeps_its_tool_lines() {
         here(root.path(), SENTRY),
         arms(&[], &["sentry-read", "sentry-write"])
     );
+}
+
+#[test]
+fn an_answer_kept_for_a_line_whose_program_runs_nothing_here_is_taken_back_by_name() {
+    use super::persona::{check_unlisted, revoke_unlisted, unlisted};
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().expect("a project");
+    let base = tempfile::tempdir().expect("a machine");
+    let system = base.path().join("system");
+    std::fs::create_dir_all(&system).expect("dir");
+    super::tools::SEARCH_HERE.with(|dirs| *dirs.borrow_mut() = Some(vec![system.clone()]));
+    super::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = Some(Vec::new()));
+    let write = "sentry-write";
+    let text = SENTRY.replace(
+        "sentry-write = { program = \"sentry-cli\"",
+        "sentry-write = { program = \"fetch\"",
+    );
+    allow_all(root.path(), &shown(root.path(), &text)).expect("kept");
+    assert!(
+        check_unlisted(
+            root.path(),
+            "devops",
+            Some(&shown(root.path(), &text)),
+            write
+        )
+        .is_err(),
+        "a listed line is answered as itself"
+    );
+
+    // The program the line names comes to be a shell, which no tool may run.
+    let shell = base.path().join("zsh");
+    std::fs::write(&shell, "#!/bin/sh\n").expect("written");
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    std::os::unix::fs::symlink(&shell, system.join("fetch")).expect("link");
+    let now = shown(root.path(), &text);
+    assert_eq!(now.refused.len(), 1, "{:?}", now.refused);
+    let kept = super::local::allowed_persona_hosts(root.path()).remove(0);
+    let named: Vec<&str> = unlisted(&kept, Some(&now))
+        .iter()
+        .map(|line| line.tool.as_str())
+        .collect();
+    assert_eq!(named, [write]);
+    check_unlisted(root.path(), "devops", Some(&now), write).expect("an answer is kept");
+    revoke_unlisted(root.path(), "devops", write).expect("revoked");
+    assert!(check_unlisted(root.path(), "devops", Some(&now), write).is_err());
+
+    // Its program back to one a tool may be: it waits, and the rest is as it was.
+    std::fs::remove_file(system.join("fetch")).expect("removed");
+    assert_eq!(state_of(root.path(), &text, write), LineState::Waiting);
+    assert_eq!(
+        here(root.path(), &text),
+        arms(&["10.0.0.5:6443"], &["sentry-read"])
+    );
+    super::tools::SEARCH_HERE.with(|dirs| *dirs.borrow_mut() = None);
+    super::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = None);
+}
+
+/// #10208: under a policy that locks out every host, the one Allow is of the tool lines alone,
+/// and the Allow of the hosts stays as it was kept.
+#[test]
+fn the_one_allow_under_a_policy_that_locks_the_hosts_leaves_their_allow_as_kept() {
+    let forbidding = Locks::parse(
+        r#"{"sandbox": {"persona-hosts": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    );
+    let root = tempfile::tempdir().expect("a project");
+    let under = || {
+        arming(
+            root.path(),
+            &policy(SENTRY).personas,
+            "devops",
+            &forbidding,
+            true,
+        )
+        .expect("declared")
+    };
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    press(root.path(), SENTRY, "sentry-write", Press::Revoke);
+    allow_all(root.path(), &under()).expect("kept");
+    assert_eq!(under().hosts_held, Some(HostsHeld::AsListed));
+    // The policy lifted, the hosts are in force as they were allowed.
+    assert_eq!(
+        here(root.path(), SENTRY),
+        arms(&["10.0.0.5:6443"], &["sentry-read", "sentry-write"])
+    );
+}
+
+/// #10208: so too where the hosts were allowed before lines had answers of their own, with the
+/// tools or before there were any.
+#[test]
+fn hosts_allowed_before_lines_stay_allowed_through_a_press_under_a_policy_that_locks_them() {
+    let forbidding = Locks::parse(
+        r#"{"sandbox": {"persona-hosts": false}}"#,
+        std::path::Path::new("/etc/purlis/policy.json"),
+    );
+    let hosts_alone = "[sandbox]\nmode = \"on\"\negress = []\n\n[sandbox.personas.devops]\n\
+                       hosts = [\"10.0.0.5:6443\"]\n";
+    for allowed in [SENTRY, hosts_alone] {
+        for one_line in [false, true] {
+            let root = tempfile::tempdir().expect("a project");
+            allow_whole(root.path(), allowed, "devops", false);
+            let under = || {
+                arming(
+                    root.path(),
+                    &policy(SENTRY).personas,
+                    "devops",
+                    &forbidding,
+                    true,
+                )
+                .expect("declared")
+            };
+            let seen = under();
+            assert_eq!(seen.hosts_held, Some(HostsHeld::AsListed));
+            let tools: &[&str] = if one_line {
+                let digest = line_digest_in(&seen, "sentry-read");
+                keep_line(root.path(), &seen, "sentry-read", &digest, Press::Allow).expect("kept");
+                &["sentry-read"]
+            } else {
+                allow_all(root.path(), &seen).expect("kept");
+                &["sentry-read", "sentry-write"]
+            };
+            assert_eq!(under().hosts_held, Some(HostsHeld::AsListed));
+            // The policy lifted, the hosts are in force as they were allowed.
+            assert_eq!(here(root.path(), SENTRY), arms(&["10.0.0.5:6443"], tools));
+        }
+    }
 }

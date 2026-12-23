@@ -205,8 +205,7 @@ impl GitLab {
             if no_file(answer) {
                 return true;
             }
-            let other_404 =
-                answer.failure() == Failure::NotFound || answer.both().contains("(HTTP 404)");
+            let other_404 = refusal(answer) == Some(404);
             unread.set(other_404);
             other_404
         })?;
@@ -291,11 +290,11 @@ fn own_pipeline_file(settings: &Value) -> Option<String> {
 }
 
 /// Whether GitLab answered that no file is at that path and ref: its own `404 File Not Found`,
-/// under a `404` status where the transport saw one. Never a bare `404`, nor `Commit Not
-/// Found`, `Project Not Found` or any other: those cannot say the file is absent.
+/// under a `404` status ([`refusal`], #10232). Never a bare `404`, nor `Commit Not Found`,
+/// `Project Not Found` or any other: those cannot say the file is absent. Nor another failure
+/// that quotes those words.
 fn no_file(answer: &Reply) -> bool {
-    matches!(answer.status, None | Some(404))
-        && answer.both().to_lowercase().contains("404 file not found")
+    refusal(answer) == Some(404) && answer.both().to_lowercase().contains("404 file not found")
 }
 
 fn set_to_merge_later(record: &Value) -> bool {
@@ -369,25 +368,33 @@ impl GitLab {
     }
 }
 
-/// Whether GitLab answered that no group has the name asked: a `404`, by its status where the
-/// transport saw one, else by `glab`'s words or GitLab's own message.
+/// Whether GitLab answered that no group has the name asked: a `404` by its status
+/// ([`Reply::refused_with`], #10232), never one the message of another failure quotes.
 fn no_such_group(answer: &Reply) -> bool {
-    let both = answer.both();
-    answer.failure() == Failure::NotFound
-        || both.contains("HTTP 404")
-        || both.contains("404 Group Not Found")
+    answer.refused_with() == Some(404)
+}
+
+/// **The status GitLab refused a read with** (#10232): the one the transport saw, else the one
+/// `glab` says last on its line after GitLab's message, `(HTTP 404)`. A `5xx` whose message
+/// quotes a `404` is a `5xx`. The bare `glab: HTTP 404` is none: `glab` says it of an answer
+/// that names no message, a proxy's page, and the reads that ask this take a refusal for less
+/// protection, so they fail on it.
+fn refusal(answer: &Reply) -> Option<u16> {
+    answer.status.or_else(|| {
+        answer
+            .refused_with()
+            .filter(|status| answer.err.contains(&format!("(HTTP {status})")))
+    })
 }
 
 /// Whether GitLab refused the sign-in a read of the project's protected branch rules (#9296):
 /// `401` or `403`, which it answers a sign-in below Maintainer. A `403` that spent the rate limit
-/// is not it, and without a status only `glab`'s own `(HTTP 401)` or `(HTTP 403)` is.
+/// is not it, and without a status only `glab`'s own `(HTTP 401)` or `(HTTP 403)`, last on its line
+/// ([`refusal`]), is.
 fn rules_refused(answer: &Reply) -> bool {
     match answer.status {
         Some(_) => matches!(answer.failure(), Failure::Auth | Failure::Forbidden),
-        None => {
-            let both = answer.both();
-            both.contains("(HTTP 401)") || both.contains("(HTTP 403)")
-        }
+        None => matches!(refusal(answer), Some(401 | 403)),
     }
 }
 
@@ -397,19 +404,14 @@ fn rules_refused(answer: &Reply) -> bool {
 /// sign-in may not see). Either way the rules are unread, never "none". As [`rules_refused`]
 /// does, it reads the status alone where the transport saw one, so a `5xx` whose body quotes a
 /// `404` is a failure; without a status, only `glab`'s own `(HTTP 401)`, `(HTTP 403)` or
-/// `(HTTP 404)` is it, never GitLab's words in a body.
+/// `(HTTP 404)`, last on its line ([`refusal`]), is it, never GitLab's words in a body.
 fn group_rules_unread(answer: &Reply) -> bool {
     match answer.status {
         Some(_) => matches!(
             answer.failure(),
             Failure::Auth | Failure::Forbidden | Failure::NotFound
         ),
-        None => {
-            let both = answer.both();
-            ["(HTTP 401)", "(HTTP 403)", "(HTTP 404)"]
-                .iter()
-                .any(|said| both.contains(said))
-        }
+        None => matches!(refusal(answer), Some(401 | 403 | 404)),
     }
 }
 
@@ -521,15 +523,12 @@ fn covers(rules: &[Value], branch: &str, doing: &str) -> Result<bool, ForgeError
     Ok(covered)
 }
 
-/// Whether GitLab answered that no branch has the name asked: a `404`, by its status where the
-/// transport saw one, else by `glab`'s `(HTTP 404)` or GitLab's own `404 Not found`. Never any
-/// reply that only has `404` in it: a branch named `fix-404` whose read failed is a failure,
-/// not none.
+/// Whether GitLab answered that no branch has the name asked (#10209): with a status, only a
+/// `404`; without one, only `glab`'s own `(HTTP 404)`, last on its line ([`refusal`]). Never
+/// GitLab's words in a body alone: a `5xx` whose body quotes a `404` (a proxy's page), or a
+/// branch named `fix-404` whose read failed, is a failure, an error, not none.
 fn no_branch(answer: &Reply) -> bool {
-    let both = answer.both();
-    answer.status == Some(404)
-        || both.contains("(HTTP 404)")
-        || both.to_lowercase().contains("404 not found")
+    refusal(answer) == Some(404)
 }
 
 /// Whether GitLab answered that the merge request has no car on a merge train: a `404`, read
@@ -1282,7 +1281,9 @@ impl Requests for GitLab {
         };
         // The group and each group above it, from the top: a rule any of them sets may cover
         // the branch, and one whose list is unread leaves the branch to its own `protected`.
-        for at in lock::groups_from_the_top(&group.name) {
+        let groups = lock::groups_from_the_top(&group.name)
+            .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
+        for at in groups {
             let owner = format!("groups/{}", quote(&at));
             let doing = format!("reading the protected branches of the group {at}");
             let Some(rules) = protected_rules(&self.0, caller, &owner, &doing, group_rules_unread)?
@@ -2350,3 +2351,7 @@ mod mergeable_tests;
 #[cfg(test)]
 #[path = "tests/protects_tests.rs"]
 mod protects_tests;
+
+#[cfg(test)]
+#[path = "tests/status_tests.rs"]
+mod status_tests;

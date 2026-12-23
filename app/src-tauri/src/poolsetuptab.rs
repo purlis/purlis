@@ -1813,7 +1813,7 @@ fn older_runner_way(config: &std::path::Path, pool: &str) -> OlderRunner {
 /// **Which of purlis's two images pool `pool` uses** (#9610): the runner image where it is not
 /// kept here.
 #[cfg(unix)]
-fn kind_of(config: &std::path::Path, pool: &str) -> purlis_core::runnerimage::Kind {
+pub(crate) fn kind_of(config: &std::path::Path, pool: &str) -> purlis_core::runnerimage::Kind {
     purlis_core::runners::pools(config)
         .unwrap_or_default()
         .into_iter()
@@ -2088,22 +2088,32 @@ pub async fn pool_setup_runner_update(
 /// version's image, as a new pool is offered it, made beside the old runner, which keeps its chats
 /// until they end ([`purlis_core::pools::follow`]). Whether there is such an image is read here,
 /// not as the step is measured, which reads no manifest. A pool of a team's own image is refused,
-/// and one on that image already says so. The window's alone.
+/// and one on that image already says so. Refused while another change of its runner runs
+/// ([`crate::poolchange`]). The window's alone.
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Result<(), String> {
     #[cfg(unix)]
     {
+        use crate::poolchange::{Changing, Told};
         // To the image of its own kind (#9610): one that builds code keeps its tools.
-        let kind = kind_of(&config_root()?, &pool);
+        let config = config_root()?;
+        let kind = kind_of(&config, &pool);
+        let changing = Changing::begin(&config, &pool, kind.into(), Told::Caller)?;
         let offered = crate::poolfollow::image_offered_as(&app, kind).await?;
         let image = image_to_move_to(offered)?;
         crate::answer("pool_setup_move_runner", "moving a pool to this version", move || {
             let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
-            let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
+            let machine = crate::runnerlinks::Machine::here(&config)?;
             let desktop = machine.desktop()?.pinned();
             let docker = machine.for_pool(&pool)?.docker;
-            match purlis_core::pools::follow(&machine.config, &docker, &pool, &image, &desktop)
+            // Pulled before the pools' lock is taken, which a pull would hold for minutes.
+            if let Err(why) = docker.declared(&image) {
+                return Err(crate::dockerpools::refused_said(&why.0));
+            }
+            changing.making();
+            let config = &machine.config;
+            match purlis_core::pools::follow_as(kind, config, &docker, &pool, &image, &desktop)
                 .map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?
             {
                 Some(_) => Ok(()),

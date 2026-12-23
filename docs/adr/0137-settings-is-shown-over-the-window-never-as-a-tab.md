@@ -108,3 +108,6 @@ stands. Only where the setting is shown changes.
 - **Every way in goes through one entry**, which carries the level, the target and where the
   person came from, so a link from a chat can offer "Back to ‹chat›".
 
+## Amendments
+
+Each is a file of its own, by its date, in [`0137/`](0137/).

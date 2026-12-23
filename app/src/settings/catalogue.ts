@@ -60,8 +60,9 @@ export type CataloguedGroup = {
   widensReach?: true;
   /** **It applies only at a chat's start** (#10002, spec #9987 § Back to the chat): each such
    *  group's own text says a change reaches a chat from its next start (the sandbox, its level and
-   *  hosts, the harness a chat starts on, profiles). After a change to one, the chat Settings
-   *  was entered from offers "Restart chat and try again" in place of "Try again". */
+   *  hosts, the harness a chat starts on, profiles, where a project's chats run). After a change
+   *  to one, the chat Settings was entered from offers "Restart chat and try again" in place of
+   *  "Try again". */
   startsOnly?: true;
 };
 
@@ -107,7 +108,7 @@ export const SETTINGS_GROUPS: Readonly<
     { id: "project.sandbox.network", label: "Network", widensReach: true, startsOnly: true },
     { id: "project.dispatch", label: "Dispatch", widensReach: true },
     { id: "project.chats", label: "Chats", also: ["hibernate", "idle", "rest"] },
-    { id: "project.runs", label: "Runs on" },
+    { id: "project.runs", label: "Runs on", startsOnly: true },
     { id: "project.forges", label: "Forges", widensReach: true },
     {
       id: "project.lock",

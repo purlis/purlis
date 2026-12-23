@@ -19,6 +19,8 @@ import {
   type ChangedFile,
   type Changes,
   type Chat,
+  type Conversation,
+  type EntryKind,
   type Finished,
   type Marks,
   type Project,
@@ -28,7 +30,7 @@ import {
 import { INSTALL, NOW } from "./sample";
 import { outcomeSaid, waitSaid } from "./said";
 
-type Shown = { report: Report } | { changes: Changes };
+type Shown = { report: Report } | { changes: Changes } | { conversation: Conversation };
 
 type Frame = {
   snapshot?: Snapshot;
@@ -195,6 +197,37 @@ describe("the client protocol's recorded frames", () => {
             expect(Object.keys(hunk).sort()).toEqual([...HUNK_KEYS].sort());
       }
     }
+  });
+
+  it("answer a read of a conversation with entries of every kind the phone knows, and no other", () => {
+    // Every field of each kind, said once, so the types and these cannot part.
+    const kinds: { [K in EntryKind as keyof K]: Required<Record<keyof K[keyof K], true>> } = {
+      sent: { text: true, by: true, act: true, state: true },
+      asked: { text: true },
+      ran: { line: true, exit: true, failed: true },
+      answered: { text: true },
+      ask: { ask: true, title: true, outcome: true },
+      task: { chat: true, name: true, ended: true },
+      withheld: {},
+    };
+    const pages = frames.flatMap((frame) => {
+      const shown = frame.read_answer?.read.shown;
+      return shown !== undefined && "conversation" in shown ? [shown.conversation] : [];
+    });
+    const entries = pages.flatMap((page) => page.entries);
+    for (const page of pages)
+      expect(unknown(page, { entries: true, earlier: true, from_start: true })).toEqual([]);
+    for (const entry of entries) {
+      expect(unknown(entry, { id: true, at: true, turn: true, kind: true })).toEqual([]);
+      const said = Object.entries(entry.kind);
+      expect(said.length).toBe(1);
+      for (const [kind, one] of said) {
+        expect(Object.keys(kinds)).toContain(kind);
+        expect(unknown(one as object, kinds[kind as keyof typeof kinds])).toEqual([]);
+      }
+    }
+    const seen = new Set(entries.flatMap((entry) => Object.keys(entry.kind)));
+    expect([...seen].sort()).toEqual(Object.keys(kinds).sort());
   });
 
   it("answer a read the home could not mask with nothing of it", () => {

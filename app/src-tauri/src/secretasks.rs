@@ -575,7 +575,8 @@ fn run_grant_carried_out(
             .put_away_cured(&grant.persona, &grant.vault);
     }
     // Written before any grant: a write that fails says why, the ask stays open, and nothing is
-    // given. Where the person had allowed all of the persona's list, the Allow moves with the line.
+    // given. Where the person had allowed all of the persona's list, the line written is allowed
+    // with it, and no other.
     if answer == RunAnswer::Always {
         let written = match declare_the_tool(held, &open) {
             Ok(written) => {
@@ -617,6 +618,7 @@ fn run_grant_carried_out(
             && let Err(why) = crate::sandboxing::allow_shown(
                 held.root(),
                 &shown,
+                &written.asked,
                 &held.audit_then_record(network),
                 crate::sandboxing::now_secs(),
             )

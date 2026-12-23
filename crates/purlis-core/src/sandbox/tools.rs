@@ -1905,10 +1905,13 @@ pub(crate) fn for_chat_on(
     from_desktop: Option<&super::persona::DesktopAllowed>,
     image: Option<&str>,
 ) -> Option<Resolved> {
-    let mut allowed = super::persona::tools_in_force_here(root, personas, Some(persona), locks);
-    if let (true, Some(said)) = (allowed.is_empty(), from_desktop) {
-        allowed = super::persona::tools_its_desktop_allowed(root, personas, persona, locks, said);
-    }
+    // One read either way: a start from a desktop decides each line by its answer here first.
+    let allowed = match from_desktop {
+        Some(said) => {
+            super::persona::tools_its_desktop_allowed(root, personas, persona, locks, said)
+        }
+        None => super::persona::tools_in_force_here(root, personas, Some(persona), locks),
+    };
     let listed = super::persona::of(personas, Some(persona)).map_or(0, |grants| grants.tools.len());
     if allowed.is_empty() && listed > 0 && !locks.forbids_persona_tools() {
         tracing::info!(
@@ -2244,6 +2247,27 @@ fn among_hand_overs(asked: &[String], want: &[String]) -> bool {
         .iter()
         .enumerate()
         .all(|(at, one)| want.contains(one) && !asked[..at].contains(one))
+}
+
+/// **[`declared`] on a runner's host**, whose Allow is its desktop's, so a refusal names every
+/// condition: and, where answers kept on this runner were lost, that the desktop's Allow was not
+/// taken for that (#10239).
+pub fn declared_on_a_runner<'a>(
+    root: &Path,
+    armed: &'a [Ready],
+    listed: &[Tool],
+    persona: &str,
+    asked: &Asked<'_>,
+) -> Result<&'a Ready, String> {
+    declared(None, armed, listed, persona, asked).map_err(|why| {
+        let named = Path::new(asked.program).file_name().unwrap_or_default();
+        let named = named.to_string_lossy();
+        let is_armed = armed.iter().any(|ready| names(ready, asked.program));
+        match super::persona::waits_for_a_lost_answer(root, persona, &named) {
+            Some(lost) if !is_armed => format!("{why} {lost}"),
+            _ => why,
+        }
+    })
 }
 
 /// **Which of the chat's tools a brokered `secret exec` runs** (D-PE-ruling-2, the operator's

@@ -18,6 +18,9 @@ export function inTheWindow(client: object, method: string): boolean {
 /** Whether this page may allow a persona's hosts: the window's alone. */
 export const mayAllowPersonaHosts = (): boolean => inTheWindow(commands, "allowPersonaHosts");
 
+/** The id of `persona`'s row in Settings › Sandbox, where its hosts and tools are answered. */
+export const personaRowId = (persona: string): string => `project.sandbox.persona.${persona}`;
+
 /** "a", "a and b", "a, b and c". */
 export function listedHosts(hosts: readonly string[]): string {
   if (hosts.length < 2) return hosts.join("");
@@ -83,8 +86,9 @@ export const FROM_NEXT_START =
   "Chats started after you allow them reach them; a chat already running takes them when it restarts.";
 
 /**
- * **Allows `one`'s hosts on this machine** as they were shown (`allow_persona_hosts`, the digest
- * of that list): the answer is the project's sandbox state now, or the core's sentence why not.
+ * **Allows what waits of `one` on this machine** as it was shown (`allow_persona_hosts`, the
+ * digest of the whole list, and of each part that waited): the answer is the project's sandbox
+ * state now, or the core's sentence why not.
  * Allowed from its Notice or Settings, its ask in Asks goes too (ADR 0121, amended 2026-11-12).
  */
 export async function allowPersonaHosts(
@@ -92,7 +96,12 @@ export async function allowPersonaHosts(
   one: PersonaHosts,
 ): Promise<{ state: SandboxState } | { refused: string }> {
   try {
-    const answer = await commands.allowPersonaHosts(plane, one.persona, one.digest);
+    const answer = await commands.allowPersonaHosts(
+      plane,
+      one.persona,
+      one.digest,
+      one.waits ?? [],
+    );
     if (answer.status === "ok") asksMoved(plane);
     return answer.status === "ok" ? { state: answer.data } : { refused: answer.error };
   } catch (err: unknown) {

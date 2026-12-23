@@ -839,15 +839,20 @@ pub(crate) async fn skill_grant(
 
 /// **Turns the project skill `name` off, or back on, in `workspace`.** A refused "on" names the
 /// grant that would reach the workspace.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes there (#10087).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn skill_turn(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
     name: String,
     on: bool,
 ) -> Result<SkillChanged, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer("skill_turn", "turning the skill on or off", move || {
         flag_on()?;

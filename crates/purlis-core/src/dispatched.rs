@@ -787,6 +787,11 @@ pub struct Ledger {
     /// The chats whose `last` [`Self::masked_again`] changed, until
     /// [`Self::said_masked_again`] hands them on.
     remasked: std::collections::BTreeSet<u32>,
+    /// **By chat, its turn record for the run it is in** (ADR 0138, #10143): what was sent
+    /// and asked, what it ran and answered, its asks and tasks, masked when kept and again
+    /// when read. **In memory only**, and display only: nothing in this ledger reads it. Only
+    /// [`Self::keep_turns`], [`Self::read_turns`] and [`Self::forget`] reach it.
+    turns: turns::Turns,
 }
 
 /// A task whose chat has closed.
@@ -1569,10 +1574,23 @@ impl Ledger {
         lately.liveness(running, restart, now)
     }
 
+    /// **Hands the turn record to `keep`**, to keep what was heard of a chat (ADR 0138): it
+    /// answers nothing back, so nothing in this ledger decides by it.
+    pub fn keep_turns(&mut self, keep: impl FnOnce(&mut turns::Turns)) {
+        keep(&mut self.turns);
+    }
+
+    /// **The page `page` of chat `chat`'s turn record for run `run`**, to be masked once this
+    /// ledger is let go of ([`turns::Taken::masked`]).
+    pub fn read_turns(&self, chat: u32, run: &str, page: turns::Page) -> Option<turns::Taken> {
+        self.turns.take(chat, run, page)
+    }
+
     /// Chat `chat` has closed. `task_of` is its asking chat and its name, where it was a task:
     /// that much is kept, with its report, so a wait on it says how it ended. Nothing else is
     /// remembered of it, as a task or as an asking chat.
     pub fn forget(&mut self, chat: u32, task_of: Option<(u32, &str)>) {
+        self.turns.forget(chat);
         self.last.remove(&chat);
         self.heard_at.remove(&chat);
         self.asking.remove(&chat);
@@ -2834,6 +2852,8 @@ pub fn list_text(rows: &[Row]) -> String {
     }
     said
 }
+
+pub mod turns;
 
 #[cfg(test)]
 mod tests;

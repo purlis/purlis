@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **Settings' level switcher, as a window test reads it.** A level's label names what it edits
- * after the level ("Project purlis", "Workspace ide", #9999), so a test that asks which level is
- * shown reads the level's id, the radio's value, never its words. Only a test about the labels
- * themselves reads them, with {@link levelLabels}. e2e has the same reader in `e2e/settings.ts`.
+ * **Settings' level switcher, as a window test reads it.** A level's name says what it edits
+ * after the level ("Project purlis", "Workspace ide", #9999) while its segment draws the level
+ * alone (#10161), so a test that asks which level is shown reads the level's id, the radio's
+ * value, never its words. Only a test about the words themselves reads them: {@link levelNames}
+ * what each is called, {@link levelWords} what each draws. e2e has the same reader in
+ * `e2e/settings.ts`.
  */
 
 import { within } from "@testing-library/react";
@@ -29,6 +31,12 @@ export function levelRadio(id: Level, where?: HTMLElement): HTMLInputElement {
   return radio;
 }
 
-/** The levels' labels, in order: for a test about the words themselves. */
-export const levelLabels = (where?: HTMLElement): string[] =>
-  radios(where).map((one) => one.closest("label")?.textContent ?? "");
+/** The words each level's segment draws, in order. */
+export const levelWords = (where?: HTMLElement): string[] =>
+  radios(where).map(
+    (one) => one.closest("label")?.querySelector('[data-part="label"]')?.textContent ?? "",
+  );
+
+/** What each level is called, in order, as a screen reader says it. */
+export const levelNames = (where?: HTMLElement): string[] =>
+  radios(where).map((one, at) => one.getAttribute("aria-label") ?? levelWords(where)[at] ?? "");

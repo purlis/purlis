@@ -1006,8 +1006,8 @@ describe("the picker a chat starts from", () => {
       await user.click(screen.getByText("2 refused"));
       await user.click(screen.getByRole("button", { name: "Open team in Settings" }));
 
-      // A profile with no page of its own (a committed one) lands on Harness & profiles: the
-      // Settings tab takes an unknown sub-page to its parent group.
+      // A profile with no page of its own (a committed one) lands on Harness & profiles:
+      // Settings takes an unknown sub-page to its parent group.
       expect(onOpenSettings).toHaveBeenCalledWith(profilePage("team"), profileCommand("team"));
       expect(screen.getByRole("button", { name: "Open bad-kind in Settings" })).toBeVisible();
     });

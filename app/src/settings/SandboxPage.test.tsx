@@ -770,6 +770,7 @@ describe("Settings › Project › Sandbox", () => {
             allowed: false,
             default: false,
             waiting: false,
+            waits: ["qa-hosts"],
           },
         ],
       }),
@@ -793,7 +794,12 @@ describe("Settings › Project › Sandbox", () => {
     // Settings has the same Allow as the project's notice: the same call, the same digest.
     await userEvent.click(within(page).getByRole("button", { name: "Allow for qa chats" }));
     await waitFor(() =>
-      expect(allowed).toContainEqual({ plane: PLANE, persona: "qa", digest: "d2" }),
+      expect(allowed).toContainEqual({
+        plane: PLANE,
+        persona: "qa",
+        digest: "d2",
+        waits: ["qa-hosts"],
+      }),
     );
     expect(
       await within(page).findByText(
@@ -896,6 +902,15 @@ describe("Settings › Project › Sandbox", () => {
 
     const changes = await within(page).findByRole("list", { name: "What chats can change" });
     expect(changes).not.toHaveTextContent("package caches");
+  });
+
+  it.each(["Your hosts", "Your level"])("names the file %s is kept in once", async (label) => {
+    core();
+    render(<SettingsTab plane={PLANE} level="project" />);
+    const nav = await screen.findByRole("navigation", { name: "Groups" });
+    await userEvent.click(await within(nav).findByRole("button", { name: label }));
+    const page = await screen.findByRole("region", { name: label });
+    await waitFor(() => expect(page.textContent?.match(/Kept in/g)).toHaveLength(1));
   });
 
   it("names the files the project uses, under their purlis names too", async () => {

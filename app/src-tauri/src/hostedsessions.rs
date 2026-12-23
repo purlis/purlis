@@ -674,6 +674,18 @@ fn listed_as_ended(
     }
 }
 
+/// **Whether `programs`, as a host lists them, say program `program` still runs** (#10230):
+/// what [`listed_as_ended`] reads, but where a host that does not list all it holds leaves the
+/// program out, it has not said.
+fn listed_as_running(
+    programs: &[session::HeldProgram],
+    program: &str,
+    lists_all_it_holds: bool,
+) -> Option<bool> {
+    let listed = programs.iter().any(|one| one.program == program);
+    (listed || lists_all_it_holds).then(|| !listed_as_ended(programs, program, lists_all_it_holds))
+}
+
 /// **`tell` is run on a blocking thread** ([`crate::off_the_window_background`]), as a program's
 /// end is told: whoever is told may move the window's board, which no runtime worker waits on.
 async fn told_off_the_runtime(tell: impl FnOnce() + Send + 'static) {
@@ -8135,6 +8147,21 @@ impl SessionHost for HostedSessions {
         let mut ids: Vec<u32> = lock(&self.running).keys().copied().collect();
         ids.sort_unstable();
         ids
+    }
+
+    /// Asked of the host as the project's programs are now (`ProgramsOf`), over the link the
+    /// chat runs on, a pool's runner's too: a program it lists as ended, or no longer lists,
+    /// does not run. One left out by a host that does not list all it holds, as a runner does
+    /// not to a link that named no window, is not known to have ended ([`listed_as_running`]).
+    fn still_runs(&self, id: u32) -> Option<bool> {
+        let program = lock(&self.running).get(&id)?.id.clone();
+        let (link, project) = self.link().ok()?;
+        match link.call(Command::ProgramsOf { project }).ok()? {
+            Answer::Programs(programs) => {
+                listed_as_running(&programs, &program, link.lists_all_it_holds)
+            }
+            _ => None,
+        }
     }
 
     fn readiness(&self, id: u32) -> Result<Readiness, String> {

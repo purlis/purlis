@@ -117,7 +117,7 @@ pub struct Settings {
     pub plane: Plane,
     /// Why `charter.local.toml` had no say in `[plane]`, when git would carry it and it set a
     /// save key there ([`crate::settings::LayerText::left_out_where`], charter-app#319): what
-    /// the settings tab's Plane group says, so a Local value not applied is never shown
+    /// Settings' Plane group says, so a Local value not applied is never shown
     /// without its reason.
     pub plane_left_out: Option<String>,
     /// The same, for `[repos]`: what the Repos group says.

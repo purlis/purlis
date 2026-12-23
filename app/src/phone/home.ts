@@ -3,7 +3,7 @@
 
 /**
  * **What the phone layout is drawn from, and all it may ask for** (#9763, ADR 0135): the home's
- * snapshot, whether the computer is reached, the acts of the client protocol, and three reads.
+ * snapshot, whether the computer is reached, the acts of the client protocol, and four reads.
  * The stories and the demo stand sample data in (`sample.ts`); the link to a home does later.
  *
  * - **The protocol's shapes are written as the wire writes them** (`crates/client-protocol`,
@@ -294,6 +294,53 @@ export interface Changes {
   files: readonly ChangedFile[];
 }
 
+/** **Which page of a conversation** (protocol 1.5): the newest entries older than one, or the
+ *  oldest newer than one, by its id. */
+export type PageOf = { before: number } | { after: number };
+
+/** **What one entry of a conversation is** (protocol 1.5), each text masked. The home says what
+ *  it heard and nothing of how a harness draws it. An entry of a kind this phone does not know
+ *  is left out before it comes here. */
+export type EntryKind =
+  | {
+      sent: {
+        text: string;
+        by: "phone" | "purlis";
+        act?: number;
+        /** Whether a turn has begun since it was sent. */
+        state: "waiting" | "delivered";
+      };
+    }
+  | { asked: { text: string } }
+  | { ran: { line: string; exit?: number; failed: boolean } }
+  /** The message a turn ended on, Markdown. */
+  | { answered: { text: string } }
+  | { ask: { ask: string; title: string; outcome?: string } }
+  /** A task the chat started, by its number in the project. */
+  | { task: { chat: number; name: string; ended?: { outcome: string; says?: string } } }
+  /** It could not be masked: it is on the computer. */
+  | { withheld: object };
+
+/** One entry of a conversation. */
+export interface Entry {
+  /** Goes up through a run. An entry that changes keeps it. */
+  id: number;
+  at: number;
+  /** The turn it was heard in, from 1. Not the turn a message names. */
+  turn?: number;
+  kind: EntryKind;
+}
+
+/** **A page of a chat's conversation** (protocol 1.5, #10104): no screen draws it yet. */
+export interface Conversation {
+  /** Oldest first, at most 50. */
+  entries: Entry[];
+  /** Where the home holds older entries: the id to read `before`. */
+  earlier?: number;
+  /** Whether the home still holds the run's first entry. */
+  from_start: boolean;
+}
+
 /** A chat's terminal screen, as it stood. */
 export interface Screen {
   /** Its bytes, escapes and all. */
@@ -308,6 +355,8 @@ export interface Home {
   act: (doing: Doing, proof?: Proof) => Promise<Acted>;
   report: (chat: string) => Promise<Read<Report>>;
   changes: (chat: string) => Promise<Read<Changes>>;
+  /** A page of a chat's conversation, the newest where none is named (protocol 1.5). */
+  conversation: (chat: string, page?: PageOf) => Promise<Read<Conversation>>;
   /** Not sent yet (#9913): `{ masked: false }` from a link to a home. */
   screen: (chat: string) => Promise<Read<Screen>>;
 }

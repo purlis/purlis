@@ -38,6 +38,9 @@ pub struct Written {
     /// **The persona's list, to Allow**, where the person had allowed all of it before this line.
     /// `None` where anything else of it waits on their Allow, which this approves nothing of.
     pub allow: Option<persona::Shown>,
+    /// **What of [`Self::allow`] this Allow is of**: the digest of the line written, and no other
+    /// ([`persona::allow_all`]). Empty where there is none.
+    pub asked: Vec<String>,
     /// **The vault to give the persona**, where it may not use it yet (ADR 0112): Always allow
     /// alone does. Kept by the caller, which audits it first.
     pub vault: Option<crate::sandbox::local::VaultGrant>,
@@ -164,6 +167,17 @@ fn nothing_waits(root: &Path, text: &str, persona: &str) -> bool {
         .all(|one| one.persona != persona || !one.asks() || one.wholly_allowed())
 }
 
+/// [`nothing_waits`], asked before a write to the list: where nothing does, the person's Allow is
+/// then kept by line ([`persona::keep_by_line`]), so each other line keeps its own answer whatever
+/// is written, and only the line written is left to allow.
+fn settled_before_a_write(root: &Path, text: &str, persona: &str) -> bool {
+    let settled = nothing_waits(root, text, persona);
+    if settled {
+        persona::keep_by_line(root, text, persona);
+    }
+    settled
+}
+
 /// **Whether anything else of `persona`'s list waits on the person's Allow** (#5080): then Always
 /// allow approves its own line alone, and the persona's usual Notice stays up for the rest. Said
 /// so where the project's file can't be read, since nothing could be moved with the line then.
@@ -192,7 +206,7 @@ pub fn write(root: &Path, persona: &str, bound: &Bound) -> Result<Written, Strin
     let line = line_of(bound).ok_or("the command reads as no tool, so nothing was written")?;
     let (there, base) = super::on_disk(root, Which::Shared)?;
     // Judged on what was read, before anything changes, so the two cannot disagree.
-    let waits = !nothing_waits(root, &base, persona);
+    let waits = !settled_before_a_write(root, &base, persona);
     let after = added(&base, persona, &line)?;
     let declared = |text: &str| {
         let said = crate::sandbox::Plane::of(Some(text)).said();
@@ -219,6 +233,12 @@ pub fn write(root: &Path, persona: &str, bound: &Bound) -> Result<Written, Strin
         .flatten()
         // Allowed only if the line is in it: a tool policy holds out is no change to allow.
         .filter(|one| one.tools.iter().any(|tool| tool.name == line.name));
+    let asked = allow
+        .iter()
+        .flat_map(|one| &one.lines)
+        .filter(|one| one.tool.name == line.name)
+        .map(|one| one.digest.clone())
+        .collect();
     let ctx = crate::secrets::Ctx::new(root, crate::secrets::Env::from_process());
     let vault = crate::secrets::brokered::not_tagged(&ctx, Some(persona), &bound.vault).map(|_| {
         crate::sandbox::local::VaultGrant {
@@ -226,16 +246,19 @@ pub fn write(root: &Path, persona: &str, bound: &Bound) -> Result<Written, Strin
             persona: persona.to_owned(),
         }
     });
-    Ok(Written { allow, vault })
+    Ok(Written {
+        allow,
+        asked,
+        vault,
+    })
 }
 
 /// What taking a line out came to ([`remove`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Removed {
-    /// **Taken out.** `allow` is the persona's list to Allow without it, where the person had
-    /// allowed all of it before, as [`Written::allow`] is for a line written: kept by the caller,
-    /// audited first, so the rest of the list stays in force.
-    Taken { allow: Option<persona::Shown> },
+    /// **Taken out**, with the Allow kept for it. Every other line of the persona's, and its hosts,
+    /// keep the answer they had: each is kept on its own, so there is nothing to allow again.
+    Taken,
     /// **Not there as it was written**: taken out already, or changed since by someone, whose
     /// line it now is. Nothing was written.
     Gone,
@@ -264,8 +287,9 @@ fn tool_of(line: &str) -> Option<(String, toml::Value)> {
 /// the undo of [`write`], through the same file and the same save. Only a tool that still holds
 /// exactly that line is taken out; everything else in the file stays as it was written. A tool
 /// gone already, or one changed since, is [`Removed::Gone`]: a teammate's edit is never undone.
-/// Refused, with a sentence and nothing written, where the file cannot be read or saved, or
-/// moved since it was read.
+/// The Allow kept for the line goes first ([`persona::forget_allow`]), so the same line written
+/// again waits. Refused, with a sentence and the file as it was, where that Allow cannot be taken
+/// back, or the file cannot be read or saved, or moved since it was read.
 pub fn remove(root: &Path, persona: &str, line: &str) -> Result<Removed, String> {
     let (name, wrote) =
         tool_of(line).ok_or("the line reads as no tool, so nothing was taken out")?;
@@ -296,19 +320,14 @@ pub fn remove(root: &Path, persona: &str, line: &str) -> Result<Removed, String>
         return Ok(Removed::Gone);
     }
     // Judged on what was read, before anything changes, as `write` judges.
-    let waits = !nothing_waits(root, &base, persona);
+    settled_before_a_write(root, &base, persona);
+    persona::forget_allow(root, &base, persona, &name)
+        .map_err(|why| format!("its Allow here could not be taken back: {why}"))?;
     tools.remove(name.as_str());
     let after = doc.to_string();
     super::save_edit(root, Which::Shared, Some(base.as_str()), &after)
         .map_err(|why| why.join(" "))?;
-    let allow = (!waits)
-        .then(|| {
-            persona::unjudged_in(root, &after)
-                .into_iter()
-                .find(|one| one.persona == persona)
-        })
-        .flatten();
-    Ok(Removed::Taken { allow })
+    Ok(Removed::Taken)
 }
 
 /// **Whether `persona`'s tools hold `line` as Always allow wrote it**, in the project's file as it

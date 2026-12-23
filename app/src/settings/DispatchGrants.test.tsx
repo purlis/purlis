@@ -52,6 +52,7 @@ const grant = (over: Partial<DispatchGrant>): DispatchGrant => ({
   declined: false,
   workspace: null,
   nowhere: null,
+  pool: null,
   ...over,
 });
 
@@ -170,6 +171,76 @@ async function press(name: string | RegExp, yes: string) {
   await user.click(within(question).getByRole("button", { name: yes }));
   return said;
 }
+
+/** Grants for a dispatch that names a pool (#9677): a persona's standing one, and a chat's own. */
+const POOL = grant({
+  id: "pool\u001fsteward\u001frunners\u001fbuilds",
+  target: "pool builds",
+  pool: "builds",
+  workspace: "runners",
+});
+const CHATS_POOL = grant({
+  id: "pool-chat\u001f3\u001fbuilds",
+  target: "pool builds",
+  pool: "builds",
+  level: "chat",
+  chat: "steward 3",
+});
+
+describe("the grants for a dispatch that names a pool (#9694)", () => {
+  it("lists a persona's as in force, a pool being no persona that is gone", async () => {
+    core({ grants: [POOL], standing: { workspaces: ["runners", "web"] } });
+    render(<Table />);
+
+    const row = rowOf(
+      await screen.findByRole("button", {
+        name: "Revoke: my grant for steward to pool builds in runners",
+      }),
+    );
+    expect(row).not.toHaveClass("dispatch-dormant");
+    expect(row).not.toHaveTextContent("is not a persona");
+    expect(await table()).not.toHaveTextContent("(not a persona)");
+    // It is made for one workspace, and nothing here moves it to another.
+    expect(row).toHaveTextContent("In runners");
+    expect(within(row).queryByRole("button", { name: /^Workspace/ })).toBeNull();
+    expect(within(row).queryByRole("combobox")).toBeNull();
+  });
+
+  it("says when its pool is not on this machine, and offers only Remove", async () => {
+    const why = "Pool builds is not on this machine now, so this grant covers nothing.";
+    core({ grants: [{ ...POOL, nowhere: why }], standing: { workspaces: ["runners"] } });
+    render(<Table />);
+
+    const row = rowOf(
+      await screen.findByRole("button", {
+        name: "Remove: my grant for steward to pool builds in runners",
+      }),
+    );
+    expect(row).toHaveTextContent(why);
+    expect(row).toHaveClass("dispatch-dormant");
+    // Its workspace is there: counting it again would bring no pool back.
+    expect(screen.queryByRole("button", { name: /Count it again/ })).toBeNull();
+  });
+
+  it("lists a chat's own beside the persona's, for any workspace, and revokes it", async () => {
+    const fake = core({ grants: [POOL, CHATS_POOL], standing: { workspaces: ["runners"] } });
+    fake.on("revoke_dispatch_grant", () => {
+      fake.held.grants = [POOL];
+    });
+    render(<Table />);
+
+    const name = "Revoke: this chat's grant for steward to pool builds";
+    const row = rowOf(await screen.findByRole("button", { name }));
+    expect(row).toHaveTextContent("This chat only: steward 3");
+    expect(row).toHaveTextContent("Any workspace");
+    const said = await press(name, "Revoke");
+    expect(said).toContain("The next dispatch from steward to pool builds asks you again.");
+    await waitFor(() =>
+      expect(fake.sent("revoke_dispatch_grant")).toEqual([{ plane: PLANE, id: CHATS_POOL.id }]),
+    );
+    await waitFor(() => expect(screen.queryByRole("button", { name })).toBeNull());
+  });
+});
 
 describe("the table of who may dispatch to whom", () => {
   it("says under a persona's name what its definition wants, and that it grants nothing", async () => {
@@ -1749,7 +1820,7 @@ describe("Settings' Network page", () => {
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Open that page" }));
 
-    // The Settings tab of this project is taken to its Dispatch page.
+    // Settings for this project is taken to its Dispatch page.
     expect(screen.getByRole("status")).toHaveTextContent("project.dispatch");
     expect(fake.asked).toEqual([]);
   });

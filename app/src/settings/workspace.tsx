@@ -28,8 +28,8 @@ import { runsOnGroup } from "./runsOn";
 import { sendLeavesOutGroup } from "./sendLeavesOut";
 
 /**
- * **The Workspace level** (SE-20, #1170; V89b, V89e, V89h): one workspace's settings in the
- * Settings tab, grouped as Live · Repos · Extensions · Appearance · Skills. It retires the old
+ * **The Workspace level** (SE-20, #1170; V89b, V89e, V89h): one workspace's settings in
+ * Settings, grouped as Live · Repos · Extensions · Appearance · Skills. It retires the old
  * Workspace settings page (charter-app#280), and keeps everything that page reached.
  *
  * A workspace's settings are the `settings` of its `workspace.json`: the layer between the

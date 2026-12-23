@@ -1451,6 +1451,90 @@ fn an_unallowed_tool_absent_from_the_image_refuses_in_a_sentence() {
     let _ = std::fs::remove_dir_all(system);
 }
 
+/// **A start from a desktop is decided one line at a time** (#4071, #10140): the lines allowed on
+/// this machine, and those the desktop names that have no answer here. A line refused here stays
+/// refused, whichever word the desktop sends.
+#[test]
+fn a_start_from_a_desktop_arms_each_line_by_its_answer_here_and_then_by_the_desktops_word() {
+    use super::super::persona::{DesktopAllowed, Press, arming, keep_line};
+
+    let system = outside_temp("by-line-system");
+    program(&system, "sentry-cli");
+    program(&system, "kubectl");
+    // Not a forge's CLI, which takes no value from a vault whatever is allowed (ADR 0128).
+    let sentry = Tool::one("sentry-cli", "devops", "SENTRY_TOKEN", Handed::Env, "token");
+    let personas = devops_declaring(vec![sentry, kubectl()]);
+    let shown = |root: &Path| {
+        arming(root, &personas, "devops", &Locks::none(), true).expect("devops is declared")
+    };
+    let nothing_answered = outside_temp("by-line-desktop");
+    let there = shown(&nothing_answered);
+    let digest = |tool: &str| {
+        there
+            .lines
+            .iter()
+            .find(|line| line.tool.name == tool)
+            .map(|line| line.digest.clone())
+            .expect("a line")
+    };
+    let armed = |answered: &[(&str, Press)], said: &DesktopAllowed| -> Vec<String> {
+        let root = outside_temp("by-line-root");
+        for (tool, press) in answered {
+            keep_line(&root, &shown(&root), tool, &digest(tool), *press).expect("kept");
+        }
+        super::for_chat_on(
+            &root,
+            &personas,
+            "devops",
+            &Locks::none(),
+            std::slice::from_ref(&system),
+            &[],
+            &[],
+            Some(said),
+            None,
+        )
+        .map(|resolved| {
+            resolved
+                .ready
+                .into_iter()
+                .map(|one| one.tool.name)
+                .collect()
+        })
+        .unwrap_or_default()
+    };
+    let both = DesktopAllowed {
+        whole: None,
+        lines: Some(vec![digest("sentry-cli"), digest("kubectl")]),
+    };
+    let whole = DesktopAllowed::whole(&there.digest);
+    let nothing = DesktopAllowed::default();
+
+    for said in [&both, &whole] {
+        assert_eq!(
+            armed(&[], said),
+            ["sentry-cli", "kubectl"],
+            "no answer here"
+        );
+        assert_eq!(armed(&[("sentry-cli", Press::Refuse)], said), ["kubectl"]);
+        assert_eq!(
+            armed(&[("sentry-cli", Press::Allow)], said),
+            ["sentry-cli", "kubectl"]
+        );
+        assert_eq!(
+            armed(
+                &[("sentry-cli", Press::Allow), ("kubectl", Press::Refuse)],
+                said
+            ),
+            ["sentry-cli"]
+        );
+    }
+    assert_eq!(
+        armed(&[("sentry-cli", Press::Allow)], &nothing),
+        ["sentry-cli"]
+    );
+    assert_eq!(armed(&[], &nothing), Vec::<String>::new());
+}
+
 /// The persona `devops` declaring `tools`, none of them allowed on this machine.
 fn devops_declaring(
     tools: Vec<Tool>,

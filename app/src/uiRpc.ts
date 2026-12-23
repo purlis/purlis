@@ -3451,11 +3451,11 @@ export type AnswerPath =
  */
 { via: "sandbox-expects"; items: ExpectedItem[] } | 
 /**
- *  `allow_persona_hosts` for Allow, sent `digest`, the list the row showed, as its Notice
- *  sends it; and `persona_allow_not_now` for Not now, which puts it away while the project
- *  is open and the list stands (ADR 0121, amended 2026-11-12).
+ *  `allow_persona_hosts` for Allow, sent `digest`, the list the row showed, and `waits`, what
+ *  of it waited then, as its Notice sends them; and `persona_allow_not_now` for Not now, which
+ *  puts it away while the project is open and the list stands (ADR 0121, amended 2026-11-12).
  */
-{ via: "persona-allow"; persona: string; digest: string } | 
+{ via: "persona-allow"; persona: string; digest: string; waits: string[] } | 
 /**  `answer_pool_sign_in` for confirmation `id`, yes or no, as its dialog answers (#6000). */
 { via: "confirmation"; id: number } | 
 /**
@@ -6533,9 +6533,15 @@ export type DispatchGrant = {
 	workspace: string | null,
 	/**
 	 *  Why it covers nothing because of its workspace, where it does not: the workspace is
-	 *  gone, or one was made again under its name since. Null where its workspace stands.
+	 *  gone, or one was made again under its name since. Or, for a pool's, because its pool is
+	 *  not on this machine (#9694). Null where they stand.
 	 */
 	nowhere: string | null,
+	/**
+	 *  The pool it lets dispatches run on, for a grant for a dispatch that names one (#9677):
+	 *  `target` is then `pool <name>`, and no persona. Null for a grant to a persona.
+	 */
+	pool: string | null,
 };
 
 /**  Everything Settings shows of dispatch grants: the grants, and what policy locks. */
@@ -11734,6 +11740,12 @@ export type PersonaHosts = {
 	 *  tool.
 	 */
 	lines?: PersonaToolLine[] | null,
+	/**
+	 *  **What its one Allow is of**: the digest of its hosts, where they wait, and of each tool
+	 *  line that waits, as shown. Sent back with the Allow (`allow_persona_hosts`), which allows
+	 *  these alone. `null` where nothing waits.
+	 */
+	waits?: string[] | null,
 };
 
 /**
@@ -12581,6 +12593,29 @@ export type PoolAdding = {
 	image_kind?: PoolImageKind | null,
 };
 
+/**  **A change of a pool's runner**, as its row says it. */
+export type PoolChange = {
+	/**
+	 *  Which change it is, of those since the app started: a window that puts one's end away
+	 *  still says the next one's.
+	 */
+	id: number,
+	/**  Which of purlis's two images the new runner is of. */
+	kind: PoolImageKind,
+	at: PoolChangeAt,
+};
+
+/**  **Where a change of a pool's runner has got to.** */
+export type PoolChangeAt = 
+/**  The pool's engine is getting the image. */
+{ state: "pulling" } | 
+/**  It holds the image, and the new runner is being made, checked and paired. */
+{ state: "making" } | 
+/**  New chats start on the new runner. */
+{ state: "done" } | 
+/**  It did not happen, `why`, and the pool is as it was. */
+{ state: "failed"; why: string };
+
 /**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
 export type PoolCodeFile = 
 /**
@@ -13006,6 +13041,11 @@ export type PoolRow = {
 	 *  runs chats, as a team's own image is.
 	 */
 	image_kind?: PoolImageKind | null,
+	/**
+	 *  **The change of its runner that runs now, or how the last one ended** (#10241): left out
+	 *  where there was none since the app started.
+	 */
+	changing?: PoolChange | null,
 };
 
 /**  One step's next action. */
@@ -13801,7 +13841,7 @@ export type ProjectExpects = {
 	asked: boolean,
 };
 
-/**  One extension in one project, as the Settings tab draws it. */
+/**  One extension in one project, as Settings draws it. */
 export type ProjectExtension = {
 	id: string,
 	name: string,
@@ -13849,7 +13889,7 @@ export type ProjectExtensions = {
 	extensions: ProjectExtension[],
 	/**
 	 *  The ignore check's sentence while git would carry `charter.local.toml` and it sets an
-	 *  extension — the one the Settings tab says at the Project level — so the Extensions
+	 *  extension — the one Settings says at the Project level — so the Extensions
 	 *  group says why a value set there is not applied. The core's `Choices::local_left_out`.
 	 */
 	local_left_out: string | null,
@@ -13924,7 +13964,7 @@ export type ProjectSettings = {
 };
 
 /**
- *  A project's theme, as the Settings tab draws it —
+ *  A project's theme, as Settings draws it —
  *  `extension::project::theme::resolve`, shaped for the wire.
  */
 export type ProjectTheme = {
@@ -16133,8 +16173,9 @@ export type SandboxGrant = {
 	 */
 	locked: string | null,
 	/**
-	 *  For a persona's hosts you allowed whose list has changed since: why it grants nothing.
-	 *  It stays listed, with Revoke, and never returns to force unless allowed anew.
+	 *  For a persona's hosts you allowed whose list has changed since, or your answer to a tool
+	 *  line of its that is not listed now: why it grants nothing. It stays listed, with Revoke.
+	 *  Hosts never return to force unless allowed anew; a line's Allow does once it is listed.
 	 */
 	waiting: string | null,
 	/**
@@ -16152,6 +16193,11 @@ export type SandboxGrant = {
 	 *  general-purpose one (T-4); `null` where none is.
 	 */
 	cautions?: string[] | null,
+	/**
+	 *  For a tool line of a persona that is not listed now: whether the answer kept for it is that
+	 *  you refused it. `null` on every other row, each an Allow.
+	 */
+	refused?: boolean | null,
 };
 
 /**
@@ -16264,6 +16310,12 @@ export type SandboxState = {
 	presets: SandboxPreset[],
 	/**  Each persona's own hosts, where the project has the sandbox on (#1362). */
 	persona_hosts: PersonaHosts[],
+	/**
+	 *  `true` where answers kept on this machine could not be read (#10239): the personas'
+	 *  hosts and tools wait to be answered again, the refused ones too. `null` where they read,
+	 *  and once each was answered again.
+	 */
+	persona_answers_unread?: boolean | null,
 	/**
 	 *  What every chat here reaches and writes on this machine besides its presets (#1340), as
 	 *  the core grants it (`sandbox::besides`): none where the sandbox is off.
@@ -16447,7 +16499,7 @@ export type SavedRecord = {
 
 /**
  *  How far a save of the plane and of each repo goes in this project, and which file decided
- *  each key: what the Settings tab's Saving group says beside each control.
+ *  each key: what Settings' Saving group says beside each control.
  */
 export type SavingInForce = {
 	plane: PlaneInForce,

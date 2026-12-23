@@ -24,7 +24,7 @@
 //! 2. **An extension's theme only while that extension is on in this project** — which is
 //!    [`super::resolve`]'s answer, so this machine's approval still comes first. A pick whose
 //!    extension is off, unapproved, not installed, or does not contribute that theme falls back
-//!    to the built-in [`FALLBACK`], and [`Resolved::why`] says why in a sentence the settings tab
+//!    to the built-in [`FALLBACK`], and [`Resolved::why`] says why in a sentence Settings
 //!    draws. A project file can name a theme; it can never bring one.
 //!
 //! A value that is none of the shapes is ignored with a sentence and the next layer down is used,
@@ -355,8 +355,8 @@ impl Said {
     }
 
     /// Why `charter.local.toml` is not among what the files say, when it is there, git would carry it,
-    /// and it said something here: the ignore check's sentence, which the Settings tab says at the Project level too
-    /// (charter-app#319). A settings tab says it in every group that shows these in force, so a
+    /// and it said something here: the ignore check's sentence, which Settings says at the Project level too
+    /// (charter-app#319). Settings says it in every group that shows these in force, so a
     /// value set in Local and not applied is never shown without its reason.
     pub fn local_left_out(&self) -> Option<&str> {
         self.local_left_out.as_deref()
@@ -743,7 +743,7 @@ fn unavailable(
 }
 
 /// Everything in `text`'s `[theme]` that charter would not read, as `file` holds it, one sentence
-/// each — what the Settings tab refuses to save. Empty when the text is not TOML at all:
+/// each — what Settings refuses to save. Empty when the text is not TOML at all:
 /// that is the file's own reader's refusal.
 pub fn refusals(text: &str, file: &str) -> Vec<String> {
     keyed(text, file).into_iter().map(|one| one.why).collect()

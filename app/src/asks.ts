@@ -947,12 +947,12 @@ export async function answerTaken(
       }
       case "persona-allow": {
         // A persona's hosts and tools waiting for an Allow here (ADR 0121, amended 2026-11-12):
-        // its Notice's own Allow, sent the digest the row showed, so a list changed since is
-        // refused and asks anew; Not now puts it away while the project is open. Either way its
-        // Notice, drawn from this same ask, goes with it.
+        // its Notice's own Allow, sent the digest the row showed and what of it waited then, so a
+        // list changed since is refused and asks anew; Not now puts it away while the project is
+        // open. Either way its Notice, drawn from this same ask, goes with it.
         const answered =
           option === "allow"
-            ? commands.allowPersonaHosts(plane, path.persona, path.digest)
+            ? commands.allowPersonaHosts(plane, path.persona, path.digest, path.waits)
             : option === "not-now"
               ? commands.personaAllowNotNow(plane, path.persona, path.digest)
               : undefined;

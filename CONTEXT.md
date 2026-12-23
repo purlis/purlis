@@ -1284,19 +1284,20 @@ _Avoid_: link (unqualified: that is a runner's), channel, subscription
 The column at a project window's left edge, below the title bar, that holds the window's open
 projects, one button each, then the way to open another. A button shows its project in the
 window, says how many things wait on you there, and marks the one in front. The person can let
-it hide itself to give a narrow window its room back. While Settings shows, the rail stays live,
-and a press changes which project Settings shows, at the same level. A tab window has no rail.
+it hide itself to give a narrow window its room back. While Settings shows, the rail stays live: a
+press changes the project Settings is for, never its level (at You a press changes only names and
+where you land). A tab window has no rail.
 _Avoid_: project strip, project tabs, project bar, sidebar (that is a region), dock
 
 **Split window**:
-An OS window a project tab was moved into, beside the main window. It holds its own projects,
+An OS window a project was moved into, beside the main window. It holds its own projects,
 and closing it moves them back to the main window with every chat still running.
 _Avoid_: detached tab, pop-out, secondary window, tab window (that holds one project's torn-off
 tabs)
 
 **Tab window**:
 An OS window that holds tabs torn off one project's strip: the strip and its panes, with no
-sidebar and no project strip. It belongs to the window that holds the project, its **project
+sidebar and no project rail. It belongs to the window that holds the project, its **project
 window**, and never holds a project of its own. Closing it sends its tabs back to the project
 window, behind its front tab, and every chat keeps running. Its last tab leaving closes it, and
 it comes back at the next launch, in its place on screen (#4701, #4768, ADR 0033 as amended).
@@ -1316,7 +1317,8 @@ the project. Where the person is, is kept per machine, so a quit resumes at the 
 _Avoid_: wizard, onboarding (in the window's words), setup assistant
 
 **Strip**:
-One row of tabs: projects (in the title bar), a project's workspaces, or a workspace's tabs.
+One row of tabs: a project's workspaces, or a workspace's tabs. Open projects are no strip: they
+are on the **project rail**.
 A tab on a workspace's strip is a layout of panes; a chat is never a tab of its own. A strip's
 order never changes on its own, and it never scrolls. The operator can drag a tab along it;
 dropped among the pinned tabs it is pinned, and among the others it is unpinned. Each

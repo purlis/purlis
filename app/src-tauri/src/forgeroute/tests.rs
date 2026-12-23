@@ -2719,6 +2719,324 @@ fn a_put_back_chats_start_that_begins_while_its_programs_exit_is_checked_is_stop
     }
 }
 
+/// #10201: a put-back chat's program that exited before its start began, with no start pending
+/// then, left no exit kept for any start. What its start keeps (here only the repo it left out,
+/// #10047) is stopped at the commit once its host says the program has ended, or cannot say
+/// (fail closed), with nothing committed to its session. The host is asked while it is held.
+#[test]
+fn a_put_back_chats_start_whose_program_already_exited_keeps_nothing_at_its_commit() {
+    for (said, why) in [
+        (Some(false), NotKept::ItsProgramEnded),
+        (None, NotKept::ItsHostDidNotSay),
+    ] {
+        let scene = Scene::new();
+        let project = Path::new("/p/bare");
+        lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+        scene.routes.stop_session(5);
+        assert!(
+            scene.routes.sessions().exited.is_empty(),
+            "nothing was pending to keep the exit for"
+        );
+        let guard = scene
+            .routes
+            .guard_reattached("chat-1", "run-1", project, None);
+
+        let mut asked = Vec::new();
+        let kept = guard.commit_while_it_runs(5, |session| {
+            asked.push((session, scene.routes.kept_left_out("run-1")));
+            said
+        });
+
+        assert_eq!(
+            asked,
+            [(5, true)],
+            "asked once, of its session, while it is held"
+        );
+        assert_eq!(kept, Err(why), "its host said {said:?}");
+        assert!(
+            !kept_a_left_out(&scene, project),
+            "nothing outlives its program: {:?}",
+            scene.routes.row(project)
+        );
+        assert!(!scene.routes.sessions().of_run.contains_key(&5));
+    }
+}
+
+/// #10201: as above, for a route made anew: it is stopped, its listener with it.
+#[test]
+fn a_put_back_chats_route_whose_program_already_exited_is_stopped_at_its_commit() {
+    for (said, why) in [
+        (Some(false), NotKept::ItsProgramEnded),
+        (None, NotKept::ItsHostDidNotSay),
+    ] {
+        let scene = Scene::new();
+        scene.routes.stop_session(5);
+        let guard = scene
+            .routes
+            .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
+        assert!(scene.routes.is_live("run-1"), "a route is made for it");
+
+        assert_eq!(
+            guard.commit_while_it_runs(5, |_| said),
+            Err(why),
+            "its host said {said:?}"
+        );
+
+        assert!(
+            !scene.routes.is_live("run-1"),
+            "no route outlives its program"
+        );
+        assert!(scene.routes.git_route(5).is_none());
+        assert!(!scene.routes.sessions().of_run.contains_key(&5));
+        assert_eq!(scene.listener.alive.load(Ordering::SeqCst), 0);
+    }
+}
+
+/// #10201: a route this app still held for a put-back chat's run is kept as it was only while
+/// its program runs: one whose program has ended is stopped too.
+#[test]
+fn a_put_back_chats_route_still_live_is_stopped_when_its_program_has_ended() {
+    let scene = Scene::new();
+    let _params = scene.start("chat-1", "run-1", "/p/one");
+    let guard = scene
+        .routes
+        .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
+
+    assert_eq!(
+        guard.commit_while_it_runs(5, |_| Some(false)),
+        Err(NotKept::ItsProgramEnded)
+    );
+    assert!(!scene.routes.is_live("run-1"));
+    assert!(scene.routes.git_route(5).is_none());
+}
+
+/// #10201: a put-back chat whose program still runs keeps its route, and an exit that comes
+/// after its host's answer and before the commit is kept for the start, and stops the route
+/// at the commit.
+#[test]
+fn a_put_back_chats_route_is_kept_while_its_program_runs_and_stopped_by_an_exit_after_the_answer() {
+    let scene = Scene::new();
+    let guard = scene
+        .routes
+        .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
+    assert_eq!(guard.commit_while_it_runs(5, |_| Some(true)), Ok(()));
+    assert!(
+        scene.routes.git_route(5).is_some(),
+        "it runs, and keeps its route"
+    );
+    scene.routes.stop_session(5);
+    assert!(!scene.routes.is_live("run-1"));
+
+    let guard = scene
+        .routes
+        .guard_reattached("chat-1", "run-2", Path::new("/p/one"), None);
+    let kept = guard.commit_while_it_runs(6, |session| {
+        scene.routes.stop_session(session);
+        Some(true)
+    });
+    assert_eq!(kept, Ok(()), "its host said it runs");
+    assert!(
+        !scene.routes.is_live("run-2"),
+        "the exit after the answer stops it"
+    );
+    assert!(!scene.routes.sessions().of_run.contains_key(&6));
+    assert!(scene.routes.sessions().exited.is_empty());
+}
+
+/// #10201: only a put-back chat's start asks its host: any other start's program began with it.
+#[test]
+fn a_started_chats_commit_never_asks_whether_its_program_runs() {
+    let scene = Scene::new();
+    let guard = scene
+        .routes
+        .guard("chat-1", "run-1", Path::new("/p/one"), None);
+
+    let kept = guard.commit_while_it_runs(5, |_| panic!("a start of its own is never asked"));
+
+    assert_eq!(kept, Ok(()));
+    assert!(scene.routes.git_route(5).is_some());
+}
+
+/// #10230: a route this app still held for a put-back chat's run is stopped by an exit that
+/// comes as its host answers, whether or not the run was committed to its session before.
+#[test]
+fn a_put_back_chats_route_still_live_is_stopped_by_an_exit_as_its_host_answers() {
+    for committed_before in [false, true] {
+        let scene = Scene::new();
+        if committed_before {
+            scene.open("chat-1", "run-1", "/p/one", 5);
+        } else {
+            scene.start("chat-1", "run-1", "/p/one");
+        }
+        let guard = scene
+            .routes
+            .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
+
+        let kept = guard.commit_while_it_runs(5, |session| {
+            scene.routes.stop_session(session);
+            Some(true)
+        });
+
+        assert_eq!(kept, Ok(()));
+        assert!(
+            !scene.routes.is_live("run-1"),
+            "committed before: {committed_before}"
+        );
+        assert!(!scene.routes.sessions().of_run.contains_key(&5));
+        assert!(scene.routes.sessions().exited.is_empty());
+    }
+}
+
+/// #10230: a put-back chat's start that keeps no route takes the exit kept for its session with
+/// it, though an earlier start is still pending, so none stops a later start dealt that number.
+#[test]
+fn a_put_back_chats_start_that_keeps_no_route_leaves_no_exit_kept_for_its_session() {
+    for said in [Some(false), None] {
+        let scene = Scene::new();
+        let earlier = scene
+            .routes
+            .guard("chat-a", "run-a", Path::new("/p/one"), None);
+        let guard = scene
+            .routes
+            .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
+        scene.routes.stop_session(5);
+        assert!(
+            scene.routes.sessions().exited.contains_key(&5),
+            "kept for the starts pending"
+        );
+
+        assert!(guard.commit_while_it_runs(5, |_| said).is_err());
+
+        assert!(
+            !scene.routes.sessions().exited.contains_key(&5),
+            "its host said {said:?}"
+        );
+        drop(earlier);
+    }
+}
+
+/// #10230: a runner chat put back, on its fresh runner or its pool's own, keeps its route only
+/// while its host says its program runs, as a desktop chat does, whether the route was made anew
+/// or held already, and an exit that comes as the host answers stops it too.
+#[test]
+fn a_runner_chats_route_put_back_is_kept_only_while_its_program_runs() {
+    let one = Path::new("/p/one");
+    let put_back = |scene: &Scene, pools_own: bool, said: Option<bool>, exits: bool| {
+        let guard = if pools_own {
+            scene.routes.guard_pool_runner_reattached(
+                &runner(),
+                "chat-9",
+                "job-1",
+                one,
+                RunnerSandbox::On,
+            )
+        } else {
+            scene
+                .routes
+                .guard_runner_reattached(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        };
+        guard
+            .expect("a route for its runner")
+            .commit_while_it_runs(4, |session| {
+                if exits {
+                    scene.routes.stop_session(session);
+                }
+                said
+            })
+    };
+    for pools_own in [false, true] {
+        for (said, exits, kept, live) in [
+            (Some(true), false, Ok(()), true),
+            (Some(true), true, Ok(()), false),
+            (Some(false), false, Err(NotKept::ItsProgramEnded), false),
+            (None, false, Err(NotKept::ItsHostDidNotSay), false),
+        ] {
+            let scene = Scene::new();
+            lock(&scene.pairing.runs).insert("job-1".to_owned(), one.to_path_buf());
+            let case = format!("its pool's own: {pools_own}, said {said:?}, exits: {exits}");
+
+            assert_eq!(put_back(&scene, pools_own, said, exits), kept, "{case}");
+            assert_eq!(scene.routes.is_live("job-1"), live, "made anew, {case}");
+
+            if live {
+                // Held already: judged again as it is put back again.
+                let ended = put_back(&scene, pools_own, Some(false), false);
+                assert_eq!(ended, Err(NotKept::ItsProgramEnded));
+                assert!(!scene.routes.is_live("job-1"), "held already, {case}");
+            }
+        }
+    }
+}
+
+/// #10230: a put-back chat's route that is not kept is said in the log, an ended program apart
+/// from a host that did not say, with the chat's number and nothing else of it.
+#[test]
+fn a_put_back_chats_route_not_kept_says_why_in_the_log() {
+    for (said, says) in [
+        (Some(false), "its host says its program has ended"),
+        (None, "its host did not say whether its program still runs"),
+    ] {
+        let scene = Scene::new();
+        let guard = scene
+            .routes
+            .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
+
+        let logged = logged(|| {
+            guard
+                .commit_while_it_runs(5, |_| said)
+                .expect_err("not kept");
+        });
+
+        assert!(logged.contains(" WARN "), "{logged}");
+        assert!(
+            logged.contains(&format!("chat 5, put back, keeps no forge route: {says}")),
+            "{logged}"
+        );
+        for private in ["chat-1", "run-1", "/p/one", "purlis-sentinel-"] {
+            assert!(!logged.contains(private), "{private}: {logged}");
+        }
+    }
+
+    // One that had no route has none to say it lost.
+    let scene = Scene::new();
+    let guard = scene
+        .routes
+        .guard_reattached("chat-1", "run-1", Path::new("/p/none"), None);
+    let logged = logged(|| {
+        guard.commit_while_it_runs(5, |_| None).expect_err("asked");
+    });
+    assert_eq!(logged, "");
+}
+
+/// What `f` logs on this thread, as the log's formatter writes it.
+fn logged(f: impl FnOnce()) -> String {
+    #[derive(Clone, Default)]
+    struct Kept(Arc<Mutex<Vec<u8>>>);
+    impl io::Write for Kept {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            lock(&self.0).extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let kept = Kept::default();
+    let writer = kept.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        // Another test's thread may have met the line first, with no subscriber, and cached it
+        // as never wanted (tokio-rs/tracing#2874).
+        tracing::callsite::rebuild_interest_cache();
+        f();
+    });
+    let logged = lock(&kept.0).clone();
+    String::from_utf8(logged).expect("text")
+}
+
 #[test]
 fn a_run_started_again_with_nothing_recorded_stops_its_old_route() {
     let scene = Scene::new();

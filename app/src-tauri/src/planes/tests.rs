@@ -2228,7 +2228,7 @@ fn the_question_names_each_project_with_something_to_put_back_and_what() {
 
 #[test]
 fn a_project_holding_only_settings_tabs_is_no_question() {
-    // #9996: a launch puts back no Settings tab, so a record holding only those has nothing to
+    // #9996: a launch puts back no tab of Settings, so a record holding only those has nothing to
     // ask about.
     let dir = tempfile::tempdir().expect("a directory");
     let root = a_plane(&dir.path().join("plane"));

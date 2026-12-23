@@ -22,7 +22,7 @@ export const SETTINGS = '[aria-label="Settings"][data-settings-cover]';
 export const SETTINGS_GROUPS = `${SETTINGS} nav[aria-label="Groups"]`;
 
 /**
- * **Settings' level switcher, and its levels by id** (#9999). A level's label names what it
+ * **Settings' level switcher, and its levels by id** (#9999). A level's name says what it
  * edits after the level ("Project purlis", "Workspace ide"), so a spec reads and picks a level by
  * its id, the radio's value, never by its words. The radios are asked for by their role: said
  * outright, or the native radio whose implicit role it is.
@@ -48,23 +48,41 @@ export async function levelShown(): Promise<LevelId | ""> {
   }, LEVEL_RADIOS) as Promise<LevelId | "">;
 }
 
-/** Presses the level `id` on the switcher, unless it is shown already. */
-export async function pickLevel(id: LevelId): Promise<void> {
-  await browser.execute(
+/**
+ * Presses the level `id` on the switcher, unless it is shown already. Whether it was there to
+ * press: `false` where the switcher has no such level, or has it turned off.
+ */
+export async function pickLevel(id: LevelId): Promise<boolean> {
+  return browser.execute(
     (radios: string, called: string) => {
       const radio = [...document.querySelectorAll<HTMLElement>(radios)].find(
         (one) =>
           (one instanceof HTMLInputElement ? one.value : one.getAttribute("value")) === called,
       );
-      if (radio === undefined) return;
+      if (radio === undefined) return false;
       const shown =
         (radio instanceof HTMLInputElement && radio.checked) ||
         radio.getAttribute("aria-checked") === "true";
-      if (!shown) radio.click();
+      if (shown) return true;
+      const off =
+        (radio instanceof HTMLInputElement && radio.disabled) ||
+        radio.getAttribute("aria-disabled") === "true";
+      if (!off) radio.click();
+      return !off;
     },
     LEVEL_RADIOS,
     id,
   );
+}
+
+/** {@link pickLevel}, said by the level's name where it cannot be pressed (#10087): a wait for one
+ *  of its groups would only time out, and blame the group. */
+export async function toLevel(id: LevelId): Promise<void> {
+  await browser.waitUntil(() => pickLevel(id), {
+    timeout: 20_000,
+    interval: 250,
+    timeoutMsg: `Settings has no level ${id} to press`,
+  });
 }
 
 /**
@@ -198,7 +216,7 @@ export async function pressCommandComma(label?: string): Promise<void> {
  * `page` where the old list said `true` (#2930).
  */
 export async function settingsAt(level: LevelId, group: string): Promise<void> {
-  await pickLevel(level);
+  await toLevel(level);
   await browser.waitUntil(
     async () =>
       browser.execute((called: string) => {

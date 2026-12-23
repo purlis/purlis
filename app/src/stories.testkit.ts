@@ -644,7 +644,7 @@ export function advance(ms: number): void {
 }
 
 /** A decorator that draws the root's text at `px` for its story, and puts back what it was. */
-const atText =
+export const atText =
   (px: number): Decorator =>
   (Story) =>
     createElement(ForItsStory, {

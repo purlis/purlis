@@ -274,7 +274,7 @@ describe("the window's tabs as the core holds them (#4751)", () => {
   });
 });
 
-describe("a Settings tab a record from before #10011 holds", () => {
+describe("a tab of Settings a record from before #10011 holds", () => {
   /** What a launch puts back: every chat, and every view but the ones gone with their launch. */
   const asALaunch: Reopening = {
     ...allBack,

@@ -1014,6 +1014,16 @@ pub trait SessionHost: Send + Sync {
     /// Whether a session's program is ready to be typed at. Refused for a session that is gone.
     fn readiness(&self, id: u32) -> Result<Readiness, String>;
 
+    /// **Whether chat `id`'s program still runs, as its host says it now** (#10201): what a
+    /// chat put back asks before its forge route is kept, since its program may have ended
+    /// before anything was waiting to hear it. `None` where the host could not say: the caller
+    /// keeps no route then either, but owes the chat a restart (#10230), since its program may
+    /// run on. A host in the window's own process reattaches no chat, and says nothing.
+    fn still_runs(&self, id: u32) -> Option<bool> {
+        let _ = id;
+        None
+    }
+
     /// A number no chat in this plane has had, taken now for a chat about to be started with
     /// it — for a caller that has to NAME the chat by its number before it starts: a handed-off
     /// chat with no task name is `<persona> <N>` (charter-app#258). Passed to [`Self::open`] as
@@ -1490,6 +1500,9 @@ pub(crate) mod pretend {
         seen: Arc<Seen>,
     }
 
+    /// What a test answers for whether a chat's program runs ([`Pretend::says_whether_it_runs`]).
+    type SaysWhetherItRuns = Box<dyn Fn(u32) -> Option<bool> + Send>;
+
     #[derive(Default)]
     struct Seen {
         /// The switch that stops every agent, where one was handed over: a start is refused
@@ -1624,6 +1637,9 @@ pub(crate) mod pretend {
         proof_held: Mutex<Option<Arc<std::sync::Barrier>>>,
         /// How many proofs it was asked for.
         proofs: AtomicU32,
+        /// What it says of whether a chat's program runs, where a test said
+        /// ([`Pretend::says_whether_it_runs`], #10230).
+        says_whether_it_runs: Mutex<Option<SaysWhetherItRuns>>,
         /// Why its programs have not ended, while a test says so ([`Pretend::program_still_runs`]).
         still_runs: Mutex<Option<String>>,
         /// The draining runner its link reaches, where a test said ([`Pretend::reaches`]).
@@ -1772,6 +1788,11 @@ pub(crate) mod pretend {
         /// A program of the project still runs on its runner from now on, or none.
         pub fn program_still_runs(&self, why: Option<&str>) {
             *lock(&self.seen.still_runs) = why.map(str::to_owned);
+        }
+
+        /// Asked whether a chat's program still runs, it answers what `says` does from now on.
+        pub fn says_whether_it_runs(&self, says: impl Fn(u32) -> Option<bool> + Send + 'static) {
+            *lock(&self.seen.says_whether_it_runs) = Some(Box::new(says));
         }
 
         /// Its link reaches the runner `runner` from now on.
@@ -2641,6 +2662,13 @@ pub(crate) mod pretend {
         }
         fn running(&self) -> Vec<u32> {
             lock(&self.seen.running).clone()
+        }
+        /// As a host that runs it: one of its programs not ended, or what a test says.
+        fn still_runs(&self, id: u32) -> Option<bool> {
+            if let Some(says) = lock(&self.seen.says_whether_it_runs).as_ref() {
+                return says(id);
+            }
+            Some(lock(&self.seen.running).contains(&id))
         }
         fn readiness(&self, id: u32) -> Result<Readiness, String> {
             self.here(id).map(|()| Readiness {

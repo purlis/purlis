@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! A plane's settings files, as the Settings tab reads, checks and writes them
+//! A plane's settings files, as Settings reads, checks and writes them
 //! (charter-app#252).
 //!
 //! Two files, and the difference between them is who sees it:
@@ -137,7 +137,7 @@ pub enum LayerText {
     /// No file, or one that cannot be read: it says nothing, and there is nothing to say about it.
     Nothing,
     /// A Local file git would carry, left out. `why` is [`profiles::ignore_check`]'s sentence,
-    /// which is also what the Settings tab says at the Project level about it ([`read`]).
+    /// which is also what Settings says at the Project level about it ([`read`]).
     /// `text` is what the file says, which no reader takes — only asks whether it said anything
     /// in its own table, so a group says the file was left out only where it would have decided
     /// something (charter-app#319).
@@ -187,10 +187,10 @@ impl LayerText {
 /// not read from it either.
 ///
 /// **Every reader of the two files reads them here**, and nowhere else, so a reader added later
-/// cannot forget the check. The Settings tab shows the file's text whatever this says,
+/// cannot forget the check. Settings shows the file's text whatever this says,
 /// with the check's sentence among its refusals ([`read`]), so what is not applied is said there
 /// with its fix. **And a reader keeps that sentence** ([`LayerText::LeftOut`], charter-app#319)
-/// when the file said something in its table: each group of a settings tab that shows what is in
+/// when the file said something in its table: each group of Settings that shows what is in
 /// force says it where the file would have decided something, so a value set in Local and not
 /// applied is never shown without its reason — in the same words, from the same check.
 ///
@@ -395,7 +395,7 @@ pub fn refusals(root: &Path, which: Which, text: &str) -> Vec<String> {
         .collect()
 }
 
-/// [`refusals`], each with the key it is about (#1292): what [`read`] gives the Settings tab.
+/// [`refusals`], each with the key it is about (#1292): what [`read`] gives Settings.
 pub fn standing(root: &Path, which: Which, text: &str) -> Vec<Refusal> {
     let mut out = keyed_read_refusals(root, which, text);
     out.extend(
@@ -596,7 +596,7 @@ fn chat_env_is_local(cfg: &toml::Table) -> Option<String> {
 }
 
 /// `[persona] default` naming no persona in this project (ST-1, #1225), as `[harness] default`'s
-/// is said: the Settings tab draws it as a picker over what is here, and a value set by hand that
+/// is said: Settings draws it as a picker over what is here, and a value set by hand that
 /// names nothing is shown with this. Charter already reads such a default as none
 /// ([`crate::active::plane_default_persona`]), and the alerts call it the front door.
 ///
@@ -1026,8 +1026,8 @@ fn not_written(which: Which, e: &std::io::Error) -> String {
     )
 }
 
-/// **Move the values at `paths` into `to`, out of the other file** (SE-18, V89d): what the
-/// Settings tab's "Shared / Only on this machine" choice does. Each value leaves the file it is
+/// **Move the values at `paths` into `to`, out of the other file** (SE-18, V89d): what
+/// Settings' "Shared / Only on this machine" choice does. Each value leaves the file it is
 /// in and is set in `to`, as it was written — a value `to` already held there is replaced, in
 /// place. A table the move empties goes with it.
 ///
