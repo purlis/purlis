@@ -284,7 +284,7 @@ describe("Signing a profile in on a pool's runner (#4042)", () => {
 
   it("keeps the sign-in when the runner's profiles are asked again meanwhile", async () => {
     const opened = await strip();
-    expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check sign-ins again" })).toBeNull();
 
     await askProfiles("builds");
 

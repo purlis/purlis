@@ -12,7 +12,7 @@
  *   whole pool (`standing`: a Notice that its key changed) over its tabs, so it is in sight on
  *   each, then the chosen tab.
  */
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { CircleAlert, CircleArrowUp, CircleCheck, Clock, Loader2 } from "lucide-react";
 import { CardButton } from "../ui/card/CardButton";
 import { PageTabs, type PageTab } from "../ui/tabs/PageTabs";
@@ -83,6 +83,8 @@ export function PoolDetail({
   tabs,
   tab,
   onTab,
+  landing,
+  onLanded,
   children,
 }: {
   name: string;
@@ -94,14 +96,24 @@ export function PoolDetail({
   tabs: readonly (PageTab & { id: PoolTabId })[];
   tab: PoolTabId;
   onTab: (tab: PoolTabId) => void;
+  /** The tab a Notice's button just showed. The button went with its panel, so the keyboard goes
+   *  to the tab, which is then heard (WCAG 2.4.3). */
+  landing?: PoolTabId | undefined;
+  onLanded?: () => void;
   /** The panel of the tab `id`. */
   children: (id: PoolTabId) => ReactNode;
 }) {
   const heading = useId();
   // A tab that went (its older runners did) leaves its pool on Overview.
   const shown = tabs.some((one) => one.id === tab) ? tab : "overview";
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (landing === undefined || landing !== shown) return;
+    root.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    onLanded?.();
+  }, [landing, shown, onLanded]);
   return (
-    <section className="pool-detail" aria-labelledby={heading}>
+    <section ref={root} className="pool-detail" aria-labelledby={heading}>
       <header className="pool-detail-head">
         <div>
           <h3 id={heading} className="ui-text-title">

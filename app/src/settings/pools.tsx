@@ -29,13 +29,16 @@ import {
   removePool,
   profilesHeld,
   putAwayChange,
+  runnerWorkOf,
   setPoolImageKind,
   setPoolWarmsOnOpen,
   forgetPool,
   dismissUnreachable,
   openSetupOf,
   startAddingAPool,
+  KEPT,
   useHeldRunners,
+  useKept,
   useNamedBy,
   usePools,
   useRunnerChange,
@@ -203,23 +206,30 @@ export function stateOf({
   version,
   profiles,
   change,
+  work,
   removing = false,
 }: {
   link: PoolLink | "asking" | undefined;
   version?: PoolVersion | undefined;
+  /** Its profiles as its runner last answered. */
   profiles?: ProfilesAsked | undefined;
   change?: PoolChange | undefined;
+  /** What Update runner, Replace the runner and Change runner came to ({@link runnerWorkOf}). */
+  work?: { runs: boolean; failed: string | undefined };
   removing?: boolean;
 }): PoolState {
   if (removing) return { tone: "run", says: "Removing…" };
-  if (underWay(change)) return { tone: "run", says: "Changing its runner…" };
+  if (underWay(change) || work?.runs === true) return { tone: "run", says: "Changing its runner…" };
   if (link === undefined || link === "asking") return { tone: "run", says: linkSaid(link) };
   if (link.state === "suspended") return { tone: "wait", says: linkSaid(link) };
   if (link.state !== "linked") return { tone: "bad", says: linkSaid(link) };
   if (change?.at.state === "failed") return { tone: "bad", says: "Change failed" };
+  if (work?.failed !== undefined) return { tone: "bad", says: work.failed };
   if (signedOut(profiles).length > 0) return { tone: "wait", says: "Sign-in needed" };
   if (holdsWork(version)) return { tone: "wait", says: "Holds work" };
   if (version?.newer === true) return { tone: "news", says: "Update available" };
+  if (typeof profiles === "object" && "trouble" in profiles)
+    return { tone: "wait", says: "Sign-ins not read" };
   return { tone: "ok", says: linkSaid(link) };
 }
 
@@ -618,40 +628,34 @@ export function PoolImageChoice({
   name,
   builds,
   change,
-  onSet,
+  asking,
+  onChange,
 }: {
   name: string;
   builds: boolean;
   /** The change of its runner that runs, or how the last one ended (#10241). */
   change?: PoolChange | undefined;
-  onSet: (kind: PoolImageKind) => Promise<string | undefined>;
+  /** A change was asked for, and has not begun yet. */
+  asking: boolean;
+  onChange: (kind: PoolImageKind) => void;
 }) {
   const now: PoolImageKind = builds ? "dev_lane" : "runner";
   const runs = underWay(change);
-  const [wanted, setWanted] = useState<PoolImageKind>((runs ? change?.kind : undefined) ?? now);
+  // The kind picked and not changed to yet: kept as the person looks at another tab or pool.
+  const [picked, pick] = useKept<PoolImageKind | undefined>(name, "image.picked", undefined);
+  const wanted = picked ?? (runs ? change?.kind : undefined) ?? now;
   // What the pool runs changed, here or in another window: the choice is what it runs now.
-  const [was, setWas] = useState(now);
-  if (was !== now) {
-    setWas(now);
-    setWanted(now);
-  }
-  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (picked === now) pick(undefined);
+  }, [picked, now, pick]);
   const changing = asking || runs;
-  const [refused, setRefused] = useState<string>();
-  const start = () => {
-    setAsking(true);
-    void onSet(wanted).then((why) => {
-      setAsking(false);
-      setRefused(why);
-    });
-  };
   return (
     <>
       <RadioGroup
         aria-label={`What pool ${name} runs`}
         value={wanted}
         isDisabled={changing}
-        onChange={(to) => setWanted(to === "dev_lane" ? "dev_lane" : "runner")}
+        onChange={(to) => pick(to === "dev_lane" ? "dev_lane" : "runner")}
       >
         <Radio value="runner" description="purlis's image, with git, gh and glab. About 0.5 GB.">
           Runs chats
@@ -670,28 +674,46 @@ export function PoolImageChoice({
             <Button
               variant="primary"
               aria-disabled={changing}
-              onPress={changing ? undefined : start}
+              onPress={changing ? undefined : () => onChange(wanted)}
             >
               {changing ? "Changing…" : "Change runner"}
             </Button>
           </ButtonRow>
         </>
       )}
-      {refused !== undefined && (
-        <Notice
-          cause={`pool-image-not-changed:${name}`}
-          tone="trouble"
-          onDismiss={() => setRefused(undefined)}
-        >
-          {`purlis couldn't change pool ${name}'s runner: ${refused}`}
-        </Notice>
-      )}
-      {change !== undefined && <RunnerChangeSaid name={name} change={change} />}
     </>
   );
 }
 
-/** What a pool's row says of the change of its runner that runs (#10241). */
+/** The tab whose Notice says a refused update or replacement. */
+const SAID_ON: ReadonlyMap<string, PoolTabId> = new Map<string, PoolTabId>([
+  ["Update failed", "overview"],
+  ["Replace failed", "settings"],
+]);
+
+/**
+ * **How a change of pool `name`'s runner ended, where nothing on screen says it**: on a pool that
+ * is not the one shown, or an update or a replacement refused while its own tab is not. `tab` is
+ * the shown pool's, or none for another pool.
+ */
+export function endedUnseen(
+  name: string,
+  {
+    change,
+    failed,
+    tab,
+  }: { change: PoolChange | undefined; failed: string | undefined; tab: PoolTabId | undefined },
+): string | undefined {
+  if (tab === undefined && change?.at.state === "done") return `Pool ${name}: Runner changed.`;
+  if (tab === undefined && change?.at.state === "failed") return `Pool ${name}: Change failed.`;
+  if (failed === undefined) return undefined;
+  const at = SAID_ON.get(failed);
+  // A refused change of image has its Notice over every tab of its pool.
+  if (tab !== undefined && (at === undefined || at === tab)) return undefined;
+  return `Pool ${name}: ${failed}.`;
+}
+
+/** What a pool says of the change of its runner that runs (#10241). */
 export function changeRunsSaid(name: string, { kind, at }: PoolChange): string {
   const image =
     kind === "dev_lane"
@@ -707,9 +729,18 @@ export function changeRunsSaid(name: string, { kind, at }: PoolChange): string {
 /**
  * **Where the change of a pool's runner has got to, and how it ended** (#10241): the image being
  * pulled, with its size, then the runner being made, then a Notice that it is done, or why it is
- * not, until the person puts it away.
+ * not, with Try again, until the person puts it away. It stands over the pool's tabs, so it is
+ * seen and heard from each.
  */
-function RunnerChangeSaid({ name, change }: { name: string; change: PoolChange }) {
+function RunnerChangeSaid({
+  name,
+  change,
+  onTryAgain,
+}: {
+  name: string;
+  change: PoolChange;
+  onTryAgain: () => void;
+}) {
   if (underWay(change))
     return (
       <div className="pool-change">
@@ -721,12 +752,34 @@ function RunnerChangeSaid({ name, change }: { name: string; change: PoolChange }
     );
   const putAway = () => putAwayChange(name, change.id);
   return change.at.state === "failed" ? (
-    <Notice cause={`pool-image-not-changed:${name}`} tone="trouble" onDismiss={putAway}>
-      {`purlis couldn't change pool ${name}'s runner: ${change.at.why}`}
-    </Notice>
+    <NotChangedNotice name={name} why={change.at.why} onTryAgain={onTryAgain} onDismiss={putAway} />
   ) : (
     <Notice cause={`pool-image-changed:${name}`} tone="news" onDismiss={putAway}>
       {`Pool ${name} now ${change.kind === "dev_lane" ? "runs chats and builds code" : "runs chats"}. New chats start on its new runner, where they ask you to sign in.`}
+    </Notice>
+  );
+}
+
+/** **A pool's runner was not changed**: why, and Try again. */
+function NotChangedNotice({
+  name,
+  why,
+  onTryAgain,
+  onDismiss,
+}: {
+  name: string;
+  why: string;
+  onTryAgain: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <Notice
+      cause={`pool-image-not-changed:${name}`}
+      tone="trouble"
+      fixes={[{ label: "Try again", onPress: onTryAgain }]}
+      onDismiss={onDismiss}
+    >
+      {`purlis couldn't change pool ${name}'s runner: ${why}`}
     </Notice>
   );
 }
@@ -852,6 +905,9 @@ function SignedOutNotice({
   );
 }
 
+/** A change of a pool's image that purlis refused to begin: to which, and why. */
+type ImageRefused = { kind: PoolImageKind; why: string };
+
 function PoolEntry({
   pool,
   link,
@@ -903,6 +959,27 @@ function PoolEntry({
 }) {
   const owed = owedSaid(version, useNow());
   const [refused, setRefused] = useState<string>();
+  // The tab a Notice's button showed, for the keyboard to land on.
+  const [landing, land] = useState<PoolTabId>();
+  const show = (to: PoolTabId) => {
+    land(to);
+    onTab(to);
+  };
+  const [askingImage, setAskingImage] = useKept(pool.name, "image.asking", false);
+  const [imageRefused, setImageRefused] = useKept<ImageRefused | undefined>(
+    pool.name,
+    KEPT.imageRefused,
+    undefined,
+  );
+  const changeImage = (kind: PoolImageKind) => {
+    setAskingImage(true);
+    setImageRefused(undefined);
+    void setPoolImageKind(pool.name, kind).then((why) => {
+      setAskingImage(false);
+      setImageRefused(why === undefined ? undefined : { kind, why });
+    });
+  };
+  const signInDraft = useKept<boolean | undefined>(pool.name, "who.draft", undefined);
   /** Who can sign in to its other machine (#6271): what lets its runner receive saved logins. */
   const answer = (owned: boolean) =>
     markRemotePoolOwned(pool.name, owned, pool.pin ?? "").then(setRefused);
@@ -917,7 +994,6 @@ function PoolEntry({
   const out = signedOut(asked);
   const overview = () => (
     <>
-      {change !== undefined && <RunnerChangeSaid name={pool.name} change={change} />}
       {pool.unfinished === true && (
         <p className="ui-setting-help ui-text-secondary">
           {`Its setup isn't finished: no chat has started on ${pool.name} yet.`}
@@ -929,12 +1005,12 @@ function PoolEntry({
         plane={plane}
         changing={underWay(change)}
       />
-      <SignedOutNotice pool={pool.name} names={out} onShow={() => onTab("profiles")} />
+      <SignedOutNotice pool={pool.name} names={out} onShow={() => show("profiles")} />
       {holdsWork(version) && (
         <Notice
           cause={`pool-holds-work:${pool.name}`}
           tone="attention"
-          fixes={[{ label: "Show older runners", onPress: () => onTab("older") }]}
+          fixes={[{ label: "Show older runners", onPress: () => show("older") }]}
         >
           {`An older runner of pool ${pool.name} holds work that is only there.`}
         </Notice>
@@ -960,7 +1036,6 @@ function PoolEntry({
           </Fact>
         )}
         <Fact label="Resources">{resourcesSaid(pool)}</Fact>
-        <Fact label="Machine">{machine ?? "This machine"}</Fact>
         <Fact label="Suspends">{suspendSaid(pool, version)}</Fact>
       </Facts>
       {said !== undefined && <p className="ui-setting-help ui-text-secondary">{said}</p>}
@@ -975,7 +1050,8 @@ function PoolEntry({
             name={pool.name}
             builds={builds}
             change={change}
-            onSet={(kind) => setPoolImageKind(pool.name, kind)}
+            asking={askingImage}
+            onChange={changeImage}
           />
         </PoolGroup>
       )}
@@ -987,7 +1063,8 @@ function PoolEntry({
           over={pool.over === "tls" ? "tls" : "ssh"}
           onSave={answer}
           forgetsLoginsOf={pool.name}
-          onARow
+          inSettings
+          draft={signInDraft}
         />
       )}
       {/* A pool over SSH opens its connection as a project that uses it opens (#7866). */}
@@ -1038,6 +1115,8 @@ function PoolEntry({
       tabs={tabsOf(out.length, older > 0 || olderLines.length > 0 ? older : undefined)}
       tab={tab}
       onTab={onTab}
+      landing={landing}
+      onLanded={() => land(undefined)}
       actions={
         // A pool's own setup, each step as it stands (#4491): never reached from Add (#6256). One
         // no chat has started on yet is offered to finish, beside Add pool (#9925).
@@ -1086,6 +1165,22 @@ function PoolEntry({
           )}
           {typeof link === "object" && link.state === "on_another_engine" && (
             <p className="ui-setting-help ui-text-secondary">{anotherEngineSaid(pool.name)}</p>
+          )}
+          {imageRefused !== undefined ? (
+            <NotChangedNotice
+              name={pool.name}
+              why={imageRefused.why}
+              onTryAgain={() => changeImage(imageRefused.kind)}
+              onDismiss={() => setImageRefused(undefined)}
+            />
+          ) : (
+            change !== undefined && (
+              <RunnerChangeSaid
+                name={pool.name}
+                change={change}
+                onTryAgain={() => changeImage(change.kind)}
+              />
+            )
           )}
           {remade !== undefined && <p className="ui-setting-help ui-text-secondary">{remade}</p>}
           {/* Its Notice says why already, where its machine didn't answer a Remove. */}
@@ -1162,12 +1257,14 @@ export function NewerRunnerNotice({
   changing?: boolean;
 }) {
   const [asking, setAsking] = useState(false);
-  const [updating, setUpdating] = useState(false);
-  const [refused, setRefused] = useState<string>();
+  // Kept for the pool, so how it ended is said whatever the person looked at meanwhile.
+  const [updating, setUpdating] = useKept(name, KEPT.updating, false);
+  const [refused, setRefused] = useKept<string | undefined>(name, KEPT.updateRefused, undefined);
   if (version?.newer !== true) return null;
   const update = () => {
     setAsking(false);
     setUpdating(true);
+    setRefused(undefined);
     void moveRunnerToThisVersion(name, plane).then((why) => {
       setUpdating(false);
       setRefused(why);
@@ -1181,6 +1278,7 @@ export function NewerRunnerNotice({
         fixes={[
           { label: "Update runner…", onPress: () => setAsking(true), busy: updating || changing },
         ]}
+        onDismiss={refused === undefined ? undefined : () => setRefused(undefined)}
       >
         {refused === undefined
           ? `A newer runner image, of purlis ${version.desktop}, is available. Pool ${name}'s runner still works with this version, so it keeps its sign-ins. Update runner starts new chats on a runner of ${version.desktop}, where they ask you to sign in until the chats running now end.`
@@ -1344,9 +1442,17 @@ function ClusterPoolEntry({
   const said = useId();
   const [refused, setRefused] = useState<string | undefined>();
   const out = pool.owned ? signedOut(asked) : [];
+  const [landing, land] = useState<PoolTabId>();
   const overview = () => (
     <>
-      <SignedOutNotice pool={pool.name} names={out} onShow={() => onTab("profiles")} />
+      <SignedOutNotice
+        pool={pool.name}
+        names={out}
+        onShow={() => {
+          land("profiles");
+          onTab("profiles");
+        }}
+      />
       <Facts aria-label={`About pool ${pool.name}`}>
         <Fact label="Link">{linkSaid(link)}</Fact>
         <Fact label="Runner">Set by the cluster</Fact>
@@ -1393,6 +1499,8 @@ function ClusterPoolEntry({
       tabs={tabsOf(out.length)}
       tab={tab}
       onTab={onTab}
+      landing={landing}
+      onLanded={() => land(undefined)}
       standing={
         <>
           <KeyChangedNotice name={pool.name} link={link} removing={removing} onRemove={onAsk} />
@@ -1566,8 +1674,9 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                           stateOf({
                             link: now.links[pool.name],
                             version: now.versions[pool.name],
-                            profiles: now.profiles[pool.name],
+                            profiles: now.answered[pool.name],
                             change,
+                            work: runnerWorkOf(now, pool.name),
                             removing: now.removing === pool.name,
                           })
                         }
@@ -1581,7 +1690,8 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                         name={pool.name}
                         state={stateOf({
                           link: now.links[pool.name],
-                          profiles: pool.owned ? now.profiles[pool.name] : undefined,
+                          profiles: pool.owned ? now.answered[pool.name] : undefined,
+                          work: runnerWorkOf(now, pool.name),
                           removing: now.removing === pool.name,
                         })}
                         current={pool.name === shownPool}
@@ -1598,7 +1708,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                     link={now.links[docker.name]}
                     version={now.versions[docker.name]}
                     change={changeShown(docker, now.putAway)}
-                    asked={now.profiles[docker.name]}
+                    asked={now.answered[docker.name]}
                     removing={now.removing === docker.name}
                     remaking={now.remaking === docker.name}
                     remade={now.remade[docker.name]}
@@ -1619,7 +1729,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                       key={cluster.name}
                       pool={cluster}
                       link={now.links[cluster.name]}
-                      asked={now.profiles[cluster.name]}
+                      asked={now.answered[cluster.name]}
                       removing={now.removing === cluster.name}
                       tab={tab}
                       onTab={setTab}
@@ -1631,6 +1741,20 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                 )}
               </PoolsBeside>
             ))}
+          {/* How a runner's change ended where no Notice of it is on screen, heard (#10265). */}
+          <p className="sr-only" role="status">
+            {now.read.state === "read" &&
+              now.read.shown.pools
+                .map((pool) =>
+                  endedUnseen(pool.name, {
+                    change: changeShown(pool, now.putAway),
+                    failed: runnerWorkOf(now, pool.name).failed,
+                    tab: pool.name === shownPool ? tab : undefined,
+                  }),
+                )
+                .filter((said) => said !== undefined)
+                .join(" ")}
+          </p>
           {asking !== undefined && (
             <RemovePool
               name={asking}

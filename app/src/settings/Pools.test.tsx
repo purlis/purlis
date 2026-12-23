@@ -22,7 +22,14 @@ import { doneWithTheAddedPool, stopAddingAPool, usePools } from "../pools";
 import { forgetThisLaunch } from "../regions";
 import { SettingGroup, SettingRow } from "./components";
 import type { LiveSetting } from "./groups";
-import { memorySaid, olderRunners, owedSaid, poolsGroup as thePoolsGroup, stateOf } from "./pools";
+import {
+  endedUnseen,
+  memorySaid,
+  olderRunners,
+  owedSaid,
+  poolsGroup as thePoolsGroup,
+  stateOf,
+} from "./pools";
 import { GLOBAL } from "../windowprefs";
 import { findGrid } from "../ui/table/table.testkit";
 
@@ -96,6 +103,8 @@ let despiteChecks: boolean[] = [];
 /** What Remove answers, where a test says: a `throw`n refusal or a PoolRemoval. */
 let removeCame: { refused: string } | PoolRemoval | undefined;
 let forgotten: unknown[];
+/** What Update runner comes to, where a test holds it back (#10265). */
+let moving: Promise<unknown> | undefined;
 /** Every command the window sent, in order (#6271). */
 let calls: { cmd: string; args: unknown }[];
 
@@ -154,6 +163,7 @@ beforeEach(() => {
   despiteChecks = [];
   removeCame = undefined;
   forgotten = [];
+  moving = undefined;
   mockIPC(
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -218,6 +228,7 @@ beforeEach(() => {
         );
         return null;
       }
+      if (cmd === "pool_setup_move_runner" && moving !== undefined) return moving;
       if (cmd === "docker_pool_link") return link;
       if (cmd === "docker_pool_make_again") {
         madeAgain.push(a.name as string);
@@ -453,9 +464,63 @@ describe("You › This machine › Pools", () => {
       "1 signed out",
     );
     await userEvent.click(within(group).getByRole("button", { name: "Show profiles" }));
+    // The button went with its panel: the keyboard is on the tab it showed (WCAG 2.4.3).
+    await waitFor(() => expect(within(group).getByRole("tab", { name: "Profiles" })).toHaveFocus());
     expect(
       await within(group).findByRole("button", { name: "Sign in: work on pool builds" }),
     ).toBeInTheDocument();
+  });
+
+  it("says an update was refused, whichever tab or pool was looked at meanwhile (#10265)", async () => {
+    pools = [a_pool("builds"), a_pool("tests")];
+    chosen = ["claude"];
+    version = { ...version, newer: true };
+    const update = async (group: HTMLElement) => {
+      let refuse: (why: string) => void = () => undefined;
+      moving = new Promise((_, reject) => (refuse = reject));
+      await userEvent.click(await within(group).findByRole("button", { name: "Update runner…" }));
+      const asked = await screen.findByRole("alertdialog");
+      await userEvent.click(within(asked).getByRole("button", { name: "Replace the runner" }));
+      return refuse;
+    };
+    const group = await poolsPage();
+
+    const refuse = await update(group);
+    await openTab(group, "Profiles");
+    expect(inTheList(group, "builds")).toHaveAccessibleDescription("Changing its runner…");
+    refuse("no space left on device");
+    await waitFor(() =>
+      expect(inTheList(group, "builds")).toHaveAccessibleDescription("Update failed"),
+    );
+    expect(within(group).getByText("Pool builds: Update failed.")).toBeInTheDocument();
+    await userEvent.click(within(group).getByRole("tab", { name: "Overview" }));
+    expect(
+      within(group).getByText("purlis couldn't update pool builds's runner: no space left on device"),
+    ).toBeInTheDocument();
+
+    const again = await update(group);
+    await userEvent.click(inTheList(group, "tests"));
+    again("Docker did not answer.");
+    await waitFor(() =>
+      expect(inTheList(group, "builds")).toHaveAccessibleDescription("Update failed"),
+    );
+    await userEvent.click(inTheList(group, "builds"));
+    expect(
+      within(group).getByText("purlis couldn't update pool builds's runner: Docker did not answer."),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a choice not saved yet as another tab is looked at (#10265)", async () => {
+    pools = [a_pool("builds")];
+    const group = await poolsPage();
+    await openTab(group, "Settings");
+    await userEvent.click(
+      await within(group).findByRole("radio", { name: "Runs chats and builds code" }),
+    );
+    await userEvent.click(within(group).getByRole("tab", { name: "Overview" }));
+    await openTab(group, "Settings");
+    expect(within(group).getByRole("radio", { name: "Runs chats and builds code" })).toBeChecked();
+    expect(within(group).getByRole("button", { name: "Change runner" })).toBeInTheDocument();
   });
 
   it("says an older runner holds work, and lists it folded under its count (#10240)", async () => {
@@ -467,6 +532,9 @@ describe("You › This machine › Pools", () => {
       expect(inTheList(group, "builds")).toHaveAccessibleDescription("Holds work"),
     );
     await userEvent.click(within(group).getByRole("button", { name: "Show older runners" }));
+    await waitFor(() =>
+      expect(within(group).getByRole("tab", { name: "Older runners" })).toHaveFocus(),
+    );
     expect(
       await within(group).findByText(/purlis can't bring 2 items back on its own/),
     ).toHaveTextContent(/Let it go in Devices removes only that runner, and deletes the work/);
@@ -1743,12 +1811,19 @@ describe("A cluster pool (#3292)", () => {
     expect(said).toHaveTextContent(
       "purlis couldn't change pool build-box's runner: Docker did not answer.",
     );
+    await userEvent.click(within(said).getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "set_docker_pool_image_kind",
+        args: { name: "build-box", kind: "dev_lane" },
+      }),
+    );
     await userEvent.click(within(said).getByRole("button", { name: /Dismiss/ }));
     await waitFor(() =>
       expect(group.querySelector('[data-cause="pool-image-not-changed:build-box"]')).toBeNull(),
     );
     await openTab(group, "Settings");
-    expect(within(group).getByRole("radio", { name: "Runs chats" })).toBeChecked();
+    expect(within(group).getByRole("radio", { name: "Runs chats and builds code" })).toBeChecked();
   });
 
   it("over SSH connects when a project opens until the person turns it off (#7866)", async () => {
@@ -2088,6 +2163,35 @@ describe("a pool's line in the list", () => {
     expect(stateOf({ link: LINKED, version: at({ newer: true }) }).says).toBe("Update available");
     expect(stateOf({ link: LINKED, version: at({}) })).toEqual({ tone: "ok", says: "Linked" });
     expect(stateOf({ link: "asking" }).says).toBe("Asking its runner…");
+  });
+
+  it("says an update or a replacement that runs, or was refused, before a sign-in", () => {
+    const all = { link: LINKED, version: at({ newer: true }), profiles: out };
+    expect(stateOf({ ...all, work: { runs: true, failed: undefined } }).says).toBe(
+      "Changing its runner…",
+    );
+    expect(stateOf({ ...all, work: { runs: false, failed: "Update failed" } }).says).toBe(
+      "Update failed",
+    );
+  });
+
+  it("says its sign-ins could not be read, where nothing else is needed", () => {
+    const profiles = { trouble: "The runner did not answer." };
+    expect(stateOf({ link: LINKED, version: at({}), profiles }).says).toBe("Sign-ins not read");
+    expect(stateOf({ link: LINKED, version: at({ newer: true }), profiles }).says).toBe(
+      "Update available",
+    );
+  });
+
+  it("is heard how a change ended only where no Notice of it is on screen", () => {
+    const failed = { id: 1, kind: "runner" as const, at: { state: "failed" as const, why: "no" } };
+    const said = (tab: "overview" | "settings" | undefined, work?: string) =>
+      endedUnseen("a", { change: work === undefined ? failed : undefined, failed: work, tab });
+    expect(said(undefined)).toBe("Pool a: Change failed.");
+    expect(said("settings")).toBeUndefined();
+    expect(said("overview", "Update failed")).toBeUndefined();
+    expect(said("settings", "Update failed")).toBe("Pool a: Update failed.");
+    expect(said("overview", "Replace failed")).toBe("Pool a: Replace failed.");
   });
 
   it("counts an older runner once, however it is said of", () => {

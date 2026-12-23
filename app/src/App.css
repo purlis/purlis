@@ -8109,7 +8109,7 @@ nav.piece-files-head {
   padding-block-start: var(--space-6);
 }
 
-/* A button of the panel's own (Ask again) is as wide as its words. */
+/* A button of the panel's own (Check sign-ins again) is as wide as its words. */
 .pool-detail-panel > button {
   justify-self: start;
 }

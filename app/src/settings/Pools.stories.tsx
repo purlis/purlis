@@ -330,6 +330,31 @@ export const SeveralPools: Story = {
   },
 };
 
+/** **Several pools where the page is narrow** (#10265): the list stands over the pool shown. */
+export const SeveralPoolsNarrow: Story = {
+  parameters: SeveralPools.parameters,
+  decorators: [
+    (Drawn) => (
+      <div style={{ inlineSize: "28rem" }}>
+        <Drawn />
+      </div>
+    ),
+  ],
+  play: async ({ canvas }) => {
+    const { group, detail } = await thePool(canvas, "builds");
+    const list = within(group).getByRole("navigation", { name: "Your pools" });
+    await within(list).findByText("Update available");
+    await within(list).findByText("Sign-in needed");
+    await within(list).findByText("Suspended");
+    await expect(list.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      detail.getBoundingClientRect().top + 1,
+    );
+    const overview = within(detail).getByRole("tab", { name: "Overview" });
+    await tabInto(() => overview);
+    expectFocusInSight();
+  },
+};
+
 /** The runner of pool `builds` being changed to the image that builds code (#10241). */
 const changing = (id: number, at: PoolChange["at"]): PoolRow => ({
   ...BUILDS,
@@ -415,6 +440,11 @@ export const OlderRunnerHoldsWork: Story = {
     show.focus();
     await untilFocused(() => show, "the Notice's Show older runners");
     await userEvent.keyboard("{Enter}");
+    // The button went with its panel: the keyboard is on the tab it showed.
+    await untilFocused(
+      () => within(detail).getByRole("tab", { name: "Older runners" }),
+      "Show older runners leaves the keyboard on its tab",
+    );
     const held = await within(detail).findByRole("button", { name: "What it holds: 3 items" });
     await expect(held).toHaveAttribute("aria-expanded", "false");
     await tabInto(() => held);
