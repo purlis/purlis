@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798020220991,
+  "lastUpdate": 1798031275780,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84588,6 +84588,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8122425,
             "unit": "ms",
             "extra": "median of 5 runs: 100.331, 101.440, 101.812, 103.077, 104.009 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e3d7b400cddf92beeb7f2d26fd20100cba45827f",
+          "message": "Where chats run is one interface, and the Docker and cluster pools go through it (#10264) (#10303)\n\nThe work of #10280, up to its lane's 75431b207e, on today's main, with its last fix: the conformance test holds the project on the runner before it starts a chat, as every other start does.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAH5R0FZW3F9P2XCTJ53V1WA\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T12:19:03Z",
+          "tree_id": "9641278a067e4258052eb4d8ea1e63c2008cdc74",
+          "url": "https://github.com/purlis/purlis/commit/e3d7b400cddf92beeb7f2d26fd20100cba45827f"
+        },
+        "date": 1798031257016,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7208605,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.708, 0.712, 0.721, 0.731, 0.747 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.466513499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.424, 16.452, 16.467, 16.484, 16.508 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.971553,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.034, 101.552, 101.972, 102.136, 102.315 ms"
           }
         ]
       }
