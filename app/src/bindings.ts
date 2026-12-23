@@ -4965,7 +4965,14 @@ export const commands = {
 	 *  left unfinished; a pool such a setup made is offered on its own row in Pools. Answers the
 	 *  setup it replaced, where anything was chosen in one, and tells every window (#9952).
 	 */
-	poolSetupAdd: () => typedError<PoolSetupLeft | null, string>(__TAURI_INVOKE("pool_setup_add")),
+	poolSetupAdd: () => typedError<{
+	/**  The pool it was on. None where it had made none, so nothing of it is kept. */
+	pool: string | null,
+	/**  The name typed for a pool not made. */
+	name: string | null,
+	/**  The kind chosen on Where: `docker`, `cluster` or `remote-docker`. */
+	kind: string | null,
+} | null, string>(__TAURI_INVOKE("pool_setup_add")),
 	/**
 	 *  **The command that does what the Pool step's button would do with `adding`**: See what this
 	 *  does, from the value the button sends (Q30). It reads nothing and changes nothing.
