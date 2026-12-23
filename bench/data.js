@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798045441031,
+  "lastUpdate": 1798045598439,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84840,6 +84840,48 @@ window.BENCHMARK_DATA = {
             "value": 102.078496,
             "unit": "ms",
             "extra": "median of 5 runs: 101.173, 101.618, 102.078, 102.587, 102.915 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "289ce1bd1b71395b2697645c03d1704e2468977b",
+          "message": "Add a pool says which setup it replaced, here and in other windows, and Pools hear a pool gain its proof (#9952) (#10292)\n\n* Add a pool says which setup it replaced, here and in other windows, and Pools hear a pool gain its proof (#9952)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFAJ1BW4WTXPZQTCFZ223PT\nPurlis-Persona: steward\n\n* Bindings regenerated for the setup Add replaced (#9952)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFAJ1BW4WTXPZQTCFZ223PT\nPurlis-Persona: steward\n\n* Add a pool tells the windows once the machine picked is on file, and only an open Pool setup keeps the notice (#9952)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFAJ1BW4WTXPZQTCFZ223PT\nPurlis-Persona: steward\n\n* Pictures of what Pool setup says about the setup Add replaced, in Chromium and WebKit (#9952)\n\nDrawn by the pull request's stories run 51349031690.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFAJ1BW4WTXPZQTCFZ223PT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T16:20:38Z",
+          "tree_id": "1cf99d142edf98e204bc95c59eaa95fd38348e14",
+          "url": "https://github.com/purlis/purlis/commit/289ce1bd1b71395b2697645c03d1704e2468977b"
+        },
+        "date": 1798045578232,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7063124999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.701, 0.702, 0.706, 0.708, 0.735 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.587591500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.240, 16.389, 16.588, 16.669, 16.780 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.87384349999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.580, 101.673, 101.874, 102.635, 103.381 ms"
           }
         ]
       }
