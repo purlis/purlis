@@ -735,9 +735,14 @@ pub(crate) fn reporting_on(
     if let Some(served) = served {
         reporting = reporting.serving_compile_cache(served);
     }
-    // In place of the compiled rules, not after them: a read-here folder takes some of them out.
-    let rules = reporting.deny.iter().map(|rule| serde_json::json!(rule));
-    drop(deny.splice(..compiled.deny.len(), rules));
+    // The compiled rules it kept go in place of all of them, since a read-here folder takes some
+    // out; the ones it added follow the operator's.
+    let led: std::collections::HashSet<&String> = compiled.deny.iter().collect();
+    let (kept, added): (Vec<_>, Vec<_>) =
+        reporting.deny.iter().partition(|rule| led.contains(rule));
+    let words = |rule: &String| serde_json::json!(rule);
+    drop(deny.splice(..compiled.deny.len(), kept.into_iter().map(words)));
+    deny.extend(added.into_iter().map(words));
     settings["sandbox"] = reporting.sandbox;
     armed[at] = settings.to_string();
     Ok(armed)
