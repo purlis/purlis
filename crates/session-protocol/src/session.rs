@@ -846,9 +846,23 @@ use crate::view::{Limits, Views};
 /// ([`crate::phones::PhoneReads::Conversation`], [`READS_CONVERSATIONS`]), which answers with the
 /// page masked. A window before 1.123 is never pushed one, and the phone is told to open the
 /// conversation on the computer.
+///
+/// 1.124 has a chat's terminal screen shown to a phone as masked text (#9918, ADR 0139): the host
+/// pushes the watch to a window's link of 1.124 or later that holds the chat's project
+/// ([`Pushed::WatchForAPhone`], [`SHOWS_SCREENS`]), which answers with a whole masked screen now
+/// and each time it moves ([`Command::PhoneScreen`]), and the host says when the phone watches no
+/// more ([`Pushed::UnwatchForAPhone`]). A page of the terminal's history is a read
+/// ([`crate::phones::PhoneReads::History`]). A window before 1.124 is pushed neither, and the
+/// phone is told to open the screen on the computer.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 123,
+    minor: 124,
+};
+
+/// The version whose window shows a phone a chat's terminal screen (#9918).
+pub const SHOWS_SCREENS: Version = Version {
+    major: 1,
+    minor: 124,
 };
 
 /// The version whose window answers a phone's read of a chat's conversation (#10104).
@@ -1417,6 +1431,9 @@ pub const OUT_OF_TIME: &str = "out_of_time";
 /// the commits it names ([`RefusalData::oids`]). The one refusal a send made again whole mends.
 pub const MISSING_BASE: &str = "missing_base";
 
+/// No phone watches the screen a window shows any more ([`Command::PhoneScreen`], 1.124, #9918).
+pub const NOT_WATCHED: &str = "not_watched";
+
 /// A relaying host's link to the other host is down, and it is linking again (1.109, #9345):
 /// nothing was sent on. A link that stopped is [`LINK_STOPPED`].
 pub const NOT_LINKED: &str = "not_linked";
@@ -1489,6 +1506,7 @@ pub const REFUSALS: &[&str] = &[
     BUSY,
     OVER_SIZE,
     WRONG_OFFSET,
+    NOT_WATCHED,
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
@@ -1555,6 +1573,13 @@ pub enum Command {
     PhoneRead {
         question: u64,
         read: crate::phones::PhoneRead,
+    },
+    /// **The screen a phone watches, as the window shows it now** ([`Pushed::WatchForAPhone`],
+    /// 1.124, #9918): in place of the one before. Answered [`Answer::Done`], or refused with
+    /// [`NOT_WATCHED`] where no phone watches it any more, so the window shows it no longer.
+    PhoneScreen {
+        watch: u64,
+        screen: crate::phones::PhoneScreen,
     },
     /// **The window kept, or could not keep, the phone's mark the host handed it** as `question`
     /// ([`Pushed::MarkForAPhone`], 1.120, #9757): [`AskOutcome::Done`] once it is in the project's
@@ -4315,6 +4340,15 @@ pub enum Pushed {
     /// project, which masks it and answers ([`Command::PhoneRead`]). This machine's own host's
     /// word alone, as [`Pushed::CarryAnswer`] is.
     ReadForAPhone(crate::phones::ReadForAPhone),
+    /// **Show a phone this chat's screen** (1.124, #9918): pushed to a window's link that holds
+    /// the chat's project, which masks it and sends it as it moves ([`Command::PhoneScreen`]).
+    /// This machine's own host's word alone, as [`Pushed::CarryAnswer`] is.
+    WatchForAPhone(crate::phones::WatchForAPhone),
+    /// **No phone watches `watch` any more** (1.124, #9918): pushed to the link the watch was. As
+    /// [`Pushed::WatchForAPhone`], this machine's own host's word alone.
+    UnwatchForAPhone {
+        watch: u64,
+    },
     /// **Keep this mark a phone made** (1.120, #9757): pushed to a window's link that holds the
     /// ask's project, which notes it in the project's seen or snooze record and says so
     /// ([`Command::PhoneMarked`]). This machine's own host's word alone, as
@@ -4476,6 +4510,7 @@ wire_words!(Command {
     MessageDelivered => "message_delivered",
     PhoneSummary => "phone_summary",
     PhoneRead => "phone_read",
+    PhoneScreen => "phone_screen",
     PhoneMarked => "phone_marked",
     FollowAsks => "follow_asks",
     Phones => "phones",
@@ -4583,6 +4618,7 @@ impl Command {
             | Command::MessageDelivered { .. }
             | Command::PhoneSummary { .. }
             | Command::PhoneRead { .. }
+            | Command::PhoneScreen { .. }
             | Command::PhoneMarked { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
             Command::SetRoute { .. }
@@ -4699,6 +4735,8 @@ impl Pushed {
             Pushed::CarryAnswer(_)
             | Pushed::DeliverMessage(_)
             | Pushed::ReadForAPhone(_)
+            | Pushed::WatchForAPhone(_)
+            | Pushed::UnwatchForAPhone { .. }
             | Pushed::MarkForAPhone(_) => Some(Power::HoldAsks),
             Pushed::PhonesChanged {} | Pushed::AtAPhone { .. } => Some(Power::Phones),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
@@ -4790,6 +4828,8 @@ wire_words!(Pushed {
     CarryAnswer => "carry_answer",
     DeliverMessage => "deliver_message",
     ReadForAPhone => "read_for_a_phone",
+    WatchForAPhone => "watch_for_a_phone",
+    UnwatchForAPhone => "unwatch_for_a_phone",
     MarkForAPhone => "mark_for_a_phone",
     PhonesChanged => "phones_changed",
     AtAPhone => "at_a_phone",
@@ -5229,6 +5269,8 @@ impl Lane {
             // Nor the read a phone waits on (1.119), nor its mark (1.120).
             | Command::PhoneRead { .. }
             | Command::PhoneMarked { .. }
+            // Nor the screen a phone watches (1.124).
+            | Command::PhoneScreen { .. }
             // A read, and what waits for no other command (1.116).
             | Command::Phones
             | Command::RemovePhone { .. }
@@ -5905,6 +5947,15 @@ impl Client {
         read: crate::phones::PhoneRead,
     ) -> Result<(), CallError> {
         self.done(Command::PhoneRead { question, read }).await
+    }
+
+    /// **Shows the phone that watches `watch` its chat's screen**, as it is now (1.124, #9918).
+    pub async fn phone_screen(
+        &self,
+        watch: u64,
+        screen: crate::phones::PhoneScreen,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneScreen { watch, screen }).await
     }
 
     /// **Says how the phone's mark the host handed this window ended** as `question` (1.120,
@@ -7102,6 +7153,8 @@ impl Subscribed {
                 | Pushed::CarryAnswer(_)
                 | Pushed::DeliverMessage(_)
                 | Pushed::ReadForAPhone(_)
+                | Pushed::WatchForAPhone(_)
+                | Pushed::UnwatchForAPhone { .. }
                 | Pushed::MarkForAPhone(_)
                 | Pushed::PhonesChanged {}
                 | Pushed::AtAPhone { .. } => {}

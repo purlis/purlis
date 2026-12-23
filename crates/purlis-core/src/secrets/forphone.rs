@@ -4,7 +4,8 @@
 //! **What a paired phone may be shown of a chat's words** (#9913, ADR 0135 §2): a chat's report
 //! and what its branch changed, each with every value this process read from a vault
 //! ([`super::seen`]) and every credential-shaped stretch ([`crate::secretshape`]) masked, or
-//! nothing at all.
+//! nothing at all. A value or a credential spelled in percent-encoding or HTML character
+//! references is masked too (`spelled`), and a private key's whole block (`keys`).
 //!
 //! **Only of a chat whose every secret this process saw** ([`may_read`]): one it started itself
 //! since it began, without bringing back a conversation an earlier run held, in a sandbox it
@@ -25,6 +26,10 @@
 //! is taken out before the masks look, so none can part a value from its mask.
 
 use std::ops::Range;
+
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
+
+pub mod screen;
 
 /// The text that stands in for a stretch masked.
 pub const MASK: &str = "***";
@@ -69,12 +74,18 @@ pub fn masked_for_a_phone(text: &str) -> Option<String> {
     masked_with(text, &Process)
 }
 
+mod keys;
+mod spelled;
+
 /// Where the masks find what to hide.
 trait Masks {
     /// Whether a value was read that could not be remembered.
     fn blind(&self) -> bool;
     /// Each stretch of `text` a mask hides.
     fn found_in(&self, text: &str) -> Vec<Range<usize>>;
+    /// Each stretch of `text`, a screen's whose line ends may have been taken out, that is a
+    /// value, a part of one ([`super::seen::pieces_in`]) or a credential by its shape.
+    fn pieces_in(&self, text: &str) -> Vec<Range<usize>>;
 }
 
 /// This process's own: the values it read, and the shapes of credentials.
@@ -87,6 +98,8 @@ impl Masks for Process {
 
     fn found_in(&self, text: &str) -> Vec<Range<usize>> {
         let mut found = super::seen::found_in(text);
+        found.extend(spelled::found_in(text));
+        found.extend(keys::found_in(text));
         found.extend(
             crate::secretshape::leak_spans_whole_and_by_line(text)
                 .into_iter()
@@ -94,6 +107,69 @@ impl Masks for Process {
         );
         found
     }
+
+    fn pieces_in(&self, text: &str) -> Vec<Range<usize>> {
+        let mut found = super::seen::found_in(text);
+        found.extend(super::seen::pieces_in(text));
+        found.extend(crate::secretshape::key_spans(text));
+        found
+    }
+}
+
+/// Whether `one` is a character a program draws a box, a rule or a bar with.
+fn draws_a_box(one: char) -> bool {
+    matches!(one, '\u{2500}'..='\u{259F}')
+}
+
+/// Whether `one` may stand at a line's edge as a border or a bullet and not as the line's words.
+fn stands_at_an_edge(one: char) -> bool {
+    one.is_whitespace() || matches!(one, '|' | '\u{2300}'..='\u{23FF}' | '\u{25A0}'..='\u{25FF}')
+}
+
+/// Whether `one` may stand beside a credential and be no part of it: an edge's, or what a banner
+/// or a comment is drawn with. A value may end in one of those, so a value's search keeps them.
+fn stands_at_a_words_edge(one: char) -> bool {
+    stands_at_an_edge(one) || matches!(one, '*' | '#' | ':')
+}
+
+/// Whether `one` is a combining mark, drawn on the character before it.
+fn is_a_mark(one: char) -> bool {
+    one.general_category_group() == GeneralCategoryGroup::Mark
+}
+
+/// **`text` with what a screen lays it out by taken out** (ADR 0139 §2): the ends of its lines,
+/// the blanks and borders at each line's edges, the boxes drawn around it, and every combining
+/// mark and character that draws nothing. A box's character between two words is a blank. With it, where in `text` each of its bytes came from,
+/// and where in it each line that holds anything begins. A value wrapped by hand, in a box or a
+/// column, is whole again in it.
+pub(super) fn squeezed(text: &str) -> (String, Vec<usize>, Vec<usize>) {
+    squeezed_by(text, stands_at_an_edge)
+}
+
+/// [`squeezed`], where `at_an_edge` says what a line's edges are cleared of.
+fn squeezed_by(text: &str, at_an_edge: fn(char) -> bool) -> (String, Vec<usize>, Vec<usize>) {
+    let mut out = String::with_capacity(text.len());
+    let mut from = Vec::with_capacity(text.len());
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let kept: Vec<(usize, char)> = line
+            .char_indices()
+            .filter(|(_, one)| !draws_nothing(*one) && !is_a_mark(*one))
+            .map(|(offset, one)| (offset, if draws_a_box(one) { ' ' } else { one }))
+            .collect();
+        let first = kept.iter().position(|(_, one)| !at_an_edge(*one));
+        let last = kept.iter().rposition(|(_, one)| !at_an_edge(*one));
+        if let (Some(first), Some(last)) = (first, last) {
+            lines.push(out.len());
+            for (offset, one) in &kept[first..=last] {
+                out.push(*one);
+                from.extend((0..one.len_utf8()).map(|byte| at + offset + byte));
+            }
+        }
+        at += line.len();
+    }
+    (out, from, lines)
 }
 
 /// Whether `one` draws nothing, so it could stand inside a value unseen.
@@ -131,24 +207,31 @@ fn masked_with(text: &str, masks: &dyn Masks) -> Option<String> {
         .chars()
         .filter(|one| !draws_nothing(*one))
         .collect();
+    let found = to_mask(&text, masks)?;
+    Some(super::mcpstart::replaced(&text, found))
+}
+
+/// **Each stretch of `text` to mask**, or `None` where masking them would not make it one a phone
+/// may be shown. `text` holds no character that draws nothing.
+fn to_mask(text: &str, masks: &dyn Masks) -> Option<Vec<Range<usize>>> {
     if text
         .chars()
         .any(|one| one.is_control() && one != '\n' && one != '\t')
     {
         return None;
     }
-    let found = masks.found_in(&text);
+    let found = masks.found_in(text);
     if found
         .iter()
         .any(|span| text.get(span.clone()).is_none_or(|hid| hid.contains('\n')))
     {
         return None;
     }
-    let masked = super::mcpstart::replaced(&text, found);
+    let masked = super::mcpstart::replaced(text, found.clone());
     // What the masks left must hold nothing they find: a mask that met another could have joined
     // the ends of two stretches into a third.
     let left = masks.found_in(&masked.replace(MASK, "\n"));
-    left.is_empty().then_some(masked)
+    left.is_empty().then_some(found)
 }
 
 #[cfg(test)]
@@ -156,13 +239,13 @@ mod tests {
     use super::*;
 
     /// Masks that hide each of `values`, wherever it stands, and are blind where told.
-    struct Values {
+    pub(super) struct Values {
         values: Vec<String>,
-        blind: bool,
+        pub(super) blind: bool,
     }
 
     impl Values {
-        fn of(values: &[&str]) -> Self {
+        pub(super) fn of(values: &[&str]) -> Self {
             Self {
                 values: values.iter().map(|one| (*one).to_owned()).collect(),
                 blind: false,
@@ -192,11 +275,39 @@ mod tests {
             );
             found
         }
+
+        fn pieces_in(&self, text: &str) -> Vec<Range<usize>> {
+            let runs = |value: &str| -> Vec<Vec<u8>> {
+                value
+                    .as_bytes()
+                    .windows(crate::secrets::seen::PIECE)
+                    .map(<[u8]>::to_vec)
+                    .collect()
+            };
+            let mut found: Vec<Range<usize>> = Vec::new();
+            for value in &self.values {
+                for run in runs(value).into_iter().chain(runs(&squeezed(value).0)) {
+                    found.extend(
+                        text.as_bytes()
+                            .windows(run.len())
+                            .enumerate()
+                            .filter(|(_, here)| *here == run)
+                            .map(|(at, here)| at..at + here.len()),
+                    );
+                }
+                found.extend(
+                    text.match_indices(value.as_str())
+                        .map(|(at, _)| at..at + value.len()),
+                );
+            }
+            found.extend(crate::secretshape::key_spans(text));
+            found
+        }
     }
 
     /// A made-up token of a documented shape, built in halves so no scanner takes this line for
     /// one.
-    fn a_token() -> String {
+    pub(super) fn a_token() -> String {
         ["ghp_", &"Ab1".repeat(12)].concat()
     }
 

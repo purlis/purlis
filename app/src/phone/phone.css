@@ -202,7 +202,8 @@ p.phone-title {
   max-inline-size: 100%;
 }
 
-/* A task that waits, said at the start of its chat's line, never beside the name. */
+/* A badge (Task waits, High risk), said at the start of the line under the name, never beside the
+   name, whose room it would take. */
 .phone-below-badge {
   display: inline-flex;
   margin-inline-end: var(--space-2);

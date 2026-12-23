@@ -28,6 +28,7 @@ import { Action, Recommended, SeeWhat, StepHead } from "./poolsetup/parts";
 import { GET_HELP_SAYS, GetHelp, PoolSetupPlane } from "./poolsetup/GetHelp";
 import { IdentityStep } from "./poolsetup/IdentityStep";
 import { NOTHING_CHOSEN, PoolStep, type Chosen } from "./poolsetup/PoolStep";
+import { SetupLeftNotice } from "./poolsetup/SetupLeftNotice";
 import { SignInsStep } from "./poolsetup/SignInsStep";
 import { tookWords } from "./poolsetup/took";
 import { ForgetPoolDialog, machineAnswers } from "./poolsetup/ForgetPool";
@@ -43,7 +44,9 @@ import {
   startANewPoolSetup,
   startPoolSetupOn,
   usePools,
+  usePoolSetupOpen,
   usePoolSetupStart,
+  type SetupLeft,
 } from "./pools";
 import { Button } from "./ui/button/Button";
 import { Card } from "./ui/card/Card";
@@ -72,7 +75,8 @@ import { STEP_STATES, StepList, type StepState } from "./ui/steps/Steps";
  * empty and one no pool has recommended. A setup left unfinished is never gone on with here: its
  * pool's row in Pools offers Finish setup, which opens that pool's own setup, as Open setup does
  * for a finished one. Its last screen offers Add another pool. Each start draws the tab from its
- * first read ({@link usePoolSetupStart}).
+ * first read ({@link usePoolSetupStart}), and says the setup it replaced where that one had made no
+ * pool, or was open here when Add was pressed in another window ({@link SetupLeftNotice}, #9952).
  *
  * Every step has its screen. Forge sign-in signs the person in to their forge in place, as
  * Settings › Accounts does (#8244). Try it ends setup on a real chat started on the pool (#4483),
@@ -402,14 +406,24 @@ type TabProps = {
 
 export function PoolSetupTab(props: TabProps) {
   const start = usePoolSetupStart();
+  usePoolSetupOpen(true);
   return (
     <PoolSetupPlane.Provider value={props.plane}>
-      <PoolSetupGuide key={start.count} {...props} />
+      <PoolSetupGuide key={start.count} left={start.left} {...props} />
     </PoolSetupPlane.Provider>
   );
 }
 
-function PoolSetupGuide({ plane, workspace, onOpenChat, onOpenPools }: TabProps) {
+function PoolSetupGuide({
+  plane,
+  workspace,
+  onOpenChat,
+  onOpenPools,
+  left,
+}: TabProps & {
+  /** The setup this one replaced, where there is one to say (#9952). */
+  left?: SetupLeft;
+}) {
   const [read, setRead] = useState<Read>({ state: "reading" });
   const [showing, setShowing] = useState<string>();
   const [trouble, setTrouble] = useState<string>();
@@ -624,6 +638,7 @@ function PoolSetupGuide({ plane, workspace, onOpenChat, onOpenPools }: TabProps)
         </StepList>
         <div className="pool-setup-main">
           <div className="pool-setup-page">
+            {left && <SetupLeftNotice left={left} />}
             {trouble && (
               <Notice
                 cause="pool-setup.where"

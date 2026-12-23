@@ -89,6 +89,10 @@ impl Showing {
     /// **Whether window `label` may write `plane`'s Project or Workspace settings** (#10003,
     /// spec #9987 story 70): only a window of its [window set](Self::window_set), the window
     /// holding it or one of its tab windows, so no other window changes a project's settings.
+    ///
+    /// **It trusts what a window says it holds** (`window_holds_planes`), which any window but
+    /// a tab window may say of a project no other holds. So it stops a stale or mistaken window,
+    /// not a hostile one (#10286).
     pub fn settings_written_from(&self, label: &str, plane: &PlaneId) -> Result<(), String> {
         if self.window_set(plane).iter().any(|shown| shown == label) {
             return Ok(());

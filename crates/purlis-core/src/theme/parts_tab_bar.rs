@@ -7,9 +7,10 @@
 //! [`super::Look`] holds a copy of.
 //!
 //! Its root is a tab, which carries React Aria's state attributes and the chosen place's
-//! `data-selected`; the bar the tabs sit in is drawn around it. The chosen tab is told by its
-//! icon and its words in the accent, a press by the hover ground (a phone has no hover), and no
-//! state changes a size.
+//! `data-selected`: the capsule about the place's icon and words, never the whole of what a finger
+//! presses (#10128). The bar the tabs sit in is drawn around it. The chosen tab is told by its
+//! capsule in the accent's surface with its icon and words in the accent, a press by the hover
+//! ground (a phone has no hover), and no state changes a size.
 
 use super::{Family, Length, Look, Part, Prop, State, TRANSPARENT};
 
@@ -23,7 +24,7 @@ pub(super) const TAB_BAR: Family = Family {
         Part {
             name: "tab",
             since: super::NEXT,
-            description: "One place: its words' and icon's colour, and its ground while pressed.",
+            description: "One place: its words' and icon's colour, and the capsule about them.",
             properties: &[Prop::Fill, Prop::Text],
         },
         Part {
@@ -74,12 +75,14 @@ pub(super) const TAB_BAR: Family = Family {
     later: &[],
 };
 
-/// **A tab's colours as `tab-bar.css` draws them**: the secondary words at rest, the accent's on the
-/// place you are in, and the hover ground while pressed.
+/// **A tab's colours as `tab-bar.css` draws them**: the secondary words at rest, the accent's on its
+/// surface in the place you are in, and the hover ground while pressed.
 pub(super) fn tab_bar_look(_variant: &str, states: &[State]) -> Look {
     Look {
         fill: if states.contains(&State::Pressed) {
             "surface.hover"
+        } else if states.contains(&State::Selected) {
+            "accent.surface"
         } else {
             TRANSPARENT
         },

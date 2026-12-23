@@ -46,7 +46,7 @@ export function MergedFields({ merged, host }: { merged: Merged; host: string })
       >
         <Radio
           value="not"
-          description="Chats there never get your saved logins. You can change this later, in Settings › Pools, on its row."
+          description="Chats there never get your saved logins. You can change this later, in Settings › Pools, under the pool's Settings."
         >
           <span className="pool-setup-choice">
             Others might, or I&apos;m not sure <Recommended />

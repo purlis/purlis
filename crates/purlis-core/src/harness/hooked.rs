@@ -473,6 +473,8 @@ struct Waiter {
     chat: String,
     /// Who asked it (#1644), read from the payload as it was raised.
     asker: Asker,
+    /// The [`crate::secrets::seen::generation`] read before its summary was masked and cut.
+    summed_under: u64,
     tell: mpsc::Sender<Choice>,
 }
 
@@ -555,6 +557,7 @@ impl HookAsks {
             return Err(NotRaised::NotItsHarness);
         }
         let mut waiting = self.waiting();
+        let summed_under = crate::secrets::seen::generation();
         let left = HOOK_TIMEOUT.saturating_sub(ran_for);
         let asked = ask_within(source, payload, left);
         if asked.deadline == super::model::Deadline::None {
@@ -585,6 +588,7 @@ impl HookAsks {
             Waiter {
                 chat: chat.to_owned(),
                 asker: Asker::of(payload),
+                summed_under,
                 tell,
             },
         );
@@ -621,6 +625,13 @@ impl HookAsks {
     /// or timed out, or for an ask from another source.
     pub fn asker_of(&self, id: &AskId) -> Option<Asker> {
         self.waiting().get(id).map(|waiter| waiter.asker.clone())
+    }
+
+    /// **What was remembered as hook ask `id`'s summary was masked and cut**, as the
+    /// [`crate::secrets::seen::generation`] read before it was: a value remembered since may
+    /// stand cut in it. None once it is held no more, as [`Self::asker_of`] is.
+    pub fn summed_under(&self, id: &AskId) -> Option<u64> {
+        self.waiting().get(id).map(|waiter| waiter.summed_under)
     }
 
     /// Withdraws hook ask `id`: its hook went away, or the harness answered it in the pane.
@@ -670,6 +681,18 @@ impl HookAsks {
     /// Every hook ask that timed out and is still answerable at `now`, oldest first (#6007).
     pub fn lapsed(&self, now: Instant) -> Vec<lapsed::Lapsed> {
         self.lapsing().listed(now)
+    }
+
+    /// **Every ask that is not over at `now`**, read in one take: each still open, though its
+    /// deadline passed and nothing has yet let it lapse, and each that lapsed and is still
+    /// answerable. An ask on its way from the one to the other is always among them, where
+    /// [`Self::pending`] and then [`Self::lapsed`] can both leave it out.
+    pub fn not_over(&self, now: Instant) -> Vec<AskId> {
+        // What lets an ask lapse holds this throughout.
+        let _waiting = self.waiting();
+        let mut ids = self.asks.open();
+        ids.extend(self.lapsed(now).into_iter().map(|one| one.raised.id));
+        ids
     }
 
     /// **Answers lapsed ask `id` of chat `chat`** with `choice`, from `by`, at `now` (#6007):

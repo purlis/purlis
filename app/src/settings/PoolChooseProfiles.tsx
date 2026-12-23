@@ -115,7 +115,7 @@ export function ChooseProfiles({ pool, plane }: { pool: string; plane: string | 
     );
   }
   if (read && asked !== undefined && asked !== "asking" && !("kept" in asked)) {
-    // The pool's lines say why, with Ask again.
+    // The pool's lines say why, with Check sign-ins again.
     return <PoolProfiles pool={pool} plane={plane} />;
   }
   if (rows === undefined || ticked === undefined) {

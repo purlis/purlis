@@ -330,7 +330,9 @@ describe("each window message that names a control links to it focused", () => {
         </>,
       );
       await userEvent.click(await screen.findByRole("button", { name: "See what this does" }));
-      await screen.findByRole("button", { name: "Remove pool tests" });
+      // Another pool is the one shown, at its Overview: the link shows this one's Settings.
+      await screen.findByRole("region", { name: "builds" });
+      expect(screen.queryByRole("button", { name: "Remove pool tests" })).toBeNull();
 
       await go("Remove on the pool");
 

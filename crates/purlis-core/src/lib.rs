@@ -96,6 +96,8 @@ pub mod dockerpool;
 pub mod docsrc;
 pub mod doctor;
 pub mod doing;
+#[cfg(unix)]
+pub mod driver;
 /// The terminal engine, from the crate that holds it without the rest of the core (#1995).
 pub use purlis_terminal::engine;
 pub mod askrules;

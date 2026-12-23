@@ -155,7 +155,7 @@ fn a_write_after_a_hash_in_an_open_group_is_held_as_written_plainly() {
 }
 
 /// A merge, a branch move, a write and a handoff, each refused written plainly.
-const HELD: &[&str] = &[
+pub(crate) const HELD: &[&str] = &[
     "gh pr merge 5",
     "git checkout -b x",
     "git add -A",

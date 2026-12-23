@@ -737,6 +737,21 @@ quota or config.
 _Avoid_: node pool (that is the cluster's), fleet, cluster (for the pool), warm pool (that is one
 setting of it), runner provider (that is the code)
 
+**Machine driver**:
+The code that gives chats their **places** on one kind of machine: Docker or a cluster today, a
+host over SSH later. Each kind makes the machine ready, says how a place is reached and moves it
+to a new version through the same few verbs, and is done when it passes the conformance suite, which
+runs on Docker today. Sessions, the sandbox policy and the push gate never ask which kind it is. A
+part of **Pool** (ADR 0078, amended 2026-12-23, #10264).
+_Avoid_: driver (unqualified, where a browser's **driver** could be meant), runner provider (that
+creates a machine in someone's account), backend
+
+**Place** (of a chat, on a pool):
+Where a chat runs on a pool: a **runner**, known by the key it was pinned with, shared by the
+pool's chats or made for one chat alone. A runner made again is another place, so a link to the
+old one never reaches it. A part of **Pool** (#10264).
+_Avoid_: slot, host, location
+
 **Code send**:
 How a clone's code reaches a **Pool**'s runner as a chat starts there: what the runner does not
 already hold, over the link, as a git bundle of the branch and its uncommitted work. History a

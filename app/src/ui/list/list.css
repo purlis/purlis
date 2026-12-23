@@ -294,6 +294,77 @@
   padding-inline: var(--space-5);
 }
 
+/* **A finger's row is one grid** (#10128, the phone design's "Lists, rows and grouping"): its
+   marks, its words and its end on one line, and the line under its words in the words' own
+   column. The words alone give way, so nothing in a row can push another part onto a line of its
+   own. In iOS's sizes and tiers: the words in the body role, the rest in the secondary one. */
+[data-scope="list"][data-part="root"][data-size="touch"] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  align-content: center;
+  column-gap: 0;
+}
+
+/* The marks and the end are as tall as one line of the words, so each is centred on the first. */
+[data-scope="list"][data-part="root"][data-size="touch"]
+  :is([data-part="lead"], [data-part="trail"]) {
+  grid-row: 1;
+  block-size: calc(var(--font-size-md) * var(--line-height-body));
+}
+
+[data-scope="list"][data-part="root"][data-size="touch"] [data-part="lead"] {
+  grid-column: 1;
+  margin-inline-end: var(--space-4);
+}
+
+[data-scope="list"][data-part="root"][data-size="touch"] [data-part="trail"] {
+  grid-column: 3;
+  margin-inline-start: var(--space-4);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+[data-scope="list"][data-part="root"][data-size="touch"] [data-part="label"] {
+  grid-row: 1;
+  grid-column: 2;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-body);
+}
+
+[data-scope="list"][data-part="root"][data-size="touch"]:not([data-disabled], [data-unavailable])
+  [data-part="label"] {
+  color: var(--text-primary);
+}
+
+[data-scope="list"][data-part="root"][data-size="touch"]
+  :is([data-part="below"], [data-part="description"]) {
+  grid-column: 2 / -1;
+}
+
+[data-scope="list"][data-part="root"][data-size="touch"]:not([data-disabled], [data-unavailable])
+  [data-part="below"] {
+  color: var(--text-secondary);
+}
+
+/* **At larger text the words may take two lines**, the marks and the end beside the first. Told
+   by how much text the list has room for (its width in rem), so it holds at any phone's width.
+   Only a list of rows: a field's list of options is as wide as what it holds. */
+[data-scope="list"][data-part="body"][data-size="touch"][role="grid"] {
+  container: finger-list / inline-size;
+}
+
+@container finger-list (max-width: 17.5rem) {
+  [data-scope="list"][data-part="root"][data-size="touch"] [data-part="label"] {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* A fold in a finger's list (#9916): a group's line and a run's line are rows a finger presses
    too, so they are as tall as its rows and start where they do. */
 [data-scope="list"]:is([data-part="header"][data-fold], [data-part="run"])[data-size="touch"] {
@@ -361,6 +432,24 @@
   inline-size: calc(var(--list-mark) / 2 + var(--list-gap) - var(--space-1));
   border-block-end: 1px solid var(--tree-guide);
   border-end-start-radius: var(--radius-md);
+}
+
+/* A finger's row has its mark beside its first line, so its guide turns there, not at its middle. */
+[data-scope="list"][data-part="root"][data-size="touch"]:is(
+    [data-level],
+    :has(+ [data-level="2"])
+  ) {
+  --list-mark-at: calc(var(--space-3) + var(--font-size-md) * var(--line-height-body) / 2);
+}
+
+[data-scope="list"][data-part="root"][data-size="touch"]:not([data-level="2"]):has(
+    + [data-level="2"]
+  )::after {
+  inset-block-start: calc(var(--list-mark-at) + var(--list-mark) / 2);
+}
+
+[data-scope="list"][data-part="root"][data-size="touch"][data-level="2"]::after {
+  block-size: var(--list-mark-at);
 }
 
 /* **A row with actions a swipe runs** (`menuActions`, #10100, `RowSwipe.tsx`): the browser keeps the

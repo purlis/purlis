@@ -550,6 +550,11 @@ out, the word before the backslash goes on and the `#` is its text. One key move
 line's comment starts), on one generated row, 2064, from 21 to -1: no comment, so what follows the
 `#` is read. No other key moved, and no verdict loosened.
 
+**And a comment in a backtick's body ends with the body (#10224), read so beside the old reading
+(#9844).** One key moved, `rfr`, from `null` to the floor's refusal, on generated rows 593 and 2068.
+Each has a comment between two backticks, which hid the end of a body whose program is then one
+the floor cannot read. No shell runs either line: its quotes do not balance. No verdict loosened.
+
 ## The session recording
 
 Re-record with:

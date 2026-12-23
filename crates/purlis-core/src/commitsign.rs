@@ -96,7 +96,19 @@ impl Signer {
         let mut seed = Zeroizing::new([0u8; 32]);
         getrandom::fill(seed.as_mut())
             .map_err(|why| format!("the system gave no random bytes for a key ({why})"))?;
-        let pair = Ed25519Keypair::from_seed(&seed);
+        Self::of_seed(&seed)
+    }
+
+    /// The key `seed` makes, the same one every time: for a test whose answer turns on the key's
+    /// own bytes. A push's scan reads a signature with the rest of the commit's header, and about
+    /// one key in 512 puts what reads as a Square token there (#10253).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_seed(seed: [u8; 32]) -> Result<Self, String> {
+        Self::of_seed(&seed)
+    }
+
+    fn of_seed(seed: &[u8; 32]) -> Result<Self, String> {
+        let pair = Ed25519Keypair::from_seed(seed);
         let key = PrivateKey::new(KeypairData::Ed25519(pair), COMMENT)
             .map_err(|why| format!("purlis could not make a key ({why})"))?;
         Self::of(key)

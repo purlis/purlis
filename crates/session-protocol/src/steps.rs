@@ -129,12 +129,20 @@ pub enum Name {
     LinkWait,
     /// A send of code starting over, what the runner held of it being of no use (#9355).
     CodeResend,
+    /// The cut of a dispatched chat's branch folder: the remote asked for its branch, the fetch
+    /// and the checkout (#10245, `handoff.rs`).
+    WorktreeCut,
+    /// A branch folder taken back, its chat not having started (#10245, `handoff.rs`).
+    WorktreeTakeBack,
+    /// A start waiting past its pool's answer wait on a runner that keeps its link and has not
+    /// answered, inside the step that waits (#10245, `hostedsessions.rs`).
+    RunnerBusy,
 }
 
 impl Name {
     /// Every step of the contract: those of a start in the order it meets them, then each added
     /// since at the end, as the contract grows.
-    pub const ALL: [Name; 26] = [
+    pub const ALL: [Name; 29] = [
         Name::SshForwardOpen,
         Name::EnginePinCheck,
         Name::ContainerCheck,
@@ -161,6 +169,9 @@ impl Name {
         Name::ImagePull,
         Name::LinkWait,
         Name::CodeResend,
+        Name::WorktreeCut,
+        Name::WorktreeTakeBack,
+        Name::RunnerBusy,
     ];
 
     /// The step's word, as its line says it.
@@ -192,6 +203,9 @@ impl Name {
             Name::ImagePull => "image_pull",
             Name::LinkWait => "link_wait",
             Name::CodeResend => "code_resend",
+            Name::WorktreeCut => "worktree_cut",
+            Name::WorktreeTakeBack => "worktree_take_back",
+            Name::RunnerBusy => "runner_busy",
         }
     }
 }

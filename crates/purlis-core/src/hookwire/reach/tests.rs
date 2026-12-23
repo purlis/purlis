@@ -312,6 +312,22 @@ fn whoami_and_its_answer_are_the_lines_the_app_and_the_asker_read() {
     );
 }
 
+/// #10297: on macOS the listing is a run of `lsof`, which every prompt of a chat waited on.
+#[test]
+fn a_chat_that_names_its_socket_asks_there_without_listing_what_the_app_holds() {
+    let listed = std::cell::Cell::new(false);
+    let sockets = to_ask_under_the_app(
+        || {
+            listed.set(true);
+            Ok(Vec::new())
+        },
+        Some(PathBuf::from("/b/.purlis/app/hooks.sock")),
+        true,
+    );
+    assert!(sockets.is_ok_and(|it| it == [PathBuf::from("/b/.purlis/app/hooks.sock")]));
+    assert!(!listed.get(), "the app's sockets were listed");
+}
+
 #[test]
 fn under_the_app_a_socket_the_environment_names_narrows_the_ask_only_for_a_chat_it_names() {
     let held = || {
@@ -323,6 +339,9 @@ fn under_the_app_a_socket_the_environment_names_narrows_the_ask_only_for_a_chat_
             ],
         ]
     };
+    let asked_of = |hinted, claimed| {
+        to_ask_under_the_app(|| Ok(held()), hinted, claimed).unwrap_or_else(|_| panic!("listed"))
+    };
     let both = vec![
         PathBuf::from("/a/.purlis/app/hooks.sock"),
         PathBuf::from("/b/.purlis/app/hooks.sock"),
@@ -330,21 +349,21 @@ fn under_the_app_a_socket_the_environment_names_narrows_the_ask_only_for_a_chat_
     let b = || Some(PathBuf::from("/b/.purlis/app/hooks.sock"));
     // A chat named: the socket the app handed it, alone.
     assert_eq!(
-        to_ask_under_the_app(held(), b(), true),
+        asked_of(b(), true),
         vec![PathBuf::from("/b/.purlis/app/hooks.sock")]
     );
     // No chat named: another plane's socket, whose listener truthfully knows nothing of this
     // process, never answers alone; every socket the app holds is asked.
-    assert_eq!(to_ask_under_the_app(held(), b(), false), both);
-    assert_eq!(to_ask_under_the_app(held(), None, false), both);
+    assert_eq!(asked_of(b(), false), both);
+    assert_eq!(asked_of(None, false), both);
     // A chat named, at a socket the app is not seen to hold: asked, and believed only where
     // the app's own process listens there.
     let made_up = || Some(PathBuf::from("/c/hooks.sock"));
     assert_eq!(
-        to_ask_under_the_app(held(), made_up(), true),
+        asked_of(made_up(), true),
         vec![PathBuf::from("/c/hooks.sock")]
     );
-    assert_eq!(to_ask_under_the_app(held(), made_up(), false), both);
+    assert_eq!(asked_of(made_up(), false), both);
 }
 
 #[test]

@@ -652,6 +652,10 @@ fn judged_in_its_directory(
     let refused = match shellseg::unread_within(|| {
         shellseg::on_either_reading(|| arms(call, plane, &gate))
             .or_else(|| {
+                guardcaps::meets_hashes_no_reading_settles(call.command);
+                None
+            })
+            .or_else(|| {
                 shellseg::on_either_hash_reading(|| {
                     let Ok(lines) = crate::paramword::with_defaults_taken(call.command) else {
                         shellseg::met_an_unreadable_line();
@@ -662,7 +666,10 @@ fn judged_in_its_directory(
                             command: taken,
                             ..*call
                         };
-                        shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                        shellseg::on_either_reading(|| arms(&call, plane, &gate)).or_else(|| {
+                            guardcaps::meets_hashes_no_reading_settles(taken);
+                            None
+                        })
                     })
                 })
             })

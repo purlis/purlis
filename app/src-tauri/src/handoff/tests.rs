@@ -13434,6 +13434,8 @@ fn a_chat_on_no_profile_cannot_hand_off_to_a_persona_that_names_none() {
 mod did_not_start;
 /// A task ends at its report, stays as a finished row, and can be reopened (#1485).
 mod ends_at_report;
+/// A start that takes a while goes on behind its command's answer (#10245).
+mod starts_behind;
 
 /// A session waiting on its tasks is not a needs-you item, and is flagged only for what
 /// matters (#1491).
@@ -13448,6 +13450,9 @@ mod cancels;
 /// A task whose turns end without a report is asked once, then reported for from its last
 /// message (#1981).
 mod reports_from_last_message;
+
+// What the window feeds each chat's turn record (#10244).
+mod turn_record;
 
 /// A project's Builds item names only its own builds (#9561).
 mod build_slots_shown;

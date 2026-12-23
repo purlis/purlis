@@ -524,6 +524,36 @@ fn a_dispatch_held_because_the_chat_runs_on_a_pool_says_so() {
 }
 
 #[test]
+fn a_dispatch_still_being_started_says_so_with_its_number_and_never_that_it_started() {
+    // #10245: let through, and its start takes longer than the command waits. Stdout, exit 0.
+    let tmp = daily();
+    let (app, _reading, _asked) = an_app(&tmp, |tickets, connection, ask| {
+        on_a_ticket(tickets, connection, ask, |_| Answer::Starting {
+            chat: 7,
+            name: "check the queue".to_owned(),
+            persona: Some("qa".to_owned()),
+        })
+    });
+
+    let out = dispatch(
+        &root(&tmp),
+        Some(&app),
+        &["--to", "qa", "--name", "check the queue"],
+    );
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: 'check the queue' as qa is being started (chat 7), and has not started \
+         yet. This chat is told each stage, and then that it started or why it did not, as \
+         context on later turns; `purlis dispatch list` says where it has got to. Its report \
+         reaches this chat as any task's does. Carry on with other work, and do not dispatch it \
+         again.\n"
+    );
+}
+
+#[test]
 fn a_dispatch_waiting_on_memory_is_held_and_says_what_happens_next() {
     // #1467: every check let it through, and the machine is short on memory. Held, not
     // refused: stdout, exit 0, and the bound it waits within.
