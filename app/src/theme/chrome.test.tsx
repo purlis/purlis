@@ -823,11 +823,12 @@ const DIALOGS: Opened[] = [
         <ChatActs
           chat={{ chat: "c1", project: "ide", run: "r1", state: "running", turn: "t1" }}
           reached
+          waiting={0}
           act={() => new Promise(() => undefined)}
           unlock={() => new Promise(() => undefined)}
         />,
       );
-      await userEvent.click(screen.getByRole("button", { name: "Stop chat…" }));
+      await userEvent.click(screen.getByRole("button", { name: "Stop…" }));
     },
   },
   {

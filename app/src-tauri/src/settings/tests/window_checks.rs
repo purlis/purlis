@@ -60,6 +60,9 @@ const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
     ("dispatchgrants.rs", "lift_dispatch_never"),
     ("dispatchgrants.rs", "give_back_dispatch"),
     ("dispatchgrants.rs", "remove_dormant_dispatch"),
+    // #10322: a new secret in one of the project's vaults, which a Settings secret field's
+    // New secret… (#3186) writes as the Vaults view does.
+    ("vaults.rs", "vault_secret_add"),
 ];
 
 /// The source of a file [`WINDOW_CHECKED_WRITES`] names.
@@ -79,6 +82,7 @@ fn source_of(file: &str) -> &'static str {
         "skillstudio.rs" => include_str!("../../skillstudio.rs"),
         "piecefiles.rs" => include_str!("../../piecefiles.rs"),
         "dispatchgrants.rs" => include_str!("../../dispatchgrants.rs"),
+        "vaults.rs" => include_str!("../../vaults.rs"),
         other => panic!("the table names {other}, which this test does not read"),
     }
 }
@@ -1734,7 +1738,6 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "vault_refresh",
             "vault_create",
             "vault_remove",
-            "vault_secret_add",
             "vault_secret_set",
             "vault_secret_rename",
             "vault_secret_delete",

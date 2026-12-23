@@ -204,6 +204,34 @@ fn the_floor_keeps_a_chat_from_writing_a_folder_on_the_persons_path() {
     assert!(matches!(off, Some(Decided::Unsandboxed(_))), "{off:?}");
 }
 
+/// #10320: on Linux a chat at the full sandbox may write a later-code name where cargo unpacks, so
+/// one at the floor, which is given no cache home, moves nothing out of any project's.
+#[test]
+fn the_floor_on_linux_writes_no_projects_cache_home() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let (_dir, root) = project();
+    let machine = Machine {
+        os: Os::Linux,
+        ..machine_with(Path::new("/opt/none"))
+    };
+    let homes = caches::homes(&machine).expect("a data home");
+    for harness in [Harness::Codex, Harness::Opencode] {
+        let text = wrapped_floor(harness, &root, &machine, &[4040], None);
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let unlinks = |path: &Path| {
+            profile.allows(&Op::File {
+                what: FileOp::Unlink,
+                path,
+                kind: Kind::Directory,
+            })
+        };
+        assert!(!unlinks(
+            &homes.join("a-key/cargo/registry/src/index/a-crate")
+        ));
+        assert!(unlinks(Path::new("/srv/anything-else")), "{harness:?}");
+    }
+}
+
 #[test]
 fn the_floor_never_holds_the_project_or_a_folder_above_the_home() {
     let (_dir, root) = project();

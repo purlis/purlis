@@ -17,7 +17,7 @@ import type { AlertsReading } from "./alerts";
 import { useAlertFix } from "./alertFix";
 import { identityNowOf, sendIdentity, useFixForm, type Fixer } from "./Doctor";
 import { useSeenOnThisMachine } from "./dismissals";
-import { drawWhatIsInForce } from "./Extensions";
+import { drawWhatIsInForce, yourThemeChosen } from "./Extensions";
 import { extensionsChanged } from "./extensionsOn";
 import { Notice, type NoticeAction } from "./Notice";
 import { RequestMerge } from "./SavingMerge";
@@ -565,6 +565,8 @@ function ThemeFolderOffer({ alert }: { alert: MachineAlert }) {
         // The window keeps drawing what it drew: the folder holds the same theme, now the
         // machine default.
         sayAboutThisMachine(alert.subject, undefined);
+        // Chosen where you had chosen none, so every other window reads your theme again (#10262).
+        yourThemeChosen();
         projectThemeChanged();
       })
       .catch((err: unknown) => setSaid(String(err)));

@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useLayoutEffect } from "react";
+import { useLayoutEffect } from "react";
 import type { PlaneId } from "./bindings";
 import { drawThemeFor, drawYourTheme, readYourThemeAhead } from "./Extensions";
 
@@ -39,7 +39,9 @@ export type WindowThemeAt = {
  * again. Why the project's extensions could not be read stays said meanwhile.
  *
  * **Settings is never painted in the project's theme first** (#10250): yours is read ahead while
- * the project is at work, and drawn before the commit that shows Settings is painted.
+ * the project is at work, and drawn before the commit that shows Settings is painted. **Nor is
+ * the project painted in yours as Settings goes** (#10262): its theme is asked in the same way,
+ * before the commit that leaves is painted, and drawn then wherever it is drawn without the core.
  */
 export function useWindowTheme({
   inFront,
@@ -58,7 +60,9 @@ export function useWindowTheme({
         : undefined,
     );
   }, [inFront, on, unread, pick, settingsShows]);
-  useEffect(() => {
+  // In a layout effect too, so leaving Settings never paints the project with your theme under
+  // its own tint, which is drawn before the paint (#10262).
+  useLayoutEffect(() => {
     if (settingsShows) return;
     if (inFront === undefined) {
       if (!restoring) void drawThemeFor("every");
