@@ -70,6 +70,15 @@ const openChat = async (user: ReturnType<typeof userEvent.setup>, name: RegExp) 
   const chats = screen.getByRole("grid", { name: "Chats" });
   await user.click(within(chats).getByRole("row", { name }));
 };
+/** Shows one of an open chat's tabs: Conversation, Changes or Screen. */
+const showTab = (user: ReturnType<typeof userEvent.setup>, name: string) =>
+  user.click(screen.getByRole("tab", { name }));
+/** Opens a file that an open chat's branch changed. */
+const openAFile = async (user: ReturnType<typeof userEvent.setup>) => {
+  await showTab(user, "Changes");
+  await user.click(await screen.findByRole("row", { name: /map\.png/ }));
+  await screen.findByRole("heading", { level: 2, name: "site/images/map.png" });
+};
 const openTheAsk = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(row(/^Order page: Run this command/));
   await screen.findByRole("heading", { level: 2, name: "Order page" });
@@ -181,8 +190,7 @@ describe("the tabs", () => {
   it("goes back to a tab's first screen when the tab it is on is pressed", async () => {
     const { user } = phone({ shown: SHOWN });
     await openChat(user, /^Footer links/);
-    await user.click(await screen.findByRole("button", { name: "See what changed" }));
-    await screen.findByRole("heading", { level: 2, name: "What changed" });
+    await openAFile(user);
     await user.click(tab("Chats"));
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
     expect(screen.getByText("Nothing is open")).toBeInTheDocument();
@@ -206,7 +214,7 @@ describe("the tabs", () => {
   it("says Back for a place whose name is longer than 12 characters, and names it whole to a reader", async () => {
     const { user } = phone({ shown: SHOWN });
     await openChat(user, /^Footer links/);
-    await user.click(await screen.findByRole("button", { name: "See what changed" }));
+    await openAFile(user);
     // "Footer links" is 12 characters: it fits.
     expect(button("Back to Footer links")).toHaveTextContent(/^Footer links$/);
     await user.click(button("Back to Footer links"));
@@ -609,17 +617,17 @@ describe("what a chat made", () => {
   it("goes from a chat to a changed file and back, a screen at a time", async () => {
     const { user } = phone({ shown: SHOWN });
     await openFooter(user);
-    await user.click(button("See what changed"));
-    await user.click(await screen.findByRole("row", { name: /map\.png/ }));
+    await openAFile(user);
     await screen.findByText("This file isn't text, so its change can't be shown");
-    await user.click(button("Back to What changed"));
     await user.click(button("Back to Footer links"));
+    // The chat is as it was left: on its changes.
+    expect(screen.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
     await user.click(button("Back to Chats"));
     await waitFor(() => expect(row(/^Footer links, Ended\. website$/)).toHaveFocus());
   });
 
   it.each([
-    ["report", "The report can't be shown on a phone"],
+    ["conversation", "The conversation can't be shown on a phone"],
     ["changes", "The list of changes can't be shown on a phone"],
     ["screen", "The screen can't be shown on a phone"],
   ] as const)("says to open a %s it could not mask on the computer", async (what, said) => {
@@ -628,22 +636,22 @@ describe("what a chat made", () => {
       home: { [what]: () => Promise.resolve({ masked: false }) },
     });
     await openChat(user, /^Footer links/);
-    if (what === "changes") await user.click(button("See what changed"));
-    if (what === "screen") await user.click(button("See its screen"));
+    if (what === "changes") await showTab(user, "Changes");
+    if (what === "screen") await showTab(user, "Screen");
     await screen.findByText(said);
     expect(screen.getByText(/Open the chat on your computer to read it/)).toBeInTheDocument();
   });
 
   it("offers to read again what the home did not send", async () => {
-    const report = vi
-      .fn<Home["report"]>()
+    const conversation = vi
+      .fn<Home["conversation"]>()
       .mockRejectedValueOnce(new Error("lost"))
-      .mockResolvedValue({ masked: true, shown: {} });
-    const { user } = phone({ shown: SHOWN, home: { report } });
+      .mockResolvedValue({ masked: true, shown: { entries: [], from_start: true } });
+    const { user } = phone({ shown: SHOWN, home: { conversation } });
     await openChat(user, /^Footer links/);
-    await screen.findByText("The report couldn't be read");
+    await screen.findByText("The conversation couldn't be read");
     await user.click(button("Try again"));
-    await screen.findByText("This chat has reported nothing yet");
+    await screen.findByText("Nothing to show yet");
   });
 });
 
@@ -661,7 +669,7 @@ describe("a running chat", () => {
   });
   const openOrderPage = async (user: ReturnType<typeof userEvent.setup>) => {
     await openChat(user, /^Order page/);
-    await screen.findByRole("heading", { level: 3, name: "Send this chat a message" });
+    await screen.findByRole("textbox", { name: "Message" });
   };
 
   it("sends a message only once the phone is unlocked, naming its run and the last turn read", async () => {
@@ -706,7 +714,7 @@ describe("a running chat", () => {
     const unlock = vi.fn(sampleUnlock);
     const { act: acts, user } = phone({ shown: running(), unlock });
     await openOrderPage(user);
-    await user.click(button("Stop chat…"));
+    await user.click(button("Stop…"));
     expect(acts).not.toHaveBeenCalled();
     await user.click(await screen.findByRole("button", { name: "Stop chat" }));
     await screen.findByText(/^Stopped\./);
@@ -717,7 +725,7 @@ describe("a running chat", () => {
   it("offers neither while the computer is not reached", async () => {
     const { user } = phone({ shown: running(false) });
     await openChat(user, /^Order page/);
-    await screen.findByText(/can't be sent a message or stopped now/);
-    expect(screen.queryByRole("button", { name: "Stop chat…" })).toBeNull();
+    await screen.findByText(/You can send a message when your computer is back in reach/);
+    expect(screen.queryByRole("button", { name: "Stop…" })).toBeNull();
   });
 });

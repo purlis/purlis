@@ -5,7 +5,8 @@
  * **The phone layout** (#9763, #10099), drawn on sample data at an iPhone's width and text: its
  * two tabs and the tab bar, the chats grouped, searched and as the window sends them today
  * (#9916), the large title giving way, Settings, an ask and its answers, a
- * chat's report, what its branch changed and its screen, swiping back, the three text sizes, and
+ * chat's tabs of what its branch changed and its screen (its conversation is
+ * `Conversation.stories.tsx`'s), swiping back, the three text sizes, and
  * a tab beside what it opened where there is room. Each is walked by the keyboard, held to axe
  * and compared with its baseline in Chromium and WebKit (`docs/component-stories.md`).
  */
@@ -329,19 +330,13 @@ export const NotUnlocked: Story = {
   },
 };
 
-/** A chat's report, and the ways to what it changed and its screen. */
-export const AReport: Story = {
-  play: async ({ canvas, userEvent }) => {
-    await openFooter(userEvent);
-    await waitFor(() => expect(canvas.getByText("All 14 tests pass.")).toBeVisible());
-    await expectFingersTargets();
-    await userEvent.tab();
-    await untilFocused(() => canvas.getByRole("button", { name: "See what changed" }), "changes");
-    await userEvent.tab();
-    await untilFocused(() => canvas.getByRole("button", { name: "See its screen" }), "screen");
-    expectFocusInSight();
-  },
-};
+/** Shows one of an open chat's tabs by the keyboard: the first is Conversation. */
+async function toTab(keys: Keys, name: "Changes" | "Screen") {
+  await keys.tab();
+  await untilFocused(() => screen.getByRole("tab", { name: "Conversation" }), "the chat's tabs");
+  await keys.keyboard(name === "Changes" ? "{ArrowRight}" : "{End}");
+  await untilFocused(() => screen.getByRole("tab", { name }), name);
+}
 
 /**
  * **The list of changed files, once its rows are drawn** (#10151). A grid is committed before
@@ -358,8 +353,7 @@ async function changedFiles(canvas: ReturnType<typeof within>) {
 export const ChangedFiles: Story = {
   play: async ({ canvas, userEvent }) => {
     await openFooter(userEvent);
-    await userEvent.tab();
-    await userEvent.keyboard("{Enter}");
+    await toTab(userEvent, "Changes");
     const files = await changedFiles(canvas);
     await expectFingersTargets();
     await userEvent.tab();
@@ -374,8 +368,7 @@ export const ChangedFiles: Story = {
 export const AFilesChange: Story = {
   play: async ({ canvas, userEvent }) => {
     await openFooter(userEvent);
-    await userEvent.tab();
-    await userEvent.keyboard("{Enter}");
+    await toTab(userEvent, "Changes");
     const files = await changedFiles(canvas);
     await userEvent.tab();
     await untilFocused(() => files.getAllByRole("row")[0], "the first file");
@@ -397,9 +390,7 @@ export const AFilesChange: Story = {
 export const AScreen: Story = {
   play: async ({ canvas, userEvent }) => {
     await openFooter(userEvent);
-    await userEvent.tab();
-    await userEvent.tab();
-    await userEvent.keyboard("{Enter}");
+    await toTab(userEvent, "Screen");
     const region = await canvas.findByRole("region", { name: "The screen of Footer links" });
     await waitFor(() => expect(region).toHaveTextContent("‹secret: SITE_KEY›"));
     await userEvent.tab();
@@ -417,16 +408,19 @@ export const AScreenNotMasked: Story = {
   },
   play: async ({ canvas, userEvent }) => {
     await openFooter(userEvent);
-    await userEvent.tab();
-    await userEvent.tab();
-    await userEvent.keyboard("{Enter}");
+    await toTab(userEvent, "Screen");
     await waitFor(() =>
       expect(canvas.getByText("The screen can't be shown on a phone")).toBeVisible(),
     );
-    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{Home}");
     await untilFocused(
-      () => canvas.getByRole("button", { name: "Back to Footer links" }),
-      "Back goes to the chat",
+      () => canvas.getByRole("tab", { name: "Conversation" }),
+      "Home goes back to the conversation",
+    );
+    await userEvent.keyboard("{End}");
+    await untilFocused(() => canvas.getByRole("tab", { name: "Screen" }), "End to the screen");
+    await waitFor(() =>
+      expect(canvas.getByText("The screen can't be shown on a phone")).toBeVisible(),
     );
     expectFocusInSight();
   },
@@ -645,7 +639,10 @@ export const ALongBack: Story = {
   play: async ({ canvas, userEvent }) => {
     await toChats(userEvent);
     await openRow(userEvent, "Chats", /^Footer links and/, "Footer links and the legal pages");
+    await toTab(userEvent, "Changes");
+    const files = await changedFiles(canvas);
     await userEvent.tab();
+    await untilFocused(() => files.getAllByRole("row")[0], "the first file");
     await userEvent.keyboard("{Enter}");
     const back = await canvas.findByRole("button", {
       name: "Back to Footer links and the legal pages",
