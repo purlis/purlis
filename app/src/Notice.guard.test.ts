@@ -872,6 +872,14 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "its Try again, or holding what could not be masked or too large to send (#9913), which " +
       "is read on the computer",
   },
+  "phone/ScreenPage.tsx": {
+    count: 6,
+    why:
+      "a chat's terminal screen on a phone, in the place it is drawn in (#9918): being read, on " +
+      "the computer alone, too large to send, over with its run, or followed no more, with its " +
+      "Follow it again; and that the lines above it could not be read, under the button that " +
+      "reads them again",
+  },
   "phone/UnlockStep.tsx": {
     count: 1,
     why: "the phone's unlock for one answer (#9763), with its Try again and Cancel under it",

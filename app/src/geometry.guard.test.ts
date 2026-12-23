@@ -69,8 +69,8 @@ import { arithmeticLiteral, LENGTH_UNITS } from "./cssMath.testkit";
  * holds a written length takes a whole share and no multiple (`calc(1px * 7)`,
  * `calc((var(--space-0) + 1px) * 7)`); a sum writes each length once (`calc(1px + 1px)`); and a
  * checked custom property that is a bare written length (`--hair: 1px`) is that length where
- * it is read. The two structural reserves sized in
- * controls (`RESERVES`) pass in the one declaration each is written in. A custom property that
+ * it is read. The reserves (`RESERVES`: two structural ones sized in controls, and the size of a
+ * phone's tab bar words) pass in the one declaration each is written in. A custom property that
  * holds a length is held to the rule of what reads it, in a stylesheet or in a component (an
  * inline `style`, a utility such as `p-(--pad)` or `[padding:var(--pad)]`): one read by a
  * padding, a margin, a gap, a corner, a font size or an offset (or by a custom property that
@@ -161,7 +161,7 @@ function isLiteral(length: string): boolean {
 }
 
 /**
- * **The reserves that are not a whole number of controls** (D-2319-7, #5889), each held to the
+ * **The reserves that are not a whole number of controls** (D-2319-7, #5889, #10128), each held to the
  * one declaration that writes it: a structural reserve given as a padding or a margin, sized in
  * controls or in a box of px rather than snapped. The same expression anywhere else is a literal.
  */
@@ -177,6 +177,12 @@ const RESERVES: readonly { rule: string; property: string; written: string; why:
     property: "padding-inline-start",
     written: "max(0px, calc(20px - var(--space-3) - 0.2em))",
     why: "the status bar Notices dot's room before the bell: its 24px target less its clear border",
+  },
+  {
+    rule: '[data-scope="tab-bar"][data-part="label"]',
+    property: "font-size",
+    written: "10px",
+    why: "a phone's tab bar, whose words do not grow with the text, as iOS's do not (#10128)",
   },
 ];
 

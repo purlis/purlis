@@ -34,6 +34,8 @@ use super::*;
 use crate::standin::StandIns;
 use crate::{Compose, Ended, Hosting, PhoneEvent, Record, ToCompose};
 
+mod screens;
+
 const HOME: &str = "01J9HME0000000000000000000";
 const PROJECT: &str = "01J9PRJCT00000000000000000";
 const PHONE: &str = "01JB2Z3V5K7M9P1R3T5W7Y9A2A";
@@ -126,6 +128,9 @@ impl Record for Log {
             PhoneEvent::Paired { device } => format!("paired {device}"),
             PhoneEvent::Removed { device, by } => format!("removed {device} by {}", by.word()),
             PhoneEvent::Linked { device } => format!("linked {device}"),
+            PhoneEvent::Watched { device, chat, run } => {
+                format!("{device} watched {chat} in {run}")
+            }
             PhoneEvent::Did {
                 device,
                 act,

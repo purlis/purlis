@@ -17,12 +17,37 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// The first or the last line of a private key: PEM's, OpenSSH's, PGP's (`KEY BLOCK`) and SSH2's
-/// (four dashes and a blank).
+/// The first or the last line of a private key, up to the dashes that close it: PEM's, OpenSSH's,
+/// PGP's (`KEY BLOCK`) and SSH2's (four dashes and a blank). A blank in it may be gone where a
+/// screen's rows were joined.
+const LINE: &str = r"-{4,}[ \t]?(BEGIN|END)[ \t]?[A-Z0-9 \t]*PRIVATE[ \t]?KEY";
+
+/// [`LINE`], closed.
 static EDGE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"-{4,}[ \t]?(BEGIN|END)[ \t][A-Z0-9 \t]*PRIVATE[ \t]KEY(?:[ \t]BLOCK)?[ \t]?-{4,5}")
+    Regex::new(&format!(r"{LINE}(?:[ \t]?BLOCK)?[ \t]?-{{4,5}}"))
         .expect("the pattern of a key's edge is valid")
 });
+
+/// [`LINE`] on a screen, whose edge may cut what closes it, and the lines of a PuTTY key's file:
+/// the first of the file and of the key in it, which begin one, and its last.
+static ON_A_SCREEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"{LINE}|(?<putty>PuTTY-User-Key-File-[0-9]|Private-Lines:)|Private-(?:MAC|Hash):"
+    ))
+    .expect("the pattern of a key's lines on a screen is valid")
+});
+
+/// **Each first or last line of a private key in `joined`**, a screen's text whose rows were
+/// joined, in order: true for one that begins a key.
+pub(super) fn lines_on_a_screen(joined: &str) -> Vec<bool> {
+    ON_A_SCREEN
+        .captures_iter(joined)
+        .map(|line| {
+            line.name("putty").is_some()
+                || line.get(1).is_some_and(|which| which.as_str() == "BEGIN")
+        })
+        .collect()
+}
 
 /// Each stretch of `text` a private key's block holds, a line at a time.
 pub(super) fn found_in(text: &str) -> Vec<Range<usize>> {

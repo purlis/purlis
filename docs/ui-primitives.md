@@ -1299,7 +1299,10 @@ old `.ui-list` class: `eslint.config.js` refuses both (`purlis/list-family`, an 
 
 - **Sizes**: `sm` (24 px, a side view's dense list), `md` (28, the default), `lg` (32, a
   dialog's list beside its details) and `touch` (at least 44, a finger's: the phone layout's,
-  #9763). A list takes one size. Its rows keep `space.1` apart, so one
+  #9763). A `touch` row is one grid: its marks, its words and its end on one line, and its
+  `RowBelow` under its words, so a long name gives way with "…" and never pushes a part onto a line
+  of its own; at larger text the name may take two lines, the rest beside its first (#10128). A
+  list takes one size. Its rows keep `space.1` apart, so one
   row's pill never touches its neighbour's wash.
 - **Where a list gets a filter** (R164): a list in a dialog takes `ListFilter` from eight items.
   A panel's list (`PanelList`) keeps its own search from a page and one row, which reads a row's
@@ -1713,12 +1716,13 @@ stack of screens, which its owner holds, so a tab is a way to a place and not a 
 bar is a `nav` of React Aria `Link`s, the place you are in marked `aria-current="page"` and
 `data-selected`. Pressing the place you are in is told to `onSelect` too, so its owner goes back to
 that place's first screen, as iOS's bar does. A count on a tab's icon is its description, never
-part of its name (past 99 it says 99+, and none is drawn at 0). The bar is 49 px over the safe area
-and each tab a finger's target, 44 px each way; its words are the words' floor (`--font-size-xs`),
-since the type guard keeps every size on the scale, so they grow with the text where iOS's stop at
-11 points.
-A press is drawn and a hover is not. Its parts are the `tab-bar` family's: `tab`, `icon`, `label`,
-`count` and `bar`.
+part of its name (past 99 it says 99+, and none is drawn at 0). The bar is 49 px over the safe area,
+which is its own and stays empty, and each place is a finger's target, its whole share of those
+49 px. The chosen tab and a pressed one fill a capsule about their icon and words, 64 × 42 px,
+never the whole place (#10128). The bar does not grow with the text, as iOS's does not: its words
+are 10 px, the one size the type guard passes off the scale (`FIXED`).
+A press is drawn and a hover is not. Its parts are the `tab-bar` family's: `tab` (the capsule),
+`icon`, `label`, `count` and `bar`.
 
 `purlis/tabs-family` (an error) refuses a `tab`, `tablist` or `tabpanel` role written by hand, a
 page's or a strip's alike, and `data-scope="tabs"`, `"page-tabs"` or `"tab-bar"` outside `src/ui`,
