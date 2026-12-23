@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798012952079,
+  "lastUpdate": 1798013109963,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84420,6 +84420,48 @@ window.BENCHMARK_DATA = {
             "value": 101.73882,
             "unit": "ms",
             "extra": "median of 5 runs: 100.684, 101.355, 101.739, 102.320, 103.139 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1b362361babdbac97ffa9454d1cf10c565b3d6ca",
+          "message": "Guards: a # hides a command only where it is a comment for certain (#9844, #10224) (#10290)\n\n* Guards: a # hides a command only where it is a comment for certain (#9844, #10224)\n\nWhether a # begins a comment can turn on what the shell has read before it, which the\nguards only guess at, and a wrong guess hid what followed. Now one counts as a comment\nonly where bash and zsh both read it so whatever stands around it. Everywhere else the\nline is judged with it as a comment and as text, and refused if either reading is. A\nline whose #s no reading settles is refused as unreadable.\n\nA comment in a backtick's body ends at the closing backtick. The readings main makes are\nunchanged and the new rules hold only on the added one, so nothing is refused less.\n\nTwo generated corpus rows move by one key each; fixtures/corpora/README.md says why. The\nmerge hold reads a large body on one reading more, which its count test now records.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEN8CQDB93GJ15M117TTHGQ\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this change (the marker)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEN8CQDB93GJ15M117TTHGQ\nPurlis-Persona: steward\n\n* Remove the guard oracle's marker\n\nIts run on 197935a931 was clean at the whole list's size: 680 runs on 4 seeds, 46 floors\npinned.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAEN8CQDB93GJ15M117TTHGQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T07:21:20Z",
+          "tree_id": "b74db7b39fbefe0d9d2439467cde1964cb5d162d",
+          "url": "https://github.com/purlis/purlis/commit/1b362361babdbac97ffa9454d1cf10c565b3d6ca"
+        },
+        "date": 1798013091534,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.54691,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.534, 0.544, 0.547, 0.547, 0.557 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.447052,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.325, 16.417, 16.447, 16.486, 16.527 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.103611,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.827, 101.396, 102.104, 102.599, 102.639 ms"
           }
         ]
       }
