@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798044720808,
+  "lastUpdate": 1798045441031,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84798,6 +84798,48 @@ window.BENCHMARK_DATA = {
             "value": 101.536024,
             "unit": "ms",
             "extra": "median of 5 runs: 100.297, 101.079, 101.536, 101.739, 102.225 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "edf7a1a9a5526d0d2c13920b7966faed1761f6dd",
+          "message": "A phone sees a terminal of a chat as masked, read-only text (Refs #9918) (#10305)\n\n* A phone watches a chat's terminal as masked, read-only text: client protocol 1.6, session protocol 1.124 (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAG108PKH4J54GXY4VPFERZV\nPurlis-Persona: steward\n\n* Each new rule of the watched screen switched off, to see its test fail (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAG108PKH4J54GXY4VPFERZV\nPurlis-Persona: steward\n\n* The watched screen's rules are on, with the records and docs that say so (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAG108PKH4J54GXY4VPFERZV\nPurlis-Persona: steward\n\n* Lint and formatting of the watched screen (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAG108PKH4J54GXY4VPFERZV\nPurlis-Persona: steward\n\n* A page's unknown word that leaves an entry out is its state, as an unknown sender no longer does (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAG108PKH4J54GXY4VPFERZV\nPurlis-Persona: steward\n\n* The iPhone bridge's rules of a watched screen switched off, to see their tests fail (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAG108PKH4J54GXY4VPFERZV\nPurlis-Persona: steward\n\n* The iPhone bridge's rules of a watched screen are on (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAG108PKH4J54GXY4VPFERZV\nPurlis-Persona: steward\n\n* A followed screen's cursor is drawn, and its stories' pictures, as CI drew them (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAG108PKH4J54GXY4VPFERZV\nPurlis-Persona: steward\n\n* The pictures of a followed screen with its cursor, as CI drew them (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAG108PKH4J54GXY4VPFERZV\nPurlis-Persona: steward\n\n* A value learned while a phone watches is masked at once: the look it asks for is due now, not just after (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAG108PKH4J54GXY4VPFERZV\nPurlis-Persona: steward\n\n* Fixes of the watched screen, each new rule switched off, to see its test fail (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGKSTSNDHNB7VMEPQ5GJGEW\nPurlis-Persona: steward\n\n* The fixes' rules are on, with ADR 0139's amendment of what step one chose (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGKSTSNDHNB7VMEPQ5GJGEW\nPurlis-Persona: steward\n\n* Third round of a watched screen's fixes, each new rule switched off, to see its test fail (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAH7JAYKNSXJ8C72TSZ2ATVH\nPurlis-Persona: steward\n\n* Third round of a watched screen's fixes: the rules on, Try again on the page, and what was decided (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAH7JAYKNSXJ8C72TSZ2ATVH\nPurlis-Persona: steward\n\n* Pictures of a screen that can't be shown, with Try again, as the stories run drew them (Refs #9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAH7JAYKNSXJ8C72TSZ2ATVH\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T16:18:15Z",
+          "tree_id": "19b4924709b34e2009b68d44951ab14932a5c7e1",
+          "url": "https://github.com/purlis/purlis/commit/edf7a1a9a5526d0d2c13920b7966faed1761f6dd"
+        },
+        "date": 1798045421928,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6845325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.668, 0.674, 0.685, 0.686, 0.705 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.417766,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.370, 16.375, 16.418, 16.533, 16.813 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.078496,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.173, 101.618, 102.078, 102.587, 102.915 ms"
           }
         ]
       }
