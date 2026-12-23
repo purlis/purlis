@@ -47,7 +47,14 @@ type Now =
  * Trust and add keeps it, installs purlis there and pairs with it. The core holds the second press
  * to the key the first one showed, so a machine that shows another by then is refused.
  */
-export function NativeHost({ onStartChat }: { onStartChat?: (pool: string) => void }) {
+export function NativeHost({
+  onStartChat,
+  onAdding,
+}: {
+  onStartChat?: (pool: string) => void;
+  /** Whether a machine is being added now: the step stays on it until its answer is shown. */
+  onAdding?: (adding: boolean) => void;
+}) {
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const [now, setNow] = useState<Now>({ at: "typing" });
@@ -84,7 +91,9 @@ export function NativeHost({ onStartChat }: { onStartChat?: (pool: string) => vo
   const add = (key: NativeHostKey) => {
     setTrouble(undefined);
     setNow({ at: "adding", key });
+    onAdding?.(true);
     void addNativeHost({ name: name.trim(), on: route, trust: key.fingerprint }).then((said) => {
+      onAdding?.(false);
       if ("trouble" in said) {
         setTrouble(said.trouble);
         setNow({ at: "checking", key });

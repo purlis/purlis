@@ -189,6 +189,15 @@ enum Command {
         /// started, at FILE, rather than make one (#2056).
         #[arg(long, requires = "pair", value_name = "FILE", hide = true)]
         key_made_at_start: Option<std::path::PathBuf>,
+        /// With --pair, on a machine reached over SSH that runs chats without Docker: its own
+        /// desktop may pair it again (#10266).
+        #[arg(
+            long,
+            requires = "pair",
+            conflicts_with = "key_made_at_start",
+            hide = true
+        )]
+        or_again: bool,
         /// On a cluster runner's pod, as it starts and before anything else runs there: make
         /// the runner's link key at FILE and write its public half to --publish (#2056).
         #[arg(
@@ -5935,6 +5944,7 @@ fn main() -> ExitCode {
     if let Command::Bridge {
         pair,
         key_made_at_start,
+        or_again,
         make_key,
         publish,
         home,
@@ -5949,6 +5959,7 @@ fn main() -> ExitCode {
             let _ = (
                 pair,
                 key_made_at_start,
+                or_again,
                 make_key,
                 publish,
                 home,
@@ -5973,6 +5984,7 @@ fn main() -> ExitCode {
             },
             _ if *pair => bridge::Asked::Pair {
                 key_made_at_start: key_made_at_start.clone(),
+                or_again: *or_again,
             },
             _ if *prune => bridge::Asked::Prune,
             _ if *mint_port => bridge::Asked::MintPort { again: *again },

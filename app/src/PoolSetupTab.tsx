@@ -163,6 +163,8 @@ function Where({
   const [picking, pick] = useState(
     kind === "remote-docker" ? "remote" : kind === "cluster" ? "cluster" : "local",
   );
+  /** A machine is being added on this step (#10266): another choice would lose its answer. */
+  const [adding, setAdding] = useState(false);
   const [kubeconfig, setKubeconfig] = useState(contexts.kubeconfig ?? "");
   const next = step.next;
   const [context, setContext] = useState<string | undefined>(
@@ -213,7 +215,12 @@ function Where({
     return (
       <>
         <StepHead title={WHERE_TITLE} lead={WHERE_LEAD} />
-        <OptionCards aria-label="Where your chats run" value={picking} onChange={pick}>
+        <OptionCards
+          aria-label="Where your chats run"
+          value={picking}
+          onChange={pick}
+          isDisabled={adding}
+        >
           <OptionCard
             value="local"
             icon={<Server size={18} />}
@@ -241,7 +248,7 @@ function Where({
             detail="Your team's cluster. Each chat gets its own pod, made for you alone by the cluster operator. purlis signs in with your kubeconfig."
           />
         </OptionCards>
-        {picking === "native" && <NativeHost onStartChat={onStartChat} />}
+        {picking === "native" && <NativeHost onStartChat={onStartChat} onAdding={setAdding} />}
         {picking === "local" &&
           (needsDocker ? (
             <Card>

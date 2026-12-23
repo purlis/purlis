@@ -53,13 +53,18 @@ impl Machine {
 
     /// The same, where the kernel's Landlock is `abi` and `serve --install` prints `says`.
     fn adding_where(&self, runner: &Pinned, installs: i32, abi: i32, says: &str) -> OnSshHost {
+        // `serve --install` leaves its unit's file whatever it exits, and `--remove` takes it away.
         let script = format!(
-            "#!/bin/sh\necho \"$*\" >> {}/purlis.log\ncase \"$*\" in\n\
-             'bridge --pair') cat > /dev/null; echo '{}';;\n\
+            "#!/bin/sh\necho \"$*\" >> {}/purlis.log\n\
+             units=\"$HOME/.config/systemd/user\"\ncase \"$*\" in\n\
+             'bridge --pair --or-again') cat > /dev/null; echo '{}';;\n\
              '_landlock') echo {abi};;\n\
-             'serve --install') echo '{says}'; echo 'no user manager' >&2; exit {installs};;\nesac\n",
+             'serve --install') mkdir -p \"$units\"; : > \"$units/{unit}\"; echo '{says}'; \
+             echo 'no user manager' >&2; exit {installs};;\n\
+             'serve --remove') rm -f \"$units/{unit}\";;\nesac\n",
             self.far.path().display(),
             crate::runnerlink::to_line(runner),
+            unit = unit_of(VERSION),
         );
         let pool = HostPool::new(
             "box",
@@ -111,7 +116,7 @@ fn a_machine_made_ready_runs_an_installed_paired_and_kept_host() {
     assert!(Path::new(&kept.binary).is_file(), "{}", kept.binary);
     assert_eq!(
         machine.said_to("purlis.log"),
-        "bridge --prune\n_landlock\nbridge --pair\nserve --install\n"
+        "bridge --prune\n_landlock\nbridge --pair --or-again\nserve --install\n"
     );
 }
 
@@ -179,7 +184,21 @@ fn a_machine_whose_chats_would_end_at_a_sign_out_or_never_start_adds_no_pool() {
 }
 
 #[test]
-fn a_failed_add_leaves_the_service_of_a_version_that_was_there_before_it() {
+fn an_add_that_fails_twice_takes_its_service_back_each_time() {
+    crate::unsteered!();
+    let machine = Machine::new();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    let desktop = a_desktop();
+    for tries in 1..=2 {
+        // The second finds the version installed already, and no service of it.
+        machine.adding(&runner, 1).prepare(&desktop).unwrap_err();
+        let said = machine.said_to("purlis.log");
+        assert_eq!(said.matches("serve --remove").count(), tries, "{said}");
+    }
+}
+
+#[test]
+fn a_failed_add_leaves_the_service_that_was_there_before_it() {
     crate::unsteered!();
     let machine = Machine::new();
     let runner = a_desktop_named("01JB0RUNNER0000000000000000");

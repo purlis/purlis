@@ -204,8 +204,8 @@ mod on_an_ssh_host {
 
     const VERSION: &str = "0.0.1-conform.1";
 
-    /// The machine is paired with one desktop for good, and each test of it is a desktop of its
-    /// own: purlis's own folder there goes, as on a machine purlis was never on.
+    /// The machine stays the peer of the desktop it was paired with, and each test of it is a
+    /// desktop of its own: purlis's own folder there goes, as on a machine purlis was never on.
     fn forget_every_pairing(machine: &str) {
         let (gone, said) = as_root(
             machine,
@@ -214,8 +214,9 @@ mod on_an_ssh_host {
         assert!(gone, "{said}");
     }
 
-    /// The rig, and the machine's container, for what only its root sees.
-    fn rig() -> Option<(Rig, String)> {
+    /// The rig, the machine's container, for what only its root sees, and where this desktop keeps
+    /// its pools.
+    fn rig() -> Option<(Rig, String, std::path::PathBuf)> {
         let (route, machine, purlis) = crate::support::real_infra::fixture_or_skip(
             "a machine that boots systemd, behind an sshd",
             "tests/ssh-runner/up-systemd.sh",
@@ -254,6 +255,7 @@ mod on_an_ssh_host {
             driver: through(OnSshHost::of(here.clone(), "conform")),
         };
         let driver = through(OnSshHost::adding(here, pool, asset));
+        let keeps = config.path().to_path_buf();
         Some((
             Rig {
                 driver: Box::new(driver),
@@ -262,6 +264,7 @@ mod on_an_ssh_host {
                 _made: Box::new((made, settings, config)),
             },
             machine,
+            keeps,
         ))
     }
 
@@ -284,7 +287,9 @@ mod on_an_ssh_host {
     #[test]
     fn a_chat_starts_within_its_time_budget() {
         purlis_core::unsteered!();
-        let Some((rig, machine)) = rig() else { return };
+        let Some((rig, machine, _)) = rig() else {
+            return;
+        };
         super::a_chat_starts_within_its_time_budget(&rig);
         // The chat is a unit of its own, not a child in the host's (ruling 8 on #7180).
         let (_, groups) = as_root(
@@ -295,5 +300,25 @@ mod on_an_ssh_host {
             groups.contains("/purlis-chat-") && !groups.contains("purlis-runner-"),
             "the chat's control group: {groups:?}"
         );
+    }
+
+    /// What a failed add or a removed pool leaves on the machine is no reason to refuse it
+    /// (D-10266-9): the real purlis there pairs again, as the machine it was.
+    #[test]
+    fn a_machine_whose_pool_was_forgotten_is_added_again_as_itself() {
+        purlis_core::unsteered!();
+        let Some((rig, _machine, config)) = rig() else {
+            return;
+        };
+        let desktop = rig.desktop();
+        rig.driver.prepare(&desktop).expect("it is added");
+        let before = rig.driver.list().expect("listed");
+        assert_eq!(before.len(), 1, "the pool keeps its one runner");
+        purlis_core::runners::forget_pool(&config, "conform").expect("the pool is forgotten");
+        assert!(rig.driver.list().expect("listed").is_empty());
+        rig.driver.prepare(&desktop).expect("it is added again");
+        let after = rig.driver.list().expect("listed");
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].place, before[0].place, "with its own id and key");
     }
 }

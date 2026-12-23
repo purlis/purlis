@@ -138,6 +138,32 @@ fn there(reach: &Reach, binary: &str, words: &str, input: Option<&str>) -> Resul
     .map_err(|why| Refused::Other(why.to_string()))
 }
 
+/// What the service of the host of `version` is called there.
+fn unit_of(version: &str) -> String {
+    crate::runnerhost::Service {
+        binary: PathBuf::new(),
+        version: Some(version.to_owned()),
+        config_home: None,
+    }
+    .unit_name()
+}
+
+/// Whether the machine keeps a service of `version`'s host already: its unit's file is there.
+fn serves_already(reach: &Reach, version: &str) -> Result<bool, Refused> {
+    let unit = unit_of(version);
+    let printed = runnerinstall::run_ok_there(
+        reach,
+        runnerinstall::for_login_shell(&format!(
+            "if [ -e \"${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user/{unit}\" ]; \
+             then echo kept; else echo none; fi"
+        )),
+        None,
+        VOUCHED_NOW_WITHIN,
+    )
+    .map_err(|why| Refused::Other(why.to_string()))?;
+    Ok(printed.trim() != "none")
+}
+
 /// Refused where the machine's kernel lacks the Landlock purlis's sandbox needs, as the purlis at
 /// `binary` there reads it: no chat would start.
 fn sandboxes(reach: &Reach, binary: &str) -> Result<(), Refused> {
@@ -159,8 +185,8 @@ fn sandboxes(reach: &Reach, binary: &str) -> Result<(), Refused> {
 
 impl Driver for OnSshHost {
     /// **Installs purlis on the machine, pairs with it and has its service manager keep its
-    /// host**, then keeps the pool. A machine that refuses a step keeps no pool; where this call
-    /// put the version there, its service is taken back.
+    /// host**, then keeps the pool. A machine that refuses a step keeps no pool, and a
+    /// service that was not there before this call is taken back.
     fn prepare(&self, desktop: &Pinned) -> Result<(), Refused> {
         let Some((pool, asset)) = &self.adding else {
             return self.kept().map(drop);
@@ -192,10 +218,11 @@ impl Driver for OnSshHost {
         )
         .map_err(|why| other(why.to_string()))?;
         let binary = installed.binary().to_owned();
+        let served = serves_already(&reach, asset.verified.version())?;
         let keep = || {
             sandboxes(&reach, &binary)?;
             let ours = format!("{}\n", crate::runnerlink::to_line(desktop));
-            let answered = there(&reach, &binary, "bridge --pair", Some(&ours))?;
+            let answered = there(&reach, &binary, "bridge --pair --or-again", Some(&ours))?;
             let pinned = crate::runnerlink::from_line(&answered).map_err(other)?;
             let said = there(&reach, &binary, "serve --install", None)?;
             // The link is an SSH sign-in: each time it dropped, the host and every chat would go.
@@ -217,12 +244,8 @@ impl Driver for OnSshHost {
             sshhost::keep_host_locked(config, pool, &kept, desktop, &runners::lock(config))
         };
         keep().map_err(|refused| {
-            // One that was there before this call may be serving chats, replaced or not: it is left.
-            if probed
-                .versions
-                .iter()
-                .any(|there| there == asset.verified.version())
-            {
+            // One that was there before this call may be serving chats: it is left.
+            if served {
                 return refused;
             }
             match there(&reach, &binary, "serve --remove", None) {
@@ -314,12 +337,7 @@ impl Driver for OnSshHost {
         let Ok(reach) = self.reach(&pool) else {
             return false;
         };
-        let unit = crate::runnerhost::Service {
-            binary: PathBuf::from(&kept.binary),
-            version: Some(kept.version),
-            config_home: None,
-        }
-        .unit_name();
+        let unit = unit_of(&kept.version);
         runnerinstall::run_ok_there(
             &reach,
             runnerinstall::for_login_shell(&format!(

@@ -1,8 +1,8 @@
 # Amended 2026-12-23: a native SSH host runs chats without a container
 
 **Ruled by the person on 2026-12-23** (rulings 1, 2, 7 and 8 on #7180). **Built by #10266.** It adds
-a third machine driver (`OnSshHost`) to the contract of #10264. Items 3 to 10 are *decided in
-implementation, to be confirmed* (D-10266-1 to D-10266-8).
+a third machine driver (`OnSshHost`) to the contract of #10264. Items 3 to 11 are *decided in
+implementation, to be confirmed* (D-10266-1 to D-10266-9).
 
 **Why.** A person with a Linux machine and an SSH sign-in to it should be able to run chats there
 without Docker. Everything it needs was built one piece at a time: the install (§5, RR-14), the
@@ -28,9 +28,9 @@ host kept by systemd (RR-15), the pairing and the bridge (§2, §3). Nothing put
    *Decided in implementation, to be confirmed* (D-10266-3).
 6. **One host serves every chat of the pool**, so a chat that ends leaves it, and the pool keeps one
    runner, called by the pool's name. *Decided in implementation, to be confirmed* (D-10266-4).
-7. **An add that fails takes back only what it placed.** The host's service is removed where this
-   add installed that version. Where the version was there already, replaced by this add or not,
-   its host may be serving chats and is left. The pairing stays in both cases, and the same desktop can add the machine again.
+7. **An add that fails takes back only what it placed.** The host's service is removed, unless
+   the machine kept a service of that version before this add: that one may be serving chats and is
+   left. The pairing stays in both cases, and the same desktop can add the machine again.
    *Decided in implementation, to be confirmed* (D-10266-5).
 8. **Linux only so far.** A Mac is refused as it is added: it has neither systemd nor the Linux
    sandbox. *Decided in implementation, to be confirmed* (D-10266-6).
@@ -40,6 +40,13 @@ host kept by systemd (RR-15), the pairing and the bridge (§2, §3). Nothing put
 10. **A kernel without the sandbox's Landlock is refused as it is added**, read there by the purlis
     just installed, instead of each chat being refused later. *Decided in implementation, to be
     confirmed* (D-10266-8).
+11. **A native host may be paired again, as itself.** A runner is paired once and then thrown away
+    (amended 2026-10-17). This home is the person's account on a machine they keep, and a failed
+    add or a removed pool leaves its device id and link key there. So `purlis bridge --pair
+    --or-again` keeps both: it answers the desktop the machine is paired with, takes a new one only
+    where it has no peer, and refuses while another desktop is its peer. Who may ask is whoever can
+    sign in to that account, who could delete those files anyway. Docker and cluster runners are
+    still paired once. *Decided in implementation, to be confirmed* (D-10266-9).
 
 **Not in this slice:** network rules and credentials on the host (#10267), the sandbox's policy and
 its notices there (#10268), updates and re-attaching (#10269), and a container per chat (#10271).

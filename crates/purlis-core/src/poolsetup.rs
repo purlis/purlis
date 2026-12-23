@@ -2820,13 +2820,14 @@ pub fn choose_name(config: &Path, name: Option<&str>) -> Result<(), Refused> {
     }
     let _locked = runners::lock(config);
     let mut choices = read_choices(config)?;
-    let kept = runners::pools(config)?;
-    choices.name_free = name.is_some_and(|name| !kept.iter().any(|pool| pool.name() == name));
+    let kept = runners::pool_names(config)?;
+    choices.name_free = name.is_some_and(|name| !kept.iter().any(|pool| pool == name));
     choices.name = name.map(str::to_owned);
     write_choices(config, choices)
 }
 
-/// The names of the pools this machine keeps, Docker's and clusters' (#4494).
+/// The names of the pools this machine keeps, Docker's and clusters' (#4494): those a setup is
+/// gone on with. A native SSH host is added in one go (#10266), so it has none to go on with.
 fn kept_pools(config: &Path) -> Result<Vec<String>, Refused> {
     let mut names: Vec<String> = runners::pools(config)?
         .iter()
