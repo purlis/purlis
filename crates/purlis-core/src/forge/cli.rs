@@ -70,7 +70,7 @@ impl Cli {
         let started = Instant::now();
         let answer = call_with(kind, args, timeout, |name| self.passes(name));
         // A CLI that could not be found or started made no call; one that ran or timed out did.
-        if !matches!(answer, Err(NoAnswer::Missing(_))) {
+        if !matches!(answer, Err(NoAnswer::Missing(_) | NoAnswer::Unsent(_))) {
             netlog::record(netlog::Call {
                 feature: listed.feature,
                 via: match kind {
@@ -305,7 +305,9 @@ pub(super) fn version(kind: Kind) -> Option<String> {
         .filter(|line| !line.is_empty())
 }
 
-/// Run `kind`'s CLI with `args`, passing on only the credential variables `keep` accepts.
+/// Run `kind`'s CLI with `args`, passing on only the credential variables `keep` accepts. A CLI
+/// that is not there or cannot be started sent nothing: [`NoAnswer::Unsent`], so a write asked
+/// through it is never said to have maybe been made (#10221).
 fn call_with(
     kind: Kind,
     args: &[String],
@@ -314,7 +316,7 @@ fn call_with(
 ) -> Result<Reply, NoAnswer> {
     let cli = kind.cli();
     let Some(path) = find_cli(cli) else {
-        return Err(NoAnswer::Missing(format!(
+        return Err(NoAnswer::Unsent(format!(
             "purlis could not find {cli} on PATH — install it and log in (`{cli} auth login`)"
         )));
     };
@@ -339,7 +341,8 @@ fn run_found(
     // The forge's CLI runs git and its own helpers: at the deadline they are ended with it.
     git::lead(&mut cmd);
     let child = crate::forklock::spawn(&mut cmd)
-        .map_err(|e| NoAnswer::Missing(format!("purlis could not run {cli}: {e}")))?;
+        .map_err(|e| NoAnswer::Unsent(format!("purlis could not run {cli}: {e}")))?;
+    // Once it has started it may have sent its call, so a failed wait is not `Unsent`.
     let run = git::wait(child, timeout, "the forge command line's deadline")
         .map_err(|e| NoAnswer::Missing(format!("purlis could not run {cli}: {e}")))?;
     match run.code {
@@ -396,6 +399,23 @@ mod tests {
                 Some(rustix::process::getpgrp()),
                 group.ok(),
                 "{cli} ran in this process's group"
+            );
+        }
+    }
+
+    /// #10221: a CLI that is there but cannot be started sent nothing, so a write asked
+    /// through it was never made.
+    #[cfg(unix)]
+    #[test]
+    fn a_forge_cli_that_cannot_be_started_sent_nothing() {
+        for cli in ["gh", "glab"] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let program = dir.path().join(cli);
+            std::fs::write(&program, "not a program").expect("a file that cannot be run");
+            let answer = run_found(cli, &program, &[], Duration::from_secs(30), |_| false);
+            assert!(
+                matches!(&answer, Err(NoAnswer::Unsent(why)) if why.contains(cli)),
+                "{answer:?}"
             );
         }
     }
