@@ -738,13 +738,18 @@ _Avoid_: node pool (that is the cluster's), fleet, cluster (for the pool), warm 
 setting of it), runner provider (that is the code)
 
 **Machine driver**:
-The code that gives chats their **places** on one kind of machine: Docker or a cluster today, a
-host over SSH later. Each kind makes the machine ready, says how a place is reached and moves it
-to a new version through the same few verbs, and is done when it passes the conformance suite, which
-runs on Docker today. Sessions, the sandbox policy and the push gate never ask which kind it is. A
+The code that gives chats their **places** on one kind of machine: Docker, a cluster, or a **native
+SSH host**. Each kind makes the machine ready, says how a place is reached and moves it to a new
+version through the same few verbs, and is done when it passes the conformance suite, which runs on
+Docker and on a native SSH host today. Sessions, the sandbox policy and the push gate never ask which kind it is. A
 part of **Pool** (ADR 0078, amended 2026-12-23, #10264).
 _Avoid_: driver (unqualified, where a browser's **driver** could be meant), runner provider (that
 creates a machine in someone's account), backend
+
+**Native SSH host**:
+A machine a **Pool** reaches over SSH, where purlis is installed and each chat is a process of its
+own with no container. A part of **Pool** (ADR 0078, amended 2026-12-23, #10266).
+_Avoid_: bare-metal host, remote host (Docker on another machine is one too), SSH runner
 
 **Place** (of a chat, on a pool):
 Where a chat runs on a pool: a **runner**, known by the key it was pinned with, shared by the
