@@ -55,18 +55,19 @@ export function ChatPage({
     run: chat.run,
     conversation: home.conversation,
     // All the home says of a chat that moves when it says or does more.
-    moved: JSON.stringify([
-      reached,
+    moved: JSON.stringify([chat.last, chat.line]),
+    // And what moves when an ask, a message or a task of its may have ended too.
+    changed: JSON.stringify([
       chat.state,
       chat.chat_state,
       chat.turn,
-      chat.last,
-      chat.line,
-      snapshot.asks.filter((ask) => ask.project === chat.project && ask.chat === chat.number)
-        .length,
+      snapshot.asks
+        .filter((ask) => ask.project === chat.project && ask.chat === chat.number)
+        .map((ask) => ask.ask),
     ]),
     reached,
     running: chat.state === "running",
+    isShown: tab === "talk",
   });
   const waiting =
     talk.is === "shown"

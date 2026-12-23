@@ -6,7 +6,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Conversation, Entry, Home, PageOf, Read, Shown } from "./home";
+import type { Conversation, Entry, Finished, Home, PageOf, Read, Shown } from "./home";
 import { Phone } from "./Phone";
 import {
   FOOTER,
@@ -94,7 +94,7 @@ describe("a chat's conversation", () => {
     const { user } = phone(RUNNING);
     await openChat(user, /^Order page/);
     const withheld = (await said())[7];
-    expect(withheld).toMatch(/^Not shown on a phone\..*may hold a secret.*on your computer/);
+    expect(withheld).toMatch(/^Not shown on a phoneIt may hold a secret.*on your computer/);
   });
 
   it("leaves out an entry of a kind it does not know, and shows the rest", async () => {
@@ -139,8 +139,8 @@ describe("a chat's conversation", () => {
       page !== undefined && "before" in page
         ? Promise.reject(new Error("lost"))
         : pages(chat, page);
-    const { user } = phone(SHOWN, { conversation });
-    await openChat(user, /^Footer links/);
+    const { user } = phone(RUNNING, { conversation });
+    await openChat(user, /^Order page/);
     await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
     await screen.findByText(/^Earlier messages couldn't be read/);
     expect(await said()).toHaveLength(5);
@@ -188,6 +188,110 @@ describe("a chat's conversation", () => {
     expect(asked).toHaveLength(reads);
   });
 
+  it("reads what is new at most every second and a half, however often the chat is said to move", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { asked, conversation } = home(FOOTER_TALK);
+    const { user, show } = phone(RUNNING, { conversation });
+    await openChat(user, /^Order page/);
+    await messages();
+    await act(() => vi.advanceTimersByTimeAsync(1_600));
+    const reads = asked.length;
+    for (let n = 1; n <= 5; n += 1) {
+      show(moved({ last: NOW + n, line: `Line ${n}` }));
+      await act(() => vi.advanceTimersByTimeAsync(50));
+    }
+    expect(asked).toHaveLength(reads + 1);
+    // What moved meanwhile is read once the time has passed, all of it in one read.
+    await act(() => vi.advanceTimersByTimeAsync(1_600));
+    expect(asked).toHaveLength(reads + 2);
+  });
+
+  it("reads an entry still open again when the chat's turn moves, and not for a new line alone", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { asked, conversation } = home(ORDER_TALK.slice(-1));
+    const newer = () => asked.filter((page) => page !== undefined);
+    const { user, show } = phone(RUNNING, { conversation });
+    await openChat(user, /^Order page/);
+    await messages();
+    show(moved({ last: NOW + 1, line: "At work" }));
+    await act(() => vi.advanceTimersByTimeAsync(1_600));
+    expect(newer()).toEqual([{ after: 11 }]);
+    show(moved({ last: NOW + 1, line: "At work", turn: "t10" }));
+    await act(() => vi.advanceTimersByTimeAsync(1_600));
+    expect(newer()).toEqual([{ after: 11 }, { after: 11 }, { after: 10 }]);
+  });
+
+  it.each(["Changes", "Screen"])(
+    "reads nothing while %s is shown, and what is new on the way back",
+    async (tab) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { now, asked, conversation } = home(FOOTER_TALK);
+      // What the screen shows is beside the point here.
+      const { user, show } = phone(RUNNING, { conversation, screen: () => () => undefined });
+      await openChat(user, /^Order page/);
+      await messages();
+      await user.click(screen.getByRole("tab", { name: new RegExp(`^${tab}`) }));
+      const reads = asked.length;
+      now.talk = [...FOOTER_TALK, { id: 5, at: NOW, kind: { answered: { text: "One more." } } }];
+      show(moved({ turn: "t10" }));
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(asked).toHaveLength(reads);
+      await user.click(screen.getByRole("tab", { name: "Conversation" }));
+      await screen.findByText("One more.");
+    },
+  );
+
+  it.each<Read<Conversation>>([{ masked: false }, { masked: false, tooLarge: true }])(
+    "does not ask again from time to time for a conversation the home keeps: %o",
+    async (kept) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const conversation = vi.fn<Home["conversation"]>(() => Promise.resolve({ ...kept }));
+      const { user, show } = phone(RUNNING, { conversation });
+      await openChat(user, /^Order page/);
+      await screen.findByText(/^The conversation (is too large|can't be shown)/);
+      const reads = conversation.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(conversation).toHaveBeenCalledTimes(reads);
+      // The chat moved on, so it may be another answer.
+      show(moved({ turn: "t10" }));
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      expect(conversation).toHaveBeenCalledTimes(reads + 1);
+    },
+  );
+
+  it("says a chat that ended has ended, with no Try again, where the home reads it no more", async () => {
+    const conversation = () => Promise.reject(new Error("gone"));
+    const { user } = phone(SHOWN, { conversation });
+    await openChat(user, /^Footer links/);
+    await screen.findByText("This chat has ended");
+    expect(screen.getByText(/^A phone can read a chat only while it runs\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByText(/didn't answer/)).toBeNull();
+  });
+
+  it("keeps the messages it has once the chat ends, and says that it ended", async () => {
+    const pages = pagesOf(() => longTalk(4), 5);
+    const now = { isOver: false };
+    const conversation: Home["conversation"] = (chat, page) =>
+      now.isOver ? Promise.reject(new Error("gone")) : pages(chat, page);
+    const { user, show } = phone(RUNNING, { conversation });
+    await openChat(user, /^Order page/);
+    expect(await said()).toHaveLength(5);
+    now.isOver = true;
+    show(moved({ state: "ended", chat_state: "ended" }));
+    await screen.findByText(
+      /^This chat has ended, so its newest messages may be missing/,
+      undefined,
+      {
+        timeout: 3_000,
+      },
+    );
+    await user.click(screen.getByRole("button", { name: "Show earlier messages" }));
+    await screen.findByText(/^Earlier messages can't be read now that this chat has ended/);
+    expect(await said()).toHaveLength(5);
+    expect(screen.queryByText(/didn't answer/)).toBeNull();
+  });
+
   it("starts again with the chat's new run, and shows none of the one before", async () => {
     const { now, conversation } = home(FOOTER_TALK);
     const { user, show } = phone(RUNNING, { conversation });
@@ -225,7 +329,7 @@ describe("a chat's conversation", () => {
 
 describe("a finished chat's row in the Inbox", () => {
   const PLACEHOLDER = "Open the chat on your computer to read what it said.";
-  const finished = (...chats: { chat: string; at: number }[]): Shown => ({
+  const finished = (...chats: Finished[]): Shown => ({
     ...SHOWN,
     snapshot: { ...SHOWN.snapshot, finished: chats },
   });
@@ -266,6 +370,41 @@ describe("a finished chat's row in the Inbox", () => {
     // It finished again since: read again.
     show(finished({ chat: FOOTER, at: NOW - 5 }));
     await waitFor(() => expect(rows()[0]).toMatch(/The footer links are fixed/));
+  });
+
+  it("reads a row again later where its read was refused, less and less often", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const now = { isBusy: true };
+    const pages = pagesOf(() => FOOTER_TALK);
+    const conversation = vi.fn<Home["conversation"]>((chat, page) =>
+      now.isBusy ? Promise.reject(new Error("busy")) : pages(chat, page),
+    );
+    inbox(finished({ chat: FOOTER, at: NOW - 60 }), conversation);
+    await waitFor(() => expect(rows()[0]).toMatch(/couldn't be read/));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(conversation.mock.calls.length).toBeGreaterThan(2);
+    expect(conversation.mock.calls.length).toBeLessThan(7);
+    now.isBusy = false;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(rows()[0]).toMatch(/The footer links are fixed/);
+    const reads = conversation.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(conversation).toHaveBeenCalledTimes(reads);
+  });
+
+  it("does not say an earlier turn's answer where the latest turn ended with none", async () => {
+    const entries: Entry[] = [
+      { id: 1, at: NOW - 90, turn: 1, kind: { asked: { text: "Fix the footer" } } },
+      { id: 2, at: NOW - 80, turn: 1, kind: { withheld: {} } },
+      { id: 3, at: NOW - 80, turn: 1, kind: { answered: { text: "The footer is fixed." } } },
+      { id: 4, at: NOW - 70, turn: 2, kind: { asked: { text: "Now the header" } } },
+      { id: 5, at: NOW - 60, turn: 2, kind: { ran: { line: "npm test", failed: true } } },
+    ];
+    const conversation = vi.fn<Home["conversation"]>(pagesOf(() => entries));
+    // The home's own line is what the run said last, whichever turn that was in.
+    const one = { chat: FOOTER, at: NOW - 60, says: "The footer is fixed." };
+    inbox(finished(one), conversation);
+    await waitFor(() => expect(rows()[0]).toBe("Footer links: Open the chat to see what it did."));
   });
 
   it("reads the top row first, whichever is told to be in sight first", async () => {

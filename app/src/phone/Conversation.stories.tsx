@@ -227,6 +227,28 @@ export const NotAnswered: Story = {
   },
 };
 
+/** The chat has ended, and the computer reads it no more: it says so, and offers no Try again. */
+export const Ended: Story = {
+  args: {
+    home: talks(() => Promise.reject(new Error("gone"))),
+    shown: {
+      ...RUNNING,
+      snapshot: {
+        ...RUNNING.snapshot,
+        chats: RUNNING.snapshot.chats.map((one) =>
+          one.chat === ORDER_PAGE ? { ...one, state: "ended", chat_state: "ended" } : one,
+        ),
+      },
+    } satisfies Shown,
+  },
+  play: async ({ canvas, userEvent }) => {
+    await openOrderPage(userEvent);
+    await waitFor(() => expect(canvas.getByText("This chat has ended")).toBeVisible());
+    await expect(canvas.queryByRole("button", { name: "Try again" })).toBeNull();
+    expectFocusInSight();
+  },
+};
+
 /** The computer went out of reach: what was read stays, and the composer says when it is back. */
 export const OutOfReach: Story = {
   args: { shown: { ...RUNNING, reached: false } satisfies Shown },

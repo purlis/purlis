@@ -54,15 +54,19 @@ const askerOf = (ask: Ask, chats: readonly Chat[]): Chat | undefined =>
     ? chatOf(ask, chats)
     : chats.find((chat) => chat.chat === ask.ask_chat);
 
+const SEE_WHAT_IT_DID = "Open the chat to see what it did.";
+
 /** What a finished chat's row says under its name. */
 function finishedSaid(one: Finished, last: LastSaid | undefined, reached: boolean): string {
   if (last?.is === "said") return last.text;
+  // The snapshot's own first line may be an earlier turn's.
+  if (last?.is === "silent") return SEE_WHAT_IT_DID;
   // The snapshot's own first line, where it came with one, stands in for any other answer.
   if (one.says !== undefined) return oneLine(one.says);
   if (last === undefined)
     return reached ? "Reading what it said…" : "What it said shows when your computer is reached.";
   if (last.is === "withheld") return NOT_MASKED_SAID;
-  if (last.is === "nothing") return "Open the chat to see what it did.";
+  if (last.is === "nothing") return SEE_WHAT_IT_DID;
   return "What it said couldn't be read. Open the chat to read it.";
 }
 
