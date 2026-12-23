@@ -1420,11 +1420,12 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
 }
 
 /// #9961: what keeps a chat's commands, at the floor, and its Edit tool, at either level, out of the
-/// other read-here folders is how Claude Code reads a glob, measured on the version purlis supports. A
-/// chat on a newer one, or one whose version does not read, is given no folder, so its settings go on
-/// denying the whole spool. Binds the chat's ports.
+/// other read-here folders is how Claude Code reads a glob, measured from 2.1.357 to the version purlis
+/// supports. A chat on an older or a newer one, or one whose version does not read, is given no folder,
+/// so its settings go on denying the whole spool. Binds the chat's ports.
 #[test]
-fn a_chat_on_a_claude_code_newer_than_the_one_measured_is_given_no_read_here_folder() {
+fn a_chat_on_a_claude_code_that_was_not_measured_is_given_no_read_here_folder() {
+    const OLDER: &str = "2.1.356 (Claude Code)";
     const SUPPORTED: &str = include_str!("../../../../tests/fixtures/harness-versions/claude.txt");
     let (major, minor, patch) =
         super::program::claude_code_version(SUPPORTED).expect("the pin reads as a version");
@@ -1432,9 +1433,11 @@ fn a_chat_on_a_claude_code_newer_than_the_one_measured_is_given_no_read_here_fol
     for (level, manifest, version, given) in [
         (Level::Floor, "schema = 1\n", SUPPORTED, true),
         (Level::Floor, "schema = 1\n", next, false),
+        (Level::Floor, "schema = 1\n", OLDER, false),
         (Level::Floor, "schema = 1\n", "no version", false),
         (Level::Full, PROJECT, SUPPORTED, true),
         (Level::Full, PROJECT, next, false),
+        (Level::Full, PROJECT, OLDER, false),
         (Level::Full, PROJECT, "no version", false),
     ] {
         let dir = tempfile::tempdir().expect("a folder");

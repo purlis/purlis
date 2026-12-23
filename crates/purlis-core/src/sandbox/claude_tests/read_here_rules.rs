@@ -104,6 +104,49 @@ fn every_other_name_of_the_spool_is_refused_under_every_spelling_of_its_path() {
     }
 }
 
+/// Whatever printable character a name first differs from the chat's own in, and wherever it does,
+/// a rule refuses it: a chat's folder is named in characters a glob's class can leave out alone.
+#[test]
+fn a_name_that_differs_in_any_printable_character_is_refused_wherever_it_differs() {
+    let key = crate::skillspan::PromptSalt::of_key(&"7a".repeat(32)).expect("a key");
+    let name = crate::secrets::readherespool::folder_name("01MAF3RGVMYR6TDJ5YJKMAM9QZ", &key)
+        .expect("a name");
+    let project =
+        read_here_in(Path::new("/Users/someone/Library/Application Support")).join(PROJECT);
+    let before = compiled();
+    let after = before.spooling_reads_here(Some(&project.join(&name)));
+    let had: std::collections::HashSet<String> = ruled(&before, "Edit").into_iter().collect();
+    let added: Vec<String> = ruled(&after, "Edit")
+        .into_iter()
+        .filter(|glob| !had.contains(glob))
+        .collect();
+    let written = listed(&after, "denyWrite");
+    assert!(
+        added.iter().all(|glob| written.contains(glob)),
+        "both lists"
+    );
+
+    let read: Vec<_> = added.iter().map(|glob| glob_regex(glob)).collect();
+    let mut open = Vec::new();
+    for at in 0..=name.len() {
+        for c in (' '..='~').filter(|c| *c != '/') {
+            if name[at..].starts_with(|own: char| own.eq_ignore_ascii_case(&c)) {
+                continue;
+            }
+            let other = format!("{}{c}", &name[..at]);
+            // Not names of their own: the folder itself, and the one above it.
+            if other == "." {
+                continue;
+            }
+            let path = project.join(&other).display().to_string();
+            if !read.iter().any(|glob| glob.is_match(&path)) {
+                open.push(other);
+            }
+        }
+    }
+    assert!(open.is_empty(), "beside {name}: {open:?}");
+}
+
 /// Where the app's data folder is a link to a folder of another name, the kernel names the spool by
 /// that one: the same names are refused under both.
 #[cfg(unix)]
@@ -174,6 +217,29 @@ fn the_line_carries_the_narrowed_rules_and_every_other_one() {
     );
 }
 
+/// A line that gains nothing but a read-here folder, no socket, port or cache, carries its narrowed
+/// rules too: the chat is told of no folder its rules shut.
+#[test]
+fn a_line_that_gains_only_a_read_here_folder_carries_its_narrowed_rules() {
+    let home = machine().home.expect("a home");
+    let spool = read_here_in(&home.join("Library/Application Support"));
+    let own = spool.join(PROJECT).join(OWN);
+    let compiled = compiled();
+    let line = crate::harness::claude::reporting_on(
+        armed_with(&compiled),
+        &compiled,
+        None,
+        None,
+        None,
+        Some(&own),
+    )
+    .expect("a line");
+    let whole = serde_json::json!(format!("Edit(/{})", spool.display()));
+    let deny = settings_in(&line)["permissions"]["deny"].clone();
+    let deny = deny.as_array().expect("a list");
+    assert!(!deny.contains(&whole), "the whole spool is still shut");
+}
+
 /// A sandboxed chat at the floor in a home of its own, whose rules already hold `padding` more
 /// bytes, with its project and its home.
 fn a_chat_with(padding: usize, base: &Path) -> (super::super::Applied, PathBuf, PathBuf) {
@@ -216,10 +282,11 @@ fn a_chat_with(padding: usize, base: &Path) -> (super::super::Applied, PathBuf, 
 }
 
 /// A chat whose rules with the folder would pass 768 KB is given none, so its commands go on
-/// starting: its line names no folder and leaves the whole spool denied. Binds the chat's ports.
+/// starting: its line names no folder and leaves the whole spool denied. The deny rules its settings
+/// carry after purlis's own, the project's and the persona's, count too. Binds the chat's ports.
 #[test]
 fn a_chat_whose_rules_would_be_too_long_is_given_no_read_here_folder() {
-    for (padding, given) in [(768 * 1024, false), (0, true)] {
+    for (padding, after, given) in [(768 * 1024, 0, false), (0, 768 * 1024, false), (0, 0, true)] {
         let dir = tempfile::tempdir().expect("a folder");
         let base = dir.path().canonicalize().expect("resolved");
         let (applied, root, home) = a_chat_with(padding, &base);
@@ -229,13 +296,21 @@ fn a_chat_whose_rules_would_be_too_long_is_given_no_read_here_folder() {
         let Form::ClaudeCode(settings) = form else {
             panic!("compiled for Claude Code");
         };
+        let mut armed = armed_with(&settings);
+        let mut blob = settings_in(&armed);
+        let rule = serde_json::json!(format!("Read(//{})", "y".repeat(92)));
+        blob["permissions"]["deny"]
+            .as_array_mut()
+            .expect("a list")
+            .extend(std::iter::repeat_n(rule, after / 100));
+        armed[1] = blob.to_string();
         let confinement = applied.confine().expect("started").expect("a proxy");
         let line = applied
             .line(
                 Words {
                     program: "claude".to_owned(),
                     command: Vec::new(),
-                    armed: armed_with(&settings),
+                    armed,
                     charters: Vec::new(),
                 },
                 &At {
@@ -250,19 +325,24 @@ fn a_chat_whose_rules_would_be_too_long_is_given_no_read_here_folder() {
             .env
             .iter()
             .any(|(key, _)| key == crate::hookwire::READ_HERE_ENV);
-        assert_eq!(named, given, "{padding} bytes more: its folder is named");
+        assert_eq!(
+            named, given,
+            "{padding} and {after} bytes more: its folder is named"
+        );
         let whole = format!("Edit(/{})", spool.display());
         assert_eq!(
             line.args.iter().any(|word| word.contains(&whole)),
             !given,
-            "{padding} bytes more: the whole spool is shut"
+            "{padding} and {after} bytes more: the whole spool is shut"
         );
         // Asked as the chat starts, before the folder is made.
-        assert_eq!(
-            applied.keeps_reads_here(Some(&spool), Some(&root)),
-            given,
-            "{padding} bytes more"
-        );
+        if after == 0 {
+            assert_eq!(
+                applied.keeps_reads_here(Some(&spool), Some(&root)),
+                given,
+                "{padding} bytes more"
+            );
+        }
     }
 }
 
