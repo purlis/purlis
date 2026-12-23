@@ -198,10 +198,13 @@ export function ReadOnlyTerminal({
   // Read once, as it is drawn: a later write of the same screen is the same picture.
   const told = useRef(onWriting);
   // What is drawn: the screen, then its cursor put in its place or hidden. A screen that is over
-  // has none.
+  // has none. xterm draws no cursor before its first focus, which this never takes, or its return
+  // to the main screen (`?1047l`), which moves nothing here.
   const drawing =
     screen +
-    (cursor === undefined ? "\u001b[?25l" : `\u001b[${cursor.row + 1};${cursor.column + 1}H`);
+    (cursor === undefined
+      ? "\u001b[?25l"
+      : `\u001b[?1047l\u001b[${cursor.row + 1};${cursor.column + 1}H`);
   const wanted = useRef(drawing);
   const written = useRef<string>(undefined);
   useLayoutEffect(() => {

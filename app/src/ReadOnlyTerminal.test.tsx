@@ -174,5 +174,9 @@ describe("a screen that is followed", () => {
 
     await waitFor(() => expect(lines()).toEqual(["three"]));
     expect(container.querySelector(".xterm")).toBe(grid);
+    // Its cursor is drawn where it was said to stand, on the third character.
+    await waitFor(() =>
+      expect(container.querySelector(".xterm-cursor-outline")).toHaveTextContent("r"),
+    );
   });
 });
