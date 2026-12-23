@@ -217,11 +217,24 @@ fn a_start_that_fails_after_its_answer_takes_its_folder_back_and_the_chat_is_tol
 }
 
 #[test]
-fn a_start_a_restart_cuts_off_is_told_to_its_chat_as_lost() {
+fn a_start_a_restart_cuts_off_as_it_cuts_its_folder_is_told_to_its_chat_as_lost() {
+    a_restart_cuts_off_a_start(|_| {});
+}
+
+#[test]
+fn a_start_a_restart_cuts_off_at_its_host_is_told_to_its_chat_as_lost() {
+    a_restart_cuts_off_a_start(|slow| {
+        eventually(|| (slow.host.most_at_once() > 0).then_some(())).expect("its host holds it");
+    });
+}
+
+/// purlis stops once a start has got as far as `reaches` waits for: its chat is told it was lost.
+fn a_restart_cuts_off_a_start(reaches: impl FnOnce(&Slow)) {
     let slow = a_steward_whose_host_is_slow();
     let record = crate::dispatchlost::path_of(slow.held.root());
     assert!(!record.exists());
     slow.starting();
+    reaches(&slow);
 
     // purlis stops here: what the next launch reads is what is on the disk now.
     let id = slow.held.chats().id_of(slow.steward).expect("its id");
@@ -242,11 +255,13 @@ fn a_start_a_restart_cuts_off_is_told_to_its_chat_as_lost() {
     );
     assert_eq!(lost.said(), "it was starting");
     crate::handoff::tell_lost(&slow.held, chat, lost.task.clone(), &lost.said());
-    assert_eq!(slow.last_word().answered, Some(Told::Lost));
+    let word = slow.last_word();
+    assert_eq!(word.answered, Some(Told::Lost), "{word:?}");
 
     // And one that ends with purlis still running leaves nothing for a launch to tell.
     slow.host.lets_announced_go();
-    assert_eq!(slow.last_word().answered, Some(Told::Started));
+    let word = slow.last_word();
+    assert_eq!(word.answered, Some(Told::Started), "{word:?}");
     eventually(|| (!record.exists()).then_some(())).expect("nothing starts any more");
 }
 
