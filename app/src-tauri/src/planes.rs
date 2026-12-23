@@ -3189,13 +3189,15 @@ impl Held {
             .unwrap_or(purlis_core::harness::hooked::Asker::Unread);
         // Whether the person refused it, read before it is answered and held no more: refusals
         // piling up are a loop, which pauses the chat (#6015).
-        let refused = self
+        let chosen = self
             .hooks
             .asks()
             .pending(std::time::Instant::now())
             .into_iter()
             .find(|raised| raised.id.to_string() == ask && raised.chat == session.to_string())
-            .and_then(|raised| raised.ask.options.into_iter().find(|one| one.id == option))
+            .and_then(|raised| raised.ask.options.into_iter().find(|one| one.id == option));
+        let refused = chosen
+            .as_ref()
             .map(|chosen| chosen.kind != purlis_core::harness::model::ChoiceKind::Allow);
         // **An ask that timed out** (#6007): its hook has gone, so the answer waits for the
         // chat's same request, and the chat is told on its next turn to make it again. The
@@ -3204,6 +3206,7 @@ impl Held {
             // An Allow of the harness's own ask resolves no block, late or not, so the block
             // count stands (Q263, Q280: `looping::allow_resolves`).
             let allowed = late.choice.kind == purlis_core::harness::model::ChoiceKind::Allow;
+            crate::turnfeed::ask_ended(self, session, ask, &late.choice.label);
             self.chats.tell_outcome(
                 session,
                 purlis_core::askoutcome::Outcome {
@@ -3216,6 +3219,9 @@ impl Held {
         }
         // The answer is in the chat's Chat log already, as the registry applied it, a late one
         // included ([`crate::hooks::Hooks::answer`], R-229).
+        if let Some(chosen) = &chosen {
+            crate::turnfeed::ask_ended(self, session, ask, &chosen.label);
+        }
         if let Some(refused) = refused {
             crate::pausing::answered(self, session, refused);
         }
@@ -5267,6 +5273,7 @@ impl Planes {
             move |asking| {
                 if let Some(held) = held.upgrade() {
                     held.chats.sessions().asks_moved();
+                    crate::turnfeed::asks_waiting(&held);
                 }
                 asks(asking);
             }

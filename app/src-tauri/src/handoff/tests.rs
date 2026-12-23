@@ -13451,6 +13451,9 @@ mod cancels;
 /// message (#1981).
 mod reports_from_last_message;
 
+// What the window feeds each chat's turn record (#10244).
+mod turn_record;
+
 /// A project's Builds item names only its own builds (#9561).
 mod build_slots_shown;
 
