@@ -27,6 +27,7 @@ import { ConnectStep } from "./poolsetup/ConnectStep";
 import { Action, Recommended, SeeWhat, StepHead } from "./poolsetup/parts";
 import { GET_HELP_SAYS, GetHelp, PoolSetupPlane } from "./poolsetup/GetHelp";
 import { IdentityStep } from "./poolsetup/IdentityStep";
+import { NativeHost } from "./poolsetup/NativeHost";
 import { NOTHING_CHOSEN, PoolStep, type Chosen } from "./poolsetup/PoolStep";
 import { SignInsStep } from "./poolsetup/SignInsStep";
 import { tookWords } from "./poolsetup/took";
@@ -134,6 +135,7 @@ function Where({
   onChoseRemote,
   onChoseCluster,
   onRecheck,
+  onStartChat,
   said,
   pool,
 }: {
@@ -150,6 +152,8 @@ function Where({
   /** The context chosen, and the one kubeconfig file it is read from (#7192). */
   onChoseCluster: (context: string, kubeconfig: string) => void;
   onRecheck: () => void;
+  /** Opens the picker for a new chat on a pool this step added itself (#10266). */
+  onStartChat: (pool: string) => void;
   said: (trouble: string) => void;
 }) {
   const [picking, pick] = useState(
@@ -180,8 +184,8 @@ function Where({
       {also.label}
     </Button>
   );
-  // **Three places, always** (#7191): This machine, another one with Docker, and a cluster, while
-  // there is no pool. The cluster is reachable whatever Docker here is, and whether or not a
+  // **Every place, always** (#7191): This machine, another one with Docker, one without (#10266),
+  // and a cluster, while there is no pool. The cluster is reachable whatever Docker here is, and whether or not a
   // context was found: the card says what it lacks.
   if (step.other || step.also || (pool === null && step.state !== "done")) {
     const needsDocker = step.state === "attention";
@@ -221,12 +225,19 @@ function Where({
             detail="A second Mac, a Linux box or a server, reached over SSH. Your chats keep running there while this machine sleeps."
           />
           <OptionCard
+            value="native"
+            icon={<Server size={18} />}
+            title={<span className="pool-setup-choice">A Linux machine without Docker</span>}
+            detail="Reached over SSH. Your chats run right on it, as your account there, using the tools and sign-ins it already has. It needs systemd."
+          />
+          <OptionCard
             value="cluster"
             icon={<Server size={18} />}
             title={<span className="pool-setup-choice">A Kubernetes cluster</span>}
             detail="Your team's cluster. Each chat gets its own pod, made for you alone by the cluster operator. purlis signs in with your kubeconfig."
           />
         </OptionCards>
+        {picking === "native" && <NativeHost onStartChat={onStartChat} />}
         {picking === "local" &&
           (needsDocker ? (
             <Card>
@@ -245,33 +256,37 @@ function Where({
             onContext={setContext}
           />
         )}
-        {!named && step.see && <SeeWhat text={step.see.text} note={step.see.note} />}
-        <Action
-          does={
-            chosenAlready
-              ? undefined
-              : named
-                ? "Keeps this context for the pool. Next, doctor looks at what the cluster has."
-                : chosen?.does
-          }
-          main={picking === "local" && needsDocker && !chosen ? undefined : mainLabel}
-          busy={named && !chosenAlready && !canCluster}
-          reserve={[local?.label, remote?.label, clusterLabel, "Continue"].filter(
-            (one): one is string => one !== undefined,
-          )}
-          onMain={() => {
-            if (named) {
-              if (chosenAlready) onNext();
-              else if (canCluster) onChoseCluster(context, kubeconfig.trim());
-            } else if (picking === "remote") {
-              if (kind === "remote-docker" && step.state === "done") onNext();
-              else if (step.prefill && kind === "docker") onChoseRemote(step.prefill);
-              else onChoseRemote();
-            } else if (needsDocker && chosen) press(chosen);
-            else if (kind === "docker" && step.state === "done") onNext();
-            else onChose();
-          }}
-        />
+        {!named && picking !== "native" && step.see && (
+          <SeeWhat text={step.see.text} note={step.see.note} />
+        )}
+        {picking !== "native" && (
+          <Action
+            does={
+              chosenAlready
+                ? undefined
+                : named
+                  ? "Keeps this context for the pool. Next, doctor looks at what the cluster has."
+                  : chosen?.does
+            }
+            main={picking === "local" && needsDocker && !chosen ? undefined : mainLabel}
+            busy={named && !chosenAlready && !canCluster}
+            reserve={[local?.label, remote?.label, clusterLabel, "Continue"].filter(
+              (one): one is string => one !== undefined,
+            )}
+            onMain={() => {
+              if (named) {
+                if (chosenAlready) onNext();
+                else if (canCluster) onChoseCluster(context, kubeconfig.trim());
+              } else if (picking === "remote") {
+                if (kind === "remote-docker" && step.state === "done") onNext();
+                else if (step.prefill && kind === "docker") onChoseRemote(step.prefill);
+                else onChoseRemote();
+              } else if (needsDocker && chosen) press(chosen);
+              else if (kind === "docker" && step.state === "done") onNext();
+              else onChose();
+            }}
+          />
+        )}
       </>
     );
   }
@@ -667,6 +682,7 @@ function PoolSetupGuide({ plane, workspace, onOpenChat, onOpenPools }: TabProps)
                 }}
                 onNext={() => after("where")}
                 onRecheck={reread}
+                onStartChat={(on) => onOpenChat?.(on, workspace)}
                 onChose={() => {
                   setTrouble(undefined);
                   setShowing(undefined);
