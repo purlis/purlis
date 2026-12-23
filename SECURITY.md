@@ -256,7 +256,9 @@ means.
   are never written: a cached package is code a later build runs, often without checking it
   again, so a chat that could write your caches could change what your own builds run. A chat
   can still change what a later sandboxed chat of the same project builds, never what an
-  unsandboxed build runs. The project's cargo home is seeded with where your crates come from
+  unsandboxed build runs. Crates ship editor and shell settings (`.vscode`, `.envrc`), so a chat
+  writes those names where cargo unpacks them; opening an unpacked crate there in an editor
+  trusts what a chat could have written. The project's cargo home is seeded with where your crates come from
   (registries and source replacements), never your tokens or credential providers, so a
   private registry that needs a login is not reached from a sandboxed chat. The cost is disk,
   and a first download in each project.

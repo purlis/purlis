@@ -111,6 +111,12 @@ pub const TOOLS: [Tool; 10] = [
 /// git checkouts.
 pub const CARGO_TREES: [&str; 2] = ["registry", "git/checkouts"];
 
+/// Where in cargo's home cargo unpacks what others publish: a crate's sources, and a git
+/// dependency's checkout with its `.git`. Either may ship any name a program run later loads
+/// (`.vscode`, `.idea`, `.envrc`), so a wrap holds none of [`super::PLANTED`] there (#10320).
+/// What a chat writes there is already code its project's later sandboxed builds run.
+pub const CARGO_UNPACKED: [&str; 2] = ["registry/src", "git/checkouts"];
+
 /// cargo's git database: one bare repository per git dependency. A chat writes inside each one
 /// cargo made, never an entry itself, so none is made, moved in or linked in.
 pub const CARGO_GIT_DB: &str = "git/db";
@@ -207,6 +213,12 @@ impl CacheHome {
         out.extend(self.bare.iter().cloned());
         out.extend(self.files.iter().cloned());
         out
+    }
+
+    /// The folders cargo unpacks into ([`CARGO_UNPACKED`]).
+    pub fn unpacked(&self) -> Vec<PathBuf> {
+        let cargo = self.root.join("cargo");
+        CARGO_UNPACKED.iter().map(|dir| cargo.join(dir)).collect()
     }
 
     /// Takes out every link where purlis keeps a folder or file of this home, without following
