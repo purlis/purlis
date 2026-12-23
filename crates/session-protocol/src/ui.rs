@@ -1175,6 +1175,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_trust_and_create",
     "pool_setup_plugin_folder",
     "add_docker_pool",
+    // A machine reached over SSH that runs chats without Docker (#10266): reading its key runs this
+    // machine's ssh, and adding it signs in there as the person, installs purlis and pins that
+    // key, so only their own press in their window does.
+    "native_host_key",
+    "add_native_host",
     "remove_docker_pool",
     // Forget it here, offered where Remove found the pool's machine doesn't answer: the person's
     // press alone.

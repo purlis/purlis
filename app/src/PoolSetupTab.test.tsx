@@ -829,6 +829,17 @@ describe("Where, on a cluster (#4492)", () => {
     await waitFor(() => expect(sent.map((one) => one.cmd)).toContain("pool_setup_choose_docker"));
   });
 
+  it("offers a Linux machine without Docker, added in place (#10266)", async () => {
+    asking();
+    render(<PoolSetupTab plane="p" />);
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /A Linux machine without Docker/ }),
+    );
+    expect(screen.getByRole("textbox", { name: "The machine's address" })).toBeInTheDocument();
+    // The form's own Connect is the step's one main action.
+    expect(screen.getAllByRole("region", { name: "What to do next" })).toHaveLength(1);
+  });
+
   it("reads the contexts of another kubeconfig file typed, and keeps that file with the context", async () => {
     const sent: { cmd: string; args: unknown }[] = [];
     mockIPC((cmd, args) => {

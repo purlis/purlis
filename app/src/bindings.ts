@@ -5076,6 +5076,16 @@ export const commands = {
 	 */
 	addDockerPool: (adding: PoolAdding) => typedError<PoolRow, string>(__TAURI_INVOKE("add_docker_pool", { adding })),
 	/**
+	 *  **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing. The
+	 *  window's alone, as a pool's add is.
+	 */
+	nativeHostKey: (on: string) => typedError<NativeHostKey, string>(__TAURI_INVOKE("native_host_key", { on })),
+	/**
+	 *  **Adds a machine reached over SSH that runs chats without Docker** (#10266): purlis is
+	 *  installed there, paired with this desktop and kept by the machine's service manager.
+	 */
+	addNativeHost: (adding: NativeHostAdding) => typedError<NativeHostRow, string>(__TAURI_INVOKE("add_native_host", { adding })),
+	/**
 	 *  **Removes the pool `name`**: this desktop is taken out of its runner's peers over a link of
 	 *  its own while the runner answers, then its container and home volume are removed, and the
 	 *  pool with them. What could not be removed is answered, with how to remove it; nothing when
@@ -14316,6 +14326,30 @@ export type MovedTo = {
 	label: string,
 };
 
+/**  A native SSH host as the person typed it (#10266). */
+export type NativeHostAdding = {
+	name: string,
+	/**  `ssh://[user@]host[:port]`. */
+	on: string,
+	/**  The fingerprint of its host key, as the person checked it there. */
+	trust: string,
+};
+
+/**  The key a machine shows, for the person to check there. */
+export type NativeHostKey = {
+	fingerprint: string,
+	algorithm: string,
+};
+
+/**  One native SSH host, as its row draws it. */
+export type NativeHostRow = {
+	name: string,
+	/**  The machine, spelled `ssh://[user@]host[:port]`. */
+	route: string,
+	/**  The fingerprint of the host key confirmed for it. */
+	fingerprint: string,
+};
+
 /**
  *  The branch the window's focus is on, by name, in the project a scope puts first. It only
  *  orders the scope: a name no branch of the project has moves nothing.
@@ -17488,6 +17522,8 @@ export type PoolsShown = {
 	width?: number | null,
 	/**  This machine's cluster pools (#3292), each with its runner in a team's cluster. */
 	clusters?: ClusterPoolRow[] | null,
+	/**  This machine's native SSH hosts (#10266), each a machine that runs chats without Docker. */
+	native?: NativeHostRow[] | null,
 };
 
 /**  One issue a draft may duplicate. */

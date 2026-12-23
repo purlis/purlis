@@ -46,6 +46,8 @@ use std::path::{Path, PathBuf};
 
 use crate::loginitem::{self, Os, Runs};
 
+pub mod chatunit;
+
 /// The hidden flag a service manager starts the host with: `purlis serve --as-a-service`.
 pub const AS_A_SERVICE: &str = "--as-a-service";
 
@@ -552,6 +554,14 @@ pub fn remove(here: &Here, service: &Service) -> Result<Removed, String> {
                 "systemctl",
                 &["--user", "disable", "--now", &service.unit_name()],
             );
+            // Its chats are not the unit's (#10266): the host ends them as it stops, and what a
+            // host that crashed, or was stopped late, left running is stopped here. None is no
+            // error.
+            loginitem::ran(
+                &here.runs,
+                "systemctl",
+                &["--user", "stop", &chatunit::every_scope_of(service)],
+            )?;
             loginitem::removed(&path)?;
             loginitem::ran(&here.runs, "systemctl", &["--user", "daemon-reload"])?;
             Ok(Removed {
@@ -841,6 +851,11 @@ pub fn linger_hint(user: &str) -> String {
     )
 }
 
+/// What `serve --install` says first of an account with no linger it could not turn on: a desktop
+/// that installs a host over SSH reads this line of it (#10266).
+pub const STOPS_AT_SIGN_OUT: &str = "! Your chats will stop when you sign out of this machine, and \
+     start again only when you sign in. This machine lets only an administrator change that.";
+
 /// **What `purlis serve --install` says it did**, in plain words, one line each, for the
 /// account `user`.
 pub fn said(installed: &Installed, service: &Service, user: &str) -> Vec<String> {
@@ -871,11 +886,7 @@ pub fn said(installed: &Installed, service: &Service, user: &str) -> Vec<String>
              (undo: loginctl disable-linger {user})."
         )),
         Linger::NeedsAnAdministrator { .. } => {
-            lines.push(
-                "! Your chats will stop when you sign out of this machine, and start again \
-                 only when you sign in. This machine lets only an administrator change that."
-                    .to_owned(),
-            );
+            lines.push(STOPS_AT_SIGN_OUT.to_owned());
         }
         Linger::NotHere => lines.push(
             "! After this Mac restarts, the host starts again only when this account signs in at \

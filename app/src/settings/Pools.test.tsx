@@ -8,6 +8,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
 import type {
   ClusterPoolRow,
+  NativeHostRow,
   PoolChangeAt,
   PoolLink,
   PoolNamedBy,
@@ -72,6 +73,7 @@ const a_cluster_pool = (name: string): ClusterPoolRow => ({
 
 let pools: PoolRow[];
 let clusters: ClusterPoolRow[];
+let natives: NativeHostRow[];
 let clustersAdded: unknown[];
 /** What `add_cluster_pool` refuses with, where a test says. */
 let addRefused: unknown;
@@ -127,6 +129,7 @@ beforeEach(() => {
   pools = [];
   calls = [];
   clusters = [];
+  natives = [];
   clustersAdded = [];
   addRefused = undefined;
   opened = [];
@@ -186,6 +189,7 @@ beforeEach(() => {
           frames: 15,
           width: 1280,
           clusters: structuredClone(clusters),
+          native: structuredClone(natives),
         } satisfies PoolsShown;
       if (cmd === "cluster_contexts")
         return { kubeconfig: "/home/op/.kube/config", contexts: ["team", "kind"], current: "team" };
@@ -282,6 +286,7 @@ beforeEach(() => {
         if (removeCame !== undefined) return removeCame;
         pools = pools.filter((one) => one.name !== a.name);
         clusters = clusters.filter((one) => one.name !== a.name);
+        natives = natives.filter((one) => one.name !== a.name);
         return { state: "removed", left: null };
       }
       if (cmd === "forget_docker_pool") {
@@ -346,7 +351,7 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
       await within(group).findByText(
-        /No pool yet\. A pool is a runner on your Docker, or one claimed in your team's cluster, that chats and browsers can move to/,
+        /No pool yet\. A pool is a runner on your Docker, one claimed in your team's cluster, or a Linux machine you reach over SSH, that chats and browsers can move to/,
       ),
     ).toBeInTheDocument();
     expect(within(group).queryByText(/There is no undo/)).toBeNull();
@@ -1586,6 +1591,38 @@ describe("The guide to setting a pool up on a cluster (#4537)", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     await within(group).findByRole("button", { name: "Add a cluster pool…" });
     expect(within(group).queryByRole("button", { name: "Here's how" })).toBeNull();
+  });
+});
+
+describe("A machine that runs chats without Docker (#10266)", () => {
+  const BOX: NativeHostRow = {
+    name: "box",
+    route: "ssh://ada@build-box",
+    fingerprint: "SHA256:abc",
+  };
+
+  it("is listed with where it is, its key and whether it answers", async () => {
+    natives = [BOX];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    expect(within(detail).getByText("ssh://ada@build-box")).toBeInTheDocument();
+    expect(within(detail).getByText("SHA256:abc")).toBeInTheDocument();
+    expect(await within(detail).findByText("Linked")).toBeInTheDocument();
+    expect(profilesAsked).toEqual([]);
+  });
+
+  it("is removed once the person agrees, told that its chats stop and its files stay", async () => {
+    natives = [BOX];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    await userEvent.click(within(detail).getByRole("tab", { name: "Settings" }));
+    await userEvent.click(within(detail).getByRole("button", { name: "Remove pool box" }));
+    const asked = await screen.findByRole("alertdialog", { name: "Remove pool box?" });
+    expect(within(asked).getByText(/Files chats left there stay/)).toBeInTheDocument();
+    const remove = within(asked).getByRole("button", { name: "Remove pool" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    await userEvent.click(remove);
+    await waitFor(() => expect(natives).toEqual([]));
   });
 });
 

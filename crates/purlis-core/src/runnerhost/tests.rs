@@ -456,6 +456,10 @@ fn removing_stops_and_disables_the_service_and_leaves_linger_purlis_did_not_turn
         ran.take(),
         [
             format!("systemctl --user disable --now {name}"),
+            format!(
+                "systemctl --user stop {}",
+                chatunit::every_scope_of(&versioned())
+            ),
             "systemctl --user daemon-reload".to_owned(),
         ]
     );
@@ -744,6 +748,10 @@ fn a_pruned_versions_service_is_removed_by_its_name_alone_without_its_binary() {
         ran.take(),
         [
             format!("systemctl --user disable --now {name}"),
+            format!(
+                "systemctl --user stop {}",
+                chatunit::every_scope_of(&versioned())
+            ),
             "systemctl --user daemon-reload".to_owned(),
         ],
         "systemd is told by the unit's name; the version's own binary is never run"

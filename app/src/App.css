@@ -9440,6 +9440,7 @@ nav.piece-files-head {
   color: var(--text-primary);
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-strong);
+  outline: none;
 }
 .pool-setup-choice {
   display: inline-flex;
