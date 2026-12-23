@@ -208,7 +208,7 @@ fn a_chat_with(padding: usize, base: &Path) -> (super::super::Applied, PathBuf, 
     settings
         .deny
         .extend(std::iter::repeat_n(rule, padding / 100));
-    (applied, root, home)
+    (*applied, root, home)
 }
 
 /// A chat whose rules with the folder would pass 768 KB is given none, so its commands go on
@@ -253,22 +253,5 @@ fn a_chat_whose_rules_would_be_too_long_is_given_no_read_here_folder() {
             !given,
             "{padding} bytes more: the whole spool is shut"
         );
-        // Asked as the chat starts, before the folder is made.
-        assert_eq!(
-            applied.keeps_reads_here(Some(&spool), Some(&root)),
-            given,
-            "{padding} bytes more"
-        );
     }
-}
-
-/// What the app logs then: how long the rules would be, how long they may be, and what is lost.
-#[test]
-fn a_chat_with_no_room_for_a_read_here_folder_is_logged_in_plain_words() {
-    assert_eq!(
-        super::super::no_room_for_reads_here(800 * 1024 + 1),
-        "purlis: this chat has no read-here folder, because its sandbox's rules would be 801 KB with \
-         one and its commands may not start past 768 KB; a vault read it makes in its own process \
-         while no app listens leaves no line"
-    );
 }

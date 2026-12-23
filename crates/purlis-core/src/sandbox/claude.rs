@@ -822,12 +822,6 @@ impl Settings {
     /// it stay where they are, pinned by [`super::PIN`] in it: Claude Code pins every folder above
     /// a denied path.
     ///
-    /// **Those globs start at the spool's own two names, `/**/dev.purlis.app/read-here/`**, once for
-    /// every spelling of the path to it, and hold any other folder of that name too. Claude Code
-    /// hands its sandbox every denied path in one argument, and macOS holds a whole command line to
-    /// 1 MiB: with the full path in each, once per spelling, the merge queue's run could start no
-    /// command. Only a name the spool has through a link, which ends otherwise, is written in full.
-    ///
     /// **The spool's Edit rules are narrowed the same way**: Claude Code holds a sandboxed command to
     /// the paths of the Edit deny rules as to `denyWrite`, so the spool's own would shut the chat's
     /// folder again. One rule for each name, with none for what is below it: a rule holds that too,
@@ -858,26 +852,10 @@ impl Settings {
             .into_iter()
             .flat_map(|name| [either_case(&name), name])
             .collect();
-        let tail = Path::new(crate::names::BUNDLE_ID.write).join(crate::hoststart::READ_HERE);
         let mut others = Vec::new();
-        for (dir, tail, name) in [
-            (spool, tail.clone(), project_name),
-            (project, tail.join(project_name), own_name),
-        ] {
-            let mut globs: Vec<String> = names_for(dir)
-                .iter()
-                .map(|at| {
-                    if at.ends_with(&tail) {
-                        format!("/**/{}", either_case(&tail.display().to_string()))
-                    } else {
-                        either_case(&at.display().to_string())
-                    }
-                })
-                .collect();
-            globs.sort();
-            globs.dedup();
-            for dir in globs {
-                others.extend(every_name_but(&dir, name));
+        for (dir, name) in [(spool, project_name), (project, own_name)] {
+            for dir in texts(dir) {
+                others.extend(every_name_but(&either_case(&dir), name));
             }
         }
         out.deny.retain(|rule| {
@@ -915,22 +893,6 @@ impl Settings {
             }
         }
         out
-    }
-
-    /// How many bytes its deny rules and its sandbox's paths are: what Claude Code hands its sandbox
-    /// in one argument, with about a tenth more around them (measured on 2.1.357).
-    pub fn rule_text(&self) -> usize {
-        let paths = ["allowRead", "allowWrite", "denyRead", "denyWrite"]
-            .iter()
-            .filter_map(|key| self.sandbox["filesystem"][*key].as_array())
-            .flatten()
-            .filter_map(Value::as_str);
-        self.deny
-            .iter()
-            .map(String::as_str)
-            .chain(paths)
-            .map(str::len)
-            .sum()
     }
 
     /// These settings with `denied` denied too, after the compiled rules: each path as written
