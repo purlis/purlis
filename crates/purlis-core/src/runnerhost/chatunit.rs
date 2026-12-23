@@ -121,9 +121,10 @@ mod tests {
     use std::os::unix::process::ExitStatusExt as _;
     use std::sync::Arc;
 
+    use purlis_terminal::engine::Size;
+
     use super::super::{Here, Keeper, Service, Why};
     use super::*;
-    use crate::session::Size;
 
     fn here(keeper: Keeper, printed: &'static str) -> Here {
         Here {
