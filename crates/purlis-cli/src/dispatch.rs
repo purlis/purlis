@@ -1720,8 +1720,8 @@ pub(crate) const A_TAKE_TAKES_AT_MOST: std::time::Duration = std::time::Duration
 
 /// Says `what`, a take, to the app that started this chat: whether the taking is the app's.
 /// `false` where no app can be reached or it refuses, and the caller's to do. An app that
-/// answers late carries it out all the same, and one that never does leaves the files, which
-/// the next turn is handed again.
+/// answers while the hook still runs carries it out all the same, and one that is full or never
+/// answers leaves the files, which the next turn is handed again.
 ///
 /// **Said however long the hook's asks took** (#10297), on a time of its own beside what they
 /// share ([`crate::hookwait`]): only the app starts a question's clock and forgets what it was to
@@ -1734,11 +1734,17 @@ fn taken_by_the_app(what: What) -> bool {
             A_TAKE_TAKES_AT_MOST / 2,
         ))
     });
+    is_the_app_s(said.as_ref().map(Option::as_ref))
+}
+
+/// Whether a take is the app's, by what came of saying it: `None` for one still being said, and
+/// `Some(None)` where there is no app to say it to.
+fn is_the_app_s(said: Option<Option<&std::io::Result<Answer>>>) -> bool {
     match said {
-        Some(Some(said)) => !matches!(said, Ok(Answer::No { .. })),
         Some(None) => false,
-        // Still being said: the app may yet take them.
-        None => true,
+        // Full, so it read nothing: still the app's to take, on the next turn.
+        Some(Some(Ok(Answer::No { why }))) => purlis_core::hookwire::turned_away(why),
+        Some(Some(Ok(_) | Err(_))) | None => true,
     }
 }
 

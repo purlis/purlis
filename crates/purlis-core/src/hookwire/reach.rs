@@ -527,9 +527,9 @@ fn reached_from(
 /// handed this chat, so no other plane's is asked. It is believed only where what listens there is
 /// the app's own process, above this one ([`admit`]), so **what the app holds is not listed for
 /// it** (#10297): on macOS the listing is a run of `lsof`, beside the one that reads whether the
-/// listener holds the socket. Where it names no chat, the hint narrows nothing: every socket the app holds is asked, and
-/// each must say this process is in none of its chats, so one plane's listener that truthfully
-/// knows nothing of this process never answers for another's.
+/// listener holds the socket. Where it names no chat, the hint narrows nothing: every socket the
+/// app holds is asked, and each must say this process is in none of its chats, so one plane's
+/// listener that truthfully knows nothing of this process never answers for another's.
 fn to_ask_under_the_app(
     held: impl FnOnce() -> Result<Vec<Vec<PathBuf>>, Unreached>,
     hinted: Option<PathBuf>,

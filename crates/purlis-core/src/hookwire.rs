@@ -4325,7 +4325,7 @@ const A_FULL_APP_IS_WAITED_FOR: std::time::Duration = std::time::Duration::from_
 /// Whether `why` is what [`turn_away`] says: the app is full, and **read nothing** of the
 /// connection, so what was sent on it can be sent again.
 #[cfg(unix)]
-fn turned_away(why: &str) -> bool {
+pub fn turned_away(why: &str) -> bool {
     [Busy::Peer, Busy::Channel]
         .iter()
         .any(|busy| why == busy.to_string())
