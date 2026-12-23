@@ -373,7 +373,7 @@ fn a_claude_code_chat_loads_the_bundled_plugin_for_this_session_alone() {
     assert_eq!(
         env,
         [(
-            "CHARTER_HOOK_BINARY".to_owned(),
+            "PURLIS_HOOK_BINARY".to_owned(),
             "/usr/local/bin/charter".to_owned()
         )]
     );
@@ -1957,7 +1957,7 @@ fn an_opencode_chat_loads_the_bundled_shim_for_this_session_alone() {
     };
     assert!(args.is_empty(), "nothing on the command line: {args:?}");
     let env: BTreeMap<String, String> = env.into_iter().collect();
-    assert_eq!(env["CHARTER_HOOK_BINARY"], "/usr/local/bin/charter");
+    assert_eq!(env["PURLIS_HOOK_BINARY"], "/usr/local/bin/charter");
     assert_eq!(env["OPENCODE_PURE"], "0", "`1` would load no plugin at all");
     let config: serde_json::Value =
         serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).expect("JSON");

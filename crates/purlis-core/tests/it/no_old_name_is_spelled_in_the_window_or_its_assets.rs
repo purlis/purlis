@@ -45,11 +45,6 @@ enum Why {
     /// or branch, or an old file name kept as the label of the file in force when the core
     /// names none. RN-11a (#1269) renames the visible words.
     Prose,
-    /// `CHARTER_HOOK_BINARY`, the variable the plugin's hook commands and the opencode shim
-    /// read: an old spelling kept on purpose for the compatibility window (D-RN8-1, as the hook
-    /// commands keep theirs, D-RN7-11). It becomes `PURLIS_HOOK_BINARY` at 1.0: #1305's fourth
-    /// item, with RN-14 (#1273).
-    HookBinary,
     /// An old file name the window reads on purpose, to say a file as a project still in the
     /// compatibility window names it (`charter.toml` for `purlis.toml`, D-RN8-1). It goes with
     /// the old names' reading, at 1.0 (#1305).
@@ -81,13 +76,6 @@ const STILL_SPELLED: &[(&str, usize, Why)] = &[
     // The built-in icon theme's old id, in the window's alias table `ICON_THEME_ALIASES`, read
     // as `purlis-icons` until 1.0 (#1854); `themeIds.test.ts` holds it to `ICON_THEME`.
     ("app/src/theme/icons.ts", 1, Why::Compat),
-    // The hook binary's variable, kept until 1.0: #1305, RN-14 (#1273). Once in each generated
-    // hook's command: twenty since `posttooluse-ownwork` (#5750), `posttoolusefailure-purlis`
-    // (#5697) and `permissiondenied` (T1-08, #6399), and sixteen since the four guards ride on a
-    // chat's `--settings` by the binary's path (#7067). No purlis name for it exists yet, and the
-    // one variable a hook line reads is the same for every line.
-    ("app/src-tauri/plugin/hooks/hooks.json", 16, Why::HookBinary),
-    ("app/src-tauri/plugin/opencode/purlis.ts", 1, Why::HookBinary),
     // purlis's own panels' and views' namespace: #1284.
     ("app/src/Panels.tsx", 8, Why::Unlisted),
     ("app/src/tabs.ts", 1, Why::Unlisted),
@@ -878,6 +866,22 @@ fn the_window_and_the_plugin_are_read_and_tests_and_the_skills_text_are_not() {
     assert_eq!(read.len(), 5, "{read:?}");
 }
 
+/// #10297: the person reads a hook's command in their harness's warnings, and the shim reads the
+/// variable outside any string, which a scan of literals does not see. So the files that run a
+/// hook are read whole for it.
+#[test]
+fn no_hook_the_plugin_ships_names_the_binary_by_its_old_variable() {
+    purlis_core::unsteered!();
+    for rel in [
+        "app/src-tauri/plugin/hooks/hooks.json",
+        "app/src-tauri/plugin/opencode/purlis.ts",
+    ] {
+        let text = std::fs::read_to_string(repo().join(rel)).expect("a plugin file");
+        assert!(text.contains("PURLIS_HOOK_BINARY"), "{rel}");
+        assert!(!text.contains("CHARTER_HOOK_BINARY"), "{rel}");
+    }
+}
+
 #[test]
 fn an_unlisted_file_a_stale_count_and_a_stale_entry_each_fail() {
     purlis_core::unsteered!();
@@ -890,7 +894,7 @@ fn an_unlisted_file_a_stale_count_and_a_stale_entry_each_fail() {
     ]);
     let allowed = [
         ("app/src/a.ts", 3, Why::Prose),
-        ("app/src/gone.ts", 1, Why::HookBinary),
+        ("app/src/gone.ts", 1, Why::Compat),
     ];
     assert_eq!(
         beyond_allowance(&found, &allowed),

@@ -105,6 +105,57 @@ fn the_chat_that_asked_is_handed_the_report_on_its_next_turn_as_quoted_data() {
     );
 }
 
+/// An app that takes a hook's connection and never answers it, as one on a machine with no
+/// time for it: it holds every connection open until the test ends. Answers its socket, and the
+/// connections it took.
+#[cfg(unix)]
+fn an_app_that_never_answers(
+    plane: &std::path::Path,
+) -> (
+    std::path::PathBuf,
+    std::sync::mpsc::Receiver<std::os::unix::net::UnixStream>,
+) {
+    let socket = plane.join("silent.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+    let (took, taken) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for connection in listener.incoming().flatten() {
+            if took.send(connection).is_err() {
+                return;
+            }
+        }
+    });
+    (socket, taken)
+}
+
+/// #10297: the hook's asks of the app each had a wait of their own, one after another, and with
+/// an app that was there and silent they outlasted the five seconds the harness gave the hook.
+/// The harness then discarded what it had already read off disk.
+#[cfg(unix)]
+#[test]
+fn a_turn_is_handed_its_report_in_time_by_an_app_that_never_answers() {
+    let plane = a_plane();
+    handback::leave(plane.path(), For::Chat(3), &a_report("done")).unwrap();
+    let (socket, taken) = an_app_that_never_answers(plane.path());
+    let socket = socket.display().to_string();
+    let env = [
+        (purlis_core::hookwire::SOCKET_ENV, socket.as_str()),
+        // The router is asked too, so the hook asks the app everything it ever does.
+        (purlis_core::skills::PROMPT_ROUTER_ENV, "1"),
+    ];
+
+    let began = std::time::Instant::now();
+    let out = hook_as(plane.path(), "userpromptsubmit", "3", &env);
+    let took = began.elapsed();
+
+    assert!(taken.try_iter().count() > 0, "the app was asked");
+    assert!(context_of(&out, "UserPromptSubmit").contains("reported back"));
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "the hook took {took:?}"
+    );
+}
+
 #[test]
 fn a_report_reaches_one_turn_and_not_every_turn_after_it() {
     let plane = a_plane();

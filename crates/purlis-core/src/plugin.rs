@@ -358,7 +358,7 @@ mod tests {
     fn a_plugin_hook_names_the_binary_by_the_variable_the_app_sets() {
         assert_eq!(
             plugin_command("stop"),
-            "\"${CHARTER_HOOK_BINARY}\" hook stop"
+            "\"${PURLIS_HOOK_BINARY}\" hook stop"
         );
     }
 
