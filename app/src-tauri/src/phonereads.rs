@@ -433,7 +433,7 @@ fn named(open: impl IntoIterator<Item = (u32, Option<String>)>) -> Vec<ChatNamed
 }
 
 /// Whether a phone may be shown what the chat that runs as `how` said or changed, in its own run.
-fn may_show(how: Option<&HowItRuns>) -> bool {
+pub(crate) fn may_show(how: Option<&HowItRuns>) -> bool {
     how.is_some_and(|how| {
         how.run
             .as_deref()
@@ -1157,11 +1157,15 @@ mod tests {
         // Built from parts so no line of this file holds the value whole.
         let value = format!("{}-{}", "conversation words", "k3x7");
         let answered = |text: String| turns::Kind::Answered { text };
-        held.tasks().ledger().keep_turns(|turns| {
-            turns.prompted(lead, "R1", 1, "Fix the build.");
-            turns.turn_began(lead, "R1");
+        held.tasks().ledger().keep_turns(|record| {
+            let prompt = turns::Kind::Asked {
+                text: "Fix the build.".into(),
+            };
+            record.prompted(lead, "R1", 1, turns::Masked::of(prompt));
+            record.turn_began(lead, "R1");
             for at in 2..=60 {
-                turns.keep(lead, "R1", at, answered(format!("{at}: used {value}.")));
+                let said = answered(format!("{at}: used {value}."));
+                record.keep(lead, "R1", at, turns::Masked::of(said));
             }
         });
         purlis_core::secrets::seen::remember(&value);

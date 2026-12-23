@@ -3810,6 +3810,9 @@ export const commands = {
 	 *  shows (a plugin's is the plugin's, and refused, #3467): at the project's root on this machine alone (`charter.local.toml`), in a
 	 *  workspace in its own settings, as `purlis_core::harness_plugin::switch_in_the_studio` writes
 	 *  it. A chat started after it is handed the change.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10286).
 	 */
 	skillStudioSwitch: (plane: PlaneId, workspace: string | null, harness: HarnessKind, id: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("skill_studio_switch", { plane, workspace, harness, id, on })),
 	/**

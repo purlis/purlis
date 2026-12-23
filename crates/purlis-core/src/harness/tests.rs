@@ -373,7 +373,7 @@ fn a_claude_code_chat_loads_the_bundled_plugin_for_this_session_alone() {
     assert_eq!(
         env,
         [(
-            "CHARTER_HOOK_BINARY".to_owned(),
+            "PURLIS_HOOK_BINARY".to_owned(),
             "/usr/local/bin/charter".to_owned()
         )]
     );
@@ -1670,9 +1670,9 @@ fn codex_hooks_are_armed_on_this_session_by_its_own_flag() {
             "{key} does not run purlis's own binary with its word"
         );
         // Codex's default is 600 seconds. A hook that somehow hung must not be able to
-        // hold a turn open behind it for ten minutes.
+        // hold a turn open behind it for ten minutes: 15 is what a hook that is no guard has (#10297).
         assert!(
-            hook["timeout"].as_integer().is_some_and(|t| t <= 10),
+            hook["timeout"].as_integer().is_some_and(|t| t <= 15),
             "{key}"
         );
     }
@@ -1957,7 +1957,7 @@ fn an_opencode_chat_loads_the_bundled_shim_for_this_session_alone() {
     };
     assert!(args.is_empty(), "nothing on the command line: {args:?}");
     let env: BTreeMap<String, String> = env.into_iter().collect();
-    assert_eq!(env["CHARTER_HOOK_BINARY"], "/usr/local/bin/charter");
+    assert_eq!(env["PURLIS_HOOK_BINARY"], "/usr/local/bin/charter");
     assert_eq!(env["OPENCODE_PURE"], "0", "`1` would load no plugin at all");
     let config: serde_json::Value =
         serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).expect("JSON");

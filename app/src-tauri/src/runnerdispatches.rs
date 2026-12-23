@@ -433,6 +433,11 @@ impl RunnerDispatches {
         inner.chat_pools.len() != before
     }
 
+    /// Whether [`Self::forget_kept`] would take `grant` away now (#10286).
+    pub fn has_kept(&self, grant: &str) -> bool {
+        self.chat_pools().iter().any(|one| one.grant == grant)
+    }
+
     /// **Claims held dispatch `id`'s start, under the window's Start `start`** (#9606, #9922
     /// review): it stays listed, with nothing to press, until the claim is dropped, which takes
     /// it out, a panic in the start included; or released, which lets it wait on the person
