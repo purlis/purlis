@@ -653,6 +653,9 @@ describe("what a chat made", () => {
     return { watch, says, open };
   };
   const shows = (row: string): ScreenSaid => ({ is: "shown", rows: [row], columns: 40 });
+  /** The lines a screen reader has of what is drawn: xterm draws the same words in its own time. */
+  const lines = () => screen.queryAllByRole("listitem").map((one) => one.textContent);
+  const reads = (line: string) => waitFor(() => expect(lines()).toContain(line));
   const openScreen = async (home: Partial<Home>) => {
     const drawn = phone({ shown: SHOWN, home });
     await openChat(drawn.user, /^Footer links/);
@@ -665,18 +668,18 @@ describe("what a chat made", () => {
     await openScreen({ screen: watch });
     await screen.findByText("Reading the screen");
     says(shows("first ***"));
-    await screen.findByText("first ***");
+    await reads("first ***");
     says(shows("second"));
-    await screen.findByText("second");
-    expect(screen.queryByText("first ***")).toBeNull();
+    await reads("second");
+    expect(lines()).not.toContain("first ***");
 
     says({ is: "withheld" });
 
     await screen.findByText("This screen can't be shown here");
     expect(screen.getByText("Open it on your computer.")).toBeInTheDocument();
-    expect(screen.queryByText("second")).toBeNull();
+    expect(lines()).not.toContain("second");
     says(shows("third"));
-    await screen.findByText("third");
+    await reads("third");
     expect(watch).toHaveBeenCalledTimes(1);
   });
 
@@ -684,25 +687,25 @@ describe("what a chat made", () => {
     const { watch, says, open } = followed();
     const { user } = await openScreen({ screen: watch });
     says(shows("first"));
-    await screen.findByText("first");
+    await reads("first");
     expect(open.length).toBe(1);
 
     await user.click(tab("Inbox"));
 
     await waitFor(() => expect(open.length).toBe(0));
-    expect(screen.queryByText("first")).toBeNull();
+    expect(lines()).not.toContain("first");
   });
 
   it("never follows a screen again by itself once it ended", async () => {
     const { watch, says } = followed();
     const { user } = await openScreen({ screen: watch });
     says(shows("first"));
-    await screen.findByText("first");
+    await reads("first");
 
     says({ is: "ended" });
 
     await screen.findByText("This phone no longer follows the screen");
-    expect(screen.queryByText("first")).toBeNull();
+    expect(lines()).not.toContain("first");
     expect(watch).toHaveBeenCalledTimes(1);
     await user.click(button("Follow it again"));
     await screen.findByText("Reading the screen");
@@ -729,12 +732,12 @@ describe("what a chat made", () => {
     const { user } = await openScreen({ screen: watch, history });
     says(shows("now"));
     await user.click(await screen.findByRole("button", { name: "Show earlier lines" }));
-    await screen.findByText("newer");
+    await reads("newer");
     await user.click(button("Show earlier lines"));
     await screen.findByText("Those lines can't be shown here. Open them on your computer.");
     await user.click(button("Show earlier lines"));
-    await screen.findByText("older");
-    expect(screen.getByText("newer")).toBeInTheDocument();
+    await reads("older");
+    expect(lines()).toContain("newer");
     expect(history.mock.calls.map(([, before]) => before)).toEqual([undefined, 1, 1]);
     expect(button("Show earlier lines")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("Your phone can show no earlier lines.")).toBeInTheDocument();
@@ -744,7 +747,7 @@ describe("what a chat made", () => {
     const { watch, says } = followed();
     const { user } = await openScreen({ screen: watch });
     says(shows("a\u001b[2Jb"));
-    await screen.findByText("a [2Jb");
+    await reads("a [2Jb");
     // The screen takes no typing, and what a phone's home can be asked has no word for any.
     const region = screen.getByRole("region", { name: "The screen of Footer links" });
     region.focus();

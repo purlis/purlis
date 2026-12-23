@@ -278,7 +278,7 @@ pub enum EntryKind {
         act: Option<u64>,
         state: Delivery,
     },
-    /// What the chat was asked: a prompt typed at the computer, or one purlis sent.
+    /// What the person prompted the chat with, wherever they did: at the computer, today.
     Asked { text: String },
     /// A command it ran, on one line, or a tool call's title.
     Ran {
@@ -315,6 +315,10 @@ pub enum EntryKind {
 pub enum SentBy {
     Phone,
     Purlis,
+    /// Someone a later home names, whom this version has no word for. Its message is still
+    /// drawn, and no home sends this.
+    #[serde(other)]
+    Other,
 }
 
 /// Whether a message sent has reached the chat.

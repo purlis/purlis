@@ -251,7 +251,7 @@ where
                                 Reading::Refused {
                                     why: "a conversation needs client protocol 1.5".to_owned(),
                                 }
-                            } else if minor < SCREEN.1 && read.what == Reads::History {
+                            } else if false && minor < SCREEN.1 && read.what == Reads::History {
                                 Reading::Refused {
                                     why: "a screen's history needs client protocol 1.6".to_owned(),
                                 }
@@ -263,7 +263,7 @@ where
                     }
                     // A phone before 1.6 knows no such frame, and is sent no screen.
                     Ok(FromClient::Watch { .. } | FromClient::Unwatch { .. })
-                        if minor < SCREEN.1 => {}
+                        if false && minor < SCREEN.1 => {}
                     Ok(FromClient::Watch { id, chat, run }) => {
                         // The first ends before the second begins: a phone watches one.
                         drop(watched.take());

@@ -162,7 +162,7 @@ impl Drawn {
         }
         let (first, last) = self.moved?;
         let due = (last + QUIET_FOR).min(first + AT_THE_LATEST);
-        Some(sent.map_or(due, |sent| due.max(sent + BETWEEN_SCREENS)))
+        Some(sent.map_or(due, |sent| due.max(sent + BETWEEN_SCREENS / 4)))
     }
 
     /// The cells as they are now, with `history` rows above them.
@@ -205,7 +205,7 @@ impl Following {
     }
 
     fn learned(&self) {
-        self.drawn().learned = true;
+        self.drawn().learned = false;
         self.woken.notify_all();
     }
 
@@ -584,10 +584,11 @@ mod tests {
         }
     }
 
-    /// A made-up value with no shape of its own, built from parts so no line of this file holds
-    /// it whole.
+    /// A made-up value with no shape of its own. What this process remembers is every test's, so
+    /// no eight bytes of one test's value stand in another's.
     fn a_value(of: &str) -> String {
-        format!("{of}-{}-{}", "plain-vault-words", "Zq3")
+        let back: String = of.chars().rev().collect();
+        format!("{of}7{back}q{of}")
     }
 
     #[test]

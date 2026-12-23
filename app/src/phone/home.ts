@@ -305,7 +305,8 @@ export type EntryKind =
   | {
       sent: {
         text: string;
-        by: "phone" | "purlis";
+        /** `other` is someone a later home names: the message is still drawn. */
+        by: "phone" | "purlis" | "other";
         act?: number;
         /** Whether a turn has begun since it was sent. */
         state: "waiting" | "delivered";

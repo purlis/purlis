@@ -165,15 +165,14 @@ describe("a screen that is followed", () => {
       />
     );
     const { rerender, container } = render(draw("one\r\ntwo"));
-    await screen.findByText("two");
+    const lines = () => screen.queryAllByRole("listitem").map((one) => one.textContent);
+    await waitFor(() => expect(lines()).toEqual(["one", "two"]));
     const grid = container.querySelector(".xterm");
     expect(grid).not.toBeNull();
 
     rerender(draw("three"));
 
-    await screen.findByText("three");
-    expect(screen.queryByText("one")).toBeNull();
-    expect(screen.queryByText("two")).toBeNull();
+    await waitFor(() => expect(lines()).toEqual(["three"]));
     expect(container.querySelector(".xterm")).toBe(grid);
   });
 });

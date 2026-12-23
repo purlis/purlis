@@ -629,3 +629,21 @@ fn no_frame_and_no_action_a_client_can_send_types_into_a_terminal() {
         assert!(read_act(json!({"doing": frame})).is_err());
     }
 }
+
+/// ADR 0139 §1: who sent a message is a detail of it, so a word for someone new never costs a
+/// client the message.
+#[test]
+fn a_message_from_someone_this_version_does_not_know_is_still_read() {
+    let said = serde_json::json!({ "sent": {
+        "text": "ship it", "by": "a_later_client", "state": "delivered"
+    }});
+    assert_eq!(
+        serde_json::from_value::<EntryKind>(said).unwrap(),
+        EntryKind::Sent {
+            text: "ship it".into(),
+            by: SentBy::Other,
+            act: None,
+            state: Delivery::Delivered,
+        }
+    );
+}
