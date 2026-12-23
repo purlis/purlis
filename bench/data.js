@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798036438619,
+  "lastUpdate": 1798039151904,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84672,6 +84672,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4119295,
             "unit": "ms",
             "extra": "median of 5 runs: 99.763, 101.403, 101.412, 101.453, 102.514 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "882862c9041b5fff55063c4c8e4e258b55d3030e",
+          "message": "Phone conversation: feed the turn record from the window, corrected three times (Refs #10244) (#10302)\n\n* The turn record's feed and its tests, with the behaviour switched off so each test is seen failing (Refs #10244)\n\nThe next commit switches it on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF3RGVKQPNH8D7WCZNNCKSW\nPurlis-Persona: steward\n\n* Switch the feed on, all but the dropped count, whose real-session test is seen failing for its own reason (Refs #10244)\n\nThat test forgot the tool call the fake makes in each turn, so it failed on that. Tool calls are left out of what it compares.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF3RGVKQPNH8D7WCZNNCKSW\nPurlis-Persona: steward\n\n* A real session whose reply has a hole though its turn began and ended unbroken, seen failing with the dropped count unread (Refs #10244)\n\nThe other real-session test passes without the count, as the lost end of that turn withholds its reply already.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF3RGVKQPNH8D7WCZNNCKSW\nPurlis-Persona: steward\n\n* A dropped event leaves the reply it was dropped from withheld (Refs #10244)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF3RGVKQPNH8D7WCZNNCKSW\nPurlis-Persona: steward\n\n* Turn record: its words are taken only once masked, and tests for the corrections, seen failing with the corrections switched off (Refs #10244)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFZBRB6F7JG9KB4GJ63K9V1\nPurlis-Persona: steward\n\n* Two of the tests cut nothing: their values now run past the cut, and each says it was cut (Refs #10244)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFZBRB6F7JG9KB4GJ63K9V1\nPurlis-Persona: steward\n\n* Turn record: switch the corrections on, each seen failing without (Refs #10244)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFZBRB6F7JG9KB4GJ63K9V1\nPurlis-Persona: steward\n\n* The delivered-message test has the chat's hook read the message, as it does for real (Refs #10244)\n\nIt began a turn and never read the message, so the app took it back after 15\nseconds and told the phone it was not sent, and the record kept it as delivered.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFZBRB6F7JG9KB4GJ63K9V1\nPurlis-Persona: steward\n\n* Turn record: tests for five more corrections, seen failing with the corrections switched off (Refs #10244)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAGM2XVZ2GP9DN56FD96DFDE\nPurlis-Persona: steward\n\n* Turn record: switch the five corrections on, each seen failing without (Refs #10244)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAGM2XVZ2GP9DN56FD96DFDE\nPurlis-Persona: steward\n\n* Turn record: tests for six more corrections, seen failing with the corrections switched off (Refs #10244)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAH3PQPJE2GA5F2YGM0CE2FX\nPurlis-Persona: steward\n\n* Turn record: switch the six corrections on, each seen failing without (Refs #10244)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAH3PQPJE2GA5F2YGM0CE2FX\nPurlis-Persona: steward\n\n* Turn record: the test of a report cut where its first line ends now reaches the cut, seen failing with that rule switched off (Refs #10244)\n\nIts value's head was longer than what the cut leaves, so its own setup check failed before the rule was read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAH3PQPJE2GA5F2YGM0CE2FX\nPurlis-Persona: steward\n\n* Turn record: a report's first line that ends where its middle was cut out is not kept, switched on again (Refs #10244)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAH3PQPJE2GA5F2YGM0CE2FX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T14:31:55Z",
+          "tree_id": "29c9a35b9cf5f79a792c9cb603f34cd56752aa6e",
+          "url": "https://github.com/purlis/purlis/commit/882862c9041b5fff55063c4c8e4e258b55d3030e"
+        },
+        "date": 1798039133471,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.702373,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.699, 0.700, 0.702, 0.706, 0.712 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.576423,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.235, 16.503, 16.576, 16.594, 16.715 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.64554700000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.871, 101.061, 101.646, 101.717, 102.412 ms"
           }
         ]
       }
