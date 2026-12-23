@@ -8,7 +8,7 @@ const RECORDED: [(&str, &str, &str); 3] = [
     (
         "claude",
         include_str!("../../../../../tests/fixtures/harness-versions/claude.txt"),
-        "2.1.355",
+        "2.1.357",
     ),
     (
         "codex",

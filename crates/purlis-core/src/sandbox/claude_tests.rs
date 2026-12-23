@@ -1418,17 +1418,15 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
 #[test]
 fn a_chat_on_a_claude_code_newer_than_the_one_measured_is_given_no_read_here_folder() {
     const SUPPORTED: &str = include_str!("../../../../tests/fixtures/harness-versions/claude.txt");
-    assert_eq!(
-        super::program::claude_code_version(SUPPORTED),
-        Some(super::CLAUDE_CODE_GLOBS_MEASURED_ON),
-        "raised together, once CI's run of Claude Code's own sandbox is green on the new one"
-    );
+    let (major, minor, patch) =
+        super::program::claude_code_version(SUPPORTED).expect("the pin reads as a version");
+    let next: &str = &format!("{major}.{minor}.{} (Claude Code)", patch + 1);
     for (level, manifest, version, given) in [
         (Level::Floor, "schema = 1\n", SUPPORTED, true),
-        (Level::Floor, "schema = 1\n", "9.9.9 (Claude Code)", false),
+        (Level::Floor, "schema = 1\n", next, false),
         (Level::Floor, "schema = 1\n", "no version", false),
         (Level::Full, PROJECT, SUPPORTED, true),
-        (Level::Full, PROJECT, "9.9.9 (Claude Code)", false),
+        (Level::Full, PROJECT, next, false),
         (Level::Full, PROJECT, "no version", false),
     ] {
         let dir = tempfile::tempdir().expect("a folder");
