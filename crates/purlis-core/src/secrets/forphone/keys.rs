@@ -31,12 +31,10 @@ static EDGE: LazyLock<Regex> = LazyLock::new(|| {
 /// [`LINE`] on a screen, whose edge may cut what closes it, and the lines of a PuTTY key's file:
 /// the first of the file and of the key in it, which begin one, and its last.
 static ON_A_SCREEN: LazyLock<Regex> = LazyLock::new(|| {
-    let lines = if super::ON {
-        format!(r"{LINE}|(?<putty>PuTTY-User-Key-File-[0-9]|Private-Lines:)|Private-(?:MAC|Hash):")
-    } else {
-        r"-----(BEGIN|END)[A-Z0-9 _-]{0,100}PRIVATE ?KEY(?<putty>\n)?".to_owned()
-    };
-    Regex::new(&lines).expect("the pattern of a key's lines on a screen is valid")
+    Regex::new(&format!(
+        r"{LINE}|(?<putty>PuTTY-User-Key-File-[0-9]|Private-Lines:)|Private-(?:MAC|Hash):"
+    ))
+    .expect("the pattern of a key's lines on a screen is valid")
 });
 
 /// **Each first or last line of a private key in `joined`**, a screen's text whose rows were

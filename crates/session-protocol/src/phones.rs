@@ -348,8 +348,9 @@ pub struct PhoneCursor {
 /// [`PhoneRead::TooLarge`].
 pub const MOST_READ_BYTES: usize = crate::link::MOST_CONTROL_FRAME_BYTES / 2;
 
-/// **What the window answers a phone's read with** (1.119, #9913).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// **What the window answers a phone's read with** (1.119, #9913). Its `Debug` says how many rows a
+/// page of a terminal's history has, and never what is on them.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhoneRead {
     /// The chat's last message, masked. None where it has said nothing yet.
@@ -387,6 +388,37 @@ pub enum PhoneRead {
     TooLarge {},
     /// The chat, or the run the phone saw, is there no more.
     Gone {},
+}
+
+impl std::fmt::Debug for PhoneRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Report { text } => f.debug_struct("Report").field("text", text).finish(),
+            Self::Changes { base, files } => f
+                .debug_struct("Changes")
+                .field("base", base)
+                .field("files", files)
+                .finish(),
+            Self::Conversation {
+                entries,
+                earlier,
+                from_start,
+            } => f
+                .debug_struct("Conversation")
+                .field("entries", entries)
+                .field("earlier", earlier)
+                .field("from_start", from_start)
+                .finish(),
+            Self::History { rows, earlier } => f
+                .debug_struct("History")
+                .field("rows", &rows.len())
+                .field("earlier", earlier)
+                .finish(),
+            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::TooLarge {} => f.write_str("TooLarge"),
+            Self::Gone {} => f.write_str("Gone"),
+        }
+    }
 }
 
 /// The most entries a page of a conversation holds ([`PhoneRead::Conversation`]).

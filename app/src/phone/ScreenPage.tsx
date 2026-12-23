@@ -7,7 +7,8 @@
  * is none to send: the phone never types into a terminal.
  *
  * - **Each screen takes the place of the one before it.** One the home could not mask is not
- *   shown, and nor is the one before it: the page says to open it on the computer.
+ *   shown, and nor is the one before it: the page says to open it on the computer, or to try
+ *   again, since the home may have stopped following it.
  * - **It is followed only while it is open here.** Leaving the page ends it, and so does a link
  *   that went or the app leaving the front. It never starts again by itself: the person asks.
  * - **What scrolled off is read when it is asked for**, a page at a time, and stands above the
@@ -192,6 +193,11 @@ function Said({
           variant="panel"
           headline="This screen can't be shown here"
           body="Open it on your computer."
+          action={
+            <Button size="touch" onPress={onAgain}>
+              Try again
+            </Button>
+          }
         />
       );
     case "too_large":

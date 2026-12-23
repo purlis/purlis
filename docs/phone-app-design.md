@@ -233,7 +233,8 @@ Everything below holds only from two computers up.
   file. A file opens its diff. A file too large or binary says to open it on the computer.
 - **Screen**: the chat's terminal as text, read only, following while the screen is open and
   never in the background (#9918, ADR 0139). Where the home could not mask it, the last screen is
-  cleared and it says "This screen can't be shown here. Open it on your computer." When the link
+  cleared and it says "This screen can't be shown here. Open it on your computer.", with "Try
+  again". When the link
   goes, or the app leaves the front, it stops, and starts again only when the person presses
   "Follow it again". "Show earlier lines" reads what scrolled off, up to 200 lines. The phone never
   types into a terminal.

@@ -73,9 +73,6 @@ impl Default for Pace {
 /// The most actions of one link at work at once: past it no more is read of the link.
 const MOST_AT_WORK: usize = 8;
 
-/// Whether a phone's looks at screens are counted over all its links, its reads of history too.
-const ON: bool = false;
-
 /// Why a phone that looked at too many screens reads no more of them yet.
 const LOOKED_ENOUGH: &str = "this phone has looked at too many screens in a minute: wait a moment, \
                              and try again";
@@ -194,11 +191,6 @@ where
     let mut shown: HashMap<String, Instant> = HashMap::new();
     let mut at_work: JoinSet<FromHome> = JoinSet::new();
     let mut watched: Option<Watched> = None;
-    let looks_as = if ON {
-        device.to_owned()
-    } else {
-        format!("{device} {link}")
-    };
     let mut woken = hosting.asks_woken();
     let mut look = tokio::time::interval(LOOKED_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -254,10 +246,9 @@ where
                     }
                     Ok(FromClient::Read { id, read }) => {
                         let (hosting, device) = (hosting.clone(), device.to_owned());
-                        let looked_enough = ON
-                            && minor >= SCREEN.1
+                        let looked_enough = minor >= SCREEN.1
                             && read.what == Reads::History
-                            && !phones.may_look(&looks_as);
+                            && !phones.may_look(&device);
                         at_work.spawn(async move {
                             let read = if minor < READS.1 {
                                 Reading::Refused {
@@ -285,7 +276,7 @@ where
                     Ok(FromClient::Watch { id, chat, run }) => {
                         // The first ends before the second begins: a phone watches one.
                         drop(watched.take());
-                        if !phones.may_look(&looks_as) {
+                        if !phones.may_look(device) {
                             let frame = FromHome::Screen {
                                 id,
                                 n: 1,

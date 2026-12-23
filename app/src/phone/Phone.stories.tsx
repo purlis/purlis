@@ -479,6 +479,11 @@ export const AScreenNotMasked: Story = {
       () => canvas.getByRole("button", { name: "Back to Footer links" }),
       "Back goes to the chat",
     );
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Try again" }),
+      "Tab reaches the way on",
+    );
     expectFocusInSight();
   },
 };

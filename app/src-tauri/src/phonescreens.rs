@@ -61,9 +61,6 @@ const ASKS_AGAIN: Duration = Duration::from_secs(5);
 /// the first because this process learned a value meanwhile.
 const MASKED_AT_MOST: usize = 5;
 
-/// Whether a watch masks again as a page of history does, and says that it ended.
-const ON: bool = false;
-
 /// How long a view's snapshot takes to come whole before the phone is told to open the screen on
 /// the computer.
 const WHOLE_WITHIN: Duration = Duration::from_secs(5);
@@ -368,7 +365,7 @@ pub(crate) fn shows(
             took == Took::Watched
         });
     }));
-    if ON && (failed || ended.is_err()) {
+    if failed || ended.is_err() {
         send(PhoneScreen::OpenOnYourComputer {});
     }
 }
@@ -444,9 +441,8 @@ fn follow_masked_by(
             Woke::Grid(..) if open.sized != terminal.size() || terminal.why_not().is_some() => {
                 continue;
             }
-            Woke::Grid(grid, learned) if ON => settled(|| mask(grid.clone(), learned))
+            Woke::Grid(grid, learned) => settled(|| mask(grid.clone(), learned))
                 .unwrap_or(PhoneScreen::OpenOnYourComputer {}),
-            Woke::Grid(grid, learned) => mask(grid, learned),
             Woke::Nothing if !following.is_whole() && open.opened.elapsed() > WHOLE_WITHIN => {
                 PhoneScreen::OpenOnYourComputer {}
             }

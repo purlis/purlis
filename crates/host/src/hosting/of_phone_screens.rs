@@ -40,9 +40,6 @@ use super::Hosting;
 /// where nothing moves.
 pub(crate) const SILENT_FOR: Duration = Duration::from_secs(15);
 
-/// Whether a window that says nothing ends its watch.
-const ON: bool = false;
-
 /// The newest screen a phone's link has not taken yet, and what wakes it.
 #[derive(Default)]
 struct Newest {
@@ -154,7 +151,7 @@ impl Watching {
 
     /// When the window that shows it has to have said something by. None where none shows it.
     fn speaks_by(&self) -> Option<Instant> {
-        let watch = self.watch.filter(|_| ON)?;
+        let watch = self.watch?;
         let state = self.hosting.state();
         Some(state.phone_screens.shown.get(&watch)?.heard + SILENT_FOR)
     }

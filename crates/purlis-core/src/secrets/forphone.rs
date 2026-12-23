@@ -31,10 +31,6 @@ use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 
 pub mod screen;
 
-/// Whether the rules of a screen's rows are on: a key's body, columns, and what stands beside a
-/// wrapped credential.
-const ON: bool = false;
-
 /// The text that stands in for a stretch masked.
 pub const MASK: &str = "***";
 
@@ -133,7 +129,7 @@ fn stands_at_an_edge(one: char) -> bool {
 /// Whether `one` may stand beside a credential and be no part of it: an edge's, or what a banner
 /// or a comment is drawn with. A value may end in one of those, so a value's search keeps them.
 fn stands_at_a_words_edge(one: char) -> bool {
-    stands_at_an_edge(one) || (ON && matches!(one, '*' | '#' | ':'))
+    stands_at_an_edge(one) || matches!(one, '*' | '#' | ':')
 }
 
 /// Whether `one` is a combining mark, drawn on the character before it.
@@ -159,9 +155,7 @@ fn squeezed_by(text: &str, at_an_edge: fn(char) -> bool) -> (String, Vec<usize>,
     for line in text.split_inclusive('\n') {
         let kept: Vec<(usize, char)> = line
             .char_indices()
-            .filter(|(_, one)| {
-                !draws_nothing(*one) && !is_a_mark(*one) && (ON || !draws_a_box(*one))
-            })
+            .filter(|(_, one)| !draws_nothing(*one) && !is_a_mark(*one))
             .map(|(offset, one)| (offset, if draws_a_box(one) { ' ' } else { one }))
             .collect();
         let first = kept.iter().position(|(_, one)| !at_an_edge(*one));

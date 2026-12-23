@@ -127,9 +127,6 @@ fn is_mixed(text: &str) -> bool {
 
 /// **Each run of `rows` that looks like a key's body**, by its rows.
 pub(super) fn runs(rows: &[Row]) -> Vec<Range<usize>> {
-    if !super::super::ON {
-        return Vec::new();
-    }
     let lines = lines_of(rows);
     let mut found = Vec::new();
     for width in WIDTHS {

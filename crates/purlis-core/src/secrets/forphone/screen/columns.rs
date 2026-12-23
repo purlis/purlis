@@ -101,9 +101,6 @@ fn under(words: &[Vec<Word>], row: usize, at: usize, by: Under) -> Option<usize>
 /// **Each credential by its shape that a column of `rows` holds**, or `None` where there is more to
 /// look through than [`MOST_BYTES`].
 pub(super) fn shapes_in(rows: &[Row], text: &str, drawn: &[Drawn]) -> Option<Vec<Found>> {
-    if !super::super::ON {
-        return Some(Vec::new());
-    }
     let words = words_of(rows, text, drawn);
     let mut found = Vec::new();
     let mut looked = 0;

@@ -31,7 +31,7 @@ use regex::Regex;
 use crate::engine::{Grid, Row};
 
 use super::{
-    MASK, Masks, ON, Process, draws_nothing, keys, squeezed, squeezed_by, stands_at_a_words_edge,
+    MASK, Masks, Process, draws_nothing, keys, squeezed, squeezed_by, stands_at_a_words_edge,
     to_mask,
 };
 
@@ -56,9 +56,6 @@ type Found = Vec<usize>;
 /// Each JSON web token in `text`, its signature with it: no mask of a text has a rule for one.
 fn web_tokens(text: &str) -> Vec<Range<usize>> {
     static TOKEN: OnceLock<Regex> = OnceLock::new();
-    if !ON {
-        return Vec::new();
-    }
     TOKEN
         .get_or_init(|| {
             Regex::new(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)*")
@@ -208,7 +205,7 @@ fn shapes_over_rows(joined: &str, rows: &[usize]) -> Vec<Range<usize>> {
         // Only a vendor's rule may ask for what stands after a credential.
         if crate::secretshape::names_a_vendors_key(&joined[start..end]) {
             let two_rows = rows.get(row + 2).map_or(end, |to| end.min(*to));
-            let begins_here = ON && crate::secretshape::begins_a_key(&joined[start..two_rows]);
+            let begins_here = crate::secretshape::begins_a_key(&joined[start..two_rows]);
             let mut before = start;
             for (count, to) in rows[row + 1..].iter().copied().enumerate() {
                 let goes_on = || begins_here && is_token_body(&joined[before..to]);
