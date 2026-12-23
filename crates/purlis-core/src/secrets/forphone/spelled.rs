@@ -14,9 +14,6 @@ use std::ops::Range;
 
 use super::{draws_nothing, keys};
 
-/// Off until the tests below have been seen to fail without it.
-const READS_WHAT_IS_SPELLED: bool = false;
-
 /// The most decodings one inside another that are read.
 const LAYERS: usize = 4;
 
@@ -71,9 +68,6 @@ impl Reading {
 /// more than the bounds to say.
 pub(super) fn found_in(text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
-    if !READS_WHAT_IS_SPELLED {
-        return found;
-    }
     let Some(readings) = readings(text, MOST_READ_BYTES) else {
         found.push(0..text.len());
         return found;

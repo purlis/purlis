@@ -17,9 +17,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// Off until the tests below have been seen to fail without it.
-const MASKS_THE_WHOLE_KEY: bool = false;
-
 /// The first or the last line of a private key: PEM's, OpenSSH's, PGP's (`KEY BLOCK`) and SSH2's
 /// (four dashes and a blank).
 static EDGE: LazyLock<Regex> = LazyLock::new(|| {
@@ -38,9 +35,6 @@ pub(super) fn found_in(text: &str) -> Vec<Range<usize>> {
 /// Each private key's block in `text`, whole, in order.
 pub(super) fn blocks(text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
-    if !MASKS_THE_WHOLE_KEY {
-        return found;
-    }
     // Where the key now open began, and where the last one closed.
     let mut open = None;
     let mut closed = 0;
