@@ -54,6 +54,9 @@ sandbox (#7178). The person found no line for the read. Now the line is kept for
     tool, which no sandbox holds, at either level. So a chat on a newer Claude Code, on one older than
     2.1.357, the oldest measured, or on one that does not say its version, is given no folder: the
     whole spool stays denied to it and it keeps no line.
+  - macOS lowercases the regex Claude Code makes of a glob, the ends of a class's ranges too, and
+    turns a backwards range round: `[C-a]` is `[a-c]`. So no range in these globs ends on a capital.
+    Claude Code's Edit tool minds case, so it refuses the chat its own folder spelled in capitals.
   - Claude Code hands its sandbox every denied path on one command line, which macOS holds to 1 MiB:
     past it the chat can run no command. So each glob is written once, from
     `/**/dev.purlis.app/read-here/`, for every spelling of the path to it, with a `*` for the project's
