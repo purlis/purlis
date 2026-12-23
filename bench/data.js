@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798017467837,
+  "lastUpdate": 1798020220991,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84546,6 +84546,48 @@ window.BENCHMARK_DATA = {
             "value": 102.91807750000001,
             "unit": "ms",
             "extra": "median of 5 runs: 102.477, 102.889, 102.918, 103.120, 104.457 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b152ddfba8eca4e3a0784e1d52309714f5571040",
+          "message": "Phone masks cover encoded values and whole private keys (#10294)\n\n* Phone masks: tests for encoded values and whole private keys, both rules switched off\n\nThe tests for each rule are expected to fail on this commit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAGS44JDAJT1FVFVM5TVHBR7\nPurlis-Persona: steward\n\n* Phone masks cover encoded values and whole private keys\n\nA value or token spelled in percent-encoding or HTML character references is masked where it stands, and a private key is masked from its BEGIN line to its END line, or to the text's edge where one is missing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAGS44JDAJT1FVFVM5TVHBR7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T09:15:20Z",
+          "tree_id": "aa110dfb46d77c1209023a20eb5718ff81600085",
+          "url": "https://github.com/purlis/purlis/commit/b152ddfba8eca4e3a0784e1d52309714f5571040"
+        },
+        "date": 1798020200221,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5238605000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.516, 0.517, 0.524, 0.531, 0.535 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.272754999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.113, 16.236, 16.273, 16.304, 16.373 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8122425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.331, 101.440, 101.812, 103.077, 104.009 ms"
           }
         ]
       }
