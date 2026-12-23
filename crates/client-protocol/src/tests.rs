@@ -507,8 +507,8 @@ fn an_entry_of_a_kind_a_client_does_not_know_is_left_out_and_the_rest_still_read
         json!({"id": 5, "at": 6, "kind": {"thought": {"text": "Hm."}}}),
     );
     entries.push(
-        json!({"id": 99, "at": 6, "kind": {"sent": {"text": "Hi", "by": "watch",
-        "state": "waiting"}}}),
+        json!({"id": 99, "at": 6, "kind": {"sent": {"text": "Hi", "by": "phone",
+        "state": "read_aloud"}}}),
     );
     entries[0]["read_aloud"] = true.into();
 
