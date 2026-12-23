@@ -93,8 +93,6 @@ mod questiontrail;
 mod chatlog;
 // The Devices view (#2052).
 mod clusterpools;
-#[cfg(unix)]
-mod nativehosts;
 mod devices;
 mod diagnostics;
 mod dispatchaway;
@@ -109,6 +107,8 @@ mod doing;
 #[cfg(feature = "e2e")]
 mod e2eforge;
 mod editortab;
+#[cfg(unix)]
+mod nativehosts;
 // The browser engine's first download, shown as it goes (#2207).
 mod enginedownload;
 // When the browser engine cannot make its sandbox here (#2835).

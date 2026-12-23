@@ -109,7 +109,7 @@ fn a_machine_made_ready_runs_an_installed_paired_and_kept_host() {
     assert!(Path::new(&kept.binary).is_file(), "{}", kept.binary);
     assert_eq!(
         machine.said_to("purlis.log"),
-        "bridge --pair\nserve --install\n"
+        "bridge --prune\nbridge --pair\nserve --install\n"
     );
 }
 
