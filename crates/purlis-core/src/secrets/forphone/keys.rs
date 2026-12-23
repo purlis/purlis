@@ -28,12 +28,6 @@ use regex::Regex;
 static EDGE: LazyLock<Regex> = LazyLock::new(|| {
     /// A blank inside a line, whichever it is.
     const BLANK: &str = r"[\s&&[^\n]]";
-    if !super::ON {
-        return Regex::new(
-            r"-{4,}[ \t]?(?<dashed>BEGIN|END)[ \t][A-Z0-9 \t]*PRIVATE[ \t]KEY(?:[ \t]BLOCK)?[ \t]?-{4,5}",
-        )
-        .expect("the pattern of a key's edge is valid");
-    }
     let dashed = [
         r"-{4,}_?(?<dashed>BEGIN|END)_",
         r"(?:(?:[A-Z0-9]|_)*(?:PRIVATE|SECRET)_KEY(?:_BLOCK)?",

@@ -107,9 +107,6 @@ fn reach(longest: Option<usize>) -> usize {
 fn goes_far_enough(text: &str, longest: Option<usize>) -> bool {
     let cut = ENTRY_MOST_BYTES - CUT_MARK.len();
     let needed = reach(longest).saturating_add(CUT_MARK.len());
-    if !crate::secrets::forphone::ON {
-        return text.len() >= cut.saturating_add(needed);
-    }
     crate::secrets::forphone::fewest_bytes_from(text, cut).is_some_and(|held| held >= needed)
 }
 

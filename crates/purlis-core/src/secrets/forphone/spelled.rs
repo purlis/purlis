@@ -24,7 +24,7 @@ use std::time::Instant;
 
 use html5ever::data::{C1_REPLACEMENTS, NAMED_ENTITIES};
 
-use super::{ON, draws_nothing};
+use super::draws_nothing;
 use crate::secrets::seen;
 
 /// The most decodings of one character, one inside another, that are read.
@@ -75,7 +75,7 @@ impl Reading {
         nested: u8,
         most: usize,
     ) -> Result<(), PastTheBounds> {
-        if nested > LAYERS || (ON && self.text.len() + one.len_utf8() > most) {
+        if nested > LAYERS || self.text.len() + one.len_utf8() > most {
             return Err(PastTheBounds);
         }
         if !draws_nothing(one) {
@@ -92,10 +92,6 @@ impl Reading {
     /// The stretch of the text as written that spells `span`, whole: a reference that spells two
     /// characters is in it where either is.
     fn written(&self, span: &Range<usize>) -> Range<usize> {
-        if !ON {
-            let next = self.from.get(span.end).or(self.to.last());
-            return self.from[span.start]..next.copied().unwrap_or_default();
-        }
         self.from[span.start]..self.to[span.end.max(span.start + 1) - 1]
     }
 }
@@ -172,7 +168,7 @@ impl Encoding {
             let (place, nested) = match before {
                 Some(before) => (
                     before.from[at]..before.to[at + len - 1],
-                    before.nested[if ON { at..at + len } else { 0..text.len() }]
+                    before.nested[at..at + len]
                         .iter()
                         .copied()
                         .max()
@@ -346,7 +342,7 @@ fn values_read_further(text: &str, longest: usize) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     for (read, from) in blanks_as_spaces(text)
         .into_iter()
-        .chain(crate::secretshape::escapes_read(if ON { text } else { "" }))
+        .chain(crate::secretshape::escapes_read(text))
     {
         let touched = read.char_indices().filter_map(|(at, one)| {
             let written = &text[from[at]..from[at + one.len_utf8()]];
@@ -365,9 +361,6 @@ fn values_read_further(text: &str, longest: usize) -> Vec<Range<usize>> {
 /// `text` with each blank that comes after a word on its line read as a space, and where each of
 /// its bytes stands in `text`, `text`'s length last: `None` where every one is a space already.
 fn blanks_as_spaces(text: &str) -> Option<(String, Vec<usize>)> {
-    if !ON {
-        return None;
-    }
     let is_another = |one: char| one.is_whitespace() && one != ' ' && one != '\n';
     if !text.contains(is_another) {
         return None;
@@ -448,7 +441,7 @@ fn hex_at(text: &[u8], at: usize, len: usize) -> Option<u32> {
 
 /// The character `byte` is in Windows-1252, which is Latin-1 but for 27 of its control characters.
 fn in_windows_1252(byte: u8) -> char {
-    byte.checked_sub(if ON { 0x80 } else { u8::MAX })
+    byte.checked_sub(0x80)
         .and_then(|at| C1_REPLACEMENTS.get(usize::from(at)).copied().flatten())
         .unwrap_or(char::from(byte))
 }
@@ -456,7 +449,7 @@ fn in_windows_1252(byte: u8) -> char {
 /// What the `%` at `at` in `text` begins: `%uHHHH`, two of them for a character past `FFFF`, or
 /// as many `%HH` as its character takes in UTF-8, or one where they are no UTF-8.
 fn percent_at(text: &[u8], at: usize) -> Option<Spelled> {
-    let (character, len) = if ON && text.get(at + 1) == Some(&b'u') {
+    let (character, len) = if text.get(at + 1) == Some(&b'u') {
         let unit = |at: usize| {
             (text.get(at..at + 2) == Some(&b"%u"[..]))
                 .then(|| hex_at(text, at + 2, 4))
@@ -487,7 +480,6 @@ fn percent_at(text: &[u8], at: usize) -> Option<Spelled> {
             .and_then(|chunk| chunk.valid().chars().next());
         match valid {
             Some(one) => (one, 3 * one.len_utf8()),
-            None if !ON => (char::REPLACEMENT_CHARACTER, 3),
             None => (in_windows_1252(bytes[0]), 3),
         }
     };
@@ -503,7 +495,7 @@ fn percent_at(text: &[u8], at: usize) -> Option<Spelled> {
 fn is_a_forms_blank(text: &str, at: usize) -> bool {
     let inside = |one: Option<char>| one.is_some_and(|one| !one.is_whitespace());
     let after = text[at + 1..].chars().next();
-    ON && inside(text[..at].chars().next_back()) && inside(after) && after != Some('=')
+    inside(text[..at].chars().next_back()) && inside(after) && after != Some('=')
 }
 
 /// What the numeric reference whose text after its `&` starts `after` spells: `#103;` or `#x67;`,

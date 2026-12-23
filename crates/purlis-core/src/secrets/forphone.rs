@@ -33,9 +33,6 @@
 use std::ops::Range;
 use std::time::Instant;
 
-/// Whether the rules this change adds are on.
-pub(crate) const ON: bool = false;
-
 /// The text that stands in for a stretch masked.
 pub const MASK: &str = "***";
 
@@ -82,7 +79,7 @@ pub fn masked_for_a_phone(text: &str) -> Option<String> {
 /// **[`masked_for_a_phone`], done by `until`**, or `None`: a text may be long, and the masks slow.
 /// The time is looked at between one pass over the text and the next.
 pub fn masked_for_a_phone_by(text: &str, until: Instant) -> Option<String> {
-    masked_with(text, &Process, ON.then_some(until))
+    masked_with(text, &Process, Some(until))
 }
 
 /// **The fewest bytes `text` holds from `from` on, however it is read**: as it is written, or with
