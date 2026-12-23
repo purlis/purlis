@@ -2820,6 +2820,16 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         works: Option<String>,
     },
+    /// **A task was let through and is still being started** (#10245): cutting its branch folder,
+    /// sending its code or a busy runner takes longer than a command waits. `chat` is the number
+    /// it will run under, which its list, a wait and a cancel take now. The asking chat is told
+    /// each stage, and then that it started or why it did not, on its later turns.
+    Starting {
+        chat: u32,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
+    },
     /// Nothing has started **yet**: the asking chat's persona has no dispatch grant for `to`,
     /// and the person is being asked for one on the asking chat's tab (#1434, #1437). `from`
     /// is the asking chat's persona, by the app's record. The dispatch is held by the app:

@@ -729,4 +729,13 @@ fn what_is_held_and_what_starts_is_kept_for_a_restart_to_tell_its_chat() {
     assert!(kept().contains("\"starting\": true"), "{}", kept());
     drop(claim);
     assert!(!path.exists(), "nothing waits or starts: {}", kept());
+
+    // A start that goes on behind its command's answer is kept as one, until it is over (#10245).
+    let behind = held.starts_behind(&a_move(4, "builds"), Some("builds".to_owned()));
+    assert!(held.every().is_empty(), "nothing for the person to answer");
+    assert!(kept().contains("\"CHAT4\""), "{}", kept());
+    assert!(kept().contains("\"builds\""), "{}", kept());
+    assert!(kept().contains("\"starting\": true"), "{}", kept());
+    held.start_over(behind);
+    assert!(!path.exists(), "nothing waits or starts: {}", kept());
 }

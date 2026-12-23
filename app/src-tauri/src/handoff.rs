@@ -78,6 +78,8 @@ use purlis_core::reopen::{Chat, HandedFrom, Owed};
 
 use crate::planes::{Held, PlaneId};
 
+mod behind;
+
 /// The event the window is sent when a handoff has opened a chat.
 pub const ARRIVED: &str = "handoff-arrived";
 
@@ -166,7 +168,12 @@ fn task_dispatched(
     wanted: &Wanted,
     arrived: &(dyn Fn(Arrived) + Send + Sync),
 ) -> Answer {
-    match dispatch_it(held, plane, wanted, STARTING) {
+    // **A start that takes a while goes on behind the answer** (#10245).
+    let decided = match behind::dispatched(held, plane, wanted) {
+        behind::Outcome::Decided(decided) => decided,
+        behind::Outcome::StillStarting(answer) => return answer,
+    };
+    match decided {
         Ok(Dispatched::Started {
             it, note, works, ..
         }) => {
@@ -216,7 +223,9 @@ const STILL_STARTING: &str = "this dispatch is still being started from an earli
 pub(crate) fn kept_for_its_token(answer: &Answer) -> std::time::Duration {
     use purlis_core::dispatchstart::{ANSWERED_AGAIN_FOR, KEPT_FOR};
     match answer {
-        Answer::Dispatched { .. } => KEPT_FOR,
+        // One still starting too: whoever ends that start puts its answer in place of this
+        // one, or takes it away (`behind`, #10245).
+        Answer::Dispatched { .. } | Answer::Starting { .. } => KEPT_FOR,
         Answer::NeedsGrant { waiting: None, .. }
         | Answer::HeldToMove { .. }
         | Answer::HeldForTheSandbox { .. }
@@ -2969,11 +2978,25 @@ fn dispatch_noting(
     wanted: &Wanted,
     size: Size,
 ) -> Result<Dispatched, NotDispatched> {
+    dispatch_telling(held, plane, wanted, size, &|_, _| {})
+}
+
+/// [`dispatch_noting`], **telling `let_through` once the dispatch is let through**, with the number
+/// its chat will run under and its persona: every check passed and its slot is reserved, and only
+/// its folder and its start are left (#10245).
+fn dispatch_telling(
+    held: &Held,
+    plane: &PlaneId,
+    wanted: &Wanted,
+    size: Size,
+    let_through: &dyn Fn(u32, Option<&str>),
+) -> Result<Dispatched, NotDispatched> {
     use crate::dispatchgrants::Requested;
     use purlis_core::dispatchdecision::{By, Decision, Moment};
     use purlis_core::dispatchplace::{self, Ground};
     use purlis_core::dispatchunattended::{self, Attendance, Inherited};
     use purlis_core::{dispatchgrant, dispatchrecord, handoff, start};
+    use purlis_session_protocol::steps;
 
     let root = held.root();
     let from = wanted.chat;
@@ -3549,6 +3572,7 @@ fn dispatch_noting(
             slot,
         )
     };
+    let_through(number, to.as_deref());
     // **Now, and only now, a handoff's workspace is made** where the handoff says to make it:
     // it may start, so a handoff that was refused or waits on the person has created nothing.
     let created = match &wanted.moved {
@@ -3610,6 +3634,8 @@ fn dispatch_noting(
         Some((id, repo, _, task)) => {
             // Read only where git is about to run: it asks git for the operator's identity.
             let isolation = crate::gitbroker::isolation();
+            // Timed, and named to whoever watches the start (#10245).
+            let step = steps::begin(steps::Name::WorktreeCut);
             let cut = dispatchplace::cut(root, repo, task, id, &isolation)
                 .map_err(said_of_place)
                 // A worktree that could not be cut is a start that did not happen.
@@ -3623,6 +3649,7 @@ fn dispatch_noting(
                     }
                     NotDispatched { row, why }
                 })?;
+            step.done();
             (Some(cut), Some(isolation))
         }
         None => (None, None),
@@ -3774,7 +3801,16 @@ fn dispatch_noting(
         // back is said after the start's own sentence.
         (Err(refused), Some(cut), Some(isolation)) => {
             use purlis_core::chatpiece::Undone;
-            Err(match dispatchplace::take_back(root, cut, isolation) {
+            // Timed, and never named to who watches the start: the stage it stopped at is the
+            // one before this (#10245).
+            let step = steps::current()
+                .without_start()
+                .run(|| steps::begin(steps::Name::WorktreeTakeBack));
+            let undone = dispatchplace::take_back(root, cut, isolation);
+            if undone.is_ok() {
+                step.done();
+            }
+            Err(match undone {
                 Ok(Undone::Gone) => refused,
                 Ok(Undone::BranchKept) => {
                     left_behind = Some(still_there(cut));
@@ -4101,8 +4137,22 @@ pub(crate) fn start_approved(
     (wanted, to): (&Wanted, Option<String>),
     arrived: &(dyn Fn(Arrived) + Send + Sync),
 ) -> String {
+    let ended = dispatch_noting(held, plane, wanted, STARTING);
+    settled(held, (wanted, to, None), ended, arrived)
+}
+
+/// **What became of a dispatch whose command returned before it was `ended`** ([`start_approved`],
+/// [`behind`]): the asking chat is told on its next turn, its start token keeps the outcome, and
+/// what the window says of it is answered. `told` is the number that command was answered with,
+/// where it was: a task that did not start is a failed row under it.
+fn settled(
+    held: &Held,
+    (wanted, to, told): (&Wanted, Option<String>, Option<u32>),
+    ended: Result<Dispatched, NotDispatched>,
+    arrived: &(dyn Fn(Arrived) + Send + Sync),
+) -> String {
     use purlis_core::handback::Answered;
-    match dispatch_noting(held, plane, wanted, STARTING) {
+    match ended {
         Ok(Dispatched::Started { it, note, works }) => {
             let detail = started_after_holding(held, wanted, &it, (note, works));
             crate::dispatched::started(held, it.session);
@@ -4126,7 +4176,7 @@ pub(crate) fn start_approved(
                 "the person is already asked about this pair for '{first}', so it was not \
                  started; dispatch it again once that is answered"
             );
-            not_started_after_holding(held, wanted, to, None, &why);
+            not_started_as(held, wanted, to, (None, told), &why);
             why
         }
         Ok(Dispatched::WaitsOnMemory { .. }) => match waits_on_memory(held, wanted) {
@@ -4140,7 +4190,7 @@ pub(crate) fn start_approved(
                 "It waits on this machine's memory, and starts once memory frees.".to_owned()
             }
             Err(why) => {
-                not_started_after_holding(held, wanted, to, None, &why);
+                not_started_as(held, wanted, to, (None, told), &why);
                 why
             }
         },
@@ -4150,10 +4200,20 @@ pub(crate) fn start_approved(
             "It now waits on your answer about the sandbox, on the asking chat's pane.".to_owned()
         }
         Err(not) => {
-            not_started_after_holding(held, wanted, to, not.row, &not.why);
+            not_started_as(held, wanted, to, (not.row, told), &not.why);
             not.why
         }
     }
+}
+
+/// **A start the stop of its asking chat refused, after its command was answered** ([`behind`]):
+/// told as one refused at once is (D-T59-j4), so no stage follows, its start token keeps nothing,
+/// and it is no failed task.
+fn stopped_with_its_asker(held: &Held, wanted: &Wanted) {
+    let (chat, task) = start_key(wanted);
+    let start = purlis_session_protocol::steps::start_id();
+    crate::startnotes::ended(start.as_ref(), chat, &task);
+    its_token_decided_afresh(held, wanted);
 }
 
 /// **What Approve on a held dispatch from a pool would start, as it stands now**, read as
@@ -4171,6 +4231,8 @@ pub(crate) struct WouldStart {
     /// The workspace it would work in, none at the project's root (#4536): what its levels
     /// of where it runs are read for.
     pub workspace: Option<String>,
+    /// Whether a branch folder of its own is cut for it, which takes a while in a large repo.
+    pub cuts: bool,
 }
 
 /// **Whether the pool `wanted` names, where it names one, is one this machine keeps** (#4965):
@@ -4240,6 +4302,7 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
         .cwd
         .as_deref()
         .and_then(|cwd| workspace_of(root, cwd));
+    let mut cuts = false;
     let (works, workspace) = match &wanted.moved {
         Some(moved) => {
             moving(root, wanted.chat, moved)?;
@@ -4274,17 +4337,18 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
                 at_the_asker,
             ),
             Ground::Workspace { name, .. } => (format!("workspace {name}"), Some(name)),
-            Ground::Worktree(repo) => (
-                if at_the_asker.as_deref() == Some(repo.workspace.as_str()) {
+            Ground::Worktree(repo) => {
+                cuts = true;
+                let works = if at_the_asker.as_deref() == Some(repo.workspace.as_str()) {
                     format!("a new worktree and branch of {}", repo.repo)
                 } else {
                     format!(
                         "a new worktree and branch of {} in workspace {}",
                         repo.repo, repo.workspace
                     )
-                },
-                Some(repo.workspace),
-            ),
+                };
+                (works, Some(repo.workspace))
+            }
         },
     };
     let profile = profile_for(
@@ -4301,6 +4365,7 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
         profile,
         works,
         workspace,
+        cuts,
     })
 }
 
@@ -4438,6 +4503,18 @@ fn not_started_after_holding(
     row: Option<u32>,
     why: &str,
 ) {
+    not_started_as(held, wanted, persona, (row, None), why);
+}
+
+/// [`not_started_after_holding`], where the asking chat may have been `told` the task's number
+/// already: a row written here is written under that one.
+fn not_started_as(
+    held: &Held,
+    wanted: &Wanted,
+    persona: Option<String>,
+    (row, told): (Option<u32>, Option<u32>),
+    why: &str,
+) {
     // **A start that stopped says where, why and what to change** (#9928): the stage its watch
     // saw last, and the pool limits it was refused on, as data. Its last word: no stage after.
     let (chat, task) = start_key(wanted);
@@ -4449,6 +4526,7 @@ fn not_started_after_holding(
     );
     crate::startnotes::ended(start.as_ref(), chat, &task);
     its_token_decided_afresh(held, wanted);
+    let number = row.or(told);
     if wanted.moved.is_none()
         && let Ok(name) = dispatchdecision::task_name(&wanted.name)
     {
@@ -4456,7 +4534,7 @@ fn not_started_after_holding(
             asker: wanted.chat,
             // The number its start was dealt; one dealt now for a dispatch refused before a
             // start was tried, so the chat that asked has a number to wait on and list it by.
-            number: row.unwrap_or_else(|| held.chats().sessions().deal()),
+            number: number.unwrap_or_else(|| held.chats().sessions().deal()),
             name,
             persona,
             profile: wanted.profile.clone(),

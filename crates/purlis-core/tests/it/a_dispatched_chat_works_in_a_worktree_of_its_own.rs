@@ -287,6 +287,43 @@ fn a_worktree_whose_chat_did_not_start_is_taken_back_folder_and_branch() {
     assert!(!has_branch(&f, &cut.branch));
 }
 
+/// A removal that was stopped part-way (its time limit, a restart) leaves the folder there with
+/// some of its files gone. Those deletions are nobody's work, so the take-back finishes it
+/// (#10245).
+#[test]
+fn a_take_back_finishes_a_folder_an_earlier_removal_left_half_gone() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let cut = cut(&f, "check the queue");
+    std::fs::remove_file(cut.path.join("README.md")).unwrap();
+
+    let undone = dispatchplace::take_back(&f.plane, &cut, &Isolated::default());
+
+    assert_eq!(undone, Ok(purlis_core::chatpiece::Undone::Gone));
+    assert!(cut.path.symlink_metadata().is_err());
+    assert!(!has_branch(&f, &cut.branch));
+}
+
+/// A half-removed folder that also holds something new is kept, as any folder with work in it
+/// is: only what is certainly nobody's goes.
+#[test]
+fn a_half_gone_folder_with_a_new_file_in_it_is_kept_by_the_take_back() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let cut = cut(&f, "check the queue");
+    std::fs::remove_file(cut.path.join("README.md")).unwrap();
+    std::fs::write(cut.path.join("notes.txt"), "mine\n").unwrap();
+
+    let undone = dispatchplace::take_back(&f.plane, &cut, &Isolated::default());
+
+    assert!(undone.is_err(), "{undone:?}");
+    assert_eq!(
+        std::fs::read_to_string(cut.path.join("notes.txt")).unwrap(),
+        "mine\n"
+    );
+    assert!(has_branch(&f, &cut.branch));
+}
+
 /// Which repository a branch's folder belongs to is purlis's own record, and the folder only
 /// confirms it (D-1453-27): a folder that names another git directory is refused by every look
 /// purlis takes at it and by every removal, and no git runs in it.
