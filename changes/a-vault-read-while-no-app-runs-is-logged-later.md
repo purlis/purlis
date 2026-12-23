@@ -8,6 +8,6 @@
   a value. For a vault the chat's persona may not use, or one such as 1Password, whose names only
   its own program lists, it says how many keys were read. The chat's sandbox opens that one folder
   and nothing else: a chat cannot list, read or write another chat's folder, and `purlis` keeps at
-  most 32 such lines for each chat. A chat in Claude Code's own sandbox keeps no line on a Claude
-  Code newer than 2.1.357, the one purlis was tested on, nor where its project gives it so many
-  sandbox rules that its commands might not start (#9961).
+  most 32 such lines for each chat. A chat in Claude Code's own sandbox keeps a line only on Claude
+  Code 2.1.357, the one purlis was tested on, and not where its project gives it so many sandbox
+  rules that its commands might not start, which `purlis doctor` says (#9961).

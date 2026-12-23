@@ -696,7 +696,7 @@ pub(crate) fn reporting_on(
     served: Option<&std::path::Path>,
     read_here: Option<&std::path::Path>,
 ) -> Result<Vec<String>, String> {
-    if socket.is_none() && ports.is_none() && served.is_none() {
+    if socket.is_none() && ports.is_none() && served.is_none() && read_here.is_none() {
         return Ok(armed);
     }
     let not_carried = || {

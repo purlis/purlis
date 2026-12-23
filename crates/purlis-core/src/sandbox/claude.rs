@@ -827,6 +827,8 @@ impl Settings {
     /// hands its sandbox every denied path in one argument, and macOS holds a whole command line to
     /// 1 MiB: with the full path in each, once per spelling, the merge queue's run could start no
     /// command. Only a name the spool has through a link, which ends otherwise, is written in full.
+    /// The project's folder is a `*` in the globs for the names in it, which costs one letter in place
+    /// of its name: every other project's folder is held whole besides.
     ///
     /// **The spool's Edit rules are narrowed the same way**: Claude Code holds a sandboxed command to
     /// the paths of the Edit deny rules as to `denyWrite`, so the spool's own would shut the chat's
@@ -860,25 +862,22 @@ impl Settings {
             .collect();
         let tail = Path::new(crate::names::BUNDLE_ID.write).join(crate::hoststart::READ_HERE);
         let mut others = Vec::new();
-        for (dir, tail, name) in [
-            (spool, tail.clone(), project_name),
-            (project, tail.join(project_name), own_name),
-        ] {
-            let mut globs: Vec<String> = names_for(dir)
-                .iter()
-                .map(|at| {
-                    if at.ends_with(&tail) {
-                        format!("/**/{}", either_case(&tail.display().to_string()))
-                    } else {
-                        either_case(&at.display().to_string())
-                    }
-                })
-                .collect();
-            globs.sort();
-            globs.dedup();
-            for dir in globs {
-                others.extend(every_name_but(&dir, name));
-            }
+        let mut globs: Vec<String> = names_for(spool)
+            .iter()
+            .map(|at| {
+                if at.ends_with(&tail) {
+                    format!("/**/{}", either_case(&tail.display().to_string()))
+                } else {
+                    either_case(&at.display().to_string())
+                }
+            })
+            .collect();
+        globs.sort();
+        globs.dedup();
+        for spool in globs {
+            others.extend(every_name_but(&spool, project_name));
+            // Any project's folder: every other one is held whole by the globs before these.
+            others.extend(every_name_but(&format!("{spool}/*"), own_name));
         }
         out.deny.retain(|rule| {
             !whole
@@ -931,6 +930,22 @@ impl Settings {
             .chain(paths)
             .map(str::len)
             .sum()
+    }
+
+    /// How many bytes the deny rules are that the `--settings` of `armed` carries after these ones: the
+    /// project's own, its persona's and the operator's. None where it carries no list.
+    pub fn rule_text_besides(&self, armed: &[String]) -> usize {
+        armed
+            .iter()
+            .position(|word| word == "--settings")
+            .and_then(|flag| armed.get(flag + 1))
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .and_then(|carried| {
+                let deny = carried.pointer("/permissions/deny")?.as_array()?;
+                let besides = deny.iter().skip(self.deny.len());
+                Some(besides.filter_map(Value::as_str).map(str::len).sum())
+            })
+            .unwrap_or_default()
     }
 
     /// These settings with `denied` denied too, after the compiled rules: each path as written
@@ -1032,7 +1047,9 @@ pub fn either_case(name: &str) -> String {
 /// for each letter of `name`, the name that stops before it and the names that differ from it
 /// there first, and then the names that go on past its end. A glob can state no exception, so the
 /// names around one are what is written. The last is for any name holding a character past `~`,
-/// which `name`, a name purlis made, never does; one holding a control character is in none.
+/// which `name`, a name purlis made, never does; one holding a control character is in none. `name` is
+/// of digits, `.` and hex digits: a class leaves out more than its own character where that is a `Z`, whose
+/// neighbours end no range ([`any_but`]).
 fn every_name_but(dir: &str, name: &str) -> Vec<String> {
     let mut out = Vec::with_capacity(2 * name.len() + 2);
     let mut head = String::new();

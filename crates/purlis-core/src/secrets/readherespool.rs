@@ -14,9 +14,9 @@
 //! `<app data>/read-here/<clone key>/<chat id>.<name>/` ([`crate::hoststart::read_here_in`]): in
 //! the app's own data folder, outside every project, since Claude Code's sandbox holds a denied
 //! write over an allowed one and the project's state folder is denied to it. One folder per start
-//! of a chat, `<name>` derived from the chat's prompt key ([`folder_name`]), the one secret of a
-//! chat that whoever composes its start holds, the window as well as the session host. Made only
-//! where the chat reports on the project's own hook socket
+//! of a chat, its id as a number and `<name>` derived from the chat's prompt key ([`folder_name`]), the
+//! one secret of a chat that whoever composes its start holds, the window as well as the session
+//! host. Made only where the chat reports on the project's own hook socket
 //! ([`crate::hookwire::spool::covered`]), since only there does the host keep the key a line is
 //! checked under.
 //!
@@ -124,6 +124,9 @@ const START_LABEL: &[u8] = b"purlis read-here start v1";
 /// What the name of a start's folder is derived from its key under: a label of its own.
 const FOLDER_LABEL: &str = "purlis read-here folder v1\n";
 
+/// The digits a folder's name starts with: the 128 bits of the chat's id, as a number.
+const ID_DIGITS: usize = 39;
+
 /// The hex digits of a folder's name after the chat's id: 128 bits.
 const NAME_DIGITS: usize = 32;
 
@@ -153,19 +156,18 @@ impl StartKey {
         crate::runnerlink::bytes_of(text).map(Self)
     }
 
-    /// The name of the folder of this start of chat `chat`, an id as [`crate::reopen::a_ulid`]
-    /// answers it.
-    fn folder_of(&self, chat: &str) -> String {
+    /// The name of the folder of this start of chat `chat`.
+    fn folder_of(&self, chat: ulid::Ulid) -> String {
         let name = crate::extension::hex(&mac_over(
             &self.0,
-            &[FOLDER_LABEL.as_bytes(), chat.as_bytes()],
+            &[FOLDER_LABEL.as_bytes(), chat.to_string().as_bytes()],
         ));
-        format!("{chat}.{}", &name[..NAME_DIGITS])
+        format!("{:0ID_DIGITS$}.{}", u128::from(chat), &name[..NAME_DIGITS])
     }
 
     /// Whether the folder named `name` is this start's.
     fn names(&self, name: &str) -> bool {
-        chat_of(name).is_some_and(|chat| self.folder_of(&chat) == name)
+        chat_of(name).is_some_and(|chat| self.folder_of(chat) == name)
     }
 
     /// The MAC of `body`, line `seq` of this start.
@@ -184,16 +186,24 @@ impl StartKey {
 /// **The name of chat `chat`'s folder for the start `key` was minted for**: `<chat id>.<name>`,
 /// `<name>` the first 32 hex digits of an HMAC-SHA256 under that start's key ([`StartKey`]), so it
 /// cannot be guessed and says nothing of the key. `None` for an id that is no chat's.
+///
+/// The id is written as the number its 128 bits are, in 39 digits, not as the ULID it is elsewhere: a
+/// ULID may hold a `Z`, and a glob for the names beside it would then leave some out; and a glob writes
+/// a letter in both cases, so digits keep a chat's rules short
+/// ([`crate::sandbox::claude::Settings::spooling_reads_here`]).
 pub fn folder_name(chat: &str, key: &PromptSalt) -> Option<String> {
-    let chat = crate::reopen::a_ulid(chat)?;
-    Some(StartKey::of(key).folder_of(&chat))
+    let chat = ulid::Ulid::from_string(chat).ok()?;
+    Some(StartKey::of(key).folder_of(chat))
 }
 
 /// The id of the chat a folder named `name` is of, where it is named as one ([`folder_name`]).
-fn chat_of(name: &str) -> Option<String> {
+fn chat_of(name: &str) -> Option<ulid::Ulid> {
     let (chat, rest) = name.split_once('.')?;
-    let hex = rest.len() == NAME_DIGITS && rest.bytes().all(|b| b.is_ascii_hexdigit());
-    crate::reopen::a_ulid(chat).filter(|id| hex && id == chat)
+    let number = chat.len() == ID_DIGITS && chat.bytes().all(|b| b.is_ascii_digit());
+    let hex =
+        rest.len() == NAME_DIGITS && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let id: u128 = chat.parse().ok()?;
+    (number && hex).then(|| ulid::Ulid::from(id))
 }
 
 /// The project folder of `spool` for the clone at `root`: `<spool>/<clone key>`.
@@ -481,7 +491,7 @@ fn project_held(held: &OwnedFd) -> io::Result<Project> {
         let chats = name
             .to_str()
             .ok()
-            .and_then(|text| Some((text.to_owned(), chat_of(text)?)));
+            .and_then(|text| Some((text.to_owned(), chat_of(text)?.to_string())));
         if let Some(one) = chats {
             if found.chats.len() < FOLDERS_LOOKED_AT {
                 found.chats.push(one);

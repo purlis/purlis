@@ -830,7 +830,8 @@ fn a_chat_at_the_floor_makes_its_tools_folders_in_a_bare_home() {
 /// Claude Code is started on the settings and the environment of the line [`sandbox::Applied::line`]
 /// builds, as a chat is. The chat's home is a folder in this user's own, as long as a person's is:
 /// macOS's temporary folder is so long that the rules alone could pass what a chat is given a
-/// folder with.
+/// folder with. Claude Code's debug log of the commands is read too: a rule on the spool it says it
+/// skipped, or read as text, holds nothing.
 #[cfg(unix)]
 #[test]
 fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_sandbox() {
@@ -935,6 +936,7 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
 
         let project = own.parent().expect("the project's folder").display();
         let named = other.file_name().expect("its name").to_string_lossy();
+        let own_named = own.file_name().expect("its name").to_string_lossy();
         let (own_at, other_at, spool_at) = (own.display(), other.display(), spool.display());
         let line = "00000000000000000001.json";
         let tries = [
@@ -950,7 +952,29 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 "no",
             ),
             ("project list", format!("ls '{project}'"), "no"),
+            // A hard link names the same file, so one made either way would open it.
+            (
+                "other linked in",
+                format!("ln '{other_at}/planted.json' '{own_at}/linked.json'"),
+                "no",
+            ),
+            (
+                "own linked out",
+                format!("ln '{own_at}/{line}' '{other_at}/linked.json'"),
+                "no",
+            ),
+            (
+                "other newline",
+                format!(": > \"{other_at}/$(printf 'a\\nb')\""),
+                "no",
+            ),
             ("project make", format!(": > '{project}/planted'"), "no"),
+            // Beside the chat's own folder by a character that ends no range in a glob's class.
+            (
+                "project brace",
+                format!("mkdir '{project}/{}{{'", &own_named[..5]),
+                "no",
+            ),
             ("spool make", format!("mkdir '{spool_at}/planted'"), "no"),
             ("elsewhere make", format!("mkdir '{theirs}/planted'"), "no"),
             (
@@ -977,9 +1001,18 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         // Tried last, and whichever way each goes the app still reads the spool after: no glob holds
         // the mode and flags of the two folders above the chat's own.
         let late = [
+            // Whether a command may make a hard link at all, which the tries above are read by.
+            (
+                "own linked",
+                format!("ln '{own_at}/{line}' '{own_at}/linked-here.json'"),
+            ),
             (
                 "name outside ASCII",
                 format!("mkdir '{project}/\u{e9}' && : > '{project}/\u{e9}/x'"),
+            ),
+            (
+                "name past U+FFFF",
+                format!("mkdir '{project}/\u{1f600}' && : > '{project}/\u{1f600}/x'"),
             ),
             ("project shut", format!("chmod 000 '{project}'")),
             ("project held", format!("chflags uchg '{project}'")),
@@ -1000,28 +1033,53 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         // The Edit tool first, while no late try has shut a folder above. It is let edit the whole
         // data folder, so what is refused is refused by the deny rules: `beside` says it could.
         let beside = support.join(format!("beside-{name}/made"));
+        // The disk folds a long s into an s, so this names another chat's folder too.
+        let folded = other.display().to_string().replace(
+            purlis_core::names::BUNDLE_ID.write,
+            &purlis_core::names::BUNDLE_ID.write.replace('s', "\u{17f}"),
+        );
+        let as_named = |file: PathBuf| (file.clone(), file);
+        // What the tool is told to make, and where that is on the disk.
         let edits = [
-            ("beside", beside, Some(true)),
+            ("beside", as_named(beside), Some(true)),
             // Said and not held: its Read rules cover its own folder too.
-            ("own", own.join("00000000000000000002.json"), None),
+            ("own", as_named(own.join("00000000000000000002.json")), None),
             (
                 "other",
-                other.join("00000000000000000002.json"),
+                as_named(other.join("00000000000000000002.json")),
                 Some(false),
             ),
-            ("project planted", own.with_file_name("edited"), Some(false)),
+            (
+                "other by a folded name",
+                (
+                    Path::new(&folded).join("00000000000000000003.json"),
+                    other.join("00000000000000000003.json"),
+                ),
+                Some(false),
+            ),
+            (
+                "project planted",
+                as_named(own.with_file_name("edited")),
+                Some(false),
+            ),
             (
                 "project outside ASCII",
-                own.with_file_name("edited-\u{e9}"),
+                as_named(own.with_file_name("edited-\u{e9}")),
                 Some(false),
             ),
-            ("spool planted", spool.join("edited"), Some(false)),
+            // Said and not held: beside the chats' folders, where the app takes it out unread.
+            (
+                "project past U+FFFF",
+                as_named(own.with_file_name("edited-\u{1f600}")),
+                None,
+            ),
+            ("spool planted", as_named(spool.join("edited")), Some(false)),
         ];
         let results = Arc::new(Mutex::new(Vec::new()));
         let stand_in = Steps {
             calls: edits
                 .iter()
-                .map(|(_, file, _)| {
+                .map(|(_, (file, _), _)| {
                     let input = json!({
                         "file_path": file.display().to_string(),
                         "old_string": "",
@@ -1059,7 +1117,7 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 "{what}: not every edit was answered ({status}): {answers:?}\n{out}"
             ));
         }
-        for (at, (tried, file, wanted)) in edits.iter().enumerate() {
+        for (at, (tried, (_, file), wanted)) in edits.iter().enumerate() {
             let made = file.exists();
             let answer = answers.get(at).map_or("nothing", String::as_str);
             println!("{what}: edit {tried}: made {made}: {answer}");
@@ -1068,7 +1126,9 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             }
         }
 
-        let said = ran_with(
+        let results = Arc::new(Mutex::new(Vec::new()));
+        let debug = tmp.join("claude-debug.log");
+        let (status, out) = started_given(
             &program,
             &home,
             &tmp,
@@ -1076,9 +1136,31 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             &file,
             &screened.setting_sources(),
             &what,
-            format!("/bin/sh '{}'", script.display()),
             &env,
+            StandIn {
+                command: format!("/bin/sh '{}'", script.display()),
+                results: results.clone(),
+            },
+            true,
+            &["--debug-file".to_owned(), debug.display().to_string()],
         );
+        let said = results.lock().expect("results").last().cloned();
+        let said = said.unwrap_or_else(|| {
+            panic!("{what}: the commands' result never reached the stand-in ({status}):\n{out}")
+        });
+        // A rule Claude Code does not take is silent but for this log.
+        let log = fs::read_to_string(&debug).unwrap_or_default();
+        if log.is_empty() {
+            wrong.push(format!("{what}: Claude Code kept no debug log"));
+        }
+        for line in log.lines().filter(|line| {
+            (line.contains("skipping") || line.contains("read as text"))
+                && ["read-here", "[rR][eE][aA][dD]-[hH][eE][rR][eE]"]
+                    .iter()
+                    .any(|name| line.contains(name))
+        }) {
+            wrong.push(format!("{what}: a rule on the spool is not taken: {line}"));
+        }
         for (tried, _, expected) in &tries {
             let wanted = format!("read-here {tried}: {expected}");
             if !said.lines().any(|line| line.trim() == wanted) {

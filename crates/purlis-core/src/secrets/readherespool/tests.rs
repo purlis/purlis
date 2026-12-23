@@ -159,7 +159,10 @@ fn a_chats_folder_is_in_the_apps_data_folder_under_its_project_and_nobody_elses_
 fn each_start_of_a_chat_has_a_folder_no_other_chat_can_name() {
     let name = folder_name(SEVEN, &salt("7a")).unwrap();
     let (chat, rest) = name.split_once('.').unwrap();
-    assert_eq!(chat, SEVEN);
+    // The chat's id as a number, which reads back as it.
+    let id: u128 = chat.parse().unwrap();
+    assert_eq!(chat.len(), 39);
+    assert_eq!(ulid::Ulid::from(id).to_string(), SEVEN);
     assert_eq!(rest.len(), 32);
     assert_ne!(name, folder_name(SEVEN, &salt("8b")).unwrap());
     assert!(!salt("7a").expose().contains(rest));

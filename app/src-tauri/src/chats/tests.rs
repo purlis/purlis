@@ -2183,7 +2183,11 @@ fn a_sandboxed_chat_the_window_starts_is_given_its_own_read_here_folder_and_the_
     let spool = crate::vaults::read_here_spool().expect("a spool");
     assert!(folder.is_dir() && folder.starts_with(&spool), "{folder:?}");
     let name = folder.file_name().expect("a name").to_string_lossy();
-    assert!(name.starts_with(&id), "{name} is not chat {id}'s");
+    let number = u128::from(ulid::Ulid::from_string(&id).expect("an id"));
+    assert!(
+        name.starts_with(&format!("{number:039}.")),
+        "{name} is not chat {id}'s"
+    );
     assert!(
         opening.args.iter().any(|word| word.lines().any(|rule| {
             rule.starts_with("(allow file-read* file-write-data (subpath ") && rule.contains(&*name)

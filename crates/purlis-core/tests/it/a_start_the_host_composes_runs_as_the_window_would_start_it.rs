@@ -666,7 +666,11 @@ fn a_sandboxed_composed_start_is_given_its_own_read_here_folder_and_the_grant_fo
         "{folder}"
     );
     let name = Path::new(&folder).file_name().unwrap().to_string_lossy();
-    assert!(name.starts_with("01J9CHAT000000000000000000."), "{name}");
+    let id = ulid::Ulid::from_string("01J9CHAT000000000000000000").expect("an id");
+    assert!(
+        name.starts_with(&format!("{:039}.", u128::from(id))),
+        "{name}"
+    );
     assert!(
         words(&launch).iter().any(|word| word.lines().any(|rule| {
             rule.starts_with("(allow file-read* file-write-data (subpath ") && rule.contains(&*name)

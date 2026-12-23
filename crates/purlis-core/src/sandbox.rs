@@ -5107,22 +5107,68 @@ pub const CLAUDE_CODE_TAKES_PROXY_PORTS: (u32, u32, u32) = (2, 1, 285);
 /// the newest whose reading of a `denyWrite` or Edit rule's glob was measured (#9961). Those globs
 /// are all that keeps a chat's commands, at the floor, and its Edit tool, at either level, from
 /// writing in another's read-here folder ([`claude::Settings::spooling_reads_here`]), so a chat on a
-/// newer one is given no folder and the whole spool stays denied ([`Applied::keeps_reads_here`]).
+/// newer one, or one older than [`CLAUDE_CODE_MEASURED_FROM`], is given no folder and the whole spool
+/// stays denied ([`Applied::keeps_reads_here`]).
 /// The pin itself, so raising it raises this: the merge queue runs that build's own sandbox on those
 /// settings before a new pin lands.
 const CLAUDE_CODE_SUPPORTED: &str =
     include_str!("../../../tests/fixtures/harness-versions/claude.txt");
 
-/// What the app logs of a chat given no read-here folder because its rules would be `bytes` long
+/// **The oldest Claude Code whose reading of those globs was measured** (#9961): an older one may read
+/// one as the path it matches and nothing below it. Raised, never lowered, but for a build the same
+/// test ran on.
+const CLAUDE_CODE_MEASURED_FROM: ClaudeCodeVersion = (2, 1, 357);
+
+/// What the app logs of chat `chat`, given no read-here folder because its rules would be `bytes` long
 /// with one ([`Applied::keeps_reads_here`]).
-pub(crate) fn no_room_for_reads_here(bytes: usize) -> String {
+pub(crate) fn no_room_for_reads_here(chat: &str, bytes: usize) -> String {
     format!(
-        "purlis: this chat has no read-here folder, because its sandbox's rules would be {} KB with \
+        "purlis: chat {chat} has no read-here folder, because its sandbox's rules would be {} KB with \
          one and its commands may not start past {} KB; a vault read it makes in its own process \
-         while no app listens leaves no line",
+         while no app listens leaves no line. Said once for this project while purlis runs",
         bytes.div_ceil(1024),
         seatbelt::MOST_PROFILE / 1024
     )
+}
+
+/// The projects [`no_room_for_reads_here`] was logged for in this process, by their root.
+static NO_ROOM_SAID: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether [`no_room_for_reads_here`] is still to be logged for the project at `root`: once in this
+/// process, since every chat of a project whose rules are too long is given no folder.
+pub(crate) fn no_room_is_new_for(root: &Path) -> bool {
+    NO_ROOM_SAID
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(root.to_path_buf())
+}
+
+/// A read-here folder in `spool` whose rules are as long as any's: a project's folder and a chat's own,
+/// as long as they are named, with a letter wherever one may be, which a glob writes in both cases.
+fn longest_reads_here(spool: &Path) -> PathBuf {
+    let own = format!("{}.{}", "9".repeat(39), "a".repeat(32));
+    spool.join("a".repeat(16)).join(own)
+}
+
+/// **How long the rules of a Claude Code chat of the project at `root` would be on `machine` with a
+/// read-here folder in `spool`, where that is too long for it to be given one**: what `purlis doctor`
+/// says ([`Applied::keeps_reads_here`] says it as a chat starts). `None` where they fit, and where
+/// Claude Code's own sandbox runs no chat.
+pub(crate) fn no_room_for_reads_here_in(
+    root: &Path,
+    machine: &Machine,
+    spool: &Path,
+) -> Option<usize> {
+    if machine.os != Os::MacOs {
+        return None;
+    }
+    match decide(Harness::ClaudeCode, root, machine, &|_| true, None, None) {
+        Ok(Some(Decided::Sandboxed(applied))) => {
+            applied.too_long_with(&longest_reads_here(spool), Some(root), &[])
+        }
+        _ => None,
+    }
 }
 
 /// A Claude Code version, as `--version` answers it: (0, 0, 0) for an answer with none.
@@ -5192,44 +5238,53 @@ impl Applied {
     }
 
     /// **Whether this chat may be given a read-here folder of its own** (#9961): not in Claude Code's
-    /// own sandbox, at either level, on a version newer than [`CLAUDE_CODE_SUPPORTED`], or one that
-    /// did not say which it is; nor for a chat in `cwd` whose rules with a folder in `spool` would be
-    /// too long for its commands to start ([`Self::too_long_with`]), which is logged. Asked before the
-    /// folder is made.
-    pub fn keeps_reads_here(&self, spool: Option<&Path>, cwd: Option<&Path>) -> bool {
+    /// own sandbox, at either level, on a version that was not measured, or one that did not say which
+    /// it is; nor for chat `chat`, in `cwd` with the settings `armed`, whose rules with a folder in
+    /// `spool` would be too long for its commands to start ([`Self::too_long_with`]), which is logged
+    /// with the vaults' lines, once for a project. Asked before the folder is made.
+    pub fn keeps_reads_here(
+        &self,
+        spool: Option<&Path>,
+        cwd: Option<&Path>,
+        armed: &[String],
+        chat: Option<&str>,
+    ) -> bool {
         let Some(spool) = spool.filter(|_| self.reads_its_globs_as_measured()) else {
             return false;
         };
-        // As long as a project's folder and a chat's own are named, in letters, which a glob writes
-        // in both cases: no folder's rules are longer.
-        let folder = spool.join("a".repeat(16)).join("a".repeat(59));
-        let too_long = self.too_long_with(&folder, cwd);
-        if let Some(bytes) = too_long {
-            tracing::warn!("{}", no_room_for_reads_here(bytes));
+        let too_long = self.too_long_with(&longest_reads_here(spool), cwd, armed);
+        if let Some(bytes) = too_long
+            && no_room_is_new_for(&self.root)
+        {
+            let chat = chat.unwrap_or("with no id");
+            tracing::warn!(target: "purlis::vaults", "{}", no_room_for_reads_here(chat, bytes));
         }
         too_long.is_none()
     }
 
-    /// Whether what holds the other read-here folders from this chat is read as it was measured: not
-    /// for Claude Code's own sandbox on a version newer than [`CLAUDE_CODE_SUPPORTED`], or one that
-    /// did not say which it is.
+    /// Whether what holds the other read-here folders from this chat is read as it was measured: for
+    /// Claude Code's own sandbox, only on a version from [`CLAUDE_CODE_MEASURED_FROM`] to
+    /// [`CLAUDE_CODE_SUPPORTED`], and not on one that did not say which it is.
     fn reads_its_globs_as_measured(&self) -> bool {
         !matches!(*self.form, Form::ClaudeCode(_))
             || self
                 .claude_code
                 .zip(program::claude_code_version(CLAUDE_CODE_SUPPORTED))
-                .is_some_and(|(it, measured)| it <= measured)
+                .is_some_and(|(it, newest)| (CLAUDE_CODE_MEASURED_FROM..=newest).contains(&it))
     }
 
-    /// How long a Claude Code chat's rules in `cwd` would be with the read-here folder `folder`, where
-    /// that is past [`seatbelt::MOST_PROFILE`]: Claude Code hands them to its sandbox on the command
-    /// line, as a wrap hands `sandbox-exec` its profile, and past what macOS takes there the chat
-    /// could run no command. `None` where they fit, and for every other form.
-    fn too_long_with(&self, folder: &Path, cwd: Option<&Path>) -> Option<usize> {
+    /// How long a Claude Code chat's rules in `cwd` would be with the read-here folder `folder`, the deny
+    /// rules its settings in `armed` carry after purlis's own among them, where that is past
+    /// [`seatbelt::MOST_PROFILE`]: Claude Code hands them to its sandbox on the command line, as a wrap
+    /// hands `sandbox-exec` its profile, and past what macOS takes there the chat could run no command.
+    /// `None` where they fit, and for every other form. A settings file Claude Code reads itself, the
+    /// person's own among them, is not counted.
+    fn too_long_with(&self, folder: &Path, cwd: Option<&Path>, armed: &[String]) -> Option<usize> {
         let Form::ClaudeCode(settings) = self.form_in(cwd) else {
             return None;
         };
-        let bytes = settings.spooling_reads_here(Some(folder)).rule_text();
+        let bytes = settings.spooling_reads_here(Some(folder)).rule_text()
+            + settings.rule_text_besides(armed);
         (bytes > seatbelt::MOST_PROFILE).then_some(bytes)
     }
 
@@ -5673,7 +5728,8 @@ impl Applied {
             no_opt_out: locked.is_some(),
             cwd: Some(cwd),
             read_here: at.read_here.filter(|folder| {
-                self.reads_its_globs_as_measured() && self.too_long_with(folder, at.cwd).is_none()
+                self.reads_its_globs_as_measured()
+                    && self.too_long_with(folder, at.cwd, &words.armed).is_none()
             }),
             ..*at
         };

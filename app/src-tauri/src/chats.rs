@@ -7083,7 +7083,12 @@ impl Chats {
             .filter(|_| !reattaching && !on_the_runner)
             .map(|applied| (applied, self.kit(harness).read_here))
             .filter(|(applied, spool)| {
-                applied.keeps_reads_here(spool.as_deref(), chat.cwd.as_deref())
+                applied.keeps_reads_here(
+                    spool.as_deref(),
+                    chat.cwd.as_deref(),
+                    &hooks,
+                    identity.id.as_deref(),
+                )
             })
             .and_then(|(_, spool)| {
                 purlis_core::hoststart::read_here_folder(

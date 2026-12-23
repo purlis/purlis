@@ -12,7 +12,9 @@ sandbox (#7178). The person found no line for the read. Now the line is kept for
   `<app data>/read-here/<clone key>/<chat id>.<name>/`. It is outside the project because Claude
   Code's own sandbox holds `denyWrite` over `allowWrite`, and denies a chat the project's whole
   `.purlis` folder: a folder in there could never be given back. `<name>` is derived from the
-  chat's prompt key, the one secret of a chat that whoever composes its start holds. The ruling
+  chat's prompt key, the one secret of a chat that whoever composes its start holds. The id is written
+  as the number its 128 bits are, in 39 digits: a glob for the names beside one that holds a `Z`, as a
+  ULID may, would leave some out, and digits keep the rules short. The ruling
   asked for the chat's token, but the host issues that only after a window has composed the start.
   The name cannot be guessed, but it is no secret: a Claude Code chat's stands in its settings file,
   which other chats can read. So nothing rests on it. One function makes the folder, for a start the window composes and
@@ -49,15 +51,17 @@ sandbox (#7178). The person found no line for the read. Now the line is kept for
     folder, which its commands read, and the Read tool is denied all of it.
   - How Claude Code reads those globs is measured, by its own sandbox run in CI on the version purlis
     supports. They are all that keeps a floor chat's commands out of the other folders, and the Edit
-    tool, which no sandbox holds, at either level. So a chat on a newer Claude Code, or on one that
-    does not say its version, is given no folder: the whole spool stays denied to it and it keeps no
-    line.
+    tool, which no sandbox holds, at either level. So a chat on a newer Claude Code, on one older than
+    2.1.357, the oldest measured, or on one that does not say its version, is given no folder: the
+    whole spool stays denied to it and it keeps no line.
   - Claude Code hands its sandbox every denied path on one command line, which macOS holds to 1 MiB:
     past it the chat can run no command. So each glob is written once, from
-    `/**/dev.purlis.app/read-here/`, for every spelling of the path to it, and a folder adds at most
-    64 KB of rules. Only a spool reached through a link is written in full besides, by the name the
-    link leads to. A chat whose rules would pass 768 KB with a folder is given none, which the app
-    logs: it keeps no line, and its commands run.
+    `/**/dev.purlis.app/read-here/`, for every spelling of the path to it, with a `*` for the project's
+    folder, and a folder adds at most 64 KB of rules, however it is named. Only a spool reached through a link is written in full besides, by the name the
+    link leads to. A chat whose rules would pass 768 KB with a folder is given none: it keeps no line,
+    and its commands run. The deny rules its settings carry for the project and its persona count
+    too; a settings file Claude Code reads itself does not. The app logs it with the vaults' lines,
+    once for a project, and `purlis doctor` says it.
   - The globs cannot hold every name (none holds a control character), nor the mode, the flags and
     the access list of `read-here` and of the project's folder. The app puts those two folders back
     where it finds them changed, and refuses them only where another user owns them.

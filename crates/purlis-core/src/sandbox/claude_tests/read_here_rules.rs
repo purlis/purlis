@@ -16,11 +16,11 @@ use crate::hoststart::read_here_in;
 
 /// A project's folder of the spool and a chat's own in it, named as purlis names them.
 const PROJECT: &str = "697f8e155389dc0f";
-const OWN: &str = "01MAF3RGVMYR6TDJ5YJKMAM9QW.822126afb01aea423923869abcbf4f5f";
+const OWN: &str = "002132051107251949758478187412345678901.822126afb01aea423923869abcbf4f5f";
 
 /// Names in the spool, below it, that are not the chat's own folder nor above it.
 fn others() -> Vec<String> {
-    let another = "01MAF3RGVMYR6TDJ5YJKMAM9QX.822126afb01aea423923869abcbf4f5f";
+    let another = "002132051107251949758478187412345678902.822126afb01aea423923869abcbf4f5f";
     vec![
         "planted".to_owned(),
         ".hidden".to_owned(),
@@ -75,15 +75,21 @@ fn only_its_own_is_open(after: &claude::Settings, spool: &Path) {
     }
 }
 
-/// In a home on this Mac, with every spelling of its path written, a folder adds at most 64 KB. It
-/// added about 228 KB, and the merge queue's macOS run could start no command at all.
+/// In a home on this Mac, with every spelling of its path written, a folder adds at most 64 KB,
+/// whatever it is named: a letter costs a glob four characters, so the longest name holds one wherever
+/// it may. It added about 228 KB, and the merge queue's macOS run could start no command at all.
 #[test]
 fn a_read_here_folder_adds_at_most_64_kb_to_a_chats_rules() {
     let spool = read_here_in(Path::new("/Users/someone/Library/Application Support"));
     let before = compiled();
-    let after = before.spooling_reads_here(Some(&spool.join(PROJECT).join(OWN)));
-    let added = text_of(&after) - text_of(&before);
-    assert!(added <= 64 * 1024, "{added} bytes");
+    let longest = super::super::longest_reads_here(&spool);
+    let named = longest.file_name().expect("its name").len();
+    assert_eq!(named, OWN.len(), "as long as a chat's folder is named");
+    for folder in [spool.join(PROJECT).join(OWN), longest] {
+        let after = before.spooling_reads_here(Some(&folder));
+        let added = text_of(&after) - text_of(&before);
+        assert!(added <= 64 * 1024, "{}: {added} bytes", folder.display());
+    }
 }
 
 /// The chat's own folder opens, and every other name of the spool stays refused, under every
@@ -310,7 +316,7 @@ fn a_chat_whose_rules_would_be_too_long_is_given_no_read_here_folder() {
                 Words {
                     program: "claude".to_owned(),
                     command: Vec::new(),
-                    armed,
+                    armed: armed.clone(),
                     charters: Vec::new(),
                 },
                 &At {
@@ -336,13 +342,11 @@ fn a_chat_whose_rules_would_be_too_long_is_given_no_read_here_folder() {
             "{padding} and {after} bytes more: the whole spool is shut"
         );
         // Asked as the chat starts, before the folder is made.
-        if after == 0 {
-            assert_eq!(
-                applied.keeps_reads_here(Some(&spool), Some(&root)),
-                given,
-                "{padding} bytes more"
-            );
-        }
+        assert_eq!(
+            applied.keeps_reads_here(Some(&spool), Some(&root), &armed, None),
+            given,
+            "{padding} and {after} bytes more"
+        );
     }
 }
 
@@ -350,9 +354,20 @@ fn a_chat_whose_rules_would_be_too_long_is_given_no_read_here_folder() {
 #[test]
 fn a_chat_with_no_room_for_a_read_here_folder_is_logged_in_plain_words() {
     assert_eq!(
-        super::super::no_room_for_reads_here(800 * 1024 + 1),
-        "purlis: this chat has no read-here folder, because its sandbox's rules would be 801 KB with \
-         one and its commands may not start past 768 KB; a vault read it makes in its own process \
-         while no app listens leaves no line"
+        super::super::no_room_for_reads_here("01MAF3RGVMYR6TDJ5YJKMAM9QW", 800 * 1024 + 1),
+        "purlis: chat 01MAF3RGVMYR6TDJ5YJKMAM9QW has no read-here folder, because its sandbox's rules \
+         would be 801 KB with one and its commands may not start past 768 KB; a vault read it makes in \
+         its own process while no app listens leaves no line. Said once for this project while purlis \
+         runs"
     );
+}
+
+/// It is logged once for a project, whatever number of its chats start, and for each project.
+#[test]
+fn a_projects_chats_with_no_room_for_the_folder_are_logged_once() {
+    let one = tempfile::tempdir().expect("a project");
+    let two = tempfile::tempdir().expect("another");
+    let new = |root: &Path| super::super::no_room_is_new_for(root);
+    assert!(new(one.path()) && !new(one.path()));
+    assert!(new(two.path()) && !new(two.path()));
 }

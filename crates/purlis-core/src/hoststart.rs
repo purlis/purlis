@@ -1488,7 +1488,14 @@ pub fn compose_ready(
         .map(|reporting| PathBuf::from(&reporting.socket));
     // Its own read-here folder (#9961), as the window's own start makes one.
     let read_here = sandbox
-        .filter(|applied| applied.keeps_reads_here(kit.read_here.as_deref(), Some(&cwd)))
+        .filter(|applied| {
+            applied.keeps_reads_here(
+                kit.read_here.as_deref(),
+                Some(&cwd),
+                &hooks,
+                start.program.as_deref(),
+            )
+        })
         .and_then(|_| {
             read_here_folder(
                 kit.read_here.as_deref(),
