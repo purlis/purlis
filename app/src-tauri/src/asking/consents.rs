@@ -530,4 +530,99 @@ mod tests {
         assert!(risk.why.contains("db.prod.example.com"), "{}", risk.why);
         assert_eq!(asks[1].risk, None);
     }
+
+    /// What a persona's row says where its earlier answers were lost (#10281).
+    const LOST: &str = "purlis could not read your earlier answers about this project's personas \
+                        on this machine, the ones you refused included. ";
+
+    /// Each persona's row in Asks for the project at `root`, as the window is handed it: its
+    /// persona and whether it opens with [`LOST`].
+    fn rows(root: &std::path::Path) -> Vec<(String, bool)> {
+        let (personas, hosts_locked) = crate::sandboxing::persona_hosts_here(root);
+        let facts = purlis_core::askrisk::Facts::default();
+        persona_allows(&personas, hosts_locked, &Later::default(), &facts)
+            .into_iter()
+            .map(|one| (one.chain[0].clone(), one.says.starts_with(LOST)))
+            .collect()
+    }
+
+    /// **#10281: a persona's row says that its earlier answers could not be read**, before a
+    /// write sets their file aside and after it, until the person answers what waits of it. A
+    /// list changed after that is said as changed, and a file damaged later is said again.
+    #[test]
+    fn a_persona_s_row_says_its_earlier_answers_were_lost_until_it_is_answered() {
+        use purlis_core::sandbox::persona::Press;
+        use purlis_core::sandbox::{local, persona};
+        let project = tempfile::tempdir().expect("a project");
+        let root = project.path();
+        let committed = "[sandbox]\nmode = \"on\"\n\n\
+                         [sandbox.personas.devops]\n\
+                         tools = { sentry-read = { program = \"sentry-cli\", vault = \"devops\", \
+                         as = \"SENTRY_TOKEN env\", key = \"read\" }, sentry-write = { program = \
+                         \"sentry-cli\", vault = \"devops\", as = \"SENTRY_TOKEN env\", key = \
+                         \"write\" } }\n\n\
+                         [sandbox.personas.ops]\nhosts = [\"10.0.0.5:6443\"]\n";
+        std::fs::write(root.join("charter.toml"), committed).expect("toml");
+        let row = |name: &str, lost: bool| (name.to_owned(), lost);
+        let shown = |name: &str| {
+            persona::shown(root)
+                .into_iter()
+                .find(|one| one.persona == name)
+                .expect("listed")
+        };
+        let allow_hosts = || {
+            let ops = shown("ops");
+            persona::keep_hosts(root, &ops, &persona::digest(&ops.hosts, ops.default), true)
+                .expect("kept");
+        };
+        let press = |tool: &str, press: Press| {
+            let devops = shown("devops");
+            let line = devops.lines.iter().find(|one| one.tool.name == tool);
+            let digest = line.expect("listed").digest.clone();
+            persona::keep_line(root, &devops, tool, &digest, press).expect("kept");
+        };
+        assert_eq!(
+            rows(root),
+            [row("devops", false), row("ops", false)],
+            "never answered: nothing was lost"
+        );
+        allow_hosts();
+        press("sentry-read", Press::Allow);
+        press("sentry-write", Press::Refuse);
+        assert!(rows(root).is_empty(), "each answered");
+
+        std::fs::write(local::path(root), "{ \"persona_hosts_mine\": [").expect("cut");
+        let both = [row("devops", true), row("ops", true)];
+        assert_eq!(rows(root), both, "as it was found");
+        local::count(root, local::Started::Sandboxed).expect("counted");
+        assert_eq!(rows(root), both, "once a write set it aside");
+
+        // One persona answered, whose list then changes: it was answered since.
+        allow_hosts();
+        assert_eq!(rows(root), [row("devops", true)]);
+        std::fs::write(
+            root.join("charter.toml"),
+            committed.replace("10.0.0.5", "10.0.0.6"),
+        )
+        .expect("changed");
+        assert_eq!(rows(root), [row("devops", true), row("ops", false)]);
+        allow_hosts();
+
+        // One of two lines answered: the other's answer is still the one that was lost.
+        press("sentry-read", Press::Allow);
+        assert_eq!(rows(root), [row("devops", true)]);
+        press("sentry-write", Press::Refuse);
+        assert!(rows(root).is_empty(), "each answered again");
+
+        // A line listed after that is new.
+        std::fs::write(
+            root.join("charter.toml"),
+            committed.replace("sentry-write", "sentry-admin"),
+        )
+        .expect("changed");
+        assert_eq!(rows(root), [row("devops", false), row("ops", false)]);
+
+        std::fs::write(local::path(root), "damaged").expect("damaged again");
+        assert_eq!(rows(root), both, "said again for another file");
+    }
 }
