@@ -1068,8 +1068,8 @@ fn a_claude_code_chats_ssh_route_runs_the_purlis_beside_the_app_as_its_proxy() {
 
 /// A deny glob as the regex Claude Code's sandbox reads it as, enough for the globs a held name
 /// is written in: `/**/` any folders, a trailing `/**` anything below, `*` within a name, a `[..]`
-/// class as it is, every other character as itself. Matched in either case, as macOS's volumes
-/// fold names.
+/// class as it is, every other character as itself. Matched in either case but for a class, as
+/// macOS's volumes fold names.
 fn glob_matches(glob: &str, path: &str) -> bool {
     glob_regex(glob).is_match(path)
 }
@@ -1095,10 +1095,9 @@ fn glob_regex(glob: &str) -> regex::Regex {
             // Its end is counted in characters, as `chars` is: a class may hold some past ASCII.
             let closes = rest.chars().position(|c| c == ']');
             let end = at + closes.expect("a class that closes");
-            // One past ASCII is matched as it stands: `(?i)` here folds `K` into the Kelvin sign,
-            // as neither Claude Code's own matcher nor a glob's class of both cases does.
-            let folds = chars[at..=end].iter().all(char::is_ascii);
-            regex.push_str(if folds { "(?:" } else { "(?-i:" });
+            // A class is matched as it stands, as Claude Code's own matcher does: one of both cases
+            // holds both. How macOS folds one is [`read_here_rules::folded_regex`]'s.
+            regex.push_str("(?-i:");
             for &c in &chars[at..=end] {
                 if c == '.' {
                     regex.push('\\');

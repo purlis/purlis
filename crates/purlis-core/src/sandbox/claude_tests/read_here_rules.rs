@@ -153,6 +153,113 @@ fn a_name_that_differs_in_any_printable_character_is_refused_wherever_it_differs
     assert!(open.is_empty(), "beside {name}: {open:?}");
 }
 
+/// `glob` as the regex macOS holds a command to, once Claude Code has turned it into one. Its profile
+/// compiler, asked on macOS 26, reads a class by bytes and writes the regex in lower case, **the ends of a
+/// range too**: it turns a range that comes out backwards round, so `C-a` is `a-c`, which holds a `b`.
+fn folded_regex(glob: &str) -> regex::bytes::Regex {
+    let bytes = glob.to_ascii_lowercase().into_bytes();
+    let mut regex = String::from("(?s-u)^");
+    let mut at = 0;
+    while at < bytes.len() {
+        let rest = &bytes[at..];
+        if rest.starts_with(b"/**/") {
+            regex.push_str("/(.*/)?");
+            at += 4;
+        } else if rest[0] == b'*' {
+            regex.push_str("[^/]*");
+            at += 1;
+        } else if rest[0] == b'[' {
+            let closes = rest.iter().position(|b| *b == b']').expect("it closes");
+            // Claude Code's backslash before a dot is one more character of the class.
+            regex.push_str(if rest[..closes].contains(&b'.') {
+                r"[\\"
+            } else {
+                "["
+            });
+            let mut class = &rest[1..closes];
+            while let Some(&first) = class.first() {
+                let ranged = class.len() > 2 && class[1] == b'-';
+                let last = if ranged { class[2] } else { first };
+                class = &class[if ranged { 3 } else { 1 }..];
+                let (low, high) = (first.min(last), first.max(last));
+                regex.push_str(&format!(r"\x{low:02x}-\x{high:02x}"));
+            }
+            regex.push(']');
+            at += closes + 1;
+        } else {
+            regex.push_str(&format!(r"\x{:02x}", rest[0]));
+            at += 1;
+        }
+    }
+    regex.push_str("(/.*)?$");
+    regex::bytes::Regex::new(&regex).expect("a regex")
+}
+
+/// As macOS reads the globs, none matches the chat's own folder, whichever hex digits name it and the
+/// project's, and every name beside it is matched still. Eighteen of them shut it, one for each letter
+/// in its name, and the merge queue's macOS run could write no line.
+#[test]
+fn no_glob_shuts_the_chats_own_folder_as_macos_folds_a_class() {
+    let spool = read_here_in(Path::new("/Users/someone/Library/Application Support"));
+    let before = compiled();
+    let had = listed(&before, "denyWrite");
+    for (project_name, own_name) in [
+        (PROJECT, OWN),
+        (
+            "0123456789abcdef",
+            "002132051107251949758478187412345678901.0123456789abcdeffedcba9876543210",
+        ),
+    ] {
+        let project = spool.join(project_name);
+        let after = before.spooling_reads_here(Some(&project.join(own_name)));
+        let globs: Vec<String> = listed(&after, "denyWrite")
+            .into_iter()
+            .filter(|glob| !had.contains(glob) && glob.contains('['))
+            .collect();
+        assert!(globs.len() > own_name.len(), "{} globs", globs.len());
+        let read: Vec<_> = globs.iter().map(|glob| folded_regex(glob)).collect();
+        let folded = |path: &Path| path.display().to_string().to_ascii_lowercase();
+        let line = folded(&project.join(own_name).join("00000000000000000001.json"));
+        let shutting: Vec<&String> = read
+            .iter()
+            .zip(&globs)
+            .filter(|(regex, _)| regex.is_match(line.as_bytes()))
+            .map(|(_, glob)| glob)
+            .collect();
+        assert!(
+            shutting.is_empty(),
+            "{own_name} is shut by {}: {shutting:?}",
+            shutting.len()
+        );
+
+        let mut open = Vec::new();
+        for (dir, name) in [(&spool, project_name), (&project, own_name)] {
+            let mut beside = vec!["\u{e9}".to_owned(), "\u{1f600}".to_owned()];
+            for at in 0..=name.len() {
+                let head = &name[..at];
+                if at > 0 && at < name.len() {
+                    beside.push(head.to_owned());
+                }
+                beside.extend(
+                    (' '..='~')
+                        .filter(|c| *c != '/')
+                        .filter(|c| {
+                            !name[at..].starts_with(|own: char| own.eq_ignore_ascii_case(c))
+                        })
+                        .map(|c| format!("{head}{c}"))
+                        .filter(|other| other != "."),
+                );
+            }
+            beside.retain(|other| {
+                let path = folded(&dir.join(other));
+                !read.iter().any(|regex| regex.is_match(path.as_bytes()))
+            });
+            open.extend(beside);
+        }
+        assert!(open.is_empty(), "beside {own_name}: {open:?}");
+    }
+}
+
 /// Where the app's data folder is a link to a folder of another name, the kernel names the spool by
 /// that one: the same names are refused under both.
 #[cfg(unix)]
