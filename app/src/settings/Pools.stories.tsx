@@ -34,9 +34,10 @@ import {
   untilFocused,
   untilFocusInSight,
 } from "../stories.testkit";
-import { SettingGroup, SettingRow } from "./components";
+import { SettingGroup, SettingRow, SettingsLayout } from "./components";
 import type { LiveSetting } from "./groups";
-import { poolsGroup } from "./pools";
+import { POOLS, poolsGroup } from "./pools";
+import { LiveRow } from "./SettingsTab";
 
 const IMAGE = `ghcr.io/purlis/purlis-runner@sha256:${"4f".repeat(32)}`;
 const DEFAULTS = { cpus: "2", memory_mib: 4096, processes: 1024, tmp_mib: 1024 };
@@ -240,6 +241,43 @@ export const WithAPool: Story = {
       "Tab goes on to the pool's tabs",
     );
     expectFocusInSight();
+  },
+};
+
+/**
+ * **The page in Settings itself** (#10265): the list and the pool shown take the page's whole
+ * width, starting where its title and blurb do, with no empty label column beside them.
+ */
+export const OnTheSettingsPage: Story = {
+  parameters: { kept: { pools: [BUILDS, { ...BUILDS, name: "tests" }] } satisfies Kept },
+  render: () => {
+    const group = poolsGroup("p");
+    return (
+      <SettingsLayout
+        levels={[{ id: "you", label: "You" }]}
+        level="you"
+        onLevelChange={() => undefined}
+        groups={[{ id: POOLS, label: group.label }]}
+        group={POOLS}
+        onGroupChange={() => undefined}
+        filter=""
+        onFilterChange={() => undefined}
+      >
+        <SettingGroup label={group.label} help={group.help}>
+          {group.settings.map((one) => (
+            <LiveRow key={one.id} setting={one as LiveSetting} />
+          ))}
+        </SettingGroup>
+      </SettingsLayout>
+    );
+  },
+  play: async ({ canvas }) => {
+    const { group, detail } = await thePool(canvas, "builds");
+    const title = within(group).getByRole("heading", { name: "Pools", level: 2 });
+    const head = title.parentElement?.getBoundingClientRect();
+    const list = within(group).getByRole("navigation", { name: "Your pools" });
+    await expect(list.getBoundingClientRect().left).toBeCloseTo(head?.left ?? -1, 0);
+    await expect(detail.getBoundingClientRect().right).toBeCloseTo(head?.right ?? -1, 0);
   },
 };
 

@@ -1275,6 +1275,96 @@ fn a_pools_price_per_hour_is_read_and_kept_as_it_was_declared() {
     );
 }
 
+/// **A pool is renamed with all that is kept of it** (#10265), and its runner stays its runner.
+#[test]
+fn a_renamed_pool_keeps_its_row_its_code_settings_and_whether_it_warms() {
+    let config = tempfile::tempdir().unwrap();
+    let set = Set {
+        memory_mib: Some(8192),
+        ..Set::default()
+    };
+    record_pool(config.path(), &pool("builds", set)).unwrap();
+    record_pool(config.path(), &pool("tests", Set::default())).unwrap();
+    write_not_warmed(config.path(), &["builds".to_owned()].into()).unwrap();
+    let mut expected = the_file(config.path());
+    expected["pools"][0]["name"] = "ci".into();
+
+    rename_pool_locked(config.path(), "builds", "ci", &lock(config.path())).unwrap();
+
+    assert_eq!(the_file(config.path()), expected);
+    assert_eq!(
+        not_warmed(config.path()).unwrap(),
+        ["ci".to_owned()].into()
+    );
+}
+
+/// **A name in use, and one no pool may have, rename nothing** (#10265).
+#[test]
+fn a_pool_is_not_renamed_to_a_name_in_use_or_unusable() {
+    let config = tempfile::tempdir().unwrap();
+    record_pool(config.path(), &pool("builds", Set::default())).unwrap();
+    record_pool(config.path(), &pool("tests", Set::default())).unwrap();
+    let before = the_file(config.path());
+    let locked = lock(config.path());
+
+    for to in ["tests", "Not A Name", ""] {
+        assert!(
+            rename_pool_locked(config.path(), "builds", to, &locked).is_err(),
+            "{to:?}"
+        );
+    }
+    assert!(rename_pool_locked(config.path(), "none", "ci", &locked).is_err());
+
+    assert_eq!(the_file(config.path()), before);
+}
+
+/// **Its price is changed on a pool there is** (#10265): declared, changed and taken away, and
+/// nothing else of the pool with it.
+#[test]
+fn a_pools_price_is_declared_changed_and_taken_away_and_nothing_else_of_it_changes() {
+    let config = tempfile::tempdir().unwrap();
+    let of_builds = Set {
+        memory_mib: Some(8192),
+        ..Set::default()
+    };
+    record_pool(config.path(), &pool("builds", of_builds)).unwrap();
+    record_pool(config.path(), &pool("tests", Set::default())).unwrap();
+    let before = the_file(config.path());
+
+    for (amount, currency) in [("0.10", "EUR"), ("3", "USD")] {
+        let price = Price::new(amount, currency).unwrap();
+        set_pool_price(config.path(), "builds", Some(price)).unwrap();
+        assert_eq!(
+            the_file(config.path())["pools"][0]["pricePerHour"],
+            serde_json::json!({"amount": amount, "currency": currency})
+        );
+    }
+    set_pool_price(config.path(), "builds", None).unwrap();
+
+    assert_eq!(the_file(config.path()), before);
+    let refused = set_pool_price(config.path(), "none", None).unwrap_err();
+    assert!(refused.to_string().contains("no Docker pool named none"));
+}
+
+/// **How its browsers are watched is changed on a pool there is** (#10265), each back to its
+/// default when it is left empty; a value out of range changes nothing.
+#[test]
+fn a_pools_frames_and_width_are_changed_and_go_back_to_the_defaults() {
+    let config = tempfile::tempdir().unwrap();
+    record_pool(config.path(), &pool("builds", Set::default())).unwrap();
+    let before = the_file(config.path());
+    let watched = || pools(config.path()).unwrap()[0].link_frames();
+
+    set_pool_watching(config.path(), "builds", Some(30), Some(1920)).unwrap();
+    assert_eq!((watched().frames, watched().width), (30, 1920));
+    assert!(set_pool_watching(config.path(), "builds", Some(61), Some(1920)).is_err());
+    assert!(set_pool_watching(config.path(), "builds", Some(30), Some(319)).is_err());
+    assert_eq!((watched().frames, watched().width), (30, 1920));
+
+    set_pool_watching(config.path(), "builds", None, None).unwrap();
+    assert_eq!(the_file(config.path()), before);
+}
+
 /// A price is not how a pool is defined: declaring one leaves its definition's digest, which
 /// its logins are held to, as it was (#3491).
 #[test]

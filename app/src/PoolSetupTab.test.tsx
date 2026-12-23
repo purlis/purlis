@@ -5,7 +5,6 @@ import {
   cleanup,
   fireEvent,
   render,
-  renderHook,
   screen,
   waitFor,
   within,
@@ -15,9 +14,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PoolSetupShown, PoolSetupStep } from "./bindings";
 import { PoolSetupTab } from "./PoolSetupTab";
-import { forgetPools, markPoolOwned } from "./pools";
-import { settingsPlace, useShownGroup } from "./settings/links";
-import { POOLS } from "./settings/pools";
+import { forgetPools } from "./pools";
 
 const step = (id: string, name: string, state: string, more: Partial<PoolSetupStep> = {}) =>
   ({
@@ -914,7 +911,7 @@ describe("Sign-ins on a cluster pool not marked as the person's own (#4071, #449
     kind: "cluster",
   });
 
-  it("reads again once the pool is marked in Settings › Pools, in another tab of the window", async () => {
+  it("marks the pool as the person's own in place, and reads again once it is (#10265)", async () => {
     let owned = false;
     const calls = core(() => signIns(owned), {
       docker_pools: () => ({
@@ -935,23 +932,56 @@ describe("Sign-ins on a cluster pool not marked as the person's own (#4071, #449
         return null;
       },
     });
-    const onOpenPools = vi.fn();
-    render(<PoolSetupTab plane="p" onOpenPools={onOpenPools} />);
-    await userEvent.click(await screen.findByRole("button", { name: "Open Settings › Pools" }));
-    expect(onOpenPools).toHaveBeenCalled();
-    // Your settings opens on Pools, where This is my own is, not on its first group.
-    expect(renderHook(() => useShownGroup(settingsPlace("you"))).result.current?.group).toBe(POOLS);
+    render(<PoolSetupTab plane="p" />);
+    const mine = await screen.findByRole("switch", { name: "This is my own" });
+    expect(mine).toHaveAccessibleDescription(/Your cluster's admins/);
+    expect(screen.queryByRole("button", { name: "Open Settings › Pools" })).toBeNull();
     const before = calls.filter((call) => call.cmd === "pool_setup").length;
 
-    // Settings › Pools' switch, as its row sends it: no focus or visibility change of the window.
-    await markPoolOwned("team", true);
+    await userEvent.click(mine);
 
     await waitFor(() =>
       expect(calls.filter((call) => call.cmd === "pool_setup").length).toBeGreaterThan(before),
     );
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Open Settings › Pools" })).toBeNull(),
+      expect(screen.queryByRole("switch", { name: "This is my own" })).toBeNull(),
     );
+  });
+});
+
+describe("Setup asked for on a pool that is set up (#10265)", () => {
+  const kept = (unfinished: boolean) => ({
+    docker_pools: () => ({
+      pools: [
+        {
+          name: "dev-box",
+          image: "img@sha256:a",
+          limits: { cpus: "2", memory_mib: 4096, processes: 1024, tmp_mib: 1024 },
+          suspend_after: "24h",
+          unfinished,
+        },
+      ],
+      clusters: [],
+    }),
+  });
+  const onTryIt = () => setup("try", [step("try", "Try it", "current")], "dev-box");
+
+  it("hands the pool back and draws no step of the wizard", async () => {
+    core(onTryIt, kept(false));
+    const onSetUp = vi.fn();
+    render(<PoolSetupTab plane="p" onSetUp={onSetUp} />);
+    await waitFor(() => expect(onSetUp).toHaveBeenCalledWith("dev-box"));
+    expect(screen.queryByRole("navigation", { name: "Steps of Pool setup" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Try it" })).toBeNull();
+  });
+
+  it("goes on with a pool no chat has started on yet", async () => {
+    core(onTryIt, kept(true));
+    const onSetUp = vi.fn();
+    const onPool = vi.fn();
+    render(<PoolSetupTab plane="p" onSetUp={onSetUp} onPool={onPool} />);
+    await waitFor(() => expect(onPool).toHaveBeenCalledWith("dev-box"));
+    expect(onSetUp).not.toHaveBeenCalled();
   });
 });
 

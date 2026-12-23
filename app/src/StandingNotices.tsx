@@ -35,7 +35,7 @@ import {
   type StartNotes,
 } from "./ChatNotices";
 import { type HeldBlock, type useSandboxBlocks } from "./sandboxBlocks";
-import { checkPool } from "./pools";
+import { lookAtPool } from "./pools";
 import { useDismissals } from "./dismissals";
 import { useAboutThisMachine } from "./windowprefs";
 import { reportSentKey, type useInboxUpdates } from "./inboxUpdates";
@@ -311,7 +311,7 @@ export const StandingNotices = memo(function StandingNotices({
         plane={plane}
         onCheckPool={(pool) => {
           openSettingsAt({ group: "you.machine.pools" });
-          void checkPool(pool);
+          lookAtPool(pool);
         }}
       />
       {/* **A task's runner kept, since its work is not all here** (#4569): never silent, with

@@ -6,7 +6,7 @@ import { commands } from "../bindings";
 import { FIX_STARTING_SIZE, tellFixStarted } from "../saving";
 import { Button } from "../ui/button/Button";
 
-/** The project Pool setup's tab is in: where a help chat starts (#4497). */
+/** The project Pool setup is in: where a help chat starts (#4497). */
 export const PoolSetupPlane = createContext<string | undefined>(undefined);
 
 /**

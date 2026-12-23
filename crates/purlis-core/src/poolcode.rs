@@ -525,15 +525,7 @@ pub(crate) fn forget_locked(
 }
 
 /// **Carries pool `from`'s entry to `to`**, as the pool is renamed: whole, keys this build does
-/// not know included, over any entry `to` had. Refused where the file cannot be read. Its
-/// caller arrives with pool rename.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "its caller, pool rename, arrives after this file (#9342)"
-    )
-)]
+/// not know included, over any entry `to` had. Refused where the file cannot be read.
 pub(crate) fn rename_locked(
     config_root: &Path,
     from: &str,

@@ -723,6 +723,59 @@ fn a_pool_of_a_teams_own_image_is_never_moved() {
     assert!(runners::draining(config.path()).unwrap().is_empty());
 }
 
+/// **A renamed pool keeps its runner, and its project still runs its chats there** (#10265); and it
+/// can be given its first name back, which its runner holds.
+#[test]
+fn a_renamed_pool_keeps_its_runner_and_what_names_it_follows() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    a_pool_added(config.path(), &fake, &ours);
+    let runner = runners::runner_for(config.path(), "first").unwrap();
+    let log = fake.file("log");
+
+    rename(config.path(), "first", "ci").unwrap();
+
+    let kept = runners::runner_for(config.path(), "ci").unwrap();
+    assert_eq!(kept.name(), runner.name());
+    assert_eq!(kept.pinned, runner.pinned);
+    assert!(runners::runner_for(config.path(), "first").is_err());
+    assert_eq!(fake.file("log"), log, "Docker is asked for nothing");
+
+    rename(config.path(), "ci", "first").unwrap();
+    assert_eq!(
+        runners::runner_for(config.path(), "first").unwrap().name(),
+        runner.name()
+    );
+}
+
+/// **The person moves a pool to an image they name** (#10265), a team's own among them, which no
+/// update of purlis does: its new runner is made beside the old one, which drains.
+#[test]
+fn a_pool_is_moved_to_a_teams_own_image_when_the_person_names_it() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    a_pool_added(config.path(), &fake, &ours);
+    let team = "registry.example/team/runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let image = crate::dockerpool::Image::pinned(team).unwrap();
+    let successor = crate::dockerpool::successor_name("first", &image);
+    makes(&fake, &successor, team, &successor_answers());
+
+    let kept = change_image(config.path(), &fake.docker(), "first", &image, &ours)
+        .unwrap()
+        .expect("a runner of the image named");
+
+    assert_eq!(kept.name(), successor);
+    let pool = &runners::pools(config.path()).unwrap()[0];
+    assert_eq!(pool.image(), &image);
+    assert_eq!(pool.image_kind(), crate::runnerimage::Kind::Runner);
+    assert_eq!(runners::draining(config.path()).unwrap().len(), 1);
+    // Named again, there is nothing to move.
+    let again = change_image(config.path(), &fake.docker(), "first", &image, &ours).unwrap();
+    assert!(again.is_none());
+}
+
 #[test]
 fn a_new_runner_that_does_not_pair_is_taken_back_and_the_pool_stays_as_it_was() {
     let config = tempfile::tempdir().unwrap();

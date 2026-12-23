@@ -5205,6 +5205,26 @@ export const commands = {
 	 */
 	setPoolWarmsOnOpen: (name: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("set_pool_warms_on_open", { name, on })),
 	/**
+	 *  **The person renames the Docker pool `name` to `to`** (#10265), wherever this machine names it
+	 *  ([`purlis_core::pools::rename`]). Refused while a chat runs on any of its runners, or where one
+	 *  that runs can't say, and while its runner is being changed: a chat holds its pool's name. The
+	 *  window lets go of the old name as of a pool forgotten, so what chats were let do on it is asked
+	 *  again. What of that could not be done is answered. The window's alone: no chat reaches it.
+	 */
+	renameDockerPool: (name: string, to: string) => typedError<string | null, string>(__TAURI_INVOKE("rename_docker_pool", { name, to })),
+	/**
+	 *  **The person declares what an hour of pool `name`'s runner costs, or that it declares none**
+	 *  (#10265, #3491): money is shown for it from then on, or no longer. Nothing of its runner
+	 *  changes. The window's alone: no chat reaches it.
+	 */
+	setDockerPoolPrice: (name: string, price: PoolPrice | null) => typedError<null, string>(__TAURI_INVOKE("set_docker_pool_price", { name, price })),
+	/**
+	 *  **The person sets how pool `name`'s browsers are watched over the link** (#10265, #3297), each
+	 *  left out for its default: from the next browser started there. The window's alone: no chat
+	 *  reaches it.
+	 */
+	setDockerPoolWatching: (name: string, frames: number | null, width: number | null) => typedError<null, string>(__TAURI_INVOKE("set_docker_pool_watching", { name, frames, width })),
+	/**
 	 *  **The person changes which of purlis's two images pool `name` uses** (#9610): a runner of
 	 *  this version's image of `kind` is made beside its runner, new chats start there, and the old
 	 *  runner keeps its chats until they end, then drains as after an update
@@ -5217,6 +5237,13 @@ export const commands = {
 	 *  pool's runner runs.
 	 */
 	setDockerPoolImageKind: (name: string, kind: PoolImageKind) => typedError<null, string>(__TAURI_INVOKE("set_docker_pool_image_kind", { name, kind })),
+	/**
+	 *  **The person changes the image pool `name` runs to one they name by its digest** (#10265), or,
+	 *  with none named, to this version's runner image: as [`set_docker_pool_image_kind`] changes a
+	 *  pool, its new runner beside the old one, answering once the change has begun
+	 *  ([`purlis_core::pools::change_image`]). The window's alone: no chat reaches it.
+	 */
+	setDockerPoolImage: (name: string, image: string | null) => typedError<null, string>(__TAURI_INVOKE("set_docker_pool_image", { name, image })),
 	/**
 	 *  **The cluster pools whose Pool began minting without asking, for the person to be told** (#4442,
 	 *  the person's ruling of 2026-11-01): one Notice for each change. It holds and refuses nothing, as
@@ -16446,6 +16473,11 @@ export type PoolChange = {
 	id: number,
 	/**  Which of purlis's two images the new runner is of. */
 	kind: PoolImageKind,
+	/**
+	 *  **The new runner is of an image the person named** (#10265), not one of purlis's two: left
+	 *  out for a change of kind.
+	 */
+	named_image?: boolean | null,
 	at: PoolChangeAt,
 };
 
@@ -16752,6 +16784,15 @@ export type PoolPinChanged = {
 	said: string,
 };
 
+/**
+ *  **What an hour of a pool's runner costs** (#3491): a decimal as it was typed, never a float,
+ *  and its currency's ISO 4217 code.
+ */
+export type PoolPrice = {
+	amount: string,
+	currency: string,
+};
+
 /**  One of this machine's profiles, as a pool's runner stands with it. */
 export type PoolProfileRow = {
 	name: string,
@@ -16890,6 +16931,20 @@ export type PoolRow = {
 	 *  where there was none since the app started.
 	 */
 	changing?: PoolChange | null,
+	/**
+	 *  **What an hour of its runner costs, as the person declared it** (#3491, #10265): left out
+	 *  where none is, and no money is shown for it.
+	 */
+	price?: PoolPrice | null,
+	/**  The most frames a second its browsers are watched at (#3297), where the person set it. */
+	frames?: number | null,
+	/**  The widest frame its browsers are watched at, in pixels (#3297), where the person set it. */
+	width?: number | null,
+	/**
+	 *  **It runs an image that is not purlis's own** (#10265), which only the person moves: left
+	 *  out for purlis's.
+	 */
+	own_image?: boolean | null,
 };
 
 /**  One step's next action. */

@@ -495,7 +495,6 @@ function App() {
   useJumpAsks(jumped);
   /** The last ask for a project's Saving tab (charter-app#294): which project, and a count. */
   const [savingAsk, setSavingAsk] = useState<{ plane: PlaneId; at: number }>();
-  const [poolSetupAsk, setPoolSetupAsk] = useState<{ plane: PlaneId; at: number }>();
   /** The last ask for the Licences tab from About (#1719): the project in front when it was
    *  asked, which opens it, as Saving's ask is. */
   const [licencesAsk, setLicencesAsk] = useState<{ plane: PlaneId; at: number }>();
@@ -1647,15 +1646,12 @@ function App() {
           ),
         ),
       openSettings: (plane: string) => showSettings({ level: "project", plane }),
-      // Saving and Pool setup are tabs: under Settings, each closes it first (`leaving.ts`).
+      // Saving is a tab: under Settings, it closes it first (`leaving.ts`).
       openSaving: (plane: string) =>
         leaveSettingsToOpen(plane, () =>
           setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })),
         ),
-      openPoolSetup: (plane: string) =>
-        leaveSettingsToOpen(plane, () =>
-          setPoolSetupAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })),
-        ),
+      openPoolSetup: (plane: string) => showSettingsLink(POOL_SETUP_LINK, plane),
       // ⌘, and Settings… (SE-16) open at the focused level (SE-23): the focused workspace's,
       // else the project's (the plane root is not a workspace), else You with no project.
       showSettingsAtFocus: () => {
@@ -4110,7 +4106,6 @@ function App() {
                     views={extensionViews}
                     commands={extensionCommands}
                     savingAsked={savingAsk?.plane === plane ? savingAsk.at : undefined}
-                    poolSetupAsked={poolSetupAsk?.plane === plane ? poolSetupAsk.at : undefined}
                     licencesAsked={licencesAsk?.plane === plane ? licencesAsk.at : undefined}
                     focusMode={focusMode.on && !covered}
                     tabWindow={tabWindow?.number}

@@ -366,6 +366,22 @@ pub fn stopped(config_root: &Path, pool: &str, runner: &str, now: u64) -> Result
     })
 }
 
+/// **Every line of pool `from` is pool `to`'s from now on** (#10265), as the pool is renamed: its
+/// hours and what they cost are the pool's, whatever it is called.
+pub fn renamed(config_root: &Path, from: &str, to: &str) -> Result<(), String> {
+    let _locked = crate::machine::Lock::named(config_root, RUNNER_HOURS_LOCK);
+    let mut lines = read(config_root);
+    let mut any = false;
+    for line in lines.iter_mut().filter(|line| line.pool == from) {
+        to.clone_into(&mut line.pool);
+        any = true;
+    }
+    if !any {
+        return Ok(());
+    }
+    write(config_root, &lines)
+}
+
 fn changed(
     config_root: &Path,
     now: u64,
@@ -378,10 +394,12 @@ fn changed(
         return Ok(());
     }
     lines.extend(added);
-    let text: String = pruned(lines, now)
-        .iter()
-        .map(|line| line.text() + "\n")
-        .collect();
+    write(config_root, &pruned(lines, now))
+}
+
+/// Writes `lines` as the whole record, under its lock.
+fn write(config_root: &Path, lines: &[Line]) -> Result<(), String> {
+    let text: String = lines.iter().map(|line| line.text() + "\n").collect();
     purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))
         .and_then(|folder| folder.replace_file(RUNNER_HOURS_FILE, text.as_bytes()))
         .map_err(|why| format!("when each runner ran could not be written: {why}"))
