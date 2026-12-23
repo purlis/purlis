@@ -12,6 +12,7 @@ use std::time::Duration;
 use purlis_session_protocol::hostlink::Pinned;
 
 use crate::dockerpool::{Docker, Image, PURLIS_RUNNER_IMAGE};
+use crate::driver::{Driver as _, Here, OnDocker};
 use crate::runners::{Pool, Refused, Set};
 
 /// What a pool is asked to be. Empty is purlis's default, as in the add pool form it replaces.
@@ -509,6 +510,7 @@ fn make(
         .marked(owned);
     let through = crate::sshroute::pool::docker_of(docker, &pool)
         .map_err(|finding| Refused::Other(super::connect_said(&finding)))?;
+    let here = Here::with_docker(config, docker);
     let docker = &through;
     if !asked.is_ours() {
         let problems = docker
@@ -518,7 +520,7 @@ fn make(
             return Ok(Created::Breaks(problems));
         }
     }
-    crate::pools::add(config, docker, &pool, desktop)?;
+    OnDocker::adding(here, pool.clone(), docker.clone()).prepare(desktop)?;
     if pool.on_another_machine() {
         // What Connect kept is the pool's now.
         super::forget_machine(config)?;

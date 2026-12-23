@@ -2095,6 +2095,8 @@ pub async fn pool_setup_runner_update(
 pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Result<(), String> {
     #[cfg(unix)]
     {
+        use purlis_core::driver::{Driver as _, OnDocker, Release};
+
         use crate::poolchange::{Changing, Told};
         // To the image of its own kind (#9610): one that builds code keeps its tools.
         let config = config_root()?;
@@ -2112,10 +2114,15 @@ pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Resu
                 return Err(crate::dockerpools::refused_said(&why.0));
             }
             changing.making();
-            let config = &machine.config;
-            match purlis_core::pools::follow_as(kind, config, &docker, &pool, &image, &desktop)
-                .map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?
-            {
+            let to = Release {
+                kind,
+                image: &image,
+                only_where_needed: false,
+            };
+            let moved = OnDocker::of(machine.for_drivers(), &pool)
+                .update(&to, &desktop)
+                .map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?;
+            match moved {
                 Some(_) => Ok(()),
                 None => Err(format!(
                     "pool {pool} is on this version's image already, so a new runner would be no \
