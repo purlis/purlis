@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798045598439,
+  "lastUpdate": 1798053890679,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84882,6 +84882,48 @@ window.BENCHMARK_DATA = {
             "value": 101.87384349999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.580, 101.673, 101.874, 102.635, 103.381 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "256e2bf9e39f328aa7b2e8560c5bd6de9844eb2d",
+          "message": "A persona's row in Asks says when its earlier answers were lost (#10281) (#10311)\n\n* Test: a persona's Asks row says its earlier answers were lost (#10281)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHEMQ98K41PJ9B7NCQFK5G6\nPurlis-Persona: steward\n\n* A persona's Asks row says its earlier answers were lost (#10281)\n\nCloses #10281\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHEMQ98K41PJ9B7NCQFK5G6\nPurlis-Persona: steward\n\n* Story: a persona's Asks row whose earlier answers were lost (#10281)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHEMQ98K41PJ9B7NCQFK5G6\nPurlis-Persona: steward\n\n* Pictures of the persona row whose earlier answers were lost (#10281)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHEMQ98K41PJ9B7NCQFK5G6\nPurlis-Persona: steward\n\n* Tests: a lost row names its whole Allow, comes back after a Not now, and says nothing of new lines (#10281)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHEMQ98K41PJ9B7NCQFK5G6\nPurlis-Persona: steward\n\n* A lost row names its whole Allow, comes back after a Not now, and says nothing of new lines (#10281)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHEMQ98K41PJ9B7NCQFK5G6\nPurlis-Persona: steward\n\n* Pictures of the lost row as the core says it (#10281)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHEMQ98K41PJ9B7NCQFK5G6\nPurlis-Persona: steward\n\n* Tests: the lost row's fixtures name no program a machine may refuse (#10281)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHEMQ98K41PJ9B7NCQFK5G6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T18:39:42Z",
+          "tree_id": "fde66e04fc01f2ba66d787951276bde073f1cff9",
+          "url": "https://github.com/purlis/purlis/commit/256e2bf9e39f328aa7b2e8560c5bd6de9844eb2d"
+        },
+        "date": 1798053877542,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.567941,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.550, 0.566, 0.568, 0.570, 0.619 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.325234000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.277, 16.299, 16.325, 16.343, 16.391 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.86954800000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.740, 100.817, 100.870, 101.885, 102.620 ms"
           }
         ]
       }
