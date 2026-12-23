@@ -54,7 +54,8 @@ pub const PIECE_WITHIN: Duration = Duration::from_secs(10);
 /// ([`ReadsOnRunner::read`]).
 pub(crate) fn reading_files_needs(config: &std::path::Path, named: &str) -> Option<Version> {
     let reached = purlis_core::runners::reachable(config, named).is_ok()
-        || purlis_core::runners::cluster_runner_for(config, named).is_ok_and(|kept| kept.is_some());
+        || purlis_core::runners::cluster_runner_for(config, named).is_ok_and(|kept| kept.is_some())
+        || purlis_core::runners::host_runner_for(config, named).is_ok_and(|kept| kept.is_some());
     reached.then_some(session::KNOWS_KEPT_FILES)
 }
 

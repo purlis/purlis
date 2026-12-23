@@ -93,6 +93,8 @@ mod questiontrail;
 mod chatlog;
 // The Devices view (#2052).
 mod clusterpools;
+#[cfg(unix)]
+mod nativehosts;
 mod devices;
 mod diagnostics;
 mod dispatchaway;
