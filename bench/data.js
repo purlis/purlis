@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797988495924,
+  "lastUpdate": 1798012952079,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84378,6 +84378,48 @@ window.BENCHMARK_DATA = {
             "value": 101.60893300000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.149, 101.459, 101.609, 101.946, 101.952 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b0311a28c0a0093b00a0ec186c930c645e427b5e",
+          "message": "Settings › Pools is a list and one pool's detail (#10265, part 1) (#10282)\n\n* Settings › Pools is a list and one pool's detail (#10265)\n\nThe pools are listed with what each needs, and the one picked shows beside\nthem in tabs: Overview, Settings, Profiles and Older runners. Setup inline and\nthe edit form follow in their own changes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Pools: format, words, and three faults the pictures showed (#10265)\n\nAsk again is as wide as its words, a silent machine's reason is said once, and\nthe Add buttons stand clear of the list.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A table holds no disclosure any more, so the theme's surfaces say so (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Pools: a pool keeps what its tabs were told, and the keyboard follows a Notice (#10265)\n\nFrom the review of #10282. An update, a replacement or a profile's change that\nis refused is kept for its pool and said in its line, whichever tab or pool is\nshown, and so is a choice not saved yet. Show profiles and Show older runners\nleave the keyboard on the tab they show. A runner's change stands over the\ntabs, with Try again. The headings of Settings follow its groups.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Pools: format two tests (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Baselines from the PR's own stories run (#10282)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T07:17:13Z",
+          "tree_id": "10f6ea2e46831d4c5ad157c19c7c1e035de3e960",
+          "url": "https://github.com/purlis/purlis/commit/b0311a28c0a0093b00a0ec186c930c645e427b5e"
+        },
+        "date": 1798012928475,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7153205,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.690, 0.710, 0.715, 0.722, 0.727 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.479839,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.378, 16.477, 16.480, 16.548, 16.715 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.73882,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.684, 101.355, 101.739, 102.320, 103.139 ms"
           }
         ]
       }
