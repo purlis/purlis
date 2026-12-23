@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798039151904,
+  "lastUpdate": 1798040812264,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84714,6 +84714,48 @@ window.BENCHMARK_DATA = {
             "value": 101.64554700000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.871, 101.061, 101.646, 101.717, 102.412 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "040afb076cfd5b3c9072a22548f948810cc57ce8",
+          "message": "The Skill studio's switch is refused from another project's window, and a revoke that finds its grant gone records nothing (#10286) (#10314)\n\nskill_studio_switch opens with the window check its sibling switches have, and\nthe check's doc and list entry say it trusts what a window says it holds. A\nwindow naming one project twice holds it once, so moving the project out leaves\nnone behind for a second window to hold. A chat's pool grant is checked to be\nthere still before its revoke is recorded, and reading a chat's pool grants for\na revoke no longer reads the pool config.\n\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGSP4G2JVC7WGZX98PR8XFS\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T14:57:57Z",
+          "tree_id": "ad9d1cfddc3622f3a2d373b9f2c47236751d906a",
+          "url": "https://github.com/purlis/purlis/commit/040afb076cfd5b3c9072a22548f948810cc57ce8"
+        },
+        "date": 1798040790028,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7068455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.695, 0.702, 0.707, 0.715, 0.715 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.828174500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.267, 16.568, 16.828, 16.848, 16.874 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.45608150000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.325, 101.416, 101.456, 101.810, 102.239 ms"
           }
         ]
       }
