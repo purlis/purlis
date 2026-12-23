@@ -1319,7 +1319,7 @@ fn said_at_its_end(words: &Masked) -> Option<&str> {
 #[test]
 fn a_report_whose_middle_was_cut_out_where_its_first_line_ends_is_kept_without_that_line() {
     // Built from parts so no line of this file holds the value whole.
-    let head = "Vt remembered before the report";
+    let head = "Vt remembered early";
     let value = format!("{head}{}", " and its many words".repeat(4));
     let report = a_report_cut_inside(&value);
     assert!(

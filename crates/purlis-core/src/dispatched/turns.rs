@@ -404,7 +404,7 @@ fn first_line_may_be_parted(report: &str, longest: Option<usize>) -> bool {
     };
     let line_ends = report.find('\n').unwrap_or(report.len());
     let between = cut_at.saturating_sub(line_ends);
-    between == 0 || longest.is_some_and(|longest| longest > between)
+    between > 0 && longest.is_some_and(|longest| longest > between)
 }
 
 /// **An entry's words, masked and cut before the record is reached for**: the only form it takes
