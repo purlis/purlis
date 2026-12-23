@@ -13057,6 +13057,14 @@ export type PoolSetupAction = {
 	url: string | null,
 };
 
+/**  **What Add a pool did** (#9952). */
+export type PoolSetupAdded = {
+	/**  The setup it replaced, where anything was chosen in one. */
+	left: PoolSetupLeft | null,
+	/**  Why the machine it was asked to start on was not kept. The new setup stands without it. */
+	unpicked: string | null,
+};
+
 /**  A CA, as Connect shows it to confirm (#6267). */
 export type PoolSetupCa = {
 	fingerprint: string,

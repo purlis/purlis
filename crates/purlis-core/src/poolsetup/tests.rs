@@ -1422,6 +1422,23 @@ fn adding_a_pool_says_a_setup_dropped_with_only_its_kind_chosen() {
 }
 
 #[test]
+fn adding_a_pool_says_a_setup_dropped_with_only_its_name_typed() {
+    let config = tempfile::tempdir().unwrap();
+    choose_name(config.path(), Some("builds")).unwrap();
+
+    let left = start_adding(config.path()).unwrap();
+
+    assert_eq!(
+        left,
+        Some(Left {
+            pool: None,
+            name: Some("builds".to_owned()),
+            kind: None,
+        })
+    );
+}
+
+#[test]
 fn adding_a_pool_names_the_pool_whose_setup_it_replaced() {
     let config = tempfile::tempdir().unwrap();
     a_pool_kept(config.path(), "dev-box");

@@ -44,6 +44,7 @@ import {
   startANewPoolSetup,
   startPoolSetupOn,
   usePools,
+  usePoolSetupOpen,
   usePoolSetupStart,
   type SetupLeft,
 } from "./pools";
@@ -405,6 +406,7 @@ type TabProps = {
 
 export function PoolSetupTab(props: TabProps) {
   const start = usePoolSetupStart();
+  usePoolSetupOpen(true);
   return (
     <PoolSetupPlane.Provider value={props.plane}>
       <PoolSetupGuide key={start.count} left={start.left} {...props} />

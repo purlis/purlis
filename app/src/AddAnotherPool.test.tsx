@@ -7,10 +7,16 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AddDockerPoolHost } from "./AddDockerPool";
-import type { PoolSetupLeft, PoolSetupShown, PoolSetupStep } from "./bindings";
+import type { PoolSetupAdded, PoolSetupLeft, PoolSetupShown, PoolSetupStep } from "./bindings";
 import { PoolSetupTab } from "./PoolSetupTab";
 import { POOL_SETUP_STARTED } from "./poolSetupAsked";
-import { forgetPoolSetupStarts, openSetupOf, startAddingAPool, stopAddingAPool } from "./pools";
+import {
+  forgetPoolSetupStarts,
+  openSetupOf,
+  startAddingAPool,
+  startPoolSetupOn,
+  stopAddingAPool,
+} from "./pools";
 
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => undefined) }));
 
@@ -111,16 +117,22 @@ const NAMING: PoolSetupShown = {
 const UNFINISHED: PoolSetupShown = { ...NAMING, name: "builds" };
 
 /** The core as Pool setup's commands reach it: what it reads, and what Add does. */
-function core(start: PoolSetupShown, left: PoolSetupLeft | null = null) {
+function core(
+  start: PoolSetupShown,
+  left: PoolSetupLeft | null = null,
+  unpicked: string | null = null,
+) {
   let now = start;
   const calls: string[] = [];
-  const answer = (cmd: string) => {
+  const added: unknown[] = [];
+  const answer = (cmd: string, args: unknown) => {
     calls.push(cmd);
     if (cmd === "pool_setup") return now;
     if (cmd === "pool_setup_add") {
       // Add always starts a new pool, whatever setup was left unfinished (#9925).
       now = NEW;
-      return left;
+      added.push(args);
+      return { left, unpicked } satisfies PoolSetupAdded;
     }
     if (cmd === "pool_setup_pool") {
       now = FINISHED;
@@ -135,6 +147,8 @@ function core(start: PoolSetupShown, left: PoolSetupLeft | null = null) {
   };
   mockIPC(answer, { shouldMockEvents: true });
   return Object.assign(calls, {
+    /** What each Add was asked with. */
+    added,
     /** Add pressed in another window: the setup on file is started again, and each window told. */
     addedIn: async (window: string) => {
       now = NEW;
@@ -303,6 +317,31 @@ describe("Add says what it replaced (#9952)", () => {
     );
   });
 
+  it("says nothing in a Pool setup opened only after another window's Add", async () => {
+    const theCore = core(UNFINISHED, HALF_TYPED);
+    const { rerender } = render(<Window />);
+
+    await theCore.addedIn("window-2");
+    rerender(<Window open />);
+
+    await screen.findByRole("heading", { name: "Where should your chats run?" });
+    expect(screen.queryByText("Pool setup was started over in another window")).toBeNull();
+  });
+
+  it("says it no more once the tab it was said in is closed", async () => {
+    const theCore = core(UNFINISHED, HALF_TYPED);
+    const { rerender } = render(<Window open />);
+    await screen.findByRole("heading", { name: "Name your pool" });
+    await theCore.addedIn("window-2");
+    await saidUnder("Pool setup was started over in another window");
+
+    rerender(<Window />);
+    rerender(<Window open />);
+
+    await screen.findByRole("heading", { name: "Where should your chats run?" });
+    expect(screen.queryByText("Pool setup was started over in another window")).toBeNull();
+  });
+
   it("does not take its own Add for another window's", async () => {
     const theCore = core(NEW, HALF_TYPED);
     render(<Window open />);
@@ -311,5 +350,34 @@ describe("Add says what it replaced (#9952)", () => {
     await theCore.addedIn("main");
 
     expect(screen.queryByText("Pool setup was started over in another window")).toBeNull();
+  });
+});
+
+describe("Connect again, on the machine a pool's Docker context names now (#6268, #9952)", () => {
+  const prefill = { route: "ssh://me@build-box", context: "build-box" };
+
+  it("has Add keep the machine itself, so no window hears of the setup before it is whole", async () => {
+    const theCore = core(FINISHED);
+    render(<Window open />);
+    await screen.findByRole("heading", { name: "dev-box is ready" });
+
+    await act(() => startPoolSetupOn(prefill));
+
+    expect(theCore.added).toEqual([{ on: prefill }]);
+    expect(theCore).not.toContain("pool_setup_docker_context");
+    expect(theCore).not.toContain("pool_setup_machine");
+  });
+
+  it("starts the new setup all the same where the machine could not be kept, and says why", async () => {
+    core(FINISHED, null, "Your Docker has no context named build-box now.");
+    render(<Window open />);
+    await screen.findByRole("heading", { name: "dev-box is ready" });
+
+    const why = await act(() => startPoolSetupOn(prefill));
+
+    expect(why).toBe("Your Docker has no context named build-box now.");
+    expect(
+      await screen.findByRole("heading", { name: "Where should your chats run?" }),
+    ).toBeTruthy();
   });
 });

@@ -23,6 +23,7 @@ import {
   type PoolRemoval,
   type PoolRemoved,
   type PoolRow,
+  type PoolSetupAdded,
   type PoolSetupLeft,
   type PoolSetupPrefill,
   type PoolVersion,
@@ -167,13 +168,15 @@ export async function rereadPools() {
 let stopHearing: (() => void) | undefined;
 
 /** Hears a pool gain its proof, from any chat's start, and Add a pool in another window (#9952).
- *  That Add is kept to say though no Pool setup is drawn: its tab may be behind another one. */
+ *  That Add is said only where a Pool setup tab is open here ({@link usePoolSetupOpen}): it was
+ *  that tab's setup it replaced. */
 function hear() {
   const stops = [
     untilStopped(listen(POOL_TRIED, () => void rereadPools())),
     untilStopped(
       listen<{ window: string; left: PoolSetupLeft }>(POOL_SETUP_STARTED, ({ payload }) => {
-        if (payload.window !== thisWindow()) startedSetup({ ...payload.left, elsewhere: true });
+        if (payload.window === thisWindow()) return;
+        startedSetup(setupsOpen > 0 ? { ...payload.left, elsewhere: true } : undefined);
       }),
     ),
   ];
@@ -273,6 +276,25 @@ function startedSetup(left?: SetupLeft) {
   setStart({ count: setupStart.count + 1, left });
 }
 
+/** How many hold a Pool setup tab open in this window ({@link usePoolSetupOpen}). */
+let setupsOpen = 0;
+
+/**
+ * **Holds that a Pool setup tab is `open` in this window** (#9952), by the project whose tab it
+ * is, since a tab behind another is not drawn, and by the tab itself. Once none is, what was to
+ * be said of the setup replaced goes with it: a tab opened later was never on that setup.
+ */
+export function usePoolSetupOpen(open: boolean) {
+  useEffect(() => {
+    if (!open) return;
+    setupsOpen += 1;
+    return () => {
+      setupsOpen -= 1;
+      if (setupsOpen === 0 && setupStart.left) dismissSetupLeft();
+    };
+  }, [open]);
+}
+
 /** Dismisses what the tab says of the setup replaced; the setup it draws goes on. */
 export function dismissSetupLeft() {
   setStart({ count: setupStart.count });
@@ -280,9 +302,10 @@ export function dismissSetupLeft() {
 
 /** What this window's own Add says it replaced: nothing where its pool stays, since that pool's
  *  row in Pools offers its setup. */
-function dropped(said: Said<PoolSetupLeft | null>): SetupLeft | undefined {
-  if (said.status === "error" || said.data === null || said.data.pool !== null) return undefined;
-  return { ...said.data, elsewhere: false };
+function dropped(said: Said<PoolSetupAdded>): SetupLeft | undefined {
+  // A test's catch-all answers nothing.
+  const left = said.status === "ok" ? said.data?.left : undefined;
+  return left && left.pool === null ? { ...left, elsewhere: false } : undefined;
 }
 
 /** A new start, for a test or story that asked one: a tab open draws from its first read. */
@@ -306,7 +329,7 @@ export function usePoolSetupStart(): SetupStart {
  *  unfinished is never resumed here: its pool's row in Pools offers Finish setup, and the tab
  *  says one that had made no pool was dropped (#9952). */
 export async function startANewPoolSetup(): Promise<void> {
-  startedSetup(dropped(await caught(commands.poolSetupAdd())));
+  startedSetup(dropped(await caught(commands.poolSetupAdd(null))));
 }
 
 /**
@@ -324,14 +347,14 @@ export async function pickPoolSetupMachine(prefill: PoolSetupPrefill): Promise<s
 
 /**
  * **Connect again** (#6268, ADR 0123 §7): a new pool's setup on the machine a pool's Docker
- * context names now, its Connect step filled in. The pool it came from stays as it is.
+ * context names now, its Connect step filled in. The pool it came from stays as it is. Add keeps
+ * the machine itself, so another window hears of the new setup only once it is whole (#9952).
  */
 export async function startPoolSetupOn(prefill: PoolSetupPrefill): Promise<string | undefined> {
-  const started = await caught(commands.poolSetupAdd());
-  if (started.status === "error") return started.error;
-  const why = await pickPoolSetupMachine(prefill);
-  startedSetup(dropped(started));
-  return why;
+  const added = await caught(commands.poolSetupAdd(prefill));
+  if (added.status === "error") return added.error;
+  startedSetup(dropped(added));
+  return added.data?.unpicked ?? undefined;
 }
 
 /** **Pool `pool`'s own setup**, from its Open setup: each step as it stands, nothing redone. */
