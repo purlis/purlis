@@ -7,7 +7,12 @@ import { useLayoutEffect } from "react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { PlaneId } from "./bindings";
 import { emit } from "@tauri-apps/api/event";
-import { drawWhatIsInForce, forgetExtensionThemes, YOUR_THEME_CHOSEN } from "./Extensions";
+import {
+  drawWhatIsInForce,
+  forgetExtensionThemes,
+  THEME_FOLDERS_CHANGED,
+  YOUR_THEME_CHOSEN,
+} from "./Extensions";
 import { ask, putBack, showWhileOn } from "./theme/hoverPreview";
 import { PURLIS_LIGHT } from "./theme/handed.testkit";
 import {
@@ -113,6 +118,18 @@ describe("entering Settings", () => {
     mine = MINE_NEXT;
     // What the window you chose it in tells every window (`themeGallery.tsx`).
     await act(() => emit(YOUR_THEME_CHOSEN, { from: "another" }));
+    await answered();
+
+    window.rerender({ ...AT_WORK, settingsShows: true });
+
+    expect(inForce().name).toBe("mine next");
+  });
+
+  it("draws your theme as you saved it in its theme folder meanwhile", async () => {
+    const window = await atWork();
+    mine = MINE_NEXT;
+    // What the core tells the window at a save in any level's themes, yours too (`themewatch.rs`).
+    await act(() => emit(THEME_FOLDERS_CHANGED, { survey: false }));
     await answered();
 
     window.rerender({ ...AT_WORK, settingsShows: true });

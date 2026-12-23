@@ -792,6 +792,8 @@ function optionsRow(group: string, at: ThemeAt | null): LiveSetting {
             }
             setError(undefined);
             setSaid(done.data.length > 0 ? done.data : undefined);
+            // Your theme draws differently now, in every window (#10262).
+            if (at === null) yourThemeChosen();
             redraw(at);
           })
           .finally(() => setKeeping(false));

@@ -744,8 +744,9 @@ function followThemeFolders() {
   unfollowFolders = unfollow;
 }
 
-/** **You chose a theme of your own** (#10262): told to every window by the window it was chosen
- *  in, which the core tells nothing of a choice (`theme-choices.json` is no theme folder). */
+/** **You chose a theme of your own**, or an option of it (#10262): told to every window by the
+ *  window it was chosen in, which the core tells nothing of a choice (`theme-choices.json` is no
+ *  theme folder). */
 export const YOUR_THEME_CHOSEN = "your-theme-chosen";
 
 /** What {@link YOUR_THEME_CHOSEN} carries: the window it was chosen in. */

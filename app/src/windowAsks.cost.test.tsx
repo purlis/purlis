@@ -144,7 +144,7 @@ type Measured = {
  * older sandbox's two reads, were one ask already. Its store is what holds them there: with a key
  * of each reader's own, a focus asks `sandbox_state` five times.
  *
- * - **Listeners:** 75, one for each of 75 events: the window's one listener per event
+ * - **Listeners:** 82, one for each of 82 events: the window's one listener per event
  *   (`here.ts`, W1). `your-theme-chosen` (#10262) re-reads your theme when another window
  *   chooses it. Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
  *   `asks-changed` 5, and two events once for each chat open and once more (51 each at 50
