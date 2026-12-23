@@ -1670,9 +1670,9 @@ fn codex_hooks_are_armed_on_this_session_by_its_own_flag() {
             "{key} does not run purlis's own binary with its word"
         );
         // Codex's default is 600 seconds. A hook that somehow hung must not be able to
-        // hold a turn open behind it for ten minutes.
+        // hold a turn open behind it for ten minutes: 15 is what a hook that is no guard has (#10297).
         assert!(
-            hook["timeout"].as_integer().is_some_and(|t| t <= 10),
+            hook["timeout"].as_integer().is_some_and(|t| t <= 15),
             "{key}"
         );
     }
