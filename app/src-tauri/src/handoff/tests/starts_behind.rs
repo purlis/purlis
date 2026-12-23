@@ -236,7 +236,10 @@ fn a_start_a_restart_cuts_off_is_told_to_its_chat_as_lost() {
 
     assert_eq!(lost.len(), 1, "{lost:?}");
     let (chat, lost) = lost.into_iter().next().unwrap();
-    assert_eq!((chat, lost.task.as_str()), (slow.steward, "check the queue"));
+    assert_eq!(
+        (chat, lost.task.as_str()),
+        (slow.steward, "check the queue")
+    );
     assert_eq!(lost.said(), "it was starting");
     crate::handoff::tell_lost(&slow.held, chat, lost.task.clone(), &lost.said());
     assert_eq!(slow.last_word().answered, Some(Told::Lost));
@@ -263,7 +266,10 @@ fn a_start_its_askers_stop_refuses_after_its_answer_is_no_failed_task() {
     slow.host.lets_announced_go();
     eventually(|| (!record.exists()).then_some(())).expect("the start is over");
 
-    assert!(slow.held.chats().shown_name(task).is_none(), "it runs nothing");
+    assert!(
+        slow.held.chats().shown_name(task).is_none(),
+        "it runs nothing"
+    );
     assert_eq!(slow.folders(), Vec::<PathBuf>::new(), "its folder is gone");
     let records = dispatch_records(&slow.held);
     assert!(
