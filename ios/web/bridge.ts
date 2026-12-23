@@ -28,11 +28,8 @@ interface Handler {
 }
 
 function handler(): Handler | undefined {
-  const kit = (
-    globalThis as {
-      webkit?: { messageHandlers?: Record<string, Handler | undefined> };
-    }
-  ).webkit;
+  const kit = (globalThis as { webkit?: { messageHandlers?: Record<string, Handler | undefined> } })
+    .webkit;
   return kit?.messageHandlers?.purlis;
 }
 
@@ -175,9 +172,7 @@ export const link: Link = {
       if (watch !== undefined) ask({ ask: "screen_unwatch", watch }).catch(() => undefined);
     };
     const follow = async () => {
-      const begun = (await ask({ ask: "screen_watch", chat })) as {
-        watch: number;
-      };
+      const begun = (await ask({ ask: "screen_watch", chat })) as { watch: number };
       watch = begun.watch;
       // Left while it was asked for: the watch it made is let go of.
       if (left) return unwatch();

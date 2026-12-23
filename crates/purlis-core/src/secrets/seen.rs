@@ -400,7 +400,11 @@ mod tests {
             generation: 0,
         };
         alone.remember(None, "a value no key could digest");
-        assert_eq!(alone.pieces_in(None, "any words"), [0..9]);
+        let whole = 0..9;
+        assert_eq!(
+            alone.pieces_in(None, "any words"),
+            std::slice::from_ref(&whole)
+        );
         assert!(alone.pieces_in(None, "").is_empty());
     }
 
