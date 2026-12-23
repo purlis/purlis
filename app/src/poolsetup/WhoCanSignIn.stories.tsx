@@ -16,11 +16,11 @@ import { WhoCanSignIn } from "./WhoCanSignIn";
 /** The question as the window holds it: the answer is kept on Save. */
 function Held({
   owned: first,
-  onARow,
+  inSettings,
   over = "ssh",
 }: {
   owned: boolean;
-  onARow?: boolean;
+  inSettings?: boolean;
   over?: "ssh" | "tls";
 }) {
   const [owned, setOwned] = useState(first);
@@ -33,8 +33,8 @@ function Held({
         setOwned(to);
         return Promise.resolve();
       }}
-      forgetsLoginsOf={onARow === true ? "builds" : undefined}
-      onARow={onARow}
+      forgetsLoginsOf={inSettings === true ? "builds" : undefined}
+      inSettings={inSettings}
     />
   );
 }
@@ -85,9 +85,9 @@ export const OnlyYou: Story = {
   },
 };
 
-/** Taking the mark back on the pool's row asks first, since it forgets the pool's logins. */
+/** Taking the mark back in the pool's Settings asks first, since it forgets the pool's logins. */
 export const TakingItBackAsks: Story = {
-  args: { owned: true, onARow: true },
+  args: { owned: true, inSettings: true },
   play: async ({ canvasElement, userEvent }) => {
     const canvas = within(canvasElement);
     canvas.getByRole("radio", { name: "Only me, and people I trust with my logins" }).focus();
@@ -108,15 +108,17 @@ export const OverTls: Story = {
   },
 };
 
-/** On the pool's row in Settings › Pools, under no step's heading. */
+/** Among a pool's settings in Settings › Pools, a group of them under its own heading. */
 export const OnThePoolsRow: Story = {
-  args: { owned: false, onARow: true },
+  args: { owned: false, inSettings: true },
   play: async ({ canvasElement, userEvent }) => {
     const canvas = within(canvasElement);
     await expect(
       canvas.getByRole("radiogroup", { name: "Who can sign in to build-box?" }),
     ).toBeVisible();
-    await expect(canvas.queryByRole("heading")).toBeNull();
+    await expect(
+      canvas.getByRole("heading", { level: 4, name: "Who can sign in to build-box?" }),
+    ).toBeVisible();
     canvas.getByRole("radio", { name: /Others might, or I.m not sure/ }).focus();
     await userEvent.keyboard("{ArrowDown}");
     await expect(

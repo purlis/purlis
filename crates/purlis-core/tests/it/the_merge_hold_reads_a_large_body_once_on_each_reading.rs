@@ -11,8 +11,9 @@
 //! which asks the hold of every line a chat sends, ran out of its time on it in CI.
 //!
 //! So the hold is held to the floor's own reading: a line and its line with the defaults taken,
-//! each read through the floor once on each of its readings: for a commit message, eight
-//! readings afresh where sixteen were read before. That is counted, not timed
+//! each read through the floor once on each of its readings: for a commit message, twelve
+//! readings afresh, where reading each again on every reading of the hold would be far more.
+//! That is counted, not timed
 //! (`purlis_core::floorguard::floor_readings_afresh`), so how fast the runner is and how loaded
 //! it is do not move it (#10136). The time the hold takes against the floor's own reading is
 //! kept as a smoke check only: about twice it, and never the four times it cost when each
@@ -83,10 +84,11 @@ const READINGS_OF_THE_FLOOR: u32 = 3;
 
 /// How many times one hold reads an ordinary large body through the floor afresh, in each of
 /// [`shapes`]: each line the hold reads, the line as written and its line with the defaults
-/// taken, once on each reading that differs. A request body fed to `gh` is read four times,
-/// where reading each again on every reading of the hold made it six; a commit message in a
-/// substitution eight times, where it was sixteen.
-const FLOOR_READINGS_OF_A_HOLD: [usize; 2] = [4, 8];
+/// taken, once on each reading that differs. That is three readings of a `#`: as placed, as
+/// before #9791, and as text where it is in doubt (#9844), as `(see #917)` is in a piece of this
+/// body that a quote cuts short. A request body fed to `gh` is read six times, and a commit
+/// message in a substitution twelve, each also with its comments read.
+const FLOOR_READINGS_OF_A_HOLD: [usize; 2] = [6, 12];
 
 #[test]
 fn the_hold_reads_an_ordinary_large_body_through_the_floor_once_on_each_reading() {

@@ -1226,10 +1226,10 @@ key refuses.
 
 - **Format:** written since #9928. JSON: `{"version": 1, "waiting": [{"chat", "task", "pool",
   "starting"}]}`, one entry per dispatch held for the person's Approve (a dispatch heard from a
-  pool's runner, or one that names a place to run) or whose start the person approved and is
-  under way: the asking chat's lasting id (ADR 0066), the task's name as purlis's words give it,
-  the pool it would start on or the asking chat runs on (`null` where none is named), and
-  whether it was starting. Written whole each time what waits changes, 0600 through a temp
+  pool's runner, or one that names a place to run) or whose start is under way with its command
+  answered already (one the person approved, or one that goes on behind its answer, #10245): the
+  asking chat's lasting id (ADR 0066), the task's name as purlis's words give it, the pool it would start
+  on or the asking chat runs on (`null` where none is named), and whether it was starting. Written whole each time what waits changes, 0600 through a temp
   file of its own beside it, and removed when none waits. **No brief, no fact a start reads**: the dispatches
   themselves stay in the app's memory.
 - **Status:** **internal** — only the app reads it. At the next launch, once the project's chats
@@ -6086,7 +6086,8 @@ line carries): `--env NAME=<key>`, `--file ENVVAR=<key>` (0600 temp file, prefix
   refusing on any `0o077` bit; a file of the wrong length is regenerated
   (`charter/secrets/fingerprint.py:94`, `:111`). purlis (#434) replaces the key whole
   (temp beside, created 0600 and read back, fsync, rename) and refuses a key that is a
-  symlink; a crash mid-write leaves the old file.
+  symlink; a crash mid-write leaves the old file. The first key is put in place only where
+  there is none, and a process that finds one there uses it (#10245).
 - **Fingerprint format on output:** `fp:` + first 12 hex chars of
   `HMAC-SHA256(key, value.encode("utf-8"))` (`charter/secrets/fingerprint.py:134`). The
   masked line is `<size band> · fp:<12 hex>`, or just the band when no key can be made

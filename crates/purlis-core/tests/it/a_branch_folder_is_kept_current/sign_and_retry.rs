@@ -9,7 +9,7 @@
 //! GitHub's words for it, as a ruleset's *Require signed commits* does.
 
 use super::*;
-use purlis_core::commitsign::{self, Signer};
+use purlis_core::commitsign;
 use purlis_core::signingsetup::retry;
 
 /// The forge's hook: every new commit pushed must carry a signature, or the push is refused in
@@ -100,7 +100,7 @@ fn a_push_refused_for_unsigned_commits_is_told_apart_and_sign_and_retry_sends_it
     let waiting = retry::waiting(&w.plane);
     assert_eq!(waiting.len(), 1);
 
-    let signer = Signer::generate().unwrap();
+    let signer = known_signer();
     let mut lines = Vec::new();
     let retried = brokered(|| {
         retry::sign_and_retry(

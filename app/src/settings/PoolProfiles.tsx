@@ -9,6 +9,7 @@ import {
   askProfiles,
   removeProfileFromPool,
   signProfileOutOfPool,
+  useKept,
   usePools,
 } from "../pools";
 import { OfferToRaise } from "../RaiseLimit";
@@ -93,10 +94,18 @@ function Profiles({ pool, plane }: { pool: string; plane: string | undefined }) 
   const failed = held?.failed.get(pool);
   // The profile whose Remove was pressed, asked about before it goes; and what a change said.
   const [removing, setRemoving] = useState<string | undefined>(undefined);
-  const [said, setSaid] = useState<string | undefined>(undefined);
+  const [said, setSaid] = useKept<string | undefined>(pool, "profiles.said", undefined);
   // The profile whose Sign out was pressed, asked about first, then running; and what it said.
-  const [out, setOut] = useState<{ name: string; running: boolean }>();
-  const [outSaid, setOutSaid] = useState<{ text: string; trouble: boolean }>();
+  const [out, setOut] = useKept<{ name: string; running: boolean } | undefined>(
+    pool,
+    "profiles.out",
+    undefined,
+  );
+  const [outSaid, setOutSaid] = useKept<{ text: string; trouble: boolean } | undefined>(
+    pool,
+    "profiles.outSaid",
+    undefined,
+  );
   useEffect(() => {
     if (asked === undefined) void askProfiles(pool, plane);
   }, [pool, plane, asked]);
@@ -126,7 +135,7 @@ function Profiles({ pool, plane }: { pool: string; plane: string | undefined }) 
   }
   const again = (
     <Button size="sm" onPress={() => void askProfiles(pool, plane)}>
-      Ask again
+      Check sign-ins again
     </Button>
   );
   if (!("kept" in rows)) {

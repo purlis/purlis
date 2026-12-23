@@ -779,13 +779,28 @@ pub fn identity_note(vault: &registry::Vault) -> String {
 /// length would otherwise BE the key, and no new key is written there either. A key of the
 /// wrong length is made again, never used short. A new key is replaced whole, `0600` before a
 /// byte of it lands (#434), so a crash leaves the old key rather than a short one.
+///
+/// **One thread of this process makes a key at a time**, and looks again first (#10245): two that
+/// each found none would each make one, and what the first sealed would never check against the
+/// key that stayed. Between processes the first key written stays (`make_key`).
 pub fn key_file(trust: &Path, path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
-    match crate::contain::read_no_link(trust, path) {
-        Ok(existing) if existing.len() == len => return Ok(existing),
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if let Some(key) = key_there(trust, path, len)? {
+        return Ok(key);
     }
+    let _one_at_a_time = MAKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(key) = key_there(trust, path, len)? {
+        return Ok(key);
+    }
+    make_key(trust, path, len)
+}
+
+/// Makes [`key_file`]'s key, or answers the one another process made first: a new key is only
+/// ever put where there is none ([`crate::rewrite::create_new`]), and only one of the wrong
+/// length is replaced.
+fn make_key(trust: &Path, path: &Path, len: usize) -> std::io::Result<Vec<u8>> {
     let parent = path
         .parent()
         .ok_or_else(|| std::io::Error::other("a key file has a directory"))?;
@@ -803,8 +818,24 @@ pub fn key_file(trust: &Path, path: &Path, len: usize) -> std::io::Result<Vec<u8
         );
     }
     key.truncate(len);
-    crate::rewrite::replace(trust, path, &key, crate::rewrite::Mode::Secret)?;
+    let secret = crate::rewrite::Mode::Secret;
+    if crate::rewrite::create_new(trust, path, &key, secret)? {
+        return Ok(key);
+    }
+    if let Some(first) = key_there(trust, path, len)? {
+        return Ok(first);
+    }
+    crate::rewrite::replace(trust, path, &key, secret)?;
     Ok(key)
+}
+
+/// The key of `len` bytes [`key_file`] finds at `path`, or none where there is none of that length.
+fn key_there(trust: &Path, path: &Path, len: usize) -> std::io::Result<Option<Vec<u8>>> {
+    match crate::contain::read_no_link(trust, path) {
+        Ok(existing) => Ok((existing.len() == len).then_some(existing)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Create `dir` and every missing level above it at 0700 — `base.make_private_dir`. A

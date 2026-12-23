@@ -197,6 +197,19 @@ struct Inner {
     refused_moves: Vec<(u32, StartChoice)>,
     /// The pools the person let a chat's dispatches run on, while the chat runs (#9677).
     chat_pools: Vec<ChatPool>,
+    /// The starts that go on behind their command's answer (#10245).
+    behind: Vec<Behind>,
+}
+
+/// **A start that goes on behind its command's answer** (`crate::handoff`, #10245): nothing to
+/// answer in the window, and in the project's record, so a restart tells its chat it was lost.
+#[derive(Debug, Clone)]
+struct Behind {
+    id: u32,
+    /// The asking chat, by its number now.
+    session: u32,
+    task: String,
+    pool: Option<String>,
 }
 
 /// **A pool a chat's dispatches may run on** (#9677), while the chat runs.
@@ -475,6 +488,27 @@ impl RunnerDispatches {
         lost
     }
 
+    /// **The start of `wanted`, on `pool` where it runs on one, goes on behind its command's
+    /// answer** (#10245): in the project's record until [`Self::start_over`] is given the id
+    /// answered here.
+    pub(crate) fn starts_behind(&self, wanted: &Wanted, pool: Option<String>) -> u32 {
+        let mut inner = self.lock();
+        inner.next = inner.next.wrapping_add(1).max(1);
+        let id = inner.next;
+        inner.behind.push(Behind {
+            id,
+            session: wanted.chat,
+            task: wanted.shown().unwrap_or_default(),
+            pool,
+        });
+        id
+    }
+
+    /// The start [`Self::starts_behind`] answered `id` for is over, and its chat was told.
+    pub(crate) fn start_over(&self, id: u32) {
+        self.lock().behind.retain(|one| one.id != id);
+    }
+
     /// Every dispatch held, oldest first.
     pub fn every(&self) -> Vec<HeldDispatch> {
         self.lock().held.clone()
@@ -531,6 +565,11 @@ impl RunnerDispatches {
     /// doesn't ask them again.
     pub fn followed(&self, session: u32, started: u32) {
         let mut inner = self.lock();
+        for one in &mut inner.behind {
+            if one.session == session {
+                one.session = started;
+            }
+        }
         let carried: Vec<StartChoice> = inner
             .refused_moves
             .iter()
@@ -568,6 +607,7 @@ impl RunnerDispatches {
     pub fn forget(&self, session: u32) -> Vec<String> {
         let mut inner = self.lock();
         inner.held.retain(|one| one.session != session);
+        inner.behind.retain(|one| one.session != session);
         inner.refused_moves.retain(|(chat, _)| *chat != session);
         let (gone, kept): (Vec<ChatPool>, Vec<ChatPool>) = std::mem::take(&mut inner.chat_pools)
             .into_iter()
@@ -631,6 +671,12 @@ impl Drop for Locked<'_> {
                     one.starting.is_some(),
                 )
             })
+            .chain(
+                self.inner
+                    .behind
+                    .iter()
+                    .map(|one| (one.session, one.task.clone(), one.pool.clone(), true)),
+            )
             .collect();
         record.keep(&now);
     }
@@ -1329,7 +1375,9 @@ fn started(
         let watch = watched(held, &one.wanted, start);
         // Its limits kept as data, so a stop names the one change that lets it start (#9928).
         let (said, _) = purlis_core::poollimits::attempt(|| {
-            crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+            crate::hostedsessions::waits_on_a_busy_runner(|| {
+                crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+            })
         });
         (said, watch.is_none_or(crate::startnotes::Watch::finished))
     };
@@ -1374,7 +1422,7 @@ fn watched(
 
 /// **The pool `wanted` starts on**, where it starts on one: the one it names, else where its
 /// workspace's levels put its chats. `None` for this machine, or levels that can't be read.
-fn starts_on(held: &Held, wanted: &crate::handoff::Wanted) -> Option<String> {
+pub(crate) fn starts_on(held: &Held, wanted: &crate::handoff::Wanted) -> Option<String> {
     match &wanted.runs_on {
         Some(StartChoice::Pool(pool)) => return Some(pool.clone()),
         Some(StartChoice::ThisMachine) => return None,
