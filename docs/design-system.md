@@ -1884,6 +1884,7 @@ goes to the smaller), and a px literal may become a rem token. Three more rules 
   `calc(var(--size-control) * 2.75)`), and the status bar's room for the Notices dot before the
   bell (`.status-notices`'s `padding-inline-start`, `max(0px, calc(20px - var(--space-3) -
   0.2em))`, #5889): a dot whose 24px target is px, placed against a bell the text size places.
+  The phone's tab bar words, fixed at 10px (#10128), pass there the same way.
   The same expression anywhere else is a literal.
 - **An offset snaps as a margin does** (#2450): a `top`, `left` or `inset-inline-end` takes the
   nearest spacing token, as the pane's corners and the activity bar's count do.
@@ -2003,7 +2004,9 @@ view wears one.
 3. **Nothing is under the words' floor.** 11px (`--font-size-xs`) is it: `0.72rem` and
    `0.65rem` become it, and a snap never lands under it. The one step below, `--font-size-2xs`
    (10px, the operator, 2026-10-17), is for a tight secondary label only: the Chats view's and the
-   Inbox's scope switch (`.ui-levels-small`).
+   Inbox's scope switch (`.ui-levels-small`). A phone's tab bar is the one place off the scale:
+   its words are 10px at every text size, as iOS's are (#10128; `FIXED` in
+   `app/src/type.guard.test.ts`).
 4. **One colour for a word that says something is wrong:** `danger.text`. `state.failed` is a
    state's mark, not a word's colour.
 5. **Three weights.** Regular 400, medium 500 and strong 600, and no fourth.

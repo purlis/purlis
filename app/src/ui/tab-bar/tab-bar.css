@@ -7,8 +7,10 @@
    kept clear of the safe area under them. A member of the tabs family by what it does, in a
    folder of its own so the session strip's guards (`tabs.guard.test.ts`) keep reading `tabs.css`
    as the strip's alone.
-   Each tab is its icon over its words; the chosen one's are in the accent. A state changes a
-   colour only, so choosing a tab moves none, and a press is shown where a hover is not.
+   Each place is its icon over its words, in a capsule; the chosen one's is filled, its icon and
+   words in the accent. A state changes a colour only, so choosing a tab moves none, and a press
+   is shown where a hover is not. **The bar does not grow with the text**, as iOS's does not: 49
+   px, and words of 10.
    --------------------------------------------------------------------------------------------- */
 
 /* The home indicator's room under the bar, 0 where there is none. */
@@ -16,39 +18,47 @@
   --tab-bar-safe-area: env(safe-area-inset-bottom, 0px);
 }
 
-/* The bar: its places sharing the whole of it, edge to edge. It has no room of its own, so a
-   pressed tab leaves none of the bar around it (#10128). */
+/* The bar: its places sharing its whole width, over the home indicator's room, which is the
+   bar's own and stays empty: no tab reaches into it, so none fills it (#10128). */
 [data-scope="tab-bar"][data-part="bar"] {
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
   flex: none;
+  padding-block-end: var(--tab-bar-safe-area);
   border-block-start: 1px solid var(--border-subtle);
   background-color: var(--surface-raised);
 }
 
-/* **A tab**: 49 tall over the home indicator's safe area, which it keeps clear of its icon and
-   words and fills with its own ground: a press reaches the screen's edge. A finger's target
-   each way. */
-[data-scope="tab-bar"][data-part="tab"] {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  box-sizing: border-box;
-  min-block-size: calc(max(49px, var(--size-control)) + var(--tab-bar-safe-area));
+/* **A place**: what a finger presses, its whole share of the bar's 49 px. It draws nothing. */
+[data-scope="tab-bar"][data-part="place"] {
+  display: grid;
+  place-items: center;
+  block-size: 49px;
   min-inline-size: 44px;
-  padding-block: var(--space-1) calc(var(--space-1) + var(--tab-bar-safe-area));
-  color: var(--text-secondary);
   text-decoration: none;
   cursor: pointer;
   outline: none;
   -webkit-tap-highlight-color: transparent;
 }
 
+/* **A tab**: the capsule about its icon and words, inside the 49 px, which a state fills. */
+[data-scope="tab-bar"][data-part="tab"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  box-sizing: border-box;
+  block-size: 42px;
+  min-inline-size: 64px;
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+}
+
 [data-scope="tab-bar"][data-part="tab"][data-selected] {
   color: var(--accent-text);
+  background-color: var(--accent-surface);
 }
 
 [data-scope="tab-bar"][data-part="tab"][data-pressed] {
@@ -71,9 +81,10 @@
   block-size: 26px;
 }
 
-/* **The words**: the words' floor, one line, never wrapped. */
+/* **The words**: 10 px at every text size, iOS's own, which the type guard holds to this one
+   rule (`FIXED`); one line, never wrapped. */
 [data-scope="tab-bar"][data-part="label"] {
-  font-size: var(--font-size-xs);
+  font-size: 10px;
   font-weight: var(--font-weight-medium);
   line-height: 1;
   white-space: nowrap;

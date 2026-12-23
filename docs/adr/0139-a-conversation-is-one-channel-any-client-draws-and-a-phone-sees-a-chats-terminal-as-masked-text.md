@@ -18,6 +18,8 @@ an iPhone). It leans on
 (three levels) and [ADR 0076](0076-a-run-moves-only-by-a-named-cause-and-a-chats-state-is-read-from-its-runs.md)
 (nothing parses harness output). Nothing here changes code.
 
+Amendments are files of their own, in [`0139/`](0139/).
+
 ## What was ruled
 
 The operator ruled on 2026-12-22, before this record was written:

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use futures::{SinkExt as _, StreamExt as _};
 use purlis_client_protocol::{
     Acted, CONVERSATION, Cursor, FromClient, FromHome, MAGIC, MOST_CLIENT_FRAME_BYTES, Moved,
-    READS, Reading, Reads, VERSION,
+    READS, Reading, Reads, SCREEN, ScreenShown, VERSION,
 };
 use purlis_session_protocol::hostlink::Heard;
 use purlis_session_protocol::version::{self, Refused, Speaks, Version};
@@ -29,7 +29,7 @@ use tokio::task::JoinSet;
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
 
 use super::{Linked, Phones};
-use crate::hosting::Hosting;
+use crate::hosting::{Hosting, Watching};
 use crate::recording::PhoneEvent;
 
 /// How long after an ask is sent to a phone an Allow of it does nothing: the window's own settle
@@ -72,6 +72,10 @@ impl Default for Pace {
 
 /// The most actions of one link at work at once: past it no more is read of the link.
 const MOST_AT_WORK: usize = 8;
+
+/// Why a phone that looked at too many screens reads no more of them yet.
+const LOOKED_ENOUGH: &str = "this phone has looked at too many screens in a minute: wait a moment, \
+                             and try again";
 
 /// The most bytes one frame to a phone is: above the most the host holds of every project's asks,
 /// and its chats.
@@ -123,6 +127,35 @@ async fn seen(hosting: &Hosting, device: &str, came: bool) {
     .await;
 }
 
+/// **The one screen a link watches** (#9918): the id the phone gave it, how many it was sent, and
+/// the watch, which ends as this is dropped.
+struct Watched {
+    id: u64,
+    sent: u64,
+    watching: Watching,
+}
+
+/// The next screen of what `watched` watches, and never where nothing is watched.
+async fn next_screen(watched: Option<&Watched>) -> ScreenShown {
+    match watched {
+        Some(watched) => watched.watching.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Notes that `device` watches the chat `chat` in its run `run`, off the runtime.
+async fn a_watch_is_recorded(hosting: &Hosting, device: &str, chat: String, run: String) {
+    let (hosting, device) = (hosting.clone(), device.to_owned());
+    let _ = tokio::task::spawn_blocking(move || {
+        hosting.recorded(&PhoneEvent::Watched {
+            device: &device,
+            chat: &chat,
+            run: &run,
+        });
+    })
+    .await;
+}
+
 /// What a link that follows was last sent.
 struct Following {
     revision: u64,
@@ -157,6 +190,7 @@ where
     let mut following: Option<Following> = None;
     let mut shown: HashMap<String, Instant> = HashMap::new();
     let mut at_work: JoinSet<FromHome> = JoinSet::new();
+    let mut watched: Option<Watched> = None;
     let mut woken = hosting.asks_woken();
     let mut look = tokio::time::interval(LOOKED_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -212,6 +246,9 @@ where
                     }
                     Ok(FromClient::Read { id, read }) => {
                         let (hosting, device) = (hosting.clone(), device.to_owned());
+                        let looked_enough = minor >= SCREEN.1
+                            && read.what == Reads::History
+                            && !phones.may_look(&device);
                         at_work.spawn(async move {
                             let read = if minor < READS.1 {
                                 Reading::Refused {
@@ -221,11 +258,42 @@ where
                                 Reading::Refused {
                                     why: "a conversation needs client protocol 1.5".to_owned(),
                                 }
+                            } else if minor < SCREEN.1 && read.what == Reads::History {
+                                Reading::Refused {
+                                    why: "a screen's history needs client protocol 1.6".to_owned(),
+                                }
+                            } else if looked_enough {
+                                Reading::Refused { why: LOOKED_ENOUGH.to_owned() }
                             } else {
                                 hosting.read_for_a_phone(&device, read).await
                             };
                             FromHome::ReadAnswer { id, read: Box::new(read) }
                         });
+                    }
+                    // A phone before 1.6 knows no such frame, and is sent no screen.
+                    Ok(FromClient::Watch { .. } | FromClient::Unwatch { .. })
+                        if minor < SCREEN.1 => {}
+                    Ok(FromClient::Watch { id, chat, run }) => {
+                        // The first ends before the second begins: a phone watches one.
+                        drop(watched.take());
+                        if !phones.may_look(device) {
+                            let frame = FromHome::Screen {
+                                id,
+                                n: 1,
+                                at: hosting.phones_clock(),
+                                screen: Box::new(ScreenShown::OpenOnYourComputer {}),
+                            };
+                            write(&mut io, &frame, within).await?;
+                            continue;
+                        }
+                        let watching = hosting.watch_for_a_phone(device, &chat, &run);
+                        if watching.is_shown() {
+                            a_watch_is_recorded(hosting, device, chat, run).await;
+                        }
+                        watched = Some(Watched { id, sent: 0, watching });
+                    }
+                    Ok(FromClient::Unwatch { id }) => {
+                        watched = watched.take().filter(|one| one.id != id);
                     }
                     Err(why) => return Err(Refused::Malformed(why.to_string())),
                 }
@@ -233,6 +301,22 @@ where
             Some(done) = at_work.join_next() => {
                 if let Some(acted) = done.ok().and_then(|acted| acted.known_at(minor)) {
                     write(&mut io, &acted, within).await?;
+                }
+            }
+            screen = next_screen(watched.as_ref()), if watched.is_some() => {
+                let over = matches!(screen, ScreenShown::Gone {});
+                if let Some(one) = watched.as_mut() {
+                    one.sent += 1;
+                    let frame = FromHome::Screen {
+                        id: one.id,
+                        n: one.sent,
+                        at: hosting.phones_clock(),
+                        screen: Box::new(screen),
+                    };
+                    write(&mut io, &frame, within).await?;
+                }
+                if over {
+                    watched = None;
                 }
             }
             _ = woken.changed(), if following.is_some() => {
@@ -381,7 +465,7 @@ where
                     shown.insert(ask.digest.clone(), at);
                 }
             }
-            FromHome::Acted { .. } | FromHome::ReadAnswer { .. } => {}
+            FromHome::Acted { .. } | FromHome::ReadAnswer { .. } | FromHome::Screen { .. } => {}
         }
     }
     Ok(Following {

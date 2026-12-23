@@ -25,6 +25,10 @@
 //! is drawn with each value found in it replaced, so a value the person revealed, copied or
 //! stored in this process is not shown back in what a chat asks to run.
 //!
+//! **A part of a value is known too** ([`pieces_in`], ADR 0139 §2): of each value of [`PIECE`]
+//! bytes or more, a digest of each run of that many of its bytes is kept beside its own, under
+//! the same key and in memory only. A terminal draws a value in parts, and cuts one at an edge.
+//!
 //! **A value shorter than [`SHORTEST`] is not remembered**: three characters or fewer is an
 //! ordinary word as often as a secret, and every message holding it would be left out.
 
@@ -38,11 +42,16 @@ use sha2::Sha256;
 /// The shortest value remembered, in bytes.
 pub const SHORTEST: usize = 4;
 
+/// How many bytes of a value are enough to be a part of it ([`pieces_in`]).
+pub const PIECE: usize = 8;
+
 pub(super) type Digest = [u8; 32];
 
 /// What the process remembers: the digests of the values it read, by their length in bytes.
 struct Seen {
     by_length: BTreeMap<usize, BTreeSet<Digest>>,
+    /// The digest of each run of [`PIECE`] bytes of each value that has one.
+    pieces: BTreeSet<Digest>,
     /// A value was read and could not be remembered: every text is then said to hold one.
     blind: bool,
     /// How many times what is remembered has changed ([`generation`]).
@@ -51,6 +60,7 @@ struct Seen {
 
 static SEEN: Mutex<Seen> = Mutex::new(Seen {
     by_length: BTreeMap::new(),
+    pieces: BTreeSet::new(),
     blind: false,
     generation: 0,
 });
@@ -98,7 +108,48 @@ impl Seen {
             if changed {
                 self.generation = self.generation.wrapping_add(1);
             }
+            if let (true, Some(keyed)) = (changed, keyed) {
+                self.remember_pieces(keyed, one);
+            }
         }
+    }
+
+    /// Keeps each run of [`PIECE`] bytes of `value`, as written and as a screen's text is
+    /// searched ([`super::forphone::squeezed`]), where a value of several lines has no line ends.
+    /// A run of one byte over and over is left out: it is a rule or a gap, and no part of a
+    /// value a reader could tell.
+    fn remember_pieces(&mut self, keyed: &Hmac<Sha256>, value: &str) {
+        let squeezed = zeroize::Zeroizing::new(super::forphone::squeezed(value).0);
+        for one in [value, squeezed.as_str()] {
+            self.pieces.extend(
+                one.as_bytes()
+                    .windows(PIECE)
+                    .filter(|run| run.iter().any(|byte| *byte != run[0]))
+                    .map(|run| digest(keyed, run)),
+            );
+        }
+    }
+
+    /// Where in `text` a part of a remembered value stands ([`pieces_in`]).
+    fn pieces_in(&self, keyed: Option<&Hmac<Sha256>>, text: &str) -> Vec<Range<usize>> {
+        let whole = || std::iter::once(0..text.len()).filter(|all| !all.is_empty());
+        if self.blind {
+            return whole().collect();
+        }
+        if self.pieces.is_empty() {
+            return Vec::new();
+        }
+        let Some(keyed) = keyed else {
+            return whole().collect();
+        };
+        let found = text
+            .as_bytes()
+            .windows(PIECE)
+            .enumerate()
+            .filter(|(_, run)| self.pieces.contains(&digest(keyed, run)))
+            .map(|(at, _)| at..at + PIECE)
+            .collect();
+        joined(found, text)
     }
 
     /// Whether `text` holds a remembered value; true for every text once blind, or where a
@@ -247,6 +298,13 @@ pub fn found_in(text: &str) -> Vec<Range<usize>> {
     seen().found_in(keyed(), text)
 }
 
+/// **Where in `text` [`PIECE`] bytes or more of a value [`remember`] was given stand together**,
+/// as [`found_in`] says where a whole one does: for a caller that shows a text a value may be
+/// drawn in only in part. The whole of a text once a value could not be remembered.
+pub fn pieces_in(text: &str) -> Vec<Range<usize>> {
+    seen().pieces_in(keyed(), text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +367,48 @@ mod tests {
     }
 
     #[test]
+    fn eight_bytes_of_a_value_are_a_part_of_it_and_seven_are_not() {
+        remember("Kx9-part-vault-Qw7z2");
+        let text = "ends in vault-Qw7z2";
+        assert!(!holds(text), "the value is not there whole");
+        let found = pieces_in(text);
+        assert_eq!(found.len(), 1);
+        assert_eq!(&text[found[0].clone()], "vault-Qw7z2");
+        assert!(pieces_in("starts Kx9-par").is_empty());
+        assert!(pieces_in("starts Kx9-part").len() == 1);
+    }
+
+    #[test]
+    fn a_part_of_a_value_of_several_lines_is_found_over_its_line_end() {
+        remember("first-Hq3\n  second-Vb8-line");
+        assert_eq!(pieces_in("Hq3second").len(), 1);
+    }
+
+    #[test]
+    fn a_run_of_one_byte_is_no_part_of_a_value() {
+        remember("Zt4----------------Zt5-ruled");
+        assert!(pieces_in("----------------").is_empty());
+        assert_eq!(pieces_in("Zt4-----").len(), 1);
+    }
+
+    #[test]
+    fn with_no_key_every_text_holds_a_part_of_a_value() {
+        let mut alone = Seen {
+            by_length: BTreeMap::new(),
+            pieces: BTreeSet::new(),
+            blind: false,
+            generation: 0,
+        };
+        alone.remember(None, "a value no key could digest");
+        let whole = 0..9;
+        assert_eq!(
+            alone.pieces_in(None, "any words"),
+            std::slice::from_ref(&whole)
+        );
+        assert!(alone.pieces_in(None, "").is_empty());
+    }
+
+    #[test]
     fn remembering_a_new_value_moves_the_generation_and_the_longest_counts_it() {
         let before = generation();
         let value = format!("{}-{}", "generation value", "x".repeat(300));
@@ -318,6 +418,7 @@ mod tests {
         // A value held already changes nothing, asked of a store no other test shares.
         let mut alone = Seen {
             by_length: BTreeMap::new(),
+            pieces: BTreeSet::new(),
             blind: false,
             generation: 0,
         };
@@ -351,6 +452,7 @@ mod tests {
     fn with_no_key_the_whole_of_every_text_is_where_a_value_stands() {
         let mut alone = Seen {
             by_length: BTreeMap::new(),
+            pieces: BTreeSet::new(),
             blind: false,
             generation: 0,
         };
@@ -368,6 +470,7 @@ mod tests {
     fn with_no_key_a_value_read_makes_every_text_said_to_hold_one() {
         let mut alone = Seen {
             by_length: BTreeMap::new(),
+            pieces: BTreeSet::new(),
             blind: false,
             generation: 0,
         };
