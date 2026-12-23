@@ -679,7 +679,7 @@ impl HookAsks {
     pub fn not_over(&self, now: Instant) -> Vec<AskId> {
         // What lets an ask lapse holds this throughout.
         let _waiting = self.waiting();
-        let mut ids: Vec<AskId> = self.pending(now).into_iter().map(|one| one.id).collect();
+        let mut ids = self.asks.open();
         ids.extend(self.lapsed(now).into_iter().map(|one| one.raised.id));
         ids
     }

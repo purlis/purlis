@@ -295,11 +295,11 @@ fn said_in_its_run(held: &Held, task: u32, report: &handback::Handback) -> bool 
         return true;
     }
     // Read before the ledger is taken, so no lock of the chats is taken under it.
-    let Some(_since) = held.chats().started_here_at(task) else {
+    let Some(since) = held.chats().started_here_at(task) else {
         return false;
     };
     let mut ledger = held.tasks().ledger();
-    ledger.last_said(task) == Some(report.summary.as_str())
+    ledger.last_said_since(task, since) == Some(report.summary.as_str())
 }
 
 /// Task `task` of chat `asker` closed, whether or not it reported.

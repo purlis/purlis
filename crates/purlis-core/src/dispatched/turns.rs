@@ -451,7 +451,7 @@ impl Masked {
         let generation = crate::secrets::seen::generation();
         let says =
             crate::secrets::forphone::masked_for_a_phone(report).and_then(|text| first_line(&text));
-        let goes_on = false;
+        let goes_on = says.is_some() && report.trim().contains('\n');
         let ended = TaskEnded { outcome, says };
         let kind = Kind::Task {
             chat: 0,
@@ -960,7 +960,6 @@ impl Turns {
         ring.answer_parted |= !ring.answer.is_empty() || ring.answer_ran_over;
         ring.answer_dropped();
         ring.delivered(SentBy::Purlis);
-        ring.delivered(SentBy::Phone);
     }
 
     /// **At level 3, something chat `chat`'s agent reported in run `run` was never heard**, as an
@@ -988,7 +987,7 @@ impl Turns {
         if ring
             .held
             .iter()
-            .any(|held| held.ask.as_deref() == Some(ask) && held.entry.kind != Kind::Withheld)
+            .any(|held| held.ask.as_deref() == Some(ask))
         {
             return;
         }
