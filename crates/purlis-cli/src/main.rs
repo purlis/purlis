@@ -1413,7 +1413,8 @@ fn serve_terminals(units: Units) -> impl purlis_host::Run {
 type Units = Result<Option<purlis_core::runnerhost::chatunit::ChatUnits>, String>;
 
 /// **The units this host's programs run in** (#10266): only a host its machine's service manager
-/// started has a service for a chat to be apart from.
+/// started has a service for a chat to be apart from. On Linux that manager is systemd, so a host
+/// it started that cannot reach it says why, and starts no chat inside its own service.
 #[cfg(unix)]
 fn chat_units(config: &std::path::Path, as_a_service: bool) -> Units {
     use purlis_core::runnerhost::{Here, Service, chatunit::ChatUnits};
@@ -1421,7 +1422,7 @@ fn chat_units(config: &std::path::Path, as_a_service: bool) -> Units {
         return Ok(None);
     }
     let Some(here) = Here::this(std::path::PathBuf::new(), config) else {
-        return Ok(None);
+        return none_reached();
     };
     let binary = std::env::current_exe()
         .map_err(|why| format!("purlis could not name its own program: {why}"))?;
@@ -1430,7 +1431,23 @@ fn chat_units(config: &std::path::Path, as_a_service: bool) -> Units {
         binary,
         config_home: None,
     };
-    ChatUnits::of(&here, &service)
+    match ChatUnits::of(&here, &service)? {
+        None => none_reached(),
+        units => Ok(units),
+    }
+}
+
+/// What a host its service manager started has where that is no systemd it can reach.
+#[cfg(unix)]
+fn none_reached() -> Units {
+    if cfg!(target_os = "linux") {
+        return Err(
+            "purlis runs here as a systemd service, but it can't reach your account's systemd to \
+             start each chat apart from itself, so it starts none"
+                .to_owned(),
+        );
+    }
+    Ok(None)
 }
 
 /// [`purlis_host::Terminals`], each program started through `purlis _no-namespaces`, in the unit

@@ -9,7 +9,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { expectFocusInSight, untilFocused } from "../stories.testkit";
+import { expectFocusInSight, tabInto, untilFocused } from "../stories.testkit";
 import { NativeHost } from "./NativeHost";
 
 const KEY = {
@@ -20,12 +20,14 @@ const KEY = {
 const meta = {
   component: NativeHost,
   args: { onStartChat: () => undefined },
-  // Adding is refused where a story's `parameters.refused` says why.
+  // Adding is refused where a story's `parameters.refused` says why, and never answers where
+  // `parameters.adding` holds it.
   beforeEach: ({ parameters }) => {
     mockIPC((cmd) => {
       if (cmd === "native_host_key") return KEY;
       if (cmd === "add_native_host") {
         if (parameters.refused) throw parameters.refused;
+        if (parameters.adding) return new Promise(() => undefined);
         return { name: "box", route: "ssh://ada@build-box", fingerprint: KEY.fingerprint };
       }
       if (cmd === "docker_pools") return { pools: [], clusters: [], native: [] };
@@ -50,7 +52,8 @@ type Play = NonNullable<Story["play"]>;
 /** Types the machine, by the keyboard alone, and connects to it. */
 const connected: Play = async ({ canvasElement, userEvent }) => {
   const canvas = within(canvasElement);
-  canvas.getByRole("textbox", { name: "Pool name" }).focus();
+  await tabInto(() => canvas.getByRole("textbox", { name: "Pool name" }));
+  expectFocusInSight();
   await userEvent.keyboard("box");
   await userEvent.tab();
   await userEvent.keyboard("ada@build-box");
@@ -66,21 +69,68 @@ const connected: Play = async ({ canvasElement, userEvent }) => {
 
 const trusted: Play = async (context) => {
   await connected(context);
-  const trust = within(context.canvasElement).getByRole("button", { name: "Trust and add" });
-  trust.focus();
+  await tabInto(() => within(context.canvasElement).getByRole("button", { name: "Trust and add" }));
   expectFocusInSight();
   await context.userEvent.keyboard("{Enter}");
 };
 
 /** Nothing typed yet: Connect waits for both. */
 export const Asked: Story = {
-  play: async ({ canvas }) => {
+  play: async ({ canvas, userEvent }) => {
     await expect(canvas.getByRole("button", { name: "Connect" })).toBeDisabled();
+    await tabInto(() => canvas.getByRole("textbox", { name: "Pool name" }));
+    expectFocusInSight();
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("textbox", { name: "The machine's address" }),
+      "Tab goes on to the address",
+    );
+    expectFocusInSight();
   },
 };
 
 /** The machine's key, to check on the machine before anything is installed. */
-export const CheckItsKey: Story = { play: connected };
+export const CheckItsKey: Story = {
+  play: async (context) => {
+    await connected(context);
+    const canvas = within(context.canvasElement);
+    for (const name of [/Copy fingerprint/, "Trust and add", "This isn't it"]) {
+      await tabInto(() => canvas.getByRole("button", { name }));
+      expectFocusInSight();
+    }
+  },
+};
+
+/** The key is not the machine's: This isn't it goes back to the address, still typed. */
+export const NotIt: Story = {
+  play: async (context) => {
+    await connected(context);
+    const canvas = within(context.canvasElement);
+    await tabInto(() => canvas.getByRole("button", { name: "This isn't it" }));
+    await context.userEvent.keyboard("{Enter}");
+    await untilFocused(
+      () => canvas.getByRole("heading", { name: "Which machine?" }),
+      "This isn't it goes back to the address",
+    );
+    await expect(canvas.getByRole("textbox", { name: "The machine's address" })).toHaveValue(
+      "ada@build-box",
+    );
+  },
+};
+
+/** purlis is being installed there: its button waits, and keeps the keyboard. */
+export const Adding: Story = {
+  parameters: { adding: true },
+  play: async (context) => {
+    await trusted(context);
+    const canvas = within(context.canvasElement);
+    await canvas.findByText(/Installing purlis on build-box/);
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Trust and add" }),
+      "Trust and add keeps the keyboard while it runs",
+    );
+  },
+};
 
 /** The machine was refused: why, with the key still there to try again. */
 export const Refused: Story = {
@@ -97,6 +147,9 @@ export const Refused: Story = {
 export const Added: Story = {
   play: async (context) => {
     await trusted(context);
-    await within(context.canvasElement).findByText("Pool box is ready");
+    const canvas = within(context.canvasElement);
+    await canvas.findByText("Pool box is ready");
+    await tabInto(() => canvas.getByRole("button", { name: "Start a chat…" }));
+    expectFocusInSight();
   },
 };

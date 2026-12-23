@@ -250,6 +250,17 @@ export function runnerWorkOf(
   };
 }
 
+/** What a kept pool is: a runner on Docker, a claim in a cluster, or a machine that runs chats
+ *  without Docker (#10266). */
+export type KeptKind = "docker" | "cluster" | "native";
+
+/** Which kind pool `name` is, as last read: `docker` where no other kind names it. */
+export function kindOfPool({ read }: Pick<Held, "read">, name: string): KeptKind {
+  if (read.state !== "read") return "docker";
+  if ((read.shown.native ?? []).some((one) => one.name === name)) return "native";
+  return (read.shown.clusters ?? []).some((one) => one.name === name) ? "cluster" : "docker";
+}
+
 /** Whether this machine keeps a pool of any kind, as last read: the palette offers Devices
  *  only then. */
 export function anyPoolKept(): boolean {
@@ -998,12 +1009,12 @@ export type HeldRunners =
   | { state: "read"; held: readonly string[] }
   | { state: "trouble"; why: string };
 
-/** Reads pool `name`'s held runners, once for each name asked about; `none` for a pool that has
- *  none, such as a cluster pool. */
-export function useHeldRunners(name: string, none: boolean): HeldRunners {
+/** Reads pool `name`'s held runners, once for each name asked about, but where it `holdsNone`,
+ *  as a cluster pool does. */
+export function useHeldRunners(name: string, holdsNone: boolean): HeldRunners {
   const [read, setRead] = useState<{ name: string; said: HeldRunners }>();
   useEffect(() => {
-    if (none) return;
+    if (holdsNone) return;
     let gone = false;
     void caught(commands.poolHeldRunners(name)).then((said) => {
       if (gone) return;
@@ -1020,8 +1031,8 @@ export function useHeldRunners(name: string, none: boolean): HeldRunners {
     return () => {
       gone = true;
     };
-  }, [name, none]);
-  if (none) return { state: "read", held: [] };
+  }, [name, holdsNone]);
+  if (holdsNone) return { state: "read", held: [] };
   return read?.name === name ? read.said : { state: "reading" };
 }
 

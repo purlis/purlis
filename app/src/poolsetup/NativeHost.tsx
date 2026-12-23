@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KeyRound } from "lucide-react";
 import type { NativeHostKey, NativeHostRow } from "../bindings";
 import { addNativeHost, readNativeHostKey } from "../pools";
@@ -18,6 +18,20 @@ const CHECK_THERE = "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub";
 function hostOf(route: string): string {
   const at = route.replace(/^ssh:\/\//, "").replace(/^[^@]*@/, "");
   return at.startsWith("[") ? at.slice(1).replace(/\].*$/, "") : at.replace(/:.*$/, "");
+}
+
+/** The heading of what the form asks now. Pressing on takes the button pressed away, so the
+ *  keyboard lands here, on what came of it; `first` leaves it on the step's own heading. */
+function Heading({ first = false, children }: { first?: boolean; children: string }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!first) ref.current?.focus();
+  }, [first]);
+  return (
+    <h2 ref={ref} tabIndex={-1} className="pool-setup-h2">
+      {children}
+    </h2>
+  );
 }
 
 type Now =
@@ -38,16 +52,18 @@ export function NativeHost({ onStartChat }: { onStartChat?: (pool: string) => vo
   const [address, setAddress] = useState("");
   const [now, setNow] = useState<Now>({ at: "typing" });
   const [trouble, setTrouble] = useState<string>();
+  const [met, setMet] = useState(false);
   const route = routeOf(address);
   const host = hostOf(route);
 
   if (now.at === "added")
     return (
       <>
-        <Say tone="news" title={`Pool ${now.pool.name} is ready`}>
-          Chats you start on it run on {hostOf(now.pool.route)}, signed in as that machine&apos;s
-          own account is.
-        </Say>
+        <Heading>{`Pool ${now.pool.name} is ready`}</Heading>
+        <p className="pool-setup-p">
+          Chats you start on it run on {hostOf(now.pool.route)}, with the sign-ins that machine
+          already has.
+        </p>
         {onStartChat && <Action main="Start a chat…" onMain={() => onStartChat(now.pool.name)} />}
       </>
     );
@@ -59,7 +75,10 @@ export function NativeHost({ onStartChat }: { onStartChat?: (pool: string) => vo
       if ("trouble" in said) {
         setTrouble(said.trouble);
         setNow({ at: "typing" });
-      } else setNow({ at: "checking", key: said });
+      } else {
+        setMet(true);
+        setNow({ at: "checking", key: said });
+      }
     });
   };
   const add = (key: NativeHostKey) => {
@@ -81,7 +100,7 @@ export function NativeHost({ onStartChat }: { onStartChat?: (pool: string) => vo
   if (now.at === "checking" || now.at === "adding")
     return (
       <>
-        <h2 className="pool-setup-h2">Check it&apos;s the right machine</h2>
+        <Heading>Check it&apos;s the right machine</Heading>
         <CodeBlock
           label={`${host}'s key, ${now.key.algorithm}`}
           text={now.key.fingerprint}
@@ -121,6 +140,7 @@ export function NativeHost({ onStartChat }: { onStartChat?: (pool: string) => vo
 
   return (
     <>
+      <Heading first={!met}>Which machine?</Heading>
       <TextField label="Pool name" value={name} onChange={setName} placeholder="build-box" />
       <TextField
         label="The machine's address"

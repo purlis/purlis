@@ -35,11 +35,7 @@ impl Machine {
     }
 
     fn here(&self) -> Here {
-        Here {
-            config: self.config.path().to_path_buf(),
-            docker: Arc::new(|| Err("no docker here".to_owned())),
-            kubectl: Arc::new(|| Err("no kubectl here".to_owned())),
-        }
+        Here::with_no_program(self.config.path())
     }
 
     fn through(&self, driver: OnSshHost) -> OnSshHost {
@@ -50,12 +46,18 @@ impl Machine {
     }
 
     /// The driver that adds pool `box`, whose purlis answers a pairing as `runner` and
-    /// `serve --install` with the exit `installs`.
+    /// `serve --install` with the exit `installs`, on a kernel that can sandbox a chat.
     fn adding(&self, runner: &Pinned, installs: i32) -> OnSshHost {
+        self.adding_where(runner, installs, purlis_linux_sandbox::MIN_ABI, "")
+    }
+
+    /// The same, where the kernel's Landlock is `abi` and `serve --install` prints `says`.
+    fn adding_where(&self, runner: &Pinned, installs: i32, abi: i32, says: &str) -> OnSshHost {
         let script = format!(
             "#!/bin/sh\necho \"$*\" >> {}/purlis.log\ncase \"$*\" in\n\
              'bridge --pair') cat > /dev/null; echo '{}';;\n\
-             'serve --install') echo 'no user manager' >&2; exit {installs};;\nesac\n",
+             '_landlock') echo {abi};;\n\
+             'serve --install') echo '{says}'; echo 'no user manager' >&2; exit {installs};;\nesac\n",
             self.far.path().display(),
             crate::runnerlink::to_line(runner),
         );
@@ -109,7 +111,7 @@ fn a_machine_made_ready_runs_an_installed_paired_and_kept_host() {
     assert!(Path::new(&kept.binary).is_file(), "{}", kept.binary);
     assert_eq!(
         machine.said_to("purlis.log"),
-        "bridge --prune\nbridge --pair\nserve --install\n"
+        "bridge --prune\n_landlock\nbridge --pair\nserve --install\n"
     );
 }
 
@@ -146,6 +148,48 @@ fn a_machine_that_keeps_no_host_adds_no_pool_and_its_service_is_taken_back() {
         "{}",
         machine.said_to("purlis.log")
     );
+}
+
+#[test]
+fn a_machine_whose_chats_would_end_at_a_sign_out_or_never_start_adds_no_pool() {
+    crate::unsteered!();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    for (abi, says, why_not) in [
+        (
+            purlis_linux_sandbox::MIN_ABI,
+            crate::runnerhost::STOPS_AT_SIGN_OUT,
+            "enable-linger",
+        ),
+        (purlis_linux_sandbox::MIN_ABI - 1, "", "Linux 6.12"),
+    ] {
+        let machine = Machine::new();
+        let why = machine
+            .adding_where(&runner, 0, abi, says)
+            .prepare(&a_desktop())
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains(why_not), "{why}");
+        assert!(
+            runners::host_pools(machine.config.path())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(machine.said_to("purlis.log").ends_with("serve --remove\n"));
+    }
+}
+
+#[test]
+fn a_failed_add_leaves_the_service_of_a_version_that_was_there_before_it() {
+    crate::unsteered!();
+    let machine = Machine::new();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    let desktop = a_desktop();
+    machine.adding(&runner, 0).prepare(&desktop).unwrap();
+    let config = machine.config.path();
+    runners::forget_pool_locked(config, "box", &runners::lock(config)).unwrap();
+    // Another build of the same version: it is placed over the one that is there.
+    machine.adding(&runner, 1).prepare(&desktop).unwrap_err();
+    assert!(!machine.said_to("purlis.log").contains("serve --remove"));
 }
 
 #[test]

@@ -30,14 +30,14 @@ pub struct Native {
     pub trust: Option<String>,
 }
 
-/// **The purlis of this desktop's own version**, from its release, for whichever platform a
-/// machine turns out to be.
+/// **The purlis of this desktop's own version**, a dev build's its own dev build, from its
+/// release, for whichever platform a machine turns out to be.
 pub fn this_versions_asset() -> FindAsset {
     Arc::new(|target| {
         let (verified, bytes) = release::asset(
             &OverHttps,
             release::PUBLIC_KEY,
-            env!("CARGO_PKG_VERSION"),
+            crate::adopt::release_version(),
             target,
         )?;
         Ok(Asset {
@@ -112,13 +112,9 @@ pub fn remove(
     let kept = crate::runners::host_runner_for(config, name);
     let left = match &kept {
         Ok(Some((pool, kept))) => {
-            if let Err(why) = unpair(pool, kept) {
-                tracing::info!("purlis: pool {name}'s host was not unpaired: {why}");
-            }
-            OnSshHost::of(Here::with_no_program(config), name)
-                .take_back()
-                .err()
-                .map(|why| left_there(pool, kept, &why))
+            let unpaired = unpair(pool, kept);
+            let taken = OnSshHost::of(Here::with_no_program(config), name).take_back();
+            left_there(pool, kept, taken, unpaired)
         }
         _ => None,
     };
@@ -126,14 +122,27 @@ pub fn remove(
     Ok(left)
 }
 
-/// What stays on a machine that did not take its host back, and the command that removes it there.
-fn left_there(pool: &HostPool, kept: &HostKept, why: &Refused) -> String {
-    format!(
-        "purlis could not stop its service on {}, so it and its chats may still run there: {why}. \
-         To remove it, run this there: {} serve --remove",
-        pool.route().host(),
-        kept.binary
-    )
+/// What stays on the machine, and what removes it: its service where it was not `taken` back, else
+/// this desktop among its peers where the host was not `unpaired`.
+fn left_there(
+    pool: &HostPool,
+    kept: &HostKept,
+    taken: Result<(), Refused>,
+    unpaired: Result<(), String>,
+) -> Option<String> {
+    let host = pool.route().host();
+    if let Err(why) = taken {
+        return Some(format!(
+            "purlis could not stop its service on {host}, so it and its chats may still run \
+             there: {why}. To remove it, run this there: {} serve --remove",
+            kept.binary
+        ));
+    }
+    let why = unpaired.err()?;
+    Some(format!(
+        "purlis stopped its service on {host}, but {host} still keeps this machine as one it was \
+         paired with: {why}. To clear that, add {host} again and then remove it."
+    ))
 }
 
 /// Whether `trust` is the fingerprint of `key`, which the machine shows: refused, saying the key
@@ -157,66 +166,4 @@ fn confirmed(route: &Route, key: &HostKey, trust: Option<&str>) -> Result<(), Re
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::runners::sshhost::tests::{a_desktop, a_host_key, a_pool, a_runner};
-
-    fn route() -> Route {
-        Route::parse("ssh://ada@build-box").unwrap()
-    }
-
-    #[test]
-    fn a_key_no_one_confirmed_is_shown_and_never_trusted() {
-        let key = a_host_key();
-        let why = confirmed(&route(), &key, None).unwrap_err().to_string();
-        assert!(why.contains(&key.fingerprint()), "{why}");
-        assert!(why.contains("build-box"), "{why}");
-    }
-
-    #[test]
-    fn a_machine_that_did_not_take_its_host_back_is_said_with_what_removes_it() {
-        let why = Refused::Other("no answer".to_owned());
-        let said = left_there(&a_pool("box"), &a_runner("box"), &why);
-        assert!(said.contains("build-box"), "{said}");
-        assert!(
-            said.ends_with("/server/1.2.3/purlis serve --remove"),
-            "{said}"
-        );
-    }
-
-    #[test]
-    fn a_name_that_is_taken_is_refused_before_any_machine_is_met() {
-        crate::unsteered!();
-        let config = tempfile::tempdir().unwrap();
-        let desktop = a_desktop();
-        sshhost::keep_host_locked(
-            config.path(),
-            &a_pool("box"),
-            &a_runner("box"),
-            &desktop,
-            &crate::runners::lock(config.path()),
-        )
-        .unwrap();
-        let asked = Native {
-            name: "box".into(),
-            on: "ssh://nowhere.invalid".into(),
-            ..Native::default()
-        };
-        let nothing: FindAsset = Arc::new(|_| Err("not asked".to_owned()));
-        let why = create(config.path(), &asked, &desktop, nothing)
-            .unwrap_err()
-            .to_string();
-        assert!(why.contains("on this machine already"), "{why}");
-    }
-
-    #[test]
-    fn only_the_fingerprint_the_machine_shows_confirms_it() {
-        let key = a_host_key();
-        let shown = format!(" {} ", key.fingerprint());
-        assert!(confirmed(&route(), &key, Some(&shown)).is_ok());
-        let why = confirmed(&route(), &key, Some("SHA256:another"))
-            .unwrap_err()
-            .to_string();
-        assert!(why.contains("SHA256:another"), "{why}");
-    }
-}
+mod tests;

@@ -5,4 +5,4 @@
   in your account there. `purlis pool add <name> --on ssh://<machine> --native` does the same. Each
   chat runs in a systemd scope of its own, as your account, with the tools and sign-ins the machine
   already has; purlis sends none of this machine's sign-ins there. The machine needs systemd
-  (#10266, #720).
+  and Linux 6.12 or later (#10266, #720).

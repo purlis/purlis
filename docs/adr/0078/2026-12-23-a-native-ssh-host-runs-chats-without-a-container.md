@@ -1,8 +1,8 @@
 # Amended 2026-12-23: a native SSH host runs chats without a container
 
 **Ruled by the person on 2026-12-23** (rulings 1, 2, 7 and 8 on #7180). **Built by #10266.** It adds
-a third machine driver (`OnSshHost`) to the contract of #10264. Items 3 to 8 are *decided in
-implementation, to be confirmed* (D-10266-1 to D-10266-6).
+a third machine driver (`OnSshHost`) to the contract of #10264. Items 3 to 10 are *decided in
+implementation, to be confirmed* (D-10266-1 to D-10266-8).
 
 **Why.** A person with a Linux machine and an SSH sign-in to it should be able to run chats there
 without Docker. Everything it needs was built one piece at a time: the install (§5, RR-14), the
@@ -16,7 +16,9 @@ host kept by systemd (RR-15), the pairing and the bridge (§2, §3). Nothing put
    the scope and becomes the chat's program, so its terminal, process group, exit and environment
    are what they are without one. A transient *service* would be started by systemd, which would
    have to be handed the terminal. Only a host that a systemd user manager keeps does this. Where
-   its `systemd-run` does not answer, the chat is refused and never started inside the service.
+   its `systemd-run` does not answer, or its systemd can't be reached, the chat is refused and
+   never started inside the service. A scope's name carries its host's version, so removing a host
+   stops what is left of its own chats, and of no other version's.
    *Decided in implementation, to be confirmed* (D-10266-1).
 4. **The scopes are ordered before the host's unit** (`Before=`), so a machine that shuts down stops
    the host first and chats end as a quit (#6700). A chat outliving a host's restart is #10269's.
@@ -27,11 +29,17 @@ host kept by systemd (RR-15), the pairing and the bridge (§2, §3). Nothing put
 6. **One host serves every chat of the pool**, so a chat that ends leaves it, and the pool keeps one
    runner, called by the pool's name. *Decided in implementation, to be confirmed* (D-10266-4).
 7. **An add that fails takes back only what it placed.** The host's service is removed where this
-   add installed that version. Where the version was there already, its host may be serving chats
-   and is left. The pairing stays in both cases, and the same desktop can add the machine again.
+   add installed that version. Where the version was there already, replaced by this add or not,
+   its host may be serving chats and is left. The pairing stays in both cases, and the same desktop can add the machine again.
    *Decided in implementation, to be confirmed* (D-10266-5).
 8. **Linux only so far.** A Mac is refused as it is added: it has neither systemd nor the Linux
    sandbox. *Decided in implementation, to be confirmed* (D-10266-6).
+9. **An account that can't linger is refused.** Without linger systemd ends the host and every chat
+   when the last sign-in goes, and here the link is a sign-in. The add says what an administrator
+   runs. *Decided in implementation, to be confirmed* (D-10266-7).
+10. **A kernel without the sandbox's Landlock is refused as it is added**, read there by the purlis
+    just installed, instead of each chat being refused later. *Decided in implementation, to be
+    confirmed* (D-10266-8).
 
 **Not in this slice:** network rules and credentials on the host (#10267), the sandbox's policy and
 its notices there (#10268), updates and re-attaching (#10269), and a container per chat (#10271).

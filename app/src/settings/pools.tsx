@@ -34,6 +34,7 @@ import {
   setPoolImageKind,
   setPoolWarmsOnOpen,
   forgetPool,
+  kindOfPool,
   dismissUnreachable,
   openSetupOf,
   startAddingAPool,
@@ -45,6 +46,7 @@ import {
   useRunnerChange,
   underWay,
   type HeldRunners,
+  type KeptKind,
   type NamedBy,
   type PoolProfiles as ProfilesAsked,
   type Unreachable,
@@ -420,18 +422,16 @@ function untrustedOf(link: PoolLink | "asking" | undefined): string | undefined 
  */
 export function RemovePool({
   name,
-  cluster = false,
-  native = false,
+  kind = "docker",
   elsewhere = false,
   untrusted,
   onRemove,
   onCancel,
 }: {
   name: string;
-  /** A cluster pool's (#3292): its claim is deleted, and its runner with it. */
-  cluster?: boolean;
-  /** A machine's that runs chats without Docker (#10266): purlis stops there, its files stay. */
-  native?: boolean;
+  /** A cluster pool's claim is deleted, and its runner with it (#3292). On a machine that runs
+   *  chats without Docker purlis stops, and its files stay (#10266). */
+  kind?: KeptKind;
   /** Its runner is on a Docker engine that Docker no longer reaches (#4325): nothing there goes. */
   elsewhere?: boolean;
   /** **Its machine, which isn't the one trusted any more** (#6270): nothing is sent there, so the
@@ -442,7 +442,7 @@ export function RemovePool({
 }) {
   const named = useNamedBy(name);
   // Nothing is read of a machine no longer trusted: its runners stay there, discarded by none.
-  const held = useHeldRunners(name, cluster || native || untrusted !== undefined);
+  const held = useHeldRunners(name, kind !== "docker" || untrusted !== undefined);
   const [again, setAgain] = useState(false);
   const discarding = held.state === "read" ? held.held : [];
   // Each ask is a dialog of its own, so the second opens with the keyboard on its Cancel and not
@@ -485,9 +485,9 @@ export function RemovePool({
               ? `${untrusted} isn't the machine you trusted any more, so purlis sends nothing to ${untrusted}: its runner's container and home stay there, with everything chats left in them. purlis forgets the pool here, and says how to remove them on ${untrusted}. There is no undo.`
               : elsewhere
                 ? "Its runner is on another Docker engine, which Docker doesn't reach now, so its container and home stay there, with everything chats left in them. purlis forgets the pool, and says what to remove once Docker points back. There is no undo."
-                : native
+                : kind === "native"
                   ? "purlis stops on that machine, with every chat running there, and this machine is taken out of its peers. Files chats left there stay. If the machine doesn't answer, the pool is forgotten here and purlis says what to run there. There is no undo."
-                  : cluster
+                  : kind === "cluster"
                     ? "Its runner's claim is deleted from your team's cluster, and its runner with it, with everything chats left there, and this machine is taken out of the runner's peers. There is no undo."
                     : "Its runner's container and home are removed from your Docker, with everything chats left in them, and this machine is taken out of the runner's peers. There is no undo."}
           </p>
@@ -1856,8 +1856,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
           {asking !== undefined && (
             <RemovePool
               name={asking}
-              cluster={clusters.some((one) => one.name === asking)}
-              native={natives.some((one) => one.name === asking)}
+              kind={kindOfPool(now, asking)}
               elsewhere={linkOnAnotherEngine(now.links[asking])}
               untrusted={untrustedOf(now.links[asking])}
               onCancel={() => setAsking(undefined)}

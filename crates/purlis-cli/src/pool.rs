@@ -49,7 +49,7 @@ pub enum PoolCommand {
         /// The runner image, by its digest. See what this does in Pool setup names purlis's own.
         #[arg(long, required_unless_present = "native")]
         image: Option<String>,
-        /// Run chats on the machine itself, without Docker. It needs Linux with systemd, and an
+        /// Run chats on the machine itself, without Docker. It needs Linux 6.12 with systemd, and an
         /// ssh:// address in --on.
         #[arg(
             long,
@@ -301,8 +301,9 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             let tls = tls_files(&tls.tls_ca, &tls.tls_cert, &tls.tls_key, &tls.tls_key_in)?;
             let asked = Asked {
                 name: name.clone(),
-                // Always there without --native: clap requires it.
-                image: image.clone().unwrap_or_default(),
+                image: image
+                    .clone()
+                    .ok_or("a pool on Docker needs --image, the runner image by its digest")?,
                 cpus: cpus.clone(),
                 memory_mib: *memory_mib,
                 processes: *processes,

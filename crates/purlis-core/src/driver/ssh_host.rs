@@ -24,7 +24,7 @@ use super::{
     State, not_checked_as, not_kept,
 };
 use crate::pools::VOUCHED_NOW_WITHIN;
-use crate::runnerinstall::{self, Delivery, Installed, Target, Verified};
+use crate::runnerinstall::{self, Delivery, Target, Verified};
 use crate::runners::{self, HostKept, HostPool, Refused, sshhost};
 use crate::sshroute::{self, Reach, connect};
 
@@ -138,6 +138,25 @@ fn there(reach: &Reach, binary: &str, words: &str, input: Option<&str>) -> Resul
     .map_err(|why| Refused::Other(why.to_string()))
 }
 
+/// Refused where the machine's kernel lacks the Landlock purlis's sandbox needs, as the purlis at
+/// `binary` there reads it: no chat would start.
+fn sandboxes(reach: &Reach, binary: &str) -> Result<(), Refused> {
+    let printed = there(reach, binary, purlis_linux_sandbox::LANDLOCK, None)?;
+    let host = reach.route.host();
+    match crate::dockerpool::kernel::abi_printed(&printed) {
+        Some(abi) if abi >= purlis_linux_sandbox::MIN_ABI => Ok(()),
+        Some(_) => Err(Refused::Other(format!(
+            "{host}'s kernel doesn't have Landlock version 6 (Linux 6.12 or later), which purlis's \
+             sandbox needs, so no chat would start there. Update {host} to Linux 6.12 or later, \
+             restart it, then add it again."
+        ))),
+        None => Err(Refused::Other(format!(
+            "{host} did not say whether its kernel can sandbox a chat: {}",
+            crate::shown::short(printed.trim())
+        ))),
+    }
+}
+
 impl Driver for OnSshHost {
     /// **Installs purlis on the machine, pairs with it and has its service manager keep its
     /// host**, then keeps the pool. A machine that refuses a step keeps no pool; where this call
@@ -174,10 +193,20 @@ impl Driver for OnSshHost {
         .map_err(|why| other(why.to_string()))?;
         let binary = installed.binary().to_owned();
         let keep = || {
+            sandboxes(&reach, &binary)?;
             let ours = format!("{}\n", crate::runnerlink::to_line(desktop));
             let answered = there(&reach, &binary, "bridge --pair", Some(&ours))?;
             let pinned = crate::runnerlink::from_line(&answered).map_err(other)?;
-            there(&reach, &binary, "serve --install", None)?;
+            let said = there(&reach, &binary, "serve --install", None)?;
+            // The link is an SSH sign-in: each time it dropped, the host and every chat would go.
+            if said.contains(crate::runnerhost::STOPS_AT_SIGN_OUT) {
+                let host = pool.route().host();
+                return Err(Refused::Other(format!(
+                    "{host} stops your programs when you sign out, so your chats would end each \
+                     time the link dropped, and only an administrator can change that. Ask one to \
+                     run `sudo loginctl enable-linger <your account>` on {host}, then add it again."
+                )));
+            }
             let kept = HostKept {
                 name: pool.name().to_owned(),
                 version: asset.verified.version().to_owned(),
@@ -187,12 +216,23 @@ impl Driver for OnSshHost {
             };
             sshhost::keep_host_locked(config, pool, &kept, desktop, &runners::lock(config))
         };
-        keep().inspect_err(|_| {
-            // One that was there before this call may be serving chats: it is left.
-            if matches!(installed, Installed::Placed { .. })
-                && let Err(why) = there(&reach, &binary, "serve --remove", None)
+        keep().map_err(|refused| {
+            // One that was there before this call may be serving chats, replaced or not: it is left.
+            if probed
+                .versions
+                .iter()
+                .any(|there| there == asset.verified.version())
             {
-                tracing::warn!("purlis: a host whose pool was not added is still kept: {why}");
+                return refused;
+            }
+            match there(&reach, &binary, "serve --remove", None) {
+                Ok(_) => refused,
+                Err(why) => Refused::Other(format!(
+                    "{}. purlis could not take back what it had started there either: {why}. To \
+                     remove it, run this on {}: {binary} serve --remove",
+                    refused.to_string().trim_end_matches('.'),
+                    pool.route().host()
+                )),
             }
         })
     }

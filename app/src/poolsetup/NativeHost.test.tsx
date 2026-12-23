@@ -46,6 +46,8 @@ describe("a Linux machine without Docker, added in Pool setup (#10266)", () => {
     render(<NativeHost />);
     await connect();
     await screen.findByText(KEY.fingerprint);
+    // The button pressed is gone: the keyboard is on what came of it.
+    expect(screen.getByRole("heading", { name: "Check it's the right machine" })).toHaveFocus();
     expect(sent("native_host_key")[0]?.args).toEqual({ on: "ssh://ada@build-box:2222" });
     expect(sent("add_native_host")).toEqual([]);
   });
