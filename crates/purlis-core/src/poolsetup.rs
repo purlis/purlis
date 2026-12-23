@@ -43,6 +43,7 @@ pub mod declined;
 pub mod doctoring;
 pub mod help;
 pub mod install;
+pub mod native;
 pub mod pinchange;
 pub mod plugin;
 pub mod signins;

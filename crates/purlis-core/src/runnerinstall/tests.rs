@@ -9,20 +9,20 @@ fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-struct Key(minisign::KeyPair);
+pub(crate) struct Key(minisign::KeyPair);
 
 impl Key {
-    fn new() -> Key {
+    pub(crate) fn new() -> Key {
         Key(minisign::KeyPair::generate_unencrypted_keypair().unwrap())
     }
 
-    fn public(&self) -> String {
+    pub(crate) fn public(&self) -> String {
         b64(self.0.pk.to_box().unwrap().into_string().as_bytes())
     }
 
     /// A signature of `bytes` as the release makes one for a runner asset: the updater's key,
     /// the version and the asset's name in its trusted comment.
-    fn sign(&self, bytes: &[u8], version: &str, file: &str) -> String {
+    pub(crate) fn sign(&self, bytes: &[u8], version: &str, file: &str) -> String {
         let trusted = format!("timestamp:1790077121\tfile:{file}\tversion:{version}");
         let signature = minisign::sign(
             None,

@@ -978,6 +978,8 @@ pub fn host_folder_of(daemon_folder: &Path, version: &str) -> PathBuf {
 
 #[cfg(unix)]
 pub mod prune;
+#[cfg(unix)]
+pub mod release;
 
 #[cfg(test)]
 pub(crate) mod tests;

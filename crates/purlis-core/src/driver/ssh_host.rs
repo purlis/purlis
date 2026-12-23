@@ -227,16 +227,9 @@ impl Driver for OnSshHost {
             program: reach.ssh.clone(),
             args,
             check: Arc::new(move || {
-                let still = OnSshHost::of(
-                    Here {
-                        config: config.clone(),
-                        docker: Arc::new(|| Err(String::new())),
-                        kubectl: Arc::new(|| Err(String::new())),
-                    },
-                    &at.pool,
-                )
-                .kept_at(&at);
-                still.map_err(|why| NotChecked::Refused(why.to_string()))?;
+                OnSshHost::of(Here::with_no_program(&config), &at.pool)
+                    .kept_at(&at)
+                    .map_err(|why| NotChecked::Refused(why.to_string()))?;
                 connect::key_held(
                     &reach.ssh,
                     &reach.route,

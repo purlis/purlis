@@ -39,13 +39,27 @@ pub enum PoolCommand {
     /// only once you give it with `--trust`. Plain tcp:// without them is refused. With
     /// `--context NAME`, the machine is the one your Docker context names, read once into one of
     /// those two.
+    ///
+    /// With `--native` beside `--on ssh://…`, chats run on that machine with no Docker: purlis is
+    /// installed there for your account, and its service keeps running after you sign out.
     #[command(group(clap::ArgGroup::new("machine").args(["on", "context"])))]
     Add {
         /// The pool's name: lower-case letters, digits and dashes.
         name: String,
         /// The runner image, by its digest. See what this does in Pool setup names purlis's own.
-        #[arg(long)]
-        image: String,
+        #[arg(long, required_unless_present = "native")]
+        image: Option<String>,
+        /// Run chats on the machine itself, without Docker. It needs Linux with systemd, and an
+        /// ssh:// address in --on.
+        #[arg(
+            long,
+            requires = "on",
+            conflicts_with_all = [
+                "image", "cpus", "memory_mib", "processes", "tmp_mib", "suspend_after", "frames",
+                "width", "builds_code", "tls_ca", "tls_cert", "tls_key", "tls_key_in",
+            ]
+        )]
+        native: bool,
         /// How many CPUs its runner may use, to the thousandth.
         #[arg(long)]
         cpus: Option<String>,
@@ -258,6 +272,7 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
         PoolCommand::Add {
             name,
             image,
+            native,
             cpus,
             memory_mib,
             processes,
@@ -272,10 +287,22 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             tls,
             builds_code,
         } => {
+            if *native {
+                return added_native(
+                    &config()?,
+                    &poolsetup::native::Native {
+                        name: name.clone(),
+                        on: on.clone().unwrap_or_default(),
+                        identity: identity.clone(),
+                        trust: trust.clone(),
+                    },
+                );
+            }
             let tls = tls_files(&tls.tls_ca, &tls.tls_cert, &tls.tls_key, &tls.tls_key_in)?;
             let asked = Asked {
                 name: name.clone(),
-                image: image.clone(),
+                // Always there without --native: clap requires it.
+                image: image.clone().unwrap_or_default(),
                 cpus: cpus.clone(),
                 memory_mib: *memory_mib,
                 processes: *processes,
@@ -757,6 +784,24 @@ fn with_docker_context(asked: Asked, name: &str) -> Result<Asked, String> {
     asked
         .reading_docker_context(context)
         .map_err(|why| why.to_string())
+}
+
+/// **Adds the native SSH host `asked` names** (#10266), as Pool setup's button does.
+fn added_native(config: &std::path::Path, asked: &poolsetup::native::Native) -> Result<u8, String> {
+    let keyring = purlis_core::linkkey::this_builds_keyring(config);
+    let desktop = purlis_core::linkkey::desktop(config, &*keyring)?.pinned();
+    poolsetup::native::create(
+        config,
+        asked,
+        &desktop,
+        poolsetup::native::this_versions_asset(),
+    )
+    .map_err(|why| why.to_string())?;
+    crate::voice::ok(format!(
+        "Pool {} is added: purlis is installed on that machine, and chats run there.",
+        asked.name
+    ));
+    Ok(0)
 }
 
 fn added(config: &std::path::Path, asked: &Asked) -> Result<u8, String> {

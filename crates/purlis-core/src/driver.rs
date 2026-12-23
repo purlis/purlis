@@ -82,6 +82,17 @@ pub struct Here {
 }
 
 impl Here {
+    /// This machine for a driver that runs neither `docker` nor `kubectl`: a native SSH host's.
+    pub fn with_no_program(config: &Path) -> Here {
+        Here {
+            config: config.to_path_buf(),
+            docker: Arc::new(|| Err("a native SSH host is not reached through docker".to_owned())),
+            kubectl: Arc::new(
+                || Err("a native SSH host is not reached through kubectl".to_owned()),
+            ),
+        }
+    }
+
     /// This machine for a Docker pool's driver, by a caller that has found `docker` already.
     pub fn with_docker(config: &Path, docker: &Docker) -> Here {
         let docker = docker.clone();
