@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798064726543,
+  "lastUpdate": 1798065375355,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85008,6 +85008,48 @@ window.BENCHMARK_DATA = {
             "value": 101.245114,
             "unit": "ms",
             "extra": "median of 5 runs: 101.095, 101.117, 101.245, 101.669, 101.871 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f8317669bafc9880afde8ccf49cf2ed9e0b75ca9",
+          "message": "Phone: a chat's page shows its conversation, and a finished chat's row what it said last (Refs #9917, #10104) (#10323)\n\n* Phone conversation: the tests and stories first, failing (#9917, #10104)\n\nThe chat page shows no conversation and the Inbox's finished rows say nothing\na chat said. These say what they are to show.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone: a chat's page shows its conversation, and a finished chat's row what it said last (#9917, #10104)\n\nThe page has three tabs, Conversation, Changes and Screen, with the message\nbox under the conversation. It opens at the newest message, reads older ones a\npage at a time, and keeps up while the chat runs. The Inbox reads what each\nfinished chat said last once its row is in sight, one chat at a time.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone: the pictures of the report story go with it (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone conversation: it opens at its newest message once its task rows are drawn (#10104)\n\nA row drawn after the first paint moved the end away, and the scroll heard\nafter it was taken for the person's. Only going up leaves the end now. The\nmessage box takes its corner from the scale.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone conversation: typing never moves it off its newest message (#10104)\n\nMeasuring the message box took its height for an instant at each key, which\nmoved what scrolls beside it a line. The box around it keeps its height now.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone Inbox: the top finished row is read first, and the guards can read how a box is measured (#10104)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone conversation: the tabs stand under the bar, commands are quiet lines, and Send is quiet until there is something to send (#10104)\n\nReact Aria's hidden template took half the page above the tabs. An answered\nask, a task's end and an entry not shown are lines of the conversation now,\nand only an ask that waits is a card.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone conversation: the pictures its stories run drew (#10104)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone stories: a file's change is pictured once its colours are in (#10104)\n\nIts language loads after the change is drawn, so one WebKit baseline was\ntaken without colours and the next run did not match it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone stories: the picture of a file's change, in its colours (#10104)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T21:47:33Z",
+          "tree_id": "f5cde92aa7036a8916502cf3bb98fe649f18e22a",
+          "url": "https://github.com/purlis/purlis/commit/f8317669bafc9880afde8ccf49cf2ed9e0b75ca9"
+        },
+        "date": 1798065357375,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.570038,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.562, 0.570, 0.580, 0.591 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.401002500000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.285, 16.364, 16.401, 16.409, 16.444 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.70352700000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.406, 100.899, 102.704, 102.936, 103.089 ms"
           }
         ]
       }
