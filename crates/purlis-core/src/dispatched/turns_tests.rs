@@ -1238,7 +1238,10 @@ fn a_message_taken_back_after_a_turn_began_does_not_read_as_delivered() {
 fn a_value_remembered_after_an_entry_was_kept_is_not_parted_when_the_entry_changes() {
     // How the ask ended leaves its title less room, so the title is cut where it was whole.
     let head = "Rk remembered before the answer";
-    let value = format!("{head}-{}", "and the rest of it 8w");
+    let value = format!(
+        "{head}-{}",
+        "and the rest of it, longer than the mark a cut leaves 8w"
+    );
     let room = ENTRY_MOST_BYTES / 3 - CUT_MARK.len() - head.len();
     let title = format!("{}{value}", "a".repeat(room));
     let mut turns = Turns::default();
@@ -1267,10 +1270,14 @@ fn a_value_remembered_after_an_entry_was_kept_is_not_parted_when_the_entry_chang
 fn a_value_remembered_between_a_text_being_masked_and_kept_is_not_shown() {
     // The record is let go while a text is masked, so a value may be remembered in between.
     let head = "Zb remembered in between";
-    let value = format!("{head}-{}", "and the rest of it 4n");
+    let value = format!(
+        "{head}-{}",
+        "and the rest of it, longer than the mark a cut leaves 4n"
+    );
     let room = ENTRY_MOST_BYTES - CUT_MARK.len() - head.len();
     let whole = Masked::of(answered(&format!("it is {value}")));
     let cut = Masked::of(answered(&format!("{}{value}", "a".repeat(room))));
+    assert!(!whole.cut && cut.cut, "one whole, one cut");
     crate::secrets::seen::remember(&value);
     let mut turns = Turns::default();
     turns.keep(7, RUN, 1, whole);
