@@ -48,7 +48,8 @@ type Story = StoryObj<typeof meta>;
 export const OverADialog: Story = {
   play: async () => {
     const line = await screen.findByRole("status");
-    await expect(line).toHaveTextContent("Settings opens once this closes.");
+    // Put in the document empty, so a reader announces the line as it arrives (#10262).
+    await waitFor(() => expect(line).toHaveTextContent("Settings opens once this closes."));
     await waitFor(() => expect(line).toBeVisible());
     const cancel = screen.getByRole("button", { name: "Cancel" });
     await untilFocused(() => cancel, "on Cancel");

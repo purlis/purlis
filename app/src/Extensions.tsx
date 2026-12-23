@@ -17,7 +17,8 @@ import {
 } from "./bindings";
 import { extensionsChanged } from "./extensionsOn";
 import { offersFrom, useOffersOff } from "./offersPref";
-import { listen } from "./here";
+import { emit } from "@tauri-apps/api/event";
+import { listen, thisWindow } from "./here";
 import { Choice, SettingActions } from "./settings/components";
 import { plainLine } from "./settings/iconsPick";
 import { iconThemeComplaints, offeredIconThemes, projectThemeChanged } from "./projectTheme";
@@ -669,6 +670,8 @@ export function forgetExtensionThemes() {
   unfollowLook = undefined;
   unfollowFolders?.();
   unfollowFolders = undefined;
+  unfollowYourChoices?.();
+  unfollowYourChoices = undefined;
   forgetTheirTheme();
   forgetNativeWindow();
 }
@@ -739,6 +742,48 @@ function followThemeFolders() {
     return undefined;
   });
   unfollowFolders = unfollow;
+}
+
+/** **You chose a theme of your own** (#10262): told to every window by the window it was chosen
+ *  in, which the core tells nothing of a choice (`theme-choices.json` is no theme folder). */
+export const YOUR_THEME_CHOSEN = "your-theme-chosen";
+
+/** What {@link YOUR_THEME_CHOSEN} carries: the window it was chosen in. */
+type YourThemeChosen = { from: string };
+
+/** Tells every window that you chose a theme of your own here ({@link YOUR_THEME_CHOSEN}). */
+export function yourThemeChosen(): void {
+  void emit(YOUR_THEME_CHOSEN, { from: thisWindow() } satisfies YourThemeChosen).catch(
+    () => undefined,
+  );
+}
+
+/** How to stop hearing your choices change. */
+let unfollowYourChoices: (() => void) | undefined;
+
+/**
+ * **Reads your theme again when you chose another in another window** (#10262), so Settings,
+ * drawn in it, never shows your old one first ({@link drawYourTheme}). With your theme drawn
+ * (Settings, or no project in front), it is drawn again. The window it was chosen in draws it
+ * already. One listener for the life of the window, started by the first draw.
+ */
+function followYourChoices() {
+  if (unfollowYourChoices !== undefined) return;
+  let gone = false;
+  const unfollow = () => {
+    gone = true;
+    void stop.then((off) => off?.()).catch(() => undefined);
+  };
+  const stop = listen<YourThemeChosen>(YOUR_THEME_CHOSEN, (said) => {
+    if (gone || said.payload?.from === thisWindow()) return;
+    if (where === null) void drawWhatIsInForce();
+    else if (yourReads > 0) void readYourTheme();
+  }).catch(() => {
+    // Not heard this time: the next draw listens again.
+    if (unfollowYourChoices === unfollow) unfollowYourChoices = undefined;
+    return undefined;
+  });
+  unfollowYourChoices = unfollow;
 }
 
 /**
@@ -878,6 +923,7 @@ async function askAndDraw({ reread = false } = {}): Promise<void> {
   followContrast();
   followLook();
   followThemeFolders();
+  followYourChoices();
   if (reread) surveyAgain = true;
   // A first frame standing in for an extension's theme waits for this to settle, and lands its
   // own parts if it is still drawn then: an answer that failed or kept the window (#4722).

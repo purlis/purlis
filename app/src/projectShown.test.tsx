@@ -263,6 +263,30 @@ describe("what is drawn over the whole window, as a project leaves the front", (
     expect(covered).toHaveBeenCalledTimes(1);
     own.remove();
   });
+
+  it("is not a hidden one: a project switched from under it keeps its view (#10250)", async () => {
+    const { own, slot } = aWindow();
+    const covered = vi.fn();
+    const drawn = (shown: boolean) => <Leaving shown={shown} slot={slot} onLeftCovered={covered} />;
+    const { rerender } = render(drawn(true));
+    // A dialog left in the document, hidden, as an overlay that has closed may be.
+    const hidden = document.body.appendChild(document.createElement("div"));
+    hidden.setAttribute("role", "dialog");
+    hidden.checkVisibility = () => false;
+
+    rerender(drawn(false));
+    await act(async () => {});
+    expect(covered).not.toHaveBeenCalled();
+
+    // Once it is drawn again, the project that leaves under it is not kept.
+    hidden.checkVisibility = () => true;
+    rerender(drawn(true));
+    rerender(drawn(false));
+    await act(async () => {});
+    expect(covered).toHaveBeenCalledTimes(1);
+    hidden.remove();
+    own.remove();
+  });
 });
 
 /** A view's place in the window alone, for what it says as its project leaves the front. */

@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { emit } from "@tauri-apps/api/event";
-import { THEME_FOLDERS_CHANGED } from "../Extensions";
+import { emit, listen } from "@tauri-apps/api/event";
+import { THEME_FOLDERS_CHANGED, YOUR_THEME_CHOSEN } from "../Extensions";
 import {
   SPECIMEN_BUSY,
   type GalleryCard,
@@ -389,6 +389,24 @@ describe("Settings › Theme's cards (#2331)", () => {
         { theme: "dusk", appearance: null, from: "machine" },
       ]),
     );
+  });
+
+  it("tells every window you chose a theme of yours, and not of a project's choice (#10262)", async () => {
+    core();
+    const told: unknown[] = [];
+    const stop = await listen(YOUR_THEME_CHOSEN, (said) => told.push(said.payload));
+    render(<Group at={null} />);
+    await cards();
+    fireEvent.click(named("Dusk"));
+    await waitFor(() => expect(told).toEqual([{ from: "main" }]));
+    cleanup();
+
+    render(<Group at={{ plane: PLANE, workspace: null }} />);
+    await cards();
+    fireEvent.click(named("Team"));
+    await new Promise((done) => setTimeout(done, 10));
+    expect(told).toHaveLength(1);
+    stop();
   });
 
   it("writes a project's choice where the theme levels read it, and Undo puts the last back", async () => {
