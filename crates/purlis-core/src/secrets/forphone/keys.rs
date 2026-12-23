@@ -5,6 +5,8 @@
 //! line it begins with to the line it ends with, since the lines between have no shape of their
 //! own.
 //!
+//! A key's kinds are PEM's, OpenSSH's, PGP's, SSH2's, OpenVPN's and PuTTY's.
+//!
 //! A key with no end line runs to the end of the text. An end line with no beginning before it
 //! ends a key the front of the text was cut from, so it runs back to the text's start, or to the
 //! end of the key before it.
@@ -17,20 +19,37 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// The first or the last line of a private key: PEM's, OpenSSH's, PGP's (`KEY BLOCK`) and SSH2's
-/// (four dashes and a blank).
+/// The first or the last line of a private key.
+///
+/// - Between dashes: PEM's, OpenSSH's, PGP's (`KEY BLOCK`, and `SECRET` in its oldest), SSH2's
+///   (four dashes and a blank), and OpenVPN's static and `tls-crypt` keys.
+/// - PuTTY's, which have none: the file's first line, or the one that says how many lines of the
+///   key follow, and the one with the key's own digest, which is its last.
 static EDGE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"-{4,}[ \t]?(BEGIN|END)[ \t][A-Z0-9 \t]*PRIVATE[ \t]KEY(?:[ \t]BLOCK)?[ \t]?-{4,5}")
-        .expect("the pattern of a key's edge is valid")
+    /// A blank inside a line, whichever it is.
+    const BLANK: &str = r"[\s&&[^\n]]";
+    if !super::ON {
+        return Regex::new(
+            r"-{4,}[ \t]?(?<dashed>BEGIN|END)[ \t][A-Z0-9 \t]*PRIVATE[ \t]KEY(?:[ \t]BLOCK)?[ \t]?-{4,5}",
+        )
+        .expect("the pattern of a key's edge is valid");
+    }
+    let dashed = [
+        r"-{4,}_?(?<dashed>BEGIN|END)_",
+        r"(?:(?:[A-Z0-9]|_)*(?:PRIVATE|SECRET)_KEY(?:_BLOCK)?",
+        r"|OpenVPN_(?:[A-Za-z0-9-]+_){1,4}key(?:_V[0-9]+)?)",
+        r"_?-{4,5}",
+    ]
+    .concat()
+    .replace('_', BLANK);
+    let putty = [
+        r"(?<putty>PuTTY-User-Key-File-[0-9]+:|Private-Lines:_*[0-9])",
+        r"|Private-(?:MAC|Hash):_*[0-9a-fA-F]{40,}",
+    ]
+    .concat()
+    .replace('_', BLANK);
+    Regex::new(&format!("{dashed}|{putty}")).expect("the pattern of a key's edge is valid")
 });
-
-/// Each stretch of `text` a private key's block holds, a line at a time.
-pub(super) fn found_in(text: &str) -> Vec<Range<usize>> {
-    blocks(text)
-        .into_iter()
-        .flat_map(|block| by_line(text, block))
-        .collect()
-}
 
 /// Each private key's block in `text`, whole, in order.
 pub(super) fn blocks(text: &str) -> Vec<Range<usize>> {
@@ -39,10 +58,15 @@ pub(super) fn blocks(text: &str) -> Vec<Range<usize>> {
     let mut open = None;
     let mut closed = 0;
     for edge in EDGE.captures_iter(text) {
-        let (Some(whole), Some(which)) = (edge.get(0), edge.get(1)) else {
+        let Some(whole) = edge.get(0) else {
             continue;
         };
-        if which.as_str() == "BEGIN" {
+        let begins = edge
+            .name("dashed")
+            .map_or(edge.name("putty").is_some(), |which| {
+                which.as_str() == "BEGIN"
+            });
+        if begins {
             open.get_or_insert(whole.start());
         } else {
             found.push(open.take().unwrap_or(closed)..whole.end());
@@ -82,8 +106,13 @@ mod tests {
 
     /// `text` as a phone is shown it, having checked that its key's body is what is hidden.
     fn shown(text: &str) -> String {
+        shown_without(text, BODY)
+    }
+
+    /// [`shown`], where `body` is the key's.
+    fn shown_without(text: &str, body: &str) -> String {
         let shown = masked_for_a_phone(text).expect("a key is masked, and the rest is shown");
-        for line in BODY.lines() {
+        for line in body.lines() {
             assert!(text.contains(line), "the text holds the key's body: {text}");
             assert!(!shown.contains(line), "a line of the key is shown: {shown}");
         }
@@ -163,6 +192,184 @@ mod tests {
             "-----BEGIN PUBLIC KEY-----\nTWFkZSB1cA==\n-----END PUBLIC KEY-----",
             "-----BEGIN CERTIFICATE-----\nTWFkZSB1cA==\n-----END CERTIFICATE-----",
             "The PRIVATE KEY goes from BEGIN to END.\n----- a rule -----\nNothing else.",
+        ] {
+            assert_eq!(masked_for_a_phone(text).as_deref(), Some(text));
+        }
+    }
+
+    /// A made-up body as long as a real key's: 25 lines of 64 characters.
+    fn long_body() -> String {
+        let alphabet: Vec<char> = ('A'..='Z')
+            .chain('a'..='z')
+            .chain('0'..='9')
+            .chain(['+', '/'])
+            .collect();
+        let mut state: u32 = 9913;
+        let mut line = || -> String {
+            (0..64)
+                .map(|_| {
+                    state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    alphabet[(state >> 16) as usize % alphabet.len()]
+                })
+                .collect()
+        };
+        (0..25).map(|_| line()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// `lines` lines, each masked.
+    fn masks(lines: usize) -> String {
+        vec!["***"; lines].join("\n")
+    }
+
+    #[test]
+    fn a_key_as_long_as_a_real_one_is_masked_a_line_at_a_time() {
+        let body = long_body();
+        for kind in ["", "RSA ", "OPENSSH "] {
+            let key = format!("{}\n{body}\n{}", edge("BEGIN", kind), edge("END", kind));
+            let text = format!("before it\n{key}\nafter it\n");
+            let masked = format!("before it\n{}\nafter it\n", masks(27));
+            assert_eq!(shown_without(&text, &body), masked);
+            // Its lines ended by a carriage return too.
+            assert_eq!(shown_without(&text.replace('\n', "\r\n"), &body), masked);
+        }
+    }
+
+    #[test]
+    fn a_private_key_with_something_before_each_line_is_masked_and_what_is_before_it_is_not() {
+        let body = long_body();
+        let key = format!("{}\n{body}\n{}", edge("BEGIN", "RSA "), edge("END", "RSA "));
+        for (before, after) in [("    ", ""), ("+", ""), ("-", ""), (" ", ""), ("│ ", " │")] {
+            let lines: Vec<String> = key
+                .lines()
+                .map(|line| format!("{before}{line}{after}"))
+                .collect();
+            // A `-` of a diff reads as one more dash.
+            let first = if before == "-" { "" } else { before };
+            assert_eq!(
+                shown_without(&format!("one\n{}\ntwo", lines.join("\n")), &body),
+                format!("one\n{first}{}{after}\ntwo", masks(27))
+            );
+        }
+    }
+
+    #[test]
+    fn a_private_key_that_begins_in_the_middle_of_a_line_is_masked_from_there() {
+        let body = long_body();
+        let text = format!(
+            "one\nkey = \"{}\n{body}\n{}\" # mine\ntwo",
+            edge("BEGIN", ""),
+            edge("END", "")
+        );
+        assert_eq!(
+            shown_without(&text, &body),
+            format!("one\nkey = \"{}\" # mine\ntwo", masks(27))
+        );
+    }
+
+    #[test]
+    fn a_private_key_spelled_in_references_is_masked() {
+        let body = long_body();
+        let spell = |text: &str, but: Option<char>| -> String {
+            text.chars()
+                .map(|one| {
+                    if Some(one) == but {
+                        one.to_string()
+                    } else {
+                        format!("&#x{:x};", u32::from(one))
+                    }
+                })
+                .collect()
+        };
+        let key = format!("{}\n{body}\n{}", edge("BEGIN", ""), edge("END", ""));
+        // On its lines, and with their ends spelled too.
+        assert_eq!(
+            masked_for_a_phone(&format!("one\n{}\ntwo", spell(&key, Some('\n')))),
+            Some(format!("one\n{}\ntwo", masks(27)))
+        );
+        assert_eq!(
+            masked_for_a_phone(&format!("one\n{}\ntwo", spell(&key, None))).as_deref(),
+            Some("one\n***\ntwo")
+        );
+        // Only its edges' blanks.
+        let blanks = key.replace(' ', "&nbsp;");
+        assert_eq!(
+            shown_without(&format!("one\n{blanks}\ntwo"), &body),
+            format!("one\n{}\ntwo", masks(27))
+        );
+    }
+
+    #[test]
+    fn a_key_of_each_other_format_is_masked_whole() {
+        let body = long_body();
+        let dashed = |dashes: &str, kind: &str| {
+            let line = |which: &str| format!("{dashes}{which} {kind}{}", reversed(dashes));
+            format!("{}\n{body}\n{}", line("BEGIN"), line("END"))
+        };
+        // Built in halves, as [`edge`] is.
+        let kind = |first: &str, last: &str| [first, last].concat();
+        for key in [
+            dashed("-----", &kind("PGP PRIVATE", " KEY BLOCK")),
+            dashed("-----", &kind("PGP SECRET", " KEY BLOCK")),
+            dashed("---- ", &kind("SSH2 ENCRYPTED PRIVATE", " KEY")),
+            dashed("-----", &kind("OpenVPN Static", " key V1")),
+            dashed("-----", &kind("OpenVPN tls-crypt-v2 client", " key")),
+        ] {
+            assert_eq!(
+                shown_without(&format!("one\n{key}\ntwo"), &body),
+                format!("one\n{}\ntwo", masks(27))
+            );
+        }
+    }
+
+    fn reversed(text: &str) -> String {
+        text.chars().rev().collect()
+    }
+
+    /// A made-up PuTTY key's file, from its first line to the one before its last.
+    fn putty(body: &str) -> String {
+        [
+            "PuTTY-User-Key-",
+            "File-3: ssh-rsa\nEncryption: none\nComment: made up\n",
+            "Public-Lines: 1\nTWFkZSB1cA==\nPrivate-",
+            "Lines: 25\n",
+            body,
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_putty_key_is_masked_from_its_first_line_to_its_digest() {
+        let body = long_body();
+        for (name, digits) in [("MAC", 64), ("Hash", 40)] {
+            let digest = format!("Private-{name}: {}", "0a".repeat(digits / 2));
+            let whole = format!("one\n{}\n{digest}\ntwo", putty(&body));
+            assert_eq!(
+                shown_without(&whole, &body),
+                format!("one\n{}\ntwo", masks(32))
+            );
+        }
+        // Its end cut off, and its beginning.
+        assert_eq!(
+            shown_without(&format!("one\n{}", putty(&body)), &body),
+            format!("one\n{}", masks(31))
+        );
+        let from_its_lines = putty(&body)
+            .split_once("cA==\n")
+            .map(|(_, rest)| rest.to_owned())
+            .expect("the public part ends there");
+        assert_eq!(
+            shown_without(&format!("one\n{from_its_lines}"), &body),
+            format!("one\n{}", masks(26))
+        );
+    }
+
+    #[test]
+    fn a_public_key_of_another_format_and_words_about_a_putty_key_are_shown() {
+        for text in [
+            "---- BEGIN SSH2 PUBLIC KEY ----\nTWFkZSB1cA==\n---- END SSH2 PUBLIC KEY ----",
+            "-----BEGIN PGP PUBLIC KEY BLOCK-----\nTWFkZSB1cA==\n-----END PGP PUBLIC KEY BLOCK-----",
+            "The Private-Lines: header, and Private-MAC: after it.",
+            "OpenVPN: a static key, BEGIN to END",
         ] {
             assert_eq!(masked_for_a_phone(text).as_deref(), Some(text));
         }

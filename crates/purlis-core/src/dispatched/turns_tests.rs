@@ -681,6 +681,63 @@ fn at_level_3_a_reply_that_ran_over_with_no_backslash_is_kept_and_cut() {
 }
 
 #[test]
+fn at_level_3_a_reply_cut_inside_a_long_spelling_of_a_value_is_withheld() {
+    use crate::acp::Event;
+    // A value that starts before the cut, spelled in so many bytes that what is gathered ends
+    // inside it. Its length is given as the longest remembered.
+    let value = "spelled past the reach 6h1t";
+    crate::secrets::seen::remember(value);
+    let spellings: [fn(char) -> String; 2] = [
+        |one| format!("&#{:0>900};", u32::from(one)),
+        // Two encodings, one inside the other.
+        |one| format!("%26%23{:0>900}%3B", u32::from(one)),
+    ];
+    for spell in spellings {
+        let spelled: String = value.chars().map(spell).collect();
+        let start = ENTRY_MOST_BYTES - CUT_MARK.len() - 1000;
+        let text = format!("{}{spelled}", "a".repeat(start));
+        let longest = Some(value.len());
+        let mut turns = Turns::default();
+        turns.heard_over_acp_as(7, RUN, 1, &Event::Text(text.clone()), knows(longest));
+        let ring = &turns.rings[&7];
+        assert!(ring.answer_ran_over, "the reply did not run over");
+        assert!(ring.answer.len() < text.len(), "the value was not parted");
+        assert!(
+            ring.answer.len() >= ENTRY_MOST_BYTES + reach(longest),
+            "the reply is withheld for its length as written alone"
+        );
+        let ended = Event::Said(Said::Turn(Turn::Ended));
+        turns.heard_over_acp_as(7, RUN, 2, &ended, knows(longest));
+
+        let read = read_as_cut(&turns);
+        assert_eq!(read.entries[0].kind, Kind::Withheld);
+    }
+}
+
+#[test]
+fn at_level_3_a_reply_that_ran_over_with_links_in_it_is_kept_and_cut() {
+    use crate::acp::Event;
+    let mut turns = Turns::default();
+    for at in 1..20 {
+        let piece = "see https://example.com/a%20page?b=1&amp;c=2 for more ".repeat(80);
+        turns.heard_over_acp_as(7, RUN, at, &Event::Text(piece), knows(None));
+    }
+    assert!(
+        turns.rings[&7].answer_ran_over,
+        "the reply did not run over"
+    );
+    let ended = Event::Said(Said::Turn(Turn::Ended));
+    turns.heard_over_acp_as(7, RUN, 20, &ended, knows(None));
+
+    let read = read_as_cut(&turns);
+    let Kind::Answered { text } = &read.entries[0].kind else {
+        panic!("{:?}", read.entries[0].kind);
+    };
+    assert!(text.starts_with("see https://example.com/a%20page"));
+    assert!(text.ends_with(CUT_MARK));
+}
+
+#[test]
 fn at_level_3_a_reply_parted_by_the_next_turn_beginning_is_withheld() {
     use crate::acp::Event;
     // A second prompt begins a turn before the first one's reply ended: the rest of that reply

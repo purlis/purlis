@@ -606,7 +606,8 @@ fn report(held: &Held, chat: u32) -> Option<PhoneRead> {
 }
 
 /// What chat `chat`'s branch of its own changed against the branch it was cut from, made by
-/// `until`: none where it works in no branch of its own, or anything of it cannot be masked.
+/// `until`: none where it works in no branch of its own, or anything of it cannot be masked. The
+/// time is looked at inside each file too, as masking a long one takes a while.
 fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
     let cwd = held.chats().chat_at(chat)?.cwd?;
     let place = purlis_core::files::turns::place_of(held.root(), &cwd)?;
@@ -628,6 +629,9 @@ fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
         }
         let changed =
             crate::piecefiles::what_changed_of(held.root(), branch(), &change.path).ok()?;
+        let Some(diff) = diff_for_a_phone(changed.diff, until) else {
+            return (Instant::now() >= until).then_some(PhoneRead::TooLarge {});
+        };
         let mut file = PhoneFileChanged {
             path: forphone::masked_for_a_phone(&change.path)?,
             mark: mark_word(change.mark).to_owned(),
@@ -635,7 +639,7 @@ fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
                 Some(from) => Some(forphone::masked_for_a_phone(&from)?),
                 None => None,
             },
-            diff: diff_for_a_phone(changed.diff)?,
+            diff,
         };
         let mut bytes = json_bytes(&file);
         if bytes > left
@@ -661,8 +665,8 @@ fn json_bytes(file: &PhoneFileChanged) -> usize {
 }
 
 /// One file's change, its hunks masked with a few lines around each: none where a side cannot be
-/// masked.
-fn diff_for_a_phone(diff: FileDiff) -> Option<PhoneDiff> {
+/// masked, or not by `until`.
+fn diff_for_a_phone(diff: FileDiff, until: Instant) -> Option<PhoneDiff> {
     Some(match diff {
         FileDiff::Text { base, head, hunks } => {
             let bytes = base.len() + head.len();
@@ -674,8 +678,8 @@ fn diff_for_a_phone(diff: FileDiff) -> Option<PhoneDiff> {
             // Each side masked whole, so a stretch the masks find over several lines withholds
             // it, though the lines sent hold only a part of it. A mask never takes a line's end,
             // so each line stands where it stood.
-            let base = forphone::masked_for_a_phone(&base)?;
-            let head = forphone::masked_for_a_phone(&head)?;
+            let base = forphone::masked_for_a_phone_by(&base, until)?;
+            let head = forphone::masked_for_a_phone_by(&head, until)?;
             let base: Vec<&str> = base.lines().collect();
             let head: Vec<&str> = head.lines().collect();
             PhoneDiff::Text {
@@ -1335,6 +1339,21 @@ mod tests {
             "a name is masked as a read is: {}",
             names[5].1
         );
+    }
+
+    #[test]
+    fn a_file_whose_sides_are_not_masked_by_the_time_there_is_has_no_diff() {
+        let diff = || FileDiff::Text {
+            base: "one\n".into(),
+            head: "two\n".into(),
+            hunks: vec![hunk(1, 1, 1, 1)],
+        };
+        assert!(diff_for_a_phone(diff(), Instant::now()).is_none());
+        let in_time = diff_for_a_phone(diff(), Instant::now() + Duration::from_secs(600));
+        let Some(PhoneDiff::Text { hunks, .. }) = in_time else {
+            panic!("the file has a diff");
+        };
+        assert_eq!(hunks[0].lines, ["-one", "+two"]);
     }
 
     #[test]

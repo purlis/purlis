@@ -5,7 +5,8 @@
 //! and what its branch changed, each with every value this process read from a vault
 //! ([`super::seen`]) and every credential-shaped stretch ([`crate::secretshape`]) masked, or
 //! nothing at all. A value or a credential spelled in percent-encoding or HTML character
-//! references is masked too (`spelled`), and a private key's whole block (`keys`).
+//! references is masked too (`spelled`), and a private key's whole block, a line at a time
+//! (`keys`).
 //!
 //! **Only of a chat whose every secret this process saw** ([`may_read`]): one it started itself
 //! since it began, without bringing back a conversation an earlier run held, in a sandbox it
@@ -19,6 +20,10 @@
 //! - the text holds a control character other than a line's end or a tab, which can hide what it
 //!   draws from the masks;
 //! - a stretch to mask runs over a line's end, so masking it would move every line after it;
+//! - it spells characters in more encodings, one inside another, or would take more bytes to read
+//!   decoded, than purlis reads (`spelled`): the whole of it is then a stretch to mask, so a text
+//!   of one line is shown as [`MASK`] alone;
+//! - it was to be masked by a time, and that passed first ([`masked_for_a_phone_by`]);
 //! - the text, once masked, still holds something a mask finds.
 //!
 //! A line ended by a carriage return and a line feed is read as ended by the line feed, and a
@@ -26,6 +31,10 @@
 //! is taken out before the masks look, so none can part a value from its mask.
 
 use std::ops::Range;
+use std::time::Instant;
+
+/// Whether the rules this change adds are on.
+pub(crate) const ON: bool = false;
 
 /// The text that stands in for a stretch masked.
 pub const MASK: &str = "***";
@@ -67,18 +76,37 @@ pub fn may_read(how: &HowItRuns, run: &str) -> bool {
 /// **`text` with every value and credential-shaped stretch masked**, or `None` where it cannot be
 /// shown to a phone at all.
 pub fn masked_for_a_phone(text: &str) -> Option<String> {
-    masked_with(text, &Process)
+    masked_with(text, &Process, None)
+}
+
+/// **[`masked_for_a_phone`], done by `until`**, or `None`: a text may be long, and the masks slow.
+/// The time is looked at between one pass over the text and the next.
+pub fn masked_for_a_phone_by(text: &str, until: Instant) -> Option<String> {
+    masked_with(text, &Process, ON.then_some(until))
+}
+
+/// **The fewest bytes `text` holds from `from` on, however it is read**: as it is written, or with
+/// what it spells decoded, which is shorter. `None` where that cannot be said, as past the bounds of
+/// what is read, or where what it spells holds a backslash. What asks how far a text goes on past a
+/// place, for a value that may be spelled there.
+pub(crate) fn fewest_bytes_from(text: &str, from: usize) -> Option<usize> {
+    spelled::fewest_from(text, from)
 }
 
 mod keys;
 mod spelled;
 
+use spelled::Readings;
+
 /// Where the masks find what to hide.
 trait Masks {
     /// Whether a value was read that could not be remembered.
     fn blind(&self) -> bool;
-    /// Each stretch of `text` a mask hides.
-    fn found_in(&self, text: &str) -> Vec<Range<usize>>;
+    /// Each stretch of the text `read` is of that a mask hides.
+    fn found_in(&self, read: &Readings<'_>) -> Vec<Range<usize>>;
+    /// Whether a mask finds anything in `left`: what is left of a reading of a text whose every
+    /// stretch [`Self::found_in`] found is hidden, a line's end in place of each.
+    fn find_in_what_is_left(&self, left: &str) -> bool;
 }
 
 /// This process's own: the values it read, and the shapes of credentials.
@@ -89,17 +117,34 @@ impl Masks for Process {
         super::seen::longest() == Some(usize::MAX)
     }
 
-    fn found_in(&self, text: &str) -> Vec<Range<usize>> {
-        let mut found = super::seen::found_in(text);
-        found.extend(spelled::found_in(text));
-        found.extend(keys::found_in(text));
+    fn found_in(&self, read: &Readings<'_>) -> Vec<Range<usize>> {
+        let text = read.text();
+        if read.in_doubt() {
+            return std::iter::once(0..text.len()).collect();
+        }
+        let mut found = read.values();
+        found.extend(read.found_by(shapes));
         found.extend(
-            crate::secretshape::leak_spans_whole_and_by_line(text)
+            read.found_by(keys::blocks)
                 .into_iter()
-                .map(|(span, _)| span),
+                .flat_map(|block| keys::by_line(text, block)),
         );
         found
     }
+
+    /// Only the shapes and the keys are looked for: a remembered value is hidden wherever it
+    /// stands, so what is left between two masks holds none.
+    fn find_in_what_is_left(&self, left: &str) -> bool {
+        !shapes(left).is_empty() || !keys::blocks(left).is_empty()
+    }
+}
+
+/// Each credential-shaped stretch of `text`.
+fn shapes(text: &str) -> Vec<Range<usize>> {
+    crate::secretshape::leak_spans_whole_and_by_line(text)
+        .into_iter()
+        .map(|(span, _)| span)
+        .collect()
 }
 
 /// Whether `one` draws nothing, so it could stand inside a value unseen.
@@ -128,7 +173,7 @@ fn draws_nothing(one: char) -> bool {
     )
 }
 
-fn masked_with(text: &str, masks: &dyn Masks) -> Option<String> {
+fn masked_with(text: &str, masks: &dyn Masks, until: Option<Instant>) -> Option<String> {
     if masks.blind() {
         return None;
     }
@@ -143,18 +188,26 @@ fn masked_with(text: &str, masks: &dyn Masks) -> Option<String> {
     {
         return None;
     }
-    let found = masks.found_in(&text);
+    let read = Readings::of(&text, until);
+    let found = masks.found_in(&read);
     if found
         .iter()
         .any(|span| text.get(span.clone()).is_none_or(|hid| hid.contains('\n')))
     {
         return None;
     }
-    let masked = super::mcpstart::replaced(&text, found);
-    // What the masks left must hold nothing they find: a mask that met another could have joined
-    // the ends of two stretches into a third.
-    let left = masks.found_in(&masked.replace(MASK, "\n"));
-    left.is_empty().then_some(masked)
+    // What the masks left must hold nothing they find: one stretch could have stood over the
+    // beginning of another. Where nothing was found there is nothing left to look at again.
+    if !found.is_empty()
+        && read
+            .left(&found)
+            .iter()
+            .any(|left| masks.find_in_what_is_left(left))
+    {
+        return None;
+    }
+    // Last, as each look above stops where the time has passed.
+    (!read.late()).then(|| super::mcpstart::replaced(&text, found))
 }
 
 #[cfg(test)]
@@ -181,7 +234,17 @@ mod tests {
             self.blind
         }
 
-        fn found_in(&self, text: &str) -> Vec<Range<usize>> {
+        fn found_in(&self, read: &Readings<'_>) -> Vec<Range<usize>> {
+            self.found(read.text())
+        }
+
+        fn find_in_what_is_left(&self, left: &str) -> bool {
+            !self.found(left).is_empty()
+        }
+    }
+
+    impl Values {
+        fn found(&self, text: &str) -> Vec<Range<usize>> {
             let mut found: Vec<Range<usize>> = self
                 .values
                 .iter()
@@ -191,13 +254,14 @@ mod tests {
                         .collect::<Vec<_>>()
                 })
                 .collect();
-            found.extend(
-                crate::secretshape::leak_spans_whole_and_by_line(text)
-                    .into_iter()
-                    .map(|(span, _)| span),
-            );
+            found.extend(shapes(text));
             found
         }
+    }
+
+    /// `text` masked with `masks`, however long it takes.
+    fn masked_with(text: &str, masks: &Values) -> Option<String> {
+        super::masked_with(text, masks, None)
     }
 
     /// A made-up token of a documented shape, built in halves so no scanner takes this line for

@@ -29,6 +29,8 @@
 //! past the cut by more than the longest value remembered and [`SHAPE_REACH`], so a value that
 //! starts before the cut is whole when it is masked; where that much could not be gathered, or
 //! what was gathered of a reply that ran over holds a backslash anywhere, the reply is withheld.
+//! That much is counted as the text reads with its percent-encoding and its HTML character
+//! references decoded, however long they spell a character ([`goes_far_enough`]).
 //! So is a reply parted by the next turn beginning before it ended, or by an event of it that was
 //! never heard ([`Turns::missed`]).
 //!
@@ -95,6 +97,20 @@ const RUNS_PASSED: usize = 8;
 /// remembered, and [`SHAPE_REACH`]. Past every bound once a value could not be remembered.
 fn reach(longest: Option<usize>) -> usize {
     longest.unwrap_or(0).saturating_add(SHAPE_REACH)
+}
+
+/// **Whether `text`, masked and of a reply that ran over, goes on far enough past the cut** for a
+/// value or a shape that starts before the cut to be whole in it, given that `longest` is the
+/// longest value remembered: as it is written, and as each encoding in it reads, where a character
+/// may be spelled in any number of bytes. A value that ran on past the end of `text` would fill
+/// every byte from the cut on, decoded, so none does where more are there than a value holds.
+fn goes_far_enough(text: &str, longest: Option<usize>) -> bool {
+    let cut = ENTRY_MOST_BYTES - CUT_MARK.len();
+    let needed = reach(longest).saturating_add(CUT_MARK.len());
+    if !crate::secrets::forphone::ON {
+        return text.len() >= cut.saturating_add(needed);
+    }
+    crate::secrets::forphone::fewest_bytes_from(text, cut).is_some_and(|held| held >= needed)
 }
 
 /// **What the process remembers, as a reply is judged by it**: the generation is read first, so a
@@ -662,10 +678,11 @@ impl Turns {
     /// (at most 64 KiB), masked whole, then cut and marked. Once a message runs past what is
     /// gathered, nothing more of it is. A message that ran past what was gathered is withheld
     /// where what was gathered of it holds a backslash anywhere, as a shape is read through a
-    /// backslash further than any reach, or where, once masked, it does not reach the longest
-    /// value remembered and [`SHAPE_REACH`] past the cut, as a value at the cut could then run on
-    /// past its end. A message parted by the next turn beginning before it ended is withheld,
-    /// and nothing more of it is gathered. Nothing else is kept.
+    /// backslash further than any reach, or where, once masked and however it is read, it does not
+    /// reach the longest value remembered and [`SHAPE_REACH`] past the cut
+    /// ([`goes_far_enough`]), as a value at the cut could then run on past its end. A message
+    /// parted by the next turn beginning before it ended is withheld, and nothing more of it is
+    /// gathered. Nothing else is kept.
     pub fn heard_over_acp(&mut self, chat: u32, run: &str, at: u64, event: &crate::acp::Event) {
         self.heard_over_acp_as(chat, run, at, event, Known::now());
     }
@@ -727,9 +744,7 @@ impl Turns {
                 } else {
                     match (Kind::Answered { text }).masked() {
                         Kind::Answered { text }
-                            if ran_over
-                                && text.len()
-                                    < ENTRY_MOST_BYTES.saturating_add(reach(known.longest)) =>
+                            if ran_over && !goes_far_enough(&text, known.longest) =>
                         {
                             Kind::Withheld
                         }

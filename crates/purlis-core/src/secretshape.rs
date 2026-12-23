@@ -1470,6 +1470,13 @@ fn mapped_readings(text: &str, mapped: bool, joins: Joins) -> Vec<(String, Vec<u
     out
 }
 
+/// Each reading of `text` with its escapes decoded and no line joined, up to [`ROUNDS`] deep, with
+/// where each of its bytes sits in `text` and, last, `text`'s length (see [`decode`]): for a caller
+/// that looks in it for something other than a shape.
+pub(crate) fn escapes_read(text: &str) -> Vec<(String, Vec<usize>)> {
+    mapped_readings(text, true, Joins::Kept)
+}
+
 /// `text` with every string escape decoded to the character it spells, read lexically — no
 /// parse, so it reads what a parser refuses, and one added line as well as a whole file. `None`
 /// when `text` holds no escape, so a caller asks nothing twice. One round: [`readings`] goes
