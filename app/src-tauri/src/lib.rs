@@ -5048,6 +5048,15 @@ pub fn run() {
                     let _ = window.emit(dockerpools::POOL_PIN_CHANGED, ());
                 }));
             }
+            // A pool that gained its proof is offered no Finish setup in a Pools already open
+            // (#9952).
+            #[cfg(unix)]
+            {
+                let window = app.handle().clone();
+                purlis_core::poolsetup::telling_of_tried(Box::new(move || {
+                    let _ = window.emit(poolsetuptab::POOL_TRIED, ());
+                }));
+            }
             // A finish leans on that lock, and is refused without it.
             app.manage(vaultswaiting::VaultsWaiting::of(
                 waiting,
