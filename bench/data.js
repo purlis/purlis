@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798015731627,
+  "lastUpdate": 1798017467837,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84504,6 +84504,48 @@ window.BENCHMARK_DATA = {
             "value": 101.19181950000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.020, 101.057, 101.192, 102.688, 103.592 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fd955b252936657589101be24a9330fe667a58e0",
+          "message": "A chat on a pool starts in seconds, and a failed start takes its folder back (#10245, points 1 and 2) (#10284)\n\n* test: a take-back finishes a folder an earlier removal left half gone (#10245)\n\nRed: the unforced removal counts the files already deleted as uncommitted changes and refuses.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix: a slow start answers in seconds, waits on a busy runner, and takes its folder back (#10245)\n\nPoint 1: every step of a dispatch's start ran before its command was answered. A dispatch that cuts a branch folder or starts on a pool now goes on behind the answer, and its chat is told each stage and its end. A runner past its pool's answer wait is waited on, and the start says so.\n\nPoint 2: the take-back's worktree removal was stopped at 30 s, and the files already gone then read as uncommitted changes, so every later removal refused. It now runs to its end, and a folder whose only changes are deletions is finished.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix: the background start itself, its tests, the changelog and the ADR amendment (#10245)\n\nThe four new files of the commit before, which it left out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* style: rustfmt on the background start and its tests (#10245)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test: the busy runner's wait is sorted as purlis's own tuning (#10245)\n\nIt is derived from the 3 minutes a runner gives a program to start, not from the\nperson's setup; the pool's answerWait still rules where it is longer (#4275).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix: a start cut off by a restart is told, and one its asker's stop refused is no failed task (#10245)\n\nA start that goes on behind its command's answer is in the project's record of\nwhat waits and starts until its end is told, so the next launch tells its chat it\nwas lost. One refused by the asking chat's stop leaves no row and no flag, late as\nat once, and any failed row is under the number the chat was told.\n\nThe ADR and the changelog say what the busy wait and the take-back really cover.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* style: rustfmt on the restart and stop tests (#10245)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test: a start cut off by a restart is tried as its folder is cut and at its host, and says what it was told (#10245)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix: two threads that need a project's key at once get the same one (#10245)\n\nEach found no key and made its own, so what the first sealed never checked against\nthe key that stayed: purlis's word on a start then read as a chat's own report. A\nstart going on behind its answer made that likelier in a new project. One thread\nmakes a key at a time now, and looks again first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix: two purlis programs that need a project's key at once get the same one (#10245)\n\nThe first write of a key is create-only: linked into place, so a process that finds one there uses it. A key of the wrong length is still replaced.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T08:28:23Z",
+          "tree_id": "146a33f5c758461bb2940b062990087c0722f235",
+          "url": "https://github.com/purlis/purlis/commit/fd955b252936657589101be24a9330fe667a58e0"
+        },
+        "date": 1798017457065,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5635755,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.555, 0.564, 0.574, 0.604 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.647045,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.396, 16.578, 16.647, 16.676, 16.842 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.91807750000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.477, 102.889, 102.918, 103.120, 104.457 ms"
           }
         ]
       }
