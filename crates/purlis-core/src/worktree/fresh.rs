@@ -286,7 +286,7 @@ fn bring_up_branch(clone: &Path, branch: &str) -> Result<Fresh, Refusal> {
 }
 
 /// The commit `name` names in the clone, or `None` where it names none.
-fn commit_of(clone: &Path, name: &str) -> Result<Option<String>, Refusal> {
+pub(super) fn commit_of(clone: &Path, name: &str) -> Result<Option<String>, Refusal> {
     let spec = format!("{name}^{{commit}}");
     let found = git::run(
         clone,
@@ -534,6 +534,24 @@ pub fn dispatch_base(
         ));
     }
     Ok(DispatchBase { branch, notes })
+}
+
+/// **Fetches branch `branch` of remote `remote` for a task that is to stand on it** (#10313), as
+/// it is there now. Refused, with the reason, where it cannot be: a task that named a branch is
+/// never started on an older copy of it.
+pub fn fetch_named(
+    root: &Path,
+    clone: &Path,
+    remote: &str,
+    branch: &str,
+    hosts: Option<&[String]>,
+) -> Result<(), String> {
+    let lock = fetch_lock(clone);
+    let _one_at_a_time = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fetch_branch(root, clone, remote, branch, hosts)
+        .map_err(|why| format!("purlis could not fetch {remote}/{branch} ({why})"))
 }
 
 /// Fetches branch `branch` of remote `remote` into its remote-tracking branch, bounded by

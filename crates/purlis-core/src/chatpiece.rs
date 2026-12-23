@@ -50,6 +50,9 @@ pub struct Cut {
     /// What the cut found to say: a dirty clone whose changes stay behind, or a layer that did
     /// not land. Each has the CLI's sentence and the window's.
     pub notes: Vec<Note>,
+    /// Whether the branch was in the clone before the cut (#10313): then taking the cut back
+    /// leaves it there.
+    pub branch_was_there: bool,
 }
 
 /// The workspace and repo whose clone `cwd` is, or `None` when it is not one.
@@ -208,6 +211,30 @@ pub fn cut_based(
     Ok((cut, fresh.unwrap_or_default()))
 }
 
+/// A worktree on the remote's branch `on` (its remote and its name), which is there already
+/// ([`worktree::add_on`], #10313), under the same lock as every other cut.
+pub fn cut_on(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    on: (&str, &str),
+    base: &str,
+    vet: worktree::Vet<'_>,
+) -> Result<Cut, Refusal> {
+    let lock = clone_lock(plane, ws, repo);
+    let _one_at_a_time = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut made = false;
+    let added = worktree::add_on(plane, ws, repo, piece, on, base, vet).map(|(added, new)| {
+        made = new;
+        added
+    });
+    taken_back_unless_recorded(plane, ws, repo, piece, added).map(|cut| Cut {
+        branch_was_there: !made,
+        ..cut
+    })
+}
+
 fn cut_as(
     plane: &Path,
     ws: &str,
@@ -245,6 +272,7 @@ fn taken_back_unless_recorded(
             branch: added.branch,
             base: added.base,
             notes: added.warnings,
+            branch_was_there: false,
         }),
         // git made the folder and the branch, and only the record of where it came from is
         // missing (GL-1 review S1). Nothing has used it, so it goes back rather than being
@@ -298,7 +326,7 @@ pub fn claim(plane: &Path, cut: &Cut, who: &Who, now: Timestamp) -> Option<PathB
 /// What taking a cut back did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Undone {
-    /// The folder and the branch are both gone.
+    /// The folder and the branch are both gone; a branch that was there before the cut stays.
     Gone,
     /// The folder is gone and git kept the branch: something landed on it after all.
     BranchKept,
@@ -316,7 +344,7 @@ pub enum Undone {
 /// read in time is asked about once more: a busy disk is no reason to leave it behind.
 pub fn undo(plane: &Path, cut: &Cut) -> Result<Undone, Refusal> {
     let (ws, repo, piece) = (&cut.workspace, &cut.repo, &cut.piece);
-    let remove = || worktree::remove(plane, ws, repo, piece, false, true);
+    let remove = || worktree::remove(plane, ws, repo, piece, false, !cut.branch_was_there);
     let removed = match remove() {
         Err(Refusal::DirtUnknown { .. }) => remove(),
         first => first,
@@ -329,7 +357,7 @@ pub fn undo(plane: &Path, cut: &Cut) -> Result<Undone, Refusal> {
         }
         other => other,
     }?;
-    Ok(if removed.branch_deleted {
+    Ok(if removed.branch_deleted || cut.branch_was_there {
         Undone::Gone
     } else {
         Undone::BranchKept

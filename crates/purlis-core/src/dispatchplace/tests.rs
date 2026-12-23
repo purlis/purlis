@@ -276,6 +276,7 @@ fn by_default(ws: &str, repo: &str) -> Ground {
         repo: repo.to_owned(),
         piece: None,
         from_default: true,
+        on: None,
     })
 }
 
@@ -581,6 +582,7 @@ fn a_chat_in_one_clone_may_name_another_clone_of_its_workspace() {
         repo: "api".to_owned(),
         piece: None,
         from_default: false,
+        on: None,
     });
     assert_eq!(
         ground(&root, Some(Where::Worktree(None)), None, Some(&api)),
@@ -671,12 +673,14 @@ fn what_the_chats_are_told_names_the_branch_and_says_nothing_merges() {
         branch: "check-the-queue-b5rc0def".to_owned(),
         base: worktree::Base::Branch("main".to_owned()),
         notes: Vec::new(),
+        branch_was_there: false,
     };
     let ground = Ground::Worktree(Repo {
         workspace: "alpha".to_owned(),
         repo: "api".to_owned(),
         piece: None,
         from_default: false,
+        on: None,
     });
     assert_eq!(
         said_to_the_asker(&ground, Some(&cut), false),
@@ -2305,6 +2309,7 @@ fn a_handoff_reads_its_persona_s_isolation_in_the_workspace_it_moves_into() {
             repo: "api".to_owned(),
             piece: None,
             from_default: false,
+            on: None,
         })
     );
 }
@@ -2315,5 +2320,84 @@ fn a_line_under_the_stamp_is_whole_and_ends_above_the_brief() {
     assert_eq!(
         under_the_stamp("stamp\nnote\n\nbrief\n\nmore", &long),
         format!("stamp\nnote\n⟨{long}⟩\n\nbrief\n\nmore")
+    );
+}
+
+// ----- a branch that is there already (#10313) --------------------------------------------
+
+#[test]
+fn a_worktrees_word_takes_a_branch_after_an_at_and_no_other_word_does() {
+    let on = |workspace: Option<&str>, repo: Option<&str>, branch: &str| {
+        Ok(Some(Where::WorktreeOn {
+            workspace: workspace.map(str::to_owned),
+            repo: repo.map(str::to_owned),
+            branch: branch.to_owned(),
+        }))
+    };
+    assert_eq!(
+        asked(Some("worktree@fix/login")),
+        on(None, None, "fix/login")
+    );
+    assert_eq!(
+        asked(Some("worktree:api@v1@2")),
+        on(None, Some("api"), "v1@2")
+    );
+    assert_eq!(
+        asked(Some("workspace:beta:worktree@fix")),
+        on(Some("beta"), None, "fix")
+    );
+    assert_eq!(
+        asked(Some("workspace:beta:worktree:api@fix")),
+        on(Some("beta"), Some("api"), "fix")
+    );
+    for word in ["here@fix", "beta@fix"] {
+        assert_eq!(asked(Some(word)), Err(Refused::Word(word.to_owned())));
+    }
+    assert_eq!(
+        asked(Some("workspace:beta@fix")),
+        Err(Refused::WorkspaceName("beta@fix".to_owned()))
+    );
+}
+
+#[test]
+fn what_git_would_not_take_as_a_branch_is_refused_before_anything_is_looked_up() {
+    for branch in ["", "-f", "@{-1}", "a..b", "a b", "a:b", "main~1", "x.lock"] {
+        assert_eq!(
+            asked(Some(&format!("worktree@{branch}"))),
+            Err(Refused::BranchName(branch.to_owned())),
+            "{branch}"
+        );
+    }
+}
+
+#[test]
+fn a_named_branch_is_looked_for_in_the_clone_a_new_one_would_be_cut_from() {
+    let (_dir, root) = project();
+    let api = clone_in(&root, "alpha", "api");
+    clone_in(&root, "beta", "web");
+    let on = |workspace: Option<&str>| Where::WorktreeOn {
+        workspace: workspace.map(str::to_owned),
+        repo: None,
+        branch: "fix".to_owned(),
+    };
+
+    let Ok(Ground::Worktree(here)) = ground(&root, Some(on(None)), None, Some(&api)) else {
+        panic!("a worktree of this chat's repo");
+    };
+    assert_eq!(
+        (here.repo.as_str(), here.on.as_deref()),
+        ("api", Some("fix"))
+    );
+    let Ok(Ground::Worktree(there)) = ground(&root, Some(on(Some("beta"))), None, Some(&api))
+    else {
+        panic!("a worktree of that workspace's repo");
+    };
+    assert_eq!(
+        (
+            there.workspace.as_str(),
+            there.repo.as_str(),
+            there.on.as_deref()
+        ),
+        ("beta", "web", Some("fix"))
     );
 }

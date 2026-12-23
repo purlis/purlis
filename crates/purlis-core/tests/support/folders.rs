@@ -46,6 +46,7 @@ pub fn task_folder(f: &Fixture, task: &str, ended: bool) -> Cut {
         repo: f.repo.clone(),
         piece: None,
         from_default: false,
+        on: None,
     };
     let cut = dispatchplace::cut(&f.plane, &repo, task, &id, &Isolated::default()).expect("cut");
     task_record(f, id, &cut.repo, &cut.piece, &cut.branch, task, ended);

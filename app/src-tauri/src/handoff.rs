@@ -3095,9 +3095,10 @@ fn dispatch_telling(
     let sandboxed = named_for.is_some() && dispatchplace::starts_sandboxed(root);
     let mut on_a_branch: Vec<String> = named_for
         .iter()
-        .map(|(_, repo, piece, _)| match &wanted.moved {
-            None => dispatchplace::told_the_chat(&repo.repo, piece, sandboxed),
-            Some(_) => dispatchplace::told_the_handed_off_chat(&repo.repo, piece, sandboxed),
+        .map(|(_, repo, piece, _)| match (&wanted.moved, &repo.on) {
+            (None, Some(branch)) => dispatchplace::told_on_a_branch(&repo.repo, branch, sandboxed),
+            (None, None) => dispatchplace::told_the_chat(&repo.repo, piece, sandboxed),
+            (Some(_), _) => dispatchplace::told_the_handed_off_chat(&repo.repo, piece, sandboxed),
         })
         .collect();
     // And one started in another workspace than its asker's is told which is its own: the
@@ -4339,13 +4340,18 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
             Ground::Workspace { name, .. } => (format!("workspace {name}"), Some(name)),
             Ground::Worktree(repo) => {
                 cuts = true;
+                let what = match &repo.on {
+                    Some(branch) => format!(
+                        "a new worktree of {} on its branch {}",
+                        repo.repo,
+                        purlis_core::shown::short(branch)
+                    ),
+                    None => format!("a new worktree and branch of {}", repo.repo),
+                };
                 let works = if at_the_asker.as_deref() == Some(repo.workspace.as_str()) {
-                    format!("a new worktree and branch of {}", repo.repo)
+                    what
                 } else {
-                    format!(
-                        "a new worktree and branch of {} in workspace {}",
-                        repo.repo, repo.workspace
-                    )
+                    format!("{what} in workspace {}", repo.workspace)
                 };
                 (works, Some(repo.workspace))
             }
@@ -4968,7 +4974,7 @@ fn early_record(
                 worktree: Some(dispatchrecord::Worktree {
                     repo: repo.repo.clone(),
                     piece: piece.to_owned(),
-                    branch: Some(piece.to_owned()),
+                    branch: Some(repo.on.clone().unwrap_or_else(|| piece.to_owned())),
                     removed: None,
                     kept: Vec::new(),
                 }),

@@ -30,6 +30,7 @@ fn repo(f: &support::Fixture) -> Repo {
         repo: f.repo.clone(),
         piece: None,
         from_default: false,
+        on: None,
     }
 }
 
@@ -136,6 +137,7 @@ fn a_worktree_is_cut_from_the_repo_the_asking_chat_works_in_wherever_in_it_that_
         ),
         Ok(Ground::Worktree(Repo {
             from_default: true,
+            on: None,
             ..repo(&f)
         }))
     );
@@ -2513,4 +2515,106 @@ fn a_folder_another_removal_holds_is_kept_by_the_tidy_saying_so() {
         .kept;
     assert_eq!(kept, vec![Kept::BeingRemoved]);
     marking.ended(&f.plane, false, now).expect("ended");
+}
+
+// ----- a branch that is there already (#10313) --------------------------------------------
+
+/// `f` with a remote that moved on, whose branch `pr` holds the commit `pr-work`, pushed from
+/// elsewhere and not fetched here; and the repo a dispatch naming `branch` stands on.
+fn with_a_pull_requests_branch(f: &support::Fixture, branch: &str) -> Repo {
+    with_a_remote_that_moved_on(f);
+    let other = f.plane.join("other");
+    support::git(&other, &["checkout", "-q", "-b", "pr"]);
+    f.commit(&other, "pr-work");
+    support::git(&other, &["push", "-q", "origin", "pr"]);
+    Repo {
+        on: Some(branch.to_owned()),
+        ..asked_from(f, &f.workspace())
+    }
+}
+
+fn cut_on(f: &support::Fixture, repo: &Repo) -> Result<Cut, Refused> {
+    dispatchplace::cut(
+        &f.plane,
+        repo,
+        "finish it",
+        &dispatchrecord::mint(),
+        &Isolated::default(),
+    )
+}
+
+#[test]
+fn a_task_stands_on_the_branch_it_named_as_the_remote_has_it_now() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let repo = with_a_pull_requests_branch(&f, "pr");
+    assert!(!has_branch(&f, "pr"), "the clone never had it");
+
+    let cut = cut_on(&f, &repo).expect("it is checked out");
+
+    assert_eq!(cut.branch, "pr");
+    assert_ne!(cut.piece, "pr", "the folder's name is purlis's own");
+    assert!(cut.path.join("pr-work").is_file());
+    assert_eq!(cut.base, worktree::Base::Branch("main".to_owned()));
+    assert_eq!(
+        worktree::recorded_base(&f.clone, "pr").as_deref(),
+        Some("main"),
+        "what an update brings it up to"
+    );
+
+    // Taken back before its chat started, nothing of it is left.
+    let undone = dispatchplace::take_back(&f.plane, &cut, &Isolated::default());
+    assert_eq!(undone, Ok(purlis_core::chatpiece::Undone::Gone));
+    assert!(!cut.path.exists());
+    assert!(!has_branch(&f, "pr"));
+}
+
+#[test]
+fn a_branch_the_clone_had_is_moved_forward_and_outlives_a_cut_taken_back() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let repo = with_a_pull_requests_branch(&f, "pr");
+    support::git(&f.clone, &["branch", "-q", "pr", "main"]);
+
+    let cut = cut_on(&f, &repo).expect("it is checked out");
+
+    assert!(cut.path.join("pr-work").is_file(), "moved forward");
+    let undone = dispatchplace::take_back(&f.plane, &cut, &Isolated::default());
+    assert_eq!(undone, Ok(purlis_core::chatpiece::Undone::Gone));
+    assert!(has_branch(&f, "pr"), "it was there before the task");
+}
+
+#[test]
+fn a_named_branch_that_cannot_be_stood_on_is_refused_and_nothing_is_left() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let pr = with_a_pull_requests_branch(&f, "pr");
+    let named = |branch: &str| Repo {
+        on: Some(branch.to_owned()),
+        ..pr.clone()
+    };
+
+    assert_eq!(
+        cut_on(&f, &named("main")).unwrap_err(),
+        Refused::TheDefault {
+            repo: "api".to_owned(),
+            branch: "main".to_owned()
+        }
+    );
+    let gone = cut_on(&f, &named("no-such")).unwrap_err().say();
+    assert!(gone.contains("origin/no-such"), "{gone}");
+    assert!(!has_branch(&f, "no-such"));
+
+    // Its own commits here, which the remote lacks, are not moved away.
+    support::git(&f.clone, &["branch", "-q", "pr", "someones-branch"]);
+    let own = cut_on(&f, &pr).unwrap_err().say();
+    assert!(own.contains("holds commits origin/pr does not"), "{own}");
+    let kept = |name: &str| support::git(&f.clone, &["rev-parse", name]).stdout;
+    assert_eq!(kept("refs/heads/pr"), kept("refs/heads/someones-branch"));
+
+    support::git(&f.clone, &["branch", "-q", "-D", "pr"]);
+    let first = cut_on(&f, &pr).expect("one folder may stand on it");
+    let second = cut_on(&f, &pr).unwrap_err().say();
+    assert!(second.contains("is checked out in"), "{second}");
+    assert!(first.path.exists());
 }

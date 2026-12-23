@@ -325,7 +325,7 @@ which runs as a persona for its whole life.
 
 ```bash
 purlis dispatch --name "<short task>" [--to <persona>] [--profile <profile>] \
-                [--in here | --in worktree[:<repo>] | --in workspace:<name>[:worktree[:<repo>]]] <<'BRIEF'
+                [--in here | --in worktree[:<repo>][@<branch>] | --in workspace:<name>[:worktree[:<repo>][@<branch>]]] <<'BRIEF'
 <the brief>
 BRIEF
 ```
@@ -410,7 +410,8 @@ that says what to do:
 | past a limit: how deep a chain may go (3), how many tasks one chat is still waiting on (6), how many chats one lineage holds that still owe work (16) | a runaway stops |
 | past a persona's own two limits, where the project sets them: how many tasks the chats running as it wait on between them, and how many chats run as it at once | the project said how much of that persona it wants at once |
 | where a limit is set to 0 | dispatch is off at the level that set it, and the refusal says where |
-| `--in` that is none of `here`, `worktree`, `worktree:<repo>` and `workspace:<name>`, or a name that cannot be a workspace's or a repo's | `--in` holds one of those words, never a folder or a branch |
+| `--in` that is none of `here`, `worktree`, `worktree:<repo>` and `workspace:<name>`, or a name that cannot be a workspace's or a repo's | `--in` holds one of those words, never a folder |
+| `--in worktree@<branch>` for the branch the remote names its default, one the remote does not have, one checked out in another folder, or one the clone holds commits on that its remote does not | the task stands on the branch as its remote has it, and purlis moves nobody's work out of the way |
 | `--in workspace:<name>` for a workspace the project does not have, or one reached through a link | a chat starts only in a workspace's own folder, inside the project |
 | `--in worktree` from a chat that works in no repo (the project's root, a workspace's own folder that holds no clone) | a worktree is cut from the repo the asking chat works in, and there is none |
 | `--in worktree` from a workspace's own folder that holds more than one clone, or `--in worktree:<repo>` for a clone the workspace does not hold | the refusal names the workspace's clones, and `--in worktree:<repo>` picks one |
@@ -462,7 +463,8 @@ persona's default, unless the dispatch says one word about where:
 - **`--in worktree`** gives it a new worktree of the repo the asking chat works in, on a new
   branch. **The app cuts it, never a chat**, under a folder and a branch purlis names: the
   task's name as a branch name can carry it, then the end of the dispatch's own id, so two
-  tasks never share a folder or a branch. A dispatch has no way to name a folder or a branch.
+  tasks never share a folder or a branch. A dispatch has no way to name the folder,
+  or a new branch.
   **It is cut from the asking chat's branch** (#1472): where the asking chat itself works in
   a worktree of that repo, the task's branch starts from the branch that worktree is on, so
   the task sees the asking chat's commits, and Merge later lands it back there. Otherwise it
@@ -479,6 +481,13 @@ persona's default, unless the dispatch says one word about where:
   cut from the clone's current commit, and the asking chat is told so. It is a branch folder
   like any other, claimed by the task, so the task commits, updates and pushes it with
   `purlis worktree commit`, `update` and `push`.
+- **`--in worktree@<branch>`** (#10313) puts the task on a branch the repo's remote has already,
+  such as an open pull request's, in a worktree of its own: `worktree:<repo>@<branch>` names the
+  clone, and either follows `workspace:<name>:` too. The branch is named without `origin/`. It is
+  fetched first, and the clone's own branch of that name is made, or moved forward to it. Its base
+  is the remote's default, so `purlis worktree update --merge` brings that in without rewriting
+  what is pushed. **Naming a branch gives no permission to push it**: the task's first push to it
+  is the person's to allow. On a runner pool it is the same.
 - **A persona whose definition says `dispatch-isolation: worktree`** gets a worktree by
   default, when the dispatch names no place. Where the asking chat works in no repo, or in a
   workspace's own folder that holds several, that default gives way to the asking chat's folder
