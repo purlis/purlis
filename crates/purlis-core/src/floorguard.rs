@@ -996,13 +996,11 @@ fn metered(cmd: &str, unattended: bool) -> (Option<String>, usize) {
         met.report();
         return (said, read);
     }
-    let ((((said, read), unread), met), split) = shellseg::split_in_braces_within(|| {
-        shellseg::met_within(|| shellseg::unread_within(|| metered_afresh(cmd, unattended)))
-    });
+    let (((said, read), unread), met) =
+        shellseg::met_within(|| shellseg::unread_within(|| metered_afresh(cmd, unattended)));
     let met = MetByAReading {
         unread,
         met,
-        split,
         nested_too_deep: NESTED_TOO_DEEP.get(),
     };
     KEPT.with_borrow_mut(|kept| {
@@ -1101,8 +1099,6 @@ struct MetByAReading {
     unread: Option<shellseg::Unread>,
     /// What [`shellseg::on_either_reading`] reads again for ([`shellseg::Met`]).
     met: shellseg::Met,
-    /// A word split inside a `${…}` ([`shellseg::split_in_braces_within`]).
-    split: bool,
     /// A reading past [`MAX_NEST`] nobody asked about ([`nested_too_deep`]).
     nested_too_deep: bool,
 }
@@ -1111,9 +1107,6 @@ impl MetByAReading {
     fn report(self) {
         shellseg::report_unread(self.unread);
         self.met.report();
-        if self.split {
-            shellseg::met_a_split_in_braces();
-        }
         if self.nested_too_deep {
             NESTED_TOO_DEEP.set(true);
         }
@@ -5791,5 +5784,25 @@ mod tests {
         for comment in ["(true)#x; gh pr merge 5", "echo $(true) #x; gh pr merge 5"] {
             assert_eq!(release_floor_reason(comment, true), None, "{comment:?}");
         }
+    }
+
+    /// A reading [`keeping_readings`] kept reports a word split inside its `${…}` as the one read
+    /// afresh did, so the line is judged on both readings each time.
+    #[test]
+    fn a_kept_reading_of_a_word_split_in_its_braces_is_read_both_ways_each_time() {
+        keeping_readings(|| {
+            for round in 0..3 {
+                let afresh = floor_readings_afresh();
+                let mut readings = 0;
+                let _: Option<()> = shellseg::on_either_reading(|| {
+                    readings += 1;
+                    let _ = metered("echo ${x:-a b}", true);
+                    None
+                });
+                assert_eq!(readings, 2, "round {round}");
+                let read = floor_readings_afresh() - afresh;
+                assert_eq!(read > 0, round == 0, "round {round} read {read} afresh");
+            }
+        });
     }
 }

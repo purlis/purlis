@@ -12,7 +12,8 @@ use std::path::Path;
 
 use purlis_core::floorguard::release_floor_reason;
 use purlis_core::{
-    commitguard, credguard, dispatchguard, forge, handoffguard, leakguard, mergehold, shellseg,
+    commitguard, credguard, dispatchguard, forge, guardcaps, handoffguard, leakguard, mergehold,
+    shellseg,
 };
 
 /// Each is held, and refused unattended.
@@ -413,4 +414,64 @@ fn each_reading_of_a_line_adds_what_it_finds() {
         mergehold::held("gh pr merge 1; eval true ${y:-; gh pr merge 2}"),
         mergehold::held("gh pr merge 1; gh pr merge 2"),
     );
+}
+
+/// The guards keep the reading of a large text, and a reading kept by the caps answers the guards
+/// after them as one read afresh does. What each guard reads from the start is counted, so the
+/// kept readings are known to have answered.
+#[test]
+fn a_large_script_the_caps_have_read_is_held_as_one_read_afresh() {
+    purlis_core::unsteered!();
+    let guards: [fn(&str) -> bool; 2] = [
+        |cmd| mergehold::held(cmd).is_some(),
+        |cmd| release_floor_reason(cmd, true).is_some(),
+    ];
+    // Each guard's answer, and how many large texts it read from the start. A thread keeps its
+    // own readings, so each is asked on a new one.
+    let answers = |cmd: &str, after_the_caps: bool| {
+        guards.map(|refuses| {
+            std::thread::scope(|scope| {
+                let read = scope.spawn(|| {
+                    if after_the_caps {
+                        let _ = guardcaps::refusal(cmd);
+                        let _ = guardcaps::function_body_refusal(cmd);
+                        let _ = guardcaps::steering_refusal(cmd);
+                    }
+                    let before = shellseg::large_texts_read_cold().read;
+                    let refused = refuses(cmd);
+                    (refused, shellseg::large_texts_read_cold().read - before)
+                });
+                read.join().expect("the reading ends")
+            })
+        })
+    };
+    let mut differ = Vec::new();
+    for (at, call) in [
+        "eval ${x:-gh pr merge 5}",
+        "eval true ${x:-; gh pr merge 5}",
+        "env ${x:-A=1 gh pr merge 5}",
+        "timeout ${x:-5 gh pr merge 5}",
+        "2>&1 ${x:-gh pr merge 5}",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let script = format!("echo {}; {call}", "y".repeat(4096));
+        let cmd = format!("bash -c '{script}'");
+        let afresh = answers(&cmd, false);
+        let after_the_caps = answers(&cmd, true);
+        for ((refused, read), (refused_after, read_after)) in afresh.into_iter().zip(after_the_caps)
+        {
+            assert!(refused, "script {at}, read afresh");
+            // The line and its script, at least, are answered by what the caps' reading kept.
+            assert!(
+                read_after + 2 <= read,
+                "script {at}: {read} read afresh, {read_after} after the caps"
+            );
+            if !refused_after {
+                differ.push(at);
+            }
+        }
+    }
+    assert!(differ.is_empty(), "{differ:?}");
 }

@@ -321,6 +321,8 @@ export const sampleHome = (over: Partial<Home> = {}): Home => ({
   act: () => Promise.resolve(DONE),
   report: () => Promise.resolve(REPORT),
   changes: () => Promise.resolve(CHANGES),
+  // No screen draws one yet (#10104).
+  conversation: () => Promise.resolve({ masked: false }),
   screen: () => Promise.resolve(SCREEN),
   ...over,
 });

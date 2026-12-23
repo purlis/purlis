@@ -2249,6 +2249,27 @@ fn among_hand_overs(asked: &[String], want: &[String]) -> bool {
         .all(|(at, one)| want.contains(one) && !asked[..at].contains(one))
 }
 
+/// **[`declared`] on a runner's host**, whose Allow is its desktop's, so a refusal names every
+/// condition: and, where answers kept on this runner were lost, that the desktop's Allow was not
+/// taken for that (#10239).
+pub fn declared_on_a_runner<'a>(
+    root: &Path,
+    armed: &'a [Ready],
+    listed: &[Tool],
+    persona: &str,
+    asked: &Asked<'_>,
+) -> Result<&'a Ready, String> {
+    declared(None, armed, listed, persona, asked).map_err(|why| {
+        let named = Path::new(asked.program).file_name().unwrap_or_default();
+        let named = named.to_string_lossy();
+        let is_armed = armed.iter().any(|ready| names(ready, asked.program));
+        match super::persona::waits_for_a_lost_answer(root, persona, &named) {
+            Some(lost) if !is_armed => format!("{why} {lost}"),
+            _ => why,
+        }
+    })
+}
+
 /// **Which of the chat's tools a brokered `secret exec` runs** (D-PE-ruling-2, the operator's
 /// ruling of 2026-10-12): `armed` is what the chat's start armed ([`super::Confines::tools`]),
 /// each allowed on this machine with its program found where no chat writes. The command runs

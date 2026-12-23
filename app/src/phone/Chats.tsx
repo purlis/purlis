@@ -122,8 +122,7 @@ export function PhoneChats({
   heading?: (element: HTMLHeadingElement | null) => void;
   /** What stands at the bar's end: the computer button. */
   end?: ReactNode;
-  /** What stands under the title: the computer's reach, Quiet and away (`Standing`), drawn
-   *  in the tab in view alone, so a reader hears it once. */
+  /** What stands under the title: the computer's reach, Quiet and away (`Standing`). */
   standing?: ReactNode;
   onChat: (chat: string) => void;
 }) {

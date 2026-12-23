@@ -2450,6 +2450,74 @@ fn a_chat_that_ended_with_no_window_there_is_reattached_and_told_ended() {
     assert_eq!(back.sessions.running(), [2], "its tab stays");
 }
 
+/// #10230: whether a reattached chat's program still runs is its host's word now: yes while it
+/// runs, no once it has ended, and nothing for a chat this window does not have, or once no link
+/// reaches the host.
+#[test]
+fn whether_a_reattached_chat_still_runs_is_its_hosts_word_and_none_with_no_link() {
+    let host = Comeback::new();
+    let first = host.window();
+    for number in [3, 4] {
+        first
+            .sessions
+            .open(Some(number), &a_shell("true"), &|_| {})
+            .unwrap();
+    }
+    let ends = host.runs.ran()[0].1.clone();
+    first.crashes();
+    let back = host.window();
+    for number in [3, 4] {
+        back.sessions
+            .reattach(number, &|_| {})
+            .expect("it is reattached");
+    }
+
+    assert_eq!(back.sessions.still_runs(3), Some(true));
+    assert_eq!(back.sessions.still_runs(9), None, "no chat of this window");
+
+    ends.ends(Exit::Code(0));
+    until("the host says its program ended", || {
+        back.sessions.still_runs(3) == Some(false)
+    });
+    assert_eq!(back.sessions.still_runs(4), Some(true), "the other runs on");
+
+    back.connection.gone("the host is gone");
+    for cut in back.cuts.lock().unwrap().iter() {
+        cut.abort();
+    }
+    until("no link says anything of it", || {
+        back.sessions.still_runs(4).is_none()
+    });
+}
+
+/// #10230: a host that refuses to list its programs has not said whether a chat's runs, and this
+/// machine's own host, which lists all it holds, says one it leaves out does not.
+#[test]
+fn a_host_that_refuses_its_list_has_not_said_whether_a_chat_runs() {
+    let runtime = a_runtime();
+    let host = Says::listing(
+        Hosting::running_with(
+            crate::sessionhost::Composes::as_the_tests_ship(),
+            StandIns::default(),
+        ),
+        Listing::AsItsHost,
+    );
+    let listing = Arc::clone(&host.listing);
+    let (connection, _link) = in_memory(host, &runtime);
+    let (_dir, root) = a_project();
+    let sessions = HostedSessions::new(connection, &root);
+    sessions
+        .open(Some(3), &a_shell("true"), &|_| {})
+        .expect("it starts");
+    assert_eq!(sessions.still_runs(3), Some(true));
+
+    *listing.lock().unwrap() = Listing::Refused;
+    assert_eq!(sessions.still_runs(3), None);
+
+    *listing.lock().unwrap() = Listing::These(Vec::new());
+    assert_eq!(sessions.still_runs(3), Some(false));
+}
+
 /// **A chat left in the host is read through a view of its own, never reattached, and the view
 /// closes after the sweep took the chat** (#6504): what a launch keeps a finished task's screen
 /// from.
@@ -5462,7 +5530,15 @@ fn a_program_its_host_leaves_out_has_ended_only_where_it_lists_all_it_holds() {
     for lists_all in [true, false] {
         assert!(!listed_as_ended(&listed, "runs", lists_all));
         assert!(listed_as_ended(&listed, "ended", lists_all));
+        assert_eq!(listed_as_running(&listed, "runs", lists_all), Some(true));
+        assert_eq!(listed_as_running(&listed, "ended", lists_all), Some(false));
     }
+    assert_eq!(listed_as_running(&listed, "left-out", true), Some(false));
+    assert_eq!(
+        listed_as_running(&listed, "left-out", false),
+        None,
+        "nor is it said to run"
+    );
     assert!(listed_as_ended(&listed, "left-out", true));
     assert!(
         !listed_as_ended(&listed, "left-out", false),

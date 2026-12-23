@@ -2271,7 +2271,8 @@ const OVERLAYS = new Set(["Modal", "ModalOverlay", "OverlayArrow", "Popover", "T
 /**
  * **The families whose every root the window draws in React Aria's overlay** (#6156): a root
  * (its `data-scope`, and the part its manifest names first, or none) that is one of React Aria's overlays, or inside
- * one in the file that draws it, by the name the file imports it under. Portaled to the window's
+ * one in the file that draws it, by the name the file imports it under, or that React's own portal
+ * puts in the window's body. Portaled to the window's
  * body, it is drawn over the window, never on a fill a surface that holds it draws in a state. A
  * family with one root drawn anywhere else is not one, and neither is a root placed in an overlay
  * by another component (a dialog's), or a root spread from a helper, which this read does not
@@ -2304,6 +2305,11 @@ function portaledFamilies(files: { name: string; text: string }[]): string[] {
             : null;
       return undefined;
     };
+    /** React's own portal, into the window's body as an overlay's is (`WindowNote`, #10250). */
+    const toTheBody = (node: ts.Node) =>
+      ts.isCallExpression(node) &&
+      node.expression.getText(source) === "createPortal" &&
+      node.arguments[1]?.getText(source) === "document.body";
     const visit = (node: ts.Node, inside: boolean): void => {
       const opening = ts.isJsxElement(node)
         ? node.openingElement
@@ -2311,7 +2317,8 @@ function portaledFamilies(files: { name: string; text: string }[]): string[] {
           ? node
           : undefined;
       if (opening === undefined) {
-        ts.forEachChild(node, (child) => visit(child, inside));
+        const over = inside || toTheBody(node);
+        ts.forEachChild(node, (child) => visit(child, over));
         return;
       }
       const here = inside || overlays.has(opening.tagName.getText(source));
@@ -2371,6 +2378,22 @@ describe("what the window draws over itself, apart from what holds it (#6156)", 
       ),
     ]);
     expect(found).toEqual([]);
+  });
+
+  it("is one portaled to the window's body, and not one portaled anywhere else", () => {
+    const found = portaledFamilies([
+      file(
+        "ui/popover/WindowNote.tsx",
+        `export const Note = () =>
+           createPortal(<div data-scope="popover" data-part="root" />, document.body);`,
+      ),
+      file(
+        "ui/card/Card.tsx",
+        `export const Card = ({ into }) =>
+           createPortal(<div data-scope="card" data-part="root" />, into);`,
+      ),
+    ]);
+    expect(found).toEqual(["popover"]);
   });
 
   it("reads a part written as an expression as no root, so it never says a root is drawn in place", () => {

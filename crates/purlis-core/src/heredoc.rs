@@ -2677,15 +2677,16 @@ pub struct LayoutLine {
 }
 
 /// A verdict asks every guard for the layout of the same command, each reading it afresh: the
-/// layout is a function of the text alone, so the last few are kept, with whether the walk met a
-/// string nested too deep, which a hit reports again as a fresh walk would.
+/// layout is a function of the text alone, so the last few are kept, with why the walk did not read
+/// the text whole, if it did not ([`shellseg::Unread`]), which a hit reports again as a fresh walk
+/// would.
 /// Each is kept with the reading it was read on ([`shellseg::reading_now`]), and with what the
 /// walk met that is read twice ([`shellseg::Met`]), which a hit reports again too.
 type Recent = std::collections::VecDeque<(
     String,
     shellseg::ReadingNow,
     Vec<LayoutLine>,
-    bool,
+    Option<shellseg::Unread>,
     shellseg::Met,
 )>;
 
@@ -2739,27 +2740,22 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
             .borrow()
             .iter()
             .find(|(text, read, ..)| text == cmd && *read == reading)
-            .map(|(_, _, layout, too_deep, met)| (layout.clone(), *too_deep, *met))
+            .map(|(_, _, layout, unread, met)| (layout.clone(), *unread, *met))
     });
-    if let Some((layout, too_deep, met)) = hit {
-        if too_deep {
-            shellseg::met_a_string_too_deep();
-        }
+    if let Some((layout, unread, met)) = hit {
+        shellseg::report_unread(unread);
         met.report();
         return layout;
     }
     shellseg::read_cold(shellseg::Memo::Layout, cmd, reading);
-    let ((layout, too_deep), met) =
-        shellseg::met_within(|| shellseg::too_deep_within(|| layout_of(cmd)));
-    if too_deep {
-        shellseg::met_a_string_too_deep();
-    }
+    let ((layout, unread), met) =
+        shellseg::met_within(|| shellseg::unread_within(|| layout_of(cmd)));
     RECENT.with(|recent| {
         let mut recent = recent.borrow_mut();
         if recent.len() == KEPT {
             recent.pop_back();
         }
-        recent.push_front((cmd.to_owned(), reading, layout.clone(), too_deep, met));
+        recent.push_front((cmd.to_owned(), reading, layout.clone(), unread, met));
     });
     layout
 }
@@ -5145,7 +5141,7 @@ mod tests {
                     text.clone(),
                     shellseg::reading_now(),
                     layout_of(&text),
-                    true,
+                    Some(shellseg::Unread::TooDeep),
                     shellseg::Met::default(),
                 ));
             });
@@ -5154,6 +5150,37 @@ mod tests {
             assert!(too_deep, "a hit on a too-deep reading reports it");
             let (_, too_deep) = through_the_memo(&text);
             assert!(too_deep, "and every time after");
+        }
+
+        /// A hit reports a word split inside a `${…}` as the walk did, so the text is judged on
+        /// both readings of it each time.
+        #[test]
+        fn a_long_text_with_a_word_split_in_its_braces_is_read_both_ways_each_time() {
+            forget_everything();
+            let text = padded("cat <<'EOF'\nx\nEOF\necho ${x:-a b}");
+            assert!(text.len() >= 1024);
+            for round in 0..3 {
+                let mut readings = 0;
+                let _: Option<()> = shellseg::on_either_reading(|| {
+                    readings += 1;
+                    let _ = heredoc_layout(&text);
+                    None
+                });
+                assert_eq!(readings, 2, "round {round}");
+            }
+        }
+
+        /// A hit says why the text was not read whole as the walk did: a part with no end found
+        /// for certain is not a nesting too deep.
+        #[test]
+        fn a_long_text_with_no_certain_end_is_reported_as_one_each_time() {
+            forget_everything();
+            let text = padded("cat <<'EOF'\nx\nEOF\necho ${x:-$(true) # a}");
+            assert!(text.len() >= 1024);
+            for round in 0..3 {
+                let (_, unread) = shellseg::unread_within(|| heredoc_layout(&text));
+                assert_eq!(unread, Some(shellseg::Unread::NoEnd), "round {round}");
+            }
         }
 
         #[test]
@@ -5212,10 +5239,8 @@ mod tests {
         fn reported(
             lay: impl FnOnce() -> Vec<LayoutLine>,
         ) -> (Vec<LayoutLine>, Option<shellseg::Unread>, bool, bool) {
-            let (((layout, unread), met), split) = shellseg::split_in_braces_within(|| {
-                shellseg::met_within(|| shellseg::unread_within(lay))
-            });
-            (layout, unread, met.a_case, split)
+            let ((layout, unread), met) = shellseg::met_within(|| shellseg::unread_within(lay));
+            (layout, unread, met.a_case, met.split)
         }
 
         proptest! {

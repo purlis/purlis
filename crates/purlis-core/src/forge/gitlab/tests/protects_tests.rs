@@ -107,6 +107,17 @@ fn protects(backend: &dyn ForgeBackend) -> Result<BranchRules, ForgeError> {
     backend.forge_protects_branch(&Caller::command(), "acme/api", "task/x")
 }
 
+/// `got` is an error that says `why`, and not that the test answers no such read.
+#[track_caller]
+fn failed(got: &Result<BranchRules, ForgeError>, why: &str) {
+    let said = got.as_ref().map_err(ToString::to_string);
+    assert!(
+        said.as_ref()
+            .is_err_and(|said| said.contains(why) && !said.contains("the test answers no read")),
+        "not {why:?}: {said:?}"
+    );
+}
+
 /// A host that serves fewer rules a page than the 100 asked: `main` on page 1, `task/*` on
 /// page 2, the last, as `x-next-page` says. A reader that took the short first page as the
 /// whole list read `task/x` as open.
@@ -278,7 +289,7 @@ fn a_groups_rules_refused_are_unread_and_its_failure_is_an_error() {
         if unreadable {
             assert_eq!(got, Ok(BranchRules::Unreadable), "{status}");
         } else {
-            assert!(got.is_err(), "{status}: {got:?}");
+            failed(&got, &format!("(HTTP {status})"));
         }
     }
 }
@@ -289,23 +300,35 @@ fn a_groups_rules_refused_are_unread_and_its_failure_is_an_error() {
 #[test]
 fn a_group_lookup_that_fails_or_names_no_known_kind_is_an_error() {
     let answers = [
-        (502, json!({"message": "502 Bad Gateway"})),
-        (200, project_in(json!({"id": 7, "full_path": "acme"}))),
+        (502, json!({"message": "502 Bad Gateway"}), "(HTTP 502)"),
+        (
+            200,
+            project_in(json!({"id": 7, "full_path": "acme"})),
+            "did not say what kind of namespace",
+        ),
         (
             200,
             project_in(json!({"id": 7, "kind": "organization", "full_path": "acme"})),
+            "a kind purlis does not know: organization",
         ),
-        (200, project_in(json!({"id": 7, "kind": "group"}))),
-        (200, json!({"id": 3, "path_with_namespace": "acme/api"})),
+        (
+            200,
+            project_in(json!({"id": 7, "kind": "group"})),
+            "the project's group with no path",
+        ),
+        (
+            200,
+            json!({"id": 3, "path_with_namespace": "acme/api"}),
+            "did not say what kind of namespace",
+        ),
     ];
-    for (status, record) in answers {
-        let shown = record.to_string();
+    for (status, record, why) in answers {
         let backend = over(move |path| match path {
             PROJECT => Some((status, record.clone(), None)),
             _ => (rules_page(path)? == 1).then(|| (200, json!([rule(1, "main")]), Some(""))),
         });
         let got = protects(backend.as_ref());
-        assert!(got.is_err(), "{status} {shown}: {got:?}");
+        failed(&got, why);
     }
 }
 
@@ -362,7 +385,7 @@ fn a_refusal_on_a_later_page_of_rules_is_an_error() {
         },
     });
     let got = protects(project_later.as_ref());
-    assert!(got.is_err(), "{got:?}");
+    failed(&got, "&page=2): {\"message\":\"403 Forbidden\"} (HTTP 403)");
     let group_later = over(move |path| match path {
         PROJECT => Some((200, project(true), None)),
         TASK => Some((200, json!({"name": "task/x", "protected": false}), None)),
@@ -373,7 +396,7 @@ fn a_refusal_on_a_later_page_of_rules_is_an_error() {
         },
     });
     let got = protects(group_later.as_ref());
-    assert!(got.is_err(), "{got:?}");
+    failed(&got, "&page=2): {\"message\":\"403 Forbidden\"} (HTTP 403)");
 }
 
 /// **A group whose lists are read whole still leaves the branch's own flag the last word**
@@ -420,14 +443,13 @@ fn in_a_group_a_failed_read_of_the_branchs_own_flag_is_an_error() {
         }),
     });
     let got = protects(backend.as_ref());
-    assert!(got.is_err(), "{got:?}");
+    failed(&got, "(HTTP 502)");
 }
 
 /// A group's answer of `200` that is no list is an error (#10188, item 5), never no rules.
 #[test]
 fn a_groups_answer_that_is_no_list_is_an_error() {
     for body in [json!({"message": "ok"}), json!(null), json!("release/*")] {
-        let shown = body.to_string();
         let backend = over(move |path| match path {
             PROJECT => Some((200, project(true), None)),
             TASK => Some((404, json!({"message": "404 Branch Not Found"}), None)),
@@ -435,7 +457,7 @@ fn a_groups_answer_that_is_no_list_is_an_error() {
             _ => (rules_page(path)? == 1).then(|| (200, json!([]), Some(""))),
         });
         let got = protects(backend.as_ref());
-        assert!(got.is_err(), "{shown}: {got:?}");
+        failed(&got, "GitLab answered no list");
     }
 }
 
@@ -453,7 +475,7 @@ fn a_404_on_a_later_page_of_a_groups_rules_is_an_error() {
         },
     });
     let got = protects(backend.as_ref());
-    assert!(got.is_err(), "{got:?}");
+    failed(&got, "&page=2): {\"message\":\"404 Not found\"} (HTTP 404)");
 }
 
 /// In a subgroup whose lists are all unread (acme's refused, acme/team's not there), a branch
@@ -495,7 +517,7 @@ fn a_groups_failure_whose_body_mentions_a_404_is_an_error() {
         _ => (rules_page(path)? == 1).then(|| (200, json!([]), Some(""))),
     });
     let got = protects(backend.as_ref());
-    assert!(got.is_err(), "{got:?}");
+    failed(&got, "(HTTP 502)");
 }
 
 /// Without a status, only `glab`'s own `(HTTP 404)`, `(HTTP 401)` or `(HTTP 403)` says a group's
@@ -548,7 +570,7 @@ fn in_a_group_a_branch_read_failure_whose_body_quotes_a_404_is_an_error() {
         }),
     });
     let got = protects(backend.as_ref());
-    assert!(got.is_err(), "{got:?}");
+    failed(&got, "(HTTP 502)");
 }
 
 /// With a status, only a `404` is no such branch; without one, only `glab`'s own `(HTTP 404)`,
@@ -595,6 +617,9 @@ fn a_group_path_with_an_empty_segment_is_an_error() {
             _ => (rules_page(path)? == 1).then(|| (200, json!([]), Some(""))),
         });
         let got = protects(backend.as_ref());
-        assert!(got.is_err(), "{full_path}: {got:?}");
+        failed(
+            &got,
+            &format!("a group path with an empty segment: {full_path:?}"),
+        );
     }
 }

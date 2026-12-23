@@ -296,7 +296,7 @@ fn gitlab_stops_a_push(rules: &[Value], branch: &str) -> bool {
 }
 
 /// The keys of a GitLab access level that grant nothing: its id, its role and the role's name.
-const GITLAB_LEVEL_KEYS: [&str; 3] = ["id", "access_level", "access_level_description"];
+pub(super) const GITLAB_LEVEL_KEYS: [&str; 3] = ["id", "access_level", "access_level_description"];
 
 /// Whether one protected branch `rule` keeps a push, a merge and its lifting to maintainers or
 /// no one, by role alone ([`gitlab_stops_a_push`]). A level vouches by its role only: every key

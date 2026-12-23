@@ -212,6 +212,18 @@ struct ChatPool {
     kept_for: u32,
 }
 
+/// One pool a chat's dispatches were let use, as Settings lists it (#9694).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatPoolLet {
+    /// The chat, by its number now.
+    pub chat: u32,
+    pub pool: String,
+    /// What [`RunnerDispatches::forget_kept`] takes it away by.
+    pub grant: String,
+    /// Whether the pool was removed since, so it lets nothing.
+    pub gone: bool,
+}
+
 impl Inner {
     fn refused_before(&self, session: u32, runs_on: &StartChoice) -> bool {
         self.refused_moves
@@ -374,6 +386,21 @@ impl RunnerDispatches {
                 kept_for: session,
             });
         }
+    }
+
+    /// **Every pool the person let a chat's dispatches use** (#9694), in the order they were
+    /// let: what Settings lists beside the personas' own grants.
+    pub fn chat_pools(&self) -> Vec<ChatPoolLet> {
+        self.lock()
+            .chat_pools
+            .iter()
+            .map(|one| ChatPoolLet {
+                chat: one.chat,
+                pool: one.pool.clone(),
+                grant: chat_keep_id(one.kept_for, &one.pool),
+                gone: one.born != pools_gone(&one.pool),
+            })
+            .collect()
     }
 
     /// **Undo of a rule a kept Approve made for its chat** (#9922): the chat's dispatches to that
@@ -790,6 +817,17 @@ const CHAT_KEEP: &str = "pool-chat";
 /// The grant a rule made by Approve kept for chat `session` names.
 pub(crate) fn chat_keep_id(session: u32, pool: &str) -> String {
     format!("{CHAT_KEEP}\u{1f}{session}\u{1f}{pool}")
+}
+
+/// Whether `grant` is one for a dispatch that names a pool: a chat's keep, or a persona's
+/// ([`crate::dispatchgrants::pool_grant_id`]).
+pub(crate) fn is_pool_grant(grant: &str) -> bool {
+    is_chat_keep(grant) || grant.starts_with("pool\u{1f}")
+}
+
+/// Whether `grant` names a chat's keep ([`chat_keep_id`]).
+pub(crate) fn is_chat_keep(grant: &str) -> bool {
+    chat_keep_of(grant).is_some()
 }
 
 /// The chat and pool a [`chat_keep_id`] names, or none for any other grant.

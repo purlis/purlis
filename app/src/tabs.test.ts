@@ -848,6 +848,20 @@ describe("a tab that shows a view (ADR 0043, as amended 2026-09-23)", () => {
     // Nothing at all when the workspace has no tab, so a caller can tell.
     expect(followRename(moved, "alpha", "beta")).toBe(moved);
   });
+
+  it("moves an old workspace-settings tab with its strip, and keeps its key and title", () => {
+    // Settings is no tab any more (#9987), so nothing rekeys one an older purlis left: it only
+    // follows the strip it is on, as the core's record does (#10087).
+    const old = { from: null, view: "workspace-settings", key: "alpha" };
+    const tabs = openView(noTabs(), old, "Settings · alpha", "alpha");
+
+    const moved = followRename(tabs, "alpha", "beta");
+
+    const [tab] = moved.order.map((id) => moved.byId[id]);
+    expect(workspaceOf(moved, tab.id, filed)).toBe("beta");
+    expect(tab.name).toBe("Settings · alpha");
+    expect(contentsOf(moved, tab.id)[0].content).toMatchObject({ kind: "view", view: old });
+  });
 });
 
 describe("a workspace's rename, in the keys of its views (#1248)", () => {

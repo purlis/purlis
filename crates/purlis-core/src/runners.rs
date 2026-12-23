@@ -1720,6 +1720,20 @@ pub fn succeed_locked(
     made: &Made,
     answered: &Pinned,
     ours: &Pinned,
+    locked: &Locked,
+) -> Result<Kept, Refused> {
+    succeed_as_locked(None, config_root, pool, made, answered, ours, locked)
+}
+
+/// [`succeed_locked`], the pool of the image of `kind` from then on, in the same write (#10241):
+/// its runner and its kind never disagree on disk. `None` leaves its kind as it is.
+pub fn succeed_as_locked(
+    kind: Option<crate::runnerimage::Kind>,
+    config_root: &Path,
+    pool: &str,
+    made: &Made,
+    answered: &Pinned,
+    ours: &Pinned,
     _locked: &Locked,
 ) -> Result<Kept, Refused> {
     let mut held = load(config_root)?;
@@ -1735,7 +1749,10 @@ pub fn succeed_locked(
         }
     }
     let kept = keep_in(&mut held, made, answered, ours, false, Some(pool))?;
-    held.pools[at] = held.pools[at].moved_to(made.runner.image().clone());
+    let kind = kind.unwrap_or(held.pools[at].image_kind);
+    held.pools[at] = held.pools[at]
+        .moved_to(made.runner.image().clone())
+        .of_kind(kind);
     write(config_root, &held)?;
     Ok(kept)
 }
@@ -3432,14 +3449,23 @@ pub fn set_pool_warms_on_open(config_root: &Path, name: &str, on: bool) -> Resul
 }
 
 /// **Has pool `name` keep that it uses the image of `kind`** (#9610), and nothing else of it
-/// changed: its runner is moved to that image by [`crate::pools::change_kind`], which calls this
-/// once the new runner is kept. Refused where no Docker pool is kept by that name.
+/// changed: its runner is moved to that image by [`crate::pools::change_kind`], which keeps both
+/// in one write ([`succeed_as_locked`]). Refused where no Docker pool is kept by that name.
 pub fn set_pool_image_kind(
     config_root: &Path,
     name: &str,
     kind: crate::runnerimage::Kind,
 ) -> Result<(), Refused> {
-    let _locked = lock(config_root);
+    set_pool_image_kind_locked(config_root, name, kind, &lock(config_root))
+}
+
+/// [`set_pool_image_kind`], under `_locked`.
+pub fn set_pool_image_kind_locked(
+    config_root: &Path,
+    name: &str,
+    kind: crate::runnerimage::Kind,
+    _locked: &Locked,
+) -> Result<(), Refused> {
     let mut held = load(config_root)?;
     let Some(at) = held.pools.iter().position(|pool| pool.name() == name) else {
         return Err(Refused::Other(format!(
