@@ -134,7 +134,10 @@ export const AMachineWithoutDocker: Story = {
   play: async ({ userEvent }) => {
     const page = within(document.body);
     const alert = await page.findByRole("alertdialog", { name: "Remove pool builds?" });
-    await expect(within(alert).getByText(/Files chats left there stay/)).toBeVisible();
+    // The dialog fades in, so its words are there before they can be seen.
+    await waitFor(() =>
+      expect(within(alert).getByText(/Files chats left there stay/)).toBeVisible(),
+    );
     await waitFor(() =>
       expect(within(alert).getByRole("button", { name: "Remove pool" })).toBeEnabled(),
     );
