@@ -13,6 +13,7 @@ use super::{Compiled, Level, Machine, Os, Plane, applied_of, claude, compiler};
 use crate::harness::Harness;
 
 mod deny_prefix;
+mod read_here_rules;
 
 /// Open hosts (a preset and the project's own, a private address and port among them) and a
 /// persona's hosts, which the person on this machine allowed.
@@ -1094,12 +1095,17 @@ fn glob_regex(glob: &str) -> regex::Regex {
             // Its end is counted in characters, as `chars` is: a class may hold some past ASCII.
             let closes = rest.chars().position(|c| c == ']');
             let end = at + closes.expect("a class that closes");
+            // One past ASCII is matched as it stands: `(?i)` here folds `K` into the Kelvin sign,
+            // as neither Claude Code's own matcher nor a glob's class of both cases does.
+            let folds = chars[at..=end].iter().all(char::is_ascii);
+            regex.push_str(if folds { "(?:" } else { "(?-i:" });
             for &c in &chars[at..=end] {
                 if c == '.' {
                     regex.push('\\');
                 }
                 regex.push(c);
             }
+            regex.push(')');
             at = end + 1;
         } else {
             regex.push_str(&regex::escape(&chars[at].to_string()));
