@@ -654,7 +654,7 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         // What the person said to the chat that asks (#1496), and to no other: the chat is
         // the one whose token the line carried. Read, and kept until it says it has it.
         What::FromThePerson => task(Answered::FromThePerson {
-            said: held.tasks().ledger().talk.read_from_person(asker),
+            said: crate::turnfeed::read_from_person(held, asker),
         }),
         // Its turn has those: by the number of the question each is about, never by how
         // many, so what the person said since it read its list stays for the next turn.
@@ -3583,13 +3583,7 @@ pub fn from_a_phone(
         };
     }
     // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.
-    let sent = crate::turnfeed::sent(
-        held,
-        chat,
-        &text,
-        purlis_core::dispatched::turns::SentBy::Phone,
-    );
-    let number = held.tasks().ledger().from_a_phone(chat, text);
+    let (number, sent) = crate::turnfeed::from_a_phone(held, chat, text);
     tell_the_chat(held, chat);
     let until = std::time::Instant::now() + HANDED_WITHIN;
     // Done only where the chat's hook read it: one no longer kept for another reason (its line
@@ -3861,7 +3855,7 @@ fn tell_the_chat(held: &Held, chat: u32) -> bool {
     let sent = landed
         .iter()
         .any(|one| *one != dispatched::Landed::FromAPhone)
-        .then(|| crate::turnfeed::sent(held, chat, &line, dispatched::turns::SentBy::Purlis))
+        .then(|| crate::turnfeed::sent(held, chat, &line))
         .flatten();
     if let Err(why) = type_line(held, chat, &line) {
         crate::turnfeed::not_sent(held, sent);

@@ -61,7 +61,7 @@ fn read_as_cut(turns: &Turns) -> Read {
     let under = turns.rings[&7]
         .held
         .iter()
-        .find_map(|held| held.cut_under())
+        .find_map(|held| held.cut_under)
         .unwrap_or_else(crate::secrets::seen::generation);
     turns.read_under(7, RUN, under).expect("the run's ring")
 }
@@ -294,26 +294,25 @@ fn what_is_heard_of_a_chat_after_it_closed_is_ignored() {
 }
 
 #[test]
-fn a_message_sent_waits_until_the_next_turn_begins() {
+fn purlis_s_line_waits_until_a_turn_begins_and_a_phone_s_message_until_the_hook_reads_it() {
     let mut turns = Turns::default();
-    turns.keeps(
-        7,
-        RUN,
-        1,
-        Kind::Sent {
-            text: "go on".to_owned(),
-            by: SentBy::Phone,
-            act: Some(9),
-            state: Delivery::Waiting,
-        },
-    );
-    let state = |turns: &Turns| match &turns.read(7, RUN).expect("ring").entries[0].kind {
-        Kind::Sent { state, .. } => *state,
-        other => panic!("{other:?}"),
+    for by in [SentBy::Purlis, SentBy::Phone] {
+        turns.sent(7, RUN, 1, Masked::sent("go on".to_owned(), by));
+    }
+    let states = |turns: &Turns| -> Vec<Delivery> {
+        kinds(turns)
+            .into_iter()
+            .map(|kind| match kind {
+                Kind::Sent { state, .. } => state,
+                other => panic!("{other:?}"),
+            })
+            .collect()
     };
-    assert_eq!(state(&turns), Delivery::Waiting);
+    assert_eq!(states(&turns), [Delivery::Waiting, Delivery::Waiting]);
     turns.turn_began(7, RUN);
-    assert_eq!(state(&turns), Delivery::Delivered);
+    assert_eq!(states(&turns), [Delivery::Delivered, Delivery::Waiting]);
+    turns.phone_read(7);
+    assert_eq!(states(&turns), [Delivery::Delivered, Delivery::Delivered]);
 }
 
 #[test]
@@ -1154,7 +1153,7 @@ fn at_level_3_the_final_message_is_the_last_text_of_the_turn() {
     let now = turns.rings[&7]
         .held
         .iter()
-        .find_map(|held| held.cut_under())
+        .find_map(|held| held.cut_under)
         .expect("it counts as cut");
     let later = turns.read_under(7, RUN, now + 1).expect("the run's ring");
     assert_eq!(
@@ -1205,7 +1204,7 @@ fn a_message_that_never_reached_the_chat_is_not_kept_as_sent() {
             .expect("kept")
     };
     sent(&mut turns, "first");
-    turns.turn_began(7, RUN);
+    turns.phone_read(7);
     let second = sent(&mut turns, "second");
     turns.not_sent(7, RUN, second);
     assert_eq!(texts(&turns.read(7, RUN).expect("ring")), ["first"]);
@@ -1227,11 +1226,128 @@ fn a_message_taken_back_after_a_turn_began_does_not_read_as_delivered() {
     let [Kind::Sent { state, .. }] = &kinds(&turns)[..] else {
         panic!("one message sent");
     };
-    assert_eq!(*state, Delivery::Delivered, "the turn had it down as such");
+    assert_eq!(*state, Delivery::Waiting, "no hook read it");
 
     turns.not_sent(7, RUN, id);
     assert_eq!(kinds(&turns), []);
     assert_eq!(turns.rings[&7].bytes, 0);
+}
+
+#[test]
+fn a_phone_s_message_no_turn_read_goes_once_a_later_line_is_not_taken() {
+    // A turn began and its hook never read the message, which the phone was told may still come.
+    // The next line typed for it is not taken, and the ledger takes the message back.
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(7, "go on".to_owned());
+    ledger.keep_turns(|turns| {
+        turns.sent(7, RUN, 1, Masked::sent("go on".to_owned(), SentBy::Phone));
+    });
+    ledger.line_typed(7);
+    ledger.turn_began(7);
+    ledger.keep_turns(|turns| turns.turn_began(7, RUN));
+    assert!(ledger.talk.holds(7, number), "no hook read it");
+
+    ledger.line_typed(7);
+    assert!(ledger.line_not_taken(7), "a line was waited on");
+    ledger.keep_turns(|turns| turns.none_sent(7));
+    assert!(!ledger.talk.holds(7, number), "it was taken back");
+    assert_eq!(kinds(&ledger.turns), []);
+}
+
+/// A report whose first line ends inside `value`: purlis's own, made from a last message longer
+/// than a report may be, whose middle it cut out.
+fn a_report_cut_inside(value: &str) -> String {
+    let before = "a".repeat(crate::handoff::MOST_REPORT_BYTES / 4 - 30);
+    let last = format!("{before}{value}{}", " or b".repeat(1000));
+    crate::handback::last_message_summary(Some(&last))
+}
+
+#[test]
+fn a_value_remembered_after_a_task_s_report_lost_its_middle_shows_no_part_of_it() {
+    // Built from parts so no line of this file holds the value whole.
+    let head = "Vt remembered later";
+    let value = format!("{head}{}", " and its many words".repeat(4));
+    let report = a_report_cut_inside(&value);
+    assert!(
+        report.contains(head) && !report.contains(&value),
+        "the cut parts the value"
+    );
+    assert!(crate::handback::may_have_lost_its_middle(&report));
+
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, a_task("deploy"));
+    turns.task_ended(7, 8, &Masked::task_reported("done".to_owned(), &report));
+    assert!(texts(&read_as_cut(&turns))[0].contains(head), "it is shown");
+
+    crate::secrets::seen::remember(&value);
+    assert_eq!(kinds(&turns), [Kind::Withheld]);
+}
+
+#[test]
+fn a_value_that_runs_past_a_report_s_first_line_shows_no_part_of_it_once_remembered() {
+    let head = "Wm first line of a value";
+    let value = format!("{head}\nand its second");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, a_task("deploy"));
+    let report = format!("It is {value}.");
+    turns.task_ended(7, 8, &Masked::task_reported("done".to_owned(), &report));
+    assert!(texts(&read_as_cut(&turns))[0].contains(head), "it is shown");
+
+    crate::secrets::seen::remember(&value);
+    assert_eq!(kinds(&turns), [Kind::Withheld]);
+}
+
+#[test]
+fn a_value_remembered_while_a_task_ran_does_not_withhold_the_first_line_of_its_report() {
+    // The task's name was masked before the value was known, and was not cut: only the report's
+    // line was, and it was masked with the value known.
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, a_task("deploy"));
+    crate::secrets::seen::remember(&["Xn", "known before the report"].concat());
+    let words = Masked::task_reported("done".to_owned(), "Deployed.\nAll of it.");
+    let under = words.under;
+    turns.task_ended(7, 8, &words);
+    let read = turns.read_under(7, RUN, under).expect("the run's ring");
+    assert_eq!(texts(&read), ["deploy done Deployed."]);
+}
+
+/// Task 8, named `name`, still running.
+fn a_task(name: &str) -> Kind {
+    Kind::Task {
+        chat: 8,
+        name: name.to_owned(),
+        ended: None,
+    }
+}
+
+#[test]
+fn a_withheld_ask_is_kept_once_however_often_it_is_said_to_wait() {
+    let mut turns = Turns::default();
+    let withheld = Masked::of(Kind::Withheld);
+    for at in 1..=3 {
+        turns.asked(7, RUN, at, "ask-1", withheld.clone());
+    }
+    turns.asked(7, RUN, 4, "ask-2", withheld);
+    assert_eq!(
+        kinds(&turns),
+        [Kind::Withheld, Kind::Withheld],
+        "one for each ask"
+    );
+}
+
+#[test]
+fn an_ask_withheld_as_it_changed_is_not_kept_again() {
+    let mut turns = Turns::default();
+    let ask = Masked::of(Kind::Ask {
+        ask: "ask-1".to_owned(),
+        title: "Run ls".to_owned(),
+        outcome: None,
+    });
+    turns.asked(7, RUN, 1, "ask-1", ask.clone());
+    turns.ask_ended(7, "ask-1", &Masked::of(Kind::Withheld));
+    assert_eq!(kinds(&turns), [Kind::Withheld], "it is withheld now");
+    turns.asked(7, RUN, 2, "ask-1", ask);
+    assert_eq!(kinds(&turns), [Kind::Withheld]);
 }
 
 #[test]
@@ -1255,7 +1371,7 @@ fn a_value_remembered_after_an_entry_was_kept_is_not_parted_when_the_entry_chang
             outcome: None,
         },
     );
-    assert_eq!(turns.rings[&7].held[0].cut_under(), None, "kept whole");
+    assert_eq!(turns.rings[&7].held[0].cut_under, None, "kept whole");
     crate::secrets::seen::remember(&value);
     turns.ask_ended(7, "ask-1", &Masked::ask_ended("allowed"));
 
@@ -1457,7 +1573,7 @@ fn a_value_remembered_after_a_page_was_taken_is_masked_in_it() {
 fn an_entry_cut_before_a_value_was_remembered_while_its_page_was_masked_is_withheld() {
     let mut turns = Turns::default();
     turns.keeps(7, RUN, 1, answered(&"a".repeat(ENTRY_MOST_BYTES + 1)));
-    let under = turns.rings[&7].held[0].cut_under().expect("it was cut");
+    let under = turns.rings[&7].held[0].cut_under.expect("it was cut");
     let taken = || turns.take(7, RUN, Page::Newest).expect("the run's ring");
 
     let same = taken().masked_under(|| under);

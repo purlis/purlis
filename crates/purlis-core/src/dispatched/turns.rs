@@ -195,9 +195,10 @@ pub enum SentBy {
 /// Whether a message sent has reached the chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
-    /// Sent, and no turn has begun since.
+    /// Sent, and not known to have reached the chat.
     Waiting,
-    /// A turn began after it was sent.
+    /// A phone's message once the chat's hook read it, and purlis's own line once a turn began
+    /// after it.
     Delivered,
 }
 
@@ -375,6 +376,14 @@ fn cut(text: &mut String, most: usize) -> bool {
     true
 }
 
+/// The first line of `text` that is not blank, trimmed.
+fn first_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
 /// **An entry's words, masked and cut before the record is reached for**: the only form it takes
 /// them in, so nothing is masked while the ledger is held.
 #[derive(Debug, Clone)]
@@ -426,6 +435,30 @@ impl Masked {
             name: String::new(),
             ended: Some(ended),
         })
+    }
+
+    /// **How a task ended that sent `report`**: `outcome`, and the report's first line, taken once
+    /// the whole of it is masked, so a value of several lines is found. No line where the masks
+    /// cannot vouch for the report.
+    ///
+    /// **The line counts as cut where the report goes on past it**: a value remembered later could
+    /// run from it into what was left out. That holds for a report purlis made from a long last
+    /// message too, whose middle was cut out before it came
+    /// ([`crate::handback::may_have_lost_its_middle`]), since what marks that cut stands on a line
+    /// of its own.
+    pub fn task_reported(outcome: String, report: &str) -> Self {
+        // Read before the report is masked, so a value remembered meanwhile is newer than it.
+        let generation = crate::secrets::seen::generation();
+        let says =
+            crate::secrets::forphone::masked_for_a_phone(report).and_then(|text| first_line(&text));
+        let goes_on = false;
+        let ended = TaskEnded { outcome, says };
+        let kind = Kind::Task {
+            chat: 0,
+            name: String::new(),
+            ended: Some(ended),
+        };
+        Self::under(kind, generation, goes_on)
     }
 
     /// `kind` masked and cut, where `generation` was read before, and `ran_over` says its text had
@@ -558,18 +591,15 @@ impl fmt::Debug for Entry {
 /// An entry as its ring holds it.
 struct Held {
     entry: Entry,
-    /// The [`crate::secrets::seen::generation`] its text was masked under.
+    /// The oldest [`crate::secrets::seen::generation`] any of its text was masked under.
     under: u64,
-    /// Whether its text was cut, or ran past what was gathered of it.
-    cut: bool,
-}
-
-impl Held {
-    /// Where its text was cut, the generation it was masked under before the cut: past it, what
-    /// was cut off could have ended a value now remembered.
-    fn cut_under(&self) -> Option<u64> {
-        self.cut.then_some(self.under)
-    }
+    /// Where any of its text was cut, or ran past what was gathered of it, the oldest generation
+    /// text so cut was masked under before the cut: past it, what was cut off could have ended a
+    /// value now remembered. Text kept whole counts for nothing here, as it is masked again when
+    /// it is read.
+    cut_under: Option<u64>,
+    /// The ask it was kept as ([`Turns::asked`]), which stays known though it is withheld.
+    ask: Option<String>,
 }
 
 /// **One chat's ring, for one run.**
@@ -635,6 +665,17 @@ impl Ring {
         self.answer_tail.clear();
     }
 
+    /// Every message `sender` sent is delivered.
+    fn delivered(&mut self, sender: SentBy) {
+        for held in &mut self.held {
+            if let Kind::Sent { state, by, .. } = &mut held.entry.kind
+                && *by == sender
+            {
+                *state = Delivery::Delivered;
+            }
+        }
+    }
+
     /// Lets go of each entry `goes` picks.
     fn let_go(&mut self, goes: impl Fn(&Entry) -> bool) {
         let mut gone = 0;
@@ -650,6 +691,11 @@ impl Ring {
 
     /// Keeps `words`, heard at `at` in turn `turn`.
     fn keep(&mut self, at: u64, turn: u32, words: Masked) {
+        self.keep_as(at, turn, words, None);
+    }
+
+    /// [`Self::keep`], as the ask `ask` where it is one.
+    fn keep_as(&mut self, at: u64, turn: u32, words: Masked, ask: Option<String>) {
         let Masked {
             mut kind,
             under,
@@ -664,7 +710,8 @@ impl Ring {
                 kind,
             },
             under,
-            cut,
+            cut_under: cut.then_some(under),
+            ask,
         });
         self.next += 1;
         self.bytes += bytes;
@@ -688,7 +735,8 @@ impl Ring {
     ///
     /// **Nothing is masked here**, so the entry keeps the older of the two generations: its own
     /// words, cut to make room, are then withheld once a value was remembered since they were
-    /// masked, as what was cut off cannot be masked again.
+    /// masked, as what was cut off cannot be masked again. Where only `words` came cut, theirs is
+    /// the generation that counts.
     fn change(
         &mut self,
         pick: impl Fn(&Kind) -> bool,
@@ -712,8 +760,15 @@ impl Ring {
         }
         let was_cut = kind.cut_to_share();
         self.bytes += kind.bytes();
-        held.cut |= was_cut || words.cut;
         held.under = held.under.min(words.under);
+        held.cut_under = [
+            held.cut_under,
+            words.cut.then_some(words.under),
+            was_cut.then_some(held.under),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         self.drop_past_bounds();
     }
 }
@@ -846,9 +901,10 @@ impl Turns {
         }
     }
 
-    /// **Chat `chat` was sent `message` in run `run` at `at`** ([`Masked::sent`]), and it waits
-    /// for the next turn. Answers its entry's number, which [`Self::not_sent`] takes it back by;
-    /// none where nothing is kept.
+    /// **Chat `chat` was sent `message` in run `run` at `at`** ([`Masked::sent`]), and it waits:
+    /// purlis's own line for the next turn, a phone's message for the chat's hook to read it
+    /// ([`Self::phone_read`]). Answers its entry's number, which [`Self::not_sent`] takes it back
+    /// by; none where nothing is kept.
     pub fn sent(&mut self, chat: u32, run: &str, at: u64, message: Masked) -> Option<u64> {
         let ring = self.ring(chat, run)?;
         let (id, turn) = (ring.next, ring.turn);
@@ -865,7 +921,8 @@ impl Turns {
     }
 
     /// **The line that would have handed chat `chat` what waits for it was not taken**: every
-    /// message sent that still waits goes, in the run it holds now.
+    /// message sent that still waits goes, in the run it holds now. A phone's message its hook
+    /// read is the chat's, and stays.
     pub fn none_sent(&mut self, chat: u32) {
         if let Some(ring) = self.rings.get_mut(&chat) {
             ring.let_go(|entry| {
@@ -880,9 +937,21 @@ impl Turns {
         }
     }
 
-    /// **A turn of chat `chat` began in run `run`**: every message sent that waited is
-    /// delivered. A level-3 message heard in part before it began is parted: nothing more of it
-    /// is gathered, and it is kept as withheld when its turn ends.
+    /// **Chat `chat`'s hook read what was kept for it from phones**: every message of theirs that
+    /// waits is delivered, in the run it holds now. Said under the hold of the ledger the messages
+    /// were read under, as each is kept here under the hold it is kept for the hook under, so one
+    /// is delivered here exactly where it can no longer be taken back.
+    pub fn phone_read(&mut self, chat: u32) {
+        if let Some(ring) = self.rings.get_mut(&chat) {
+            ring.delivered(SentBy::Phone);
+        }
+    }
+
+    /// **A turn of chat `chat` began in run `run`**: every line of purlis's own that waited is
+    /// delivered. A phone's message is not: only the hook that reads it hands it over
+    /// ([`Self::phone_read`]), and until then it may still be taken back. A level-3 message heard
+    /// in part before it began is parted: nothing more of it is gathered, and it is kept as
+    /// withheld when its turn ends.
     pub fn turn_began(&mut self, chat: u32, run: &str) {
         let Some(ring) = self.ring(chat, run) else {
             return;
@@ -890,11 +959,8 @@ impl Turns {
         ring.turn += 1;
         ring.answer_parted |= !ring.answer.is_empty() || ring.answer_ran_over;
         ring.answer_dropped();
-        for held in &mut ring.held {
-            if let Kind::Sent { state, .. } = &mut held.entry.kind {
-                *state = Delivery::Delivered;
-            }
-        }
+        ring.delivered(SentBy::Purlis);
+        ring.delivered(SentBy::Phone);
     }
 
     /// **At level 3, something chat `chat`'s agent reported in run `run` was never heard**, as an
@@ -914,7 +980,7 @@ impl Turns {
     }
 
     /// **Chat `chat` asks `ask` in run `run`, kept as `shown`**: kept once, however often it is
-    /// said to wait.
+    /// said to wait, and though it was kept as withheld.
     pub fn asked(&mut self, chat: u32, run: &str, at: u64, ask: &str, shown: Masked) {
         let Some(ring) = self.ring(chat, run) else {
             return;
@@ -922,12 +988,12 @@ impl Turns {
         if ring
             .held
             .iter()
-            .any(|held| matches!(&held.entry.kind, Kind::Ask { ask: one, .. } if one == ask))
+            .any(|held| held.ask.as_deref() == Some(ask) && held.entry.kind != Kind::Withheld)
         {
             return;
         }
         let turn = ring.turn;
-        ring.keep(at, turn, shown);
+        ring.keep_as(at, turn, shown, Some(ask.to_owned()));
     }
 
     /// **Every ask kept as open that `waits` says no longer does ended as `outcome`**: withdrawn,
@@ -1198,7 +1264,7 @@ impl Turns {
             held: ring
                 .held
                 .range(first..last)
-                .map(|held| (held.entry.clone(), held.cut_under()))
+                .map(|held| (held.entry.clone(), held.cut_under))
                 .collect(),
             older_held: first > 0,
             from_start: !ring.dropped,

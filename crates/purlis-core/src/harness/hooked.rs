@@ -672,6 +672,18 @@ impl HookAsks {
         self.lapsing().listed(now)
     }
 
+    /// **Every ask that is not over at `now`**, read in one take: each still open, though its
+    /// deadline passed and nothing has yet let it lapse, and each that lapsed and is still
+    /// answerable. An ask on its way from the one to the other is always among them, where
+    /// [`Self::pending`] and then [`Self::lapsed`] can both leave it out.
+    pub fn not_over(&self, now: Instant) -> Vec<AskId> {
+        // What lets an ask lapse holds this throughout.
+        let _waiting = self.waiting();
+        let mut ids: Vec<AskId> = self.pending(now).into_iter().map(|one| one.id).collect();
+        ids.extend(self.lapsed(now).into_iter().map(|one| one.raised.id));
+        ids
+    }
+
     /// **Answers lapsed ask `id` of chat `chat`** with `choice`, from `by`, at `now` (#6007):
     /// no hook waits on it any more, so the answer waits for the chat's same request instead,
     /// and is what the chat is told on its next turn. Checked as an answer to a live ask is: an

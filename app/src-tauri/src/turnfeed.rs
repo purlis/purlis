@@ -10,7 +10,7 @@
 //! | A prompt | its `UserPromptSubmit` hook's own line, before the report that begins the turn |
 //! | A command run | its tool's post hook |
 //! | The final message | its `Stop` hook: the last text of the turn, as the harness hands it |
-//! | A message sent | a phone's, and purlis's own line, waiting until the next turn begins |
+//! | A message sent | a phone's, waiting until the chat's hook reads it, and purlis's own line, until the next turn begins |
 //! | An ask | the permission asks a phone is shown, and `ask_operator`'s question |
 //! | A task | its start, its report's first line, or its close |
 //!
@@ -31,6 +31,7 @@
 use std::sync::PoisonError;
 
 use purlis_core::dispatched::turns::{Kind, Masked, SentBy, TaskEnded, Turns};
+use purlis_core::dispatchtalk::PersonSaid;
 use purlis_core::handback;
 use purlis_core::hookwire::{Output, TurnOutput};
 use purlis_core::reopen::Mode;
@@ -120,11 +121,47 @@ pub(crate) fn heard(held: &Held, output: &TurnOutput) {
     }
 }
 
-/// **Chat `chat` is about to be sent `text`** by `by`: kept as waiting before anything is typed,
-/// so the turn it begins finds it. Answers what takes it back.
-pub(crate) fn sent(held: &Held, chat: u32, text: &str, by: SentBy) -> Option<Sent> {
+/// **Keeps `text`, which the person sent chat `chat` from a phone**, for the chat's hook to read
+/// and in the record as waiting: the number the ledger keeps it under, and what takes it back
+/// from the record.
+///
+/// **In one hold of the ledger**, so no hook reads what is not in the record yet, and nothing
+/// takes back the one and leaves the other.
+pub(crate) fn from_a_phone(held: &Held, chat: u32, text: String) -> (u32, Option<Sent>) {
+    let run = held.chats().run_of(chat);
+    let message = Masked::sent(text.clone(), SentBy::Phone);
+    let mut ledger = held.tasks().ledger();
+    let mut sent = None;
+    if let Some(run) = run {
+        ledger.keep_turns(|turns| {
+            sent = turns
+                .sent(chat, &run, now(), message)
+                .map(|entry| Sent { chat, run, entry });
+        });
+    }
+    (ledger.from_a_phone(chat, text), sent)
+}
+
+/// **What the person said to chat `chat`, read by its own hook to hand it over**: a phone's
+/// message among it reads as delivered from here, in the hold that makes it one no longer taken
+/// back.
+pub(crate) fn read_from_person(held: &Held, chat: u32) -> Vec<PersonSaid> {
+    let mut ledger = held.tasks().ledger();
+    let said = ledger.talk.read_from_person(chat);
+    if said
+        .iter()
+        .any(|one| matches!(one, PersonSaid::FromAPhone { .. }))
+    {
+        ledger.keep_turns(|turns| turns.phone_read(chat));
+    }
+    said
+}
+
+/// **Chat `chat` is about to be typed `line`**, purlis's own: kept as waiting before anything is
+/// typed, so the turn it begins finds it. Answers what takes it back.
+pub(crate) fn sent(held: &Held, chat: u32, line: &str) -> Option<Sent> {
     let run = held.chats().run_of(chat)?;
-    let message = Masked::sent(text.to_owned(), by);
+    let message = Masked::sent(line.to_owned(), SentBy::Purlis);
     let mut entry = None;
     held.tasks().ledger().keep_turns(|turns| {
         entry = turns.sent(chat, &run, now(), message);
@@ -146,7 +183,10 @@ pub(crate) fn not_sent(held: &Held, sent: Option<Sent>) {
 ///
 /// **What it holds now is read here, one teller at a time**: tellers run on many threads and in
 /// any order, so what one read before it got here could be older than what another has kept, and
-/// would end an ask still open or bring back one that is over.
+/// would end an ask still open or bring back one that is over. **What is not over is one take**
+/// ([`HookAsks::not_over`]), so an ask that lapses as this reads has not ended.
+///
+/// [`HookAsks::not_over`]: purlis_core::harness::hooked::HookAsks::not_over
 pub(crate) fn asks_waiting(held: &Held) {
     let _one_at_a_time = held
         .tasks()
@@ -167,12 +207,12 @@ pub(crate) fn asks_waiting(held: &Held) {
             Some((one, run, Masked::of(kind)))
         })
         .collect();
-    let lapsed: Vec<String> = held
+    let not_over: Vec<String> = held
         .hooks()
         .asks()
-        .lapsed(std::time::Instant::now())
-        .into_iter()
-        .map(|lapsed| lapsed.raised.id.to_string())
+        .not_over(std::time::Instant::now())
+        .iter()
+        .map(ToString::to_string)
         .collect();
     let gone = Masked::ask_ended(NO_LONGER_WAITS);
     held.tasks().ledger().keep_turns(|turns| {
@@ -180,14 +220,7 @@ pub(crate) fn asks_waiting(held: &Held) {
             turns.asked(one.session, &run, now(), &one.ask, words);
         }
         turns.asks_no_longer_wait(
-            |chat, ask| {
-                ask == QUESTION
-                    || asking
-                        .asks
-                        .iter()
-                        .any(|one| one.session == chat && one.ask == ask)
-                    || lapsed.iter().any(|one| one == ask)
-            },
+            |_, ask| ask == QUESTION || not_over.iter().any(|one| one == ask),
             &gone,
         );
     });
@@ -221,7 +254,8 @@ pub(crate) fn task_started(held: &Held, task: u32) {
 
 /// Task `task` sent chat `asker` its `report`: its outcome, and its first line where a phone may
 /// read the task itself, in the run it is in now. The line is the task's words, so whether a phone
-/// may read the chat that asked says nothing about it.
+/// may read the chat that asked says nothing about it. Nor is it kept for a report made from what
+/// an earlier run said last ([`said_in_its_run`]).
 pub(crate) fn task_reported(
     held: &Held,
     task: u32,
@@ -233,23 +267,39 @@ pub(crate) fn task_reported(
         .as_ref()
         .map_or("reported", |task| task.outcome.word());
     let how = held.chats().how_it_runs_for_a_phone(task);
-    let says = crate::phonereads::may_show(how.as_ref())
-        // Masked whole before its first line is taken, so a value of several lines is found.
-        .then(|| purlis_core::secrets::forphone::masked_for_a_phone(&report.summary))
-        .flatten()
-        .and_then(|text| {
-            text.lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .map(str::to_owned)
-        });
-    let ended = Masked::task_ended(TaskEnded {
-        outcome: outcome.to_owned(),
-        says,
-    });
+    let ended = if crate::phonereads::may_show(how.as_ref()) && said_in_its_run(held, task, report)
+    {
+        Masked::task_reported(outcome.to_owned(), &report.summary)
+    } else {
+        Masked::task_ended(TaskEnded {
+            outcome: outcome.to_owned(),
+            says: None,
+        })
+    };
     held.tasks()
         .ledger()
         .keep_turns(|turns| turns.task_ended(asker, task, &ended));
+}
+
+/// **Whether what `report` says was said in the run task `task` is in now.** A report purlis made
+/// from the task's last message is only where this process heard that message since the task's
+/// start: a chat started again keeps what its earlier run said last, and whether a phone may read
+/// the new run says nothing about that. Any other report is sent by the run itself, and
+/// [`handback::NOTHING_SAID`] is purlis's own words.
+fn said_in_its_run(held: &Held, task: u32, report: &handback::Handback) -> bool {
+    let from_last = report
+        .task
+        .as_ref()
+        .is_some_and(|task| task.outcome == handback::Outcome::LastMessage);
+    if !from_last || report.summary == handback::NOTHING_SAID {
+        return true;
+    }
+    // Read before the ledger is taken, so no lock of the chats is taken under it.
+    let Some(_since) = held.chats().started_here_at(task) else {
+        return false;
+    };
+    let mut ledger = held.tasks().ledger();
+    ledger.last_said(task) == Some(report.summary.as_str())
 }
 
 /// Task `task` of chat `asker` closed, whether or not it reported.
