@@ -323,7 +323,7 @@ impl std::fmt::Debug for PhoneScreen {
                 learned,
             } => f
                 .debug_struct("Shown")
-                .field("rows", rows)
+                .field("rows", &rows.len())
                 .field("columns", columns)
                 .field("cursor", cursor)
                 .field("learned", learned)

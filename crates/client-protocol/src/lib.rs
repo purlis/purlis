@@ -253,7 +253,7 @@ impl std::fmt::Debug for ScreenShown {
                 learned,
             } => f
                 .debug_struct("Shown")
-                .field("rows", rows)
+                .field("rows", &rows.len())
                 .field("columns", columns)
                 .field("cursor", cursor)
                 .field("learned", learned)

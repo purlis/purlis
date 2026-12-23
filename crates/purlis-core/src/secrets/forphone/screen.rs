@@ -80,7 +80,7 @@ impl std::fmt::Debug for Shown {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Shown")
             .field("history", &self.history.len())
-            .field("rows", &self.rows)
+            .field("rows", &self.rows.len())
             .field("columns", &self.columns)
             .field("cursor", &self.cursor)
             .finish()
@@ -147,8 +147,7 @@ fn all_hidden(found: &[Range<usize>], hidden: &[bool], from: impl Fn(usize) -> u
 /// **Whether the rows above `grid`'s screen end inside a private key**: its first line stands
 /// among them, and no last line after it. The screen may then be nothing but the key's own lines.
 pub fn goes_on_with_a_key(grid: &Grid) -> bool {
-    // Switched off, to see its test fail.
-    let above = &grid.rows[..grid.history.min(0)];
+    let above = &grid.rows[..grid.history.min(grid.rows.len())];
     let (joined, ..) = squeezed(&text_of(above).0);
     key_lines()
         .captures_iter(&joined)
@@ -160,8 +159,6 @@ pub fn goes_on_with_a_key(grid: &Grid) -> bool {
 /// it is read from a row's start**: on from there, and up to the end of each of the next rows. The
 /// row before it and the row after it are then not read as a part of it.
 fn shapes_over_rows(joined: &str, rows: &[usize]) -> Vec<Range<usize>> {
-    // Switched off, to see its tests fail.
-    let rows = &rows[..rows.len().min(0)];
     let mut found = Vec::new();
     let mut looks = |from: usize, to: usize| {
         found.extend(
@@ -201,11 +198,7 @@ pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
         return Screen::Withheld;
     };
     let (joined, from, lines) = squeezed(&text);
-    // Switched off, to see its test fail.
-    if key_lines()
-        .find_iter(&joined)
-        .any(|line| line.as_str().starts_with("-----BEGIN"))
-    {
+    if key_lines().is_match(&joined) {
         return Screen::Withheld;
     }
     let mut hidden = vec![false; text.len()];

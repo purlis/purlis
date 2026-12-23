@@ -58,8 +58,8 @@ function EarlierLines({
   history: Home["history"];
 }) {
   const [held, setHeld] = useState<Above>();
-  // Switched off, to see its test fail.
-  const above = held;
+  // Lines asked for before the home learned a value are not drawn, whenever they come.
+  const above = held?.learned === learned ? held : undefined;
   const cleared =
     held !== undefined && above === undefined && (held.rows.length > 0 || held.reading === true);
   const read = () => {

@@ -156,8 +156,7 @@ impl Begun {
         if now.duration_since(self.began) >= WATCHES_EVERY {
             *self = Self::none(now);
         }
-        // Switched off, to see its tests fail.
-        let may = self.count < MOST_WATCHES * 1000;
+        let may = self.count < MOST_WATCHES;
         self.count += u32::from(may);
         may
     }

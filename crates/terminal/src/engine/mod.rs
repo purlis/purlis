@@ -34,7 +34,7 @@ impl std::fmt::Debug for Grid {
         f.debug_struct("Grid")
             .field("size", &self.size)
             .field("history", &self.history)
-            .field("rows", &self.rows)
+            .field("rows", &self.rows.len())
             .field("cursor", &self.cursor)
             .finish()
     }
@@ -52,7 +52,7 @@ pub struct Row {
 impl std::fmt::Debug for Row {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Row")
-            .field("cells", &self.cells)
+            .field("cells", &self.cells.len())
             .field("wraps", &self.wraps)
             .finish()
     }
@@ -74,7 +74,6 @@ impl std::fmt::Debug for Cell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Cell")
             .field("column", &self.column)
-            .field("c", &self.c)
             .field("hidden", &self.hidden)
             .finish_non_exhaustive()
     }

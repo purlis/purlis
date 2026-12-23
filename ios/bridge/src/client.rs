@@ -127,7 +127,7 @@ impl std::fmt::Debug for ClientEvent {
                 .finish(),
             Self::Screen { screen } => f
                 .debug_struct("Screen")
-                .field("screen", screen)
+                .field("screen", &screen.len())
                 .finish(),
             Self::Ended { why } => f.debug_struct("Ended").field("why", why).finish(),
             Self::Kept { kept, answers } => f

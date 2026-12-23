@@ -155,8 +155,8 @@ struct Drawn {
 /// Draws `bytes` into `engine`. What it would answer the program is let go of: the program is
 /// answered by its own terminal, and nobody reads the answers of this one.
 fn draws(engine: &mut AlacrittyEngine, bytes: &[u8]) {
-    // Letting go of the answers is switched off, to see its test fail.
     engine.advance(bytes);
+    drop(engine.take_replies());
 }
 
 impl Drawn {
@@ -182,8 +182,7 @@ impl Drawn {
         }
         let (first, last) = self.moved?;
         let due = (last + QUIET_FOR).min(first + AT_THE_LATEST);
-        // Switched off, to see its test fail.
-        Some(sent.map_or(due, |sent| due.max(sent + BETWEEN_SCREENS / 1000)))
+        Some(sent.map_or(due, |sent| due.max(sent + BETWEEN_SCREENS)))
     }
 
     /// The cells as they are now, with `history` rows above them, and how many values this process
@@ -191,6 +190,8 @@ impl Drawn {
     fn grid(&mut self, history: usize) -> Option<(Grid, u64)> {
         let engine = self.engine.as_mut()?;
         let grid = engine.grid_within(history);
+        // An update whose time was up is drawn only now, and may ask something too.
+        drop(engine.take_replies());
         self.learned = false;
         // An update the program has not ended is not in them: they are looked at again.
         self.moved = engine
@@ -349,8 +350,7 @@ pub(crate) fn follow(
             send(why);
             break;
         }
-        // Switched off, to see its test fail.
-        if asked.elapsed() >= ASKS_AGAIN * 1000 {
+        if asked.elapsed() >= ASKS_AGAIN {
             if !send(PhoneScreen::Unchanged {}) {
                 break;
             }
@@ -418,8 +418,7 @@ fn masked(mut grid: Grid, learned: u64) -> PhoneScreen {
             cursor: shown
                 .cursor
                 .map(|(row, column)| PhoneCursor { row, column }),
-            // Switched off, to see its test fail.
-            learned: learned.min(0),
+            learned,
         },
         Screen::Withheld => PhoneScreen::OpenOnYourComputer {},
         Screen::TooLarge => PhoneScreen::TooLarge {},
@@ -460,8 +459,7 @@ fn history_masked_by(
     let screen = (0..MASKED_AT_MOST).find_map(|_| {
         let knew = seen::generation();
         let screen = mask(&grid);
-        // Switched off, to see its tests fail.
-        (seen::generation() >= knew).then_some(screen)
+        (seen::generation() == knew).then_some(screen)
     })?;
     match screen {
         Screen::Shown(shown) => Some(page_of(shown.history, newer)),

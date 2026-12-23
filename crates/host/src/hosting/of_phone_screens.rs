@@ -276,8 +276,7 @@ pub(super) fn holds_a_control(rows: &[String]) -> bool {
 /// last one still stands, of which the phone is told nothing.
 fn for_a_phone(screen: PhoneScreen) -> Option<ScreenShown> {
     Some(match screen {
-        // Switched off, to see its test fail.
-        PhoneScreen::Unchanged {} => ScreenShown::OpenOnYourComputer {},
+        PhoneScreen::Unchanged {} => return None,
         PhoneScreen::Shown { rows, columns, .. }
             if rows.len() > MOST_SCREEN_ROWS
                 || columns > MOST_SCREEN_COLUMNS
