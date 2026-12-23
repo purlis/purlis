@@ -1450,6 +1450,43 @@ fn answered_again(root: &Path) {
     }
 }
 
+/// **A loss of the answers kept here that the person is still to make good** (#10281): which
+/// one, so that a file damaged later is told from the one they were asked about already.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnswersLost {
+    /// This machine's file does not read, and no write has set it aside yet.
+    Unread,
+    /// It was set aside, under this name.
+    SetAside(String),
+}
+
+impl AnswersLost {
+    /// Whether this is the loss `before` was: the same file, or the one set aside since.
+    #[must_use]
+    pub fn is_still(&self, before: &Self) -> bool {
+        self == before || matches!((before, self), (Self::Unread, Self::SetAside(_)))
+    }
+}
+
+/// **The loss of answers the person is still to make good for the project at `root`**
+/// ([`super::local::answers_to_give_again`]): `None` where the answers read, or once each was given
+/// again. It arms nothing.
+#[must_use]
+pub fn answers_lost(root: &Path) -> Option<AnswersLost> {
+    #[derive(serde::Deserialize)]
+    struct Mark {
+        answers_set_aside: Option<String>,
+    }
+    if !super::local::answers_to_give_again(root) {
+        return None;
+    }
+    let mark = std::fs::read_to_string(super::local::path(root))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Mark>(&text).ok())
+        .and_then(|mark| mark.answers_set_aside);
+    Some(mark.map_or(AnswersLost::Unread, AnswersLost::SetAside))
+}
+
 /// [`edit`], with the window's sentence where it could not be kept.
 fn keep(
     root: &Path,

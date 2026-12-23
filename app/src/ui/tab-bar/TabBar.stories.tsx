@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **The tab bar** (#10099): the phone's two places, Inbox with its count and Chats, at a phone's
+ * **The tab bar** (#10099): the phone's two places, Inbox with its count and Chats, at an iPhone's
  * width, walked by the keyboard, held to axe in Chromium and WebKit in every cell, and measured:
  * each tab is a finger's target, choosing one moves none, and the count is heard after the name.
  */
-import type { Meta, StoryObj } from "@storybook/react-vite";
+import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
 import { useState, type CSSProperties } from "react";
-import { expect, waitFor, within } from "storybook/test";
+import { expect, waitFor } from "storybook/test";
 import { Inbox, MessagesSquare } from "lucide-react";
 import {
   atAPhonesTextSize,
@@ -22,7 +22,7 @@ function Places({ waiting }: { waiting: number }) {
   const [place, setPlace] = useState("inbox");
   const [pressed, setPressed] = useState(0);
   return (
-    <div style={{ inlineSize: 360 }}>
+    <div style={{ inlineSize: 393 }}>
       <p role="status">{`${place}, pressed ${pressed} times`}</p>
       <TabBar
         label="Places"
@@ -94,44 +94,83 @@ export const TwoPlaces: Story = {
   },
 };
 
+/** The bar's working area, whatever the text size and the safe area under it. */
+const WORKING_AREA = 49;
+
+/** What draws a ground in a tab, its count left out: the tab's own element and what it holds. */
+function fillsIn(tab: HTMLElement): HTMLElement[] {
+  return [tab, ...tab.querySelectorAll<HTMLElement>("*")].filter(
+    (one) =>
+      one.dataset.part !== "count" &&
+      !/^(?:transparent|rgba\(.*, 0\))$/.test(getComputedStyle(one).backgroundColor),
+  );
+}
+
 /**
- * **A pressed tab fills its button** (#10128), over a home indicator's safe area as an iPhone has
- * one: its ground reaches the bar's edges and the other tab, with nothing of the bar around it,
- * and its icon and words stay clear of the safe area. Drawn with the Inbox held down.
+ * **A tab's fill is one capsule about its icon and words**, inside the bar's 49 px: it never
+ * reaches the safe area under them, nor the bar's edges or the other tab.
+ */
+async function expectACapsule(tab: HTMLElement) {
+  const bar = tab.closest("nav");
+  const icon = tab.querySelector("svg");
+  const words = tab.querySelector('[data-part="label"]');
+  if (!bar || !icon || !words) throw new Error("the tab has no bar, no icon or no words");
+  const fills = fillsIn(tab);
+  await expect(fills).toHaveLength(1);
+  const fill = fills[0].getBoundingClientRect();
+  const top = bar.getBoundingClientRect().top + bar.clientTop;
+  await expect(fill.top).toBeGreaterThan(top);
+  await expect(fill.bottom).toBeLessThan(top + WORKING_AREA);
+  await expect(fill.width).toBeGreaterThanOrEqual(64);
+  await expect(fill.width).toBeLessThan(tab.getBoundingClientRect().width / 2);
+  for (const held of [icon, words]) {
+    const box = held.getBoundingClientRect();
+    await expect(box.top).toBeGreaterThanOrEqual(fill.top - 0.5);
+    await expect(box.bottom).toBeLessThanOrEqual(fill.bottom + 0.5);
+  }
+}
+
+/** Each tab is pressed over its whole share of the bar's 49 px, and none of the room under it. */
+async function expectTabsShareTheBar(bar: HTMLElement, tabs: readonly HTMLElement[]) {
+  const inside = bar.getBoundingClientRect();
+  const top = inside.top + bar.clientTop;
+  for (const [at, one] of tabs.entries()) {
+    const box = one.getBoundingClientRect();
+    await expect(box.width).toBeCloseTo(inside.width / tabs.length, 0);
+    await expect(box.left).toBeCloseTo(inside.left + at * box.width, 0);
+    await expect(box.top).toBeCloseTo(top, 0);
+    await expect(box.height).toBeCloseTo(WORKING_AREA, 0);
+  }
+  await expect(inside.bottom - top - WORKING_AREA).toBeGreaterThan(20);
+}
+
+/** A bar over a home indicator's safe area, as an iPhone has one. */
+const overASafeArea: Decorator = (Story) => (
+  <div style={{ "--tab-bar-safe-area": "calc(var(--space-6) * 2)" } as CSSProperties}>
+    <Story />
+  </div>
+);
+
+/**
+ * **A pressed tab dims its capsule alone** (#10128), over a home indicator's safe area: the
+ * chosen tab's fill and the pressed one's stay about the icon and words, and the room under them
+ * is the bar's, empty. Drawn with Chats held down and the Inbox chosen.
  */
 export const PressedOverASafeArea: Story = {
   args: { waiting: 3 },
-  decorators: [
-    (Story) => (
-      <div style={{ "--tab-bar-safe-area": "calc(var(--space-6) * 3)" } as CSSProperties}>
-        <Story />
-      </div>
-    ),
-  ],
+  decorators: [overASafeArea],
   play: async ({ canvas, userEvent }) => {
     const bar = canvas.getByRole("navigation", { name: "Places" });
     const inbox = canvas.getByRole("link", { name: "Inbox" });
     const chats = canvas.getByRole("link", { name: "Chats" });
-    const inside = bar.getBoundingClientRect();
-    const first = inbox.getBoundingClientRect();
-    const second = chats.getBoundingClientRect();
-    await expect(first.left).toBeCloseTo(inside.left, 0);
-    await expect(second.left).toBeCloseTo(first.right, 0);
-    await expect(second.right).toBeCloseTo(inside.right, 0);
-    for (const one of [first, second]) {
-      // Under the bar's own hairline, down to the screen's edge.
-      await expect(one.top).toBeCloseTo(inside.top + bar.clientTop, 0);
-      await expect(one.bottom).toBeCloseTo(inside.bottom, 0);
-    }
-    const words = within(inbox).getByText("Inbox").getBoundingClientRect();
-    const clear = parseFloat(getComputedStyle(inbox).paddingBlockEnd);
-    await expect(clear).toBeGreaterThan(20);
-    await expect(words.bottom).toBeLessThanOrEqual(inside.bottom - clear + 1);
+    await expectTabsShareTheBar(bar, [inbox, chats]);
+    await expectACapsule(inbox);
+    await expect(fillsIn(chats)).toHaveLength(0);
     await userEvent.tab();
     await untilFocused(() => inbox, "Tab lands on the Inbox");
     expectFocusInSight();
     // A finger held on it, of a finger's size: one with none is taken for a screen reader's press.
-    inbox.dispatchEvent(
+    chats.dispatchEvent(
       new PointerEvent("pointerdown", {
         bubbles: true,
         cancelable: true,
@@ -141,7 +180,26 @@ export const PressedOverASafeArea: Story = {
         height: 20,
       }),
     );
-    await waitFor(() => expect(inbox).toHaveAttribute("data-pressed"));
+    await waitFor(() => expect(chats).toHaveAttribute("data-pressed"));
+    await expectACapsule(chats);
+  },
+};
+
+/** **The bar does not grow with the text**: at the accessibility sizes it is 49 px still, and the
+ *  chosen tab's fill holds its icon and words inside them. */
+export const AtAnAccessibilityText: Story = {
+  args: { waiting: 3 },
+  decorators: [overASafeArea, atAPhonesTextSize(PHONE_BODIES.accessibility)],
+  play: async ({ canvas, userEvent }) => {
+    const bar = canvas.getByRole("navigation", { name: "Places" });
+    const inbox = canvas.getByRole("link", { name: "Inbox" });
+    const chats = canvas.getByRole("link", { name: "Chats" });
+    await expectTabsShareTheBar(bar, [inbox, chats]);
+    await expectACapsule(inbox);
+    await userEvent.tab();
+    await userEvent.tab();
+    await untilFocused(() => chats, "Tab lands on Chats");
+    expectFocusInSight();
   },
 };
 

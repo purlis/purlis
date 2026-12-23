@@ -1391,6 +1391,102 @@ fn adding_a_pool_with_only_docker_chosen_starts_at_where() {
 }
 
 #[test]
+fn adding_a_pool_says_the_half_typed_setup_it_dropped() {
+    let config = tempfile::tempdir().unwrap();
+    choose_kind(config.path(), Kind::Docker).unwrap();
+    choose_name(config.path(), Some("builds")).unwrap();
+
+    let left = start_adding(config.path()).unwrap();
+
+    assert_eq!(
+        left,
+        Some(Left {
+            pool: None,
+            name: Some("builds".to_owned()),
+            kind: Some(Kind::Docker),
+        })
+    );
+}
+
+#[test]
+fn adding_a_pool_says_a_setup_dropped_with_only_its_kind_chosen() {
+    let config = tempfile::tempdir().unwrap();
+    choose_kind(config.path(), Kind::RemoteDocker).unwrap();
+
+    let left = start_adding(config.path()).unwrap().expect("a setup");
+
+    assert_eq!(
+        (left.pool, left.name, left.kind),
+        (None, None, Some(Kind::RemoteDocker))
+    );
+}
+
+#[test]
+fn adding_a_pool_says_a_setup_dropped_with_only_its_name_typed() {
+    let config = tempfile::tempdir().unwrap();
+    choose_name(config.path(), Some("builds")).unwrap();
+
+    let left = start_adding(config.path()).unwrap();
+
+    assert_eq!(
+        left,
+        Some(Left {
+            pool: None,
+            name: Some("builds".to_owned()),
+            kind: None,
+        })
+    );
+}
+
+#[test]
+fn adding_a_pool_names_the_pool_whose_setup_it_replaced() {
+    let config = tempfile::tempdir().unwrap();
+    a_pool_kept(config.path(), "dev-box");
+    choose_pool(config.path(), "dev-box").unwrap();
+
+    let left = start_adding(config.path()).unwrap().expect("a setup");
+
+    assert_eq!(left.pool.as_deref(), Some("dev-box"));
+}
+
+#[test]
+fn adding_a_pool_with_nothing_chosen_replaced_nothing() {
+    let config = tempfile::tempdir().unwrap();
+
+    assert_eq!(start_adding(config.path()).unwrap(), None);
+    // Nor does a second Add, once the first dropped what there was.
+    choose_name(config.path(), Some("builds")).unwrap();
+    start_adding(config.path()).unwrap();
+    assert_eq!(start_adding(config.path()).unwrap(), None);
+}
+
+/// Who is told is one for the process, and other tests keep proofs too, so this counts only its
+/// own calls' thread.
+#[test]
+fn the_window_is_told_as_a_pool_gains_its_proof_and_not_again() {
+    thread_local! {
+        static TOLD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    telling_of_tried(Box::new(|| TOLD.with(|told| told.set(told.get() + 1))));
+    let config = tempfile::tempdir().unwrap();
+    a_pool_kept(config.path(), "dev-box");
+    choose_pool(config.path(), "dev-box").unwrap();
+
+    chat_started_on(config.path(), "gone", 6).unwrap();
+    assert_eq!(TOLD.with(std::cell::Cell::get), 0, "no pool gained one");
+    chat_started_on(config.path(), "dev-box", 7).unwrap();
+    assert_eq!(TOLD.with(std::cell::Cell::get), 1);
+    chat_started_on(config.path(), "dev-box", 8).unwrap();
+    assert_eq!(TOLD.with(std::cell::Cell::get), 1, "it had its proof");
+    tried(config.path(), "dev-box", 9).unwrap();
+    assert_eq!(
+        TOLD.with(std::cell::Cell::get),
+        2,
+        "Try it says so each time"
+    );
+}
+
+#[test]
 fn a_pool_that_has_started_a_chat_counts_as_tried() {
     let config = tempfile::tempdir().unwrap();
     a_pool_kept(config.path(), "dev-box");
