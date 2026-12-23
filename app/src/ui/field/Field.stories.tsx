@@ -421,7 +421,7 @@ function Composer() {
           <IconButton
             aria-label="Send"
             size="touch"
-            variant="primary"
+            variant={value.trim() === "" ? "ghost" : "primary"}
             icon={<ArrowUp />}
             isDisabled={value.trim() === ""}
           />

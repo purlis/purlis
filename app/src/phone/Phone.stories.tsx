@@ -335,7 +335,12 @@ async function toTab(keys: Keys, name: "Changes" | "Screen") {
   await keys.tab();
   await untilFocused(() => screen.getByRole("tab", { name: "Conversation" }), "the chat's tabs");
   await keys.keyboard(name === "Changes" ? "{ArrowRight}" : "{End}");
-  await untilFocused(() => screen.getByRole("tab", { name }), name);
+  const tab = () => screen.getByRole("tab", { name });
+  await untilFocused(tab, name);
+  // The tabs stand right under the bar, however little the one shown holds.
+  const bar = tab().closest(".phone-page")?.querySelector(".phone-head");
+  const gap = tab().getBoundingClientRect().top - (bar?.getBoundingClientRect().bottom ?? 0);
+  await expect(Math.abs(gap)).toBeLessThanOrEqual(1);
 }
 
 /**

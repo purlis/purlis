@@ -206,10 +206,10 @@ p.phone-title {
 }
 
 /* **A chat's tabs** fill the room between the bar and the composer, and the chosen one's panel
-   scrolls under them. */
+   scrolls under them. (React Aria's `template` beside them is never drawn, so it takes none.) */
 .phone-fill,
 .phone-chat,
-.phone-chat > * {
+.phone-chat > :not(template) {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;

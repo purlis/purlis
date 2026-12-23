@@ -95,6 +95,17 @@ const theirs = (by: "chat" | "purlis", who: string, at: string, text: string): D
   ),
 });
 
+/** What happened, and one line about it: an ask's answer, a task's end, an entry not shown. */
+const note = (title: string, about: string): Drawn => ({
+  by: "part",
+  holds: (
+    <>
+      <p className="ui-text-body ui-text-strong">{title}</p>
+      <p className="ui-text-secondary">{about}</p>
+    </>
+  ),
+});
+
 function askDrawn(
   { ask: id, title, outcome }: Extract<EntryKind, { ask: object }>["ask"],
   { chat, shown, onAsk }: Around,
@@ -106,20 +117,20 @@ function askDrawn(
       : outcome === NO_LONGER_WAITS
         ? "No longer waiting"
         : `Answered: ${oneLine(outcome)}`;
+  if (outcome !== undefined) return note(said, oneLine(title));
   return {
     by: "part",
     holds: (
-      <Card variant={outcome === undefined ? "ask" : "raised"} className="phone-card">
+      <Card variant="ask" className="phone-card">
         <CardTitle>{said}</CardTitle>
         <p className="ui-text-body">{oneLine(title)}</p>
-        {outcome === undefined &&
-          (waits === undefined ? (
-            <p className="ui-text-secondary">Answer it on your computer.</p>
-          ) : (
-            <Button size="touch" variant="primary" onPress={() => onAsk(waits)}>
-              Answer
-            </Button>
-          ))}
+        {waits === undefined ? (
+          <p className="ui-text-secondary">Answer it on your computer.</p>
+        ) : (
+          <Button size="touch" variant="primary" onPress={() => onAsk(waits)}>
+            Answer
+          </Button>
+        )}
       </Card>
     ),
   };
@@ -140,16 +151,7 @@ function taskDrawn(
         ? undefined
         : stateSaid(task);
   const says = ended?.says === undefined ? "Task it started" : oneLine(ended.says);
-  if (task === undefined)
-    return {
-      by: "part",
-      holds: (
-        <Card className="phone-card">
-          <CardTitle>{word === undefined ? called : `${called} · ${word}`}</CardTitle>
-          <p className="ui-text-secondary">{says}</p>
-        </Card>
-      ),
-    };
+  if (task === undefined) return note(word === undefined ? called : `${called} · ${word}`, says);
   const state = stateOf(task);
   return {
     by: "part",
@@ -199,7 +201,7 @@ function drawn({ at, kind }: Entry, around: Around): Drawn | undefined {
       holds: (
         <>
           <SquareTerminal aria-hidden size={14} />
-          <code className="ui-text-code">{oneLine(line)}</code>
+          <code className="ui-text-secondary ui-text-code">{oneLine(line)}</code>
           {failed && (
             <span className="ui-text-meta">
               {exit === undefined ? "Failed" : `Failed, exit ${exit}`}
@@ -212,17 +214,10 @@ function drawn({ at, kind }: Entry, around: Around): Drawn | undefined {
   if ("ask" in kind) return askDrawn(kind.ask, around);
   if ("task" in kind) return taskDrawn(kind.task, around);
   if ("withheld" in kind)
-    return {
-      by: "part",
-      holds: (
-        <Card className="phone-card">
-          <CardTitle>Not shown on a phone.</CardTitle>
-          <p className="ui-text-secondary">
-            {`${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`}
-          </p>
-        </Card>
-      ),
-    };
+    return note(
+      "Not shown on a phone.",
+      `${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`,
+    );
   return undefined;
 }
 

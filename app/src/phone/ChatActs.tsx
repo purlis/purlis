@@ -169,7 +169,8 @@ export function ChatActs({
             <IconButton
               aria-label="Send"
               size="touch"
-              variant="primary"
+              // Quiet until there is something to send, and in the same place.
+              variant={words.trim() === "" ? "ghost" : "primary"}
               icon={<ArrowUp />}
               isDisabled={busy || words.trim() === ""}
               onPress={send}
