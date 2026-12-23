@@ -846,9 +846,14 @@ use crate::view::{Limits, Views};
 /// ([`crate::phones::PhoneReads::Conversation`], [`READS_CONVERSATIONS`]), which answers with the
 /// page masked. A window before 1.123 is never pushed one, and the phone is told to open the
 /// conversation on the computer.
+///
+/// 1.124 has the branch folder a chat starts in say what its branch was cut from (#10313,
+/// [`BranchFolder::base`]), which the runner records for that branch, so `purlis worktree update`
+/// there fetches it. A runner before 1.124 ignores the field; from a desktop before 1.124 it
+/// hears of no base, and a fetch there asks the remote for its default branch.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 123,
+    minor: 124,
 };
 
 /// The version whose window answers a phone's read of a chat's conversation (#10104).
@@ -2927,6 +2932,10 @@ pub struct BranchFolder {
     /// The clone's `origin`, where it is an https address with nothing but a host and a path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// The branch its branch was cut from, as the clone records it (`origin/main`; 1.124,
+    /// #10313).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 /// What a [`Command::StartProgram`] asks for: the full start (1.2).

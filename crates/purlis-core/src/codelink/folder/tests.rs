@@ -169,6 +169,7 @@ fn the_desktop_names_the_branch_folder_its_identity_and_an_origin_with_no_login_
             name: Some("Person".into()),
             email: Some("person@example.invalid".into()),
             origin: Some("https://forge.example.invalid/acme/web.git".into()),
+            base: None,
         }
     );
     assert_eq!(
@@ -206,6 +207,50 @@ fn a_runner_checks_the_tasks_branch_out_at_the_commit_the_desktop_cut() {
         git(&stood, &["remote", "get-url", "origin"]),
         "https://forge.example.invalid/acme/web.git"
     );
+}
+
+#[test]
+fn a_runner_records_the_base_the_desktop_cut_the_tasks_branch_from() {
+    let world = World::new();
+    worktree::record_base(&world.clone, PIECE, "origin/main").unwrap();
+    let folder = world.send();
+    assert_eq!(folder.base.as_deref(), Some("origin/main"));
+
+    stand(&world.runner, WS, &folder).expect("it stands there");
+
+    assert_eq!(
+        worktree::recorded_base(&world.runner_clone(), PIECE).as_deref(),
+        Some("origin/main")
+    );
+}
+
+#[test]
+fn a_base_the_chat_moved_its_branch_onto_on_the_runner_is_kept() {
+    let world = World::new();
+    worktree::record_base(&world.clone, PIECE, "main").unwrap();
+    let folder = world.send();
+    stand(&world.runner, WS, &folder).expect("it stands there");
+    worktree::record_base(&world.runner_clone(), PIECE, "origin/release").unwrap();
+
+    stand(&world.runner, WS, &folder).expect("it stands there again");
+
+    assert_eq!(
+        worktree::recorded_base(&world.runner_clone(), PIECE).as_deref(),
+        Some("origin/release")
+    );
+}
+
+#[test]
+fn a_base_no_branch_can_be_named_starts_the_chat_without_one() {
+    let world = World::new();
+    let folder = BranchFolder {
+        base: Some("--upload-pack=x".into()),
+        ..world.send()
+    };
+
+    stand(&world.runner, WS, &folder).expect("it stands there");
+
+    assert_eq!(worktree::recorded_base(&world.runner_clone(), PIECE), None);
 }
 
 #[test]
