@@ -1108,6 +1108,7 @@ fn seed(config: &Path, project: &Path, task: &Task) -> std::path::PathBuf {
                 repo: "app".to_owned(),
                 piece: "work".to_owned(),
                 branch: Some(task.cut.to_owned()),
+                there_before: false,
                 removed: None,
                 kept: Vec::new(),
             }),

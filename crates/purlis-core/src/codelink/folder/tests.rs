@@ -429,6 +429,27 @@ fn a_folder_left_on_another_branch_starts_no_chat() {
 }
 
 #[test]
+fn a_branch_an_earlier_task_s_folder_is_still_on_starts_no_chat_and_says_what_to_do() {
+    // #10313: two tasks may name one branch, and a pool's runner keeps the first one's folder.
+    let world = World::new();
+    let folder = world.send();
+    let first = stand(&world.runner, WS, &folder).expect("it stands there");
+    let work = commit(&first, "task.txt");
+
+    let second = BranchFolder {
+        piece: "again-3c4d".into(),
+        ..folder
+    };
+    let why = stand(&world.runner, WS, &second).expect_err("the branch is taken");
+
+    assert!(
+        why.contains(PIECE) && why.contains("this computer"),
+        "{why}"
+    );
+    assert_eq!(git(&first, &["rev-parse", "HEAD"]), work, "left as it was");
+}
+
+#[test]
 fn a_name_the_file_system_reads_as_one_that_runs_here_is_one_that_runs_here() {
     // The long s and the Kelvin sign open as `s` and `k` where names ignore case.
     for name in [

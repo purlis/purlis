@@ -3762,6 +3762,7 @@ fn dispatch_telling(
                 repo: cut.repo.clone(),
                 piece: cut.piece.clone(),
                 branch: Some(cut.branch.clone()),
+                there_before: cut.was.there_before(),
                 removed: None,
                 kept: Vec::new(),
             }),
@@ -3792,6 +3793,7 @@ fn dispatch_telling(
         repo: cut.repo.clone(),
         piece: cut.piece.clone(),
         branch: Some(cut.branch.clone()),
+        there_before: cut.was.there_before(),
         removed: None,
         kept: Vec::new(),
     };
@@ -4975,6 +4977,7 @@ fn early_record(
                     repo: repo.repo.clone(),
                     piece: piece.to_owned(),
                     branch: Some(repo.on.clone().unwrap_or_else(|| piece.to_owned())),
+                    there_before: repo.on.is_some(),
                     removed: None,
                     kept: Vec::new(),
                 }),

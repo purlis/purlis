@@ -343,6 +343,7 @@ fn a_task_in(root: &Path, piece: &str) -> String {
                 repo: "thing".to_owned(),
                 piece: piece.to_owned(),
                 branch: Some(piece.to_owned()),
+                there_before: false,
                 removed: None,
                 kept: Vec::new(),
             }),

@@ -37,6 +37,29 @@ pub enum Naming {
     After(Option<String>),
 }
 
+/// Where the branch a [`Cut`]'s folder stands on came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchWas {
+    /// purlis made it for the folder.
+    Cut,
+    /// On the remote already (#10313): the cut made the clone's own copy of it.
+    OnTheRemote,
+    /// On the remote and in the clone already.
+    InTheClone,
+}
+
+impl BranchWas {
+    /// Whether the branch was there before the task, which named it.
+    pub fn there_before(self) -> bool {
+        self != Self::Cut
+    }
+
+    /// Whether taking the cut back takes the clone's branch with it: only one the cut made.
+    fn goes_back(self) -> bool {
+        self != Self::InTheClone
+    }
+}
+
 /// A branch charter cut for a chat: where it is, and what git calls it.
 #[derive(Debug, Clone)]
 pub struct Cut {
@@ -50,9 +73,8 @@ pub struct Cut {
     /// What the cut found to say: a dirty clone whose changes stay behind, or a layer that did
     /// not land. Each has the CLI's sentence and the window's.
     pub notes: Vec<Note>,
-    /// Whether the branch was in the clone before the cut (#10313): then taking the cut back
-    /// leaves it there.
-    pub branch_was_there: bool,
+    /// Where the branch came from.
+    pub was: BranchWas,
 }
 
 /// The workspace and repo whose clone `cwd` is, or `None` when it is not one.
@@ -224,15 +246,13 @@ pub fn cut_on(
 ) -> Result<Cut, Refusal> {
     let lock = clone_lock(plane, ws, repo);
     let _one_at_a_time = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut made = false;
-    let added = worktree::add_on(plane, ws, repo, piece, on, base, vet).map(|(added, new)| {
-        made = new;
-        added
-    });
-    taken_back_unless_recorded(plane, ws, repo, piece, added).map(|cut| Cut {
-        branch_was_there: !made,
-        ..cut
-    })
+    let was = if worktree::has_branch(plane, ws, repo, on.1)? {
+        BranchWas::InTheClone
+    } else {
+        BranchWas::OnTheRemote
+    };
+    let added = worktree::add_on(plane, ws, repo, piece, on, base, vet);
+    taken_back_unless_recorded(plane, ws, repo, piece, added).map(|cut| Cut { was, ..cut })
 }
 
 fn cut_as(
@@ -272,7 +292,7 @@ fn taken_back_unless_recorded(
             branch: added.branch,
             base: added.base,
             notes: added.warnings,
-            branch_was_there: false,
+            was: BranchWas::Cut,
         }),
         // git made the folder and the branch, and only the record of where it came from is
         // missing (GL-1 review S1). Nothing has used it, so it goes back rather than being
@@ -344,7 +364,7 @@ pub enum Undone {
 /// read in time is asked about once more: a busy disk is no reason to leave it behind.
 pub fn undo(plane: &Path, cut: &Cut) -> Result<Undone, Refusal> {
     let (ws, repo, piece) = (&cut.workspace, &cut.repo, &cut.piece);
-    let remove = || worktree::remove(plane, ws, repo, piece, false, !cut.branch_was_there);
+    let remove = || worktree::remove(plane, ws, repo, piece, false, cut.was.goes_back());
     let removed = match remove() {
         Err(Refusal::DirtUnknown { .. }) => remove(),
         first => first,
@@ -357,7 +377,7 @@ pub fn undo(plane: &Path, cut: &Cut) -> Result<Undone, Refusal> {
         }
         other => other,
     }?;
-    Ok(if removed.branch_deleted || cut.branch_was_there {
+    Ok(if removed.branch_deleted || !cut.was.goes_back() {
         Undone::Gone
     } else {
         Undone::BranchKept

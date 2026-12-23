@@ -198,6 +198,7 @@ fn an_ended_task_with_no_chat(planes: &Planes) -> Merging {
                     repo: cut.repo.clone(),
                     piece: cut.piece.clone(),
                     branch: Some(cut.branch.clone()),
+                    there_before: false,
                     removed: None,
                     kept: Vec::new(),
                 }),

@@ -84,7 +84,7 @@ fn in_a_docker_pool() {
     git(&clone, &["reset", "-q", "--hard", "origin/main"]);
 
     // The folder a dispatch with `--in worktree@fix-login` stands its task in.
-    let (added, made) = purlis_core::worktree::add_on(
+    let added = purlis_core::worktree::add_on(
         &target.root,
         WORKSPACE,
         CLONE,
@@ -94,7 +94,6 @@ fn in_a_docker_pool() {
         &|_, _, _| Ok(()),
     )
     .expect("a folder on the branch");
-    assert!(made, "the clone had no branch of that name");
     assert_eq!(git(&added.path, &["rev-parse", "HEAD"]), theirs);
 
     // Main moves on the forge, and nothing here fetches it: only the runner can bring it.

@@ -673,7 +673,7 @@ fn what_the_chats_are_told_names_the_branch_and_says_nothing_merges() {
         branch: "check-the-queue-b5rc0def".to_owned(),
         base: worktree::Base::Branch("main".to_owned()),
         notes: Vec::new(),
-        branch_was_there: false,
+        was: chatpiece::BranchWas::Cut,
     };
     let ground = Ground::Worktree(Repo {
         workspace: "alpha".to_owned(),
@@ -871,6 +871,7 @@ fn a_tree(piece: &str, removed: Option<Removed>) -> dispatchrecord::Worktree {
         repo: "api".to_owned(),
         piece: piece.to_owned(),
         branch: Some(piece.to_owned()),
+        there_before: false,
         removed,
         kept: Vec::new(),
     }
@@ -915,6 +916,7 @@ fn a_record_whose_worktree_names_climb_is_no_tree_purlis_acts_on() {
                 repo: repo.to_owned(),
                 piece: piece.to_owned(),
                 branch: Some("b".to_owned()),
+                there_before: false,
                 removed: None,
                 kept: Vec::new(),
             }),
@@ -976,6 +978,21 @@ fn a_record_names_only_the_worktree_purlis_cut_for_that_dispatch() {
         Some("alpha"),
     );
     assert_eq!(Tree::of(&other_branch), None);
+    // Unless the record says the task was put on it, and it was there already (#10313).
+    let named = |branch: &str| {
+        a_record(
+            Some(dispatchrecord::Worktree {
+                branch: Some(branch.to_owned()),
+                there_before: true,
+                ..a_tree("check-b5rc0def", None)
+            }),
+            Some("alpha"),
+        )
+    };
+    let on_it = Tree::of(&named("fix-login")).expect("its own folder");
+    assert!(on_it.there_before);
+    assert_eq!(standing(&root, &named("fix-login")), Some(Standing::Kept));
+    assert_eq!(Tree::of(&named("--force")), None, "no branch's name");
 }
 
 #[test]
@@ -1742,6 +1759,7 @@ fn a_task_with_no_folder_has_nothing_to_merge_and_git_is_never_asked() {
         repo: "api".to_owned(),
         piece: "check-the-queue-b5rc0def".to_owned(),
         branch: Some("check-the-queue-b5rc0def".to_owned()),
+        there_before: false,
     };
     let isolation = git::Isolated::default();
 
@@ -1935,6 +1953,7 @@ fn a_branch_whose_folder_is_there_is_discarded_never_deleted_and_git_is_never_as
         repo: "api".to_owned(),
         piece: "check-the-queue-b5rc0def".to_owned(),
         branch: Some("check-the-queue-b5rc0def".to_owned()),
+        there_before: false,
     };
     std::fs::create_dir_all(tree.folder(&root).unwrap()).unwrap();
     let isolation = git::Isolated::default();

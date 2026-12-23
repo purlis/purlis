@@ -83,6 +83,7 @@ fn its_record_before_its_cut_asked(
                     repo: "purlis".to_owned(),
                     piece: "tidy-up-x1".to_owned(),
                     branch: Some("tidy-up-x1".to_owned()),
+                    there_before: false,
                     removed: None,
                     kept: Vec::new(),
                 }),

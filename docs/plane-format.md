@@ -8004,7 +8004,7 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   `task` — the task's name, absent where the
   dispatch gave none; `place` — where it worked: `workspace` (absent for the project's root),
   `folder` (relative to the project, `.` for its root, or absolute for one outside it),
-  `worktree` (`{"repo", "piece", "branch"?, "removed"?, "kept"?}`, absent unless the dispatch gave it
+  `worktree` (`{"repo", "piece", "branch"?, "there_before"?, "removed"?, "kept"?}`, absent unless the dispatch gave it
   its own; see *Its own worktree* below);
   `brief` — the message the persona chat started on, without its stamp; `report_owed`
   (a running record with `mode` `"handoff"` and `report_owed` `true` is an older purlis's
@@ -8355,7 +8355,13 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     the project next opens, and its worktree is looked at as any ended dispatch's;
   - `branch` — the branch purlis cut it on, as git printed it: the same name as `piece`. **It
     is what a task's report names as its branch** (`report.changed.branch`, and the line the
-    asking chat's turn is told), whatever the persona chat says;
+    asking chat's turn is told), whatever the persona chat says. Where the dispatch named a
+    branch (`--in worktree@<branch>`, #10313) it is that one, and `there_before` says so;
+  - `there_before` — `true` where `branch` was on the remote before the task, which named it;
+    absent otherwise. purlis made the folder and not the branch: it takes the folder away as any
+    other, and neither merges nor deletes the branch. **A record whose `branch` is not its
+    `piece` and that lacks this names no worktree purlis acts on**, so a build from before it
+    lists such a task's folder as gone and leaves it alone;
   - `removed` — `"merged"` once purlis found that branch merged into the branch it was cut
     from and took the worktree away, folder and branch; `"merged_branch_kept"` where it took
     the folder and git would not delete the branch; `"discarded"` once the person

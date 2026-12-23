@@ -98,6 +98,7 @@ pub fn task_record(
                     repo: repo.to_owned(),
                     piece: piece.to_owned(),
                     branch: Some(branch.to_owned()),
+                    there_before: false,
                     removed: None,
                     kept: Vec::new(),
                 }),

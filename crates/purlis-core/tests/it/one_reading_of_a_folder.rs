@@ -180,6 +180,7 @@ fn a_folder_with_its_own_git_state_is_kept_by_tidy_remove_and_prune() {
             repo: cut.repo.clone(),
             piece: cut.piece.clone(),
             branch: Some(cut.branch.clone()),
+            there_before: false,
         };
         assert_eq!(
             dispatchplace::tidy(

@@ -1376,8 +1376,11 @@ pub struct Tree {
     pub workspace: String,
     pub repo: String,
     pub piece: String,
-    /// The branch purlis cut it on.
+    /// The branch purlis cut it on, or the one its task named.
     pub branch: Option<String>,
+    /// Whether that branch was there before the task ([`dispatchrecord::Worktree::there_before`]):
+    /// purlis neither merges nor deletes it.
+    pub there_before: bool,
 }
 
 impl Tree {
@@ -1402,6 +1405,7 @@ impl Tree {
             repo: tree.repo.clone(),
             piece: tree.piece.clone(),
             branch: tree.branch.clone(),
+            there_before: tree.there_before,
         })
     }
 
@@ -2554,6 +2558,8 @@ pub enum NotDeleted {
     Route(NotDone),
     /// Its folder is there again: Discard is how it goes.
     FolderThere,
+    /// The branch was there before the task, so it is not purlis's to delete (#10313).
+    NotCut,
     /// The branch is not there any more.
     Gone,
     /// The branch is not at the commit the person was shown.
@@ -2583,6 +2589,10 @@ impl NotDeleted {
             Self::FolderThere => format!(
                 "The folder of '{branch}' is there, so purlis does not delete its branch: \
                  Discard the folder from the task's Changes tab instead. Nothing was deleted."
+            ),
+            Self::NotCut => format!(
+                "'{branch}' was there before this task, so purlis does not delete it. Delete it \
+                 in your own terminal if you mean to. Nothing was deleted."
             ),
             Self::Gone => {
                 format!("'{branch}' is no longer in {repo}, so there is nothing to delete.")
@@ -2811,6 +2821,8 @@ pub enum NotMerged {
     Route(NotDone),
     /// The branch's folder is not there.
     Gone,
+    /// The branch was there before the task, so landing it is not purlis's act (#10313).
+    NotCut,
     /// The folder is no longer on the branch purlis cut for the task: on another, or on none.
     OffItsBranch { on: Option<String> },
     /// The branch is not at the commit the person was shown.
@@ -2838,6 +2850,11 @@ impl NotMerged {
             Self::Gone => format!(
                 "The folder of '{branch}' is gone, so purlis has nothing to merge from. \
                  Nothing was merged."
+            ),
+            Self::NotCut => format!(
+                "'{branch}' was there before this task, so purlis does not merge it here. Push \
+                 it and merge its pull request, or merge it in your own terminal. Nothing was \
+                 merged."
             ),
             Self::OffItsBranch { on: Some(on) } => format!(
                 "That folder is on '{}' now, not on '{branch}', the branch purlis cut for the \

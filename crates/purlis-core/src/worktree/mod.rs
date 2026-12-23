@@ -1497,8 +1497,6 @@ pub fn readd(
 /// is only behind; one that holds commits the remote's does not is refused and left alone, as is
 /// one checked out in another folder. `base` is recorded as what it was cut from where nothing is
 /// recorded for it yet. `vet` judges the commit before anything is written.
-///
-/// Answers the piece, and whether the clone's branch was made here.
 pub fn add_on(
     plane: &Path,
     ws: &str,
@@ -1507,7 +1505,7 @@ pub fn add_on(
     (remote, branch): (&str, &str),
     base: &str,
     vet: Vet<'_>,
-) -> Result<(Added, bool), Refusal> {
+) -> Result<Added, Refusal> {
     let stuck = |why: String| Refusal::Stuck {
         what: "worktree add".to_owned(),
         terminal: why.clone(),
@@ -1606,15 +1604,18 @@ pub fn add_on(
         );
     }
     let base = recorded_base(&clone, branch).unwrap_or_else(|| base.to_owned());
-    Ok((
-        Added {
-            path,
-            branch: branch.to_owned(),
-            base: Base::Branch(base),
-            warnings,
-        },
-        made,
-    ))
+    Ok(Added {
+        path,
+        branch: branch.to_owned(),
+        base: Base::Branch(base),
+        warnings,
+    })
+}
+
+/// Whether `repo`'s clone has a branch `branch` of its own.
+pub fn has_branch(plane: &Path, ws: &str, repo: &str, branch: &str) -> Result<bool, Refusal> {
+    let clone = clone_dir(plane, ws, repo)?;
+    Ok(fresh::commit_of(&clone, &name::as_ref(branch))?.is_some())
 }
 
 /// A piece, removed.
