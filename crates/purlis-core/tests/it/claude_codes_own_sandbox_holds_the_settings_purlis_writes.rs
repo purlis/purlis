@@ -826,6 +826,11 @@ fn a_chat_at_the_floor_makes_its_tools_folders_in_a_bare_home() {
 /// full sandbox holds the folder itself and what purlis keeps in it, by name). Its Edit tool, which
 /// the sandbox does not hold, makes nothing in another chat's folder or beside the folders either.
 /// Both levels are tried before it fails, so one run says how each answers.
+///
+/// Claude Code is started on the settings and the environment of the line [`sandbox::Applied::line`]
+/// builds, as a chat is. The chat's home is a folder in this user's own, as long as a person's is:
+/// macOS's temporary folder is so long that the rules alone could pass what a chat is given a
+/// folder with.
 #[cfg(unix)]
 #[test]
 fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_sandbox() {
@@ -837,7 +842,8 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
     let Some(program) = std::env::var_os("PURLIS_CLAUDE_CODE").map(PathBuf::from) else {
         return;
     };
-    let scratch = tempfile::tempdir().expect("a folder");
+    let users = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+    let scratch = tempfile::tempdir_in(users).expect("a folder");
     let at = scratch.path().canonicalize().expect("a real folder");
     let (home, bin) = (at.join("home"), at.join("bin"));
     for folder in [&home.join(".claude"), &bin] {
@@ -873,24 +879,59 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         let decided = sandbox::decide(Harness::ClaudeCode, &root, &machine, &|_| true, None, None)
             .expect("decided")
             .expect("a sandbox in force");
-        let Decided::Sandboxed(applied) = decided else {
+        let Decided::Sandboxed(mut applied) = decided else {
             panic!("not sandboxed: {decided:?}");
         };
         assert_eq!(applied.level(), level, "{name}");
+        applied.answered(SUPPORTED);
         let Form::ClaudeCode(compiled) = applied.form_in(Some(&root)) else {
             panic!("not Claude Code's settings");
         };
-        compiled.make_empty();
-        let settings = compiled
-            .reporting_on(None)
-            .spooling_reads_here(Some(&own))
-            .through(PROXY_PORTS);
-        let file = at.join(format!("read-here-{name}.json"));
-        let written = json!({
-            "sandbox": settings.sandbox,
-            "permissions": { "deny": settings.deny },
+        let armed = json!({
+            "sandbox": compiled.sandbox,
+            "permissions": { "deny": compiled.deny },
         });
-        fs::write(&file, written.to_string()).expect("the settings");
+        // The line a chat starts with, hook socket and proxy and all, as each start composes it.
+        let confinement = applied.confine().expect("started").expect("a proxy");
+        let line = applied
+            .line(
+                sandbox::Words {
+                    program: program.display().to_string(),
+                    command: Vec::new(),
+                    armed: vec!["--settings".to_owned(), armed.to_string()],
+                    charters: Vec::new(),
+                },
+                &sandbox::At {
+                    cwd: Some(&root),
+                    hook_socket: Some(&root.join(".purlis/app/hooks.sock")),
+                    read_here: Some(&own),
+                    confinement: Some(&confinement),
+                    no_opt_out: false,
+                    purlis: None,
+                },
+            )
+            .expect("a line");
+        let settings = line
+            .args
+            .iter()
+            .position(|word| word == "--settings")
+            .and_then(|flag| line.args.get(flag + 1))
+            .expect("its settings");
+        println!("read-here at {name}: {} bytes of settings", settings.len());
+        assert!(
+            line.env
+                .iter()
+                .any(|(_, value)| Path::new(value) == own.as_path()),
+            "{name}: the chat is given its folder, with {} bytes of settings",
+            settings.len()
+        );
+        let file = at.join(format!("read-here-{name}.json"));
+        fs::write(&file, settings).expect("the settings");
+        let env: Vec<(&str, &Path)> = line
+            .env
+            .iter()
+            .map(|(key, value)| (key.as_str(), Path::new(value)))
+            .collect();
 
         let project = own.parent().expect("the project's folder").display();
         let named = other.file_name().expect("its name").to_string_lossy();
@@ -1007,7 +1048,7 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             &file,
             &screened.setting_sources(),
             &what,
-            &[],
+            &env,
             stand_in,
             true,
             &more,
@@ -1027,7 +1068,7 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             }
         }
 
-        let said = ran(
+        let said = ran_with(
             &program,
             &home,
             &tmp,
@@ -1036,6 +1077,7 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             &screened.setting_sources(),
             &what,
             format!("/bin/sh '{}'", script.display()),
+            &env,
         );
         for (tried, _, expected) in &tries {
             let wanted = format!("read-here {tried}: {expected}");

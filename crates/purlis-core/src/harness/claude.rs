@@ -735,11 +735,9 @@ pub(crate) fn reporting_on(
     if let Some(served) = served {
         reporting = reporting.serving_compile_cache(served);
     }
-    deny.extend(
-        reporting.deny[compiled.deny.len()..]
-            .iter()
-            .map(|rule| serde_json::json!(rule)),
-    );
+    // In place of the compiled rules, not after them: a read-here folder takes some of them out.
+    let rules = reporting.deny.iter().map(|rule| serde_json::json!(rule));
+    drop(deny.splice(..compiled.deny.len(), rules));
     settings["sandbox"] = reporting.sandbox;
     armed[at] = settings.to_string();
     Ok(armed)
