@@ -318,11 +318,13 @@ impl Profile {
         allowed
     }
 
-    /// **Whether a folder may be moved whole from `from` to `to`**, as far as the names held at any
-    /// depth go (#10320). A move is judged by the folder's own two names, and brings what it holds
-    /// with it. So where a rule holds a name everywhere but in one folder (`require-all` of a
-    /// `regex` and a `require-not` of a `subpath`), no folder is moved across that folder's edge.
-    pub fn moves_a_folder(&self, from: &Path, to: &Path) -> bool {
+    /// **Whether what is at `from` may be moved whole to `to`**, as far as the names held at any
+    /// depth go (#10320). A move is judged by the entry's own two names, and a folder brings what
+    /// it holds with it. So where a rule holds a name everywhere but in one folder (`require-all`
+    /// of a `regex` and a `require-not` of a `subpath`: where cargo unpacks, and a folder a person
+    /// lifted at the floor), nothing is moved across that folder's edge. A file neither, since
+    /// another chat may put a folder at its name between the judging and the move.
+    pub fn may_move(&self, from: &Path, to: &Path) -> bool {
         let held = self.rules.iter().filter(|rule| !rule.allow);
         !held.flat_map(|rule| &rule.filters).any(|filter| {
             let Filter::All(all) = filter else {

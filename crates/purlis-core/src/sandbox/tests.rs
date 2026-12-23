@@ -5973,8 +5973,7 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
             for unpacked in crates {
                 let (inside, outside) = (home.join(unpacked), held.join("a-folder"));
                 assert!(
-                    !profile.moves_a_folder(&inside, &outside)
-                        && !profile.moves_a_folder(&outside, &inside),
+                    !profile.may_move(&inside, &outside) && !profile.may_move(&outside, &inside),
                     "{harness:?}: a folder moves between {} and {}",
                     inside.display(),
                     outside.display()

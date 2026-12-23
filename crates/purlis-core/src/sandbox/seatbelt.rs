@@ -345,7 +345,7 @@ pub fn planted_rules(root: &Path) -> Result<Vec<String>, &'static str> {
 /// [`planted_rules`], but every name may be written in each of `unpacked` that is `root` or below
 /// it. A rule names each one it leaves out, though it then hold nothing: the Linux wrap reads from
 /// it where no folder may be moved across
-/// ([`moves_a_folder`](purlis_linux_sandbox::profile::Profile::moves_a_folder)). Each by its own
+/// ([`may_move`](purlis_linux_sandbox::profile::Profile::may_move)). Each by its own
 /// name, never where a link there points: a chat may write beside `registry/src`, and one it
 /// swapped for a link to its project would otherwise free every name in the project at the next
 /// start.

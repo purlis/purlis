@@ -504,7 +504,7 @@ fn a_socket_pattern_that_does_not_compile_is_refused_never_allowed() {
 /// #10320: a folder is moved whole, so a move across the edge of where a held name may be written
 /// would carry the name past its rule.
 #[test]
-fn a_folder_moves_only_between_places_that_hold_the_same_names() {
+fn a_move_stays_between_places_that_hold_the_same_names() {
     let profile = read(
         "(version 1)\n(deny default)\n(allow file-write* (subpath \"/w\") (subpath \"/c\"))\n\
          (deny file-write* (regex \"^/w/(.*/)?\\\\.vscode(/.*)?$\"))\n\
@@ -513,7 +513,7 @@ fn a_folder_moves_only_between_places_that_hold_the_same_names() {
     );
     assert!(profile.allows(&write("/c/src/a/.vscode/tasks.json")));
     assert!(!profile.allows(&write("/c/a/.vscode/tasks.json")));
-    let moves = |from: &str, to: &str| profile.moves_a_folder(Path::new(from), Path::new(to));
+    let moves = |from: &str, to: &str| profile.may_move(Path::new(from), Path::new(to));
     for (from, to) in [
         ("/c/src/a", "/w/a"),
         ("/w/a", "/c/src/a"),

@@ -257,9 +257,9 @@ means.
   again, so a chat that could write your caches could change what your own builds run. A chat
   can still change what a later sandboxed chat of the same project builds, never what an
   unsandboxed build runs. Crates ship editor and shell settings (`.vscode`, `.envrc`), so on
-  Linux a chat writes those names where cargo unpacks them, and moves no folder between there and
+  Linux a chat writes those names where cargo unpacks them, and moves nothing between there and
   your project; opening an unpacked crate there in an editor, or a link to one, trusts what a
-  chat could have written. The project's cargo home is seeded with where your
+  chat could have written. The Inbox names such a link when the chat's turn ends. The project's cargo home is seeded with where your
   crates come from
   (registries and source replacements), never your tokens or credential providers, so a
   private registry that needs a login is not reached from a sandboxed chat. The cost is disk,

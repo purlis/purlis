@@ -136,6 +136,11 @@ const SKIPPED: [&str; 2] = ["node_modules", "target"];
 pub struct Watched {
     /// The folders walked: what the chat may write, never a temp folder or a cache.
     pub folders: Vec<PathBuf>,
+    /// Where a sandboxed chat may write these names ([`super::caches::CARGO_UNPACKED`]). Not
+    /// walked: a link in the folders above that leads into one is told, as it puts what a chat
+    /// wrote there at a path of the project's (#10320).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unpacked: Vec<PathBuf>,
     /// The home whose own names are asked for, for a chat at the floor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PathBuf>,
@@ -1234,10 +1239,15 @@ impl Walked {
 
 /// **The walk**: the home's own names, then shallowest first, each folder in name order so that one
 /// bound stops at the same place twice. No link is followed: one named as a name is itself found,
-/// and one that isn't says nothing. A watched folder that is a link or isn't there is not read, and
-/// says so.
+/// and so is one that leads to where a chat may write the names ([`Watched::unpacked`]). Any other
+/// says nothing. A watched folder that is a link or isn't there is not read, and says so.
 fn walk(watched: &Watched) -> Walked {
     let asked = by_last_part(&watched.lifted);
+    let unpacked: Vec<PathBuf> = watched
+        .unpacked
+        .iter()
+        .filter_map(|folder| folder.canonicalize().ok())
+        .collect();
     let mut walked = Walked::default();
     if let Some(home) = &watched.home {
         for name in names(&watched.lifted) {
@@ -1290,7 +1300,18 @@ fn walk(watched: &Watched) -> Walked {
                     }
                     continue;
                 }
-                let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                let kind = entry.file_type();
+                // Asked where it leads, and nothing there is read.
+                if !unpacked.is_empty()
+                    && kind.as_ref().is_ok_and(std::fs::FileType::is_symlink)
+                    && path
+                        .canonicalize()
+                        .is_ok_and(|to| unpacked.iter().any(|folder| to.starts_with(folder)))
+                {
+                    walked.keep(path, depth, false);
+                    continue;
+                }
+                let is_dir = kind.is_ok_and(|kind| kind.is_dir());
                 if is_dir && !SKIPPED.iter().any(|skipped| entry.file_name() == *skipped) {
                     next.push(path);
                 }

@@ -469,12 +469,12 @@ fn a_vault_is_never_read_by_any_way_to_it() {
     assert_eq!(p.run(&["read", &p.s(&p.outside.join("notes.txt"))]), "ok");
 }
 
-/// #10320: a name held everywhere but in one folder is written there, and no folder is moved
-/// across that folder's edge, either way: it would bring what it holds past the rule on the name.
+/// #10320: a name held everywhere but in one folder is written there, and nothing is moved across
+/// that folder's edge, either way: a folder would bring what it holds past the rule on the name.
 /// `EXDEV` is what a move between disks answers, so a tool copies instead, and each name it copies
-/// is judged. A file, and a folder that stays on its side, moves as ever.
+/// is judged. What stays on its side moves as ever.
 #[test]
-fn no_folder_is_moved_out_of_or_into_where_a_held_name_may_be_written() {
+fn nothing_is_moved_out_of_or_into_where_a_held_name_may_be_written() {
     let mut p = project();
     assert_eq!(p.run(&["mkdir", "unpacked"]), "ok");
     assert_eq!(p.run(&["mkdir", "unpacked/crate"]), "ok");
@@ -491,7 +491,11 @@ fn no_folder_is_moved_out_of_or_into_where_a_held_name_may_be_written() {
     assert_eq!(p.run(&["rename", "unpacked/crate", "unpacked/b"]), "ok");
     assert_eq!(p.run(&["rename", "sub", "sub-b"]), "ok");
     assert_eq!(p.run(&["write", "unpacked/b/notes"]), "ok");
-    assert_eq!(p.run(&["rename", "unpacked/b/notes", "notes"]), "ok");
+    assert_eq!(p.run(&["rename", "unpacked/b/notes", "notes"]), "EXDEV");
+    assert_eq!(
+        p.run(&["rename", "unpacked/b/notes", "unpacked/notes"]),
+        "ok"
+    );
 }
 
 #[test]

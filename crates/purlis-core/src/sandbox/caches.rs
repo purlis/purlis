@@ -384,11 +384,12 @@ fn write_beside(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// it is made or given: `cache-homes/<project key>` under purlis's data home. `None` where
 /// there is no data home.
 pub fn root_of(machine: &Machine, root: &Path) -> Option<PathBuf> {
-    Some(
-        super::Homes::charter_data(machine)?
-            .join("cache-homes")
-            .join(super::Homes::project_key(root)),
-    )
+    Some(homes(machine)?.join(super::Homes::project_key(root)))
+}
+
+/// The folder every project's cache home is in on `machine`.
+pub fn homes(machine: &Machine) -> Option<PathBuf> {
+    Some(super::Homes::charter_data(machine)?.join("cache-homes"))
 }
 
 /// The cache home of the project at `root` on `machine`'s sandboxed chats: a folder named for
