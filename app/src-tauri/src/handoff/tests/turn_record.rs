@@ -177,7 +177,11 @@ fn a_message_from_a_phone_waits_and_is_delivered_as_the_next_turn_begins() {
         };
         puts_out(&held, chat, line);
         reports_event(&held, chat, Event::UserPromptSubmit);
-        sending.join().expect("answered");
+        // That turn's hook reads what the person said, which is what hands the message over.
+        let read = held.tasks().ledger().talk.read_from_person(chat);
+        assert_eq!(read.len(), 1, "the message is there to read");
+        let came_to = sending.join().expect("answered");
+        assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
     });
     assert_eq!(
         kept(&held, chat),
