@@ -2692,6 +2692,10 @@ const PAINTED: ReadonlyMap<string, Painted> = new Map<string, Painted>([
     { own: "the same, under the pointer" },
   ],
   [
+    "accent.wash .phone-bubble",
+    { own: "a message you sent, on a phone's page (#10104); its words are its own" },
+  ],
+  [
     'wash.warning [data-scope="secret-ask"][data-part="control"]',
     { own: "a control character's name in a chat's words (#5080); its words are its own" },
   ],

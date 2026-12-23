@@ -332,7 +332,7 @@ export interface Entry {
   kind: EntryKind;
 }
 
-/** **A page of a chat's conversation** (protocol 1.5, #10104): no screen draws it yet. */
+/** **A page of a chat's conversation** (protocol 1.5, #10104), as `talk.ts` reads it. */
 export interface Conversation {
   /** Oldest first, at most 50. */
   entries: Entry[];
