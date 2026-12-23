@@ -255,6 +255,30 @@ export function askThemeChat(ask: ThemeChatAsk): void {
   });
 }
 
+/** **Pool setup** (#10265): Settings › Pools with setup drawn in the place of a pool's detail. A
+ *  link, so a tab window's way in reaches the window that shows Settings. */
+export const POOL_SETUP_LINK = {
+  group: "you.machine.pools",
+  setting: "you.machine.pools.setup",
+} as const satisfies SettingsLink;
+
+/**
+ * **A chat on a pool** (#10265): Pool setup's last screen, in Settings, asks the project's window to
+ * open its picker for a chat there, once Settings has closed. `PlaneView` hears it.
+ */
+export const CHAT_ON_POOL = "purlis-chat-on-pool";
+
+/** What it asked: which project, the pool, and the workspace Try it's chat ran in, if any. */
+export type ChatOnPoolAsk = { plane: string; pool: string; workspace?: string };
+
+/** Asks the window of the project `ask.plane` for a chat on pool `ask.pool`. */
+export function askChatOnPool(ask: ChatOnPoolAsk): void {
+  leaveSettingsFor({
+    plane: ask.plane,
+    go: () => window.dispatchEvent(new CustomEvent<ChatOnPoolAsk>(CHAT_ON_POOL, { detail: ask })),
+  });
+}
+
 /** The catalogue's rows a link out of Settings runs, by the ids `actions.ts` gives them. */
 export const OPEN_EXTENSIONS = "extensions.show";
 /** The Extensions group's link, at every level: where an extension is installed and approved. */

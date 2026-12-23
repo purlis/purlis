@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
@@ -18,7 +18,13 @@ import type {
   PoolsShown,
   RunnerImageOffered,
 } from "../bindings";
-import { doneWithTheAddedPool, stopAddingAPool, usePools } from "../pools";
+import {
+  closePoolSetup,
+  doneWithTheAddedPool,
+  drawPoolSetup,
+  stopAddingAPool,
+  usePools,
+} from "../pools";
 import { forgetThisLaunch } from "../regions";
 import { SettingGroup, SettingRow } from "./components";
 import type { LiveSetting } from "./groups";
@@ -300,6 +306,7 @@ afterEach(() => {
   // dialog, or the sign-in that adding ends with, open must not leave it over the next test's
   // window.
   stopAddingAPool();
+  closePoolSetup();
   doneWithTheAddedPool();
   clearMocks();
   Reflect.deleteProperty(globalThis, GLOBAL);
@@ -336,6 +343,27 @@ const inTheList = (group: HTMLElement, name: string) =>
     name,
   });
 
+/** The group as Settings draws it in project `p`, and which pool's setup it asked to go on with. */
+function InAProject() {
+  const group = thePoolsGroup("p");
+  const setting = group.settings[0] as LiveSetting;
+  const { control, grouped, error } = setting.useControl();
+  const asked = usePools().setupOf ?? "none";
+  return (
+    <SettingGroup label={group.label} help={group.help}>
+      <SettingRow
+        setting={setting.id}
+        label={setting.label}
+        help={setting.help}
+        grouped={grouped}
+        error={error}
+        control={control}
+      />
+      <p>Asked: {asked}</p>
+    </SettingGroup>
+  );
+}
+
 describe("You › This machine › Pools", () => {
   it("is listed while this machine keeps no pool, says what a pool is, and adds the first", async () => {
     // The person's ruling of 2026-10-30: shown, it announces pools; in the palette alone it hid
@@ -358,26 +386,6 @@ describe("You › This machine › Pools", () => {
 
   it("offers Finish setup on a pool whose setup is unfinished, beside Add a pool… (#9925)", async () => {
     pools = [{ ...a_pool("builds"), unfinished: true }, a_pool("tests")];
-    /** The group as Settings draws it in project `p`, and which pool's setup it asked to open. */
-    function InAProject() {
-      const group = thePoolsGroup("p");
-      const setting = group.settings[0] as LiveSetting;
-      const { control, grouped, error } = setting.useControl();
-      const asked = usePools().setupOf ?? "none";
-      return (
-        <SettingGroup label={group.label} help={group.help}>
-          <SettingRow
-            setting={setting.id}
-            label={setting.label}
-            help={setting.help}
-            grouped={grouped}
-            error={error}
-            control={control}
-          />
-          <p>Asked: {asked}</p>
-        </SettingGroup>
-      );
-    }
     render(<InAProject />);
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
@@ -385,14 +393,11 @@ describe("You › This machine › Pools", () => {
         "Its setup isn't finished: no chat has started on builds yet.",
       ),
     ).toBeInTheDocument();
-    expect(within(group).queryByRole("button", { name: "Open setup of pool builds" })).toBeNull();
     expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeInTheDocument();
 
     await userEvent.click(inTheList(group, "tests"));
-    expect(
-      within(group).getByRole("button", { name: "Open setup of pool tests" }),
-    ).toBeInTheDocument();
-    expect(within(group).queryByRole("button", { name: "Finish setup of pool builds" })).toBeNull();
+    // A pool that is set up is changed in its own detail: no way back into setup (#10265).
+    expect(within(group).queryByRole("button", { name: /setup/i })).toBeNull();
     await userEvent.click(inTheList(group, "builds"));
 
     await userEvent.click(
@@ -400,6 +405,39 @@ describe("You › This machine › Pools", () => {
     );
 
     expect(await screen.findByText("Asked: builds")).toBeInTheDocument();
+  });
+
+  it("draws Pool setup in the place of the pool's detail, and Close setup puts the pool back (#10265)", async () => {
+    pools = [a_pool("tests")];
+    render(<InAProject />);
+    const group = await screen.findByRole("region", { name: "Pools" });
+    await within(group).findByRole("tab", { name: "Overview" });
+
+    act(() => drawPoolSetup());
+
+    const setup = await within(group).findByRole("region", { name: "Pool setup" });
+    expect(within(setup).getByRole("heading", { name: "Pool setup" })).toHaveFocus();
+    expect(within(group).queryByRole("tab", { name: "Overview" })).toBeNull();
+    expect(inTheList(group, "New pool")).toHaveAccessibleDescription("Setting up");
+
+    await userEvent.click(within(setup).getByRole("button", { name: "Close setup" }));
+    expect(await within(group).findByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(within(group).queryByRole("region", { name: "Pool setup" })).toBeNull();
+    expect(within(group).getByRole("button", { name: "Add a pool…" })).toHaveFocus();
+  });
+
+  it("shows a pool picked in the list while setup is drawn (#10265)", async () => {
+    pools = [a_pool("tests")];
+    render(<InAProject />);
+    const group = await screen.findByRole("region", { name: "Pools" });
+    await within(group).findByRole("tab", { name: "Overview" });
+    act(() => drawPoolSetup());
+    await within(group).findByRole("region", { name: "Pool setup" });
+
+    await userEvent.click(inTheList(group, "tests"));
+
+    expect(await within(group).findByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(within(group).queryByRole("region", { name: "Pool setup" })).toBeNull();
   });
 
   it("lists its pools with Add a pool… beside them", async () => {
@@ -535,7 +573,13 @@ describe("You › This machine › Pools", () => {
     await waitFor(() =>
       expect(inTheList(group, "builds")).toHaveAccessibleDescription("Holds work"),
     );
-    await userEvent.click(within(group).getByRole("button", { name: "Show older runners" }));
+    // The Notice names the work, and has one thing to press (#10265).
+    expect(
+      within(group).getByText(
+        "An older runner of pool builds holds 2 pieces of work that are only there. The first: in project alpha: refs/stash of the web.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(within(group).getByRole("button", { name: "See the work" }));
     await waitFor(() =>
       expect(within(group).getByRole("tab", { name: "Older runners" })).toHaveFocus(),
     );
@@ -1058,6 +1102,11 @@ describe("You › This machine › Pools", () => {
       return found as HTMLElement;
     });
     expect(notice).toHaveTextContent(/Its home is still there/);
+    // There is no runner to update or say a version of: making it again is all there is (#10265).
+    expect(within(group).queryByRole("button", { name: /Update runner/ })).toBeNull();
+    expect(within(group).queryByText(/still works/)).toBeNull();
+    expect(within(group).queryByRole("radiogroup", { name: "What pool builds runs" })).toBeNull();
+    expect(within(group).getByText("None: removed outside purlis")).toBeInTheDocument();
     profilesAsked = [];
 
     await userEvent.click(within(notice).getByRole("button", { name: "Make the runner again" }));
@@ -1737,10 +1786,10 @@ describe("A cluster pool (#3292)", () => {
     expect(within(group).queryByRole("switch", { name: "This is my own" })).toBeNull();
   });
 
-  it("changes what a pool runs on a press, to the image that builds code (#9610)", async () => {
+  it.each(["Overview", "Settings"] as const)("changes what a pool runs on a press, on its %s, to the image that builds code (#9610, #10265)", async (tab) => {
     pools = [a_pool("build-box")];
     const group = await poolsGroup();
-    await openTab(group, "Settings");
+    if (tab === "Settings") await openTab(group, tab);
     const kinds = await within(group).findByRole("radiogroup", {
       name: "What pool build-box runs",
     });

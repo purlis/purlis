@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AddDockerPoolHost } from "./AddDockerPool";
 import type { PoolSetupShown, PoolSetupStep } from "./bindings";
 import { PoolSetupTab } from "./PoolSetupTab";
-import { forgetPoolSetupStarts, openSetupOf, startAddingAPool, stopAddingAPool } from "./pools";
+import { finishSetupOf, forgetPoolSetupStarts, startAddingAPool, stopAddingAPool } from "./pools";
 
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => undefined) }));
 
@@ -134,7 +134,7 @@ function core(start: PoolSetupShown) {
   return calls;
 }
 
-/** The window as Add a pool… reaches it: the host that routes it, and the Pool setup tab. */
+/** The window as Add a pool… reaches it: the host that routes it, and Pool setup. */
 function Window({ open = false }: { open?: boolean }) {
   return (
     <>
@@ -205,12 +205,12 @@ describe("Add a pool… with a pool already made (#6256)", () => {
     expect(calls).toContain("pool_setup_add");
   });
 
-  it("reaches a finished pool's setup from its own Open setup, nothing redone", async () => {
+  it("goes on with an unfinished pool's setup from its own Finish setup, nothing redone", async () => {
     const calls = core(NEW);
     render(<Window open />);
     await screen.findByRole("heading", { name: "Where should your chats run?" });
 
-    act(() => openSetupOf("dev-box"));
+    act(() => finishSetupOf("dev-box"));
 
     expect(await screen.findByRole("heading", { name: "dev-box is ready" })).toBeTruthy();
     expect(calls).toContain("pool_setup_pool");

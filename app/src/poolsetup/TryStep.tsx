@@ -156,7 +156,7 @@ export function TryStep({
   const [forge, setForge] = useState<PoolSetupCheck[]>([]);
   const stepChecks = step.checks;
   const passed = step.state === "done";
-  // The proof is kept now, so Pools, open in another tab or not, reads its rows again: the pool's
+  // The proof is kept now, so Pools reads its rows again: the pool's
   // offers no Finish setup (#9925).
   useEffect(() => {
     if (passed) void rereadPools();
@@ -166,7 +166,7 @@ export function TryStep({
   const except = [...stepChecks, ...forge].some((check) => check.verdict !== "ok");
   const checks = [...stepChecks, ...(link ? [link] : []), ...forge];
 
-  // Leaving the step, or closing the tab, cancels a try still under way (#4976).
+  // Leaving the step, or setup, cancels a try still under way (#4976).
   useEffect(
     () => () => {
       if (under.current) void commands.poolSetupTryCancel(pool);
@@ -234,8 +234,8 @@ export function TryStep({
         </ButtonRow>
         <p className="pool-setup-does">
           {except
-            ? `Finish the rest any time: Open setup on ${pool}, in Settings under Pools, comes back to it.`
-            : `Change anything later from Open setup on ${pool}, in Settings under Pools.`}
+            ? `Finish the rest any time from ${pool} in this list: its Settings and Profiles change it all.`
+            : `Change anything later from ${pool} in this list: its Settings and Profiles.`}
         </p>
       </>
     );

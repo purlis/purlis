@@ -14,6 +14,7 @@
  */
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { CircleAlert, CircleArrowUp, CircleCheck, Clock, Loader2 } from "lucide-react";
+import { Button } from "../ui/button/Button";
 import { CardButton } from "../ui/card/CardButton";
 import { PageTabs, type PageTab } from "../ui/tabs/PageTabs";
 
@@ -135,6 +136,27 @@ export function PoolDetail({
       >
         {(id) => <div className="pool-detail-panel">{children(id as PoolTabId)}</div>}
       </PageTabs>
+    </section>
+  );
+}
+
+/** **Pool setup, in the place of a pool's detail** (#10265): its name, Close setup, and the steps.
+ *  The keyboard goes to its name as it opens, so it is heard, and it is never a tab. */
+export function PoolSetupPane({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const heading = useId();
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  return (
+    <section className="pool-detail pool-setup-pane" aria-labelledby={heading}>
+      <header className="pool-detail-head">
+        <h3 id={heading} ref={title} tabIndex={-1} className="ui-text-title">
+          Pool setup
+        </h3>
+        <Button size="sm" onPress={onClose}>
+          Close setup
+        </Button>
+      </header>
+      {children}
     </section>
   );
 }

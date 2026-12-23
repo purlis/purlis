@@ -19,6 +19,7 @@ import {
   type PoolLimitRow,
   type PoolLimitsPage,
   type PoolNamedBy,
+  type PoolPrice,
   type PoolProfiles as PoolProfilesAnswered,
   type PoolRemoval,
   type PoolRemoved,
@@ -72,8 +73,12 @@ export type Held = {
   adding: boolean;
   /** Which kind of pool it adds, as last chosen there (#3292). */
   kind: PoolKind;
-  /** The pool whose own setup Open setup asked for, rather than a new pool's (#6256). */
+  /** The unfinished pool whose setup Finish setup goes on with, rather than a new pool's. */
   setupOf: string | undefined;
+  /** Whether Settings › Pools draws Pool setup, in the place of a pool's detail (#10265). */
+  settingUp: boolean;
+  /** The pool Settings › Pools was asked to show, and a count that moves with each ask. */
+  look: { pool: string; count: number } | undefined;
   /** What each pool's runner answered, or that it is being asked, by the pool's name. */
   links: Readonly<Record<string, PoolLink | "asking">>;
   /** Which version each pool's runner runs, by the pool's name, once it said (#2749). */
@@ -121,6 +126,8 @@ const START: Held = {
   adding: false,
   kind: "docker",
   setupOf: undefined,
+  settingUp: false,
+  look: undefined,
   links: {},
   versions: {},
   profiles: {},
@@ -176,6 +183,8 @@ function subscribe(listener: () => void) {
       added: held.added,
       kind: held.kind,
       setupOf: held.setupOf,
+      settingUp: held.settingUp,
+      look: held.look,
       putAway: held.putAway,
     };
     void rereadPools();
@@ -261,19 +270,32 @@ export function startAddingAPool(kind: PoolKind = "docker") {
   set((was) => ({ ...was, adding: true, kind, setupOf: undefined }));
 }
 
-/** Opens Docker pool `pool`'s own setup, from its Open setup (#4491, #6256): the one way to a
- *  finished pool's setup. */
-export function openSetupOf(pool: string) {
+/** **Finish setup** of Docker pool `pool`, which no chat has started on yet (#9925). A pool that is
+ *  set up has no setup to open: its detail changes everything (#10265). */
+export function finishSetupOf(pool: string) {
   set((was) => ({ ...was, adding: true, kind: "docker", setupOf: pool }));
 }
 
-/** **Check pool `pool`** (#7134): its own setup, where a Docker pool's runner is checked step by
- *  step, once this machine's pools are read. A cluster pool has no such setup: Pools shows it in
- *  its row. */
-export async function checkPool(pool: string) {
-  if (held.read.state !== "read") await rereadPools();
-  if (held.read.state === "read" && held.read.shown.pools.some((one) => one.name === pool))
-    openSetupOf(pool);
+/** **Draws Pool setup in Settings › Pools** (#10265), where its caller has shown that page. */
+export function drawPoolSetup() {
+  set((was) => ({ ...was, settingUp: true }));
+}
+
+/** Puts Pool setup away: Settings › Pools shows a pool again. What was chosen is kept by the core. */
+export function closePoolSetup() {
+  set((was) => ({ ...was, settingUp: false }));
+}
+
+/** **Has Settings › Pools show pool `pool`** on its Overview, putting setup away: from Check pool
+ *  (#7134), and from a setup asked for on a pool that is set up (#10265). Its runner is asked
+ *  again. */
+export function lookAtPool(pool: string) {
+  set((was) => ({
+    ...was,
+    settingUp: false,
+    look: { pool, count: (was.look?.count ?? 0) + 1 },
+  }));
+  void askLink(pool);
 }
 
 /** Chooses which kind of pool the dialog adds (#3292). */
@@ -287,8 +309,8 @@ export function stopAddingAPool() {
 }
 
 /**
- * **Which setup the Pool setup tab draws** (#6256): a count that moves each time Add a pool…,
- * Add another pool or a pool's Open setup starts it again, so a tab already open starts from its
+ * **Which setup Pool setup draws** (#6256): a count that moves each time Add a pool…,
+ * Add another pool or a pool's Finish setup starts it again, so one already drawn starts from its
  * first read.
  */
 export type SetupStart = { count: number };
@@ -350,7 +372,7 @@ export async function startPoolSetupOn(prefill: PoolSetupPrefill): Promise<strin
   return why;
 }
 
-/** **Pool `pool`'s own setup**, from its Open setup: each step as it stands, nothing redone. */
+/** **Pool `pool`'s own setup**, from its Finish setup: each step as it stands, nothing redone. */
 export async function goOnWithPoolSetupOf(pool: string): Promise<void> {
   await caught(commands.poolSetupPool(pool));
   startedSetup();
@@ -498,6 +520,42 @@ export async function setPoolImageKind(
   kind: PoolImageKind,
 ): Promise<string | undefined> {
   const said = await caught(commands.setDockerPoolImageKind(name, kind));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
+/** Starts moving pool `name` to `image`, one the person names by its digest, or, `null`, to purlis's
+ *  runner image (#10265), as {@link setPoolImageKind} does. The window's alone. */
+export async function setPoolImage(name: string, image: string | null): Promise<string | undefined> {
+  const said = await caught(commands.setDockerPoolImage(name, image));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
+/** Renames pool `name` to `to` (#10265): `undefined` once it is, else why not. The window's alone. */
+export async function renamePool(name: string, to: string): Promise<string | undefined> {
+  const said = await caught(commands.renameDockerPool(name, to));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
+/** Declares what an hour of pool `name`'s runner costs, or, `null`, nothing (#3491, #10265). */
+export async function setPoolPrice(
+  name: string,
+  price: PoolPrice | null,
+): Promise<string | undefined> {
+  const said = await caught(commands.setDockerPoolPrice(name, price));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
+/** Sets how pool `name`'s browsers are watched, each `null` its default (#3297, #10265). */
+export async function setPoolWatching(
+  name: string,
+  frames: number | null,
+  width: number | null,
+): Promise<string | undefined> {
+  const said = await caught(commands.setDockerPoolWatching(name, frames, width));
   await rereadPools();
   return said.status === "error" ? said.error : undefined;
 }

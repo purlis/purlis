@@ -14,8 +14,7 @@ import {
   type PoolSetupStep,
 } from "./bindings";
 import { Notice } from "./Notice";
-import { linkToGroup, settingsPlace } from "./settings/links";
-import { POOLS } from "./settings/pools";
+import { ThisIsMyOwn } from "./settings/ThisIsMyOwn";
 import {
   CheckStep,
   ClusterFields,
@@ -44,6 +43,7 @@ import {
   startPoolSetupOn,
   usePools,
   usePoolSetupStart,
+  type Held,
 } from "./pools";
 import { Button } from "./ui/button/Button";
 import { Card } from "./ui/card/Card";
@@ -52,14 +52,18 @@ import { Server } from "lucide-react";
 import { STEP_STATES, StepList, type StepState } from "./ui/steps/Steps";
 
 /**
- * **Pool setup** (spec #4469, #4480): the view tab that takes anyone from nothing to a working chat
- * on a pool, as the accepted prototype draws it: the step list on the left, one step with one main
- * action on the right.
+ * **Pool setup** (spec #4469, #4480): what takes anyone from nothing to a working chat on a pool, as
+ * the accepted prototype draws it: the step list, and one step with one main action. It is drawn
+ * inside Settings › Pools, in the place of a pool's detail (#10265), and never in a tab.
+ *
+ * **It adds a pool, and only that** (#10265): asked for on a pool that is set up already
+ * ({@link TabProps.onSetUp}), it draws nothing and hands that pool back, whose detail changes
+ * everything setup asked.
  *
  * **What it shows, the core reads** (`purlis_core::poolsetup`): each step's state, what purlis found
  * and what to do next, read again as the tab opens, after each press, and every few seconds while
- * it waits on Docker (Q28). The sentences that frame a step are the tab's; a state's are the core's,
- * so the tab and `purlis pool setup` say the same.
+ * it waits on Docker (Q28). The sentences that frame a step are its own; a state's are the core's,
+ * so it and `purlis pool setup` say the same.
  *
  * **Nothing changes but on a step's own button** (Q31), and each says what it will do before it is
  * pressed. Choosing Docker and the name given are kept as they are made, so coming back resumes.
@@ -70,8 +74,7 @@ import { STEP_STATES, StepList, type StepState } from "./ui/steps/Steps";
  *
  * **Add a pool… starts a new pool's setup** (#6256, #9925): always from its first step, the name
  * empty and one no pool has recommended. A setup left unfinished is never gone on with here: its
- * pool's row in Pools offers Finish setup, which opens that pool's own setup, as Open setup does
- * for a finished one. Its last screen offers Add another pool. Each start draws the tab from its
+ * pool's row in Pools offers Finish setup, which goes on with it. Its last screen offers Add another pool. Each start draws the tab from its
  * first read ({@link usePoolSetupStart}).
  *
  * Every step has its screen. Forge sign-in signs the person in to their forge in place, as
@@ -348,20 +351,17 @@ function Found({ step, onRecheck }: { step: PoolSetupStep; onRecheck: () => void
 }
 
 /**
- * **Sign-ins on a cluster pool not marked as the person's own** (#4071): its one button opens
- * Settings › Pools, where This is my own is. That is another tab of this window, so coming back
- * brings no focus or visibility change to read again on: the step reads again itself once the
- * pools this machine keeps say the pool is marked (#4494).
+ * **Sign-ins on a cluster pool not marked as the person's own** (#4071): This is my own, as its
+ * Settings have it, drawn here (#10265). The step reads again itself once the pools this machine
+ * keeps say the pool is marked (#4494), wherever that was said.
  */
 function MarkAsOwn({
   step,
   pool,
-  onOpenPools,
   onMarked,
 }: {
   step: PoolSetupStep;
   pool: string | null;
-  onOpenPools?: () => void;
   onMarked: () => void;
 }) {
   const pools = usePools();
@@ -375,17 +375,7 @@ function MarkAsOwn({
     <>
       <StepHead title={step.name} />
       <Findings step={step} />
-      {step.next && (
-        <Action
-          does={step.next.does}
-          main={step.next.label}
-          onMain={() => {
-            // Your settings on Pools, where This is my own is, not on the group it last showed.
-            linkToGroup(settingsPlace("you"), POOLS);
-            onOpenPools?.();
-          }}
-        />
-      )}
+      {pool !== null && <ThisIsMyOwn pool={pool} owned={owned} />}
     </>
   );
 }
@@ -396,8 +386,12 @@ type TabProps = {
   workspace?: string;
   /** Opens the picker for a new chat on pool `pool`, chosen on its Runs on row. */
   onOpenChat?: (pool: string, workspace?: string) => void;
-  /** Opens Your settings, where a cluster pool is marked as the person's own (#4071). */
+  /** Leaves setup for the pool it is on: where a cluster pool is removed. */
   onOpenPools?: () => void;
+  /** Told the pool setup is on as each read says it, or `null` before one is made. */
+  onPool?: (pool: string | null) => void;
+  /** Told that the pool setup was asked for on is set up already, in place of drawing it. */
+  onSetUp?: (pool: string) => void;
 };
 
 export function PoolSetupTab(props: TabProps) {
@@ -409,8 +403,43 @@ export function PoolSetupTab(props: TabProps) {
   );
 }
 
-function PoolSetupGuide({ plane, workspace, onOpenChat, onOpenPools }: TabProps) {
+/**
+ * **Whether pool `pool` is set up already**, as the pools this machine keeps say it, or
+ * `undefined` while they are being read. A Docker pool is once a chat has started on it (#9925); a
+ * cluster pool, which keeps no such mark, once setup has no step left (`at`).
+ */
+function isSetUp(read: Held["read"], pool: string, at: string | null): boolean | undefined {
+  if (read.state === "reading") return undefined;
+  if (read.state === "trouble") return false;
+  const docker = read.shown.pools.find((one) => one.name === pool);
+  if (docker !== undefined) return docker.unfinished !== true;
+  return at === null && (read.shown.clusters ?? []).some((one) => one.name === pool);
+}
+
+function PoolSetupGuide({
+  plane,
+  workspace,
+  onOpenChat,
+  onOpenPools,
+  onPool,
+  onSetUp,
+}: TabProps) {
   const [read, setRead] = useState<Read>({ state: "reading" });
+  const kept = usePools().read;
+  // Judged once, by the first read: a pool set up here goes on to setup's own last screen.
+  const [judged, setJudged] = useState(onSetUp === undefined);
+  const pool = read.state === "read" ? read.shown.pool : undefined;
+  const at0 = read.state === "read" ? read.shown.at : null;
+  useEffect(() => {
+    if (judged || pool === undefined) return;
+    const done = pool === null ? false : isSetUp(kept, pool, at0);
+    if (done === undefined) return;
+    if (done && pool !== null) onSetUp?.(pool);
+    else setJudged(true);
+  }, [judged, pool, at0, kept, onSetUp]);
+  useEffect(() => {
+    if (judged && pool !== undefined) onPool?.(pool);
+  }, [judged, pool, onPool]);
   const [showing, setShowing] = useState<string>();
   const [trouble, setTrouble] = useState<string>();
   const [made, setMade] = useState<{
@@ -507,7 +536,7 @@ function PoolSetupGuide({ plane, workspace, onOpenChat, onOpenPools }: TabProps)
     return () => clearInterval(every);
   }, [onTheAdmin, reread]);
 
-  if (read.state === "reading")
+  if (read.state === "reading" || (read.state === "read" && !judged))
     return (
       <div className="pool-setup-alone">
         <p className="pool-setup-busy" role="status">
@@ -619,7 +648,7 @@ function PoolSetupGuide({ plane, workspace, onOpenChat, onOpenPools }: TabProps)
           onGo={(id) => setShowing(id)}
         >
           <p className="pool-setup-saved">
-            Your choices are saved as you go. Close this tab whenever you like.
+            Your choices are saved as you go. Close setup whenever you like.
           </p>
         </StepList>
         <div className="pool-setup-main">
@@ -720,7 +749,6 @@ function PoolSetupGuide({ plane, workspace, onOpenChat, onOpenPools }: TabProps)
               <MarkAsOwn
                 step={step}
                 pool={setup.pool}
-                onOpenPools={onOpenPools}
                 onMarked={reread}
               />
             ) : step?.id === "pool" ? (
