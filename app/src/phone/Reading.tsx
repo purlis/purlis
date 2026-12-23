@@ -12,6 +12,50 @@ import { Button } from "../ui/button/Button";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import type { Read } from "./home";
 
+/** That `what` is being read. */
+export const BeingRead = ({ what }: { what: string }) => (
+  <EmptyState role="status" variant="panel" headline={`Reading the ${what}`} />
+);
+
+/** That the home did not answer for `what`, with Try again. */
+export const NotAnswered = ({ what, onAgain }: { what: string; onAgain: () => void }) => (
+  <EmptyState
+    role="status"
+    variant="panel"
+    headline={`The ${what} couldn't be read`}
+    body="Your computer didn't answer."
+    action={
+      <Button size="touch" onPress={onAgain}>
+        Try again
+      </Button>
+    }
+  />
+);
+
+/** That `what` is read on the computer, and why. */
+export function OnTheComputer({ what, tooLarge = false }: { what: string; tooLarge?: boolean }) {
+  if (tooLarge)
+    return (
+      <EmptyState
+        role="status"
+        variant="panel"
+        headline={`The ${what} is too large to show on a phone`}
+        body="Open the chat on your computer to read it."
+      />
+    );
+  return (
+    <EmptyState
+      role="status"
+      variant="panel"
+      headline={`The ${what} can't be shown on a phone`}
+      body={`${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`}
+    />
+  );
+}
+
+/** Why the home keeps something to itself. */
+export const MAY_HOLD_A_SECRET = "It may hold a secret that purlis can't mask.";
+
 type Got<T> = { from: () => Promise<Read<T>>; tries: number; read?: Read<T> };
 
 export function Reading<T>({
@@ -37,39 +81,9 @@ export function Reading<T>({
       left = true;
     };
   }, [read, tries]);
-  if (got?.from !== read || got.tries !== tries)
-    return <EmptyState role="status" variant="panel" headline={`Reading the ${what}`} />;
+  if (got?.from !== read || got.tries !== tries) return <BeingRead what={what} />;
   if (got.read === undefined)
-    return (
-      <EmptyState
-        role="status"
-        variant="panel"
-        headline={`The ${what} couldn't be read`}
-        body="Your computer didn't answer."
-        action={
-          <Button size="touch" onPress={() => setTries((was) => was + 1)}>
-            Try again
-          </Button>
-        }
-      />
-    );
-  if (!got.read.masked && got.read.tooLarge)
-    return (
-      <EmptyState
-        role="status"
-        variant="panel"
-        headline={`The ${what} is too large to show on a phone`}
-        body="Open the chat on your computer to read it."
-      />
-    );
-  if (!got.read.masked)
-    return (
-      <EmptyState
-        role="status"
-        variant="panel"
-        headline={`The ${what} can't be shown on a phone`}
-        body="It may hold a secret that purlis can't mask. Open the chat on your computer to read it."
-      />
-    );
+    return <NotAnswered what={what} onAgain={() => setTries((was) => was + 1)} />;
+  if (!got.read.masked) return <OnTheComputer what={what} tooLarge={got.read.tooLarge} />;
   return children(got.read.shown);
 }

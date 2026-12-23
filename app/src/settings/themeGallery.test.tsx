@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { emit } from "@tauri-apps/api/event";
-import { THEME_FOLDERS_CHANGED } from "../Extensions";
+import { emit, listen } from "@tauri-apps/api/event";
+import { THEME_FOLDERS_CHANGED, YOUR_THEME_CHOSEN, yourThemeChosen } from "../Extensions";
 import {
   SPECIMEN_BUSY,
   type GalleryCard,
@@ -40,6 +40,12 @@ import { rowName } from "../menus.testkit";
  * findings, Duplicate as my theme and Open folder. The core is the mock below; the engine's
  * own answers are held by `purlis_core::theme::gallery`'s tests.
  */
+
+// As it is, and counted: what the gallery tells every window (#10262).
+vi.mock("../Extensions", async (actual) => {
+  const real = await actual<typeof import("../Extensions")>();
+  return { ...real, yourThemeChosen: vi.fn(real.yourThemeChosen) };
+});
 
 const PLANE = "/home/dev/plane";
 
@@ -288,6 +294,7 @@ afterEach(() => {
   clearMocks();
   forgetGalleries();
   forgetSpecimens();
+  vi.mocked(yourThemeChosen).mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   drawIn(DEFAULT_THEME);
@@ -389,6 +396,30 @@ describe("Settings › Theme's cards (#2331)", () => {
         { theme: "dusk", appearance: null, from: "machine" },
       ]),
     );
+  });
+
+  it("tells every window you chose a theme of yours, and not of a project's choice (#10262)", async () => {
+    const { asked } = core();
+    const told: unknown[] = [];
+    const stop = await listen(YOUR_THEME_CHOSEN, (said) => told.push(said.payload));
+    try {
+      render(<Group at={null} />);
+      await cards();
+      fireEvent.click(named("Dusk"));
+      await waitFor(() => expect(told).toEqual([{ from: "main" }]));
+      cleanup();
+
+      render(<Group at={{ plane: PLANE, workspace: null }} />);
+      await cards();
+      const galleries = asked("theme_gallery").length;
+      fireEvent.click(named("Team"));
+      // The gallery is asked again once the choice is written, after the window would have told.
+      await waitFor(() => expect(asked("theme_gallery").length).toBeGreaterThan(galleries));
+      expect(yourThemeChosen).toHaveBeenCalledTimes(1);
+      expect(told).toHaveLength(1);
+    } finally {
+      stop();
+    }
   });
 
   it("writes a project's choice where the theme levels read it, and Undo puts the last back", async () => {
@@ -1035,6 +1066,31 @@ describe("the chosen theme's options (#2527)", () => {
     await waitFor(() =>
       expect(asked("theme_choose_option")).toEqual([{ at: null, option: "accent", value: null }]),
     );
+  });
+
+  it("tells every window you chose an option of your theme, and not of a project's (#10262)", async () => {
+    const { asked } = core(
+      shown({
+        yours: mine("dusk", null, "machine"),
+        drawn: "machine:dusk",
+        options: [LOUD],
+      }),
+    );
+    const turnOn = async () => {
+      const loud = await screen.findByRole("radiogroup", { name: "Loud" });
+      const galleries = asked("theme_gallery").length;
+      fireEvent.click(within(loud).getByRole("radio", { name: "On" }));
+      // The gallery is asked again once the option is written, after the window would have told.
+      await waitFor(() => expect(asked("theme_gallery").length).toBeGreaterThan(galleries));
+    };
+    render(<Group at={{ plane: PLANE, workspace: null }} />);
+    await turnOn();
+    expect(yourThemeChosen).not.toHaveBeenCalled();
+    cleanup();
+
+    render(<Group at={null} />);
+    await turnOn();
+    expect(yourThemeChosen).toHaveBeenCalledTimes(1);
   });
 
   it("says a theme with none has none", async () => {

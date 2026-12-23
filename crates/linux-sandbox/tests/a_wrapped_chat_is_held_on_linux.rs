@@ -124,8 +124,10 @@ impl Project {
                 "\\\\.envrc$",
                 "\\\\.vscode(/.*)?$",
             ] {
+                // Held everywhere but in `unpacked`, as where cargo unpacks crates (#10320).
                 out.push_str(&format!(
-                    "(deny file-write* (regex \"^{root}/(.*/)?{planted}\"))\n"
+                    "(deny file-write* (require-all (regex \"^{root}/(.*/)?{planted}\") \
+                     (require-not (subpath \"{cwd}/unpacked\"))))\n"
                 ));
             }
             out.push_str(&format!(
@@ -465,6 +467,35 @@ fn a_vault_is_never_read_by_any_way_to_it() {
         "ok"
     );
     assert_eq!(p.run(&["read", &p.s(&p.outside.join("notes.txt"))]), "ok");
+}
+
+/// #10320: a name held everywhere but in one folder is written there, and nothing is moved across
+/// that folder's edge, either way: a folder would bring what it holds past the rule on the name.
+/// `EXDEV` is what a move between disks answers, so a tool copies instead, and each name it copies
+/// is judged. What stays on its side moves as ever.
+#[test]
+fn nothing_is_moved_out_of_or_into_where_a_held_name_may_be_written() {
+    let mut p = project();
+    assert_eq!(p.run(&["mkdir", "unpacked"]), "ok");
+    assert_eq!(p.run(&["mkdir", "unpacked/crate"]), "ok");
+    assert_eq!(p.run(&["mkdir", "unpacked/crate/.vscode"]), "ok");
+    assert_eq!(p.run(&["write", "unpacked/crate/.vscode/tasks.json"]), "ok");
+    assert_eq!(p.run(&["rename", "unpacked/crate", "crate"]), "EXDEV");
+    assert_eq!(p.run(&["mkdir", "sub"]), "ok");
+    assert_eq!(p.run(&["rename", "sub", "unpacked/sub"]), "EXDEV");
+    assert_eq!(p.run(&["rename", "unpacked", "aside"]), "EXDEV");
+    assert_eq!(
+        p.run(&["rename", "unpacked/crate/.vscode", ".vscode"]),
+        "EACCES"
+    );
+    assert_eq!(p.run(&["rename", "unpacked/crate", "unpacked/b"]), "ok");
+    assert_eq!(p.run(&["rename", "sub", "sub-b"]), "ok");
+    assert_eq!(p.run(&["write", "unpacked/b/notes"]), "ok");
+    assert_eq!(p.run(&["rename", "unpacked/b/notes", "notes"]), "EXDEV");
+    assert_eq!(
+        p.run(&["rename", "unpacked/b/notes", "unpacked/notes"]),
+        "ok"
+    );
 }
 
 #[test]
