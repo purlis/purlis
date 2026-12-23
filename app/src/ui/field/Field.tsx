@@ -939,16 +939,21 @@ export const composerRows = (value: string, drawn: number): number =>
   Math.min(COMPOSER_MOST_ROWS, Math.max(1, value.split("\n").length, drawn));
 
 /** The lines `element`'s words take as laid out: measured at no height, its own transition
- *  held, then given back its height at once. 0 where nothing is laid out. */
+ *  held, then given back its height at once. The box around it keeps its height meanwhile, so
+ *  what scrolls beside it is not moved. 0 where nothing is laid out. */
 function linesLaidOut(element: HTMLTextAreaElement): number {
   const line = Number.parseFloat(getComputedStyle(element).lineHeight);
   if (!(line > 0)) return 0;
   const { style } = element;
   const { transition, blockSize } = style;
+  const box = element.parentElement;
+  const least = box?.style.minBlockSize ?? "";
+  if (box !== null) box.style.minBlockSize = `${box.getBoundingClientRect().height}px`;
   style.transition = "none";
   style.blockSize = "0px";
   const height = element.scrollHeight;
   style.blockSize = blockSize;
+  if (box !== null) box.style.minBlockSize = least;
   void element.offsetHeight;
   style.transition = transition;
   return height > 0 ? Math.round(height / line) : 0;

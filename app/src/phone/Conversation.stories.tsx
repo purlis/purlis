@@ -110,7 +110,10 @@ export const Running: Story = {
     const box = canvas.getByRole("textbox", { name: "Message" });
     box.focus();
     await untilFocused(() => box, "the composer");
-    await expect(canvas.getByRole("button", { name: "Send" })).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: "Send" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await userEvent.tab({ shift: true });
     await untilFocused(() => canvas.getByRole("button", { name: "Stop…" }), "Stop is over it");
     expectFocusInSight();
@@ -238,15 +241,17 @@ export const OutOfReach: Story = {
   },
 };
 
-/** The conversation at one of the larger text sizes: nothing scrolls sideways. */
-const atTheSize = (body: number): Story => ({
+/** The conversation at one of the larger text sizes: nothing scrolls sideways, but the row of tabs
+ *  where they are wider than the phone (`PageTabs`). */
+const atTheSize = (body: number, tabsFit = true): Story => ({
   decorators: [atAPhonesTextSize(body)],
   play: async ({ userEvent }) => {
     await openOrderPage(userEvent);
     const all = within(await messages()).getAllByRole("listitem");
     await waitFor(() => expect(fromBottom()).toBeLessThanOrEqual(1));
     await expectFingersTargets();
-    expectReadableAtTwiceTheText(all);
+    if (tabsFit) expectReadableAtTwiceTheText(all);
+    await expect(scroller().scrollWidth).toBe(scroller().clientWidth);
     expectFocusInSight();
   },
 });
@@ -255,7 +260,7 @@ const atTheSize = (body: number): Story => ({
 export const AtALargerText = atTheSize(PHONE_BODIES.larger);
 
 /** The conversation at the accessibility text sizes: body 28. */
-export const AtAnAccessibilityText = atTheSize(PHONE_BODIES.accessibility);
+export const AtAnAccessibilityText = atTheSize(PHONE_BODIES.accessibility, false);
 
 /** What each finished chat's read answers, by its chat. */
 const FINISHED: Readonly<Record<string, Home["conversation"]>> = {
