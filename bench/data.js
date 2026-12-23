@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798040812264,
+  "lastUpdate": 1798044720808,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84756,6 +84756,48 @@ window.BENCHMARK_DATA = {
             "value": 101.45608150000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.325, 101.416, 101.456, 101.810, 102.239 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a852161b931780380067985804af9189f782aae8",
+          "message": "Phone: a tab bar and rows of native size, a long name on one line (#10128) (#10310)\n\n* Stories hold the phone's tab fill to the bar's 49 px and a long name to one line, failing first (#10128)\n\nThe chosen and the pressed tab must draw one capsule about their icon and words, inside the\nbar's 49 px and never over the safe area. A row with a long name must keep its mark, name and\ntime on one line. Both fail against the bar and the rows as they are.\n\nRefs #10128\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHD0SF873J397PDXQQMCWRA\nPurlis-Persona: steward\n\n* The long name's story checks its one line before its sizes, so it fails for the wrap (#10128)\n\nRefs #10128\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHD0SF873J397PDXQQMCWRA\nPurlis-Persona: steward\n\n* The phone's tab bar and rows are of native size: a capsule for a tab, one line for a long name (#10128)\n\nThe home indicator's room is the bar's own again and no tab fills it. The chosen and the pressed\ntab fill a capsule about their icon and words inside the bar's 49 px, and the bar no longer\ngrows with the text: its words are 10 px, the one size the type guard passes off the scale.\n\nA touch row is a grid, so a long name gives way with an ellipsis and never pushes its mark or\nits time onto a line of its own; at larger text it may take two lines. High risk moves to the\nline under the name, as Task waits is. The app's root is the design's, so its body role is 17.\n\nRefs #10128\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHD0SF873J397PDXQQMCWRA\nPurlis-Persona: steward\n\n* The long name's story reads its line from the theme, and the time by what it holds (#10128)\n\nRefs #10128\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHD0SF873J397PDXQQMCWRA\nPurlis-Persona: steward\n\n* The pictures of the phone's tab bar and rows at native size (#10128)\n\nFrom this pull request's stories run 51346452411.\n\nRefs #10128\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHD0SF873J397PDXQQMCWRA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T16:04:26Z",
+          "tree_id": "9f2a8ad9eda5e3c33a6a3fa86049bd74f1bf9b42",
+          "url": "https://github.com/purlis/purlis/commit/a852161b931780380067985804af9189f782aae8"
+        },
+        "date": 1798044702151,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5692285,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.564, 0.569, 0.569, 0.570, 0.575 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.343259500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.214, 16.282, 16.343, 16.372, 16.445 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.536024,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.297, 101.079, 101.536, 101.739, 102.225 ms"
           }
         ]
       }
