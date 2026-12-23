@@ -251,6 +251,26 @@ fn the_case_measurement_applies_the_rules_purlis_writes() {
     assert_eq!(checked, 5, "every cased rule of the script is checked");
 }
 
+/// #10320: a chat writes beside `registry/src`, so it may swap that folder for a link to its own
+/// project. The names cargo may unpack are freed at the folder's own name, never where the link
+/// points, so every one of them stays held in the project.
+#[cfg(unix)]
+#[test]
+fn a_link_planted_where_cargo_unpacks_frees_no_name_where_it_points() {
+    use crate::sandbox::seatbelt::{planted_rules, planted_rules_but};
+    let dir = tempfile::tempdir().expect("a folder");
+    let project = dir.path().join("project");
+    let registry = dir.path().join("cargo/registry");
+    std::fs::create_dir_all(&project).expect("a project");
+    std::fs::create_dir_all(&registry).expect("a registry");
+    std::os::unix::fs::symlink(&project, registry.join("src")).expect("a link");
+    let unpacked = [registry.join("src")];
+    assert_eq!(
+        planted_rules_but(&project, &unpacked).expect("rules"),
+        planted_rules(&project).expect("rules")
+    );
+}
+
 /// One folder goes past its own name's rule alone: other copies of the name, and every other
 /// name, stay held.
 #[test]

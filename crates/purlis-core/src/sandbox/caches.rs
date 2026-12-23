@@ -111,6 +111,14 @@ pub const TOOLS: [Tool; 10] = [
 /// git checkouts.
 pub const CARGO_TREES: [&str; 2] = ["registry", "git/checkouts"];
 
+/// Where in cargo's home cargo unpacks what others publish: a crate's sources, and a git
+/// dependency's checkout with its `.git`. Either may ship any name a program run later loads
+/// (`.vscode`, `.idea`, `.envrc`), so purlis's wrap on Linux holds none of [`super::PLANTED`]
+/// there (#10320). What a chat writes there is already code its project's later sandboxed builds
+/// run. On Linux alone: only there does the wrap keep a folder from being moved out whole, with
+/// the names it holds, into the chat's project.
+pub const CARGO_UNPACKED: [&str; 2] = ["registry/src", "git/checkouts"];
+
 /// cargo's git database: one bare repository per git dependency. A chat writes inside each one
 /// cargo made, never an entry itself, so none is made, moved in or linked in.
 pub const CARGO_GIT_DB: &str = "git/db";
@@ -141,6 +149,9 @@ pub struct CacheHome {
     /// Folders of bare repositories, of which a chat writes only what is inside each entry,
     /// never an entry, and never an entry's [`BARE_RUN`].
     pub bare: Vec<PathBuf>,
+    /// Folders in [`Self::trees`], or below one, where a wrap lets the later-code names be
+    /// written ([`CARGO_UNPACKED`]). None but on Linux.
+    pub unpacked: Vec<PathBuf>,
     /// Single files a chat writes.
     pub files: Vec<PathBuf>,
     /// The variables that point each tool at its folder.
@@ -373,11 +384,12 @@ fn write_beside(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// it is made or given: `cache-homes/<project key>` under purlis's data home. `None` where
 /// there is no data home.
 pub fn root_of(machine: &Machine, root: &Path) -> Option<PathBuf> {
-    Some(
-        super::Homes::charter_data(machine)?
-            .join("cache-homes")
-            .join(super::Homes::project_key(root)),
-    )
+    Some(homes(machine)?.join(super::Homes::project_key(root)))
+}
+
+/// The folder every project's cache home is in on `machine`.
+pub fn homes(machine: &Machine) -> Option<PathBuf> {
+    Some(super::Homes::charter_data(machine)?.join("cache-homes"))
 }
 
 /// The cache home of the project at `root` on `machine`'s sandboxed chats: a folder named for
@@ -394,6 +406,11 @@ pub fn home_of(machine: &Machine, root: &Path, denied: &Denied) -> Option<CacheH
             .map(|tool| base.join(tool.dir))
             .collect(),
         bare: vec![cargo.join(CARGO_GIT_DB)],
+        unpacked: if machine.os == super::Os::Linux {
+            CARGO_UNPACKED.iter().map(|dir| cargo.join(dir)).collect()
+        } else {
+            Vec::new()
+        },
         files: CARGO_FILES.iter().map(|file| cargo.join(file)).collect(),
         env: Vec::new(),
         cargo_config: {
