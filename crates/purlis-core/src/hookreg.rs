@@ -12,7 +12,7 @@
 //!
 //! ```json
 //! {"schema": 1, "handlers": [
-//!   {"name": "sessionstart", "event": "SessionStart", "matcher": null, "timeout": 10,
+//!   {"name": "sessionstart", "event": "SessionStart", "matcher": null, "timeout": 15,
 //!    "args": ["hook", "sessionstart"]},
 //!   {"name": "pretooluse", "event": "PreToolUse", "matcher": "Bash", "timeout": 10,
 //!    "args": ["hook", "pretooluse"]}
@@ -144,7 +144,7 @@ pub const HARNESS_DENIED: &str = "permissiondenied";
 /// held under this (`purlis-cli`'s `hookwait`). It is this much longer than an ordinary hook
 /// takes because a harness that reaches it discards what the hook said and warns the person, and
 /// on a busy machine starting the process alone can take seconds.
-const A_REPORTING_HOOKS_TIMEOUT: u32 = 10;
+pub const A_REPORTING_HOOKS_TIMEOUT: u32 = 15;
 
 /// Every hook the Rust `charter` answers, in the order a session meets them.
 pub const HANDLERS: [Handler; 20] = [
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(
             first,
             &serde_json::json!({"name": "sessionstart", "event": "SessionStart",
-                "matcher": null, "timeout": 10, "args": ["hook", "sessionstart"]})
+                "matcher": null, "timeout": 15, "args": ["hook", "sessionstart"]})
         );
         assert_eq!(doc["handlers"].as_array().unwrap().len(), HANDLERS.len());
     }

@@ -65,7 +65,7 @@ const ROUTES = {
   }
 }
 
-const TIMEOUTS = {"sessionstart":10,"userpromptsubmit":10,"userpromptexpansion":10,"pretooluse":10,"pretooluse-read":5,"pretooluse-edit":5,"pretooluse-dispatch":5,"posttooluse":10,"posttooluse-skill":10,"posttooluse-dispatch":10,"posttooluse-blocked":10,"posttooluse-ownwork":10,"posttoolusefailure-blocked":10,"posttoolusefailure-purlis":10,"permissiondenied":10,"notification":10,"stop":10,"stopfailure":10,"subagentstop":10,"sessionend":10,"taskquestion":10}
+const TIMEOUTS = {"sessionstart":15,"userpromptsubmit":15,"userpromptexpansion":15,"pretooluse":10,"pretooluse-read":5,"pretooluse-edit":5,"pretooluse-dispatch":5,"posttooluse":15,"posttooluse-skill":15,"posttooluse-dispatch":15,"posttooluse-blocked":15,"posttooluse-ownwork":15,"posttoolusefailure-blocked":15,"posttoolusefailure-purlis":15,"permissiondenied":15,"notification":15,"stop":15,"stopfailure":15,"subagentstop":15,"sessionend":15,"taskquestion":10}
 
 const DEFAULT_PRE = "pretooluse"
 

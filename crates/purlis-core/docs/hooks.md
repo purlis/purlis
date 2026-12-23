@@ -1028,10 +1028,11 @@ purlis never lets it come to that:
   rules (`purlis report *--yes*`) and the person's own rules.
 - **A hook that is not a guard is never waited on for its whole timeout either** (#10297).
   Claude Code discards what a hook that timed out had printed, and warns the person. Such a
-  hook's timeout is ten seconds, and it ends by itself before that: what `sessionstart` and
+  hook's timeout is fifteen seconds, and it ends by itself before that: what `sessionstart` and
   `userpromptsubmit` ask the app shares 2.5 s of waiting, after which the chat is told what is on
-  disk (reports and messages) and the rest is left for a later turn. A report the app does not
-  take in a quarter of a second goes to the chat's spool.
+  disk (reports and messages) and what was not asked is the next turn's. The app is always told,
+  after that, what the turn was handed. A report the app does not take in a quarter of a second
+  goes to the chat's spool.
 - **The budget starts when `hook` does, not when the process does.** What comes before it,
   starting the process, is outside it, and on macOS the first run of a binary just installed or
   updated can wait seconds while the system assesses it. Nothing inside the process can bound

@@ -1715,21 +1715,30 @@ impl Reports {
     }
 }
 
+/// The longest one take ([`taken_by_the_app`]) holds a hook, which has printed by then.
+pub(crate) const A_TAKE_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Says `what`, a take, to the app that started this chat: whether the taking is the app's.
-/// `false` where no app can be reached, it refuses, or this hook has no time left to ask it
-/// ([`crate::hookwait`]), and the caller's to do. An app that
+/// `false` where no app can be reached or it refuses, and the caller's to do. An app that
 /// answers late carries it out all the same, and one that never does leaves the files, which
 /// the next turn is handed again.
+///
+/// **Said however long the hook's asks took** (#10297), on a time of its own beside what they
+/// share ([`crate::hookwait`]): only the app starts a question's clock and forgets what it was to
+/// tell the chat, so a hook that took the files itself would leave a task waiting for ever.
 fn taken_by_the_app(what: What) -> bool {
-    use crate::hookwait::Waited;
-    let said = crate::hookwait::asked(move || {
+    let said = crate::hookwait::bounded(A_TAKE_TAKES_AT_MOST, move || {
         let (mut asking, chat) = the_app()?;
-        Some(asking.ask(&Ask::Task(Box::new(Asked { chat, what })), A_HOOK_WAITS))
+        Some(asking.ask(
+            &Ask::Task(Box::new(Asked { chat, what })),
+            A_TAKE_TAKES_AT_MOST / 2,
+        ))
     });
     match said {
-        Waited::Answered(Some(said)) => !matches!(said, Ok(Answer::No { .. })),
-        Waited::Answered(None) | Waited::NotAsked => false,
-        Waited::OutOfTime => true,
+        Some(Some(said)) => !matches!(said, Ok(Answer::No { .. })),
+        Some(None) => false,
+        // Still being said: the app may yet take them.
+        None => true,
     }
 }
 
@@ -1814,7 +1823,12 @@ impl Messages {
 /// Inside the chat's sandbox, where no app can be reached, nothing is handed and they wait for a
 /// turn the app answers, as the reports do (#7178).
 pub fn messages(root: &std::path::Path, chat: u32) -> Messages {
-    if purlis_core::sandbox::writes_are_sandboxed() && the_app().is_none() {
+    let an_app_is_there = || {
+        crate::hookwait::asked(|| the_app().is_some())
+            .answer()
+            .unwrap_or(false)
+    };
+    if purlis_core::sandbox::writes_are_sandboxed() && !an_app_is_there() {
         return Messages {
             said: Vec::new(),
             chat,

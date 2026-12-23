@@ -130,8 +130,24 @@ pub fn tool() -> (Result<String, String>, Vec<hookwire::framed::Attached>) {
 }
 
 /// [`asked`], as a chat's hook asks it.
+///
+/// **Asked only while the hook will still hear the whole answer out** (#10297): by answering, the
+/// app counts the chat as told, so an answer that came once the hook had stopped waiting would be
+/// news no turn is ever told. Not asked, it is the next turn's.
 fn asked_by_a_hook(tell: Tell) -> Option<Asked> {
-    crate::hookwait::asked(move || asked(tell, A_HOOK_WAITS)).answer()
+    crate::hookwait::asked_by(move |until| {
+        what_the_app_said(crate::brokered::asked_while(
+            where_working(tell),
+            A_HOOK_WAITS,
+            || is_heard_out(std::time::Instant::now(), until),
+        ))
+    })
+    .answer()
+}
+
+/// Whether an ask made `now` ends, answered or not, before a hook that waits `until` stops.
+fn is_heard_out(now: std::time::Instant, until: std::time::Instant) -> bool {
+    until.saturating_duration_since(now) > A_HOOK_WAITS
 }
 
 /// What a chat's start briefing says of where it is working, where the app has anything to
@@ -177,5 +193,20 @@ pub fn chats(args: &serde_json::Map<String, serde_json::Value>) -> Result<String
         Err(NotTaken::NotAChat) => Err(awareness::NOT_A_CHAT.to_owned()),
         Err(NotTaken::NoConnection) => Err(NO_CONNECTION.to_owned()),
         Err(NotTaken::AppGone) => Err(APP_GONE.to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #10297: an answer the hook no longer hears is news the app counts as told.
+    #[test]
+    fn a_hook_asks_where_it_works_only_while_it_will_hear_the_answer_out() {
+        let now = std::time::Instant::now();
+        assert!(is_heard_out(now, now + A_HOOK_WAITS * 2));
+        assert!(!is_heard_out(now, now + A_HOOK_WAITS));
+        assert!(!is_heard_out(now, now + A_HOOK_WAITS / 2));
+        assert!(!is_heard_out(now + A_HOOK_WAITS, now));
     }
 }

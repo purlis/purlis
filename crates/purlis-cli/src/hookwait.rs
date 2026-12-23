@@ -42,6 +42,14 @@ impl<T> Waited<T> {
 
 /// Makes `ask`, within what this hook's asks have left.
 pub(crate) fn asked<T: Send + 'static>(ask: impl FnOnce() -> T + Send + 'static) -> Waited<T> {
+    asked_by(move |_| ask())
+}
+
+/// [`asked`], for an ask that must know when this hook stops waiting for it: one the app acts on
+/// by answering.
+pub(crate) fn asked_by<T: Send + 'static>(
+    ask: impl FnOnce(Instant) -> T + Send + 'static,
+) -> Waited<T> {
     asked_out_of(
         &mut LEFT.lock().unwrap_or_else(PoisonError::into_inner),
         ask,
@@ -50,13 +58,14 @@ pub(crate) fn asked<T: Send + 'static>(ask: impl FnOnce() -> T + Send + 'static)
 
 fn asked_out_of<T: Send + 'static>(
     left: &mut Duration,
-    ask: impl FnOnce() -> T + Send + 'static,
+    ask: impl FnOnce(Instant) -> T + Send + 'static,
 ) -> Waited<T> {
     if left.is_zero() {
         return Waited::NotAsked;
     }
     let began = Instant::now();
-    let answer = bounded(*left, ask);
+    let until = began + *left;
+    let answer = bounded(*left, move || ask(until));
     *left = left.saturating_sub(began.elapsed());
     answer.map_or(Waited::OutOfTime, Waited::Answered)
 }
@@ -83,7 +92,7 @@ pub(crate) fn bounded<T: Send + 'static>(
 mod tests {
     use super::*;
 
-    fn never_answers() {
+    fn never_answers(_until: Instant) {
         std::thread::sleep(Duration::from_secs(3600));
     }
 
@@ -92,7 +101,7 @@ mod tests {
         let mut left = Duration::from_millis(20);
         assert_eq!(asked_out_of(&mut left, never_answers), Waited::OutOfTime);
         let (asks, asked) = std::sync::mpsc::channel();
-        let next = asked_out_of(&mut left, move || asks.send(()));
+        let next = asked_out_of(&mut left, move |_| asks.send(()));
         assert!(matches!(next, Waited::NotAsked));
         assert!(asked.recv().is_err(), "the app was asked nothing more");
     }
@@ -100,8 +109,8 @@ mod tests {
     #[test]
     fn an_ask_answered_at_once_leaves_the_next_its_time() {
         let mut left = Duration::from_secs(60);
-        assert_eq!(asked_out_of(&mut left, || 1), Waited::Answered(1));
-        assert_eq!(asked_out_of(&mut left, || 2), Waited::Answered(2));
+        assert_eq!(asked_out_of(&mut left, |_| 1), Waited::Answered(1));
+        assert_eq!(asked_out_of(&mut left, |_| 2), Waited::Answered(2));
     }
 
     /// Every hook that is not a guard ends by itself, with an app that never answers, before its
@@ -109,21 +118,27 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn every_reporting_hook_ends_inside_its_harness_timeout() {
+        use crate::dispatch::{A_TAKE_TAKES_AT_MOST, AN_ACKNOWLEDGEMENT_TAKES_AT_MOST};
         use purlis_core::extension::briefing::Bounds;
+        use purlis_core::harness::codex;
         use purlis_core::hookwire::{A_REPORT_IS_DELIVERED_WITHIN, A_REPORTING_HOOK_TELLS_WITHIN};
+        // What a start is told of others: the extensions, the asks, and the take of its reports.
+        let of_others = THE_ASKS_TAKE_AT_MOST + Bounds::SESSION_START.total + A_TAKE_TAKES_AT_MOST;
+        let held = |name: &str, waits: Duration, timeout: u64| {
+            let longest = crate::PAYLOAD_DEADLINE + waits;
+            let harness = Duration::from_secs(timeout);
+            assert!(longest < harness, "{name}: {longest:?} of {harness:?}");
+        };
         for hook in purlis_core::hookreg::HANDLERS
             .iter()
             .filter(|hook| !hook.guards_a_call())
         {
             let waits = match hook.name {
-                "sessionstart" => {
-                    THE_ASKS_TAKE_AT_MOST
-                        + Bounds::SESSION_START.total
-                        + A_REPORT_IS_DELIVERED_WITHIN
-                }
+                "sessionstart" => of_others + A_REPORT_IS_DELIVERED_WITHIN,
                 "userpromptsubmit" => {
                     THE_ASKS_TAKE_AT_MOST
-                        + crate::dispatch::AN_ACKNOWLEDGEMENT_TAKES_AT_MOST
+                        + AN_ACKNOWLEDGEMENT_TAKES_AT_MOST
+                        + 2 * A_TAKE_TAKES_AT_MOST
                         + A_REPORT_IS_DELIVERED_WITHIN
                 }
                 _ if hook.event == "PostToolUseFailure" => {
@@ -131,13 +146,10 @@ mod tests {
                 }
                 _ => A_REPORTING_HOOK_TELLS_WITHIN,
             };
-            let longest = crate::PAYLOAD_DEADLINE + waits;
-            let harness = Duration::from_secs(u64::from(hook.timeout));
-            assert!(
-                longest < harness,
-                "{}: {longest:?} of {harness:?}",
-                hook.name
-            );
+            held(hook.name, waits, u64::from(hook.timeout));
         }
+        // Codex hears a start in parts, each a hook of its own; this one asks what a whole start
+        // asks of others.
+        held(codex::QUOTED_WORD, of_others, codex::PART_HOOK_TIMEOUT);
     }
 }

@@ -12,3 +12,8 @@ that name in the bundled plugin until 1.0. It is renamed now:
    read the old name. It ends with the rest of the window's old names.
 3. **D-RN7-11 stands.** The hook commands in a project's own settings stay `charter …` until 1.0:
    teammates on older builds share that file.
+4. **Codex asks once more to trust purlis's hooks.** The same change gives every hook that is not
+   a guard 15 seconds, and Codex's trust covers a hook's timeout. A sandboxed chat trusts them
+   automatically; any other Codex chat runs them once the person has answered Codex's review.
+5. **The runner contract rises to `runner-2`**, as every change to the plugin raises it (ADR
+   0078): a runner an update kept would otherwise go on with the old hooks.
