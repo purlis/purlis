@@ -19,5 +19,5 @@
   the folder stayed. The removal now runs to its end. A folder that holds anything new or edited is
   still kept, and one left half gone by an earlier version is not cleaned up by this (#10245).
 - **purlis's first words to a chat in a new project keep their meaning.** Two written at the same
-  moment could each make the project's key, and one then read as an ordinary chat report instead of
-  purlis's own word (#10245).
+  moment, by one purlis program or by two, could each make the project's key, and one then read as
+  an ordinary chat report instead of purlis's own word (#10245).

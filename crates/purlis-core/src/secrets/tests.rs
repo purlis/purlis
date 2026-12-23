@@ -40,6 +40,47 @@ fn threads_that_need_a_key_at_once_all_get_the_one_that_stays() {
     }
 }
 
+/// Two processes share no lock, so each is a call of `make_key`, past the one `key_file` holds
+/// (#10245): however they meet, all get the key that stays, and no temp file is left.
+#[test]
+fn processes_that_make_a_key_at_once_all_get_the_one_that_stays() {
+    const PROCESSES: usize = 8;
+    for _ in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let (trust, path) = (dir.path(), dir.path().join("state").join("a.key"));
+        let at_once = std::sync::Barrier::new(PROCESSES);
+        let keys: Vec<Vec<u8>> = std::thread::scope(|scope| {
+            let asked: Vec<_> = (0..PROCESSES)
+                .map(|_| {
+                    scope.spawn(|| {
+                        at_once.wait();
+                        make_key(trust, &path, 32).unwrap()
+                    })
+                })
+                .collect();
+            asked.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        let stays = std::fs::read(&path).unwrap();
+        assert!(keys.iter().all(|key| *key == stays));
+        let left = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 1);
+    }
+}
+
+/// The same, with the other process's key landing at the worst moment: after this one looked, and
+/// with its own key written and about to be put in place (#10245).
+#[test]
+fn a_key_another_process_made_first_is_the_one_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.key");
+    let first = vec![7u8; 32];
+    let theirs = first.clone();
+    let _other = crate::rewrite::hook::set(move |target, _| std::fs::write(target, &theirs));
+    assert_eq!(key_file(dir.path(), &path, 32).unwrap(), first);
+    assert_eq!(std::fs::read(&path).unwrap(), first);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
 #[test]
 fn redaction_ignores_an_empty_value_and_survives_output_that_is_not_text() {
     let values = vec![String::new(), "tok".to_string()];

@@ -6074,7 +6074,8 @@ line carries): `--env NAME=<key>`, `--file ENVVAR=<key>` (0600 temp file, prefix
   refusing on any `0o077` bit; a file of the wrong length is regenerated
   (`charter/secrets/fingerprint.py:94`, `:111`). purlis (#434) replaces the key whole
   (temp beside, created 0600 and read back, fsync, rename) and refuses a key that is a
-  symlink; a crash mid-write leaves the old file.
+  symlink; a crash mid-write leaves the old file. The first key is put in place only where
+  there is none, and a process that finds one there uses it (#10245).
 - **Fingerprint format on output:** `fp:` + first 12 hex chars of
   `HMAC-SHA256(key, value.encode("utf-8"))` (`charter/secrets/fingerprint.py:134`). The
   masked line is `<size band> · fp:<12 hex>`, or just the band when no key can be made
