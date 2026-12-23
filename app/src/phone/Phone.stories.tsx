@@ -408,9 +408,7 @@ export const AScreen: Story = {
 export const AScreensEarlierLines: Story = {
   play: async ({ canvas, userEvent }) => {
     await openFooter(userEvent);
-    await userEvent.tab();
-    await userEvent.tab();
-    await userEvent.keyboard("{Enter}");
+    await toTab(userEvent, "Screen");
     await canvas.findByRole("region", { name: "The screen of Footer links" });
     await userEvent.tab();
     await userEvent.keyboard("{Enter}");

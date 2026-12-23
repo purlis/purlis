@@ -236,7 +236,7 @@ const AT_THE_END = 40;
  */
 function useItsPlace(entries: readonly Entry[] | undefined) {
   const list = useRef<HTMLDivElement>(null);
-  const place = useRef({ first: 0, fromEnd: 0, atEnd: true });
+  const place = useRef({ first: 0, top: 0, fromEnd: 0, atEnd: true });
   const first = entries?.[0]?.id ?? 0;
   const newest = entries?.at(-1);
   // A message you sent takes you to it, wherever you were reading.
@@ -262,14 +262,21 @@ function useItsPlace(entries: readonly Entry[] | undefined) {
     if (!isDrawn || panel == null) return;
     const scrolled = () => {
       const was = place.current;
-      was.fromEnd = panel.scrollHeight - panel.scrollTop;
-      was.atEnd = was.fromEnd - panel.clientHeight <= AT_THE_END;
+      const { scrollHeight, scrollTop, clientHeight } = panel;
+      const isUp = scrollTop < was.top;
+      was.top = scrollTop;
+      was.fromEnd = scrollHeight - scrollTop;
+      // Only going up leaves the end: what is drawn late (a task's row) moves the end away, and
+      // the scroll to where it was is heard after it.
+      was.atEnd = was.fromEnd - clientHeight <= AT_THE_END || (was.atEnd && !isUp);
     };
     const sized = new ResizeObserver(() => {
       if (place.current.atEnd) panel.scrollTop = panel.scrollHeight;
     });
     panel.addEventListener("scroll", scrolled, { passive: true });
+    // The panel, as the composer grows, and what it holds, as its rows are drawn.
     sized.observe(panel);
+    if (list.current !== null) sized.observe(list.current);
     return () => {
       panel.removeEventListener("scroll", scrolled);
       sized.disconnect();

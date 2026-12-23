@@ -211,7 +211,7 @@ function Said({
           role="status"
           variant="panel"
           headline="This chat has ended or started again"
-          body="Open Conversation to see it as it is now."
+          body="The conversation shows it as it is now."
         />
       );
     case "ended":
