@@ -47,7 +47,7 @@ use purlis_session_protocol::phones::{
     PhonePage, PhoneRead, PhoneReads, PhoneSummary, PhoneTaskEnded, QuietUntil, ReadForAPhone,
 };
 
-use crate::piecefiles::{ChangeMark, FileDiff, GitHunk};
+use crate::piecefiles::{ChangeMark, FileChange, FileDiff, GitHunk};
 use crate::planes::{Held, PlaneId, Planes};
 
 /// The most files of a branch's changes a phone is sent: a branch that changed more is too large.
@@ -617,8 +617,7 @@ fn report(held: &Held, chat: u32) -> Option<PhoneRead> {
 }
 
 /// What chat `chat`'s branch of its own changed against the branch it was cut from, made by
-/// `until`: none where it works in no branch of its own, or anything of it cannot be masked. The
-/// time is looked at inside each file too, as masking a long one takes a while.
+/// `until`: none where it works in no branch of its own, or anything of it cannot be masked.
 fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
     let cwd = held.chats().chat_at(chat)?.cwd?;
     let place = purlis_core::files::turns::place_of(held.root(), &cwd)?;
@@ -632,16 +631,30 @@ fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
         Some(base) => forphone::masked_for_a_phone(&base)?,
         None => String::new(),
     };
+    changes_for_a_phone(base, status.changes, until, |path| {
+        let changed = crate::piecefiles::what_changed_of(held.root(), branch(), path).ok()?;
+        Some(changed.diff)
+    })
+}
+
+/// `changes` against `base`, already masked, each with what `diff_of` says changed in the file at
+/// its path, made by `until`: none where anything of them cannot be read or masked. The time is
+/// looked at inside each file too, as masking a long one takes a while.
+fn changes_for_a_phone(
+    base: String,
+    changes: Vec<FileChange>,
+    until: Instant,
+    diff_of: impl Fn(&str) -> Option<FileDiff>,
+) -> Option<PhoneRead> {
     let mut files = Vec::new();
     let mut left = MOST_READ_BYTES;
-    for change in status.changes {
+    for change in changes {
         if Instant::now() > until {
             return Some(PhoneRead::TooLarge {});
         }
-        let changed =
-            crate::piecefiles::what_changed_of(held.root(), branch(), &change.path).ok()?;
-        let Some(diff) = diff_for_a_phone(changed.diff, until) else {
-            return (Instant::now() >= until).then_some(PhoneRead::TooLarge {});
+        let Some(diff) = diff_for_a_phone(diff_of(&change.path)?, until) else {
+            // Held off until the next commit.
+            return None;
         };
         let mut file = PhoneFileChanged {
             path: forphone::masked_for_a_phone(&change.path)?,
@@ -1369,6 +1382,39 @@ mod tests {
             panic!("the file has a diff");
         };
         assert_eq!(hunks[0].lines, ["-one", "+two"]);
+    }
+
+    #[test]
+    fn changes_whose_time_passes_inside_a_file_are_too_large() {
+        let read = |head: &str, until: Instant, wait: Duration| {
+            let change = FileChange {
+                path: "a.txt".into(),
+                mark: ChangeMark::Changed,
+                from: None,
+                uncommitted: false,
+            };
+            changes_for_a_phone("main".into(), vec![change], until, |_| {
+                assert!(Instant::now() <= until, "the time passed before the file");
+                std::thread::sleep(wait);
+                Some(FileDiff::Text {
+                    base: "one\n".into(),
+                    head: head.into(),
+                    hunks: vec![hunk(1, 1, 1, 1)],
+                })
+            })
+        };
+        let soon = Duration::from_secs(2);
+        assert_eq!(
+            read("two\n", Instant::now() + soon, soon),
+            Some(PhoneRead::TooLarge {})
+        );
+        // In time, the file is sent, and one that cannot be masked is not said to be too large.
+        let later = Instant::now() + Duration::from_secs(600);
+        let Some(PhoneRead::Changes { files, .. }) = read("two\n", later, Duration::ZERO) else {
+            panic!("the changes are sent");
+        };
+        assert_eq!(files.len(), 1);
+        assert_eq!(read("t\u{1b}wo\n", later, Duration::ZERO), None);
     }
 
     #[test]

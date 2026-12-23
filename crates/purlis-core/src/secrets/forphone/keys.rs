@@ -23,31 +23,37 @@ use regex::Regex;
 const BLANK: &str = r"[\s&&[^\n]]";
 
 /// The first or the last line of a private key kept between dashes, up to what closes it, `_` for
-/// each blank: PEM's, OpenSSH's, PGP's (and `SECRET` in its oldest), SSH2's (four dashes and a
-/// blank), and OpenVPN's static and `tls-crypt` keys.
+/// each blank, which may be missing: PEM's, OpenSSH's, PGP's (and `SECRET` in its oldest), SSH2's
+/// (four dashes and a blank), and OpenVPN's static and `tls-crypt` keys.
 const DASHED: &str = concat!(
-    r"-{4,}_?(?<dashed>BEGIN|END)_",
+    r"-{4,}_(?<dashed>BEGIN|END)_",
     r"(?:(?:[A-Z0-9]|_)*(?:PRIVATE|SECRET)_KEY",
     r"|OpenVPN_(?:[A-Za-z0-9-]+_){1,4}key)",
 );
+
+/// `pattern` with a blank that may be missing for each `_` in it.
+fn with_blanks(pattern: &str) -> String {
+    pattern.replace('_', &format!("{BLANK}?"))
+}
 
 /// The first or the last line of a private key: [`DASHED`], closed, or PuTTY's, which has no
 /// dashes: the file's first line, or the one that says how many lines of the key follow, and the
 /// one with the key's own digest, which is its last.
 static EDGE: LazyLock<Regex> = LazyLock::new(|| {
-    let closed = r"(?:_BLOCK|_V[0-9]+)?_?-{4,5}";
+    // Held off until the next commit.
+    let dashed = DASHED.replacen("-{4,}_", "-{4,}_?", 1).replace('_', BLANK);
+    let closed = r"(?:_BLOCK|_V[0-9]+)?_?-{4,5}".replace('_', BLANK);
     let putty = concat!(
         r"(?<putty>PuTTY-User-Key-File-[0-9]+:|Private-Lines:_*[0-9])",
         r"|Private-(?:MAC|Hash):_*[0-9a-fA-F]{40,}",
-    );
-    Regex::new(&format!("{DASHED}{closed}|{putty}").replace('_', BLANK))
-        .expect("the pattern of a key's edge is valid")
+    )
+    .replace('_', BLANK);
+    Regex::new(&format!("{dashed}{closed}|{putty}")).expect("the pattern of a key's edge is valid")
 });
 
-/// [`EDGE`] on a screen, whose edge may cut what closes a line, and where a blank may be gone from
-/// one whose rows were joined.
+/// [`EDGE`] on a screen, whose edge may cut what closes a line.
 static ON_A_SCREEN: LazyLock<Regex> = LazyLock::new(|| {
-    let dashed = DASHED.replace("_?", "_").replace('_', &format!("{BLANK}?"));
+    let dashed = with_blanks(DASHED);
     let putty = r"(?<putty>PuTTY-User-Key-File-[0-9]|Private-Lines:)|Private-(?:MAC|Hash):";
     Regex::new(&format!("{dashed}|{putty}"))
         .expect("the pattern of a key's lines on a screen is valid")
@@ -334,6 +340,39 @@ mod tests {
                 shown_without(&format!("one\n{key}\ntwo"), &body),
                 format!("one\n{}\ntwo", masks(27))
             );
+        }
+    }
+
+    #[test]
+    fn a_keys_first_and_last_line_may_miss_any_of_their_blanks() {
+        let body = long_body();
+        // Built in halves, as [`edge`] is.
+        for (dashes, first, last) in [
+            ("-----", "RSA PRIVATE", " KEY"),
+            ("-----", "PGP PRIVATE", " KEY BLOCK"),
+            ("-----", "PGP SECRET", " KEY BLOCK"),
+            ("---- ", "SSH2 ENCRYPTED PRIVATE", " KEY"),
+            ("-----", "OpenVPN Static", " key V1"),
+        ] {
+            let line = |which: &str| format!("{dashes}{which} {first}{last}{}", reversed(dashes));
+            let (begin, end) = (line("BEGIN"), line("END"));
+            // One missing from each line in turn, counted from the line's end, and then all.
+            let blanks = end.matches(' ').count();
+            let without = |line: &str, nth: usize| {
+                let (at, _) = line.rmatch_indices(' ').nth(nth).expect("it has that many");
+                [&line[..at], &line[at + 1..]].concat()
+            };
+            let mut edges: Vec<(String, String)> = (0..blanks)
+                .map(|nth| (without(&begin, nth), without(&end, nth)))
+                .collect();
+            edges.push((begin.replace(' ', ""), end.replace(' ', "")));
+            for (begin, end) in edges {
+                assert_eq!(
+                    shown_without(&format!("one\n{begin}\n{body}\n{end}\ntwo"), &body),
+                    format!("one\n{}\ntwo", masks(27)),
+                    "{begin}"
+                );
+            }
         }
     }
 

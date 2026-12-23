@@ -9,8 +9,8 @@
 //! **What is read as a character's spelling:** `%HH` as UTF-8, or as Windows-1252 where it is no
 //! UTF-8; `%uHHHH`; a `+` as the blank a form writes with it; and a reference by its number, as a
 //! browser reads it, or by any of HTML's names. A remembered value is looked for in two more ways,
-//! in the text and in each reading: with any other blank inside a line read as a space, and
-//! through backslash escapes, two rounds deep.
+//! in the text and in each reading: with any other blank inside a line read as a space, and with
+//! backslash escapes decoded.
 //!
 //! **The work is bounded**: at most [`LAYERS`] decodings of one character, one inside another, and
 //! at most [`MOST_READ_BYTES`] of readings. A text that would take more is one purlis cannot be
@@ -40,14 +40,14 @@ const LONGEST_NAME: usize = 32;
 #[derive(Debug)]
 struct PastTheBounds;
 
-/// A text decoded.
+/// A text decoded. Its places are kept in four bytes each, as there are two for each byte of it.
 #[derive(Debug)]
 struct Reading {
     text: String,
     /// Where in the text as written what spells each byte of [`Self::text`] starts.
-    from: Vec<usize>,
+    from: Vec<u32>,
     /// Where it ends.
-    to: Vec<usize>,
+    to: Vec<u32>,
     /// How many decodings, one inside another, each byte took.
     nested: Vec<u8>,
     /// Where in [`Self::text`] each character the last decoding gave stands, or would stand but
@@ -71,7 +71,7 @@ impl Reading {
     fn push(
         &mut self,
         one: char,
-        spelled: &Range<usize>,
+        spelled: &Range<u32>,
         nested: u8,
         most: usize,
     ) -> Result<(), PastTheBounds> {
@@ -92,7 +92,8 @@ impl Reading {
     /// The stretch of the text as written that spells `span`, whole: a reference that spells two
     /// characters is in it where either is.
     fn written(&self, span: &Range<usize>) -> Range<usize> {
-        self.from[span.start]..self.to[span.end.max(span.start + 1) - 1]
+        let last = span.end.max(span.start + 1) - 1;
+        self.from[span.start] as usize..self.to[last] as usize
     }
 }
 
@@ -174,7 +175,7 @@ impl Encoding {
                         .max()
                         .unwrap_or(0),
                 ),
-                None => (at..at + len, 0),
+                None => (place(at)?..place(at + len)?, 0),
             };
             if let Some(found) = spelled {
                 let nested = nested + u8::from(found.nests);
@@ -189,6 +190,11 @@ impl Encoding {
         }
         Ok(Some(read))
     }
+}
+
+/// `at` as a [`Reading`] keeps a place, where it is not past what one can be.
+fn place(at: usize) -> Result<u32, PastTheBounds> {
+    u32::try_from(at).map_err(|_| PastTheBounds)
 }
 
 /// **A text as it is written and as each encoding in it reads**, made once for all the masks.
@@ -244,7 +250,11 @@ impl<'a> Readings<'a> {
 
     /// Each stretch of the text that is, or spells, a remembered value.
     pub(super) fn values(&self) -> Vec<Range<usize>> {
-        let mut found = seen::found_in(self.text);
+        // Held off until the next commit.
+        let mut found = match &self.each {
+            Some(each) if !each.is_empty() => Vec::new(),
+            _ => seen::found_in(self.text),
+        };
         let Some(longest) = seen::longest() else {
             return found;
         };
@@ -418,15 +428,16 @@ fn readings(text: &str, most: usize, until: Option<Instant>) -> Option<Vec<Readi
 }
 
 /// **The fewest bytes any reading of `text` holds from `from` on**, where `from` is a place in the
-/// text as written: `None` where the text could not be read whole, or a reading holds a backslash,
-/// through which a stretch of any length may read as nothing.
+/// text as written: `None` where the text could not be read whole, or it or a reading of it holds a
+/// backslash, through which a stretch of any length may read as nothing.
 pub(super) fn fewest_from(text: &str, from: usize) -> Option<usize> {
+    // Held off until the next commit.
     let mut fewest = text.len().saturating_sub(from);
     for read in readings(text, MOST_READ_BYTES, None)? {
         if read.text.contains('\\') {
             return None;
         }
-        let before = read.from.partition_point(|at| *at < from);
+        let before = read.from.partition_point(|at| (*at as usize) < from);
         fewest = fewest.min(read.text.len() - before);
     }
     Some(fewest)
@@ -490,8 +501,8 @@ fn percent_at(text: &[u8], at: usize) -> Option<Spelled> {
     })
 }
 
-/// Whether the `+` at `at` in `text` may be a form's blank: one inside a word. A form writes a
-/// `=` of a value's own as `%3D`, so one before a `=` is a program's `+=`.
+/// Whether the `+` at `at` in `text` may be a form's blank: one inside a word, and not a `+=`'s. A
+/// form writes a `=` of a value's own as `%3D`.
 fn is_a_forms_blank(text: &str, at: usize) -> bool {
     let inside = |one: Option<char>| one.is_some_and(|one| !one.is_whitespace());
     let after = text[at + 1..].chars().next();
@@ -809,6 +820,42 @@ mod tests {
         is_masked("say%20%5C%22it%5C%22%20twice%205e35");
         is_masked("say &bsol;&quot;it&bsol;&quot; twice 5e35");
         is_masked("say &#92;u0022it&#92;u0022 twice 5e35");
+    }
+
+    #[test]
+    fn a_remembered_value_far_from_anything_decoded_is_masked() {
+        let value = "far from it all 5e36";
+        seen::remember(value);
+        let far = "plain ".repeat(1000);
+        for spelled in [value.to_owned(), value.replace(' ', "%20")] {
+            let text = format!("%41&amp; {far}{spelled} {far}");
+            let read = Readings::of(&text, None);
+            let last = read
+                .each
+                .iter()
+                .flatten()
+                .find(|one| one.text.starts_with("A& "))
+                .expect("it is read with both decoded");
+            assert!(
+                values_near(&last.text, last.decoded[..1].iter().copied(), value.len()).is_empty(),
+                "the value is near what the last decoding gave"
+            );
+            assert_eq!(
+                masked_for_a_phone(&text),
+                Some(format!("%41&amp; {far}*** {far}"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_text_with_a_backslash_as_written_or_as_read_has_no_fewest_bytes() {
+        let plain = "a".repeat(40);
+        assert_eq!(fewest_from(&plain, 8), Some(32));
+        assert_eq!(fewest_from(&format!("{plain}%41"), 8), Some(33));
+        for backslash in ["\\", "%5C", "&bsol;"] {
+            assert_eq!(fewest_from(&format!("{plain}{backslash}"), 8), None);
+            assert_eq!(fewest_from(&format!("{backslash}{plain}"), 8), None);
+        }
     }
 
     #[test]

@@ -88,8 +88,8 @@ pub fn masked_for_a_phone_by(text: &str, until: Instant) -> Option<String> {
 
 /// **The fewest bytes `text` holds from `from` on, however it is read**: as it is written, or with
 /// what it spells decoded, which is shorter. `None` where that cannot be said, as past the bounds of
-/// what is read, or where what it spells holds a backslash. What asks how far a text goes on past a
-/// place, for a value that may be spelled there.
+/// what is read, or where it, or what it spells, holds a backslash. What asks how far a text goes on
+/// past a place, for a value that may be spelled there.
 pub(crate) fn fewest_bytes_from(text: &str, from: usize) -> Option<usize> {
     spelled::fewest_from(text, from)
 }

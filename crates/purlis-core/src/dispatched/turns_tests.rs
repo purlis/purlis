@@ -1299,6 +1299,48 @@ fn at_level_3_a_long_spelling_of_a_value_that_runs_into_the_final_message_is_wit
 }
 
 #[test]
+fn the_text_before_a_message_is_cut_to_what_reaches_it() {
+    let mut before = "a".repeat(GATHER_MOST);
+    assert!(keep_what_reaches(&mut before, Some(20)));
+    assert_eq!(before.len(), reach(Some(20)));
+}
+
+#[test]
+fn the_text_before_a_message_does_not_reach_where_a_value_is_longer_than_is_gathered() {
+    let mut before = "a short text".to_owned();
+    assert!(keep_what_reaches(&mut before, Some(20)));
+    assert!(!keep_what_reaches(&mut before, Some(GATHER_MOST)));
+    assert!(!keep_what_reaches(&mut before, Some(usize::MAX)));
+}
+
+#[test]
+fn the_text_before_a_message_that_was_cut_and_reads_shorter_than_the_reach_does_not_reach() {
+    // 1024 bytes to a character, so all that is gathered reads as 64 of them.
+    let one = format!("&#{:0>1021};", u32::from('A'));
+    let mut cut = one.repeat(GATHER_MOST / one.len());
+    assert_eq!(cut.len(), GATHER_MOST);
+    assert!(!keep_what_reaches(&mut cut, None));
+    // One that was not cut is all there is, however short.
+    let mut whole = one.repeat(GATHER_MOST / one.len() - 1);
+    let all = whole.clone();
+    assert!(keep_what_reaches(&mut whole, None));
+    assert!(whole == all, "it was cut");
+}
+
+#[test]
+fn the_text_before_a_message_that_cannot_be_counted_is_kept_whole_and_does_not_reach_once_cut() {
+    for backslash in ["\\", "%5C"] {
+        let mut whole = format!("{backslash}{}", "a".repeat(8 * SHAPE_REACH));
+        let all = whole.clone();
+        assert!(keep_what_reaches(&mut whole, None));
+        assert!(whole == all, "it was cut: {backslash}");
+        let mut cut = format!("{backslash}{}", "a".repeat(GATHER_MOST - backslash.len()));
+        assert_eq!(cut.len(), GATHER_MOST);
+        assert!(!keep_what_reaches(&mut cut, None), "{backslash}");
+    }
+}
+
+#[test]
 fn a_text_a_hook_cut_is_withheld_where_a_value_could_run_past_its_end() {
     // Masked, so much of it goes that what is left ends where the hook cut it.
     let value = format!("{}-{}", "x".repeat(3000), "cut by the hook 5t");
