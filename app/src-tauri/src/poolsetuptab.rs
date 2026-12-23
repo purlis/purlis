@@ -1655,20 +1655,62 @@ pub async fn pool_setup_pool(name: String) -> Result<(), String> {
     }
 }
 
+/// **The setup Add a pool replaced** (#9952): the pool it was on, which stays, or what was chosen
+/// for one not made, which goes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupLeft {
+    /// The pool it was on. None where it had made none, so nothing of it is kept.
+    pub pool: Option<String>,
+    /// The name typed for a pool not made.
+    pub name: Option<String>,
+    /// The kind chosen on Where: `docker`, `cluster` or `remote-docker`.
+    pub kind: Option<String>,
+}
+
+/// The event every window hears when Add a pool replaced a setup (#9952): Pool setup's choices
+/// are one file for the machine, so another window's open setup was replaced with it.
+pub const POOL_SETUP_STARTED: &str = "pool-setup-started";
+
+/// What [`POOL_SETUP_STARTED`] says: the window Add was pressed in, and what it replaced.
+#[cfg(unix)]
+#[derive(Debug, Clone, serde::Serialize)]
+struct PoolSetupStarted {
+    window: String,
+    left: PoolSetupLeft,
+}
+
+/// The event every window hears when a pool gained its proof (#9952), so Pools are read again.
+pub const POOL_TRIED: &str = "pool-tried";
+
 /// **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
-/// left unfinished; a pool such a setup made is offered on its own row in Pools.
+/// left unfinished; a pool such a setup made is offered on its own row in Pools. Answers the
+/// setup it replaced, where anything was chosen in one, and tells every window (#9952).
 #[tauri::command]
 #[specta::specta]
-pub async fn pool_setup_add() -> Result<(), String> {
+pub async fn pool_setup_add(window: tauri::Window) -> Result<Option<PoolSetupLeft>, String> {
     #[cfg(unix)]
     {
-        crate::answer("pool_setup_add", "starting a new pool", || {
+        let left = crate::answer("pool_setup_add", "starting a new pool", || {
             purlis_core::poolsetup::start_adding(&config_root()?).map_err(|why| why.to_string())
         })
-        .await
+        .await?
+        .map(|left| PoolSetupLeft {
+            pool: left.pool,
+            name: left.name,
+            kind: left.kind.as_ref().map(word),
+        });
+        if let Some(left) = &left {
+            let started = PoolSetupStarted {
+                window: window.label().to_owned(),
+                left: left.clone(),
+            };
+            let _ = tauri::Emitter::emit(&window, POOL_SETUP_STARTED, started);
+        }
+        Ok(left)
     }
     #[cfg(not(unix))]
     {
+        let _ = window;
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
 }

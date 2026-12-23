@@ -13145,6 +13145,19 @@ export type PoolSetupKey = {
 	fingerprint: string,
 };
 
+/**
+ *  **The setup Add a pool replaced** (#9952): the pool it was on, which stays, or what was chosen
+ *  for one not made, which goes.
+ */
+export type PoolSetupLeft = {
+	/**  The pool it was on. None where it had made none, so nothing of it is kept. */
+	pool: string | null,
+	/**  The name typed for a pool not made. */
+	name: string | null,
+	/**  The kind chosen on Where: `docker`, `cluster` or `remote-docker`. */
+	kind: string | null,
+};
+
 /**  The machine of a pool on another machine, as Connect shows it (#6266). */
 export type PoolSetupMachine = {
 	route: string | null,

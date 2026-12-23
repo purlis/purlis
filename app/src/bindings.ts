@@ -4953,9 +4953,10 @@ export const commands = {
 	poolSetupPool: (name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { name })),
 	/**
 	 *  **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
-	 *  left unfinished; a pool such a setup made is offered on its own row in Pools.
+	 *  left unfinished; a pool such a setup made is offered on its own row in Pools. Answers the
+	 *  setup it replaced, where anything was chosen in one, and tells every window (#9952).
 	 */
-	poolSetupAdd: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_add")),
+	poolSetupAdd: () => typedError<PoolSetupLeft | null, string>(__TAURI_INVOKE("pool_setup_add")),
 	/**
 	 *  **The command that does what the Pool step's button would do with `adding`**: See what this
 	 *  does, from the value the button sends (Q30). It reads nothing and changes nothing.
@@ -16972,6 +16973,19 @@ export type PoolSetupForge = {
 export type PoolSetupKey = {
 	algorithm: string,
 	fingerprint: string,
+};
+
+/**
+ *  **The setup Add a pool replaced** (#9952): the pool it was on, which stays, or what was chosen
+ *  for one not made, which goes.
+ */
+export type PoolSetupLeft = {
+	/**  The pool it was on. None where it had made none, so nothing of it is kept. */
+	pool: string | null,
+	/**  The name typed for a pool not made. */
+	name: string | null,
+	/**  The kind chosen on Where: `docker`, `cluster` or `remote-docker`. */
+	kind: string | null,
 };
 
 /**  The machine of a pool on another machine, as Connect shows it (#6266). */

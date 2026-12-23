@@ -94,6 +94,31 @@ fn what_no_ref_reaches_is_not_measured() {
     );
 }
 
+/// #9952: a linked worktree's refs are its repository's, so it never adds to the measure.
+#[test]
+fn a_linked_worktree_measures_as_its_repository_does_and_adds_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().canonicalize().unwrap();
+    a_clone(&project, "app", "web", 3);
+    let workspace = project.join("workspaces/app");
+    let web = workspace.join("web");
+    git(
+        &web,
+        &["worktree", "add", "-q", "-b", "side", "../web-side"],
+    );
+    let alone = reached_bytes(&web, "web").unwrap();
+
+    let linked = reached_bytes(&workspace.join("web-side"), "web-side").unwrap();
+    let largest = largest_clone(&project, "app").unwrap().expect("a clone");
+
+    assert_eq!(linked, alone);
+    assert!(
+        (3..=4).contains(&largest.mib),
+        "measured {} MiB, not the repository's 3 once",
+        largest.mib
+    );
+}
+
 #[test]
 fn two_clones_each_under_the_limit_get_no_notice_though_together_they_are_over_it() {
     let dir = tempfile::tempdir().unwrap();

@@ -2937,17 +2937,48 @@ fn pool_of<'a>(choices: &'a Choices, kept: &[String]) -> Option<&'a str> {
 /// ([`unfinished`]), and finished from its own Open setup.
 ///
 /// Starting new forgets what this setup chose, and nothing of any pool's: each pool keeps its
-/// skips and its proof.
-pub fn start_adding(config: &Path) -> Result<(), Refused> {
+/// skips and its proof. The answer is what it forgot ([`Left`]), for the windows to say.
+pub fn start_adding(config: &Path) -> Result<Option<Left>, Refused> {
     let _locked = runners::lock(config);
     let choices = read_choices(config)?;
+    let left = left_by(&choices, &kept_pools(config)?);
     // Before the pool this setup made is forgotten, so it stays the one left unfinished.
     let first = choices.tried_from_chats.is_none();
     let choices = counted_from_chats(config, choices)?;
     if first {
         write_choices(config, choices.clone())?;
     }
-    forget_the_new_one(config, choices)
+    forget_the_new_one(config, choices)?;
+    Ok(left)
+}
+
+/// **The setup a new one replaced** (#9952): what its person had chosen, so no setup goes without
+/// a word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    /// The pool it was on, which stays, on its own row. None where it had made none, so nothing
+    /// of it is kept.
+    pub pool: Option<String>,
+    /// The name typed for a pool not made.
+    pub name: Option<String>,
+    /// The kind chosen on Where.
+    pub kind: Option<Kind>,
+}
+
+/// What a new setup would replace of `choices`, where anything was chosen.
+fn left_by(choices: &Choices, kept: &[String]) -> Option<Left> {
+    if let Some(pool) = pool_of(choices, kept) {
+        return Some(Left {
+            pool: Some(pool.to_owned()),
+            name: None,
+            kind: choices.kind,
+        });
+    }
+    (choices.name.is_some() || choices.kind.is_some()).then(|| Left {
+        pool: None,
+        name: choices.name.clone(),
+        kind: choices.kind,
+    })
 }
 
 /// **The pools whose setup is unfinished** (#9925): each pool this machine keeps that no chat
@@ -3062,7 +3093,7 @@ pub fn skip(config: &Path, pool: &str, step: StepId) -> Result<(), Refused> {
 /// **Keeps that a real chat was seen to start on pool `pool` at `at`** (#4483): what Try it ends
 /// on. Refused for a pool this machine doesn't keep.
 pub fn tried(config: &Path, pool: &str, at: u64) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
+    let locked = runners::lock(config);
     if !kept_pools(config)?.iter().any(|one| one == pool) {
         return Err(Refused::Other(format!(
             "there is no pool named {pool} on this machine"
@@ -3070,7 +3101,26 @@ pub fn tried(config: &Path, pool: &str, at: u64) -> Result<(), Refused> {
     }
     let mut choices = read_choices(config)?;
     choices.tried.insert(pool.to_owned(), at);
-    write_choices(config, choices)
+    write_choices(config, choices)?;
+    drop(locked);
+    told_of_tried();
+    Ok(())
+}
+
+/// Who is told each time a pool gains its proof ([`telling_of_tried`]).
+static TOLD_OF_TRIED: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// **Tells the window with `tell` each time a pool gains its proof** (#9952), so Pools already
+/// open stops offering Finish setup on it. Set once; a later call changes nothing.
+pub fn telling_of_tried(tell: Box<dyn Fn() + Send + Sync>) {
+    let _ = TOLD_OF_TRIED.set(tell);
+}
+
+/// A pool gained its proof, and it is written: whoever asked is told, off the pools' lock.
+fn told_of_tried() {
+    if let Some(tell) = TOLD_OF_TRIED.get() {
+        tell();
+    }
 }
 
 /// **A chat started on pool `pool` at `at`** (#9925): the same proof as Try it's ([`tried`]), so
@@ -3083,12 +3133,19 @@ pub fn chat_started_on(config: &Path, pool: &str, at: u64) -> Result<(), Refused
     if read_choices(config)?.tried.contains_key(pool) {
         return Ok(());
     }
-    let _locked = runners::lock(config);
+    let locked = runners::lock(config);
     let mut choices = counted_from_chats(config, read_choices(config)?)?;
-    if !choices.tried.contains_key(pool) && kept_pools(config)?.iter().any(|one| one == pool) {
+    let gained =
+        !choices.tried.contains_key(pool) && kept_pools(config)?.iter().any(|one| one == pool);
+    if gained {
         choices.tried.insert(pool.to_owned(), at);
     }
-    write_choices(config, choices)
+    write_choices(config, choices)?;
+    drop(locked);
+    if gained {
+        told_of_tried();
+    }
+    Ok(())
 }
 
 /// **Takes back a skip**, so the person can come back to the step.

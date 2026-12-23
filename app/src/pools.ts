@@ -21,11 +21,14 @@ import {
   type PoolProfiles as PoolProfilesAnswered,
   type PoolRemoval,
   type PoolRemoved,
+  type PoolSetupLeft,
   type PoolSetupPrefill,
   type PoolVersion,
   type PoolsShown,
   type RunnerImageOffered,
 } from "./bindings";
+import { listen, thisWindow, untilStopped } from "./here";
+import { POOL_SETUP_STARTED, POOL_TRIED } from "./poolSetupAsked";
 
 /**
  * **This machine's Docker pools, as the window holds them** (#2679): one read, shared by the
@@ -155,8 +158,26 @@ export async function rereadPools() {
   }));
 }
 
+/** Stops hearing the core's words about pools, once nothing draws them. */
+let stopHearing: (() => void) | undefined;
+
+/** Hears a pool gain its proof, from any chat's start, and Add a pool in another window (#9952).
+ *  That Add is kept to say though no Pool setup is drawn: its tab may be behind another one. */
+function hear() {
+  const stops = [
+    untilStopped(listen(POOL_TRIED, () => void rereadPools())),
+    untilStopped(
+      listen<{ window: string; left: PoolSetupLeft }>(POOL_SETUP_STARTED, ({ payload }) => {
+        if (payload.window !== thisWindow()) startedSetup({ ...payload.left, elsewhere: true });
+      }),
+    ),
+  ];
+  stopHearing = () => stops.forEach((stop) => stop());
+}
+
 function subscribe(listener: () => void) {
   if (listeners.size === 0) {
+    hear();
     held = {
       ...START,
       adding: held.adding,
@@ -169,6 +190,7 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+    if (listeners.size === 0) stopHearing?.();
   };
 }
 
@@ -226,16 +248,35 @@ export function stopAddingAPool() {
 /**
  * **Which setup the Pool setup tab draws** (#6256): a count that moves each time Add a pool…,
  * Add another pool or a pool's Open setup starts it again, so a tab already open starts from its
- * first read.
+ * first read. `left` is the setup that start replaced, where the tab has it to say (#9952).
  */
-export type SetupStart = { count: number };
+export type SetupStart = { count: number; left?: SetupLeft };
+
+/** The setup a new one replaced, and whether Add was pressed in another window (#9952). */
+export type SetupLeft = PoolSetupLeft & { elsewhere: boolean };
 
 let setupStart: SetupStart = { count: 0 };
 const startListeners = new Set<() => void>();
 
-function startedSetup() {
-  setupStart = { count: setupStart.count + 1 };
+function setStart(to: SetupStart) {
+  setupStart = to;
   for (const one of startListeners) one();
+}
+
+function startedSetup(left?: SetupLeft) {
+  setStart({ count: setupStart.count + 1, left });
+}
+
+/** Dismisses what the tab says of the setup replaced; the setup it draws goes on. */
+export function dismissSetupLeft() {
+  setStart({ count: setupStart.count });
+}
+
+/** What this window's own Add says it replaced: nothing where its pool stays, since that pool's
+ *  row in Pools offers its setup. */
+function dropped(said: Said<PoolSetupLeft | null>): SetupLeft | undefined {
+  if (said.status === "error" || said.data === null || said.data.pool !== null) return undefined;
+  return { ...said.data, elsewhere: false };
 }
 
 /** A new start, for a test or story that asked one: a tab open draws from its first read. */
@@ -256,10 +297,10 @@ export function usePoolSetupStart(): SetupStart {
 }
 
 /** **Add a pool**, in Pool setup: a new pool's setup, at its first step (#9925). A setup left
- *  unfinished is never resumed here: its pool's row in Pools offers Finish setup. */
+ *  unfinished is never resumed here: its pool's row in Pools offers Finish setup, and the tab
+ *  says one that had made no pool was dropped (#9952). */
 export async function startANewPoolSetup(): Promise<void> {
-  await caught(commands.poolSetupAdd());
-  startedSetup();
+  startedSetup(dropped(await caught(commands.poolSetupAdd())));
 }
 
 /**
@@ -283,7 +324,7 @@ export async function startPoolSetupOn(prefill: PoolSetupPrefill): Promise<strin
   const started = await caught(commands.poolSetupAdd());
   if (started.status === "error") return started.error;
   const why = await pickPoolSetupMachine(prefill);
-  startedSetup();
+  startedSetup(dropped(started));
   return why;
 }
 
