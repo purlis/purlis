@@ -21,15 +21,16 @@
 //!   as they were shown, and a list that changed since an Allow waits again. One ask per persona,
 //!   however many of its chats are refused. Its Notice (`PersonaHostsNotice.tsx`) stays and is
 //!   drawn from this same ask in the window, so one answer settles both. Not now puts it away
-//!   until the project is opened again or the list changes ([`Later`]); nothing is kept.
-//!   Where the answers kept on this machine could not be read, its row says so first, until
-//!   what waits of it is answered (#10281).
+//!   until the project is opened again, the list changes or the answers kept here are lost
+//!   ([`Later`]); nothing is kept. Where those answers could not be read, its row says so first,
+//!   until what waited of it then is answered (#10281).
 
-use super::{AnswerPath, AskSource, Offered, Shown, said_inertly};
+use super::{AnswerPath, AskSource, Offered, Shown, said_in_full, said_inertly};
 use crate::poolsignin_confirm::{Asks, PoolSignInAsk};
-use crate::sandboxing::{ExpectedItem, GrantWhat, PersonaHosts, ProjectExpects};
-use std::collections::HashMap;
-use std::sync::Mutex;
+use crate::sandboxing::{ExpectedItem, GrantWhat, PersonaHosts, PersonaLineState, ProjectExpects};
+use purlis_core::sandbox::persona::AnswersLost;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// What the expects consent's Allow says, here and on Settings › Sandbox
 /// (`ProjectExpectsNotice.tsx`).
@@ -181,28 +182,113 @@ pub fn confirmation(asked: &PoolSignInAsk, until: u32) -> Shown {
 /// as an ask): each by the digest of the list it was said to, so a list that changes asks again.
 /// Held in memory with the project, as the Notice's Not now always was: nothing is kept, and
 /// opening the project again asks again.
+///
+/// **And what waited when this machine's answers were lost** (#10281), held the same way: the
+/// loss and each part of each persona not answered since. So a line or a persona listed after it,
+/// and one answered since, is not said to be lost, and a loss takes back every Not now said
+/// before it. A project opened after a loss takes everything that waits then as lost: what is
+/// new since is not known.
 #[derive(Debug, Default)]
 pub struct Later {
     said: Mutex<HashMap<String, String>>,
+    lost: Mutex<Option<Lost>>,
+}
+
+/// One loss of answers ([`Later`]): which, and what of it is not answered since, each a persona
+/// and the digest of its hosts or of one tool line.
+#[derive(Debug)]
+struct Lost {
+    loss: AnswersLost,
+    unanswered: HashSet<(String, String)>,
+}
+
+fn locked<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Later {
     /// Not now, to `persona`'s list as it was shown, `digest`.
     pub fn say(&self, persona: &str, digest: &str) {
-        self.said
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(persona.to_owned(), digest.to_owned());
+        locked(&self.said).insert(persona.to_owned(), digest.to_owned());
     }
 
     /// Whether Not now was said to `persona`'s list as it stands, `digest`.
     pub fn holds(&self, persona: &str, digest: &str) -> bool {
-        self.said
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        locked(&self.said)
             .get(persona)
             .is_some_and(|said| said == digest)
     }
+
+    /// Takes in every persona of the project as just read: a loss not seen before, or what was
+    /// answered since the one seen. A line that only left the list stays, so that one put back
+    /// is still said to be lost. None listed (its file being written, say) says nothing.
+    fn follow(&self, personas: &[PersonaHosts]) {
+        let Some(first) = personas.first() else {
+            return;
+        };
+        let mut lost = locked(&self.lost);
+        let Some(loss) = &first.answers_lost else {
+            *lost = None;
+            return;
+        };
+        let part = |one: &PersonaHosts, digest: &str| (one.persona.clone(), digest.to_owned());
+        if let Some(seen) = lost.as_mut().filter(|seen| loss.is_still(&seen.loss)) {
+            seen.loss = loss.clone();
+            for one in personas {
+                for digest in answered(one) {
+                    seen.unanswered.remove(&part(one, digest));
+                }
+            }
+            return;
+        }
+        locked(&self.said).clear();
+        *lost = Some(Lost {
+            loss: loss.clone(),
+            unanswered: personas
+                .iter()
+                .flat_map(|one| waiting(one).map(move |digest| part(one, digest)))
+                .collect(),
+        });
+    }
+
+    /// Whether something of `one` that waits had its answer lost and none given since.
+    fn lost(&self, one: &PersonaHosts) -> bool {
+        locked(&self.lost).as_ref().is_some_and(|seen| {
+            waiting(one).any(|digest| {
+                seen.unanswered
+                    .contains(&(one.persona.clone(), digest.to_owned()))
+            })
+        })
+    }
+}
+
+/// The digest of each part of `one` that waits with no answer kept for it. Hosts that changed
+/// since their Allow were answered.
+fn waiting(one: &PersonaHosts) -> impl Iterator<Item = &str> {
+    let changed = one.hosts_digest.as_deref().filter(|_| one.waiting);
+    one.waits
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .filter(move |digest| Some(*digest) != changed)
+}
+
+/// The digest of each part of `one` the person answered as it is now: its hosts allowed, and
+/// each tool line allowed or refused.
+fn answered(one: &PersonaHosts) -> impl Iterator<Item = &str> {
+    let hosts = one
+        .hosts_digest
+        .as_deref()
+        .filter(|_| one.hosts_allowed == Some(true));
+    let lines = one.lines.iter().flatten().filter(|line| {
+        matches!(
+            line.state,
+            PersonaLineState::Allowed | PersonaLineState::Refused
+        )
+    });
+    hosts
+        .into_iter()
+        .chain(lines.map(|line| line.digest.as_str()))
 }
 
 /// The option id of a persona's Allow.
@@ -229,6 +315,7 @@ pub fn persona_allows(
     later: &Later,
     risk: &purlis_core::askrisk::Facts,
 ) -> Vec<Shown> {
+    later.follow(personas);
     personas
         .iter()
         .filter(|one| {
@@ -236,7 +323,7 @@ pub fn persona_allows(
                 && ((!hosts_locked && !one.reached.is_empty()) || !one.tools.is_empty())
                 && !later.holds(&one.persona, &one.digest)
         })
-        .map(|one| persona_allow(one, hosts_locked, risk))
+        .map(|one| persona_allow(one, hosts_locked, later.lost(one), risk))
         .collect()
 }
 
@@ -244,13 +331,14 @@ pub fn persona_allows(
 /// amended 2026-12-23): why it is asked about again, and that a refusal may be among them. Fixed
 /// words, with nothing in them from a chat or the project's file. It grants nothing.
 const EARLIER_ANSWERS_LOST: &str = "purlis could not read your earlier answers about this \
-                                    project's personas on this machine, the ones you refused \
-                                    included. ";
+                                    project's personas on this machine, any refusals included. ";
 
-/// One persona's ask ([`persona_allows`]).
+/// One persona's ask ([`persona_allows`]), opening with [`EARLIER_ANSWERS_LOST`] where `lost`.
+/// What it says is never cut: its Allow is of every host and tool it names.
 fn persona_allow(
     one: &PersonaHosts,
     hosts_locked: bool,
+    lost: bool,
     risk: &purlis_core::askrisk::Facts,
 ) -> Shown {
     let hosts: &[String] = if hosts_locked { &[] } else { &one.reached };
@@ -272,7 +360,8 @@ fn persona_allow(
     .flatten()
     .collect::<Vec<_>>()
     .join(", and ");
-    let said = if one.waiting {
+    // One reason, not two: where answers were lost, that is why it waits.
+    let said = if one.waiting && !lost {
         format!(
             "You allowed {}'s {what} on this machine and they have changed since, so no chat gets \
              them until you allow them again. Allowed, {who} {lets}.",
@@ -285,11 +374,7 @@ fn persona_allow(
             one.persona
         )
     };
-    let said = if one.answers_lost {
-        format!("{EARLIER_ANSWERS_LOST}{said}")
-    } else {
-        said
-    };
+    let why = if lost { EARLIER_ANSWERS_LOST } else { "" };
     let allow = if one.default {
         format!(
             "Allow for {} chats and chats that name no persona",
@@ -313,6 +398,7 @@ fn persona_allow(
             waits: one.waits.clone().unwrap_or_default(),
         },
     );
+    shown.says = said_in_full(&format!("{why}{said}"));
     shown.risk = hosts
         .iter()
         .find_map(|host| risk.of_host(host))
@@ -455,7 +541,7 @@ mod tests {
             hosts_held: None,
             lines: None,
             waits: Some(vec![format!("{name}-line")]),
-            answers_lost: false,
+            answers_lost: None,
         }
     }
 

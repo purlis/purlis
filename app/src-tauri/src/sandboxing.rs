@@ -555,13 +555,13 @@ pub struct PersonaHosts {
     /// these alone. `null` where nothing waits.
     #[specta(optional)]
     pub waits: Option<Vec<String>>,
-    /// **Whether something of it waits whose earlier answer here was lost** (#10281): the
-    /// answers kept on this machine could not be read, and it was not answered since. For its
-    /// row in Asks alone ([`persona_hosts_here`] says it), never sent to the window, which
-    /// reads [`SandboxState::persona_answers_unread`].
+    /// **The loss of answers kept here that the person is still to make good** (#10281), the
+    /// same for every persona of the project. For the rows in Asks alone
+    /// ([`persona_hosts_here`] says it, `asking::consents` which rows it is said on), never sent
+    /// to the window, which reads [`SandboxState::persona_answers_unread`].
     #[serde(skip)]
     #[specta(skip)]
-    pub answers_lost: bool,
+    pub answers_lost: Option<sandbox::persona::AnswersLost>,
 }
 
 /// **One tool line of a persona, as the Notice and Settings show it** (#10139).
@@ -720,36 +720,24 @@ fn persona_hosts_of(
             cautions: cautions_of(&one.tools),
             refused: Some(one.refused).filter(|refused| !refused.is_empty()),
             digest: one.digest,
-            answers_lost: false,
+            answers_lost: None,
         })
         .collect()
 }
 
 /// **Each persona's hosts and tools in the project at `root`, as Settings and its Notice read
 /// them**, and whether policy forbids persona hosts: what the asks registry lists a persona's
-/// Allow from (ADR 0121, amended 2026-11-12). Each says whether its earlier answers were lost
-/// ([`PersonaHosts::answers_lost`]).
+/// Allow from (ADR 0121, amended 2026-11-12), with [`PersonaHosts::answers_lost`].
 pub(crate) fn persona_hosts_here(root: &std::path::Path) -> (Vec<PersonaHosts>, bool) {
     let plane = sandbox::Plane::read(root);
     let locks = sandbox::policy::Locks::of(root);
     let locked = locks.forbids_persona_hosts();
     let mut personas = persona_hosts_of(root, &plane, &locks);
-    if sandbox::local::answers_to_give_again(root) {
-        for one in &mut personas {
-            one.answers_lost = unanswered_here(one);
-        }
+    let lost = sandbox::persona::answers_lost(root);
+    for one in &mut personas {
+        one.answers_lost.clone_from(&lost);
     }
     (personas, locked)
-}
-
-/// Whether something of `one` waits with no answer kept for it here: a tool line, or hosts no
-/// Allow is kept for. Hosts that changed since their Allow were answered.
-fn unanswered_here(one: &PersonaHosts) -> bool {
-    let lines = one.lines.as_deref().unwrap_or_default();
-    (one.hosts_allowed == Some(false) && !one.waiting)
-        || lines
-            .iter()
-            .any(|line| line.state == PersonaLineState::Waiting)
 }
 
 /// [`sandbox::tools::cautions`] of `tools`, `None` where there is none.

@@ -12,15 +12,15 @@ import type { Shown } from "./bindings";
 import { Inbox } from "./Inbox";
 import { expectFocusInSight, untilFocused } from "./stories.testkit";
 
-/** steward's row as the core lists it (`asking::consents`). */
+/** steward's row as the core lists it: `asking::consents` tests that it says this, word for word. */
 const LOST: Shown = {
   session: 0,
   ask: "persona-allow:steward",
   says:
     "purlis could not read your earlier answers about this project's personas on this machine, " +
-    "the ones you refused included. steward's tools wait for your Allow on this machine: until " +
-    "then chats as steward get none of them. Allowed, they run gh with token from vault devops " +
-    "as GH_TOKEN.",
+    "any refusals included. steward's tools wait for your Allow on this machine: until then " +
+    "chats as steward get none of them. Allowed, they run gh with token from vault devops as " +
+    "GH_TOKEN env.",
   options: [
     { id: "allow", label: "Allow for steward chats", allows: true },
     { id: "not-now", label: "Not now", allows: false },
@@ -60,7 +60,9 @@ export const EarlierAnswersLost: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(
-      await canvas.findByText(/^purlis could not read your earlier answers .* refused included\./),
+      await canvas.findByText(
+        /^purlis could not read your earlier answers .* any refusals included\./,
+      ),
     ).toBeVisible();
     const allow = () => canvas.getByRole("button", { name: "Allow for steward chats" });
     for (let step = 0; step < 8 && document.activeElement !== allow(); step++) {
