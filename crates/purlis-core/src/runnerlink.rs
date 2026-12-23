@@ -13,6 +13,8 @@
 //! - **A runner holds one peer** (ADR 0078, ruled 2026-10-15): the desktop that paired it, in
 //!   `<config>/peers.json` ([`PEERS_FILE`]), which chats may neither read nor write. A runner
 //!   is paired once: a second pairing is refused whichever desktop asks, and the first stays.
+//! - **A native SSH host may be paired again, as itself** ([`pair_or_again`], D-10266-9): it keeps
+//!   its device id and key, answers the desktop it is paired with, and refuses any other.
 //! - **A kept claim's runner keeps its pairing** (#2057, ruled 2026-10-28): its home is on its
 //!   pod's own volume, so a pod made again finds its device id, key and peer there, and its
 //!   first step publishes the key it keeps ([`make_at_start_in`]). Its pairing is the claim's,

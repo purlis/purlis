@@ -179,3 +179,24 @@ fn a_mark_is_refused_and_nothing_written_where_either_record_cannot_be_read() {
     assert_eq!(the_record(config.path()).as_deref(), Some(unreadable));
     assert!(pool_ran_unsandboxed(config.path(), "second"), "every pool");
 }
+
+#[test]
+fn a_chat_with_no_sandbox_on_a_native_host_marks_its_pool_and_no_other() {
+    use crate::runners::sshhost::{keep_host_locked, tests as host};
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    for name in ["box", "other"] {
+        keep_host_locked(
+            config.path(),
+            &host::a_pool(name),
+            &host::a_runner(name),
+            &host::a_desktop(),
+            &crate::runners::lock(config.path()),
+        )
+        .unwrap();
+    }
+    assert!(!pool_ran_unsandboxed(config.path(), "box"));
+    mark_pool(config.path(), "box").unwrap();
+    assert!(pool_ran_unsandboxed(config.path(), "box"));
+    assert!(!pool_ran_unsandboxed(config.path(), "other"));
+}

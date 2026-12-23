@@ -218,16 +218,19 @@ impl Driver for OnSshHost {
         )
         .map_err(|why| other(why.to_string()))?;
         let binary = installed.binary().to_owned();
+        let host = pool.route().host();
+        sandboxes(&reach, &binary)?;
+        let ours = format!("{}\n", crate::runnerlink::to_line(desktop));
+        let answered = there(&reach, &binary, "bridge --pair --or-again", Some(&ours))?;
+        let pinned = crate::runnerlink::from_line(&answered).map_err(other)?;
+        // Paired with this desktop, so no other one's add is under way there. Everything refused
+        // before `serve --install` has placed no service, and takes none back.
+        sshhost::no_pool_yet(config, pool, &pinned)?;
         let served = serves_already(&reach, asset.verified.version())?;
         let keep = || {
-            sandboxes(&reach, &binary)?;
-            let ours = format!("{}\n", crate::runnerlink::to_line(desktop));
-            let answered = there(&reach, &binary, "bridge --pair --or-again", Some(&ours))?;
-            let pinned = crate::runnerlink::from_line(&answered).map_err(other)?;
             let said = there(&reach, &binary, "serve --install", None)?;
             // The link is an SSH sign-in: each time it dropped, the host and every chat would go.
             if said.contains(crate::runnerhost::STOPS_AT_SIGN_OUT) {
-                let host = pool.route().host();
                 return Err(Refused::Other(format!(
                     "{host} stops your programs when you sign out, so your chats would end each \
                      time the link dropped, and only an administrator can change that. Ask one to \
@@ -238,23 +241,30 @@ impl Driver for OnSshHost {
                 name: pool.name().to_owned(),
                 version: asset.verified.version().to_owned(),
                 binary: binary.clone(),
-                pinned,
+                pinned: pinned.clone(),
                 paired: runners::now(),
             };
             sshhost::keep_host_locked(config, pool, &kept, desktop, &runners::lock(config))
         };
         keep().map_err(|refused| {
-            // One that was there before this call may be serving chats: it is left.
-            if served {
+            // Another add from this desktop kept the machine meanwhile: the service is its pool's.
+            if matches!(sshhost::pool_at(config, &pinned), Ok(Some(_))) {
                 return refused;
+            }
+            let why = refused.to_string();
+            let why = why.trim_end_matches('.');
+            // One that was there before this call may be serving chats: it is left, and said.
+            if served {
+                return Refused::Other(format!(
+                    "{why}. {host} already had purlis's service before this, so it was left there. \
+                     If you don't use it, run this on {host} to remove it: {binary} serve --remove"
+                ));
             }
             match there(&reach, &binary, "serve --remove", None) {
                 Ok(_) => refused,
-                Err(why) => Refused::Other(format!(
-                    "{}. purlis could not take back what it had started there either: {why}. To \
-                     remove it, run this on {}: {binary} serve --remove",
-                    refused.to_string().trim_end_matches('.'),
-                    pool.route().host()
+                Err(stays) => Refused::Other(format!(
+                    "{why}. purlis could not take back what it had started there either: {stays}. \
+                     To remove it, run this on {host}: {binary} serve --remove"
                 )),
             }
         })

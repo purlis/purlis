@@ -51,13 +51,24 @@ impl Machine {
         self.adding_where(runner, installs, purlis_linux_sandbox::MIN_ABI, "")
     }
 
+    /// [`Machine::adding`], where the pool is named `name`.
+    fn adding_as(&self, name: &str, runner: &Pinned, installs: i32) -> OnSshHost {
+        let mut driver = self.adding(runner, installs);
+        let (pool, _) = driver.adding.as_mut().unwrap();
+        *pool = HostPool::new(name, pool.route().clone(), pool.host_key().clone()).unwrap();
+        driver.pool = name.to_owned();
+        driver
+    }
+
     /// The same, where the kernel's Landlock is `abi` and `serve --install` prints `says`.
     fn adding_where(&self, runner: &Pinned, installs: i32, abi: i32, says: &str) -> OnSshHost {
         // `serve --install` leaves its unit's file whatever it exits, and `--remove` takes it away.
         let script = format!(
             "#!/bin/sh\necho \"$*\" >> {}/purlis.log\n\
              units=\"$HOME/.config/systemd/user\"\ncase \"$*\" in\n\
-             'bridge --pair --or-again') cat > /dev/null; echo '{}';;\n\
+             'bridge --pair --or-again') cat > /dev/null; \
+             if [ -e \"$HOME/of-another\" ]; then echo 'paired with another desktop' >&2; exit 1; fi; \
+             echo '{}';;\n\
              '_landlock') echo {abi};;\n\
              'serve --install') mkdir -p \"$units\"; : > \"$units/{unit}\"; echo '{says}'; \
              echo 'no user manager' >&2; exit {installs};;\n\
@@ -159,13 +170,20 @@ fn a_machine_that_keeps_no_host_adds_no_pool_and_its_service_is_taken_back() {
 fn a_machine_whose_chats_would_end_at_a_sign_out_or_never_start_adds_no_pool() {
     crate::unsteered!();
     let runner = a_desktop_named("01JB0RUNNER0000000000000000");
-    for (abi, says, why_not) in [
+    for (abi, says, why_not, last) in [
         (
             purlis_linux_sandbox::MIN_ABI,
             crate::runnerhost::STOPS_AT_SIGN_OUT,
             "enable-linger",
+            "serve --remove\n",
         ),
-        (purlis_linux_sandbox::MIN_ABI - 1, "", "Linux 6.12"),
+        // Refused before a service is placed, so none is taken back.
+        (
+            purlis_linux_sandbox::MIN_ABI - 1,
+            "",
+            "Linux 6.12",
+            "_landlock\n",
+        ),
     ] {
         let machine = Machine::new();
         let why = machine
@@ -179,7 +197,8 @@ fn a_machine_whose_chats_would_end_at_a_sign_out_or_never_start_adds_no_pool() {
                 .unwrap()
                 .is_empty()
         );
-        assert!(machine.said_to("purlis.log").ends_with("serve --remove\n"));
+        let said = machine.said_to("purlis.log");
+        assert!(said.ends_with(last), "{said}");
     }
 }
 
@@ -207,8 +226,54 @@ fn a_failed_add_leaves_the_service_that_was_there_before_it() {
     let config = machine.config.path();
     runners::forget_pool_locked(config, "box", &runners::lock(config)).unwrap();
     // Another build of the same version: it is placed over the one that is there.
-    machine.adding(&runner, 1).prepare(&desktop).unwrap_err();
+    let why = machine
+        .adding(&runner, 1)
+        .prepare(&desktop)
+        .unwrap_err()
+        .to_string();
     assert!(!machine.said_to("purlis.log").contains("serve --remove"));
+    assert!(
+        why.contains("no user manager") && why.contains("/server/1.2.3/purlis serve --remove"),
+        "it says the service is there and what removes it: {why}"
+    );
+}
+
+#[test]
+fn an_add_refused_as_another_desktops_never_touches_that_desktops_service() {
+    crate::unsteered!();
+    let machine = Machine::new();
+    std::fs::write(machine.far.path().join("of-another"), "").unwrap();
+    let why = machine
+        .adding(&a_desktop_named("01JB0RUNNER0000000000000000"), 0)
+        .prepare(&a_desktop())
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("another desktop"), "{why}");
+    let said = machine.said_to("purlis.log");
+    assert!(
+        said.contains("bridge --pair") && !said.contains("serve"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_machine_that_is_a_pool_already_keeps_its_service_when_added_under_another_name() {
+    crate::unsteered!();
+    let machine = Machine::new();
+    let (desktop, runner) = (a_desktop(), a_desktop_named("01JB0RUNNER0000000000000000"));
+    machine
+        .adding_as("first", &runner, 0)
+        .prepare(&desktop)
+        .unwrap();
+    let why = machine
+        .adding(&runner, 0)
+        .prepare(&desktop)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("already pool first"), "{why}");
+    let said = machine.said_to("purlis.log");
+    assert_eq!(said.matches("serve --install").count(), 1, "{said}");
+    assert!(!said.contains("serve --remove"), "{said}");
 }
 
 #[test]

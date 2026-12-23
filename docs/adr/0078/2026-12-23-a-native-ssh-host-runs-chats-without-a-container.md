@@ -28,9 +28,11 @@ host kept by systemd (RR-15), the pairing and the bridge (§2, §3). Nothing put
    *Decided in implementation, to be confirmed* (D-10266-3).
 6. **One host serves every chat of the pool**, so a chat that ends leaves it, and the pool keeps one
    runner, called by the pool's name. *Decided in implementation, to be confirmed* (D-10266-4).
-7. **An add that fails takes back only what it placed.** The host's service is removed, unless
-   the machine kept a service of that version before this add: that one may be serving chats and is
-   left. The pairing stays in both cases, and the same desktop can add the machine again.
+7. **An add that fails takes back only what it placed.** The host's service is removed only where
+   this add placed it. One refused earlier, because the machine is another desktop's say, touches no
+   service. Where the machine kept a service of that version before this add, that one may be
+   serving chats: it is left, and the refusal says so and what removes it. The pairing stays in
+   each case, and the same desktop can add the machine again.
    *Decided in implementation, to be confirmed* (D-10266-5).
 8. **Linux only so far.** A Mac is refused as it is added: it has neither systemd nor the Linux
    sandbox. *Decided in implementation, to be confirmed* (D-10266-6).

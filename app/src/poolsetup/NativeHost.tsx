@@ -151,11 +151,19 @@ export function NativeHost({
   return (
     <>
       <Heading first={!met}>Which machine?</Heading>
-      <TextField label="Pool name" value={name} onChange={setName} placeholder="build-box" />
+      {/* Read-only while the key is read, so the key shown next is the typed address's. */}
+      <TextField
+        label="Pool name"
+        value={name}
+        onChange={setName}
+        isReadOnly={now.at === "meeting"}
+        placeholder="build-box"
+      />
       <TextField
         label="The machine's address"
         value={address}
         onChange={setAddress}
+        isReadOnly={now.at === "meeting"}
         placeholder="you@build-box"
         help="A name from your SSH settings, or a user and an address. purlis signs in the way ssh does."
       />

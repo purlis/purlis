@@ -12,7 +12,8 @@
 //! ["<64 lower-case hex>", …]}`, `0600`, only those of runners this machine still keeps: a mark
 //! is let go of only once its runner is (#3702). A cluster runner has no container: it is kept
 //! as the SHA-256 of its claim's uid, in the same form ([`cluster_runner_id`], #4071), so a claim
-//! made again is a new runner.
+//! made again is a new runner. A native SSH host has none either: it is kept as the SHA-256 of its
+//! device id, which it keeps when it is added again, as it keeps what the chat could change (#10266).
 //!
 //! **It fails closed**: a file that cannot be read safely, or is not as this module writes it,
 //! counts every runner as one a chat ran on without the sandbox.
@@ -148,7 +149,13 @@ fn cluster_runner_id(claim_uid: &str) -> String {
     crate::runnerlink::hex_of(&sha2::Sha256::digest(claim_uid.as_bytes()))
 }
 
-/// The pool and id of every runner kept in `config_root`, of either kind, or why they cannot be
+/// What a native SSH host is kept as here: the SHA-256 of its device id, in hex (#10266).
+fn native_host_id(device: &str) -> String {
+    use sha2::Digest as _;
+    crate::runnerlink::hex_of(&sha2::Sha256::digest(device.as_bytes()))
+}
+
+/// The pool and id of every runner kept in `config_root`, of any kind, or why they cannot be
 /// read.
 fn kept_runners(config_root: &Path) -> Result<Vec<(String, String)>, String> {
     let said = |why: crate::runners::Refused| {
@@ -157,6 +164,7 @@ fn kept_runners(config_root: &Path) -> Result<Vec<(String, String)>, String> {
     let docker = crate::runners::read(config_root).map_err(said)?;
     let mut cluster = crate::runners::cluster_runners(config_root).map_err(said)?;
     cluster.extend(crate::runners::fresh_runners(config_root).map_err(said)?);
+    let native = crate::runners::host_runners(config_root).map_err(said)?;
     Ok(docker
         .iter()
         .map(|runner| {
@@ -169,6 +177,11 @@ fn kept_runners(config_root: &Path) -> Result<Vec<(String, String)>, String> {
             cluster
                 .iter()
                 .map(|kept| (kept.name.clone(), cluster_runner_id(&kept.claimed.uid))),
+        )
+        .chain(
+            native
+                .iter()
+                .map(|kept| (kept.name.clone(), native_host_id(&kept.pinned.device))),
         )
         .collect())
 }

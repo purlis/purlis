@@ -19,7 +19,7 @@ use std::path::Path;
 
 use purlis_session_protocol::hostlink::Pinned;
 
-use super::{Locked, Refused, load, same_device, same_pin, usable_pool_name, write};
+use super::{Held, Locked, Refused, load, same_device, same_pin, usable_pool_name, write};
 use crate::sshroute::{HostKey, Route};
 
 /// The kind of a native SSH host, in its pool's row and its runner's.
@@ -145,15 +145,8 @@ pub fn keep_host_locked(
             pool.route().host()
         )));
     }
-    if let Some((other, _)) = held.pins().find(|(_, pinned)| {
-        same_pin(pinned, answered)
-            || same_device(&pinned.device, &answered.device)
-            || pinned.key == answered.key
-    }) {
-        return Err(Refused::Other(format!(
-            "{} is already pool {other}, so purlis did not add it again",
-            pool.route().host()
-        )));
+    if let Some(other) = held_at(&held, answered) {
+        return Err(already(pool, &other));
     }
     if let Err(why) = crate::poolcode::forget_locked(config_root, name, locked) {
         tracing::warn!("purlis: an earlier pool {name}'s code settings are kept: {why}");
@@ -161,6 +154,37 @@ pub fn keep_host_locked(
     held.hosts.push(pool.clone());
     held.host_runners.push(kept.clone());
     write(config_root, &held)
+}
+
+/// The pool or runner kept whose machine answers as `answered`, by its name.
+pub fn pool_at(config_root: &Path, answered: &Pinned) -> Result<Option<String>, Refused> {
+    Ok(held_at(&load(config_root)?, answered))
+}
+
+/// Whether the machine that answers as `answered` is a pool here already, said as the refusal to
+/// add it as `pool`.
+pub fn no_pool_yet(config_root: &Path, pool: &HostPool, answered: &Pinned) -> Result<(), Refused> {
+    match pool_at(config_root, answered)? {
+        Some(other) => Err(already(pool, &other)),
+        None => Ok(()),
+    }
+}
+
+fn held_at(held: &Held, answered: &Pinned) -> Option<String> {
+    held.pins()
+        .find(|(_, pinned)| {
+            same_pin(pinned, answered)
+                || same_device(&pinned.device, &answered.device)
+                || pinned.key == answered.key
+        })
+        .map(|(name, _)| name.to_owned())
+}
+
+fn already(pool: &HostPool, other: &str) -> Refused {
+    Refused::Other(format!(
+        "{} is already pool {other}, so purlis did not add it again",
+        pool.route().host()
+    ))
 }
 
 /// Whether a pool or runner named `name` is kept, said as a refusal.

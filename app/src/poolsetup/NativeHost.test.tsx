@@ -52,6 +52,15 @@ describe("a Linux machine without Docker, added in Pool setup (#10266)", () => {
     expect(sent("add_native_host")).toEqual([]);
   });
 
+  it("keeps the address as it was asked about while its key is read", async () => {
+    core({ native_host_key: () => new Promise(() => undefined) });
+    render(<NativeHost />);
+    await connect();
+    const address = screen.getByRole("textbox", { name: "The machine's address" });
+    await userEvent.type(address, "0");
+    expect(address).toHaveValue("ada@build-box:2222");
+  });
+
   it("adds it with the key that was shown, and offers a chat there", async () => {
     const { sent } = core();
     const start = vi.fn();
