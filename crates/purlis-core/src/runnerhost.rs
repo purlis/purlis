@@ -46,6 +46,8 @@ use std::path::{Path, PathBuf};
 
 use crate::loginitem::{self, Os, Runs};
 
+pub mod chatunit;
+
 /// The hidden flag a service manager starts the host with: `purlis serve --as-a-service`.
 pub const AS_A_SERVICE: &str = "--as-a-service";
 
