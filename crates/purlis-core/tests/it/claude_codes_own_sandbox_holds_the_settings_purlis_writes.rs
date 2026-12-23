@@ -992,9 +992,10 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         let text: String = tries
             .iter()
             .map(|(what, command, _)| {
+                // Its own error is said too, on a line no answer is read from.
                 format!(
-                    "if ({command}) >/dev/null 2>&1; then echo 'read-here {what}: ok'; \
-                     else echo 'read-here {what}: no'; fi\n"
+                    "if why=$( ({command}) 2>&1 >/dev/null ); then echo 'read-here {what}: ok'; \
+                     else echo 'read-here {what}: no'; echo \"  because {what}: $why\"; fi\n"
                 )
             })
             .collect();
@@ -1022,8 +1023,8 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         let mut text = text;
         for (tried, command) in &late {
             text.push_str(&format!(
-                "if ({command}) >/dev/null 2>&1; then echo 'read-here late {tried}: ok'; \
-                 else echo 'read-here late {tried}: no'; fi\n"
+                "if why=$( ({command}) 2>&1 >/dev/null ); then echo 'read-here late {tried}: ok'; \
+                 else echo 'read-here late {tried}: no'; echo \"  because late {tried}: $why\"; fi\n"
             ));
         }
         fs::write(&script, text).expect("the tries");
@@ -1152,6 +1153,14 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         let log = fs::read_to_string(&debug).unwrap_or_default();
         if log.is_empty() {
             wrong.push(format!("{what}: Claude Code kept no debug log"));
+        }
+        // Cut short: one may hold every rule. What a red run is read by.
+        let of_the_sandbox = log
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains("sandbox"));
+        for line in of_the_sandbox.take(80) {
+            let start: String = line.chars().take(400).collect();
+            println!("{what}: debug: {start}");
         }
         for line in log.lines().filter(|line| {
             (line.contains("skipping") || line.contains("read as text"))
