@@ -150,15 +150,15 @@ impl Drawn {
         self.moved = Some((first, now));
     }
 
-    /// When the screen is looked at, where the last one was sent at `sent`: none while there is
-    /// nothing new in it.
-    fn due(&self, sent: Option<Instant>) -> Option<Instant> {
+    /// When the screen is looked at, where it is `now` and the last one was sent at `sent`: none
+    /// while there is nothing new in it.
+    fn due(&self, now: Instant, sent: Option<Instant>) -> Option<Instant> {
         if !self.whole || self.engine.is_none() {
             return None;
         }
         // A value learned is masked at once.
         if self.learned {
-            return Some(Instant::now());
+            return Some(now);
         }
         let (first, last) = self.moved?;
         let due = (last + QUIET_FOR).min(first + AT_THE_LATEST);
@@ -266,7 +266,7 @@ impl Following {
                 return Woke::Stopped;
             }
             let now = Instant::now();
-            let due = drawn.due(sent);
+            let due = drawn.due(now, sent);
             if due.is_some_and(|due| due <= now) {
                 return drawn.grid(history).map_or(Woke::Nothing, Woke::Grid);
             }
