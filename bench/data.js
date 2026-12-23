@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797984833916,
+  "lastUpdate": 1797984933407,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84252,6 +84252,48 @@ window.BENCHMARK_DATA = {
             "value": 101.373986,
             "unit": "ms",
             "extra": "median of 5 runs: 100.923, 101.271, 101.374, 101.453, 102.357 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d11d549068ed61a9f8c8429c8ca934388dbe6b8c",
+          "message": "A phone sees a chat's terminal as masked text; a conversation is one channel (#9918) (#10283)\n\n* ADR 0139 (proposed): the conversation is one channel, and the phone's terminal in two steps (#9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAF4EM66BCMPASZ6HRQXXP84\nPurlis-Persona: steward\n\n* ADR 0139 accepted: the masked screen is built now, typing waits for a new ruling (#9918)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAFXYBVWSJ4J00KACM0X1W7V\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T23:20:32Z",
+          "tree_id": "1faf2659b79bfba2b3143697583efaad10921cf4",
+          "url": "https://github.com/purlis/purlis/commit/d11d549068ed61a9f8c8429c8ca934388dbe6b8c"
+        },
+        "date": 1797984914775,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3687165,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.334, 0.352, 0.369, 0.375, 0.391 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2843335,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.195, 16.257, 16.284, 16.387, 16.575 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.62369850000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.881, 101.324, 101.624, 101.679, 102.240 ms"
           }
         ]
       }
