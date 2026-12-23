@@ -763,7 +763,7 @@ fn repaired(state: &Path) -> Result<(), String> {
 fn remove(state: &Path, id: &str) {
     #[cfg(unix)]
     if let Ok(at) = super::at::folder(&state.join(DIR)) {
-        let _ = super::at::remove_file_in(&at, &format!("{id}.json"));
+        let _ = super::at::remove_file_in(&at, format!("{id}.json"));
     }
     #[cfg(not(unix))]
     let _ = (state, id);
