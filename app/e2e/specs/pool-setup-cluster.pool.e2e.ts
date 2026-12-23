@@ -108,6 +108,9 @@ async function type(name: string, value: string): Promise<void> {
 
 /** Settings › Pools' switch of the one cluster pool kept here, by its role and its label. */
 const MY_OWN = '//*[@role="switch"][ancestor::label[normalize-space()="This is my own"]]';
+/** The tab named Settings of the pool shown in Settings › Pools, where that switch stands. */
+const POOL_SETTINGS =
+  '//*[contains(@class,"pool-detail")]//*[@role="tab"][normalize-space()="Settings"]';
 /** Whether This is my own says on. */
 async function myOwnIsOn(): Promise<boolean> {
   const control = await $(MY_OWN);
@@ -122,6 +125,12 @@ async function myOwnIsOn(): Promise<boolean> {
  * pools are read again; Space is the switch's own.
  */
 async function markAsMyOwn(): Promise<void> {
+  await $(POOL_SETTINGS)
+    .waitForClickable({ timeout: 60_000 })
+    .catch(async () => {
+      throw new Error(`no pool shown in Settings › Pools: ${await settingsSay()}`);
+    });
+  await $(POOL_SETTINGS).click();
   await $(MY_OWN)
     .waitForExist({ timeout: 60_000 })
     .catch(async () => {
@@ -198,7 +207,7 @@ async function settingsSay(): Promise<string> {
     const keys = active
       ? `${active.tagName.toLowerCase()}[role=${active.getAttribute("role") ?? ""}] ${(active.textContent ?? "").slice(0, 40)}`
       : "nothing";
-    const row = document.querySelector(".pools-about")?.textContent?.replace(/\s+/g, " ");
+    const row = document.querySelector(".pool-detail")?.textContent?.replace(/\s+/g, " ");
     return `the tab in front is ${front?.textContent ?? "none"}, the keys go to ${keys}; ${row ? `its row says ${row.slice(0, 300)}` : "no cluster pool's row is on screen"}`;
   }, TABS);
   return `${shown}; the core keeps ${kept}`;

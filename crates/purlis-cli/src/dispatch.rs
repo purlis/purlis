@@ -536,6 +536,24 @@ pub fn send(
                 "{SAYS} started '{name}'{who} (chat {chat}), {works}.{note}\n{waited}"
             ))
         }
+        // Let through, and still being started (#10245): said as that, never as started.
+        Ok(Answer::Starting {
+            chat,
+            name,
+            persona,
+        }) => {
+            let said = still_starting(chat, persona.as_deref(), &name);
+            let Some(within) = waits else {
+                return Ok(said);
+            };
+            // Its start goes on whatever the wait says, as for one that has started.
+            let waited = wait(chat, Some(within)).unwrap_or_else(|failed| {
+                failed
+                    .refused()
+                    .unwrap_or_else(|internal| internal.to_string())
+            });
+            Ok(format!("{said}\n{waited}"))
+        }
         // Held, not refused: the dispatch is accepted and waits on the person, so this is not
         // a failure and is not said as one.
         // Held because this chat runs on a pool, whatever the persona (#4148).
@@ -723,6 +741,20 @@ fn held_on_a_pool(pool: &str, task: &str) -> String {
          they refuse it, this chat is told on its next turn. Carry on with other work, and do \
          not dispatch it again.",
         one(pool),
+        one(task)
+    )
+}
+
+/// What a chat is told where its task was let through and its start takes longer than this command
+/// waits (#10245): its number, that it has not started yet, and that the rest is told to it.
+fn still_starting(chat: u32, persona: Option<&str>, task: &str) -> String {
+    let one = purlis_core::personas::one_line;
+    let who = persona.map_or_else(String::new, |persona| format!(" as {}", one(persona)));
+    format!(
+        "{SAYS} '{}'{who} is being started (chat {chat}), and has not started yet. This chat is \
+         told each stage, and then that it started or why it did not, as context on later turns; \
+         `purlis dispatch list` says where it has got to. Its report reaches this chat as any \
+         task's does. Carry on with other work, and do not dispatch it again.",
         one(task)
     )
 }
@@ -921,6 +953,7 @@ pub fn report(outcome: &str, text: &str, changed: Option<&str>) -> Result<String
             | Answer::PoolStandings(_)
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
+            | Answer::Starting { .. }
             | Answer::NeedsGrant { .. }
             | Answer::HeldToMove { .. }
             | Answer::HeldForTheSandbox { .. }

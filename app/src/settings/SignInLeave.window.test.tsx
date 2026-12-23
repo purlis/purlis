@@ -122,6 +122,7 @@ async function signingIn(asked: Parameters<typeof settled>[0]) {
 /** Under Settings at You: starts work's sign-in on builds. */
 async function signIn() {
   await userEvent.click(within(covering()).getByRole("button", { name: "Pools" }));
+  await userEvent.click(await within(covering()).findByRole("tab", { name: "Profiles" }));
   await userEvent.click(
     await within(covering()).findByRole("button", { name: "Sign in: work on pool builds" }),
   );
