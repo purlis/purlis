@@ -411,7 +411,7 @@ fn a_claude_code_chat_on_a_runner_unpacks_a_crate_that_ships_editor_settings() {
         fs::create_dir_all(caches.join(folder)).expect("a cache folder");
     }
     let profile =
-        sandbox::claude_wrap::profile(wrap, &root, &tmp, &[4040], None).expect("a profile");
+        sandbox::claude_wrap::profile(wrap, &root, &tmp, &[4040], None, None).expect("a profile");
     let unpacks = |into: &Path| {
         tries(&format!(
             "mkdir -p '{into}' && tar -xzf '{}' -C '{into}' && \

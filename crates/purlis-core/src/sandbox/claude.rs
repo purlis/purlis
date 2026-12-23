@@ -1043,13 +1043,13 @@ pub fn either_case(name: &str) -> String {
     out
 }
 
-/// **Globs for the names in the folder `dir`, a glob itself, other than `name`**, which is in lower case:
+/// **Globs for the names in the folder `dir`, a glob itself, other than `name`**, in either case:
 /// for each letter of `name`, the name that stops before it and the names that differ from it
 /// there first, and then the names that go on past its end. A glob can state no exception, so the
 /// names around one are what is written. The last is for any name holding a character past `~`,
 /// which `name`, a name purlis made, never does; one holding a control character is in none. `name` is
-/// of digits, `.` and hex digits, and no character beside one of those is left out of every class
-/// ([`any_but`]).
+/// of digits, `.` and hex digits: a class leaves out more than its own character where that is a `Z`, whose
+/// neighbours end no range ([`any_but`]).
 fn every_name_but(dir: &str, name: &str) -> Vec<String> {
     let mut out = Vec::with_capacity(2 * name.len() + 2);
     let mut head = String::new();
@@ -1061,24 +1061,17 @@ fn every_name_but(dir: &str, name: &str) -> Vec<String> {
         head.push_str(&either_case(c.encode_utf8(&mut [0; 4])));
     }
     out.push(format!("{dir}/{head}{}*", any_but('/')));
-    // macOS reads a class by bytes: this one is DEL and the bytes of any character past ASCII, and no
-    // byte of a name purlis made.
-    out.push(format!("{dir}/*[\u{7f}\u{80}-\u{ffff}]*"));
+    out.push(format!("{dir}/*[\u{7f}-\u{ffff}]*"));
     out
 }
 
-/// A glob's class of the characters from a space to `~`, but `not`, a character in lower case, and `/`.
-///
-/// **No range ends on a capital.** macOS's profile compiler lowercases a regex, the ends of a range too,
-/// and turns one that comes out backwards round: `C-a` is `a-c`, which holds the `b` it was to leave out,
-/// and shut a chat's own folder. So a capital is left out of no class, and a matcher that minds case, as
-/// the Edit tool's does, refuses the chat's folder where it is spelled in capitals. Claude Code
+/// A glob's class of the characters from a space to `~`, but `not` in either case and `/`. Claude Code
 /// writes a backslash before each of `.^$+{}()|\` in a glob, in a class too, so none of those, and
 /// no bracket, wildcard or hyphen, ever ends a range: a range that would end on one stops short of
 /// it. `.` and `-` stand on their own.
 fn any_but(not: char) -> String {
     let ends = |c: char| !".^$+{}()|\\[]*?-!\"".contains(c);
-    let left_out = |c: char| c == '/' || c == not;
+    let left_out = |c: char| c == '/' || c.eq_ignore_ascii_case(&not);
     let all: Vec<char> = (' '..='~').collect();
     let mut class = String::from("[");
     if !left_out('.') {
