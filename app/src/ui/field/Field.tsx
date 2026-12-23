@@ -946,14 +946,13 @@ function linesLaidOut(element: HTMLTextAreaElement): number {
   if (!(line > 0)) return 0;
   const { style } = element;
   const { transition, blockSize } = style;
-  const box = element.parentElement;
-  const least = box?.style.minBlockSize ?? "";
-  if (box !== null) box.style.minBlockSize = `${box.getBoundingClientRect().height}px`;
+  const around = element.parentElement;
+  around?.style.setProperty("min-block-size", `${around.getBoundingClientRect().height}px`);
   style.transition = "none";
   style.blockSize = "0px";
   const height = element.scrollHeight;
   style.blockSize = blockSize;
-  if (box !== null) box.style.minBlockSize = least;
+  around?.style.removeProperty("min-block-size");
   void element.offsetHeight;
   style.transition = transition;
   return height > 0 ? Math.round(height / line) : 0;

@@ -268,6 +268,34 @@ describe("a finished chat's row in the Inbox", () => {
     await waitFor(() => expect(rows()[0]).toMatch(/The footer links are fixed/));
   });
 
+  it("reads the top row first, whichever is told to be in sight first", async () => {
+    const told: (() => void)[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private readonly tell: IntersectionObserverCallback) {}
+        observe() {
+          const entry = { isIntersecting: true } as IntersectionObserverEntry;
+          told.push(() => this.tell([entry], this as unknown as IntersectionObserver));
+        }
+        disconnect() {}
+      },
+    );
+    try {
+      const [one, two] = SHOWN.snapshot.chats;
+      const conversation = vi.fn<Home["conversation"]>(() => new Promise(() => undefined));
+      inbox(
+        finished({ chat: one.chat, at: NOW - 9 }, { chat: two.chat, at: NOW - 60 }),
+        conversation,
+      );
+      act(() => [...told].reverse().forEach((tell) => tell()));
+      await waitFor(() => expect(conversation).toHaveBeenCalledTimes(1));
+      expect(conversation).toHaveBeenCalledWith(one.chat);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("lists every row at once, and reads one chat at a time and each once", async () => {
     const [one, two] = SHOWN.snapshot.chats;
     const waits: ((read: Read<Conversation>) => void)[] = [];

@@ -117,7 +117,9 @@ export function useLastSaid(
     sight: useCallback((chat, isIn) => {
       if (isIn) inSight.current.add(chat);
       else inSight.current.delete(chat);
-      if (isIn) next.current();
+      // Rows come into sight together, told one by one: all are heard first, so the top one is read
+      // first.
+      if (isIn) setTimeout(() => next.current());
     }, []),
   };
 }
