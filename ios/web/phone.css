@@ -2,10 +2,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 /* The phone's layout (#9910): places and sizes only, on the window's own tokens. The root's
-   font size is what every size in the window's stylesheet scales by: 14px there, 17px here,
-   the size iOS sets body text in. */
+   font size is what every size in the window's stylesheet scales by: 14px there, and here the
+   size that draws the body role (13 at the window's 14) in 17px, iOS's body text
+   (`docs/phone-app-design.md`, "Type sizes, and larger text"). */
 :root {
-  font-size: 17px;
+  font-size: calc(17px * 14 / 13);
   -webkit-text-size-adjust: 100%;
 }
 

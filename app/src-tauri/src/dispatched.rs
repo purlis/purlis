@@ -145,6 +145,9 @@ pub struct Tasks {
     /// The project's running dispatch records, read again only once the store has changed
     /// (#3932): what a turn's roster finds tasks orphaned by a restart in.
     running: Mutex<purlis_core::dispatchrecord::Running>,
+    /// Held while the turn record is brought up to the asks that wait now, by one teller at a
+    /// time (`crate::turnfeed::asks_waiting`).
+    feeding_asks: Mutex<()>,
     /// Whether a reported task's end runs on the clock in a test ([`Tasks::on_the_clock`]).
     #[cfg(test)]
     clocked: std::sync::atomic::AtomicBool,
@@ -178,6 +181,11 @@ pub const MOST_WAITS_A_CHAT: usize = 16;
 impl Tasks {
     pub fn ledger(&self) -> MutexGuard<'_, Ledger> {
         self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What one teller at a time brings the turn record up to the asks under.
+    pub(crate) fn feeding_asks(&self) -> &Mutex<()> {
+        &self.feeding_asks
     }
 
     fn changed(&self) {
@@ -646,7 +654,7 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         // What the person said to the chat that asks (#1496), and to no other: the chat is
         // the one whose token the line carried. Read, and kept until it says it has it.
         What::FromThePerson => task(Answered::FromThePerson {
-            said: held.tasks().ledger().talk.read_from_person(asker),
+            said: crate::turnfeed::read_from_person(held, asker),
         }),
         // Its turn has those: by the number of the question each is about, never by how
         // many, so what the person said since it read its list stays for the next turn.
@@ -2734,6 +2742,8 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
     };
     let until = Instant::now() + Duration::from_secs(u64::from(dispatched::wait_secs(within_secs)));
     let mut parked = None;
+    // When this wait last saw the task being started, and by what name (#10245).
+    let mut was_starting: Option<(Instant, String)> = None;
     loop {
         let Some(held) = held.upgrade() else {
             return no("this project has been closed".to_owned());
@@ -2743,6 +2753,10 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
         deliver_queued(&held, asked.chat, None);
         deliver_queued(&held, of, None);
         let tasks = Arc::clone(held.tasks_shared());
+        // Read before the task is looked for: one that starts in between is found there.
+        if let Some(starting) = its_starting_task(&held, asked.chat, of) {
+            was_starting = Some((Instant::now(), starting.name));
+        }
         let (from, name) = match owned(&held, asked.chat, of) {
             Ok(owned) => owned,
             // Its tab was closed: the chat that asked is told how it ended, not that the
@@ -2751,6 +2765,36 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
                 let ledger = tasks.ledger();
                 let Some(gone) = ledger.gone(asked.chat, of) else {
                     drop(ledger);
+                    // **Still being started, or just now over** (#10245): waited on as a task that
+                    // works is. Its chat opens, or its end is told, a moment after it is no
+                    // longer starting.
+                    if let Some((seen, name)) = &was_starting
+                        && seen.elapsed() < ITS_END_IS_TOLD_WITHIN
+                    {
+                        if parked.is_none() {
+                            match tasks.park(asked.chat) {
+                                Ok(place) => parked = Some(place),
+                                Err(why) => return no(why),
+                            }
+                        }
+                        if held.hooks().asker_gone(connection) || Instant::now() >= until {
+                            return task(Answered::Waited {
+                                of,
+                                name: name.clone(),
+                                what: Waited::Running {
+                                    state: being_started(asked.chat, name),
+                                },
+                            });
+                        }
+                        // Only the ledger is kept while this sleeps, as below.
+                        drop(held);
+                        let left = until.saturating_duration_since(Instant::now());
+                        let _ = tasks
+                            .moved
+                            .wait_timeout(tasks.ledger(), left.min(A_WAIT_LOOKS_EVERY))
+                            .unwrap_or_else(PoisonError::into_inner);
+                        continue;
+                    }
                     // One a launch could not start again is still this chat's task (#1497):
                     // it is told where it stands, at once, and not that the task is not its
                     // own. Its report comes if the person ends it.
@@ -2985,6 +3029,28 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
 /// What a task whose start is under way is said to be doing (#8371).
 const BEING_STARTED: &str = "being started";
 
+/// How long after a task was last seen starting a wait on it still looks for what became of it:
+/// its start's end is told a moment after its slot is let go (#10245).
+const ITS_END_IS_TOLD_WITHIN: Duration = Duration::from_secs(10);
+
+/// What chat `asker`'s task `name` whose start is under way is said to be doing, with the stage
+/// its start has reached where the chat is told them (#10245, `crate::startnotes`).
+fn being_started(asker: u32, name: &str) -> String {
+    match crate::startnotes::stage_of(None, asker, name) {
+        Some(stage) => format!("{BEING_STARTED}: {stage}"),
+        None => BEING_STARTED.to_owned(),
+    }
+}
+
+/// Chat `asker`'s own task numbered `of`, while its start is under way. Never one the person
+/// asked for from its tab.
+fn its_starting_task(held: &Held, asker: u32, of: u32) -> Option<crate::chats::StartingTask> {
+    held.chats()
+        .starting_tasks_of(asker)
+        .into_iter()
+        .find(|starting| starting.number == of && !starting.by_person)
+}
+
 /// **The rows of chat `asker`'s tasks whose start is under way** (#8371): each under the
 /// number its start was dealt, with the name it was reserved under. A cancel of one is
 /// carried out as soon as its chat has started.
@@ -2994,14 +3060,14 @@ fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
         .into_iter()
         .map(|starting| Row {
             chat: starting.number,
-            name: starting.name,
-            persona: starting.persona,
-            place: Place::PlaneRoot.word().to_owned(),
             state: if held.tasks().cancelled_once_started(starting.number) {
                 format!("{BEING_STARTED}, cancelled once it has")
             } else {
-                BEING_STARTED.to_owned()
+                being_started(asker, &starting.name)
             },
+            name: starting.name,
+            persona: starting.persona,
+            place: Place::PlaneRoot.word().to_owned(),
             age_secs: None,
             by_person: starting.by_person,
             branch: None,
@@ -3259,6 +3325,7 @@ const CANCELLED_BEFORE_IT_STARTED: &str =
 /// (#8371) is carried out now.
 pub fn started(held: &Held, task: u32) {
     held.tasks().ledger().started(task, SystemTime::now());
+    crate::turnfeed::task_started(held, task);
     let cancelled = held
         .tasks()
         .cancel_once_started
@@ -3406,6 +3473,7 @@ pub fn reported(
     report: purlis_core::handback::Handback,
     file: Option<std::path::PathBuf>,
 ) {
+    crate::turnfeed::task_reported(held, task, asker, &report);
     held.tasks().ledger().reported(task, asker, report, file);
     held.tasks().changed();
 }
@@ -3572,20 +3640,21 @@ pub fn from_a_phone(
                 .to_owned(),
         };
     }
-    let number = held.tasks().ledger().from_a_phone(chat, text);
+    // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.
+    let (number, sent) = crate::turnfeed::from_a_phone(held, chat, text);
     tell_the_chat(held, chat);
     let until = std::time::Instant::now() + HANDED_WITHIN;
     // Done only where the chat's hook read it: one no longer kept for another reason (its line
     // not taken, its chat closed) was never handed over.
     let came_to = loop {
-        if let Some(came_to) = held.tasks().ledger().phone_message_looked_at(chat, number) {
+        // Out of time, it is taken back under the hold the hook hands it under: the chat has it,
+        // it never will, or the line typed for it is still to start its turn, which then hands
+        // it over.
+        let out_of_time = std::time::Instant::now() >= until;
+        if let Some(came_to) =
+            crate::turnfeed::phone_message_came_to(held, chat, number, sent.as_ref(), out_of_time)
+        {
             break came_to;
-        }
-        if std::time::Instant::now() >= until {
-            // Taken back under the hold the hook hands it under: the chat has it, it never
-            // will, or the line typed for it is still to start its turn, which then hands it
-            // over.
-            break held.tasks().ledger().phone_message_taken_back(chat, number);
         }
         std::thread::sleep(HANDED_LOOKED_AT_EVERY);
     };
@@ -3624,7 +3693,17 @@ pub fn told_or_settled(held: &Held, chat: u32) {
 /// had something open that no hook reports. The chat is no longer about to work, and is
 /// looked at as one nothing will prompt ([`settle`]). Nothing where a turn did begin.
 pub fn line_not_taken(held: &Held, chat: u32) {
-    if held.tasks().ledger().line_not_taken(chat) {
+    // One hold of the ledger for both, so no turn begins in between and takes what was let go of
+    // for delivered.
+    let waited = {
+        let mut ledger = held.tasks().ledger();
+        let waited = ledger.line_not_taken(chat);
+        if waited {
+            ledger.keep_turns(|turns| turns.none_sent(chat));
+        }
+        waited
+    };
+    if waited {
         settle_above(held, chat);
     }
 }
@@ -3826,7 +3905,15 @@ fn tell_the_chat(held: &Held, chat: u32) -> bool {
     if landed.is_empty() {
         return false;
     }
-    if let Err(why) = type_line(held, chat, &dispatched::nudge(&landed)) {
+    let line = dispatched::nudge(&landed);
+    // A line for a phone's message alone is no message of its own: that message is kept already.
+    let sent = landed
+        .iter()
+        .any(|one| *one != dispatched::Landed::FromAPhone)
+        .then(|| crate::turnfeed::sent(held, chat, &line))
+        .flatten();
+    if let Err(why) = type_line(held, chat, &line) {
+        crate::turnfeed::not_sent(held, sent);
         tracing::warn!(
             "purlis: chat {chat} was not told what was left for it ({why}); it reaches its \
              next turn"
@@ -3879,7 +3966,20 @@ fn heard_now(held: &Held, report: &Report) {
             // A background turn over its wait on the person keeps what it asked them (#4563):
             // the board has taken this report already, and says whether it is one.
             let background = held.hooks().board().background_turn(report.chat);
-            held.tasks().ledger().turn_began_as(report.chat, background);
+            // A helper's prompt is no turn of the chat's.
+            let run = report
+                .agent
+                .is_none()
+                .then(|| held.chats().run_of(report.chat))
+                .flatten();
+            {
+                // One hold of the ledger for both, as `line_not_taken` has.
+                let mut ledger = held.tasks().ledger();
+                ledger.turn_began_as(report.chat, background);
+                if let Some(run) = run {
+                    ledger.keep_turns(|turns| turns.turn_began(report.chat, &run));
+                }
+            }
             said_kept(held, report.chat);
         }
         Event::Stop => {
@@ -3986,6 +4086,15 @@ pub fn masked_kept_when_remembered(
 /// task's alone. The chat is the one the line's token is for, and the board has judged the line
 /// its adopted run's.
 pub fn said(held: &Held, output: purlis_core::hookwire::TurnOutput) {
+    crate::turnfeed::heard(held, &output);
+    // The prompt is for the turn record alone: the report that follows it begins the turn, and
+    // nothing here is decided by it (ADR 0076).
+    if matches!(
+        output.turn_output,
+        purlis_core::hookwire::Output::Prompt { .. }
+    ) {
+        return;
+    }
     if let purlis_core::hookwire::Output::Final { text } = &output.turn_output {
         let kept = purlis_core::handback::last_message_summary(Some(text));
         held.tasks().ledger().said_last(output.chat, kept);
@@ -4280,6 +4389,9 @@ fn reopen_settled(held: &Held, session: u32, ended: bool) {
 /// waits on it looks again.
 pub fn closed(held: &Held, chat: u32, task_of: Option<(u32, String)>) {
     held.tasks().quiet().forget(chat);
+    if let Some((asker, _)) = &task_of {
+        crate::turnfeed::task_closed(held, chat, *asker);
+    }
     held.tasks().ledger().forget(
         chat,
         task_of
@@ -4308,6 +4420,7 @@ pub fn followed(held: &Held, old: u32, new: u32) {
         purlis_core::dispatchqueue::moved(socket, old, new);
     }
     held.tasks().ledger().followed(old, new);
+    crate::turnfeed::task_followed(held, old, new);
     // A cancel under way goes on, as a cancel of the new run (#1459).
     crate::stopping::cancel_followed(held, old, new);
     dispatchtalk::moved(held.root(), old, new);

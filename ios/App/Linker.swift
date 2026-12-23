@@ -42,6 +42,17 @@ final class Linker {
         var answers: String?
     }
 
+    /// What a watch of a chat's screen shows now.
+    struct Screen {
+        /// Which watch it is: none is 0.
+        var watch = 0
+        var version = 0
+        /// The page's `ScreenSaid`, once there is one.
+        var said: [String: Any]?
+
+        static var ended: [String: Any] { ["is": "ended"] }
+    }
+
     private let keys: Keys
     /// Whether a pairing is under way (`Pairer.isGoing`).
     private let pairing: @MainActor () -> Bool
@@ -61,7 +72,16 @@ final class Linker {
     private var retry: DispatchWorkItem?
     private var ticking: Timer?
     private var inFront = true
-    private(set) var said = Said()
+    private(set) var said = Said() {
+        // A screen is watched on one link alone, and never by itself on the next.
+        didSet { if !said.reached { screenEnded() } }
+    }
+    /// **The screen the page watches** (#9918, ADR 0139 §2): the newest, in memory only, and none
+    /// once its watch is over.
+    private var screen = Screen()
+    private var watches = 0
+    private var screenFollowers:
+        [(watch: Int, after: Int, continuation: CheckedContinuation<Screen, Never>)] = []
     private var followers: [(after: Int, continuation: CheckedContinuation<Said, Never>)] = []
     private var outcomes: [String: CheckedContinuation<[String: Any], Never>] = [:]
     /// Reads asked for, by their id, until Rust answers each.
@@ -166,8 +186,8 @@ final class Linker {
         }
     }
 
-    /// **Reads `what` (`report`, `changes` or `conversation`) of the chat `chat`**, and of a
-    /// conversation the page `page` names, in JSON: Rust names the run the computer showed. The answer is the page's `Read`, or none where the computer did not
+    /// **Reads `what` (`report`, `changes`, `conversation` or `history`) of the chat `chat`**, and
+    /// of a conversation or a screen's history the page `page` names, in JSON: Rust names the run the computer showed. The answer is the page's `Read`, or none where the computer did not
     /// answer, which the page offers to try again. Rust answers every read, on the link or once
     /// it goes; one asked with no client is answered here.
     func read(chat: String, what: String, page: String?) async -> [String: Any]? {
@@ -177,6 +197,62 @@ final class Linker {
                 let asked = client.read(chat: chat, what: what, page: page)
                 reads[asked.read] = continuation
                 took(asked.step)
+            }
+        }
+    }
+
+    /// **Watches the terminal screen of the chat `chat`**, in place of any before it, and answers
+    /// the watch's number: what it shows is heard by `followScreen`.
+    func watch(chat: String) -> Int {
+        watches += 1
+        screen = Screen(watch: watches)
+        if let client, said.reached { took(client.watch(chat: chat)) } else { screenEnded() }
+        tellScreen()
+        return watches
+    }
+
+    /// The screen of the watch `watch` once its version passes `after`. A watch replaced or over
+    /// says it ended.
+    func followScreen(watch: Int, after: Int) async -> Screen {
+        if watch != screen.watch { return Screen(version: after + 1, said: Screen.ended) }
+        if screen.version > after { return screen }
+        return await withCheckedContinuation { continuation in
+            MainActor.assumeIsolated { screenFollowers.append((watch, after, continuation)) }
+        }
+    }
+
+    /// The page watches `watch` no more. Nothing where another took its place.
+    func unwatch(_ watch: Int) {
+        guard watch == screen.watch else { return }
+        screen = Screen()
+        if let client { took(client.unwatch()) }
+        tellScreen()
+    }
+
+    /// Whether what a chat's terminal shows is drawn now: the app covers it before iOS keeps a
+    /// picture of the app.
+    var showsAScreen: Bool { screen.said?["is"] as? String == "shown" }
+
+    /// The watch is over, and nothing of what it showed is kept.
+    private func screenEnded() {
+        guard screen.watch != 0, screen.said?["is"] as? String != "ended" else { return }
+        screen.version += 1
+        screen.said = Screen.ended
+        tellScreen()
+    }
+
+    /// Tells each follow that has something to hear: the newest screen, or that its watch ended.
+    private func tellScreen() {
+        let waiting = screenFollowers
+        screenFollowers = []
+        for one in waiting {
+            if one.watch != screen.watch {
+                one.continuation.resume(
+                    returning: Screen(version: one.after + 1, said: Screen.ended))
+            } else if screen.version > one.after {
+                one.continuation.resume(returning: screen)
+            } else {
+                screenFollowers.append(one)
             }
         }
     }
@@ -445,6 +521,12 @@ final class Linker {
                     (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
                 }
                 reads.removeValue(forKey: read)?.resume(returning: shown)
+            case .screen(let shown):
+                screen.version += 1
+                screen.said =
+                    (try? JSONSerialization.jsonObject(with: Data(shown.utf8))) as? [String: Any]
+                    ?? Screen.ended
+                tellScreen()
             case .ended(let why):
                 ended(why)
             case .kept(let kept, let answers):

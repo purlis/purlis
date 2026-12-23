@@ -51,3 +51,15 @@
 {"read":{"id":15,"read":{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5B","what":"conversation","page":{"after":81}}}}
 {"read_answer":{"id":13,"read":{"shown":{"conversation":{"entries":[{"id":71,"at":1797500001,"kind":{"sent":{"text":"Fix the flaky test.","by":"purlis","state":"delivered"}}},{"id":72,"at":1797500002,"turn":1,"kind":{"asked":{"text":"Use the token ***."}}},{"id":73,"at":1797500003,"turn":1,"kind":{"ran":{"line":"cargo test","exit":101,"failed":true}}},{"id":74,"at":1797500004,"turn":1,"kind":{"ran":{"line":"Read src/a.rs","failed":false}}},{"id":75,"at":1797500005,"turn":1,"kind":{"ask":{"ask":"01J9ASK0000000000000000001","title":"Run npm install"}}},{"id":76,"at":1797500006,"turn":1,"kind":{"ask":{"ask":"01J9ASK0000000000000000002","title":"Run git push","outcome":"allowed"}}},{"id":77,"at":1797500007,"turn":1,"kind":{"task":{"chat":5,"name":"Review the change"}}},{"id":78,"at":1797500008,"turn":1,"kind":{"task":{"chat":6,"name":"Check the docs","ended":{"outcome":"done","says":"Nothing to change."}}}},{"id":79,"at":1797500009,"turn":1,"kind":{"withheld":{}}},{"id":80,"at":1797500010,"turn":1,"kind":{"answered":{"text":"All tests pass."}}},{"id":81,"at":1797500011,"turn":1,"kind":{"sent":{"text":"Carry on.","by":"phone","act":9,"state":"waiting"}}}],"earlier":71,"from_start":false}}}}}
 {"read_answer":{"id":15,"read":{"shown":{"conversation":{"entries":[],"from_start":true}}}}}
+{"watch":{"id":16,"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5B"}}
+{"screen":{"id":16,"n":1,"at":1797500010,"screen":{"shown":{"rows":["$ export TOKEN=***","$ cargo test",""],"columns":80,"cursor":{"row":2,"column":0}}}}}
+{"screen":{"id":16,"n":2,"at":1797500011,"screen":{"shown":{"rows":["$ export TOKEN=***","$ cargo test",""],"columns":80}}}}
+{"screen":{"id":16,"n":3,"at":1797500012,"screen":{"shown":{"rows":["$ export TOKEN=***"],"columns":80,"learned":1}}}}
+{"screen":{"id":16,"n":3,"at":1797500012,"screen":{"open_on_your_computer":{}}}}
+{"screen":{"id":16,"n":4,"at":1797500013,"screen":{"too_large":{}}}}
+{"screen":{"id":16,"n":5,"at":1797500014,"screen":{"gone":{}}}}
+{"unwatch":{"id":16}}
+{"read":{"id":17,"read":{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5B","what":"history"}}}
+{"read_answer":{"id":17,"read":{"shown":{"history":{"rows":["$ export TOKEN=***","$ cargo test"],"earlier":50}}}}}
+{"read":{"id":18,"read":{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5B","what":"history","page":{"before":50}}}}
+{"read_answer":{"id":18,"read":{"shown":{"history":{"rows":["$ ls"]}}}}}

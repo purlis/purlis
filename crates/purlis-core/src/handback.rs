@@ -88,7 +88,8 @@ pub struct Handback {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answered {
-    /// The person allowed it, and the persona chat is running.
+    /// Its persona chat is running: the person allowed it, or it needed no answer and its start
+    /// ended after its command was answered (#10245).
     Started,
     /// The person kept it blocked: nothing was started, and no grant was made.
     KeptBlocked,
@@ -301,6 +302,32 @@ pub const LAST_MESSAGE: &str = "a report purlis made from its last message";
 /// ended on none (#1981).
 pub const NOTHING_SAID: &str = "(its harness said no last message for that turn)";
 
+/// What stands where [`last_message_summary`] cut a text's middle out.
+const CUT: &str = "\n…\n";
+
+/// **Whether [`last_message_summary`] may have cut the middle out of `text`**: it holds the mark,
+/// and is as long as a text so cut is, less what a cut on a character's edge can leave unused.
+pub fn may_have_lost_its_middle(text: &str) -> bool {
+    its_middle_may_be_cut_at(text).is_some()
+}
+
+/// **Where in `text` its middle may have been cut out**, where it may have been
+/// ([`may_have_lost_its_middle`]): the first mark in it, as the text may hold one of its own.
+pub(crate) fn its_middle_may_be_cut_at(text: &str) -> Option<usize> {
+    let as_long = text.len() + 2 * char::MAX.len_utf8() >= crate::handoff::MOST_REPORT_BYTES;
+    text.find(CUT).filter(|_| as_long)
+}
+
+/// `text` masked as tool output is ([`crate::secrets::mcpstart::masked`]): whole first, as a value
+/// that spans lines or holds white space is found only in the text as it was, then line by line.
+pub(crate) fn masked_whole_and_by_line(text: &str) -> String {
+    crate::secrets::mcpstart::masked(text)
+        .split('\n')
+        .map(crate::secrets::mcpstart::masked)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// **The summary of a report purlis made from a task's last message** (#1981): what the task's
 /// turn ended on, made into a text a report may be ([`crate::handoff::report_summary`]) rather
 /// than refused, since the task did not write it as one. Each line is masked as tool output is
@@ -308,19 +335,10 @@ pub const NOTHING_SAID: &str = "(its harness said no last message for that turn)
 /// purlis will not draw becomes U+FFFD, and the text is cut on a character to the report's
 /// bound, in its middle, marked, so its head and its closing question stay (#4563). [`NOTHING_SAID`] where there is none.
 pub fn last_message_summary(last: Option<&str>) -> String {
-    const CUT: &str = "\n…\n";
     let Some(last) = last.map(str::trim).filter(|last| !last.is_empty()) else {
         return NOTHING_SAID.to_owned();
     };
-    // Masked as written first, whole: a value that spans lines or holds white space is found
-    // only in the text as it was. Then line by line, then made drawable.
-    let whole = crate::secrets::mcpstart::masked(last);
-    let masked: Vec<String> = whole
-        .split('\n')
-        .map(crate::secrets::mcpstart::masked)
-        .collect();
-    let drawable: String = masked
-        .join("\n")
+    let drawable: String = masked_whole_and_by_line(last)
         .chars()
         .map(|c| match c {
             '\n' => '\n',
@@ -1470,8 +1488,8 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
     let task = &report.from;
     let heading = match answered {
         Answered::Started => format!(
-            "⬢ **The person allowed your dispatch: `{task}` has started.** Its report reaches \
-             this chat on a later turn; there is nothing to dispatch again."
+            "⬢ **Your dispatch `{task}` has started.** Its report reaches this chat on a later \
+             turn; there is nothing to dispatch again."
         ),
         Answered::KeptBlocked => format!(
             "⬢ **The person kept your dispatch blocked: `{task}` was not started.** No grant \
@@ -1954,8 +1972,8 @@ mod tests {
             context(&[answered(Answered::Started, "running as devops")], false).expect("context");
         assert_eq!(
             started,
-            "⬢ **The person allowed your dispatch: `check the queue` has started.** Its report \
-             reaches this chat on a later turn; there is nothing to dispatch again.\n\
+            "⬢ **Your dispatch `check the queue` has started.** Its report reaches this chat on a \
+             later turn; there is nothing to dispatch again.\n\
              > running as devops"
         );
         let blocked = context(
@@ -2129,7 +2147,7 @@ mod tests {
             lines
                 .next()
                 .unwrap()
-                .starts_with("⬢ **The person allowed your dispatch:")
+                .starts_with("⬢ **Your dispatch `check the queue` has started.**")
         );
         for line in lines {
             assert!(line.starts_with("> "), "{line}");

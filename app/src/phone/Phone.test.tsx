@@ -9,7 +9,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWN_JUST_NOW } from "./AskPage";
-import type { Acted, Ask, Home, KeptAnswer, Shown, Unlock, Unlocked } from "./home";
+import type { Acted, Ask, Home, KeptAnswer, ScreenSaid, Shown, Unlock, Unlocked } from "./home";
 import { backSaid } from "./Page";
 import { Phone } from "./Phone";
 import { SEARCH_LOOKS_IN } from "./Chats";
@@ -27,6 +27,16 @@ import {
 import { NOT_KNOWN } from "./said";
 
 afterEach(cleanup);
+
+// jsdom has no `matchMedia`, and xterm asks it for the display's pixel ratio as it opens.
+vi.stubGlobal("matchMedia", (query: string) => ({
+  matches: false,
+  media: query,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  addListener: () => {},
+  removeListener: () => {},
+}));
 
 /** A promise and the way to settle it. */
 function later<T>() {
@@ -69,6 +79,15 @@ const openChat = async (user: ReturnType<typeof userEvent.setup>, name: RegExp) 
   await user.click(tab("Chats"));
   const chats = screen.getByRole("grid", { name: "Chats" });
   await user.click(within(chats).getByRole("row", { name }));
+};
+/** Shows one of an open chat's tabs: Conversation, Changes or Screen. */
+const showTab = (user: ReturnType<typeof userEvent.setup>, name: string) =>
+  user.click(screen.getByRole("tab", { name }));
+/** Opens a file that an open chat's branch changed. */
+const openAFile = async (user: ReturnType<typeof userEvent.setup>) => {
+  await showTab(user, "Changes");
+  await user.click(await screen.findByRole("row", { name: /map\.png/ }));
+  await screen.findByRole("heading", { level: 2, name: "site/images/map.png" });
 };
 const openTheAsk = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(row(/^Order page: Run this command/));
@@ -181,8 +200,7 @@ describe("the tabs", () => {
   it("goes back to a tab's first screen when the tab it is on is pressed", async () => {
     const { user } = phone({ shown: SHOWN });
     await openChat(user, /^Footer links/);
-    await user.click(await screen.findByRole("button", { name: "See what changed" }));
-    await screen.findByRole("heading", { level: 2, name: "What changed" });
+    await openAFile(user);
     await user.click(tab("Chats"));
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
     expect(screen.getByText("Nothing is open")).toBeInTheDocument();
@@ -206,7 +224,7 @@ describe("the tabs", () => {
   it("says Back for a place whose name is longer than 12 characters, and names it whole to a reader", async () => {
     const { user } = phone({ shown: SHOWN });
     await openChat(user, /^Footer links/);
-    await user.click(await screen.findByRole("button", { name: "See what changed" }));
+    await openAFile(user);
     // "Footer links" is 12 characters: it fits.
     expect(button("Back to Footer links")).toHaveTextContent(/^Footer links$/);
     await user.click(button("Back to Footer links"));
@@ -603,47 +621,221 @@ describe("an ask's answers", () => {
 describe("what a chat made", () => {
   const openFooter = async (user: ReturnType<typeof userEvent.setup>) => {
     await openChat(user, /^Footer links/);
-    await screen.findByText(/All 14 tests pass/);
+    await screen.findByRole("list", { name: "Messages" });
   };
 
   it("goes from a chat to a changed file and back, a screen at a time", async () => {
     const { user } = phone({ shown: SHOWN });
     await openFooter(user);
-    await user.click(button("See what changed"));
-    await user.click(await screen.findByRole("row", { name: /map\.png/ }));
+    await openAFile(user);
     await screen.findByText("This file isn't text, so its change can't be shown");
-    await user.click(button("Back to What changed"));
     await user.click(button("Back to Footer links"));
+    // The chat is as it was left: on its changes.
+    expect(screen.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
     await user.click(button("Back to Chats"));
     await waitFor(() => expect(row(/^Footer links, Ended\. website$/)).toHaveFocus());
   });
 
   it.each([
-    ["report", "The report can't be shown on a phone"],
+    ["conversation", "The conversation can't be shown on a phone"],
     ["changes", "The list of changes can't be shown on a phone"],
-    ["screen", "The screen can't be shown on a phone"],
   ] as const)("says to open a %s it could not mask on the computer", async (what, said) => {
     const { user } = phone({
       shown: SHOWN,
       home: { [what]: () => Promise.resolve({ masked: false }) },
     });
     await openChat(user, /^Footer links/);
-    if (what === "changes") await user.click(button("See what changed"));
-    if (what === "screen") await user.click(button("See its screen"));
+    if (what === "changes") await showTab(user, "Changes");
     await screen.findByText(said);
     expect(screen.getByText(/Open the chat on your computer to read it/)).toBeInTheDocument();
   });
 
-  it("offers to read again what the home did not send", async () => {
-    const report = vi
-      .fn<Home["report"]>()
-      .mockRejectedValueOnce(new Error("lost"))
-      .mockResolvedValue({ masked: true, shown: {} });
-    const { user } = phone({ shown: SHOWN, home: { report } });
-    await openChat(user, /^Footer links/);
-    await screen.findByText("The report couldn't be read");
+  /** A home whose screen says what the test says, and how many of its watches are open. */
+  const followed = () => {
+    const open: ((said: ScreenSaid) => void)[] = [];
+    const watch = vi.fn<Home["screen"]>((_chat, told) => {
+      open.push(told);
+      return () => void open.splice(open.indexOf(told), 1);
+    });
+    const says = (said: ScreenSaid) => act(() => open.forEach((told) => told(said)));
+    return { watch, says, open };
+  };
+  const shows = (row: string): ScreenSaid => ({ is: "shown", rows: [row], columns: 40 });
+  /** The lines a screen reader has of what is drawn: xterm draws the same words in its own time. */
+  const lines = () => screen.queryAllByRole("listitem").map((one) => one.textContent);
+  const reads = (line: string) => waitFor(() => expect(lines()).toContain(line));
+  const openScreen = async (home: Partial<Home>) => {
+    const drawn = phone({ shown: SHOWN, home });
+    await openChat(drawn.user, /^Footer links/);
+    await showTab(drawn.user, "Screen");
+    return drawn;
+  };
+
+  it("follows a chat's screen, each in place of the one before, and none once it is withheld", async () => {
+    const { watch, says } = followed();
+    await openScreen({ screen: watch });
+    await screen.findByText("Reading the screen");
+    says(shows("first ***"));
+    await reads("first ***");
+    says(shows("second"));
+    await reads("second");
+    expect(lines()).not.toContain("first ***");
+
+    says({ is: "withheld" });
+
+    await screen.findByText("This screen can't be shown here");
+    expect(screen.getByText("Open it on your computer.")).toBeInTheDocument();
+    expect(lines()).not.toContain("second");
+    says(shows("third"));
+    await reads("third");
+    expect(watch).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for a screen again when Try again is pressed on one that isn't shown", async () => {
+    const { watch, says } = followed();
+    const { user } = await openScreen({ screen: watch });
+    says({ is: "withheld" });
+    await screen.findByText("This screen can't be shown here");
+    expect(watch).toHaveBeenCalledTimes(1);
+
     await user.click(button("Try again"));
-    await screen.findByText("This chat has reported nothing yet");
+
+    await screen.findByText("Reading the screen");
+    expect(watch).toHaveBeenCalledTimes(2);
+    says(shows("first"));
+    await reads("first");
+  });
+
+  it("stops following a chat's screen when another part of the chat is shown, or its page is left", async () => {
+    const { watch, says, open } = followed();
+    const { user } = await openScreen({ screen: watch });
+    says(shows("first"));
+    await reads("first");
+    expect(open.length).toBe(1);
+
+    await showTab(user, "Changes");
+    await waitFor(() => expect(open.length).toBe(0));
+    await showTab(user, "Screen");
+    await waitFor(() => expect(open.length).toBe(1));
+    await user.click(tab("Inbox"));
+
+    await waitFor(() => expect(open.length).toBe(0));
+    expect(lines()).not.toContain("first");
+  });
+
+  it("never follows a screen again by itself once it ended", async () => {
+    const { watch, says } = followed();
+    const { user } = await openScreen({ screen: watch });
+    says(shows("first"));
+    await reads("first");
+
+    says({ is: "ended" });
+
+    await screen.findByText("This phone no longer follows the screen");
+    expect(lines()).not.toContain("first");
+    expect(watch).toHaveBeenCalledTimes(1);
+    await user.click(button("Follow it again"));
+    await screen.findByText("Reading the screen");
+    expect(watch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [{ is: "too_large" }, "This screen is too large to show on a phone"],
+    [{ is: "gone" }, "This chat has ended or started again"],
+  ] as const)("says why a screen is not shown: %o", async (why, said) => {
+    const { watch, says } = followed();
+    await openScreen({ screen: watch });
+    says(why);
+    await screen.findByText(said);
+  });
+
+  it("reads the lines above a screen a page at a time, and none it may not show", async () => {
+    const { watch, says } = followed();
+    const history = vi
+      .fn<Home["history"]>()
+      .mockResolvedValueOnce({ masked: true, shown: { rows: ["newer"], earlier: 1 } })
+      .mockResolvedValueOnce({ masked: false })
+      .mockResolvedValueOnce({ masked: true, shown: { rows: ["older"] } });
+    const { user } = await openScreen({ screen: watch, history });
+    says(shows("now"));
+    await user.click(await screen.findByRole("button", { name: "Show earlier lines" }));
+    await reads("newer");
+    await user.click(button("Show earlier lines"));
+    await screen.findByText("Those lines can't be shown here. Open them on your computer.");
+    await user.click(button("Show earlier lines"));
+    await reads("older");
+    expect(lines()).toContain("newer");
+    expect(history.mock.calls.map(([, before]) => before)).toEqual([undefined, 1, 1]);
+    expect(button("Show earlier lines")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("Your phone can show no earlier lines.")).toBeInTheDocument();
+  });
+
+  it("clears the earlier lines once its computer learns a value, and draws none asked for before", async () => {
+    const { watch, says } = followed();
+    const late = later<{ masked: true; shown: { rows: string[] } }>();
+    const history = vi
+      .fn<Home["history"]>()
+      .mockResolvedValueOnce({ masked: true, shown: { rows: ["token abc"], earlier: 1 } })
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ masked: true, shown: { rows: ["token ***"] } });
+    const { user } = await openScreen({ screen: watch, history });
+    says(shows("now"));
+    await user.click(await screen.findByRole("button", { name: "Show earlier lines" }));
+    await reads("token abc");
+    await user.click(button("Show earlier lines"));
+    expect(history).toHaveBeenCalledTimes(2);
+
+    // The screen itself has not moved.
+    says({ is: "shown", rows: ["now"], columns: 40, learned: 1 });
+
+    await waitFor(() => expect(lines()).not.toContain("token abc"));
+    expect(lines()).toContain("now");
+    const cleared = "purlis has a new secret to mask, so the earlier lines were cleared.";
+    expect(screen.getByText(cleared)).toBeInTheDocument();
+    await act(async () => late.settle({ masked: true, shown: { rows: ["token abd"] } }));
+    expect(lines()).not.toContain("token abd");
+    expect(lines()).not.toContain("token abc");
+
+    // They are read again from the newest, as the person asks.
+    await user.click(button("Show earlier lines"));
+    await reads("token ***");
+    expect(history.mock.calls.map(([, before]) => before)).toEqual([undefined, 1, undefined]);
+    expect(screen.queryByText(cleared)).toBeNull();
+  });
+
+  it("draws a screen's rows as text alone, and has nowhere to type into it", async () => {
+    const { watch, says } = followed();
+    const { user } = await openScreen({ screen: watch });
+    says(shows("a\u001b[2Jb"));
+    await reads("a [2Jb");
+    // The screen takes no typing, and what a phone's home can be asked has no word for any.
+    const region = screen.getByRole("region", { name: "The screen of Footer links" });
+    region.focus();
+    await user.keyboard("ls{Enter}");
+    expect(region).not.toHaveTextContent("ls");
+    expect(within(region).queryByRole("textbox")).toBeNull();
+    expect(Object.keys(sampleHome()).sort()).toEqual([
+      "act",
+      "changes",
+      "conversation",
+      "history",
+      "report",
+      "screen",
+    ]);
+  });
+
+  it("offers to read again what the home did not send", async () => {
+    let isLost = true;
+    const conversation: Home["conversation"] = () =>
+      isLost
+        ? Promise.reject(new Error("lost"))
+        : Promise.resolve({ masked: true, shown: { entries: [], from_start: true } });
+    const { user } = phone({ shown: SHOWN, home: { conversation } });
+    await openChat(user, /^Footer links/);
+    await screen.findByText("The conversation couldn't be read");
+    isLost = false;
+    await user.click(button("Try again"));
+    await screen.findByText("Nothing to show yet");
   });
 });
 
@@ -661,7 +853,7 @@ describe("a running chat", () => {
   });
   const openOrderPage = async (user: ReturnType<typeof userEvent.setup>) => {
     await openChat(user, /^Order page/);
-    await screen.findByRole("heading", { level: 3, name: "Send this chat a message" });
+    await screen.findByRole("textbox", { name: "Message" });
   };
 
   it("sends a message only once the phone is unlocked, naming its run and the last turn read", async () => {
@@ -706,7 +898,7 @@ describe("a running chat", () => {
     const unlock = vi.fn(sampleUnlock);
     const { act: acts, user } = phone({ shown: running(), unlock });
     await openOrderPage(user);
-    await user.click(button("Stop chat…"));
+    await user.click(button("Stop…"));
     expect(acts).not.toHaveBeenCalled();
     await user.click(await screen.findByRole("button", { name: "Stop chat" }));
     await screen.findByText(/^Stopped\./);
@@ -717,7 +909,7 @@ describe("a running chat", () => {
   it("offers neither while the computer is not reached", async () => {
     const { user } = phone({ shown: running(false) });
     await openChat(user, /^Order page/);
-    await screen.findByText(/can't be sent a message or stopped now/);
-    expect(screen.queryByRole("button", { name: "Stop chat…" })).toBeNull();
+    await screen.findByText(/You can send a message when your computer is back in reach/);
+    expect(screen.queryByRole("button", { name: "Stop…" })).toBeNull();
   });
 });

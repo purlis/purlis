@@ -2,19 +2,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **What a phone may do to a running chat** (#9912, ADR 0135 §4): send it a message, after the
- * phone's own unlock, and stop it, once the person says so twice.
+ * **What a phone may do to a running chat** (#9912, ADR 0135 §4), as the composer under its
+ * conversation (#10104): send it a message, after the phone's own unlock, and stop it, once the
+ * person says so twice. Over the box, while the chat runs, one line says what it does and how many
+ * of your messages wait for it, with Stop at its end.
  *
  * - **Each names what it was made against**: a stop the chat's run, a message that run and the
  *   last turn the phone read. A chat that has moved on is told *changed*, and nothing lands.
  * - **A message sent is queued**, not yet read by the chat: the home gives it to the chat when the
  *   chat can take one, so the words say so.
- * - **Nothing while the computer is not reached**, since nothing would arrive.
+ * - **Nothing while the computer is not reached**, since nothing would arrive, or once the chat has
+ *   ended: a line says so in the box's place, and the words written are kept.
+ * - **It never types into the chat's terminal**: a message is a queued entry (ADR 0139).
  */
 import { useEffect, useRef, useState } from "react";
-import { Button, ButtonRow } from "../ui/button/Button";
+import { ArrowUp, CircleStop } from "lucide-react";
+import { Button, IconButton } from "../ui/button/Button";
+import { ChatMark } from "../ui/chat-mark/ChatMark";
 import { AlertDialog } from "../ui/dialog/Dialog";
 import { TextArea } from "../ui/field/Field";
+import { stateOf, stateSaid } from "./grouped";
 import type { Chat, Doing, Home, Outcome, Unlock } from "./home";
 import { NOT_KNOWN } from "./said";
 
@@ -48,12 +55,15 @@ export function stoppedSaid(outcome: Outcome): string {
 export function ChatActs({
   chat,
   reached,
+  waiting,
   act,
   unlock,
 }: {
   chat: Chat;
   /** Whether the computer is reached now. */
   reached: boolean;
+  /** How many of your messages wait for the chat. */
+  waiting: number;
   act: Home["act"];
   unlock: Unlock;
 }) {
@@ -69,16 +79,17 @@ export function ChatActs({
     [],
   );
   const { run } = chat;
-  if (chat.state !== "running" || run === undefined) return null;
-  if (!reached)
-    return (
-      <p className="ui-text-secondary">
-        Your computer can&apos;t be reached, so this chat can&apos;t be sent a message or stopped
-        now.
-      </p>
-    );
+  const closed =
+    chat.state !== "running" || run === undefined
+      ? "This chat has ended. Start it again on your computer."
+      : !reached
+        ? "You can send a message when your computer is back in reach."
+        : undefined;
+  if (closed !== undefined || run === undefined)
+    return <p className="phone-closed ui-text-secondary">{closed}</p>;
   const busy = at.is !== "ready";
   const lastTurn = chat.turn;
+  const state = stateOf(chat);
 
   const send = () => {
     const text = words.trim();
@@ -123,35 +134,51 @@ export function ChatActs({
   };
 
   return (
-    <section aria-labelledby="phone-chat-acts" aria-busy={busy || undefined}>
-      <h3 id="phone-chat-acts" className="ui-text-heading">
-        Send this chat a message
-      </h3>
-      {lastTurn === undefined ? (
-        <p className="ui-text-secondary">This chat takes messages on your computer only.</p>
-      ) : (
-        <>
-          <TextArea
-            label="Message"
-            value={words}
-            onChange={setWords}
-            rows={3}
-            enterKeyHint="send"
-            isDisabled={busy}
-          />
-          <ButtonRow size="touch" role="group" aria-label="Message">
-            <Button variant="primary" isDisabled={busy || words.trim() === ""} onPress={send}>
-              Send
-            </Button>
-          </ButtonRow>
-        </>
-      )}
-      <ButtonRow size="touch" role="group" aria-label="Stop">
-        <Button variant="danger" isDisabled={busy} onPress={() => setAsking(true)}>
-          Stop chat…
+    <section aria-label="Send a message" aria-busy={busy || undefined}>
+      <div className="phone-doing">
+        {state !== undefined && <ChatMark state={state} />}
+        <span className="phone-doing-said ui-text-secondary">
+          {[stateSaid(chat), waiting === 0 ? undefined : `${waiting} queued`]
+            .filter((part) => part !== undefined && part !== "")
+            .join(" · ")}
+        </span>
+        <Button
+          size="touch"
+          variant="ghost"
+          icon={<CircleStop />}
+          isDisabled={busy}
+          onPress={() => setAsking(true)}
+        >
+          Stop…
         </Button>
-      </ButtonRow>
-      <p role="status" className="ui-text-secondary phone-said">
+      </div>
+      {lastTurn === undefined ? (
+        <p className="phone-closed ui-text-secondary">
+          This chat takes messages on your computer only.
+        </p>
+      ) : (
+        <TextArea
+          composer
+          aria-label="Message"
+          placeholder="Message"
+          value={words}
+          onChange={setWords}
+          enterKeyHint="enter"
+          isReadOnly={busy}
+          end={
+            <IconButton
+              aria-label="Send"
+              size="touch"
+              // Quiet until there is something to send, and in the same place.
+              variant={words.trim() === "" ? "ghost" : "primary"}
+              icon={<ArrowUp />}
+              isDisabled={busy || words.trim() === ""}
+              onPress={send}
+            />
+          }
+        />
+      )}
+      <p role="status" className="phone-line ui-text-secondary">
         {at.is === "unlocking"
           ? "Unlock your phone to send this message."
           : at.is === "sending"

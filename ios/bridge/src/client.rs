@@ -34,7 +34,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use purlis_client_protocol::{
     self as protocol, Act, Acted, Cursor, Doing, Follow, FromClient, FromHome, Moved, Outcome,
-    PageOf, ReadOf, ReadShown, Reading, Reads, Snapshot, signed,
+    PageOf, ReadOf, ReadShown, Reading, Reads, ScreenShown, Snapshot, signed,
 };
 use zeroize::Zeroizing;
 
@@ -80,8 +80,9 @@ pub struct ClientStep {
     pub events: Vec<ClientEvent>,
 }
 
-/// What happened, in order.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+/// What happened, in order. Its `Debug` says how long what the computer showed is, and never what
+/// it says.
+#[derive(Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum ClientEvent {
     /// The handshake completed: the device key signs `bytes`, with no unlock, and Swift calls
     /// `prove` with the signature.
@@ -95,11 +96,47 @@ pub enum ClientEvent {
     /// What the read `read` came to, as the page's `Read` in JSON, or none where the computer
     /// did not answer it, or said the chat or its run is gone, or refused it.
     Read { read: u64, answer: Option<String> },
+    /// The screen the page watches, as it is now, as the page's `ScreenSaid` in JSON: in place of
+    /// the one before. Never one of a watch that ended.
+    Screen { screen: String },
     /// The link ended, and why. Nothing more is read of it.
     Ended { why: LinkEnded },
     /// What is kept for the day moved: Swift writes `kept` where it outlives the app, and hands
     /// it back to `restore` when the app opens again; the page reads `answers`.
     Kept { kept: String, answers: String },
+}
+
+impl std::fmt::Debug for ClientEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Sign { bytes } => f.debug_struct("Sign").field("bytes", &bytes.len()).finish(),
+            Self::Linked => f.write_str("Linked"),
+            Self::Shown { snapshot } => f
+                .debug_struct("Shown")
+                .field("snapshot", &snapshot.len())
+                .finish(),
+            Self::Acted { action, acted } => f
+                .debug_struct("Acted")
+                .field("action", action)
+                .field("acted", acted)
+                .finish(),
+            Self::Read { read, answer } => f
+                .debug_struct("Read")
+                .field("read", read)
+                .field("answer", &answer.as_ref().map(String::len))
+                .finish(),
+            Self::Screen { screen } => f
+                .debug_struct("Screen")
+                .field("screen", &screen.len())
+                .finish(),
+            Self::Ended { why } => f.debug_struct("Ended").field("why", why).finish(),
+            Self::Kept { kept, answers } => f
+                .debug_struct("Kept")
+                .field("kept", &kept.len())
+                .field("answers", &answers.len())
+                .finish(),
+        }
+    }
 }
 
 /// Why a link ended.
@@ -221,6 +258,8 @@ struct Connection {
     next: u64,
     /// Which action each id sent on it is.
     sent: HashMap<u64, String>,
+    /// The id of the one screen watched on it. It goes with the link, and no other takes it up.
+    watching: Option<u64>,
 }
 
 /// An action sent, or to be sent, until its outcome comes.
@@ -393,6 +432,7 @@ impl Client {
             viewed_at: None,
             next: 0,
             sent: HashMap::new(),
+            watching: None,
         });
         for pending in &mut state.pending {
             pending.sent = false;
@@ -492,12 +532,34 @@ impl Client {
         self.state().prepared.remove(&action);
     }
 
-    /// **Reads `what` (`report`, `changes` or `conversation`) of the chat `chat`**, in the run the
-    /// home last showed it in. `page` is which page of a conversation, as the protocol's `PageOf`
-    /// in JSON, and none for the newest. Its answer comes as `Read` under the id given, in this
+    /// **Reads `what` (`report`, `changes`, `conversation` or `history`) of the chat `chat`**, in
+    /// the run the home last showed it in. `page` is which page of a conversation or a history, as
+    /// the protocol's `PageOf` in JSON, and none for the newest. Its answer comes as `Read` under the id given, in this
     /// step or a later one.
     pub fn read(&self, chat: String, what: String, page: Option<String>) -> Asked {
         self.read_at(&chat, &what, page.as_deref(), Instant::now())
+    }
+
+    /// **Watches the terminal screen of the chat `chat`** (ADR 0139 §2), in the run the home last
+    /// showed it in, in place of any watched before: each comes as `Screen`, in this step or a
+    /// later one. Where it cannot be watched, this step says so. It ends with the link.
+    pub fn watch(&self, chat: String) -> ClientStep {
+        let mut state = self.state();
+        let mut step = ClientStep::default();
+        if let Err(said) = state.ask_to_watch(&chat, &mut step) {
+            step.events.push(ClientEvent::Screen {
+                screen: said.to_owned(),
+            });
+        }
+        step
+    }
+
+    /// **Watches no screen any more.** Nothing where none is watched.
+    pub fn unwatch(&self) -> ClientStep {
+        let mut state = self.state();
+        let mut step = ClientStep::default();
+        state.stop_watching(&mut step);
+        step
     }
 }
 
@@ -715,7 +777,12 @@ impl State {
             .map(serde_json::from_str)
             .transpose()
             .map_err(|_| None::<String>)?;
-        if page.is_some() && what != Reads::Conversation {
+        let paged = match (what, page) {
+            (_, None) | (Reads::Conversation, _) => true,
+            (Reads::History, Some(page)) => matches!(page, PageOf::Before(_)),
+            _ => false,
+        };
+        if !paged {
             return Err(None);
         }
         let shown = self
@@ -729,10 +796,12 @@ impl State {
             .as_mut()
             .filter(|connection| connection.viewed_at.is_some())
             .ok_or(None::<String>)?;
-        // A home before 1.5 cannot read the frame at all, and would end the link.
+        // A home before the version that has it cannot read the frame at all, and would end the
+        // link.
         let since = match what {
             Reads::Report | Reads::Changes => protocol::READS,
             Reads::Conversation => protocol::CONVERSATION,
+            Reads::History => protocol::SCREEN,
         };
         if (protocol::VERSION.0, connection.minor) < since {
             return Err(open_on_your_computer());
@@ -759,6 +828,63 @@ impl State {
             asked_at: now,
         });
         Ok(())
+    }
+
+    /// **Sends the watch of `chat`'s screen**, or says why none is watched, as the page reads it:
+    /// that it ended where no link is open or nothing names the chat, and that it is opened on the
+    /// computer where the home shows none or the chat has no run.
+    fn ask_to_watch(&mut self, chat: &str, step: &mut ClientStep) -> Result<(), &'static str> {
+        self.stop_watching(step);
+        let shown = self
+            .view
+            .as_ref()
+            .and_then(|view| view.chats.iter().find(|one| one.chat == chat))
+            .ok_or(SCREEN_ENDED)?;
+        let run = shown.run.clone().ok_or(SCREEN_WITHHELD)?;
+        let connection = self
+            .connection
+            .as_mut()
+            .filter(|connection| connection.viewed_at.is_some())
+            .ok_or(SCREEN_ENDED)?;
+        // A home before 1.6 cannot read the frame at all, and would end the link.
+        if (protocol::VERSION.0, connection.minor) < protocol::SCREEN {
+            return Err(SCREEN_WITHHELD);
+        }
+        connection.next += 1;
+        let id = connection.next;
+        let watch = FromClient::Watch {
+            id,
+            chat: chat.to_owned(),
+            run,
+        };
+        let sent = framed_u32(&watch)
+            .ok()
+            .is_some_and(|frame| self.say_inside(&frame, step).is_ok());
+        if !sent {
+            self.end(step, LinkEnded::NotUnderstood);
+            return Err(SCREEN_ENDED);
+        }
+        if let Some(connection) = self.connection.as_mut() {
+            connection.watching = Some(id);
+        }
+        Ok(())
+    }
+
+    /// Tells the home that the screen watched is watched no more, where one is.
+    fn stop_watching(&mut self, step: &mut ClientStep) {
+        let Some(id) = self
+            .connection
+            .as_mut()
+            .and_then(|connection| connection.watching.take())
+        else {
+            return;
+        };
+        let sent = framed_u32(&FromClient::Unwatch { id })
+            .ok()
+            .is_some_and(|frame| self.say_inside(&frame, step).is_ok());
+        if !sent {
+            self.end(step, LinkEnded::NotUnderstood);
+        }
     }
 
     /// Ends the link open now, saying why. A home that no longer knows this phone takes no
@@ -1115,6 +1241,21 @@ impl State {
                     answer: for_the_page(waiting.what, *read),
                 });
             }
+            FromHome::Screen { id, screen, .. } => {
+                let Some(connection) = self.connection.as_mut() else {
+                    return;
+                };
+                // One of a watch that ended, on its way as it did, is nobody's.
+                if connection.watching != Some(id) {
+                    return;
+                }
+                if matches!(*screen, ScreenShown::Gone {}) {
+                    connection.watching = None;
+                }
+                step.events.push(ClientEvent::Screen {
+                    screen: screen_for_the_page(*screen),
+                });
+            }
         }
     }
 
@@ -1288,11 +1429,45 @@ pub(crate) fn for_the_page(what: Reads, reading: Reading) -> Option<String> {
             }
             serde_json::json!({ "masked": true, "shown": shown })
         }
+        Reading::Shown(ReadShown::History { rows, earlier }) if what == Reads::History => {
+            let mut shown = serde_json::json!({ "rows": rows });
+            if let Some(earlier) = earlier {
+                shown["earlier"] = earlier.into();
+            }
+            serde_json::json!({ "masked": true, "shown": shown })
+        }
         Reading::OpenOnYourComputer {} => return open_on_your_computer(),
         Reading::TooLarge {} => serde_json::json!({ "masked": false, "tooLarge": true }),
         Reading::Shown(_) | Reading::Gone {} | Reading::Refused { .. } => return None,
     };
     Some(page.to_string())
+}
+
+/// The page's `ScreenSaid` of a screen that is on the computer, and of a watch that is over.
+const SCREEN_WITHHELD: &str = r#"{"is":"withheld"}"#;
+const SCREEN_ENDED: &str = r#"{"is":"ended"}"#;
+
+/// **What a screen the home sent is to the page**: its `ScreenSaid`, in JSON.
+fn screen_for_the_page(screen: ScreenShown) -> String {
+    match screen {
+        ScreenShown::Shown {
+            rows,
+            columns,
+            cursor,
+            learned,
+        } => {
+            let mut said = serde_json::json!({
+                "is": "shown", "rows": rows, "columns": columns, "learned": learned,
+            });
+            if let Some(cursor) = cursor {
+                said["cursor"] = serde_json::json!({ "row": cursor.row, "column": cursor.column });
+            }
+            said.to_string()
+        }
+        ScreenShown::OpenOnYourComputer {} => SCREEN_WITHHELD.to_owned(),
+        ScreenShown::TooLarge {} => r#"{"is":"too_large"}"#.to_owned(),
+        ScreenShown::Gone {} => r#"{"is":"gone"}"#.to_owned(),
+    }
 }
 
 fn acted(action: &str, outcome: Outcome) -> ClientEvent {

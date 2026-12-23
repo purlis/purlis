@@ -26,7 +26,7 @@ impl HarnessAdapter for ClaudeCode {
 
     /// **The bundled plugin, loaded for this session alone** (`crate::plugin` has the
     /// measurements). Its `hooks.json` holds every hook that reports, and names the binary by
-    /// `$CHARTER_HOOK_BINARY`, so that is handed over in the environment; the guards ride on
+    /// `$PURLIS_HOOK_BINARY`, so that is handed over in the environment; the guards ride on
     /// `--settings` ([`guards`], #7067). Without the plugin there is nothing to arm: a chat reads
     /// `unknown`, rather than being half-armed from a second place.
     ///

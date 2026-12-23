@@ -7,18 +7,22 @@
  * ever on the ask's own card, under its whole words. How many asks wait is counted on the tab
  * bar's Inbox and over the list.
  *
+ * **A finished row says the first lines of what its chat said last** (#10104), read once the row is
+ * in sight (`lastSaid.ts`), so the list never waits for them.
+ *
  * **The answers this phone keeps for a day are listed last** (#9765): each Deny made without
  * signal, waiting to be sent or with what it came to, so one sent after its ask has gone is still
  * told, for example that the ask was already answered on the computer.
  */
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Badge, Count } from "../ui/badge/Badge";
 import { ChatMark } from "../ui/chat-mark/ChatMark";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "../ui/list/Row";
 import { stateOf, stateSaid } from "./grouped";
-import { chatOf, inOrder, type Ask, type Chat, type Shown } from "./home";
+import { chatOf, inOrder, type Ask, type Chat, type Finished, type Home, type Shown } from "./home";
+import { useLastSaid, type LastSaid } from "./lastSaid";
 import { PhonePage } from "./Page";
 import { NOT_MASKED_SAID, ago, askerSaid, chatSaid, keptSaid, oneLine } from "./said";
 
@@ -42,14 +46,55 @@ function markOf(chat: Chat | undefined): { lead?: ReactNode; heard: string } {
   };
 }
 
+const NONE: readonly Finished[] = [];
+
 /** The chat an ask is from: by its id where the home sends it, else by its number. */
 const askerOf = (ask: Ask, chats: readonly Chat[]): Chat | undefined =>
   ask.ask_chat === undefined
     ? chatOf(ask, chats)
     : chats.find((chat) => chat.chat === ask.ask_chat);
 
+/** What a finished chat's row says under its name. */
+function finishedSaid(one: Finished, last: LastSaid | undefined, reached: boolean): string {
+  if (last?.is === "said") return last.text;
+  // The snapshot's own first line, where it came with one, stands in for any other answer.
+  if (one.says !== undefined) return oneLine(one.says);
+  if (last === undefined)
+    return reached ? "Reading what it said…" : "What it said shows when your computer is reached.";
+  if (last.is === "withheld") return NOT_MASKED_SAID;
+  if (last.is === "nothing") return "Open the chat to see what it did.";
+  return "What it said couldn't be read. Open the chat to read it.";
+}
+
+/** Holds a row's words, and says whether they are in sight. */
+function InSight({
+  chat,
+  sight,
+  children,
+}: {
+  chat: string;
+  sight: (chat: string, isIn: boolean) => void;
+  children: ReactNode;
+}) {
+  const holds = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const element = holds.current;
+    if (element === null) return;
+    const watch = new IntersectionObserver((seen) =>
+      sight(chat, seen.at(-1)?.isIntersecting ?? false),
+    );
+    watch.observe(element);
+    return () => {
+      watch.disconnect();
+      sight(chat, false);
+    };
+  }, [chat, sight]);
+  return <span ref={holds}>{children}</span>;
+}
+
 export function PhoneInbox({
   shown,
+  conversation,
   heading,
   end,
   standing,
@@ -57,6 +102,8 @@ export function PhoneInbox({
   onChat,
 }: {
   shown: Shown;
+  /** Reads a chat's conversation, for what a finished one said last. */
+  conversation: Home["conversation"];
   /** Its heading, which takes the keyboard where the row that was left is gone. */
   heading?: (element: HTMLHeadingElement | null) => void;
   /** What stands at the bar's end: the computer button. */
@@ -67,7 +114,8 @@ export function PhoneInbox({
   onChat: (chat: string) => void;
 }) {
   const { snapshot } = shown;
-  const finished = snapshot.finished ?? [];
+  const finished = snapshot.finished ?? NONE;
+  const { saidBy, sight } = useLastSaid(finished, conversation, shown.reached);
   const asks = inOrder(snapshot.asks);
   const kept = shown.answers ?? [];
   const named = (id: string) => snapshot.chats.find((chat) => chat.chat === id);
@@ -103,11 +151,15 @@ export function PhoneInbox({
                 >
                   {mark.lead}
                   <RowLabel>{asker}</RowLabel>
-                  <RowTrail>
-                    {ask.risk !== undefined && <Badge variant="waiting">High risk</Badge>}
-                    {ask.since !== undefined && <span>{ago(ask.since, snapshot.now)}</span>}
-                  </RowTrail>
-                  <RowBelow clamp={2}>{says}</RowBelow>
+                  {ask.since !== undefined && <RowTrail>{ago(ask.since, snapshot.now)}</RowTrail>}
+                  <RowBelow clamp={2}>
+                    {ask.risk !== undefined && (
+                      <span className="phone-below-badge">
+                        <Badge variant="waiting">High risk</Badge>
+                      </span>
+                    )}
+                    {says}
+                  </RowBelow>
                 </ListRow>
               );
             })}
@@ -127,14 +179,18 @@ export function PhoneInbox({
             {finished.map((one) => {
               const chat = named(one.chat);
               const name = chat === undefined ? "A chat" : chatSaid(chat);
-              const says = one.says === undefined ? NOT_MASKED_SAID : oneLine(one.says);
+              const says = finishedSaid(one, saidBy(one), shown.reached);
               const mark = markOf(chat);
               return (
                 <ListRow key={one.chat} id={one.chat} textValue={`${name}: ${says}${mark.heard}`}>
                   {mark.lead}
                   <RowLabel>{name}</RowLabel>
                   <RowTrail>{ago(one.at, snapshot.now)}</RowTrail>
-                  <RowBelow clamp={2}>{says}</RowBelow>
+                  <RowBelow clamp={2}>
+                    <InSight chat={one.chat} sight={sight}>
+                      {says}
+                    </InSight>
+                  </RowBelow>
                 </ListRow>
               );
             })}

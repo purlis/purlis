@@ -1638,6 +1638,9 @@ export const commands = {
 	 *  **Lift** on Settings' list of the pairs you said never to: audited, then taken out, so the
 	 *  next dispatch across the pair is covered by whatever grant stands, or asks. Answers what
 	 *  stands now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10087).
 	 */
 	liftDispatchNever: (plane: PlaneId, asking: string, target: string) => typedError<DispatchStanding, string>(__TAURI_INVOKE("lift_dispatch_never", { plane, asking, target })),
 	/**
@@ -1687,6 +1690,9 @@ export const commands = {
 	 *  **Remove** on a grant Settings shows set aside (#1504): that one entry is taken out for
 	 *  good, the one set aside as "any persona" where `any`, else the pair. It was in force for
 	 *  no chat, so nothing changes for any. Answers what stands now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10087).
 	 */
 	removeDormantDispatch: (plane: PlaneId, asking: string, target: string, any: boolean) => typedError<DispatchStanding, string>(__TAURI_INVOKE("remove_dormant_dispatch", { plane, asking, target, any })),
 	/**
@@ -3258,6 +3264,9 @@ export const commands = {
 	/**
 	 *  **Turns the project skill `name` off, or back on, in `workspace`.** A refused "on" names the
 	 *  grant that would reach the workspace.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10087).
 	 */
 	skillTurn: (plane: PlaneId, workspace: string, name: string, on: boolean) => typedError<SkillChanged, string>(__TAURI_INVOKE("skill_turn", { plane, workspace, name, on })),
 	/**
@@ -3801,6 +3810,9 @@ export const commands = {
 	 *  shows (a plugin's is the plugin's, and refused, #3467): at the project's root on this machine alone (`charter.local.toml`), in a
 	 *  workspace in its own settings, as `purlis_core::harness_plugin::switch_in_the_studio` writes
 	 *  it. A chat started after it is handed the change.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10286).
 	 */
 	skillStudioSwitch: (plane: PlaneId, workspace: string | null, harness: HarnessKind, id: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("skill_studio_switch", { plane, workspace, harness, id, on })),
 	/**
@@ -4953,9 +4965,14 @@ export const commands = {
 	poolSetupPool: (name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { name })),
 	/**
 	 *  **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
-	 *  left unfinished; a pool such a setup made is offered on its own row in Pools.
+	 *  left unfinished; a pool such a setup made is offered on its own row in Pools. `on` is the
+	 *  machine Connect again starts it on (#6268), kept in the same press. Answers the setup it
+	 *  replaced, where anything was chosen in one, and tells every window (#9952).
 	 */
-	poolSetupAdd: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_add")),
+	poolSetupAdd: (on: {
+	route: string,
+	context: string | null,
+} | null) => typedError<PoolSetupAdded, string>(__TAURI_INVOKE("pool_setup_add", { on })),
 	/**
 	 *  **The command that does what the Pool step's button would do with `adding`**: See what this
 	 *  does, from the value the button sends (Q30). It reads nothing and changes nothing.
@@ -5911,7 +5928,12 @@ export const commands = {
 	 *  crosses.
 	 */
 	vaultRemove: (plane: PlaneId, vault: string) => typedError<VaultRemoved, string>(__TAURI_INVOKE("vault_remove", { plane, vault })),
-	/**  Store a new secret. The value comes in here and goes nowhere but the vault. */
+	/**
+	 *  Store a new secret. The value comes in here and goes nowhere but the vault.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows adds to its vaults, from the Vaults view or a Settings secret field (#10322).
+	 */
 	vaultSecretAdd: (plane: PlaneId, vault: string, key: string, value: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_secret_add", { plane, vault, key, value })),
 	/**  Replace a held secret's value. The value comes in here and goes nowhere but the vault. */
 	vaultSecretSet: (plane: PlaneId, vault: string, key: string, value: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_secret_set", { plane, vault, key, value })),
@@ -6818,7 +6840,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -10368,9 +10390,15 @@ export type DispatchGrant = {
 	workspace: string | null,
 	/**
 	 *  Why it covers nothing because of its workspace, where it does not: the workspace is
-	 *  gone, or one was made again under its name since. Null where its workspace stands.
+	 *  gone, or one was made again under its name since. Or, for a pool's, because its pool is
+	 *  not on this machine (#9694). Null where they stand.
 	 */
 	nowhere: string | null,
+	/**
+	 *  The pool it lets dispatches run on, for a grant for a dispatch that names one (#9677):
+	 *  `target` is then `pool <name>`, and no persona. Null for a grant to a persona.
+	 */
+	pool: string | null,
 };
 
 /**  Everything Settings shows of dispatch grants: the grants, and what policy locks. */
@@ -16886,6 +16914,14 @@ export type PoolSetupAction = {
 	url: string | null,
 };
 
+/**  **What Add a pool did** (#9952). */
+export type PoolSetupAdded = {
+	/**  The setup it replaced, where anything was chosen in one. */
+	left: PoolSetupLeft | null,
+	/**  Why the machine it was asked to start on was not kept. The new setup stands without it. */
+	unpicked: string | null,
+};
+
 /**  A CA, as Connect shows it to confirm (#6267). */
 export type PoolSetupCa = {
 	fingerprint: string,
@@ -17006,6 +17042,19 @@ export type PoolSetupForge = {
 export type PoolSetupKey = {
 	algorithm: string,
 	fingerprint: string,
+};
+
+/**
+ *  **The setup Add a pool replaced** (#9952): the pool it was on, which stays, or what was chosen
+ *  for one not made, which goes.
+ */
+export type PoolSetupLeft = {
+	/**  The pool it was on. None where it had made none, so nothing of it is kept. */
+	pool: string | null,
+	/**  The name typed for a pool not made. */
+	name: string | null,
+	/**  The kind chosen on Where: `docker`, `cluster` or `remote-docker`. */
+	kind: string | null,
 };
 
 /**  The machine of a pool on another machine, as Connect shows it (#6266). */

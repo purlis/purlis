@@ -5,7 +5,8 @@
  * **The phone layout** (#9763, #10099), drawn on sample data at an iPhone's width and text: its
  * two tabs and the tab bar, the chats grouped, searched and as the window sends them today
  * (#9916), the large title giving way, Settings, an ask and its answers, a
- * chat's report, what its branch changed and its screen, swiping back, the three text sizes, and
+ * chat's tabs of what its branch changed and its screen (its conversation is
+ * `Conversation.stories.tsx`'s), swiping back, the three text sizes, and
  * a tab beside what it opened where there is room. Each is walked by the keyboard, held to axe
  * and compared with its baseline in Chromium and WebKit (`docs/component-stories.md`).
  */
@@ -329,19 +330,18 @@ export const NotUnlocked: Story = {
   },
 };
 
-/** A chat's report, and the ways to what it changed and its screen. */
-export const AReport: Story = {
-  play: async ({ canvas, userEvent }) => {
-    await openFooter(userEvent);
-    await waitFor(() => expect(canvas.getByText("All 14 tests pass.")).toBeVisible());
-    await expectFingersTargets();
-    await userEvent.tab();
-    await untilFocused(() => canvas.getByRole("button", { name: "See what changed" }), "changes");
-    await userEvent.tab();
-    await untilFocused(() => canvas.getByRole("button", { name: "See its screen" }), "screen");
-    expectFocusInSight();
-  },
-};
+/** Shows one of an open chat's tabs by the keyboard: the first is Conversation. */
+async function toTab(keys: Keys, name: "Changes" | "Screen") {
+  await keys.tab();
+  await untilFocused(() => screen.getByRole("tab", { name: "Conversation" }), "the chat's tabs");
+  await keys.keyboard(name === "Changes" ? "{ArrowRight}" : "{End}");
+  const tab = () => screen.getByRole("tab", { name });
+  await untilFocused(tab, name);
+  // The tabs stand right under the bar, however little the one shown holds.
+  const bar = tab().closest(".phone-page")?.querySelector(".phone-head");
+  const gap = tab().getBoundingClientRect().top - (bar?.getBoundingClientRect().bottom ?? 0);
+  await expect(Math.abs(gap)).toBeLessThanOrEqual(1);
+}
 
 /**
  * **The list of changed files, once its rows are drawn** (#10151). A grid is committed before
@@ -358,8 +358,7 @@ async function changedFiles(canvas: ReturnType<typeof within>) {
 export const ChangedFiles: Story = {
   play: async ({ canvas, userEvent }) => {
     await openFooter(userEvent);
-    await userEvent.tab();
-    await userEvent.keyboard("{Enter}");
+    await toTab(userEvent, "Changes");
     const files = await changedFiles(canvas);
     await expectFingersTargets();
     await userEvent.tab();
@@ -370,12 +369,24 @@ export const ChangedFiles: Story = {
   },
 };
 
+/** **The change of `site/footer.html` in its colours**: its language is loaded after it is drawn, so
+ *  a picture taken before that has none. */
+async function changeInColour(canvas: ReturnType<typeof within>) {
+  const drawn = () => canvas.getByRole("textbox", { name: "site/footer.html, what changed" });
+  await waitFor(
+    () => {
+      const parts = [...drawn().querySelectorAll(".cm-line span[class]")];
+      return expect(parts.map((part) => part.textContent)).toContain("footer");
+    },
+    { timeout: 10_000 },
+  );
+}
+
 /** One file's change, in one column, its long lines broken. */
 export const AFilesChange: Story = {
   play: async ({ canvas, userEvent }) => {
     await openFooter(userEvent);
-    await userEvent.tab();
-    await userEvent.keyboard("{Enter}");
+    await toTab(userEvent, "Changes");
     const files = await changedFiles(canvas);
     await userEvent.tab();
     await untilFocused(() => files.getAllByRole("row")[0], "the first file");
@@ -388,6 +399,7 @@ export const AFilesChange: Story = {
     const scroller = drawn().closest(".cm-scroller");
     if (scroller === null) throw new Error("the change is drawn in no scroller");
     await expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
+    await changeInColour(canvas);
     await userEvent.tab();
     await untilFocused(drawn, "Tab reaches the change");
   },
@@ -397,13 +409,57 @@ export const AFilesChange: Story = {
 export const AScreen: Story = {
   play: async ({ canvas, userEvent }) => {
     await openFooter(userEvent);
-    await userEvent.tab();
-    await userEvent.tab();
-    await userEvent.keyboard("{Enter}");
+    await toTab(userEvent, "Screen");
     const region = await canvas.findByRole("region", { name: "The screen of Footer links" });
-    await waitFor(() => expect(region).toHaveTextContent("‹secret: SITE_KEY›"));
+    await waitFor(() => expect(region).toHaveTextContent("deploy --key *** --dry-run"));
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Show earlier lines" }),
+      "Tab reaches the lines above the screen",
+    );
     await userEvent.tab();
     await untilFocused(() => region, "Tab reaches the screen");
+    expectFocusInSight();
+  },
+};
+
+/** What scrolled off a chat's screen, read a page at a time, above the screen itself. */
+export const AScreensEarlierLines: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await openFooter(userEvent);
+    await toTab(userEvent, "Screen");
+    await canvas.findByRole("region", { name: "The screen of Footer links" });
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    const above = await canvas.findByRole("region", { name: "Earlier lines of Footer links" });
+    await waitFor(() => expect(above).toHaveTextContent("added 212 packages in 9s"));
+    await userEvent.tab();
+    await untilFocused(() => above, "Tab reaches the earlier lines");
+    expectFocusInSight();
+  },
+};
+
+/** A screen this phone follows no more is not left there, and is followed again when asked. */
+export const AScreenNoLongerFollowed: Story = {
+  args: {
+    home: sampleHome({
+      screen: ((_chat, told) => {
+        told({ is: "ended" });
+        return () => undefined;
+      }) satisfies Home["screen"],
+    }),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await openFooter(userEvent);
+    await toTab(userEvent, "Screen");
+    await waitFor(() =>
+      expect(canvas.getByText("This phone no longer follows the screen")).toBeVisible(),
+    );
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Follow it again" }),
+      "Tab reaches the way on",
+    );
     expectFocusInSight();
   },
 };
@@ -412,21 +468,28 @@ export const AScreen: Story = {
 export const AScreenNotMasked: Story = {
   args: {
     home: sampleHome({
-      screen: (() => Promise.resolve({ masked: false })) satisfies Home["screen"],
+      screen: ((_chat, told) => {
+        told({ is: "withheld" });
+        return () => undefined;
+      }) satisfies Home["screen"],
     }),
   },
   play: async ({ canvas, userEvent }) => {
     await openFooter(userEvent);
-    await userEvent.tab();
-    await userEvent.tab();
-    await userEvent.keyboard("{Enter}");
-    await waitFor(() =>
-      expect(canvas.getByText("The screen can't be shown on a phone")).toBeVisible(),
-    );
-    await userEvent.tab({ shift: true });
+    await toTab(userEvent, "Screen");
+    await waitFor(() => expect(canvas.getByText("This screen can't be shown here")).toBeVisible());
+    await userEvent.keyboard("{Home}");
     await untilFocused(
-      () => canvas.getByRole("button", { name: "Back to Footer links" }),
-      "Back goes to the chat",
+      () => canvas.getByRole("tab", { name: "Conversation" }),
+      "Home goes back to the conversation",
+    );
+    await userEvent.keyboard("{End}");
+    await untilFocused(() => canvas.getByRole("tab", { name: "Screen" }), "End to the screen");
+    await waitFor(() => expect(canvas.getByText("This screen can't be shown here")).toBeVisible());
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Try again" }),
+      "Tab reaches the way on",
     );
     expectFocusInSight();
   },
@@ -571,6 +634,102 @@ export const InboxWithMarks: Story = {
   },
 };
 
+/** A name no phone has room for on one line, nor on two at the accessibility sizes. */
+const LONG = "Move the opening hours and the holiday closures into one shared settings page";
+
+/** The grouped home with a long name on a high-risk ask, on finished work and on a chat. */
+const LONG_NAMES: Shown = {
+  ...GROUPED,
+  snapshot: {
+    ...GROUPED.snapshot,
+    asks: [{ ...PUSH, chain: [LONG, "Release"] }, INSTALL],
+    chats: GROUPED.snapshot.chats.map((one) =>
+      one.name === "Footer links" || one.name === "Order page" ? { ...one, name: LONG } : one,
+    ),
+  },
+};
+
+/**
+ * **A row's mark, name and time are on one line** (#10128): the mark at its start, the time at its
+ * end, each beside the name's first line, whole and never wrapped, and the preview under the name.
+ * The name has `lines` lines at most, then "…". In the phone design's sizes: the name in the body
+ * role, the preview and the time in the secondary one.
+ */
+async function expectOnOneLine(row: HTMLElement, { body, lines }: { body: number; lines: 1 | 2 }) {
+  const part = (name: string) => {
+    const found = row.querySelector<HTMLElement>(`[data-scope="list"][data-part="${name}"]`);
+    if (found === null) throw new Error(`the row has no ${name}`);
+    return found;
+  };
+  const sizeOf = (one: HTMLElement) => parseFloat(getComputedStyle(one).fontSize);
+  const [mark, name, time, under] = ["lead", "label", "trail", "below"].map(part);
+  // A line as the theme draws it: its height is the theme's, and the density's.
+  const line = parseFloat(getComputedStyle(name).lineHeight);
+  const box = row.getBoundingClientRect();
+  const [marked, named, timed, below] = [mark, name, time, under].map((one) =>
+    one.getBoundingClientRect(),
+  );
+  await expect(named.height).toBeLessThanOrEqual(line * lines + 2);
+  // By what it holds: its box is one line tall whatever is in it.
+  await expect(time.scrollHeight).toBeLessThanOrEqual(line + 2);
+  const first = named.top + line / 2;
+  for (const one of [marked, timed])
+    await expect(Math.abs((one.top + one.bottom) / 2 - first)).toBeLessThanOrEqual(3);
+  await expect(marked.right).toBeLessThanOrEqual(named.left);
+  await expect(named.right).toBeLessThanOrEqual(timed.left);
+  const room = parseFloat(getComputedStyle(row).paddingInlineEnd);
+  await expect(timed.right).toBeCloseTo(box.right - room, 0);
+  await expect(below.top).toBeGreaterThanOrEqual(named.bottom - 1);
+  await expect(below.left).toBeCloseTo(named.left, 0);
+
+  await expect(sizeOf(name)).toBeCloseTo(body, 0);
+  for (const one of [time, under]) await expect(sizeOf(one)).toBeCloseTo((body * 12) / 13, 0);
+}
+
+/** Every row whose name is too long, in the lists drawn now. */
+const longRows = () => screen.getAllByRole("row", { name: new RegExp(`^${LONG}`) });
+
+/** The Inbox's long names at one of the phone's text sizes. */
+const longNamesAtTheSize = (body: number, lines: 1 | 2): Story => ({
+  args: { shown: LONG_NAMES },
+  decorators: [atAPhonesTextSize(body)],
+  play: async ({ canvas, userEvent }) => {
+    const rows = longRows();
+    await expect(rows).toHaveLength(2);
+    for (const row of rows) await expectOnOneLine(row, { body, lines });
+    // The risk is said under the name, where it takes none of its room.
+    await expect(canvas.getByText("High risk").closest('[data-part="below"]')).not.toBeNull();
+    await expectFingersTargets();
+    expectReadableAtTwiceTheText(rows);
+    await userEvent.tab();
+    await userEvent.tab();
+    await untilFocused(
+      () => within(canvas.getByRole("grid", { name: "Waiting for you" })).getAllByRole("row")[0],
+      "Tab lands on what waits first",
+    );
+    expectFocusInSight();
+  },
+});
+
+/** **A long name gives way** to its mark and its time, on one line. */
+export const LongNames = longNamesAtTheSize(PHONE_BODIES.default, 1);
+
+/** At the accessibility sizes a long name takes two lines, its mark and time beside the first. */
+export const LongNamesAtAnAccessibilityText = longNamesAtTheSize(PHONE_BODIES.accessibility, 2);
+
+/** **A long name in Chats** is drawn as the Inbox draws one. */
+export const LongNamesInChats: Story = {
+  args: { shown: LONG_NAMES },
+  play: async ({ userEvent }) => {
+    await toChats(userEvent);
+    const [row] = longRows();
+    await expectOnOneLine(row, { body: PHONE_BODIES.default, lines: 1 });
+    row.focus();
+    await untilFocused(() => row, "the long name's row");
+    expectFocusInSight();
+  },
+};
+
 /** The grouped chats at one of the phone's text sizes: every target a finger's, nothing
  *  scrolled sideways, search and the filter each on its own line. */
 const chatsAtTheSize = (body: number): Story => ({
@@ -645,12 +804,16 @@ export const ALongBack: Story = {
   play: async ({ canvas, userEvent }) => {
     await toChats(userEvent);
     await openRow(userEvent, "Chats", /^Footer links and/, "Footer links and the legal pages");
+    await toTab(userEvent, "Changes");
+    const files = await changedFiles(canvas);
     await userEvent.tab();
+    await untilFocused(() => files.getAllByRole("row")[0], "the first file");
     await userEvent.keyboard("{Enter}");
     const back = await canvas.findByRole("button", {
       name: "Back to Footer links and the legal pages",
     });
     await expect(back).toHaveTextContent(/^Back$/);
+    await changeInColour(canvas);
     await userEvent.tab({ shift: true });
     await untilFocused(() => back, "Back");
     expectFocusInSight();

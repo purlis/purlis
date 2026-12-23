@@ -144,8 +144,9 @@ type Measured = {
  * older sandbox's two reads, were one ask already. Its store is what holds them there: with a key
  * of each reader's own, a focus asks `sandbox_state` five times.
  *
- * - **Listeners:** 75, one for each of 75 events: the window's one listener per event
- *   (`here.ts`, W1). Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
+ * - **Listeners:** 82, one for each of 82 events: the window's one listener per event
+ *   (`here.ts`, W1). `your-theme-chosen` (#10262) re-reads your theme when another window
+ *   chooses it. Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
  *   `asks-changed` 5, and two events once for each chat open and once more (51 each at 50
  *   chats).
  * - **A focus:** 14 asks, among them the asks, the saving rows, the alerts and the sandbox's
@@ -224,7 +225,9 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "pool-mints-without-asking": 1,
     "pool-pin-changed": 1,
     "pool-setup-ready": 1,
+    "pool-setup-started": 1,
     "pool-sign-in-confirm": 1,
+    "pool-tried": 1,
     "queued-merges-unread": 1,
     "prerequisites-changed": 1,
     "press-here": 1,
@@ -259,6 +262,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "window-hello": 1,
     "window-said": 1,
     "windows-changed": 1,
+    "your-theme-chosen": 1,
   },
   focus: {
     alerts_everywhere: 1,

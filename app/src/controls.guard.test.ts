@@ -726,6 +726,16 @@ const HEIGHT_EXCEPTIONS: Record<string, Record<string, string>> = {
       "a reply strip is as tall as the lines it holds, in its own line height (#5214): one at rest, two holding the caret, up to four; the control around it is the textarea, whose height is its lines",
     '[data-scope="textarea"][data-part="root"][data-foot-strip][data-rows="4"] > textarea | block-size: 4lh (a control)':
       "a reply strip is as tall as the lines it holds, in its own line height (#5214): one at rest, two holding the caret, up to four; the control around it is the textarea, whose height is its lines",
+    '[data-scope="textarea"][data-part="root"][data-composer] > textarea | block-size: 1lh (a control)':
+      "a phone's composer is as tall as the lines it holds, in its own line height (#10104): one at rest, up to five; its box is as tall as the send button at its end",
+    '[data-scope="textarea"][data-part="root"][data-composer][data-rows="2"] > textarea | block-size: 2lh (a control)':
+      "a phone's composer is as tall as the lines it holds, in its own line height (#10104): one at rest, up to five; its box is as tall as the send button at its end",
+    '[data-scope="textarea"][data-part="root"][data-composer][data-rows="3"] > textarea | block-size: 3lh (a control)':
+      "a phone's composer is as tall as the lines it holds, in its own line height (#10104): one at rest, up to five; its box is as tall as the send button at its end",
+    '[data-scope="textarea"][data-part="root"][data-composer][data-rows="4"] > textarea | block-size: 4lh (a control)':
+      "a phone's composer is as tall as the lines it holds, in its own line height (#10104): one at rest, up to five; its box is as tall as the send button at its end",
+    '[data-scope="textarea"][data-part="root"][data-composer][data-rows="5"] > textarea | block-size: 5lh (a control)':
+      "a phone's composer is as tall as the lines it holds, in its own line height (#10104): one at rest, up to five; its box is as tall as the send button at its end",
   },
   "App.css": {
     ".title-bar | min-height: max(40px, 2.1rem) (a strip)":

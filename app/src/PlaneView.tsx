@@ -695,7 +695,14 @@ import {
   useChatMoves,
   useChatMovesHeard,
 } from "./chatMoves";
-import { anyPoolKept, readRunnerStage, refusedWith, saveLimits, usePools } from "./pools";
+import {
+  anyPoolKept,
+  readRunnerStage,
+  refusedWith,
+  saveLimits,
+  usePools,
+  usePoolSetupOpen,
+} from "./pools";
 import { mintStartId } from "./startId";
 import { useSignOutTerminals } from "./settings/signOutTerminals";
 import { LEAST, LEAST_CHIP, leastAt, pinnedFirst, useRoom } from "./fits";
@@ -1143,6 +1150,8 @@ export const PlaneView = memo(function PlaneView({
   const inFrontTab = tabs.inFront === undefined ? undefined : tabs.byId[tabs.inFront];
   const frontTabName = inFrontTab === undefined ? undefined : tabNameOf(inFrontTab);
   useEffect(() => (inFront ? frontTabIs(frontTabName) : undefined), [inFront, frontTabName]);
+  // Pool setup's tab is open here though another is in front of it (#9952).
+  usePoolSetupOpen(findView(tabs, POOL_SETUP_VIEW) !== undefined);
   // Another tab brought to the front of the window costs a frame: the stall log marks it.
   useMarkedOnChange("tab-switch", inFront ? tabs.inFront : undefined);
   const signingOutIn = useSignOutTerminals(tabs, plane);

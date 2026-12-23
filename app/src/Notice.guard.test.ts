@@ -812,13 +812,15 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: "the reference picker saying it found no chat, inside its menu",
   },
   "settings/pools.tsx": {
-    count: 3,
+    count: 4,
     why:
       ACTION +
       ". The Pools group's read refusing (#2679), in the core's words: the group is read again " +
       "as it comes on screen, and This is my own refused on its row (#4071), which the switch " +
       "pressed again retries. A runner whose key changed has a Notice of its own. And where " +
-      "a change of a pool's runner has got to (#10241), while it runs: how it ended is a Notice",
+      "a change of a pool's runner has got to (#10241), while it runs: how it ended is a Notice. " +
+      "How it ended on a pool, or a tab, that is not the one shown is heard and never drawn " +
+      "(#10265): the pool's line says it, and the pool's own Notice is the way on",
   },
   "phone/AskPage.tsx": {
     count: 7,
@@ -855,12 +857,27 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "what came of a message or a stop sent from a phone (#9912), inside the chat's page, " +
       "beside the field and buttons that send again",
   },
+  "phone/Conversation.tsx": {
+    count: 2,
+    why:
+      "a chat's conversation on a phone (#10104), in its own column: that older messages could " +
+      "not be read, under the button that asks for them again, and that newer ones could not or " +
+      "the computer is not reached, which the page reads again by itself",
+  },
   "phone/Reading.tsx": {
     count: 4,
     why:
       "a read of the home's, in the place it is drawn in (#9763): under way, not answered, with " +
       "its Try again, or holding what could not be masked or too large to send (#9913), which " +
       "is read on the computer",
+  },
+  "phone/ScreenPage.tsx": {
+    count: 6,
+    why:
+      "a chat's terminal screen on a phone, in the place it is drawn in (#9918): being read, on " +
+      "the computer alone, too large to send, over with its run, or followed no more, with its " +
+      "Follow it again; and that the lines above it could not be read, under the button that " +
+      "reads them again",
   },
   "phone/UnlockStep.tsx": {
     count: 1,
@@ -895,7 +912,7 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 3,
     why:
       ACTION +
-      ". A pool's profiles refusing (#2049), in the core's words: its Ask again is the way on;" +
+      ". A pool's profiles refusing (#2049), in the core's words: its Check sign-ins again is the way on;" +
       " what adding or removing one of them said (#4047), beside the buttons that did it; and" +
       " what a profile's Sign out said (#4043), beside its line",
   },

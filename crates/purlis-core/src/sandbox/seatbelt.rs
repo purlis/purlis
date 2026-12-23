@@ -83,6 +83,9 @@ pub struct Own {
     pub allow: Vec<String>,
     /// Directories it writes into, which get the later-code names denied at any depth too.
     pub roots: Vec<PathBuf>,
+    /// Folders in [`Self::roots`], or below one, where the later-code names may be written: where
+    /// cargo unpacks crates ([`super::caches::CARGO_UNPACKED`]).
+    pub unpacked: Vec<PathBuf>,
     /// Whole rules, after every denial class.
     pub deny: Vec<String>,
     /// Whole rules last of all: a read given back inside a folder denied above.
@@ -336,7 +339,28 @@ pub fn under(dir: &Path, below: &str) -> String {
 /// The rules that keep every [`PLANTED`] name, at any depth below `root` and under every spelling,
 /// from being written.
 pub fn planted_rules(root: &Path) -> Result<Vec<String>, &'static str> {
-    let root = escaped(&real(root).display().to_string());
+    planted_rules_but(root, &[])
+}
+
+/// [`planted_rules`], but every name may be written in each of `unpacked` that is `root` or below
+/// it. A rule names each one it leaves out, though it then hold nothing: the Linux wrap reads from
+/// it where no folder may be moved across
+/// ([`may_move`](purlis_linux_sandbox::profile::Profile::may_move)). Each by its own
+/// name, never where a link there points: a chat may write beside `registry/src`, and one it
+/// swapped for a link to its project would otherwise free every name in the project at the next
+/// start.
+pub fn planted_rules_but(root: &Path, unpacked: &[PathBuf]) -> Result<Vec<String>, &'static str> {
+    let root = real(root);
+    let unpacked: Vec<PathBuf> = unpacked
+        .iter()
+        .flat_map(|folder| super::kernel_names_itself(folder))
+        .collect();
+    let mut but = String::new();
+    for folder in unpacked.iter().filter(|folder| folder.starts_with(&root)) {
+        let folder = string(&folder.display().to_string())?;
+        but.push_str(&format!(" (require-not (subpath {folder}))"));
+    }
+    let root = escaped(&root.display().to_string());
     PLANTED
         .iter()
         .map(|planted| {
@@ -359,10 +383,12 @@ pub fn planted_rules(root: &Path) -> Result<Vec<String>, &'static str> {
             // Each letter either case, as Claude Code's own rules hold the names: on a disk that
             // compares names case-folded, a name spelled another way is the same file.
             let regex = format!("^{root}/(.*/)?{}{tail}", either_case(&body));
-            Ok(format!(
-                "(deny file-write* file-link (regex {}))",
-                string(&regex)?
-            ))
+            let name = format!("(regex {})", string(&regex)?);
+            Ok(if but.is_empty() {
+                format!("(deny file-write* file-link {name})")
+            } else {
+                format!("(deny file-write* file-link (require-all {name}{but}))")
+            })
         })
         .collect()
 }
@@ -387,7 +413,8 @@ pub const TRUST: &str = "(allow mach-lookup (global-name \"com.apple.trustd.agen
 /// (D-1337-6), each tool's folder written whole, inside each of cargo's bare repositories and
 /// never an entry itself, and cargo's few files; each folder purlis made pinned as an entry, so
 /// it is never removed, renamed or swapped for a link; the later-code names denied at any
-/// depth of each, as in every folder a chat writes, and a bare repository's `config` and
+/// depth of each, as in every folder a chat writes, but where cargo unpacks crates
+/// ([`super::caches::CARGO_UNPACKED`]), and a bare repository's `config` and
 /// `hooks` never written. And the certificate check, unless the project or policy turned it off
 /// (D-1337-7, R1).
 pub fn widen(own: &mut Own, widened: &super::Widened) -> Result<(), &'static str> {
@@ -397,6 +424,7 @@ pub fn widen(own: &mut Own, widened: &super::Widened) -> Result<(), &'static str
             own.allow.push(format!("(subpath {})", quote(tree)?));
             own.roots.push(tree.clone());
         }
+        own.unpacked.extend(caches.unpacked.iter().cloned());
         for bare in &caches.bare {
             own.allow
                 .push(format!("(regex {})", string(&under(bare, "[^/]+/.+$"))?));
@@ -877,11 +905,12 @@ pub fn profile(
         }
     }
     // On every directory the chat may write, so a protected name made in one cannot be moved
-    // into another with its parent.
+    // into another with its parent. But where cargo unpacks crates, which ship such names
+    // (#10320): from there the Linux wrap moves no folder out.
     let mut roots = vec![cwd.to_path_buf(), tmp.to_path_buf()];
     roots.extend(own.roots.iter().cloned());
     for root in &roots {
-        for rule in planted_rules(root)? {
+        for rule in planted_rules_but(root, &own.unpacked)? {
             line(rule);
         }
         // No directory made under `.git/modules`, so a submodule's git directory, config and

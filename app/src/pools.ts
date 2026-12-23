@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   commands,
   type ClusterContexts,
@@ -23,11 +23,15 @@ import {
   type PoolRemoval,
   type PoolRemoved,
   type PoolRow,
+  type PoolSetupAdded,
+  type PoolSetupLeft,
   type PoolSetupPrefill,
   type PoolVersion,
   type PoolsShown,
   type RunnerImageOffered,
 } from "./bindings";
+import { listen, thisWindow, untilStopped } from "./here";
+import { POOL_SETUP_STARTED, POOL_TRIED } from "./poolSetupAsked";
 
 /**
  * **This machine's Docker pools, as the window holds them** (#2679): one read, shared by the
@@ -99,6 +103,12 @@ export type Held = {
   unreachable: Readonly<Record<string, Unreachable>>;
   /** The runner change of each pool whose end the person put away, by the pool's name (#10241). */
   putAway: Readonly<Record<string, number>>;
+  /** Each pool's profiles as its runner last answered, kept while they are asked again, so what
+   *  the list says of them holds still meanwhile. */
+  answered: Readonly<Record<string, Exclude<PoolProfiles, "asking">>>;
+  /** What the parts of a pool's detail hold for it, by the pool's name and then the part's
+   *  ({@link useKept}). */
+  kept: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 };
 
 /** A pool's machine that doesn't answer, as its Remove found: `host`, and why in Pool setup's words. */
@@ -126,6 +136,8 @@ const START: Held = {
   said: undefined,
   unreachable: {},
   putAway: {},
+  answered: {},
+  kept: {},
 };
 let held: Held = START;
 const listeners = new Set<() => void>();
@@ -160,8 +172,28 @@ export async function rereadPools() {
   }));
 }
 
+/** Stops hearing the core's words about pools, once nothing draws them. */
+let stopHearing: (() => void) | undefined;
+
+/** Hears a pool gain its proof, from any chat's start, and Add a pool in another window (#9952).
+ *  That Add is said only where a Pool setup tab is open here ({@link usePoolSetupOpen}): it was
+ *  that tab's setup it replaced. */
+function hear() {
+  const stops = [
+    untilStopped(listen(POOL_TRIED, () => void rereadPools())),
+    untilStopped(
+      listen<{ window: string; left: PoolSetupLeft }>(POOL_SETUP_STARTED, ({ payload }) => {
+        if (payload.window === thisWindow()) return;
+        startedSetup(setupsOpen > 0 ? { ...payload.left, elsewhere: true } : undefined);
+      }),
+    ),
+  ];
+  stopHearing = () => stops.forEach((stop) => stop());
+}
+
 function subscribe(listener: () => void) {
   if (listeners.size === 0) {
+    hear();
     held = {
       ...START,
       adding: held.adding,
@@ -175,6 +207,7 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+    if (listeners.size === 0) stopHearing?.();
   };
 }
 
@@ -188,6 +221,55 @@ export function forgetPools() {
 
 export function usePools(): Held {
   return useSyncExternalStore(subscribe, () => held);
+}
+
+/**
+ * **State of pool `pool` that outlives the part of its detail that draws it** (#10265), as
+ * `useState` for the part named `part`. One tab of one pool is drawn at a time, so what a part
+ * holds itself goes as the person looks at another: an answer still on its way would come to
+ * nothing, and a choice not saved yet would be lost. It goes with the pool.
+ */
+export function useKept<T>(pool: string, part: string, start: T): [T, (to: T) => void] {
+  const parts = usePools().kept[pool];
+  const value = parts !== undefined && part in parts ? (parts[part] as T) : start;
+  const keep = useCallback(
+    (to: T) =>
+      set((was) => ({
+        ...was,
+        kept: { ...was.kept, [pool]: { ...was.kept[pool], [part]: to } },
+      })),
+    [pool, part],
+  );
+  return [value, keep];
+}
+
+/** The parts whose answers a pool's line in the list says too ({@link useKept}). */
+export const KEPT = {
+  updating: "update.runs",
+  updateRefused: "update.refused",
+  replacing: "replace.runs",
+  replaceRefused: "replace.refused",
+  imageRefused: "image.refused",
+} as const;
+
+/** What Update runner, Replace the runner and Change runner came to on pool `name`, as its line
+ *  says it: that one runs, or that one was refused. */
+export function runnerWorkOf(
+  { kept }: Pick<Held, "kept">,
+  name: string,
+): { runs: boolean; failed: string | undefined } {
+  const parts = kept[name] ?? {};
+  return {
+    runs: parts[KEPT.updating] === true || parts[KEPT.replacing] === true,
+    failed:
+      parts[KEPT.updateRefused] !== undefined
+        ? "Update failed"
+        : parts[KEPT.replaceRefused] !== undefined
+          ? "Replace failed"
+          : parts[KEPT.imageRefused] !== undefined
+            ? "Change failed"
+            : undefined,
+  };
 }
 
 /** Whether this machine keeps a pool of either kind, as last read: the palette offers Devices
@@ -232,16 +314,55 @@ export function stopAddingAPool() {
 /**
  * **Which setup the Pool setup tab draws** (#6256): a count that moves each time Add a pool…,
  * Add another pool or a pool's Open setup starts it again, so a tab already open starts from its
- * first read.
+ * first read. `left` is the setup that start replaced, where the tab has it to say (#9952).
  */
-export type SetupStart = { count: number };
+export type SetupStart = { count: number; left?: SetupLeft };
+
+/** The setup a new one replaced, and whether Add was pressed in another window (#9952). */
+export type SetupLeft = PoolSetupLeft & { elsewhere: boolean };
 
 let setupStart: SetupStart = { count: 0 };
 const startListeners = new Set<() => void>();
 
-function startedSetup() {
-  setupStart = { count: setupStart.count + 1 };
+function setStart(to: SetupStart) {
+  setupStart = to;
   for (const one of startListeners) one();
+}
+
+function startedSetup(left?: SetupLeft) {
+  setStart({ count: setupStart.count + 1, left });
+}
+
+/** How many hold a Pool setup tab open in this window ({@link usePoolSetupOpen}). */
+let setupsOpen = 0;
+
+/**
+ * **Holds that a Pool setup tab is `open` in this window** (#9952), by the project whose tab it
+ * is, since a tab behind another is not drawn, and by the tab itself. Once none is, what was to
+ * be said of the setup replaced goes with it: a tab opened later was never on that setup.
+ */
+export function usePoolSetupOpen(open: boolean) {
+  useEffect(() => {
+    if (!open) return;
+    setupsOpen += 1;
+    return () => {
+      setupsOpen -= 1;
+      if (setupsOpen === 0 && setupStart.left) dismissSetupLeft();
+    };
+  }, [open]);
+}
+
+/** Dismisses what the tab says of the setup replaced; the setup it draws goes on. */
+export function dismissSetupLeft() {
+  setStart({ count: setupStart.count });
+}
+
+/** What this window's own Add says it replaced: nothing where its pool stays, since that pool's
+ *  row in Pools offers its setup. */
+function dropped(said: Said<PoolSetupAdded>): SetupLeft | undefined {
+  // A test's catch-all answers nothing.
+  const left = said.status === "ok" ? said.data?.left : undefined;
+  return left && left.pool === null ? { ...left, elsewhere: false } : undefined;
 }
 
 /** A new start, for a test or story that asked one: a tab open draws from its first read. */
@@ -262,10 +383,10 @@ export function usePoolSetupStart(): SetupStart {
 }
 
 /** **Add a pool**, in Pool setup: a new pool's setup, at its first step (#9925). A setup left
- *  unfinished is never resumed here: its pool's row in Pools offers Finish setup. */
+ *  unfinished is never resumed here: its pool's row in Pools offers Finish setup, and the tab
+ *  says one that had made no pool was dropped (#9952). */
 export async function startANewPoolSetup(): Promise<void> {
-  await caught(commands.poolSetupAdd());
-  startedSetup();
+  startedSetup(dropped(await caught(commands.poolSetupAdd(null))));
 }
 
 /**
@@ -283,14 +404,14 @@ export async function pickPoolSetupMachine(prefill: PoolSetupPrefill): Promise<s
 
 /**
  * **Connect again** (#6268, ADR 0123 §7): a new pool's setup on the machine a pool's Docker
- * context names now, its Connect step filled in. The pool it came from stays as it is.
+ * context names now, its Connect step filled in. The pool it came from stays as it is. Add keeps
+ * the machine itself, so another window hears of the new setup only once it is whole (#9952).
  */
 export async function startPoolSetupOn(prefill: PoolSetupPrefill): Promise<string | undefined> {
-  const started = await caught(commands.poolSetupAdd());
-  if (started.status === "error") return started.error;
-  const why = await pickPoolSetupMachine(prefill);
-  startedSetup();
-  return why;
+  const added = await caught(commands.poolSetupAdd(prefill));
+  if (added.status === "error") return added.error;
+  startedSetup(dropped(added));
+  return added.data?.unpicked ?? undefined;
 }
 
 /** **Pool `pool`'s own setup**, from its Open setup: each step as it stands, nothing redone. */
@@ -487,7 +608,13 @@ export function useRunnerChange(pool: PoolRow, plane?: string): PoolChange | und
     before.current = now;
     if (now !== "runs") void readAfterANewRunner(name, plane);
   }, [now, name, plane]);
-  return usePools().putAway[name] === change?.id ? undefined : change;
+  return changeShown(pool, usePools().putAway);
+}
+
+/** The change of `pool`'s runner as it is said: one whose end the person put away is not. */
+export function changeShown(pool: PoolRow, putAway: Held["putAway"]): PoolChange | undefined {
+  const change = pool.changing ?? undefined;
+  return putAway[pool.name] === change?.id ? undefined : change;
 }
 
 /** Puts away how change `id` of pool `name`'s runner ended. */
@@ -518,13 +645,17 @@ export async function askProfiles(name: string, plane?: string, { quietly = fals
   const said = await asked.finally(() => {
     if (quietly) askingQuietly.delete(name);
   });
-  const rows: PoolProfiles =
+  const rows: Exclude<PoolProfiles, "asking"> =
     said.status === "error"
       ? { trouble: said.error }
       : typeof said.data === "object" && said.data !== null && Array.isArray(said.data.kept)
         ? said.data
         : { trouble: "purlis did not say which profiles the runner keeps." };
-  set((was) => ({ ...was, profiles: { ...was.profiles, [name]: rows } }));
+  set((was) => ({
+    ...was,
+    profiles: { ...was.profiles, [name]: rows },
+    answered: { ...was.answered, [name]: rows },
+  }));
 }
 
 /**
@@ -861,6 +992,8 @@ function gone(name: string, said: string | undefined) {
     links: without(was.links, name),
     versions: without(was.versions, name),
     profiles: without(was.profiles, name),
+    answered: without(was.answered, name),
+    kept: without(was.kept, name),
     limits: without(was.limits, name),
     unreachable: without(was.unreachable, name),
     said,

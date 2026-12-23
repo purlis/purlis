@@ -214,6 +214,12 @@ pub(crate) fn stage_said(step: &str, pool: Option<&str>) -> String {
             None => "waiting for the pool's runner to link again, to send the rest".to_owned(),
         },
         Name::CodeResend => on("sending the code again from the start to"),
+        Name::WorktreeCut => "making its branch folder".to_owned(),
+        Name::WorktreeTakeBack => "taking its branch folder back".to_owned(),
+        Name::RunnerBusy => match pool {
+            Some(pool) => format!("waiting its turn: pool {pool} is busy"),
+            None => "waiting its turn: the pool's runner is busy".to_owned(),
+        },
     }
 }
 

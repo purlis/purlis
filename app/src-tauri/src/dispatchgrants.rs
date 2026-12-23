@@ -2955,14 +2955,19 @@ pub async fn dispatch_standing(
 /// **Lift** on Settings' list of the pairs you said never to: audited, then taken out, so the
 /// next dispatch across the pair is covered by whatever grant stands, or asks. Answers what
 /// stands now.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes there (#10087).
 #[tauri::command]
 #[specta::specta]
 pub async fn lift_dispatch_never(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     asking: String,
     target: String,
 ) -> Result<DispatchStanding, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer("lift_dispatch_never", ANSWERING_GRANTS, move || {
         let root = held.root();
@@ -3124,15 +3129,31 @@ pub async fn accept_project_dispatch(
 /// name is no persona. Recorded first. Answers what stands now.
 // On a blocking thread ([`SETTLES`]): what was accepted for the name is settled against the
 // project's history before it is given back.
+//
+// Refused from a window that does not show the project: only its own window or one of its tab
+// windows writes there (#10087).
 #[tauri::command]
 #[specta::specta]
 pub async fn give_back_dispatch(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     name: String,
 ) -> Result<DispatchStanding, String> {
+    crate::settings::written_from(&window, &plane)?;
+    let give = giving_back(&planes, plane, name)?;
+    crate::answer("give_back_dispatch", "giving the grants back", give).await
+}
+
+/// [`give_back_dispatch`]'s work once the window check has passed, to run off the window's
+/// thread: what was set aside for `name` given back, then what stands now.
+pub(crate) fn giving_back(
+    planes: &Planes,
+    plane: PlaneId,
+    name: String,
+) -> Result<impl FnOnce() -> Result<DispatchStanding, String> + Send + 'static, String> {
     let held = planes.held(&plane)?;
-    crate::answer("give_back_dispatch", "giving the grants back", move || {
+    Ok(move || {
         let root = held.root();
         with_ground(&held, |ground| {
             give_back(root, &name, ground.audit)?;
@@ -3141,21 +3162,25 @@ pub async fn give_back_dispatch(
         })?;
         Ok(standing_read(root, held.dispatch_grants()))
     })
-    .await
 }
 
 /// **Remove** on a grant Settings shows set aside (#1504): that one entry is taken out for
 /// good, the one set aside as "any persona" where `any`, else the pair. It was in force for
 /// no chat, so nothing changes for any. Answers what stands now.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes there (#10087).
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_dormant_dispatch(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     asking: String,
     target: String,
     any: bool,
 ) -> Result<DispatchStanding, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer("remove_dormant_dispatch", ANSWERING_GRANTS, move || {
         let root = held.root();
@@ -3867,10 +3892,7 @@ pub(crate) fn adding_grant(
             )
         })?;
         arrival_moved(&plane);
-        let open = open_ids(&held);
-        Ok(state_of(root, held.dispatch_grants(), &|id| {
-            open.contains(id)
-        }))
+        Ok(table_of(&held))
     })
 }
 
@@ -3903,8 +3925,103 @@ pub struct DispatchGrant {
     /// the project's root, and it covers that chat's dispatches there only.
     pub workspace: Option<String>,
     /// Why it covers nothing because of its workspace, where it does not: the workspace is
-    /// gone, or one was made again under its name since. Null where its workspace stands.
+    /// gone, or one was made again under its name since. Or, for a pool's, because its pool is
+    /// not on this machine (#9694). Null where they stand.
     pub nowhere: Option<String>,
+    /// The pool it lets dispatches run on, for a grant for a dispatch that names one (#9677):
+    /// `target` is then `pool <name>`, and no persona. Null for a grant to a persona.
+    pub pool: Option<String>,
+}
+
+/// **What this machine and its chats hold of pools** (#9694), for the table's pool rows.
+#[derive(Debug, Default)]
+struct PoolsHere {
+    /// The names of the pools on this machine; none where they could not be read, and then no
+    /// grant's pool is said to be gone.
+    kept: Option<Vec<String>>,
+    /// The pools open chats were let use.
+    chats: Vec<ChatPoolGrant>,
+}
+
+/// **One chat's own grant for a pool** ("this chat → this pool", #9677): held in memory while the
+/// chat is open.
+#[derive(Debug, Clone)]
+struct ChatPoolGrant {
+    /// What [`crate::runnerdispatches::RunnerDispatches::forget_kept`] takes it away by.
+    id: String,
+    /// The chat's name as its tab shows it.
+    chat: String,
+    asking: Option<String>,
+    pool: String,
+    /// Whether the pool was removed since it was let.
+    gone: bool,
+}
+
+impl PoolsHere {
+    /// As they are now, for `held`'s open chats.
+    fn of(held: &crate::planes::Held) -> Self {
+        Self {
+            kept: purlis_core::machine::config_root().and_then(|config| pools_on(&config)),
+            chats: chat_pool_grants(held),
+        }
+    }
+
+    /// Whether `pool` is known not to be on this machine.
+    fn lacks(&self, pool: &str) -> bool {
+        self.kept
+            .as_ref()
+            .is_some_and(|kept| !kept.iter().any(|name| name == pool))
+    }
+}
+
+/// The pools `held`'s open chats were let use. Reads no file.
+fn chat_pool_grants(held: &crate::planes::Held) -> Vec<ChatPoolGrant> {
+    let chats = held.chats();
+    let mut let_use: Vec<ChatPoolGrant> = Vec::new();
+    for one in held.runner_dispatches().chat_pools() {
+        // Closed, or a chat that runs again under a new number, which is listed there.
+        let Some(chat) = chats.recorded_chat(one.chat) else {
+            continue;
+        };
+        if let_use.iter().any(|listed| listed.id == one.grant) {
+            continue;
+        }
+        let_use.push(ChatPoolGrant {
+            id: one.grant,
+            chat: chats.shown_name(one.chat).unwrap_or(chat.name),
+            asking: chat.persona,
+            pool: one.pool,
+            gone: one.gone,
+        });
+    }
+    let_use
+}
+
+/// The names of the pools kept under `config`, of either kind; none where they do not read.
+fn pools_on(config: &Path) -> Option<Vec<String>> {
+    let docker = purlis_core::runners::pools(config);
+    let clusters = purlis_core::runners::cluster_pools(config);
+    match (docker, clusters) {
+        (Ok(docker), Ok(clusters)) => Some(
+            docker
+                .iter()
+                .map(|pool| pool.name().to_owned())
+                .chain(clusters.iter().map(|pool| pool.name().to_owned()))
+                .collect(),
+        ),
+        (Err(why), _) | (_, Err(why)) => {
+            tracing::warn!("purlis: this machine's pools could not be read: {why}");
+            None
+        }
+    }
+}
+
+/// Why a grant for `pool` covers nothing while that pool is not on this machine.
+fn pool_gone_said(pool: &str) -> String {
+    format!(
+        "Pool {} is not on this machine now, so this grant covers nothing.",
+        purlis_core::shown::short(pool)
+    )
 }
 
 /// A pair policy locks, as Settings shows it locked.
@@ -3958,6 +4075,7 @@ fn grants_of(
     store: &Store,
     locks: &sandbox::policy::Locks,
     open: &dyn Fn(&str) -> bool,
+    pools: &PoolsHere,
 ) -> Vec<DispatchGrant> {
     let made = sandbox::local::made(root);
     let recorded = |pair: &Pair, level: Level| {
@@ -3984,6 +4102,7 @@ fn grants_of(
                 ),
                 workspace: one.works_in,
                 nowhere: None,
+                pool: None,
                 locked: locked(asking.as_deref(), &one.pair.target),
                 asking,
                 target: one.pair.target,
@@ -4011,6 +4130,7 @@ fn grants_of(
             declined: false,
             workspace: None,
             nowhere: None,
+            pool: None,
         }
     };
     out.extend(
@@ -4047,7 +4167,36 @@ fn grants_of(
             waiting: false,
             declined: false,
             workspace: Some(one.workspace.clone()),
-            nowhere: seen_pools.why_not(&one.workspace, one.seen),
+            nowhere: seen_pools
+                .why_not(&one.workspace, one.seen)
+                .or_else(|| pools.lacks(&one.pool).then(|| pool_gone_said(&one.pool))),
+            pool: Some(one.pool.clone()),
+        });
+    }
+    // And each open chat's own, wherever it works (#9694).
+    for one in &pools.chats {
+        let target = format!("pool {}", one.pool);
+        out.push(DispatchGrant {
+            id: one.id.clone(),
+            asking: one.asking.clone(),
+            level: GrantLevel::Chat,
+            by: None,
+            at: None,
+            chat: Some(one.chat.clone()),
+            locked: locked(one.asking.as_deref(), &target),
+            target,
+            waiting: false,
+            declined: false,
+            workspace: None,
+            nowhere: if one.gone {
+                Some(format!(
+                    "Pool {} was removed after this grant was made, so it covers nothing.",
+                    purlis_core::shown::short(&one.pool)
+                ))
+            } else {
+                pools.lacks(&one.pool).then(|| pool_gone_said(&one.pool))
+            },
+            pool: Some(one.pool.clone()),
         });
     }
     // The grants limited to one workspace (#1505), pairs only: "any persona" is listed with
@@ -4073,6 +4222,7 @@ fn grants_of(
             declined: false,
             workspace: Some(one.workspace.clone()),
             nowhere: seen.why_not(&one.workspace, at),
+            pool: None,
         }
     };
     for (one, at) in dispatchwithin::yours(root) {
@@ -4247,12 +4397,65 @@ fn revoke(root: &Path, store: &Store, id: &str, audit: Audit<'_>) -> Result<(), 
     }
 }
 
-/// Everything Settings shows of dispatch grants in the project at `root`.
-fn state_of(root: &Path, store: &Store, open: &dyn Fn(&str) -> bool) -> DispatchGrants {
+/// **Revokes a chat's own grant for a pool** called `id` (#9694), one of `chats`: checked to be
+/// there, audited, then let go, so the chat's next dispatch to that pool asks again. One whose
+/// chat closed since `chats` was read is refused, and nothing is recorded (#10286). One that goes
+/// while the audit is written is revoked all the same, as [`revoke`] answers for a chat's pair:
+/// the store's lock is not held while the event log writes. None where `id` names no such grant,
+/// for [`revoke`] to take.
+fn revoke_chat_pool(
+    dispatches: &crate::runnerdispatches::RunnerDispatches,
+    chats: &[ChatPoolGrant],
+    id: &str,
+    audit: Audit<'_>,
+) -> Option<Result<(), String>> {
+    if !crate::runnerdispatches::is_chat_keep(id) {
+        return None;
+    }
+    let gone = || "purlis did not revoke it: that grant is no longer there.".to_owned();
+    let Some(one) = chats
+        .iter()
+        .find(|one| one.id == id && dispatches.has_kept(id))
+    else {
+        return Some(Err(gone()));
+    };
+    let recorded = audit(
+        None,
+        &dispatchgrant::Audited {
+            act: dispatchgrant::Act::Revoke,
+            asking: one.asking.as_deref(),
+            target: &format!("pool {}", one.pool),
+            level: Level::Chat,
+            workspace: None,
+        },
+    );
+    Some(recorded.map(|()| {
+        dispatches.forget_kept(id);
+    }))
+}
+
+/// Everything Settings shows of dispatch grants in project `held`, as it is now.
+fn table_of(held: &crate::planes::Held) -> DispatchGrants {
+    let open = open_ids(held);
+    state_of(
+        held.root(),
+        held.dispatch_grants(),
+        &|id| open.contains(id),
+        &PoolsHere::of(held),
+    )
+}
+
+/// [`table_of`], for the project at `root`.
+fn state_of(
+    root: &Path,
+    store: &Store,
+    open: &dyn Fn(&str) -> bool,
+    pools: &PoolsHere,
+) -> DispatchGrants {
     let locks = sandbox::policy::Locks::of(root);
     let locks_dispatch = locks.forbids_dispatch() || !locks.locked_pairs().is_empty();
     DispatchGrants {
-        grants: grants_of(root, store, &locks, open),
+        grants: grants_of(root, store, &locks, open, pools),
         all_locked: locks
             .forbids_dispatch()
             .then(|| locks.dispatch_refused(None, "").unwrap_or_default()),
@@ -4290,12 +4493,7 @@ pub async fn dispatch_grants(
     crate::answer(
         "dispatch_grants",
         "reading the dispatch grants",
-        move || {
-            let open = open_ids(&held);
-            Ok(state_of(held.root(), held.dispatch_grants(), &|id| {
-                open.contains(id)
-            }))
-        },
+        move || Ok(table_of(&held)),
     )
     .await
 }
@@ -4369,14 +4567,21 @@ pub(crate) fn revoking_grant(
     let held = planes.held(&plane)?;
     Ok(move || {
         let root = held.root();
-        revoke(root, held.dispatch_grants(), &id, &|number, audited| {
+        let audit = |number: Option<u32>, audited: &dispatchgrant::Audited<'_>| {
             held.hooks().record_dispatch_grant(root, number, audited)
-        })?;
+        };
+        let chats = chat_pool_grants(&held);
+        revoke_chat_pool(held.runner_dispatches(), &chats, &id, &audit)
+            .unwrap_or_else(|| revoke(root, held.dispatch_grants(), &id, &audit))?;
+        // A pool's grant is a rule in Rules I made too (#9922), whose Undo has nothing left.
+        if crate::runnerdispatches::is_pool_grant(&id)
+            && let Some(rules) = held.ask_rules()
+            && let Err(why) = rules.let_go_granting(std::slice::from_ref(&id))
+        {
+            tracing::warn!("purlis could not let go of a revoked grant's rule: {why}");
+        }
         arrival_moved(&plane);
-        let open = open_ids(&held);
-        Ok(state_of(root, held.dispatch_grants(), &|id| {
-            open.contains(id)
-        }))
+        Ok(table_of(&held))
     })
 }
 

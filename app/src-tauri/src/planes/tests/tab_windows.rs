@@ -117,7 +117,11 @@ fn a_project_s_settings_are_written_only_from_its_window_or_one_of_its_tab_windo
     let refused = showing
         .settings_written_from("window-7", &alpha)
         .expect_err("another project's window is refused");
-    assert!(refused.contains("settings"), "{refused}");
+    // What happened and what to do, for whatever was asked: a save in the Files tree is no
+    // settings change (#10087).
+    assert!(!refused.contains("settings"), "{refused}");
+    assert!(refused.contains("Nothing was changed"), "{refused}");
+    assert!(refused.contains("one of its tab windows"), "{refused}");
     assert!(
         showing.settings_written_from("window-4", &alpha).is_err(),
         "another project's tab window is refused"
@@ -126,4 +130,45 @@ fn a_project_s_settings_are_written_only_from_its_window_or_one_of_its_tab_windo
         showing.settings_written_from("artifact-1", &alpha).is_err(),
         "a window that shows no project is refused"
     );
+}
+
+/// **Two windows that say they hold one project** (#10286): the first to say so holds it, and the
+/// other is refused as any window that does not show it is, whatever order the map is read in.
+#[test]
+fn of_two_windows_claiming_a_project_the_first_writes_its_settings_and_the_other_is_refused() {
+    let alpha = id("/work/alpha");
+    for (first, second) in [("main", "window-7"), ("window-7", "main")] {
+        let showing = Showing::default();
+        showing.in_window(first, holding(&[&alpha]));
+        showing.in_window(second, holding(&[&alpha]));
+
+        assert_eq!(showing.window_set(&alpha), [first]);
+        assert_eq!(showing.settings_written_from(first, &alpha), Ok(()));
+        assert!(showing.settings_written_from(second, &alpha).is_err());
+    }
+}
+
+/// #10286: a window that names one project twice holds it once, so moving it out leaves none of
+/// it behind for a second window to hold.
+#[test]
+fn a_project_a_window_names_twice_is_held_once_and_moves_whole() {
+    let (alpha, beta) = (id("/work/alpha"), id("/work/beta"));
+    let showing = Showing::default();
+    let mut said = holding(&[&alpha, &alpha, &beta]);
+    said.active = Some(2);
+    showing.in_window("main", said);
+    assert_eq!(
+        showing.front_of("main"),
+        Some(beta.clone()),
+        "the same one in front"
+    );
+
+    showing
+        .move_into("main", std::slice::from_ref(&alpha), None, "window-1")
+        .expect("main holds it");
+
+    let left = showing.holding("main").expect("main still holds beta");
+    assert_eq!(left.planes, [beta], "none of alpha is left behind");
+    assert_eq!(showing.window_set(&alpha), ["window-1"]);
+    assert!(showing.settings_written_from("main", &alpha).is_err());
 }
