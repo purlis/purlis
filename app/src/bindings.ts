@@ -1638,6 +1638,9 @@ export const commands = {
 	 *  **Lift** on Settings' list of the pairs you said never to: audited, then taken out, so the
 	 *  next dispatch across the pair is covered by whatever grant stands, or asks. Answers what
 	 *  stands now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10087).
 	 */
 	liftDispatchNever: (plane: PlaneId, asking: string, target: string) => typedError<DispatchStanding, string>(__TAURI_INVOKE("lift_dispatch_never", { plane, asking, target })),
 	/**
@@ -1687,6 +1690,9 @@ export const commands = {
 	 *  **Remove** on a grant Settings shows set aside (#1504): that one entry is taken out for
 	 *  good, the one set aside as "any persona" where `any`, else the pair. It was in force for
 	 *  no chat, so nothing changes for any. Answers what stands now.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10087).
 	 */
 	removeDormantDispatch: (plane: PlaneId, asking: string, target: string, any: boolean) => typedError<DispatchStanding, string>(__TAURI_INVOKE("remove_dormant_dispatch", { plane, asking, target, any })),
 	/**
@@ -3258,6 +3264,9 @@ export const commands = {
 	/**
 	 *  **Turns the project skill `name` off, or back on, in `workspace`.** A refused "on" names the
 	 *  grant that would reach the workspace.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows writes there (#10087).
 	 */
 	skillTurn: (plane: PlaneId, workspace: string, name: string, on: boolean) => typedError<SkillChanged, string>(__TAURI_INVOKE("skill_turn", { plane, workspace, name, on })),
 	/**
@@ -10368,9 +10377,15 @@ export type DispatchGrant = {
 	workspace: string | null,
 	/**
 	 *  Why it covers nothing because of its workspace, where it does not: the workspace is
-	 *  gone, or one was made again under its name since. Null where its workspace stands.
+	 *  gone, or one was made again under its name since. Or, for a pool's, because its pool is
+	 *  not on this machine (#9694). Null where they stand.
 	 */
 	nowhere: string | null,
+	/**
+	 *  The pool it lets dispatches run on, for a grant for a dispatch that names one (#9677):
+	 *  `target` is then `pool <name>`, and no persona. Null for a grant to a persona.
+	 */
+	pool: string | null,
 };
 
 /**  Everything Settings shows of dispatch grants: the grants, and what policy locks. */

@@ -117,7 +117,11 @@ fn a_project_s_settings_are_written_only_from_its_window_or_one_of_its_tab_windo
     let refused = showing
         .settings_written_from("window-7", &alpha)
         .expect_err("another project's window is refused");
-    assert!(refused.contains("settings"), "{refused}");
+    // What happened and what to do, for whatever was asked: a save in the Files tree is no
+    // settings change (#10087).
+    assert!(!refused.contains("settings"), "{refused}");
+    assert!(refused.contains("Nothing was changed"), "{refused}");
+    assert!(refused.contains("one of its tab windows"), "{refused}");
     assert!(
         showing.settings_written_from("window-4", &alpha).is_err(),
         "another project's tab window is refused"
