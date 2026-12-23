@@ -45,6 +45,9 @@ const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
     ("skillchange.rs", "skill_grant"),
     // #10087: the switch beside them, which turns a project skill on or off in a workspace.
     ("skillchange.rs", "skill_turn"),
+    // #10286: and the switch for a harness's own skills, in the project's local file or the
+    // workspace's settings file, as `save_project_settings` and `save_workspace_settings` write.
+    ("skillstudio.rs", "skill_studio_switch"),
     ("piecefiles.rs", "workspace_save_with_the_project"),
     // #10038: Settings' Dispatch grants table, as its sibling `revoke_sandbox_grant` is.
     ("dispatchgrants.rs", "add_dispatch_grant"),
@@ -73,6 +76,7 @@ fn source_of(file: &str) -> &'static str {
         "chatcard.rs" => include_str!("../../chatcard.rs"),
         "yoursandbox.rs" => include_str!("../../yoursandbox.rs"),
         "skillchange.rs" => include_str!("../../skillchange.rs"),
+        "skillstudio.rs" => include_str!("../../skillstudio.rs"),
         "piecefiles.rs" => include_str!("../../piecefiles.rs"),
         "dispatchgrants.rs" => include_str!("../../dispatchgrants.rs"),
         other => panic!("the table names {other}, which this test does not read"),
@@ -1128,7 +1132,9 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "opener.rs",
-        "a window saying which projects its tabs hold, the window's own state",
+        "a window saying which projects its tabs hold, the window's own state: what the window \
+         check trusts, so any but a tab window may claim a project no \
+         other holds",
         &["window_holds_planes"],
     ),
     (
@@ -1595,13 +1601,6 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "chat_branch_folder_skills",
             "put_away_chat_skills_missing",
         ],
-    ),
-    (
-        "skillstudio.rs",
-        "Skill studio: turns one of a harness's own skills on or off for the chats it shows, \
-         under `skills` in this machine's local project file, never committed, or in the \
-         workspace's own settings file where it names a workspace",
-        &["skill_studio_switch"],
     ),
     (
         "smartclose.rs",

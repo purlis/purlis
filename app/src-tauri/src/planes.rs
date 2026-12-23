@@ -8380,6 +8380,7 @@ impl Showing {
     /// [`Self::move_into`] or [`Self::close_into`]. So a project another window holds is left
     /// out of what this one is recorded as holding.
     pub fn in_window(&self, window: &str, mut holding: Holding) {
+        holding.name_each_once();
         let mut showing = self.held();
         let elsewhere: Vec<PlaneId> = holding
             .planes
@@ -8422,7 +8423,9 @@ impl Showing {
     }
 
     /// The window holding `plane`, in front or behind — or none, when no window has said it
-    /// holds it yet (it is being opened, or the window holding it has not drawn it).
+    /// holds it yet (it is being opened, or the window holding it has not drawn it). At most one
+    /// does ([`Self::in_window`]), so the map's order decides nothing: of two windows that say
+    /// they hold it, the first to say so is its holder.
     pub fn holder(&self, plane: &PlaneId) -> Option<String> {
         self.held()
             .iter()
@@ -8553,6 +8556,20 @@ impl Showing {
 }
 
 impl Holding {
+    /// Leaves each project once, where it is first named, with the same one in front: one left
+    /// twice would stay behind when it is moved to another window, and both would hold it.
+    fn name_each_once(&mut self) {
+        let front = self.front().cloned();
+        let mut once: Vec<PlaneId> = Vec::new();
+        for plane in std::mem::take(&mut self.planes) {
+            if !once.contains(&plane) {
+                once.push(plane);
+            }
+        }
+        self.planes = once;
+        self.active = front.and_then(|front| self.planes.iter().position(|one| *one == front));
+    }
+
     /// Takes one project out, bringing the tab beside it forward when it was the one in front.
     fn take_out(&mut self, plane: &PlaneId) {
         let Some(at) = self.planes.iter().position(|held| held == plane) else {
