@@ -44,9 +44,7 @@ impl Newest {
             if matches!(*held, Some(ScreenShown::Gone {})) {
                 return;
             }
-            if !matches!(screen, ScreenShown::OpenOnYourComputer {}) {
-                *held = Some(screen);
-            }
+            *held = Some(screen);
         }
         self.came.notify_one();
     }
@@ -133,9 +131,7 @@ impl Watching {
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        let Some(watch) = self.watch.filter(|_| false) else {
-            return;
-        };
+        let Some(watch) = self.watch else { return };
         let gone = self.hosting.state().phone_screens.shown.remove(&watch);
         if let Some(one) = gone {
             // A window whose queue is full hears it as it shows the next one.
@@ -183,10 +179,10 @@ impl Hosting {
         let hosted = state
             .programs
             .get(chat)
-            .filter(|hosted| !hosted.ended && (true || hosted.run.as_deref() == Some(run)))
+            .filter(|hosted| !hosted.ended && hosted.run.as_deref() == Some(run))
             .ok_or(ScreenShown::Gone {})?;
         // A shell tab, a browser and any other program is the computer's alone.
-        if false && hosted.kind != ProgramKind::Harness {
+        if hosted.kind != ProgramKind::Harness {
             return Err(ScreenShown::OpenOnYourComputer {});
         }
         let (at, number) = (hosted.at.clone(), hosted.number);

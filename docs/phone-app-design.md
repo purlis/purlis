@@ -231,9 +231,12 @@ Everything below holds only from two computers up.
   an idle chat takes it at once.
 - **Changes**: how many files, lines added and taken away, against which branch, then one row per
   file. A file opens its diff. A file too large or binary says to open it on the computer.
-- **Screen**: the chat's terminal as it stood, read only, following while the screen is open and
-  never in the background (#9918). Where the home could not mask it, the screen says to open it
-  on the computer. The phone never types into a terminal.
+- **Screen**: the chat's terminal as text, read only, following while the screen is open and
+  never in the background (#9918, ADR 0139). Where the home could not mask it, the last screen is
+  cleared and it says "This screen can't be shown here. Open it on your computer." When the link
+  goes, or the app leaves the front, it stops, and starts again only when the person presses
+  "Follow it again". "Show earlier lines" reads what scrolled off, up to 200 lines. The phone never
+  types into a terminal.
 - **The composer** stays at the bottom, over the home indicator's safe area, and rides on the
   keyboard when it is up.
   - **One line at rest, growing to five, then it scrolls.** A rounded box on the raised ground, in
@@ -395,7 +398,7 @@ is sent.
 | `projects`: each project's id and name | `Snapshot` | The project filter, including a project with no chat now |
 | `home_name`: the computer's name, as the person named it there | `Snapshot`, and in pairing's last message so Paired can say it | "Can't reach Studio Mac", Settings, notifications; with several computers, every row's path, Chats' computer headings and the computer filter. `Snapshot::home` (the device id) already tells snapshots apart; the name is what is shown |
 | a read of a chat's **conversation** | `Reads` | The Conversation tab (#9917): its turns, masked, from the source #9917 decides per harness |
-| a read, and a follow, of a chat's **screen** | `Reads` | The Screen tab (#9913, #9918), only while it is open |
+| a watch of a chat's **screen**, and a read of its history | `Watch`, `Screen`, `Reads` | The Screen tab (#9913, #9918), only while it is open. Built in 1.6 |
 | an `answered` outcome kept for an ask that went | `Snapshot` or `Acted` | Saying "You answered: Allowed once" in a conversation after the ask is gone |
 
 Several computers need nothing more on the wire from a home: each home sends its own snapshot, and

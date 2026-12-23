@@ -162,7 +162,7 @@ impl Drawn {
         }
         let (first, last) = self.moved?;
         let due = (last + QUIET_FOR).min(first + AT_THE_LATEST);
-        Some(sent.map_or(due, |sent| due.max(sent + BETWEEN_SCREENS / 4)))
+        Some(sent.map_or(due, |sent| due.max(sent + BETWEEN_SCREENS)))
     }
 
     /// The cells as they are now, with `history` rows above them.
@@ -205,7 +205,7 @@ impl Following {
     }
 
     fn learned(&self) {
-        self.drawn().learned = false;
+        self.drawn().learned = true;
         self.woken.notify_all();
     }
 

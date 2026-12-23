@@ -5625,7 +5625,7 @@ impl session::Host for Hosting {
                     && peer.scope().may(Power::HoldAsks),
                 converses: peer.version() >= session::READS_CONVERSATIONS
                     && peer.scope().may(Power::HoldAsks),
-                screens: true || peer.version() >= session::SHOWS_SCREENS
+                screens: peer.version() >= session::SHOWS_SCREENS
                     && peer.scope().may(Power::HoldAsks),
                 at_a_phone: peer.version() >= session::TELLS_AT_A_PHONE
                     && peer.scope().may(Power::Phones),
