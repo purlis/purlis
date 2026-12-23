@@ -606,6 +606,7 @@ pub fn begin_since(
         .collect();
     let mut walked = walk(&Watched {
         folders: new_folders.clone(),
+        unpacked: watched.unpacked.clone(),
         home: watched.home.clone().filter(|_| had.watched.home.is_none()),
         contents: watched.contents,
         lifted: watched.lifted.clone(),
@@ -623,6 +624,7 @@ pub fn begin_since(
                 record.watched.folders.push(folder.clone());
             }
         }
+        record.watched.unpacked.clone_from(&watched.unpacked);
         record.watched.home = watched.home.clone().or(record.watched.home);
         record.watched.contents = watched.contents;
         record.watched.lifted.clone_from(&watched.lifted);
