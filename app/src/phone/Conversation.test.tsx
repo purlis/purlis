@@ -212,8 +212,8 @@ describe("a chat's conversation", () => {
   });
 
   it("keeps the words you were writing while you look at the screen", async () => {
-    // Its words are beside the point, and a terminal is not drawn without a layout.
-    const { user } = phone(RUNNING, { screen: () => Promise.resolve({ masked: false }) });
+    // What the screen shows is beside the point here.
+    const { user } = phone(RUNNING, { screen: () => () => undefined });
     await openChat(user, /^Order page/);
     await user.type(await screen.findByRole("textbox", { name: "Message" }), "And the total");
     await user.click(screen.getByRole("tab", { name: "Screen" }));

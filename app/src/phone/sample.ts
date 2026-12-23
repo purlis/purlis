@@ -322,21 +322,21 @@ const CHANGES: Read<Changes> = {
   },
 };
 
-const SCREEN: Read<Screen> = {
-  masked: true,
-  shown: {
-    cols: 56,
-    rows: 10,
-    text: [
-      "$ npm test",
-      "",
-      "\u001b[32m ok \u001b[0m footer.test.js (14 tests)",
-      "",
-      "$ deploy --key ‹secret: SITE_KEY› --dry-run",
-      "Would upload 3 files.",
-      "$ ",
-    ].join("\r\n"),
-  },
+export const SCREEN: Screen = {
+  columns: 56,
+  rows: [
+    "$ npm test",
+    "",
+    " ok  footer.test.js (14 tests)",
+    "",
+    "$ deploy --key *** --dry-run",
+    "Would upload 3 files.",
+    "$",
+    "",
+    "",
+    "",
+  ],
+  cursor: { row: 6, column: 2 },
 };
 
 /** Entries from the oldest, their ids from 1, `ago` seconds before {@link NOW}. */
@@ -461,7 +461,18 @@ export const sampleHome = (over: Partial<Home> = {}): Home => ({
   report: () => Promise.resolve(REPORT),
   changes: () => Promise.resolve(CHANGES),
   conversation: (chat, page) => pagesOf(() => TALKS[chat] ?? [])(chat, page),
-  screen: () => Promise.resolve(SCREEN),
+  screen: (_chat, told) => {
+    told({ is: "shown", ...SCREEN });
+    return () => undefined;
+  },
+  history: (_chat, before) =>
+    Promise.resolve({
+      masked: true,
+      shown:
+        before === undefined
+          ? { rows: ["$ npm ci", "added 212 packages in 9s"], earlier: 2 }
+          : { rows: ["$ git switch footer-links"] },
+    }),
   ...over,
 });
 

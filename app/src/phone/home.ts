@@ -19,9 +19,9 @@
  *   text the home could not mask, so none has to judge it.
  * - **A change comes as its hunks with a few lines around each**, never a file whole
  *   ({@link DiffSent}), and is drawn with the window's diff ({@link drawn}).
- * - **The home sends no terminal screen yet** (#9913): it comes with the chat view, and until
- *   then a link answers {@link Home.screen} `{ masked: false }`, so the phone says to open the
- *   chat on the computer.
+ * - **A chat's terminal screen is watched, never typed into** (protocol 1.6, #9918): the home
+ *   sends it whole, as masked text, each time it moves while it is open here ({@link ScreenSaid}).
+ *   A screen the home could not mask takes the place of the one before it.
  */
 import type { ChangeMark, FileDiff, GitHunk } from "../bindings";
 
@@ -305,7 +305,8 @@ export type EntryKind =
   | {
       sent: {
         text: string;
-        by: "phone" | "purlis";
+        /** `other` is someone a later home names: the message is still drawn. */
+        by: "phone" | "purlis" | "other";
         act?: number;
         /** Whether a turn has begun since it was sent. */
         state: "waiting" | "delivered";
@@ -341,12 +342,35 @@ export interface Conversation {
   from_start: boolean;
 }
 
-/** A chat's terminal screen, as it stood. */
+/** **A chat's terminal screen, as it is now** (protocol 1.6, #9918): whole, in place of the one
+ *  before it. */
 export interface Screen {
-  /** Its bytes, escapes and all. */
-  text: string;
-  cols: number;
-  rows: number;
+  /** Its rows, top to bottom, masked: text alone, with no control character. */
+  rows: readonly string[];
+  columns: number;
+  /** None where the program hid it, and on a row with a mask. */
+  cursor?: { row: number; column: number };
+  /** How many values the home learned since the watch began, none where it is left out. Where it
+   *  moved, the earlier lines read before were masked without the newest of them. */
+  learned?: number;
+}
+
+/** **What a watched screen says**: the screen, that it is on the computer alone, that it is too
+ *  large to send, that the chat's run is over, or that this phone watches it no more (its link
+ *  went, or the app left the front). Nothing follows the last two. */
+export type ScreenSaid =
+  | ({ is: "shown" } & Screen)
+  | { is: "withheld" }
+  | { is: "too_large" }
+  | { is: "gone" }
+  | { is: "ended" };
+
+/** **A page of what scrolled off a chat's screen** (protocol 1.6), masked with the screen. */
+export interface ScreenHistory {
+  /** Oldest first, at most 50. */
+  rows: readonly string[];
+  /** Where there are older rows: how many are newer than them, to read `before`. */
+  earlier?: number;
 }
 
 /** **The home, as the layout reaches it.** A promise that rejects is a home that did not answer. */
@@ -357,8 +381,11 @@ export interface Home {
   changes: (chat: string) => Promise<Read<Changes>>;
   /** A page of a chat's conversation, the newest where none is named (protocol 1.5). */
   conversation: (chat: string, page?: PageOf) => Promise<Read<Conversation>>;
-  /** Not sent yet (#9913): `{ masked: false }` from a link to a home. */
-  screen: (chat: string) => Promise<Read<Screen>>;
+  /** Watches a chat's terminal screen until what it answers is called. It only shows: nothing
+   *  here types into a terminal. */
+  screen: (chat: string, told: (said: ScreenSaid) => void) => () => void;
+  /** The rows above a chat's screen: the newest, or those `before` which so many are newer. */
+  history: (chat: string, before?: number) => Promise<Read<ScreenHistory>>;
 }
 
 /** Whether this phone may allow the ask: the home sends an allowing choice only for a command

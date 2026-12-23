@@ -126,7 +126,12 @@ export function ChatPage({
               </div>
             ) : at === "screen" ? (
               <div className="phone-part">
-                <ScreenView chat={chat.chat} name={name} screen={home.screen} />
+                <ScreenView
+                  chat={chat.chat}
+                  name={name}
+                  screen={home.screen}
+                  history={home.history}
+                />
               </div>
             ) : (
               <Conversation

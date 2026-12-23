@@ -77,11 +77,13 @@ Two states hold on every screen:
 - **A pushed screen's title is in the bar, once.** A chat's bar has its name on one line and, under
   it, its state mark, its state and where it is ("Working · shop › checkout"). There is no second,
   large copy of the name in the page.
-- **The tab bar** is 49 points over the 34-point safe area: a 26-point icon over 11-point words,
+- **The tab bar** is 49 points over the 34-point safe area: a 26-point icon over 10-point words,
   the count on the icon 20 points high. The room under the words is the home indicator's safe
-  area, which iOS keeps clear.
+  area, which iOS keeps clear: no tab fills it. The chosen tab and a pressed one are told by a
+  capsule about the icon and words, 64 × 42 points, never by the whole of the tab (seen on an
+  iPhone, 2026-12-23).
 - **The bars do not grow past a point.** The navigation bar's words stop at 19 points and the tab
-  bar's at 11, whatever the text size, as iOS's own bars do (iOS offers its large content viewer
+  bar's at 10, whatever the text size, as iOS's own bars do (iOS offers its large content viewer
   for them). The content takes the room the larger text needs.
 - **A screen opened from somewhere else is pushed on the tab you are on**: an ask opened from a
   chat's conversation goes back to that chat. A notification opens its ask on the Inbox tab.
@@ -231,9 +233,13 @@ Everything below holds only from two computers up.
   an idle chat takes it at once.
 - **Changes**: how many files, lines added and taken away, against which branch, then one row per
   file. A file opens its diff. A file too large or binary says to open it on the computer.
-- **Screen**: the chat's terminal as it stood, read only, following while the screen is open and
-  never in the background (#9918). Where the home could not mask it, the screen says to open it
-  on the computer. The phone never types into a terminal.
+- **Screen**: the chat's terminal as text, read only, following while the screen is open and
+  never in the background (#9918, ADR 0139). Where the home could not mask it, the last screen is
+  cleared and it says "This screen can't be shown here. Open it on your computer.", with "Try
+  again". When the link
+  goes, or the app leaves the front, it stops, and starts again only when the person presses
+  "Follow it again". "Show earlier lines" reads what scrolled off, up to 200 lines. The phone never
+  types into a terminal.
 - **The composer** stays at the bottom, over the home indicator's safe area, and rides on the
   keyboard when it is up.
   - **One line at rest, growing to five, then it scrolls.** A rounded box on the raised ground, in
@@ -274,6 +280,9 @@ Everything below holds only from two computers up.
 - **At larger text sizes a row has two layouts, chosen, never wrapped into:**
   - **Up to the larger sizes** (body 21 points in the prototype): the same grid; the name may take
     two lines before "…", and the end stays beside its first line.
+  - **As built (2026-12-23), the accessibility sizes draw the first layout too**: the name takes
+    two lines, and the mark and the time stay beside its first. What follows is the design's, not
+    built.
   - **At the accessibility sizes** (body 28 points): the second layout. The mark and the whole
     name, in as many lines as it needs, on top; then the end (time, badges) on its own line; then
     the line under the name; all in the name's column. iOS switches at the same point (an
@@ -395,7 +404,7 @@ is sent.
 | `projects`: each project's id and name | `Snapshot` | The project filter, including a project with no chat now |
 | `home_name`: the computer's name, as the person named it there | `Snapshot`, and in pairing's last message so Paired can say it | "Can't reach Studio Mac", Settings, notifications; with several computers, every row's path, Chats' computer headings and the computer filter. `Snapshot::home` (the device id) already tells snapshots apart; the name is what is shown |
 | a read of a chat's **conversation** | `Reads` | The Conversation tab (#9917): its turns, masked, from the source #9917 decides per harness |
-| a read, and a follow, of a chat's **screen** | `Reads` | The Screen tab (#9913, #9918), only while it is open |
+| a watch of a chat's **screen**, and a read of its history | `Watch`, `Screen`, `Reads` | The Screen tab (#9913, #9918), only while it is open. Built in 1.6 |
 | an `answered` outcome kept for an ask that went | `Snapshot` or `Acted` | Saying "You answered: Allowed once" in a conversation after the ask is gone |
 
 Several computers need nothing more on the wire from a home: each home sends its own snapshot, and

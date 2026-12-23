@@ -231,8 +231,16 @@ p.phone-title {
 }
 
 .phone-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
   padding-block: var(--space-4) calc(env(safe-area-inset-bottom, 0px) + var(--space-6));
   padding-inline: var(--space-5);
+}
+
+.phone-part > * {
+  flex: none;
+  min-inline-size: 0;
 }
 
 /* **The conversation**: its words in one column, yours at the end of it. */
@@ -386,7 +394,8 @@ p.phone-title {
   max-inline-size: 100%;
 }
 
-/* A task that waits, said at the start of its chat's line, never beside the name. */
+/* A badge (Task waits, High risk), said at the start of the line under the name, never beside the
+   name, whose room it would take. */
 .phone-below-badge {
   display: inline-flex;
   margin-inline-end: var(--space-2);

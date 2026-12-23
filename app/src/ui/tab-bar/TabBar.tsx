@@ -14,17 +14,17 @@
  * - **A count on a tab's icon** describes the tab and is no part of its name (as a page tab's
  *   count is): heard as its sentence after the name. Past 99 it says 99+, and no count is drawn
  *   at 0.
- * - **Its frame does not grow with the text**: at least 49 px over the safe area under it, a
- *   26 px icon and a count at least 20 px high, as iOS's own bar does. Its words are the words'
- *   floor (`--font-size-xs`), since the type guard keeps every size on the scale, so they grow
- *   with the text where iOS's stop at 11 points. Each tab is a target at least 44 px each way.
- * - **The tabs fill the bar**, the safe area under it included, so a pressed tab's ground has no
- *   margin of the bar around it (#10128).
- * - **The chosen tab** is told by its icon and its words in the accent, which changes a colour
- *   only, so no tab moves; a press is shown, a hover is not (a phone has none).
- * - **Drawn by its parts**: `data-scope="tab-bar"` with `data-part` `bar`, `tab` (React Aria's
- *   state attributes on it), `icon`, `label` and `count`. `tab-bar.css` draws the defaults and
- *   a theme's parts reach the same attributes (`purlis theme parts`).
+ * - **It does not grow with the text**, as iOS's own bar does not: 49 px over the safe area under
+ *   it, a 26 px icon, words of 10 px and a count at least 20 px high. Each place is a target of
+ *   its whole share of those 49 px.
+ * - **A tab's fill is a capsule about its icon and words** (#10128), inside the 49 px: never the
+ *   whole of its place, and never the safe area, which is the bar's own and stays empty.
+ * - **The chosen tab** is told by its capsule, and its icon and words in the accent, which change
+ *   a colour only, so no tab moves; a press is shown, a hover is not (a phone has none).
+ * - **Drawn by its parts**: `data-scope="tab-bar"` with `data-part` `bar`, `tab` (the capsule,
+ *   wearing its link's states), `icon`, `label` and `count`; the link around a tab is its
+ *   `place`, which draws nothing. `tab-bar.css` draws the defaults and a theme's parts reach the
+ *   same attributes (`purlis theme parts`).
  */
 import { useId, type ReactNode } from "react";
 import { Link as AriaLink } from "react-aria-components";
@@ -59,29 +59,40 @@ function TabBarItem({
   return (
     <AriaLink
       data-scope="tab-bar"
-      data-part="tab"
+      data-part="place"
       aria-current={chosen ? "page" : undefined}
-      // The chosen place, keyed as every family's chosen state is (`tab-bar.css`, the theme's
-      // `selected`).
-      data-selected={chosen || undefined}
       aria-describedby={counted ? said : undefined}
       onPress={onPress}
     >
-      <span data-scope="tab-bar" data-part="icon" aria-hidden="true">
-        {tab.icon}
-        {counted && (
-          <span data-scope="tab-bar" data-part="count">
-            {countShown(count)}
+      {({ isPressed, isFocusVisible }) => (
+        <>
+          <span
+            data-scope="tab-bar"
+            data-part="tab"
+            // The chosen place, keyed as every family's chosen state is (`tab-bar.css`, the
+            // theme's `selected`), and the link's own states, which the capsule draws.
+            data-selected={chosen || undefined}
+            data-pressed={isPressed || undefined}
+            data-focus-visible={isFocusVisible || undefined}
+          >
+            <span data-scope="tab-bar" data-part="icon" aria-hidden="true">
+              {tab.icon}
+              {counted && (
+                <span data-scope="tab-bar" data-part="count">
+                  {countShown(count)}
+                </span>
+              )}
+            </span>
+            <span data-scope="tab-bar" data-part="label">
+              {tab.label}
+            </span>
           </span>
-        )}
-      </span>
-      <span data-scope="tab-bar" data-part="label">
-        {tab.label}
-      </span>
-      {counted && (
-        <span id={said} hidden>
-          {tab.countSaid ?? String(count)}
-        </span>
+          {counted && (
+            <span id={said} hidden>
+              {tab.countSaid ?? String(count)}
+            </span>
+          )}
+        </>
       )}
     </AriaLink>
   );

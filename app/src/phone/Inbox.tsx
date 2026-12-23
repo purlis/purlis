@@ -151,11 +151,15 @@ export function PhoneInbox({
                 >
                   {mark.lead}
                   <RowLabel>{asker}</RowLabel>
-                  <RowTrail>
-                    {ask.risk !== undefined && <Badge variant="waiting">High risk</Badge>}
-                    {ask.since !== undefined && <span>{ago(ask.since, snapshot.now)}</span>}
-                  </RowTrail>
-                  <RowBelow clamp={2}>{says}</RowBelow>
+                  {ask.since !== undefined && <RowTrail>{ago(ask.since, snapshot.now)}</RowTrail>}
+                  <RowBelow clamp={2}>
+                    {ask.risk !== undefined && (
+                      <span className="phone-below-badge">
+                        <Badge variant="waiting">High risk</Badge>
+                      </span>
+                    )}
+                    {says}
+                  </RowBelow>
                 </ListRow>
               );
             })}

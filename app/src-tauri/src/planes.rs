@@ -4616,6 +4616,21 @@ impl crate::hostedasks::AsksHere for AsksOf {
         }
     }
 
+    fn show_a_phone(
+        &self,
+        watch: &purlis_session_protocol::phones::WatchForAPhone,
+        following: &std::sync::Arc<crate::phonescreens::Following>,
+        send: &mut dyn FnMut(purlis_session_protocol::phones::PhoneScreen) -> bool,
+    ) {
+        let terminal = crate::phonescreens::OfAChat {
+            held: self.0.clone(),
+            chat: watch.chat,
+            program: &watch.program,
+            run: &watch.run,
+        };
+        crate::phonescreens::follow(&terminal, following, send);
+    }
+
     fn mark_for_a_phone(
         &self,
         mark: &purlis_session_protocol::phones::MarkForAPhone,

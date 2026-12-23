@@ -231,12 +231,15 @@ pub struct ReadForAPhone {
     /// Who asked: `phone:<its device id>`.
     pub by: String,
     pub what: PhoneReads,
-    /// Which page of a conversation (1.123): none for the newest.
+    /// Which page of a conversation (1.123), or of a screen's history (1.124): none for the
+    /// newest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<PhonePage>,
 }
 
-/// Which page of a chat's conversation a phone reads, by an entry's id (1.123, #10104).
+/// Which page a phone reads: of a chat's conversation by an entry's id (1.123, #10104), and of its
+/// screen's history by how many rows, counted up from the screen, are newer than the page (1.124,
+/// #9918), only [`Self::Before`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhonePage {
@@ -254,6 +257,90 @@ pub enum PhoneReads {
     Changes,
     /// A page of the chat's conversation, to a window of 1.123 or later (#10104).
     Conversation,
+    /// A page of its terminal's history, to a window of 1.124 or later (#9918).
+    History,
+}
+
+/// **Show a phone the terminal screen of a chat, for as long as it watches** (1.124, #9918, ADR
+/// 0139 §2): [`crate::session::Pushed::WatchForAPhone`]. The window answers with a whole masked
+/// screen now and each time it moves ([`crate::session::Command::PhoneScreen`]), until it is told
+/// the phone watches no more ([`crate::session::Pushed::UnwatchForAPhone`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchForAPhone {
+    /// The watch, by the number the host gave it: never used again while the host runs.
+    pub watch: u64,
+    /// The project the chat is in, by its id.
+    pub project: String,
+    /// The chat's number in its project.
+    pub chat: u32,
+    /// The id this host lists the chat by, and the run the phone saw it in: the window shows no
+    /// other.
+    pub program: String,
+    pub run: String,
+    /// Who watches: `phone:<its device id>`.
+    pub by: String,
+}
+
+/// **The screen a phone watches, as the window shows it now** (1.124, #9918): each a whole one. Its
+/// `Debug` says how many rows there are, and never what is on them.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneScreen {
+    /// Its rows, masked, top to bottom, with no control character in them.
+    Shown {
+        rows: Vec<String>,
+        columns: u16,
+        /// None where the program hid it, and on a row with a mask.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<PhoneCursor>,
+        /// How many values the window learned since the watch began. Where it moved, the pages of
+        /// history read before were masked without the newest of them.
+        #[serde(default, skip_serializing_if = "none_yet")]
+        learned: u64,
+    },
+    /// The last one sent still stands. The window says so where nothing moves for a while, to be
+    /// told whether the phone still watches; the phone is sent nothing.
+    Unchanged {},
+    /// Not sent: the window could not be sure every secret on it is masked.
+    OpenOnYourComputer {},
+    /// Not sent: larger than a phone is sent.
+    TooLarge {},
+    /// The chat, or the run the phone saw, is there no more.
+    Gone {},
+}
+
+fn none_yet(count: &u64) -> bool {
+    *count == 0
+}
+
+impl std::fmt::Debug for PhoneScreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Shown {
+                rows,
+                columns,
+                cursor,
+                learned,
+            } => f
+                .debug_struct("Shown")
+                .field("rows", &rows.len())
+                .field("columns", columns)
+                .field("cursor", cursor)
+                .field("learned", learned)
+                .finish(),
+            Self::Unchanged {} => f.write_str("Unchanged"),
+            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::TooLarge {} => f.write_str("TooLarge"),
+            Self::Gone {} => f.write_str("Gone"),
+        }
+    }
+}
+
+/// A place on a screen, its row and its column counted from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneCursor {
+    pub row: u16,
+    pub column: u16,
 }
 
 /// **The most bytes a read's answer is, as JSON**: half a control frame, so the answer and what
@@ -261,8 +348,9 @@ pub enum PhoneReads {
 /// [`PhoneRead::TooLarge`].
 pub const MOST_READ_BYTES: usize = crate::link::MOST_CONTROL_FRAME_BYTES / 2;
 
-/// **What the window answers a phone's read with** (1.119, #9913).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// **What the window answers a phone's read with** (1.119, #9913). Its `Debug` says how many rows a
+/// page of a terminal's history has, and never what is on them.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhoneRead {
     /// The chat's last message, masked. None where it has said nothing yet.
@@ -286,12 +374,51 @@ pub enum PhoneRead {
         /// False where the window let older entries go.
         from_start: bool,
     },
+    /// A page of its terminal's history, masked together with the screen (1.124, #9918).
+    History {
+        /// Oldest first.
+        rows: Vec<String>,
+        /// Where there are older rows: what to read them [`PhonePage::Before`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        earlier: Option<u64>,
+    },
     /// Not sent: the window could not be sure every secret in it is masked.
     OpenOnYourComputer {},
     /// Not sent: larger than [`MOST_READ_BYTES`].
     TooLarge {},
     /// The chat, or the run the phone saw, is there no more.
     Gone {},
+}
+
+impl std::fmt::Debug for PhoneRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Report { text } => f.debug_struct("Report").field("text", text).finish(),
+            Self::Changes { base, files } => f
+                .debug_struct("Changes")
+                .field("base", base)
+                .field("files", files)
+                .finish(),
+            Self::Conversation {
+                entries,
+                earlier,
+                from_start,
+            } => f
+                .debug_struct("Conversation")
+                .field("entries", entries)
+                .field("earlier", earlier)
+                .field("from_start", from_start)
+                .finish(),
+            Self::History { rows, earlier } => f
+                .debug_struct("History")
+                .field("rows", &rows.len())
+                .field("earlier", earlier)
+                .finish(),
+            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::TooLarge {} => f.write_str("TooLarge"),
+            Self::Gone {} => f.write_str("Gone"),
+        }
+    }
 }
 
 /// The most entries a page of a conversation holds ([`PhoneRead::Conversation`]).
@@ -583,5 +710,41 @@ impl Drop for PairingText {
 impl std::fmt::Debug for PairingText {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("PairingText(..)")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screen_says_nothing_of_its_words_in_a_log() {
+        let command = crate::session::Command::PhoneScreen {
+            watch: 1,
+            screen: PhoneScreen::Shown {
+                rows: vec!["plain words".into(); 3],
+                columns: 80,
+                cursor: None,
+                learned: 0,
+            },
+        };
+        let said = format!("{command:?}");
+        assert!(!said.contains("words"), "{said}");
+        assert!(said.contains("rows: 3"), "{said}");
+    }
+
+    #[test]
+    fn a_page_of_history_says_nothing_of_its_words_in_a_log() {
+        let command = crate::session::Command::PhoneRead {
+            question: 1,
+            read: PhoneRead::History {
+                rows: vec!["plain words".into(); 3],
+                earlier: Some(50),
+            },
+        };
+        let said = format!("{command:?}");
+        assert!(!said.contains("words"), "{said}");
+        assert!(said.contains("rows: 3"), "{said}");
+        assert!(said.contains("earlier: Some(50)"), "{said}");
     }
 }
