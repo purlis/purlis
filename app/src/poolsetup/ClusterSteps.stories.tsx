@@ -583,12 +583,12 @@ export const MarkThePoolAsYourOwn: Story = {
         step("pool", "Pool", "done", { line: "team" }),
         step("signins", "Sign-ins", "current", {
           findings: [
-            "Pool team isn't marked as your own, so purlis keeps no profile of yours on its runner. Your cluster's admins, and whoever holds its nodes, can read what a runner holds. Mark it on its row once you accept that.",
+            "Pool team isn't marked as your own, so purlis keeps no profile of yours on its runner. Your cluster's admins, and whoever holds its nodes, can read what a runner holds. Turn on This is my own under the pool's Settings once you accept that.",
           ],
           next: act(
             "mark-as-own",
             "Open Settings › Pools",
-            "Opens your pools, where This is my own is on the pool's row. Only you can turn it on.",
+            "Opens your pools, where This is my own is under the pool's Settings. Only you can turn it on.",
           ),
           skippable: true,
         }),
