@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797984933407,
+  "lastUpdate": 1797985688610,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84294,6 +84294,48 @@ window.BENCHMARK_DATA = {
             "value": 101.62369850000002,
             "unit": "ms",
             "extra": "median of 5 runs: 100.881, 101.324, 101.624, 101.679, 102.240 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4e5aa64429c72f852d757dd818884a85d8ab8c9d",
+          "message": "A failed layout write's keys go with the next write, and two windows end on the same preference (#10063) (#10278)\n\n* A failed layout write's keys go with the next write, and windows end on the write the file took last (#10063)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAFA3SWC92V6E1NW7646SEMQ\nPurlis-Persona: steward\n\n* A retry that fails gives way to another window's later choice, and a key refused three times in a row is let go of (#10254 review)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAFR90FFJB4M93D0103KG5XP\nPurlis-Persona: steward\n\n* A refusal waiting in the test's queue is not an unhandled rejection\n\nThe layout window test's held() made each answer before the write that takes it was sent,\nso a refusal made early sat rejected with no handler, and vitest reported two unhandled\nrejections after the let-go test. regions.ts catches every write it sends; the fix marks the\nstand-in's answer handled when it is made.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAFVB4HHNPXAFEFJZ68Y0240\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T23:28:49Z",
+          "tree_id": "5282abbb41d898b848f149d78858f71226195512",
+          "url": "https://github.com/purlis/purlis/commit/4e5aa64429c72f852d757dd818884a85d8ab8c9d"
+        },
+        "date": 1797985673827,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.703422,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.671, 0.703, 0.703, 0.720, 0.720 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.508354,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.356, 16.499, 16.508, 16.528, 16.705 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.607511,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.187, 101.204, 101.608, 101.621, 102.158 ms"
           }
         ]
       }
