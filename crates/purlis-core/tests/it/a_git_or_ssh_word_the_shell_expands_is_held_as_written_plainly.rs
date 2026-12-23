@@ -195,6 +195,14 @@ fn a_brace_in_a_git_subcommand_or_program_is_held_as_written_plainly() {
         ("cd . && git ch{e,x}ckout -b x", "cd . && git checkout -b x"),
         ("sh -c 'git pu{s..s}h origin main'", "git push origin main"),
         ("echo $(git ad{d..d} -A)", "git add -A"),
+        (
+            "env G=1 g{i..i}t push origin main",
+            "env G=1 git push origin main",
+        ),
+        (
+            "bash <<'E'\ngit pu{s..s}h origin main\nE",
+            "git push origin main",
+        ),
     ]);
 }
 
@@ -276,5 +284,8 @@ fn braces_people_type_in_ordinary_commands_are_let_through() {
         "find . -name '*.rs' -exec grep -l x {} +",
         "jq '{a: .b, c: .d}' f.json",
         "awk '{print $1}' f",
+        "for i in {1..200}; do echo $i; done",
+        "grep -E \"^[a-z\\\"].{1,3}$\" f",
+        "python3 - <<'E'\nx = {\"|\",\"&&\",\";\"}\nE",
     ]);
 }

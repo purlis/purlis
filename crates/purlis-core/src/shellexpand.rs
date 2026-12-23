@@ -14,11 +14,14 @@
 //! refusal of any of them stands and nothing the line alone is refused for is let through:
 //!
 //! * [`with_braces_expanded`]: every brace expansion the shell makes (`{a,b}`, `{x..y}`,
-//!   `{1..9..2}`, nested), in place, at every quoting level: a brace inside quotes is expanded
-//!   too, as a script handed to a shell (`sh -c '…'`, a heredoc's body) would expand it, and that
-//!   never changes how the line around it lexes, since an expansion only repeats the text of a
-//!   word between its own blanks and quotes. A brace past [`MOST_WORDS`] words is
-//!   [`Expanded::TooLarge`], which the gate refuses as a line it cannot read;
+//!   `{1..9..2}`, nested), in place, in each simple command one of whose words, expanded, names
+//!   a program those arms read (`NAMES_READ`), at every quoting level: quoted text and a
+//!   heredoc's body are read too, as a script handed to a shell (`sh -c '…'`, `bash <<E`) would
+//!   be, and that never changes how the line around it lexes, since an expansion only repeats the
+//!   text of a word between its own blanks and quotes. Elsewhere a brace (a regex's `{1,3}`, a
+//!   loop's `{1..100}`, a set in a script a heredoc hands Python) is left as it stands. A brace
+//!   past [`MOST_WORDS`] words there is [`Expanded::TooLarge`], which the gate refuses as a line
+//!   it cannot read;
 //! * [`with_xargs_verbs_filled`]: a git whose subcommand `xargs` places from its input (`-I`,
 //!   `-J`, `-i`, `--replace`, or appended where git has none on the line), written as each verb
 //!   in [`VERBS_READ`] in its place.
@@ -72,7 +75,7 @@ pub const VERBS_READ: &[&str] = &[
 pub enum Expanded {
     /// No brace in it expands.
     Same,
-    /// The line with every brace expansion written out as its words.
+    /// The line with those brace expansions written out as their words.
     To(String),
     /// A brace in it makes more than [`MOST_WORDS`] words, or the line would grow past
     /// [`most_chars`] of its length.
@@ -102,7 +105,8 @@ fn most_chars(len: usize) -> usize {
     len.saturating_mul(8).max(4096)
 }
 
-/// **`cmd` with every brace the shell expands written out as its words** (the module's doc).
+/// **`cmd` with the braces the shell expands written out as its words**, in each simple command
+/// that names a program the arms read (the module's doc).
 pub fn with_braces_expanded(cmd: &str) -> Expanded {
     if !cmd.contains('{') {
         return Expanded::Same;
@@ -128,19 +132,144 @@ fn ends_a_word(c: char) -> bool {
 /// unescaped.
 type Ch = (char, bool);
 
-/// `text`, `level` quoting levels in, with every brace expanded; `None` past the budget.
+/// The programs whose words the arms read by name: a simple command's braces are expanded only
+/// where one of its words, expanded, names one of them (so a wrapper's `sudo g{i..i}t` is read
+/// too), since elsewhere a brace (a regex's `{1,3}`, a loop's `{1..100}`, a set in a script a
+/// heredoc hands Python) changes no word they read.
+const NAMES_READ: &[&str] = &[
+    "git", "ssh", "scp", "sftp", "gh", "glab", "purlis", "sh", "bash", "zsh", "dash", "ksh",
+    "fish", "eval",
+];
+
+/// One piece of the simple command being read: the text between words, or a word.
+enum Piece {
+    Text(Vec<char>),
+    Word(Vec<Ch>),
+}
+
+/// Whether `word` is spelled only of what a program's name or path is made of, quotes aside, and
+/// holds a brace that may expand: a word that could expand to a name in [`NAMES_READ`].
+fn may_expand_to_a_name(word: &[Ch]) -> bool {
+    word.contains(&('{', true))
+        && word.iter().all(|&(c, unquoted)| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '_' | '.' | '/' | '+' | '-' | ',' | '{' | '}')
+                || (!unquoted && matches!(c, '\'' | '"' | '\\'))
+        })
+}
+
+/// Whether `word`, quotes taken out, names a program in [`NAMES_READ`], by its path's last part.
+fn names_a_program_read(word: &[Ch]) -> bool {
+    let bare: String = word
+        .iter()
+        .filter(|&&(c, unquoted)| unquoted || !matches!(c, '\'' | '"' | '\\'))
+        .map(|&(c, _)| c)
+        .collect();
+    let base = bare.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    NAMES_READ.contains(&base.as_str())
+}
+
+/// Writes the simple command `pieces` onto `out`: each word as the shell expands it where one of
+/// them names a program in [`NAMES_READ`] once expanded, else as it stands; `None` where a brace
+/// there is too large to expand.
+fn flush(pieces: &mut Vec<Piece>, budget: &mut usize, out: &mut Vec<char>) -> Option<()> {
+    let mut expand = false;
+    for piece in pieces.iter() {
+        let Piece::Word(word) = piece else { continue };
+        if names_a_program_read(word) {
+            expand = true;
+            break;
+        }
+        if may_expand_to_a_name(word) {
+            match expand_word(word, budget, 0) {
+                None => expand = true,
+                Some(made) => expand = made.iter().any(|w| names_a_program_read(w)),
+            }
+            if expand {
+                break;
+            }
+        }
+    }
+    for piece in pieces.drain(..) {
+        match piece {
+            Piece::Text(text) => out.extend(text),
+            Piece::Word(word) if !expand => out.extend(word.iter().map(|&(c, _)| c)),
+            Piece::Word(word) => {
+                for (k, made) in expand_word(&word, budget, 0)?.iter().enumerate() {
+                    if k > 0 {
+                        out.push(' ');
+                    }
+                    out.extend(made.iter().map(|&(c, _)| c));
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+/// `text`, `level` quoting levels in, with the braces of every simple command that names a
+/// program in [`NAMES_READ`] expanded; `None` past the budget.
+///
+/// A word whose quote never closes is left as it is written, with the rest of the text: its
+/// braces are not read, so no quote is ever repeated into a pairing the line did not have. Quoted
+/// text, and a heredoc's body a line at a time, is read one level in, as a shell handed it would
+/// read it, so a quote in a body line never pairs with one on another line.
 fn expand_text(text: &[char], level: usize, budget: &mut usize) -> Option<Vec<char>> {
     let mut out = Vec::with_capacity(text.len());
+    // The simple command being read, written out at its end.
+    let mut pieces: Vec<Piece> = Vec::new();
+    // The heredocs opened on the line being read, each body read after its newline.
+    let mut bodies: Vec<(String, bool)> = Vec::new();
     let mut i = 0;
     while i < text.len() {
         let c = text[i];
-        if ends_a_word(c) {
+        if c == '\n' && !bodies.is_empty() {
+            flush(&mut pieces, budget, &mut out)?;
             out.push(c);
+            i += 1;
+            for (delimiter, dash) in std::mem::take(&mut bodies) {
+                i = read_body(text, i, &delimiter, dash, level, budget, &mut out)?;
+            }
+            continue;
+        }
+        if c == '<' && text.get(i + 1) == Some(&'<') && text.get(i + 2) != Some(&'<') {
+            let mut written = vec!['<', '<'];
+            i += 2;
+            let dash = text.get(i) == Some(&'-');
+            if dash {
+                written.push('-');
+                i += 1;
+            }
+            while i < text.len() && matches!(text[i], ' ' | '\t') {
+                written.push(text[i]);
+                i += 1;
+            }
+            let mut delimiter = String::new();
+            while i < text.len() && !ends_a_word(text[i]) {
+                if !matches!(text[i], '\'' | '"' | '\\') {
+                    delimiter.push(text[i]);
+                }
+                written.push(text[i]);
+                i += 1;
+            }
+            if !delimiter.is_empty() {
+                bodies.push((delimiter, dash));
+            }
+            pieces.push(Piece::Text(written));
+            continue;
+        }
+        if ends_a_word(c) {
+            // A blank or a redirection stays in the simple command; anything else ends it.
+            if !(c.is_whitespace() && c != '\n') && !matches!(c, '<' | '>') {
+                flush(&mut pieces, budget, &mut out)?;
+            }
+            pieces.push(Piece::Text(vec![c]));
             i += 1;
             continue;
         }
         // A comment runs to the end of its line, and nothing in it expands.
         if c == '#' {
+            flush(&mut pieces, budget, &mut out)?;
             while i < text.len() && text[i] != '\n' {
                 out.push(text[i]);
                 i += 1;
@@ -148,7 +277,9 @@ fn expand_text(text: &[char], level: usize, budget: &mut usize) -> Option<Vec<ch
             continue;
         }
         // One word, its quoted parts read as text of their own one level in.
+        let start = i;
         let mut word: Vec<Ch> = Vec::new();
+        let mut unclosed = false;
         while i < text.len() && !ends_a_word(text[i]) {
             match text[i] {
                 '\\' => {
@@ -159,22 +290,22 @@ fn expand_text(text: &[char], level: usize, budget: &mut usize) -> Option<Vec<ch
                     i += 2;
                 }
                 q @ ('\'' | '"') => {
-                    let close = closing_quote(text, i + 1, q);
-                    let inner = &text[i + 1..close.unwrap_or(text.len())];
-                    let inner = if level < MOST_LEVELS {
+                    // `$'…'` takes a backslash as an escape, as double quotes do.
+                    let ansi = q == '\'' && word.last() == Some(&('$', true));
+                    let Some(close) = closing_quote(text, i + 1, q, ansi) else {
+                        unclosed = true;
+                        break;
+                    };
+                    let inner = &text[i + 1..close];
+                    let inner = if level < MOST_LEVELS && !ansi {
                         expand_text(inner, level + 1, budget)?
                     } else {
                         inner.to_vec()
                     };
                     word.push((q, false));
                     word.extend(inner.into_iter().map(|c| (c, false)));
-                    match close {
-                        Some(close) => {
-                            word.push((q, false));
-                            i = close + 1;
-                        }
-                        None => i = text.len(),
-                    }
+                    word.push((q, false));
+                    i = close + 1;
                 }
                 c => {
                     word.push((c, true));
@@ -182,24 +313,66 @@ fn expand_text(text: &[char], level: usize, budget: &mut usize) -> Option<Vec<ch
                 }
             }
         }
-        let made = expand_word(&word, budget, 0)?;
-        for (k, made) in made.iter().enumerate() {
-            if k > 0 {
-                out.push(' ');
-            }
-            out.extend(made.iter().map(|&(c, _)| c));
+        if unclosed {
+            flush(&mut pieces, budget, &mut out)?;
+            out.extend_from_slice(&text[start..]);
+            return Some(out);
         }
+        pieces.push(Piece::Word(word));
     }
+    flush(&mut pieces, budget, &mut out)?;
     Some(out)
 }
 
+/// Reads a heredoc's body from `from` up to and including its `delimiter` line (tabs taken off
+/// its front for `<<-`), each line one level in ([`expand_text`]), onto `out`; where the body
+/// ends.
+fn read_body(
+    text: &[char],
+    from: usize,
+    delimiter: &str,
+    dash: bool,
+    level: usize,
+    budget: &mut usize,
+    out: &mut Vec<char>,
+) -> Option<usize> {
+    let mut i = from;
+    while i < text.len() {
+        let end = text[i..]
+            .iter()
+            .position(|&c| c == '\n')
+            .map_or(text.len(), |at| i + at);
+        let line = &text[i..end];
+        let bare: String = if dash {
+            line.iter().skip_while(|&&c| c == '\t').collect()
+        } else {
+            line.iter().collect()
+        };
+        if bare == delimiter {
+            out.extend_from_slice(line);
+        } else if level < MOST_LEVELS {
+            out.extend(expand_text(line, level + 1, budget)?);
+        } else {
+            out.extend_from_slice(line);
+        }
+        if end < text.len() {
+            out.push('\n');
+        }
+        i = end + 1;
+        if bare == delimiter {
+            break;
+        }
+    }
+    Some(i.min(text.len()))
+}
+
 /// Where the quote `q` opened before `from` closes in `text`, or `None` where it never does. In
-/// double quotes a backslash escapes the next character.
-fn closing_quote(text: &[char], from: usize, q: char) -> Option<usize> {
+/// double quotes, and in `$'…'` (`escapes`), a backslash escapes the next character.
+fn closing_quote(text: &[char], from: usize, q: char, escapes: bool) -> Option<usize> {
     let mut i = from;
     while i < text.len() {
         match text[i] {
-            '\\' if q == '"' => i += 2,
+            '\\' if q == '"' || escapes => i += 2,
             c if c == q => return Some(i),
             _ => i += 1,
         }
@@ -365,9 +538,13 @@ fn sequence(inner: &[Ch]) -> Option<Vec<Vec<Ch>>> {
     let too_many = || vec![Vec::new(); MOST_WORDS + 1];
     if let (Ok(a), Ok(b)) = (from.parse::<i64>(), to.parse::<i64>()) {
         let count = a.abs_diff(b) / step + 1;
-        if count > MOST_WORDS as u64 {
-            return Some(too_many());
-        }
+        // A long range of numbers makes only digits, which spell no program, verb or host:
+        // its two ends stand for it (`for i in {1..5000}`).
+        let (count, step) = if count > MOST_WORDS as u64 {
+            (2, a.abs_diff(b).max(1))
+        } else {
+            (count, step)
+        };
         let padded = |s: &str| {
             let digits = s.trim_start_matches(['-', '+']);
             digits.len() > 1 && digits.starts_with('0')
@@ -589,19 +766,27 @@ mod tests {
         for (cmd, want) in [
             ("git pu{s..s}h origin main", "git push origin main"),
             ("git {push,origin,main}", "git push origin main"),
-            ("cp f{,.bak}", "cp f f.bak"),
-            ("echo {a,b}{c,d}", "echo ac ad bc bd"),
-            ("echo {a,{b,c}}x", "echo ax bx cx"),
-            ("echo {1..3}", "echo 1 2 3"),
-            ("echo {3..1}", "echo 3 2 1"),
-            ("echo {01..03}", "echo 01 02 03"),
-            ("echo {1..7..3}", "echo 1 4 7"),
-            ("echo {c..a}", "echo c b a"),
+            ("git add f{,.bak}", "git add f f.bak"),
+            ("git {a,b}{c,d}", "git ac ad bc bd"),
+            ("git {a,{b,c}}x", "git ax bx cx"),
+            ("git {1..3}", "git 1 2 3"),
+            ("git {3..1}", "git 3 2 1"),
+            ("git {01..03}", "git 01 02 03"),
+            ("git {1..7..3}", "git 1 4 7"),
+            ("git {c..a}", "git c b a"),
+            ("g{i..i}t push", "git push"),
+            ("{git,x} push", "git x push"),
+            ("sudo -u x /usr/bin/g{i..i}t push", "sudo -u x /usr/bin/git push"),
+            ("echo {a,b}; git pu{s..s}h", "echo {a,b}; git push"),
             ("ss{h..h} git@git{h..h}ub.com", "ssh git@github.com"),
             ("git {pus,x}\"h\"", "git pus\"h\" x\"h\""),
             ("git 'p'{u,x}sh", "git 'p'ush 'p'xsh"),
             ("bash -c 'git pu{s..s}h'", "bash -c 'git push'"),
             ("echo $(git pu{s..s}h)", "echo $(git push)"),
+            ("bash <<E\ngit pu{s..s}h\nE\n", "bash <<E\ngit push\nE\n"),
+            ("cat <<E\nit's\nE\ngit {a,b}", "cat <<E\nit's\nE\ngit a b"),
+            ("git $'it\\'s' {a,b}", "git $'it\\'s' a b"),
+            ("grep \"x\\\" {1,3}\" f | git {a,b}", "grep \"x\\\" {1,3}\" f | git a b"),
         ] {
             assert_eq!(expanded(cmd), want, "{cmd}");
         }
@@ -621,6 +806,15 @@ mod tests {
             "echo {a..bc}",
             "echo # {a,b}",
             "echo {",
+            "git {a,b}\"x y",
+            "git 'x {a,b}",
+            "echo {a,b}",
+            "cp f{,.bak}",
+            "mkdir -p src/{a,b}/c",
+            "for i in {1..100}; do echo $i; done",
+            "grep -E \"^[a-z\\\"].{1,3}$\" f",
+            "grep -E \"x.{1,3}$y.{1,3}\" f",
+            "python3 - <<'E'\nx = {\"|\",\"&&\"}\ny = json.loads('{\"a\":[{\"b\",\"c\"}]}')\nE\n",
         ] {
             assert_eq!(expanded(cmd), cmd, "{cmd}");
         }
@@ -628,10 +822,17 @@ mod tests {
 
     #[test]
     fn a_brace_that_makes_too_many_words_is_too_large() {
-        assert_eq!(with_braces_expanded("git {1..100000}"), Expanded::TooLarge);
-        let wide = format!("echo {}", "{a,b}".repeat(11));
+        assert_eq!(
+            with_braces_expanded("git {a,b}{1..100000}"),
+            Expanded::To("git a1 a100000 b1 b100000".to_owned())
+        );
+        assert_eq!(
+            with_braces_expanded("git {\u{1}..\u{10ffff}}"),
+            Expanded::TooLarge
+        );
+        let wide = format!("git {}", "{a,b}".repeat(11));
         assert_eq!(with_braces_expanded(&wide), Expanded::TooLarge);
-        assert!(readings("git {1..100000}").is_err());
+        assert!(readings("git {\u{1}..\u{10ffff}}").is_err());
     }
 
     #[test]
