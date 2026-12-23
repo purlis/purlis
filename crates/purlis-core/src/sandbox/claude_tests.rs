@@ -1091,7 +1091,9 @@ fn glob_regex(glob: &str) -> regex::Regex {
             at += 1;
         } else if chars[at] == '[' {
             // Claude Code writes a class as it stands, but for a backslash before a dot.
-            let end = at + rest.find(']').expect("a class that closes");
+            // Its end is counted in characters, as `chars` is: a class may hold some past ASCII.
+            let closes = rest.chars().position(|c| c == ']');
+            let end = at + closes.expect("a class that closes");
             for &c in &chars[at..=end] {
                 if c == '.' {
                     regex.push('\\');
@@ -1461,7 +1463,9 @@ fn a_chat_on_a_claude_code_newer_than_the_one_measured_is_given_no_read_here_fol
         let super::Form::ClaudeCode(settings) = applied.form_in(Some(&root)) else {
             panic!("compiled for Claude Code");
         };
-        let confinement = applied.confine().expect("started").expect("a proxy");
+        // One that gave no version keeps Claude Code's own proxy, so purlis starts none for it.
+        let confinement = applied.confine().expect("started");
+        assert_eq!(confinement.is_some(), version != "no version", "{version}");
         let line = applied
             .line(
                 super::Words {
@@ -1474,7 +1478,7 @@ fn a_chat_on_a_claude_code_newer_than_the_one_measured_is_given_no_read_here_fol
                     cwd: Some(&root),
                     hook_socket: None,
                     read_here: Some(&own),
-                    confinement: Some(&confinement),
+                    confinement: confinement.as_ref(),
                     no_opt_out: false,
                     purlis: None,
                 },

@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { LOGS } from "./processes.js";
 import { writtenWhole } from "./writtenWhole.js";
 
@@ -245,8 +246,15 @@ export const A_FINDER_LAUNCHS_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
  * fake harness — but it is reached by its BARE NAME out of the registry, which is the part no
  * other scenario exercises.
  */
-/** What a stand-in Claude Code answers `--version` with, as `stand_in::CLAUDE_CODE_VERSION`. */
-export const CLAUDE_CODE_VERSION = "2.1.300 (Claude Code)";
+/**
+ * What a stand-in Claude Code answers `--version` with: the version purlis supports, read from the
+ * file the pool job builds its runner image's stand-in from. A profile is pinned to it, and a runner
+ * finds that profile's Claude Code only at the version it is pinned to.
+ */
+export const CLAUDE_CODE_VERSION = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "../../tests/fixtures/harness-versions/claude.txt"),
+  "utf8",
+).trim();
 
 /** The line that answers `--version` as Claude Code, wherever among the words it is asked. */
 const ANSWERS_AS_CLAUDE_CODE = `for word in "$@"; do [ "$word" = --version ] && { echo '${CLAUDE_CODE_VERSION}'; exit 0; }; done`;
