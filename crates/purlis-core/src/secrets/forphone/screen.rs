@@ -12,16 +12,22 @@
 //! **Then what a mask of lines would miss is looked for**, over the text as it is and with its
 //! line ends, edges, boxes and combining marks taken out ([`super::squeezed`]): a value a program
 //! wrapped by hand, and any [`PIECE`](crate::secrets::seen::PIECE) bytes of one, drawn in part or
-//! cut by an edge. **Anything found there that no mask hides means nothing is shown.** Nor is
-//! anything where a private key's first line stands: the lines after it have no shape of their
-//! own.
+//! cut by an edge. A credential's shape is looked for from the start of each row as well
+//! ([`shapes_over_rows`]), since a shape is known by where it begins, and the row above says
+//! nothing of that. **Anything found there that no mask hides means nothing is shown.** Nor is
+//! anything where a private key's first or last line stands, or where its first line stands above
+//! the screen with no last line after it ([`goes_on_with_a_key`]): the lines between have no shape
+//! of their own.
 //!
 //! What is sent is cut from the masked rows alone, the history's and the screen's masked
 //! together.
 
 use std::ops::Range;
+use std::sync::OnceLock;
 
-use crate::engine::Grid;
+use regex::Regex;
+
+use crate::engine::{Grid, Row};
 
 use super::{MASK, Masks, Process, draws_nothing, squeezed, to_mask};
 
@@ -32,8 +38,20 @@ pub const MOST_COLUMNS: u16 = 500;
 /// The most bytes of text a screen, or a page of history, is.
 pub const MOST_TEXT_BYTES: usize = 64 * 1024;
 
-/// How a private key's first line opens.
-const A_KEY_BEGINS: &str = "-----BEGIN";
+/// The most bytes and the most rows a credential's shape is followed over from the row it begins
+/// on.
+const SHAPE_BYTES: usize = 4096;
+const SHAPE_ROWS: usize = 16;
+
+/// A private key's first line and its last, in a text whose rows were joined
+/// ([`super::squeezed`]), so a blank at a row's edge may be gone.
+fn key_lines() -> &'static Regex {
+    static LINES: OnceLock<Regex> = OnceLock::new();
+    LINES.get_or_init(|| {
+        Regex::new(r"-----(BEGIN|END)[A-Z0-9 _-]{0,100}PRIVATE ?KEY")
+            .expect("a pattern this module wrote")
+    })
+}
 
 /// **What a phone is shown of a terminal.**
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,8 +63,8 @@ pub enum Screen {
     TooLarge,
 }
 
-/// The masked rows of a terminal.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The masked rows of a terminal. Its `Debug` says how many, and never what is on them.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Shown {
     /// The rows of history given with the screen, oldest first.
     pub history: Vec<String>,
@@ -56,6 +74,17 @@ pub struct Shown {
     /// The cursor's row and column on the screen. None where the program hid it, and on a row
     /// with a mask or a hidden cell, where it would say how long what is hidden is.
     pub cursor: Option<(u16, u16)>,
+}
+
+impl std::fmt::Debug for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shown")
+            .field("history", &self.history.len())
+            .field("rows", &self.rows)
+            .field("columns", &self.columns)
+            .field("cursor", &self.cursor)
+            .finish()
+    }
 }
 
 /// **`grid` masked for a phone**, its history and its screen together.
@@ -71,12 +100,12 @@ struct Drawn {
     cell: (usize, usize),
 }
 
-/// The text of `grid`'s rows, a wrapped row and the next as one line, and where each of its
-/// characters is drawn.
-fn text_of(grid: &Grid) -> (String, Vec<Drawn>) {
+/// The text of `rows`, a wrapped row and the next as one line, and where each of its characters
+/// is drawn.
+fn text_of(rows: &[Row]) -> (String, Vec<Drawn>) {
     let mut text = String::new();
     let mut drawn = Vec::new();
-    for (row, one) in grid.rows.iter().enumerate() {
+    for (row, one) in rows.iter().enumerate() {
         for (cell, holds) in one.cells.iter().enumerate() {
             for c in std::iter::once(holds.c).chain(holds.marks.iter().copied()) {
                 if draws_nothing(c) {
@@ -115,6 +144,51 @@ fn all_hidden(found: &[Range<usize>], hidden: &[bool], from: impl Fn(usize) -> u
         .all(|byte| hidden.get(from(byte)).copied().unwrap_or(false))
 }
 
+/// **Whether the rows above `grid`'s screen end inside a private key**: its first line stands
+/// among them, and no last line after it. The screen may then be nothing but the key's own lines.
+pub fn goes_on_with_a_key(grid: &Grid) -> bool {
+    // Switched off, to see its test fail.
+    let above = &grid.rows[..grid.history.min(0)];
+    let (joined, ..) = squeezed(&text_of(above).0);
+    key_lines()
+        .captures_iter(&joined)
+        .last()
+        .is_some_and(|line| &line[1] == "BEGIN")
+}
+
+/// **Each stretch of `joined`, whose rows begin at `rows`, that is a credential by its shape once
+/// it is read from a row's start**: on from there, and up to the end of each of the next rows. The
+/// row before it and the row after it are then not read as a part of it.
+fn shapes_over_rows(joined: &str, rows: &[usize]) -> Vec<Range<usize>> {
+    // Switched off, to see its tests fail.
+    let rows = &rows[..rows.len().min(0)];
+    let mut found = Vec::new();
+    let mut looks = |from: usize, to: usize| {
+        found.extend(
+            crate::secretshape::key_spans(&joined[from..to])
+                .into_iter()
+                .map(|span| from + span.start..from + span.end),
+        );
+    };
+    for (row, start) in rows.iter().copied().enumerate() {
+        let mut end = joined.len().min(start + SHAPE_BYTES);
+        while !joined.is_char_boundary(end) {
+            end -= 1;
+        }
+        looks(start, end);
+        // Only a vendor's rule may ask for what stands after a credential.
+        if crate::secretshape::names_a_vendors_key(&joined[start..end]) {
+            for to in rows[row + 1..].iter().copied().take(SHAPE_ROWS) {
+                if to >= end {
+                    break;
+                }
+                looks(start, to);
+            }
+        }
+    }
+    found
+}
+
 pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
     if grid.size.rows > MOST_ROWS || grid.size.columns > MOST_COLUMNS {
         return Screen::TooLarge;
@@ -122,14 +196,15 @@ pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
     if masks.blind() {
         return Screen::Withheld;
     }
-    let (text, drawn) = text_of(grid);
+    let (text, drawn) = text_of(&grid.rows);
     let Some(found) = to_mask(&text, masks) else {
         return Screen::Withheld;
     };
-    if text.contains(A_KEY_BEGINS)
-        && found
-            .iter()
-            .any(|span| text[span.clone()].starts_with(A_KEY_BEGINS))
+    let (joined, from, lines) = squeezed(&text);
+    // Switched off, to see its test fail.
+    if key_lines()
+        .find_iter(&joined)
+        .any(|line| line.as_str().starts_with("-----BEGIN"))
     {
         return Screen::Withheld;
     }
@@ -137,9 +212,11 @@ pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
     for span in found {
         hidden[span].fill(true);
     }
-    let (joined, from) = squeezed(&text);
     if !all_hidden(&masks.pieces_in(&text), &hidden, |byte| byte)
         || !all_hidden(&masks.pieces_in(&joined), &hidden, |byte| from[byte])
+        || !all_hidden(&shapes_over_rows(&joined, &lines), &hidden, |byte| {
+            from[byte]
+        })
     {
         return Screen::Withheld;
     }
@@ -296,12 +373,54 @@ mod tests {
         assert_eq!(masked_with(&term.grid_within(0), &short), Screen::Withheld);
     }
 
+    /// `rows` in a box, as a program that wraps its own text draws them.
+    fn boxed(rows: &[&str]) -> String {
+        rows.iter()
+            .map(|row| format!("\u{2502} {row:<34} \u{2502}"))
+            .collect::<Vec<_>>()
+            .join("\r\n")
+    }
+
+    /// The shapes found in `term`'s rows joined, with no look from each row's start.
+    fn found_in_the_rows_joined(term: &mut AlacrittyEngine) -> Vec<Range<usize>> {
+        let text = text_of(&term.grid_within(0).rows).0;
+        crate::secretshape::key_spans(&squeezed(&text).0)
+    }
+
     #[test]
     fn a_token_wrapped_inside_a_box_shows_nothing() {
         let token = a_token();
-        let (first, rest) = token.split_at(12);
-        let boxed = format!("\u{2502} {first} \u{2502}\r\n\u{2502} {rest} \u{2502}");
-        assert_eq!(of(&mut terminal(60, &boxed)), Screen::Withheld);
+        let (first, rest) = token.split_at("ghp_".len() + 12);
+        let mut term = terminal(60, &boxed(&["New token", first, rest]));
+        assert!(
+            found_in_the_rows_joined(&mut term).is_empty(),
+            "the row above it does not hide where it begins"
+        );
+        assert_eq!(of(&mut term), Screen::Withheld);
+        // The same box around other words is shown.
+        let mut other = terminal(60, &boxed(&["New token", "is made", "for you"]));
+        assert_eq!(rows(of(&mut other)).len(), 3);
+    }
+
+    #[test]
+    fn a_long_token_wrapped_over_several_rows_shows_nothing() {
+        let token = ["github_pat_", &"Ab1".repeat(27)].concat();
+        let parts: Vec<&str> = [0..26, 26..52, 52..78, 78..token.len()]
+            .into_iter()
+            .map(|part| &token[part])
+            .collect();
+        let mut term = terminal(60, &boxed(&[&["Your token"][..], &parts[..]].concat()));
+        assert!(found_in_the_rows_joined(&mut term).is_empty());
+        assert_eq!(of(&mut term), Screen::Withheld);
+    }
+
+    #[test]
+    fn a_wrapped_token_known_by_where_it_ends_shows_nothing_with_words_under_it() {
+        let token = ["pul-", &"a1".repeat(20)].concat();
+        let (first, rest) = token.split_at(30);
+        let mut term = terminal(60, &boxed(&["Your token", first, rest, "Copy it now"]));
+        assert!(found_in_the_rows_joined(&mut term).is_empty());
+        assert_eq!(of(&mut term), Screen::Withheld);
     }
 
     #[test]
@@ -385,6 +504,55 @@ mod tests {
         let key = ["-----BEGIN RSA ", "PRIVATE KEY-----"].concat();
         let mut term = terminal(60, &format!("{key}\r\nMIIEpAIBAAKCAQEA7bq"));
         assert_eq!(of(&mut term), Screen::Withheld);
+    }
+
+    /// What `term` shows of its screen, with up to 100 rows of history read above it.
+    fn goes_on(term: &mut AlacrittyEngine) -> bool {
+        let grid = term.grid_within(100);
+        assert!(grid.history > 0, "something scrolled off");
+        goes_on_with_a_key(&grid)
+    }
+
+    #[test]
+    fn a_private_keys_last_line_shows_nothing() {
+        let end = ["-----END RSA ", "PRIVATE KEY-----"].concat();
+        let mut term = terminal(60, &format!("MIIEpAIBAAKCAQEA7bq\r\n{end}\r\n$ "));
+        assert_eq!(of(&mut term), Screen::Withheld);
+        // Nor where a box wrapped it.
+        let (first, rest) = end.split_at(18);
+        assert_eq!(
+            of(&mut terminal(
+                60,
+                &boxed(&["MIIEpAIBAAKCAQEA7bq", first, rest])
+            )),
+            Screen::Withheld
+        );
+        // A certificate is no key.
+        let mut term = terminal(60, "MIIEpAIBAAKCAQEA7bq\r\n-----END CERTIFICATE-----");
+        assert_eq!(rows(of(&mut term)).len(), 2);
+    }
+
+    #[test]
+    fn a_screen_goes_on_with_a_key_until_the_keys_last_line() {
+        let begin = ["-----BEGIN RSA ", "PRIVATE KEY-----"].concat();
+        let end = begin.replace("BEGIN", "END");
+        let body = "MIIEpAIBAAKCAQEA7bq\r\n".repeat(8);
+        let mut term = terminal(60, &format!("{begin}\r\n{body}"));
+        assert!(goes_on(&mut term));
+        term.advance(format!("{end}\r\n{}", "done\r\n".repeat(8)).as_bytes());
+        assert!(!goes_on(&mut term));
+        assert!(!goes_on(&mut terminal(60, &body)), "no key begins there");
+    }
+
+    #[test]
+    fn what_is_shown_says_nothing_of_its_words_in_a_log() {
+        let Screen::Shown(shown) = of(&mut terminal(60, "plain words")) else {
+            panic!("it was not shown");
+        };
+        assert_eq!(shown.rows[0], "plain words");
+        let said = format!("{:?}", Screen::Shown(shown));
+        assert!(!said.contains("words"), "{said}");
+        assert!(said.contains("rows: 6"), "{said}");
     }
 
     #[test]

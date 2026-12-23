@@ -743,6 +743,39 @@ describe("what a chat made", () => {
     expect(screen.getByText("Your phone can show no earlier lines.")).toBeInTheDocument();
   });
 
+  it("clears the earlier lines once its computer learns a value, and draws none asked for before", async () => {
+    const { watch, says } = followed();
+    const late = later<{ masked: true; shown: { rows: string[] } }>();
+    const history = vi
+      .fn<Home["history"]>()
+      .mockResolvedValueOnce({ masked: true, shown: { rows: ["token abc"], earlier: 1 } })
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ masked: true, shown: { rows: ["token ***"] } });
+    const { user } = await openScreen({ screen: watch, history });
+    says(shows("now"));
+    await user.click(await screen.findByRole("button", { name: "Show earlier lines" }));
+    await reads("token abc");
+    await user.click(button("Show earlier lines"));
+    expect(history).toHaveBeenCalledTimes(2);
+
+    // The screen itself has not moved.
+    says({ is: "shown", rows: ["now"], columns: 40, learned: 1 });
+
+    await waitFor(() => expect(lines()).not.toContain("token abc"));
+    expect(lines()).toContain("now");
+    const cleared = "purlis has a new secret to mask, so the earlier lines were cleared.";
+    expect(screen.getByText(cleared)).toBeInTheDocument();
+    await act(async () => late.settle({ masked: true, shown: { rows: ["token abd"] } }));
+    expect(lines()).not.toContain("token abd");
+    expect(lines()).not.toContain("token abc");
+
+    // They are read again from the newest, as the person asks.
+    await user.click(button("Show earlier lines"));
+    await reads("token ***");
+    expect(history.mock.calls.map(([, before]) => before)).toEqual([undefined, 1, undefined]);
+    expect(screen.queryByText(cleared)).toBeNull();
+  });
+
   it("draws a screen's rows as text alone, and has nowhere to type into it", async () => {
     const { watch, says } = followed();
     const { user } = await openScreen({ screen: watch });

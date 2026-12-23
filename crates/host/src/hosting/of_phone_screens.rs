@@ -13,6 +13,9 @@
 //! **A watch only shows.** It carries screens from the window to the phone, and nothing the other
 //! way: no command here writes to a terminal.
 //!
+//! **A window where nothing moves asks whether the phone still watches**
+//! ([`PhoneScreen::Unchanged`]): it may not have been told, where its link was behind.
+//!
 //! It ends as the phone's link drops it: unwatched, replaced by another, or gone with its link.
 //! The window is told, and shows it no longer. A chat that ended, or a window that went, ends it
 //! from the other side, and the phone is told so in place of what it was shown.
@@ -134,7 +137,7 @@ impl Drop for Watching {
         let Some(watch) = self.watch else { return };
         let gone = self.hosting.state().phone_screens.shown.remove(&watch);
         if let Some(one) = gone {
-            // A window whose queue is full hears it as it shows the next one.
+            // A window whose queue is full hears it as it shows the next one, or asks.
             let _ = one.told.try_send(Pushed::UnwatchForAPhone { watch });
         }
     }
@@ -246,7 +249,9 @@ impl Hosting {
                 data: None,
             });
         };
-        let screen = for_a_phone(screen);
+        let Some(screen) = for_a_phone(screen) else {
+            return Ok(Answer::Done);
+        };
         let over = matches!(screen, ScreenShown::Gone {});
         one.newest.put(screen);
         if over {
@@ -267,9 +272,12 @@ pub(super) fn holds_a_control(rows: &[String]) -> bool {
 }
 
 /// The window's screen in the client protocol's words: one past what a phone is sent is too
-/// large, and one with a control character in it is no text a mask can vouch for.
-fn for_a_phone(screen: PhoneScreen) -> ScreenShown {
-    match screen {
+/// large, and one with a control character in it is no text a mask can vouch for. None where the
+/// last one still stands, of which the phone is told nothing.
+fn for_a_phone(screen: PhoneScreen) -> Option<ScreenShown> {
+    Some(match screen {
+        // Switched off, to see its test fail.
+        PhoneScreen::Unchanged {} => ScreenShown::OpenOnYourComputer {},
         PhoneScreen::Shown { rows, columns, .. }
             if rows.len() > MOST_SCREEN_ROWS
                 || columns > MOST_SCREEN_COLUMNS
@@ -284,6 +292,7 @@ fn for_a_phone(screen: PhoneScreen) -> ScreenShown {
             rows,
             columns,
             cursor,
+            learned,
         } => ScreenShown::Shown {
             rows,
             columns,
@@ -291,11 +300,12 @@ fn for_a_phone(screen: PhoneScreen) -> ScreenShown {
                 row: at.row,
                 column: at.column,
             }),
+            learned,
         },
         PhoneScreen::OpenOnYourComputer {} => ScreenShown::OpenOnYourComputer {},
         PhoneScreen::TooLarge {} => ScreenShown::TooLarge {},
         PhoneScreen::Gone {} => ScreenShown::Gone {},
-    }
+    })
 }
 
 #[cfg(test)]
@@ -307,6 +317,7 @@ mod tests {
             rows: vec![text.to_owned()],
             columns: 80,
             cursor: None,
+            learned: 0,
         }
     }
 
@@ -334,7 +345,9 @@ mod tests {
                 rows,
                 columns,
                 cursor: None,
+                learned: 0,
             })
+            .expect("a screen to send")
         };
         assert!(matches!(
             shown(vec!["x".into(); 200], 500),

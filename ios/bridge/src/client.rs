@@ -80,8 +80,9 @@ pub struct ClientStep {
     pub events: Vec<ClientEvent>,
 }
 
-/// What happened, in order.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+/// What happened, in order. Its `Debug` says how long what the computer showed is, and never what
+/// it says.
+#[derive(Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum ClientEvent {
     /// The handshake completed: the device key signs `bytes`, with no unlock, and Swift calls
     /// `prove` with the signature.
@@ -103,6 +104,39 @@ pub enum ClientEvent {
     /// What is kept for the day moved: Swift writes `kept` where it outlives the app, and hands
     /// it back to `restore` when the app opens again; the page reads `answers`.
     Kept { kept: String, answers: String },
+}
+
+impl std::fmt::Debug for ClientEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Sign { bytes } => f.debug_struct("Sign").field("bytes", &bytes.len()).finish(),
+            Self::Linked => f.write_str("Linked"),
+            Self::Shown { snapshot } => f
+                .debug_struct("Shown")
+                .field("snapshot", &snapshot.len())
+                .finish(),
+            Self::Acted { action, acted } => f
+                .debug_struct("Acted")
+                .field("action", action)
+                .field("acted", acted)
+                .finish(),
+            Self::Read { read, answer } => f
+                .debug_struct("Read")
+                .field("read", read)
+                .field("answer", &answer.as_ref().map(String::len))
+                .finish(),
+            Self::Screen { screen } => f
+                .debug_struct("Screen")
+                .field("screen", screen)
+                .finish(),
+            Self::Ended { why } => f.debug_struct("Ended").field("why", why).finish(),
+            Self::Kept { kept, answers } => f
+                .debug_struct("Kept")
+                .field("kept", &kept.len())
+                .field("answers", &answers.len())
+                .finish(),
+        }
+    }
 }
 
 /// Why a link ended.
@@ -1420,8 +1454,11 @@ fn screen_for_the_page(screen: ScreenShown) -> String {
             rows,
             columns,
             cursor,
+            learned,
         } => {
-            let mut said = serde_json::json!({ "is": "shown", "rows": rows, "columns": columns });
+            let mut said = serde_json::json!({
+                "is": "shown", "rows": rows, "columns": columns, "learned": learned,
+            });
             if let Some(cursor) = cursor {
                 said["cursor"] = serde_json::json!({ "row": cursor.row, "column": cursor.column });
             }

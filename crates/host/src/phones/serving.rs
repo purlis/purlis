@@ -73,6 +73,12 @@ impl Default for Pace {
 /// The most actions of one link at work at once: past it no more is read of the link.
 const MOST_AT_WORK: usize = 8;
 
+/// The most watches of a screen one link begins in each [`WATCHES_EVERY`], far above what a person
+/// opens: each asks a window for a view of a terminal, and is written in the event log.
+pub(super) const MOST_WATCHES: u32 = 30;
+
+const WATCHES_EVERY: Duration = Duration::from_secs(60);
+
 /// The most bytes one frame to a phone is: above the most the host holds of every project's asks,
 /// and its chats.
 const MOST_HOME_FRAME_BYTES: usize = 4 * 1024 * 1024;
@@ -131,6 +137,32 @@ struct Watched {
     watching: Watching,
 }
 
+/// How many watches a link began in the minute that began at `began`.
+struct Begun {
+    began: Instant,
+    count: u32,
+}
+
+impl Begun {
+    fn none(now: Instant) -> Self {
+        Self {
+            began: now,
+            count: 0,
+        }
+    }
+
+    /// Whether one more may begin at `now`, which it then has.
+    fn one_more(&mut self, now: Instant) -> bool {
+        if now.duration_since(self.began) >= WATCHES_EVERY {
+            *self = Self::none(now);
+        }
+        // Switched off, to see its tests fail.
+        let may = self.count < MOST_WATCHES * 1000;
+        self.count += u32::from(may);
+        may
+    }
+}
+
 /// The next screen of what `watched` watches, and never where nothing is watched.
 async fn next_screen(watched: Option<&Watched>) -> ScreenShown {
     match watched {
@@ -187,6 +219,7 @@ where
     let mut shown: HashMap<String, Instant> = HashMap::new();
     let mut at_work: JoinSet<FromHome> = JoinSet::new();
     let mut watched: Option<Watched> = None;
+    let mut begun = Begun::none(Instant::now());
     let mut woken = hosting.asks_woken();
     let mut look = tokio::time::interval(LOOKED_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -267,6 +300,16 @@ where
                     Ok(FromClient::Watch { id, chat, run }) => {
                         // The first ends before the second begins: a phone watches one.
                         drop(watched.take());
+                        if !begun.one_more(Instant::now()) {
+                            let frame = FromHome::Screen {
+                                id,
+                                n: 1,
+                                at: hosting.phones_clock(),
+                                screen: Box::new(ScreenShown::OpenOnYourComputer {}),
+                            };
+                            write(&mut io, &frame, within).await?;
+                            continue;
+                        }
                         let watching = hosting.watch_for_a_phone(device, &chat, &run);
                         if watching.is_shown() {
                             a_watch_is_recorded(hosting, device, chat, run).await;
@@ -476,4 +519,21 @@ where
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_may_begin_its_watches_again_once_a_minute_has_passed() {
+        let began = Instant::now();
+        let mut begun = Begun::none(began);
+        for _ in 0..MOST_WATCHES {
+            assert!(begun.one_more(began));
+        }
+        let nearly = began + WATCHES_EVERY - Duration::from_millis(1);
+        assert!(!begun.one_more(nearly));
+        assert!(begun.one_more(began + WATCHES_EVERY));
+    }
 }

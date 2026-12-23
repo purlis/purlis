@@ -122,11 +122,13 @@ fn stands_at_an_edge(one: char) -> bool {
 
 /// **`text` with what a screen lays it out by taken out** (ADR 0139 §2): the ends of its lines,
 /// the blanks and borders at each line's edges, the boxes drawn around it, and every combining
-/// mark and character that draws nothing. With it, where in `text` each of its bytes came from.
-/// A value wrapped by hand, in a box or a column, is whole again in it.
-pub(super) fn squeezed(text: &str) -> (String, Vec<usize>) {
+/// mark and character that draws nothing. With it, where in `text` each of its bytes came from,
+/// and where in it each line that holds anything begins. A value wrapped by hand, in a box or a
+/// column, is whole again in it.
+pub(super) fn squeezed(text: &str) -> (String, Vec<usize>, Vec<usize>) {
     let mut out = String::with_capacity(text.len());
     let mut from = Vec::with_capacity(text.len());
+    let mut lines = Vec::new();
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         let kept: Vec<(usize, char)> = line
@@ -140,6 +142,7 @@ pub(super) fn squeezed(text: &str) -> (String, Vec<usize>) {
         let first = kept.iter().position(|(_, one)| !stands_at_an_edge(*one));
         let last = kept.iter().rposition(|(_, one)| !stands_at_an_edge(*one));
         if let (Some(first), Some(last)) = (first, last) {
+            lines.push(out.len());
             for (offset, one) in &kept[first..=last] {
                 out.push(*one);
                 from.extend((0..one.len_utf8()).map(|byte| at + offset + byte));
@@ -147,7 +150,7 @@ pub(super) fn squeezed(text: &str) -> (String, Vec<usize>) {
         }
         at += line.len();
     }
-    (out, from)
+    (out, from, lines)
 }
 
 /// Whether `one` draws nothing, so it could stand inside a value unseen.

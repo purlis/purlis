@@ -350,6 +350,9 @@ export interface Screen {
   columns: number;
   /** None where the program hid it, and on a row with a mask. */
   cursor?: { row: number; column: number };
+  /** How many values the home learned since the watch began, none where it is left out. Where it
+   *  moved, the earlier lines read before were masked without the newest of them. */
+  learned?: number;
 }
 
 /** **What a watched screen says**: the screen, that it is on the computer alone, that it is too

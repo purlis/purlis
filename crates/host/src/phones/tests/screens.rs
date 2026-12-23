@@ -20,6 +20,7 @@ fn a_screen(row: &str) -> PhoneScreen {
         rows: vec![row.to_owned()],
         columns: 80,
         cursor: Some(PhoneCursor { row: 0, column: 2 }),
+        learned: 3,
     }
 }
 
@@ -29,6 +30,7 @@ fn shown(row: &str) -> ScreenShown {
         rows: vec![row.to_owned()],
         columns: 80,
         cursor: Some(CursorAt { row: 0, column: 2 }),
+        learned: 3,
     }
 }
 
@@ -248,6 +250,48 @@ async fn a_second_watch_replaces_the_first() {
     assert!(!home.shows(first.watch, a_screen("first")).await);
     assert!(home.shows(second.watch, a_screen("second")).await);
     assert_eq!(on.screen().await, (2, 1, shown("second")));
+}
+
+/// Each watch asks a window for a view of the terminal, and is recorded.
+#[tokio::test]
+async fn a_link_begins_no_more_than_so_many_watches_a_minute() {
+    let (mut home, mut on, snapshot, _) = a_watched_chat().await;
+    let chat = &snapshot.chats[0].chat;
+    let most = u64::from(super::super::serving::MOST_WATCHES);
+    for id in 2..=most {
+        on.watches(id, chat, RUN).await;
+        home.is_watched().await;
+    }
+
+    on.watches(most + 1, chat, RUN).await;
+
+    assert_eq!(
+        on.screen().await,
+        (most + 1, 1, ScreenShown::OpenOnYourComputer {})
+    );
+    assert!(!home.was_asked_to_show().await);
+    let watched = home
+        .log
+        .said()
+        .iter()
+        .filter(|line| line.contains(" watched "))
+        .count();
+    assert_eq!(watched as u64, most);
+}
+
+/// A window whose terminal writes nothing hears that nobody watches when it asks.
+#[tokio::test]
+async fn a_window_that_asks_is_told_whether_the_phone_still_watches_and_the_phone_nothing() {
+    let (mut home, mut on, _, watch) = a_watched_chat().await;
+    assert!(home.shows(watch.watch, a_screen("one")).await);
+    assert_eq!(on.screen().await, (1, 1, shown("one")));
+
+    assert!(home.shows(watch.watch, PhoneScreen::Unchanged {}).await);
+    assert!(!on.is_sent_a_screen().await);
+
+    on.says(&FromClient::Unwatch { id: 1 }).await;
+    assert_eq!(home.is_unwatched().await, watch.watch);
+    assert!(!home.shows(watch.watch, PhoneScreen::Unchanged {}).await);
 }
 
 #[tokio::test]

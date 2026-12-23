@@ -2781,6 +2781,12 @@ pub fn key_spans(text: &str) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
+/// Whether `text` holds a word one of the vendors' rules is known by: without one, no such rule
+/// finds anything in it, nor in any part of it.
+pub fn names_a_vendors_key(text: &str) -> bool {
+    vendor_keywords().0.is_match(text)
+}
+
 /// [`leak_spans`] of `text`, then of each of its lines (split after each `\n`), each line's
 /// spans moved to where the line sits in `text`: what a caller that masks a text the way a save
 /// reads it, whole and a line at a time, asks.

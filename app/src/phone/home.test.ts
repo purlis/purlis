@@ -196,7 +196,8 @@ describe("the client protocol's recorded frames", () => {
     expect(screens.some((one) => one.cursor !== undefined)).toBe(true);
     expect(pages.some((one) => one.earlier !== undefined)).toBe(true);
     for (const one of screens)
-      expect(unknown(one, { rows: true, columns: true, cursor: true })).toEqual([]);
+      expect(unknown(one, { rows: true, columns: true, cursor: true, learned: true })).toEqual([]);
+    expect(screens.some((one) => one.learned !== undefined)).toBe(true);
     for (const one of pages) expect(unknown(one, { rows: true, earlier: true })).toEqual([]);
     // The words the iPhone's bridge says each in (`ScreenSaid`).
     expect([...new Set(said.flatMap((one) => Object.keys(one)))].sort()).toEqual([

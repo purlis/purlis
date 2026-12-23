@@ -647,3 +647,24 @@ fn a_message_from_someone_this_version_does_not_know_is_still_read() {
         }
     );
 }
+
+/// A frame that reaches a log says a screen's size, and never its words.
+#[test]
+fn a_screen_says_nothing_of_its_words_in_a_log() {
+    let screen = ScreenShown::Shown {
+        rows: vec!["plain words".into(); 3],
+        columns: 80,
+        cursor: None,
+        learned: 0,
+    };
+    let frame = FromHome::Screen {
+        id: 1,
+        n: 1,
+        at: 1,
+        screen: Box::new(screen),
+    };
+    assert!(serde_json::to_string(&frame).unwrap().contains("words"));
+    let said = format!("{frame:?}");
+    assert!(!said.contains("words"), "{said}");
+    assert!(said.contains("rows: 3"), "{said}");
+}

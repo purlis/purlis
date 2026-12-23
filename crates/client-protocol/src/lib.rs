@@ -209,8 +209,9 @@ pub enum ReadShown {
 }
 
 /// **What a client is shown of the screen it watches** (1.6, ADR 0139 §2): each a whole one, in
-/// place of the last. Anything but [`Self::Shown`] takes away what was shown before it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// place of the last. Anything but [`Self::Shown`] takes away what was shown before it. Its `Debug`
+/// says how many rows there are, and never what is on them.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenShown {
     /// Its text, a row at a time, top to bottom, every value purlis handed out and every
@@ -223,6 +224,11 @@ pub enum ScreenShown {
         /// Where its cursor is. None where the program hid it, and on a row with a mask.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cursor: Option<CursorAt>,
+        /// How many values the home learned since the watch began. Where it moved, the pages of
+        /// history read before ([`ReadShown::History`]) were masked without the newest of them: a
+        /// client lets go of them, and reads them again if they are asked for.
+        #[serde(default, skip_serializing_if = "none_yet")]
+        learned: u64,
     },
     /// Not sent: purlis could not be sure every secret on it is masked, or no window is open to
     /// show it. Open it on the computer. A later one may be shown.
@@ -231,6 +237,32 @@ pub enum ScreenShown {
     TooLarge {},
     /// The chat, or the run named, is there no more: the watch is over.
     Gone {},
+}
+
+fn none_yet(count: &u64) -> bool {
+    *count == 0
+}
+
+impl std::fmt::Debug for ScreenShown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Shown {
+                rows,
+                columns,
+                cursor,
+                learned,
+            } => f
+                .debug_struct("Shown")
+                .field("rows", rows)
+                .field("columns", columns)
+                .field("cursor", cursor)
+                .field("learned", learned)
+                .finish(),
+            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::TooLarge {} => f.write_str("TooLarge"),
+            Self::Gone {} => f.write_str("Gone"),
+        }
+    }
 }
 
 /// A place on a screen, its row and its column counted from 0.

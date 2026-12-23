@@ -15,8 +15,9 @@ mod snapshot;
 pub use alacritty::AlacrittyEngine;
 
 /// **A terminal's cells as they stand** ([`AlacrittyEngine::grid_within`]): the grid in use, which
-/// is the alternate one while a full-screen program has it, and never the one behind it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// is the alternate one while a full-screen program has it, and never the one behind it. The
+/// `Debug` of it, of its rows and of their cells says their size, and never what they draw.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Grid {
     pub size: Size,
     /// How many of [`Self::rows`] are history, above the screen.
@@ -28,8 +29,19 @@ pub struct Grid {
     pub cursor: Option<(u16, u16)>,
 }
 
+impl std::fmt::Debug for Grid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Grid")
+            .field("size", &self.size)
+            .field("history", &self.history)
+            .field("rows", &self.rows)
+            .field("cursor", &self.cursor)
+            .finish()
+    }
+}
+
 /// One row of a [`Grid`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Row {
     /// Each character it holds, a wide one once, at its first column.
     pub cells: Vec<Cell>,
@@ -37,8 +49,17 @@ pub struct Row {
     pub wraps: bool,
 }
 
+impl std::fmt::Debug for Row {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Row")
+            .field("cells", &self.cells)
+            .field("wraps", &self.wraps)
+            .finish()
+    }
+}
+
 /// One character of a [`Row`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Cell {
     pub column: u16,
     /// What it draws: a blank for a cell that holds a control character.
@@ -47,6 +68,16 @@ pub struct Cell {
     pub marks: Vec<char>,
     /// The program drew it as hidden.
     pub hidden: bool,
+}
+
+impl std::fmt::Debug for Cell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cell")
+            .field("column", &self.column)
+            .field("c", &self.c)
+            .field("hidden", &self.hidden)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How many lines of history a chat's terminal keeps, wherever it runs: in the window or in the

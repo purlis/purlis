@@ -419,6 +419,25 @@ mod tests {
     }
 
     #[test]
+    fn a_grid_says_nothing_of_what_it_draws_in_a_log() {
+        let mut term = engine();
+        term.advance("Qe\u{301}".as_bytes());
+
+        let grid = term.grid_within(0);
+        assert_eq!(row_text(&grid, 0), "Qe");
+        let said = format!(
+            "{grid:?} {:?} {:?}",
+            grid.rows[0],
+            grid.rows[0].cells[..2].to_vec()
+        );
+        assert!(!said.contains('Q') && !said.contains('\u{301}'), "{said}");
+        assert!(
+            said.contains("rows: 4") && said.contains("cells: 20"),
+            "{said}"
+        );
+    }
+
+    #[test]
     fn the_grid_holds_only_the_newest_history_asked_for() {
         let mut term = engine();
 

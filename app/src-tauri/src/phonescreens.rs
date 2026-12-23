@@ -14,7 +14,11 @@
 //! resizes it, or hands on what the emulator would answer the program.
 //!
 //! **A screen that cannot be masked for sure is sent as none**, in place of the one before it. A
-//! value this process learns while a phone watches is masked at once, whatever the pace.
+//! value this process learns while a phone watches is masked at once, whatever the pace, and each
+//! screen says how many it learned, so the phone lets go of the earlier lines it read before.
+//!
+//! **A terminal where nothing moves still asks whether it is watched** ([`ASKS_AGAIN`]): the word
+//! that nobody watches any more can be lost where a link is behind.
 //!
 //! Which chats: those whose last message a phone may read (`forphone::may_read`), in the run the
 //! phone saw, asked again at each look. A resize ends the view and opens another, as a view is told
@@ -48,6 +52,13 @@ const BETWEEN_SCREENS: Duration = Duration::from_millis(500);
 
 /// How often the chat, its run and its size are looked at again while nothing is written.
 const LOOKS_AGAIN: Duration = Duration::from_millis(250);
+
+/// How long nothing is sent before the host is asked whether the phone still watches.
+const ASKS_AGAIN: Duration = Duration::from_secs(5);
+
+/// How many times a page of history is masked before it is not shown: each time but the first
+/// because this process learned a value meanwhile.
+const MASKED_AT_MOST: usize = 5;
 
 /// How long a view's snapshot takes to come whole before the phone is told to open the screen on
 /// the computer.
@@ -136,13 +147,22 @@ struct Drawn {
     moved: Option<(Instant, Instant)>,
     /// This process learned a value since the last look.
     learned: bool,
+    /// How many it has learned since the watch began, whichever view drew then.
+    times_learned: u64,
     stopped: bool,
+}
+
+/// Draws `bytes` into `engine`. What it would answer the program is let go of: the program is
+/// answered by its own terminal, and nobody reads the answers of this one.
+fn draws(engine: &mut AlacrittyEngine, bytes: &[u8]) {
+    // Letting go of the answers is switched off, to see its test fail.
+    engine.advance(bytes);
 }
 
 impl Drawn {
     fn takes(&mut self, bytes: &[u8]) {
         match &mut self.engine {
-            Some(engine) => engine.advance(bytes),
+            Some(engine) => draws(engine, bytes),
             None => self.early.extend_from_slice(bytes),
         }
         let now = Instant::now();
@@ -162,11 +182,13 @@ impl Drawn {
         }
         let (first, last) = self.moved?;
         let due = (last + QUIET_FOR).min(first + AT_THE_LATEST);
-        Some(sent.map_or(due, |sent| due.max(sent + BETWEEN_SCREENS)))
+        // Switched off, to see its test fail.
+        Some(sent.map_or(due, |sent| due.max(sent + BETWEEN_SCREENS / 1000)))
     }
 
-    /// The cells as they are now, with `history` rows above them.
-    fn grid(&mut self, history: usize) -> Option<Grid> {
+    /// The cells as they are now, with `history` rows above them, and how many values this process
+    /// had learned by then.
+    fn grid(&mut self, history: usize) -> Option<(Grid, u64)> {
         let engine = self.engine.as_mut()?;
         let grid = engine.grid_within(history);
         self.learned = false;
@@ -174,7 +196,7 @@ impl Drawn {
         self.moved = engine
             .open_update()
             .map(|_| (Instant::now(), Instant::now()));
-        Some(grid)
+        Some((grid, self.times_learned))
     }
 }
 
@@ -183,7 +205,8 @@ enum Woke {
     Stopped,
     /// Nothing new: the chat, its run and its size are looked at again.
     Nothing,
-    Grid(Grid),
+    /// The cells, and how many values this process had learned as they were taken.
+    Grid(Grid, u64),
 }
 
 /// **One watch, or one read, at work**: stopped from any thread.
@@ -205,7 +228,11 @@ impl Following {
     }
 
     fn learned(&self) {
-        self.drawn().learned = true;
+        {
+            let mut drawn = self.drawn();
+            drawn.learned = true;
+            drawn.times_learned += 1;
+        }
         self.woken.notify_all();
     }
 
@@ -217,6 +244,7 @@ impl Following {
             *drawn = Drawn {
                 view: drawn.view + 1,
                 stopped: drawn.stopped,
+                times_learned: drawn.times_learned,
                 ..Drawn::default()
             };
             drawn.view
@@ -248,7 +276,7 @@ impl Following {
             .ok()?;
         let mut drawn = self.drawn();
         let mut engine = AlacrittyEngine::new(watching.size, history);
-        engine.advance(&std::mem::take(&mut drawn.early));
+        draws(&mut engine, &std::mem::take(&mut drawn.early));
         drawn.engine = Some(engine);
         Some(View {
             view: watching.view,
@@ -268,7 +296,9 @@ impl Following {
             let now = Instant::now();
             let due = drawn.due(now, sent);
             if due.is_some_and(|due| due <= now) {
-                return drawn.grid(history).map_or(Woke::Nothing, Woke::Grid);
+                return drawn
+                    .grid(history)
+                    .map_or(Woke::Nothing, |(grid, learned)| Woke::Grid(grid, learned));
             }
             if now >= until {
                 return Woke::Nothing;
@@ -313,10 +343,18 @@ pub(crate) fn follow(
     let mut view: Option<View> = None;
     let mut shown: Option<PhoneScreen> = None;
     let mut sent = None;
+    let mut asked = Instant::now();
     loop {
         if let Some(why) = terminal.why_not() {
             send(why);
             break;
+        }
+        // Switched off, to see its test fail.
+        if asked.elapsed() >= ASKS_AGAIN * 1000 {
+            if !send(PhoneScreen::Unchanged {}) {
+                break;
+            }
+            asked = Instant::now();
         }
         // A view is told of no resize: another is opened, drawn for the size it has now.
         if view
@@ -335,10 +373,10 @@ pub(crate) fn follow(
         let screen = match following.waits(sent, ROWS_ABOVE) {
             Woke::Stopped => break,
             // Drawn for a size it no longer has, or a chat no longer the one it was.
-            Woke::Grid(_) if open.sized != terminal.size() || terminal.why_not().is_some() => {
+            Woke::Grid(..) if open.sized != terminal.size() || terminal.why_not().is_some() => {
                 continue;
             }
-            Woke::Grid(grid) => masked(grid),
+            Woke::Grid(grid, learned) => masked(grid, learned),
             Woke::Nothing if !following.is_whole() && open.opened.elapsed() > WHOLE_WITHIN => {
                 PhoneScreen::OpenOnYourComputer {}
             }
@@ -350,7 +388,8 @@ pub(crate) fn follow(
         if !send(screen.clone()) {
             break;
         }
-        sent = Some(Instant::now());
+        asked = Instant::now();
+        sent = Some(asked);
         shown = Some(screen);
     }
     if let Some(open) = view {
@@ -358,9 +397,13 @@ pub(crate) fn follow(
     }
 }
 
-/// `grid`'s screen as a phone is shown it. The rows above it are masked with it only where one
-/// wraps into it: what else scrolled off is not on the screen, and never withholds it.
-fn masked(mut grid: Grid) -> PhoneScreen {
+/// `grid`'s screen as a phone is shown it, once this process had learned `learned` values. The rows
+/// above it are masked with it only where one wraps into it: what else scrolled off is not on the
+/// screen, and never withholds it, but for a private key that goes on into it.
+fn masked(mut grid: Grid, learned: u64) -> PhoneScreen {
+    if screen::goes_on_with_a_key(&grid) {
+        return PhoneScreen::OpenOnYourComputer {};
+    }
     let above = grid.rows[..grid.history]
         .iter()
         .rev()
@@ -375,6 +418,8 @@ fn masked(mut grid: Grid) -> PhoneScreen {
             cursor: shown
                 .cursor
                 .map(|(row, column)| PhoneCursor { row, column }),
+            // Switched off, to see its test fail.
+            learned: learned.min(0),
         },
         Screen::Withheld => PhoneScreen::OpenOnYourComputer {},
         Screen::TooLarge => PhoneScreen::TooLarge {},
@@ -384,6 +429,16 @@ fn masked(mut grid: Grid) -> PhoneScreen {
 /// **The page `page` of `terminal`'s history**, masked together with the screen: none where it
 /// cannot be shown to a phone. Whether it may be read at all is the caller's to have asked.
 pub(crate) fn history(terminal: &dyn Terminal, page: Option<PhonePage>) -> Option<PhoneRead> {
+    history_masked_by(terminal, page, &mut screen::masked)
+}
+
+/// [`history`], masked by `mask`: again where this process learned a value meanwhile, which the
+/// masks may have looked past.
+fn history_masked_by(
+    terminal: &dyn Terminal,
+    page: Option<PhonePage>,
+    mask: &mut dyn FnMut(&Grid) -> Screen,
+) -> Option<PhoneRead> {
     let newer = match page {
         None => 0,
         Some(PhonePage::Before(newer)) => usize::try_from(newer).unwrap_or(usize::MAX),
@@ -395,13 +450,20 @@ pub(crate) fn history(terminal: &dyn Terminal, page: Option<PhonePage>) -> Optio
     let view = following.opens(terminal, rows)?;
     let grid = loop {
         match following.waits(None, rows) {
-            Woke::Grid(grid) => break Some(grid),
+            Woke::Grid(grid, _) => break Some(grid),
             Woke::Nothing if view.opened.elapsed() <= WHOLE_WITHIN => {}
             Woke::Nothing | Woke::Stopped => break None,
         }
     };
     terminal.closes(view.view);
-    match screen::masked(&grid?) {
+    let grid = grid?;
+    let screen = (0..MASKED_AT_MOST).find_map(|_| {
+        let knew = seen::generation();
+        let screen = mask(&grid);
+        // Switched off, to see its tests fail.
+        (seen::generation() >= knew).then_some(screen)
+    })?;
+    match screen {
         Screen::Shown(shown) => Some(page_of(shown.history, newer)),
         Screen::Withheld => None,
         Screen::TooLarge => Some(PhoneRead::TooLarge {}),
@@ -458,6 +520,7 @@ impl Drop for Screens {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::mpsc;
 
     use super::*;
@@ -531,6 +594,12 @@ mod tests {
     struct Phone {
         terminal: Arc<Fake>,
         following: Arc<Following>,
+        /// Whether the host says it still watches, where it is asked.
+        watched: Arc<AtomicBool>,
+        /// The most values a screen said were learned. It is taken off each screen in
+        /// [`Self::sent`], and one that moved nothing else is left out there: a value another test
+        /// learns brings one to every phone.
+        learned: Arc<AtomicU64>,
         sent: mpsc::Receiver<(Instant, PhoneScreen)>,
         watching: Option<std::thread::JoinHandle<()>>,
     }
@@ -539,11 +608,25 @@ mod tests {
         fn watches(terminal: Fake) -> Self {
             let terminal = Arc::new(terminal);
             let following = Arc::new(Following::default());
+            let watched = Arc::new(AtomicBool::new(true));
+            let learned = Arc::new(AtomicU64::new(0));
             let (send, sent) = mpsc::channel();
             let watching = {
                 let (terminal, following) = (Arc::clone(&terminal), Arc::clone(&following));
+                let (watched, times) = (Arc::clone(&watched), Arc::clone(&learned));
+                let mut before = None;
                 std::thread::spawn(move || {
-                    follow(&*terminal, &following, &mut |screen| {
+                    follow(&*terminal, &following, &mut |mut screen| {
+                        if screen == (PhoneScreen::Unchanged {}) {
+                            return watched.load(Ordering::SeqCst);
+                        }
+                        if let PhoneScreen::Shown { learned, .. } = &mut screen {
+                            times.fetch_max(std::mem::take(learned), Ordering::SeqCst);
+                        }
+                        if before.as_ref() == Some(&screen) {
+                            return true;
+                        }
+                        before = Some(screen.clone());
                         send.send((Instant::now(), screen)).is_ok()
                     });
                 })
@@ -551,6 +634,8 @@ mod tests {
             Self {
                 terminal,
                 following,
+                watched,
+                learned,
                 sent,
                 watching: Some(watching),
             }
@@ -626,10 +711,33 @@ mod tests {
 
         let times: Vec<Instant> = phone.sent.try_iter().map(|(at, _)| at).collect();
         assert!(times.len() >= 2, "it was shown while it wrote: {times:?}");
+        at_most_twice_a_second(&times);
+    }
+
+    fn at_most_twice_a_second(times: &[Instant]) {
         for two in times.windows(2) {
             // The time is noted just after the look it is measured from.
             assert!(two[1] - two[0] > Duration::from_millis(450), "{times:?}");
         }
+    }
+
+    /// Each pause is long enough for a look, so only the least time between two screens holds
+    /// them apart.
+    #[test]
+    fn output_in_bursts_is_shown_at_most_twice_a_second() {
+        let pause = Duration::from_millis(160);
+        assert!(QUIET_FOR < pause && pause < BETWEEN_SCREENS);
+        let phone = Phone::watches(Fake::default());
+        phone.next();
+
+        for line in 0..16 {
+            phone.terminal.writes(&format!("line {line}\r\n"));
+            std::thread::sleep(pause);
+        }
+
+        let times: Vec<Instant> = phone.sent.try_iter().map(|(at, _)| at).collect();
+        assert!(times.len() >= 2, "it was shown while it wrote: {times:?}");
+        at_most_twice_a_second(&times);
     }
 
     #[test]
@@ -664,6 +772,101 @@ mod tests {
 
         // Nothing more was written.
         assert_eq!(phone.rows(), ["token ***"]);
+    }
+
+    /// The earlier lines a phone read before then were masked without it.
+    #[test]
+    fn a_screen_says_that_a_value_was_learned_even_where_none_of_it_is_on_the_screen() {
+        let terminal = Fake::default();
+        terminal.writes("a line");
+        let phone = Phone::watches(terminal);
+        assert_eq!(phone.rows(), ["a line"]);
+        let before = phone.learned.load(Ordering::SeqCst);
+
+        seen::remember(&a_value("elsewhere"));
+
+        let began = Instant::now();
+        while phone.learned.load(Ordering::SeqCst) <= before && began.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(phone.learned.load(Ordering::SeqCst) > before);
+        assert!(
+            phone.sent.try_recv().is_err(),
+            "nothing on the screen moved"
+        );
+    }
+
+    /// A key of 27 lines on a screen of 24, once its last lines are written and before they are.
+    #[test]
+    fn a_key_whose_first_line_scrolled_off_shows_nothing() {
+        let begin = ["-----BEGIN RSA ", "PRIVATE KEY-----\r\n"].concat();
+        let end = begin.replace("BEGIN", "END");
+        let body = format!("{}\r\n", "MIIEpAIBAAKCAQEA".repeat(4)).repeat(25);
+        for written in [format!("{begin}{body}"), format!("{begin}{body}{end}$ ")] {
+            let mut engine = AlacrittyEngine::new(
+                Size {
+                    columns: 80,
+                    rows: 24,
+                },
+                ROWS_ABOVE,
+            );
+            engine.advance(written.as_bytes());
+            assert!(
+                engine
+                    .screen()
+                    .lines
+                    .iter()
+                    .all(|row| !row.contains("BEGIN")),
+                "its first line scrolled off"
+            );
+            assert_eq!(
+                masked(engine.grid_within(ROWS_ABOVE), 0),
+                PhoneScreen::OpenOnYourComputer {}
+            );
+            // And once the key itself has scrolled off, the screen is shown.
+            engine.advance(format!("{end}{}", "done\r\n".repeat(24)).as_bytes());
+            assert!(matches!(
+                masked(engine.grid_within(ROWS_ABOVE), 0),
+                PhoneScreen::Shown { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn what_the_program_asks_its_terminal_is_not_kept_while_a_phone_watches() {
+        let asks = "\x1b[6n".repeat(100);
+        let mut answers = AlacrittyEngine::new(Fake::default().size(), 0);
+        answers.advance(asks.as_bytes());
+        assert!(!answers.take_replies().is_empty(), "a terminal answers it");
+
+        let terminal = Fake::default();
+        terminal.writes(&asks);
+        let phone = Phone::watches(terminal);
+        phone.next();
+        phone.terminal.writes(&format!("{asks}asked"));
+        assert_eq!(phone.rows(), ["asked"]);
+
+        let mut drawn = phone.following.drawn();
+        let kept = drawn.engine.as_mut().unwrap().take_replies();
+        drop(drawn);
+        assert_eq!(kept, b"");
+    }
+
+    /// The word that nobody watches was lost, and the terminal writes nothing.
+    #[test]
+    fn a_watch_of_a_quiet_terminal_ends_once_the_host_says_nobody_watches() {
+        let phone = Phone::watches(Fake::default());
+        phone.next();
+
+        phone.watched.store(false, Ordering::SeqCst);
+
+        let began = Instant::now();
+        let watching = phone.watching.as_ref().unwrap();
+        while !watching.is_finished() && began.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(watching.is_finished(), "it is still followed");
+        assert!(phone.terminal.wrote().views.is_empty());
     }
 
     #[test]
@@ -786,6 +989,43 @@ mod tests {
         assert_eq!(newest[1], "row 1");
         assert_eq!(oldest, [format!("{}***", "x".repeat(30))]);
         assert_eq!(newest[0], "", "the rest of it is under the same mask");
+    }
+
+    #[test]
+    fn history_read_as_a_value_is_learned_is_masked_with_it() {
+        let value = a_value("midway");
+        let terminal = after_rows(10, &format!("token {value}"));
+        let mut looked = 0;
+
+        let read = history_masked_by(&terminal, None, &mut |grid| {
+            looked += 1;
+            let screen = screen::masked(grid);
+            if looked == 1 {
+                let Screen::Shown(shown) = &screen else {
+                    panic!("not shown: {screen:?}");
+                };
+                assert!(shown.history.iter().any(|row| row.contains(&value)));
+                // Learned once the masks had looked.
+                seen::remember(&value);
+            }
+            screen
+        });
+
+        let Some(PhoneRead::History { rows, .. }) = read else {
+            panic!("no page: {read:?}");
+        };
+        assert_eq!(rows.last().unwrap(), "token ***");
+    }
+
+    #[test]
+    fn history_is_not_read_while_values_keep_being_learned() {
+        let mut looked = 0;
+        let read = history_masked_by(&after_rows(10, "last"), None, &mut |grid| {
+            looked += 1;
+            seen::remember(&a_value(&format!("again{looked}")));
+            screen::masked(grid)
+        });
+        assert_eq!((read, looked), (None, MASKED_AT_MOST));
     }
 
     #[test]

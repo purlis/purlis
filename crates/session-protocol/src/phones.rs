@@ -281,8 +281,9 @@ pub struct WatchForAPhone {
     pub by: String,
 }
 
-/// **The screen a phone watches, as the window shows it now** (1.124, #9918): each a whole one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// **The screen a phone watches, as the window shows it now** (1.124, #9918): each a whole one. Its
+/// `Debug` says how many rows there are, and never what is on them.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhoneScreen {
     /// Its rows, masked, top to bottom, with no control character in them.
@@ -292,13 +293,47 @@ pub enum PhoneScreen {
         /// None where the program hid it, and on a row with a mask.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cursor: Option<PhoneCursor>,
+        /// How many values the window learned since the watch began. Where it moved, the pages of
+        /// history read before were masked without the newest of them.
+        #[serde(default, skip_serializing_if = "none_yet")]
+        learned: u64,
     },
+    /// The last one sent still stands. The window says so where nothing moves for a while, to be
+    /// told whether the phone still watches; the phone is sent nothing.
+    Unchanged {},
     /// Not sent: the window could not be sure every secret on it is masked.
     OpenOnYourComputer {},
     /// Not sent: larger than a phone is sent.
     TooLarge {},
     /// The chat, or the run the phone saw, is there no more.
     Gone {},
+}
+
+fn none_yet(count: &u64) -> bool {
+    *count == 0
+}
+
+impl std::fmt::Debug for PhoneScreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Shown {
+                rows,
+                columns,
+                cursor,
+                learned,
+            } => f
+                .debug_struct("Shown")
+                .field("rows", rows)
+                .field("columns", columns)
+                .field("cursor", cursor)
+                .field("learned", learned)
+                .finish(),
+            Self::Unchanged {} => f.write_str("Unchanged"),
+            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::TooLarge {} => f.write_str("TooLarge"),
+            Self::Gone {} => f.write_str("Gone"),
+        }
+    }
 }
 
 /// A place on a screen, its row and its column counted from 0.
@@ -643,5 +678,26 @@ impl Drop for PairingText {
 impl std::fmt::Debug for PairingText {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("PairingText(..)")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screen_says_nothing_of_its_words_in_a_log() {
+        let command = crate::session::Command::PhoneScreen {
+            watch: 1,
+            screen: PhoneScreen::Shown {
+                rows: vec!["plain words".into(); 3],
+                columns: 80,
+                cursor: None,
+                learned: 0,
+            },
+        };
+        let said = format!("{command:?}");
+        assert!(!said.contains("words"), "{said}");
+        assert!(said.contains("rows: 3"), "{said}");
     }
 }

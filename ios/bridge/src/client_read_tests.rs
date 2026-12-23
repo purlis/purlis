@@ -450,6 +450,7 @@ async fn a_screen_is_watched_in_the_run_the_home_showed_and_one_of_an_older_watc
             rows: vec![row.into()],
             columns: 80,
             cursor: Some(CursorAt { row: 0, column: 1 }),
+            learned: 2,
         };
         write_frame(&mut io, &screen(*old, 1, shown("old"))).await;
         write_frame(&mut io, &screen(*new, 1, shown("new"))).await;
@@ -477,7 +478,7 @@ async fn a_screen_is_watched_in_the_run_the_home_showed_and_one_of_an_older_watc
         screens(&seen),
         [
             serde_json::json!({ "is": "shown", "rows": ["new"], "columns": 80,
-                                "cursor": { "row": 0, "column": 1 } }),
+                                "cursor": { "row": 0, "column": 1 }, "learned": 2 }),
             serde_json::json!({ "is": "withheld" }),
             serde_json::json!({ "is": "gone" }),
         ]
@@ -554,4 +555,15 @@ async fn a_watch_ends_with_its_link() {
     assert!(client.unwatch().send.is_empty());
     let again = client.watch("c1".into());
     assert!(again.send.is_empty(), "no link is open");
+}
+
+#[test]
+fn an_event_says_nothing_of_a_screens_words_in_a_log() {
+    let said = format!(
+        "{:?}",
+        ClientEvent::Screen {
+            screen: r#"{"is":"shown","rows":["plain words"]}"#.to_owned(),
+        }
+    );
+    assert_eq!(said, "Screen { screen: 37 }");
 }

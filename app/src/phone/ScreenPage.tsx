@@ -11,7 +11,8 @@
  * - **It is followed only while it is open here.** Leaving the page ends it, and so does a link
  *   that went or the app leaving the front. It never starts again by itself: the person asks.
  * - **What scrolled off is read when it is asked for**, a page at a time, and stands above the
- *   screen as it was when it was read.
+ *   screen as it was when it was read. A value the home learns afterwards was not masked in them,
+ *   so they are cleared, and an answer still on its way then is not drawn.
  */
 import { useEffect, useState } from "react";
 import { ReadOnlyTerminal } from "../ReadOnlyTerminal";
@@ -24,12 +25,17 @@ import { PhonePage, type Back } from "./Page";
 /** What the screen and the lines above it say of themselves. */
 const NOTE = "Read-only. The secrets purlis gave this chat are masked.";
 
+/** What is said where the earlier lines were, once they were cleared. */
+const CLEARED = "purlis has a new secret to mask, so the earlier lines were cleared.";
+
 /** `rows` as the terminal is written them: text alone, whatever a row holds. */
 const written = (rows: readonly string[]) =>
   rows.map((row) => row.replace(/\p{Cc}/gu, " ")).join("\r\n");
 
 /** The lines read above the screen, or why there are none more. */
 interface Above {
+  /** How many values the home had learned as they were asked for ({@link Screen.learned}). */
+  learned: number;
   rows: readonly string[];
   /** What to read the ones before them by: none where there are no more. */
   earlier?: number;
@@ -42,22 +48,35 @@ function EarlierLines({
   chat,
   name,
   columns,
+  learned,
   history,
 }: {
   chat: string;
   name: string;
   columns: number;
+  learned: number;
   history: Home["history"];
 }) {
-  const [above, setAbove] = useState<Above>();
+  const [held, setHeld] = useState<Above>();
+  // Switched off, to see its test fail.
+  const above = held;
+  const cleared =
+    held !== undefined && above === undefined && (held.rows.length > 0 || held.reading === true);
   const read = () => {
-    const was: Above = above ?? { rows: [] };
-    setAbove({ ...was, reading: true, failed: undefined });
-    const failed = (why: string) => setAbove({ ...was, reading: false, failed: why });
+    const was: Above = above ?? { rows: [], learned };
+    setHeld({ ...was, reading: true, failed: undefined });
+    // A later read's lines stand, whichever answer comes last.
+    const settle = (now: Above) =>
+      setHeld((later) => (later !== undefined && later.learned > learned ? later : now));
+    const failed = (why: string) => settle({ ...was, reading: false, failed: why });
     history(chat, was.earlier).then(
       (page) => {
         if (page.masked)
-          setAbove({ rows: [...page.shown.rows, ...was.rows], earlier: page.shown.earlier });
+          settle({
+            rows: [...page.shown.rows, ...was.rows],
+            earlier: page.shown.earlier,
+            learned,
+          });
         else failed("Those lines can't be shown here. Open them on your computer.");
       },
       () => failed("Your computer didn't answer. Try again."),
@@ -73,7 +92,7 @@ function EarlierLines({
         Show earlier lines
       </Button>
       <p className="phone-said ui-text-secondary" role="status">
-        {above?.failed ?? (none ? "Your phone can show no earlier lines." : "")}
+        {above?.failed ?? (none ? "Your phone can show no earlier lines." : cleared ? CLEARED : "")}
       </p>
       {above !== undefined && above.rows.length > 0 && (
         <ReadOnlyTerminal
@@ -148,7 +167,13 @@ function Said({
     case "shown":
       return (
         <>
-          <EarlierLines chat={chat} name={name} columns={said.columns} history={history} />
+          <EarlierLines
+            chat={chat}
+            name={name}
+            columns={said.columns}
+            learned={said.learned ?? 0}
+            history={history}
+          />
           <ReadOnlyTerminal
             screen={written(said.rows)}
             label={`The screen of ${name}`}

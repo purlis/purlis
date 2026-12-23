@@ -54,6 +54,7 @@
 {"watch":{"id":16,"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5B"}}
 {"screen":{"id":16,"n":1,"at":1797500010,"screen":{"shown":{"rows":["$ export TOKEN=***","$ cargo test",""],"columns":80,"cursor":{"row":2,"column":0}}}}}
 {"screen":{"id":16,"n":2,"at":1797500011,"screen":{"shown":{"rows":["$ export TOKEN=***","$ cargo test",""],"columns":80}}}}
+{"screen":{"id":16,"n":3,"at":1797500012,"screen":{"shown":{"rows":["$ export TOKEN=***"],"columns":80,"learned":1}}}}
 {"screen":{"id":16,"n":3,"at":1797500012,"screen":{"open_on_your_computer":{}}}}
 {"screen":{"id":16,"n":4,"at":1797500013,"screen":{"too_large":{}}}}
 {"screen":{"id":16,"n":5,"at":1797500014,"screen":{"gone":{}}}}
