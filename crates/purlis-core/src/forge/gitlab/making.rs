@@ -32,9 +32,10 @@ use super::super::{
 };
 use super::GitLab;
 
-/// Whether `reply` is GitLab saying there is nothing at the path asked.
+/// Whether `reply` is GitLab saying there is nothing at the path asked: a `404` by its status
+/// ([`Reply::refused_with`], #10232), never one the message of another failure quotes.
 fn not_there(reply: &Reply) -> bool {
-    reply.status == Some(404) || reply.both().contains("HTTP 404")
+    reply.refused_with() == Some(404)
 }
 
 /// The sign-in's own record, marked [`Call::keepable`]: it holds no secret.

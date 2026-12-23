@@ -25,6 +25,7 @@ import { TeamSandboxOffNotice } from "./TeamSandboxOffNotice";
 import { ProjectPolicyNotice } from "./ProjectPolicyNotice";
 import { PrerequisiteDialog } from "./PrerequisiteDialog";
 import { PolicyWatchAnnounced } from "./PolicyWatchAnnounced";
+import { PersonaAnswersUnreadNotice } from "./PersonaAnswersUnreadNotice";
 import { PersonaHostsNotice } from "./PersonaHostsNotice";
 import {
   ChatNotices,
@@ -339,6 +340,8 @@ export const StandingNotices = memo(function StandingNotices({
       {/* **Blocks are off by default** (Q308a): the upgrade to `watch`, said once on this
           machine, in a project that names no policy. */}
       <PolicyWatchAnnounced plane={plane} />
+      {/* **Your answers about the personas could not be read** (#10239): why each asks again. */}
+      <PersonaAnswersUnreadNotice plane={plane} />
       {/* **A persona's hosts wait for you** (#1362): asked on each machine, never told. A
           Blocking ask too (ADR 0121, amended 2026-11-12), and drawn from that ask. */}
       <PersonaHostsNotice plane={plane} asked={personasAsked} />

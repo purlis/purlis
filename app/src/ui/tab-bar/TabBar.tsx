@@ -18,6 +18,8 @@
  *   26 px icon and a count at least 20 px high, as iOS's own bar does. Its words are the words'
  *   floor (`--font-size-xs`), since the type guard keeps every size on the scale, so they grow
  *   with the text where iOS's stop at 11 points. Each tab is a target at least 44 px each way.
+ * - **The tabs fill the bar**, the safe area under it included, so a pressed tab's ground has no
+ *   margin of the bar around it (#10128).
  * - **The chosen tab** is told by its icon and its words in the accent, which changes a colour
  *   only, so no tab moves; a press is shown, a hover is not (a phone has none).
  * - **Drawn by its parts**: `data-scope="tab-bar"` with `data-part` `bar`, `tab` (React Aria's

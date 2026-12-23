@@ -428,6 +428,7 @@ pub fn forget_waiting_on(config: &std::path::Path, pool: &str, runner: &str) {
 /// its runners with it.
 #[cfg(unix)]
 pub fn forget_waiting(config: &std::path::Path, pool: &str) {
+    crate::poolchange::forget(config, pool);
     lock_waiting().retain(|(home, of, _), _| !(home == config && of == pool));
     lock_left().retain(|(home, of, _), _| !(home == config && of == pool));
 }
@@ -766,6 +767,15 @@ pub fn follows<'a>(pool: &purlis_core::runners::Pool, named: &'a Named) -> Follo
     }
 }
 
+/// Whether `pool` runs the image `named` names for the kind it is not of (#10241).
+#[cfg(unix)]
+fn on_the_other_kinds_image(pool: &purlis_core::runners::Pool, named: &Named) -> bool {
+    match pool.image_kind() {
+        Kind::Runner => named.dev_lane.as_ref() == Some(pool.image()),
+        Kind::DevLane => &named.runner == pool.image(),
+    }
+}
+
 /// **Moves each pool of purlis's own image on `machine` whose runner needs it to the image of its
 /// own kind `named` names** ([`follows`], [`purlis_core::pools::follow_when_needed`]): what was
 /// done, what failed, and each pool that builds code left where it is, a line each.
@@ -787,19 +797,26 @@ pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
                 continue;
             }
         };
+        // The person's own change of its runner is under way, to this version's image (#10241).
+        if crate::poolchange::under_way(&machine.config, pool.name()) {
+            continue;
+        }
+        let kind = pool.image_kind();
         let moved = desktop.clone().and_then(|desktop| {
             // A pool on another machine follows on its own engine (ADR 0123 §1).
             let docker = machine.for_pool(pool.name())?.docker;
             // Only where its runner needs it (#10066): one that keeps this build's runner
-            // contract is kept, with the sign-ins in its home.
-            purlis_core::pools::follow_when_needed(
-                &machine.config,
-                &docker,
-                pool.name(),
-                image,
-                &desktop,
-            )
-            .map_err(|why| why.to_string())
+            // contract is kept, with the sign-ins in its home. **One on the other kind's image
+            // needs it whatever its contract** (#10241): an update that ran over a kind change
+            // left a pool said to build code on the image with no tools.
+            let moves = if on_the_other_kinds_image(pool, named) {
+                purlis_core::pools::follow_as
+            } else {
+                purlis_core::pools::follow_when_needed_as
+            };
+            let config = &machine.config;
+            moves(kind, config, &docker, pool.name(), image, &desktop)
+                .map_err(|why| why.to_string())
         });
         said.push(match moved {
             Ok(Some(kept)) => format!(

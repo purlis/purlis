@@ -7,7 +7,7 @@
  * question is refused.
  */
 
-import type { Acted, Doing, Proof, Read, Unlocked } from "../../app/src/phone/home";
+import type { Acted, Doing, PageOf, Proof, Read, Unlocked } from "../../app/src/phone/home";
 
 /** What the native half answers `hello` with. */
 export interface Hello {
@@ -131,9 +131,13 @@ export interface Link {
   unlock(doing: Doing): Promise<Unlocked>;
   /** Sends `doing`, or the act its `proof` names, and answers what came of it. */
   act(doing: Doing, proof?: Proof): Promise<Acted>;
-  /** Reads a chat's report or changes (#10076), in the run the computer showed. Rejects where
-   *  the computer did not answer. */
-  read<T>(chat: string, what: "report" | "changes"): Promise<Read<T>>;
+  /** Reads a chat's report or changes (#10076), or a page of its conversation (#10104: none for
+   *  the newest), in the run the computer showed. Rejects where the computer did not answer. */
+  read<T>(
+    chat: string,
+    what: "report" | "changes" | "conversation",
+    page?: PageOf,
+  ): Promise<Read<T>>;
 }
 
 /** The native half's live link. */
@@ -144,6 +148,10 @@ export const link: Link = {
     (await ask(
       proof === undefined ? { ask: "home_act", doing } : { ask: "home_act", doing, proof },
     )) as Acted,
-  read: async <T>(chat: string, what: "report" | "changes") =>
-    (await ask({ ask: "home_read", chat, what })) as Read<T>,
+  read: async <T>(chat: string, what: "report" | "changes" | "conversation", page?: PageOf) =>
+    (await ask(
+      page === undefined
+        ? { ask: "home_read", chat, what }
+        : { ask: "home_read", chat, what, page },
+    )) as Read<T>,
 };

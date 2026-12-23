@@ -7397,6 +7397,116 @@ fn a_chat_the_host_still_runs_is_reattached_and_nothing_a_start_begins_happens()
     assert!(chats.start_notes(3).is_empty());
 }
 
+/// Chat 3 of `plane`, put back on `host`, which left it running, with the app's forge routes made
+/// for the test: each process holds one set, and nextest runs each test in its own.
+#[cfg(all(unix, feature = "forge-wiring"))]
+fn put_back_with_a_route(
+    plane: &std::path::Path,
+    routes: &std::path::Path,
+    host: &Pretend,
+) -> (Arc<Chats>, &'static crate::forgeroute::ForgeRoutes) {
+    let routes = crate::forgeroute::install_for_a_test(
+        routes.to_path_buf(),
+        std::path::PathBuf::from("purlis"),
+        crate::forgeroute::stand_in::seams_nothing_is_sent_through(plane),
+    );
+    host.leaves_running(3, None);
+    let chats = Arc::new(restartable_chats_of(plane, host.clone()));
+    (chats, routes)
+}
+
+/// #10230: a chat put back whose host says its program runs keeps the route made for it, and is
+/// owed the restart that hands its program one (#7962).
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_reattached_whose_program_runs_keeps_a_route_and_is_owed_a_restart() {
+    let (plane, routes) = (a_sandboxed_plane(), tempfile::tempdir().expect("a folder"));
+    let host = Pretend::default();
+    let (chats, routes) = put_back_with_a_route(plane.path(), routes.path(), &host);
+
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+
+    assert_eq!(host.reattached(), [3]);
+    assert!(routes.git_route(3).is_some());
+    assert_eq!(chats.owed_restarts(), [3]);
+}
+
+/// #10230: a chat put back whose host says its program has ended keeps no route, and is owed no
+/// restart: one would start it again unasked.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_reattached_whose_program_is_not_running_keeps_no_route_and_is_owed_no_restart() {
+    let (plane, routes) = (a_sandboxed_plane(), tempfile::tempdir().expect("a folder"));
+    let host = Pretend::default();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (chats, routes) = put_back_with_a_route(plane.path(), routes.path(), &host);
+    host.says_whether_it_runs({
+        let asked = Arc::clone(&asked);
+        move |id| {
+            lock(&asked).push((id, routes.is_live(OLD_RUN)));
+            Some(false)
+        }
+    });
+
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+
+    assert_eq!(host.reattached(), [3]);
+    assert_eq!(*lock(&asked), [(3, true)], "asked once, of a route it had");
+    assert!(routes.git_route(3).is_none());
+    assert!(!routes.is_live(OLD_RUN));
+    assert!(chats.owed_restarts().is_empty());
+}
+
+/// #10230: a chat put back whose host does not say whether its program runs keeps no route, and
+/// is owed a restart, since its program may run on with none.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_reattached_whose_host_does_not_say_keeps_no_route_and_is_owed_a_restart() {
+    let (plane, routes) = (a_sandboxed_plane(), tempfile::tempdir().expect("a folder"));
+    let host = Pretend::default();
+    let (chats, routes) = put_back_with_a_route(plane.path(), routes.path(), &host);
+    host.says_whether_it_runs(|_| None);
+
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+
+    assert_eq!(host.reattached(), [3]);
+    assert!(routes.git_route(3).is_none());
+    assert_eq!(chats.owed_restarts(), [3]);
+}
+
+/// #10230: nor is one whose end is told while its host does not say: it is known to have ended.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_reattached_told_ended_as_its_host_does_not_say_is_owed_no_restart() {
+    let (plane, routes) = (a_sandboxed_plane(), tempfile::tempdir().expect("a folder"));
+    let host = Pretend::default();
+    let (chats, routes) = put_back_with_a_route(plane.path(), routes.path(), &host);
+    host.says_whether_it_runs({
+        let chats = Arc::downgrade(&chats);
+        move |id| {
+            chats.upgrade().expect("the chats").its_program_ended(id);
+            None
+        }
+    });
+
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+
+    assert!(routes.git_route(3).is_none());
+    assert!(chats.owed_restarts().is_empty());
+}
+
 /// D-2006-11: a chat the host still runs is reattached, never refused, though its start
 /// now would be: its profile is gone. It is not closed.
 #[test]

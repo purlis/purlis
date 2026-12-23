@@ -5601,11 +5601,15 @@ impl Chats {
         // Read on its own: a lock is never taken while another of these is held.
         let restarting = lock(&self.restarting).contains(&session);
         if !restarting {
-            lock(&self.owed).remove(&session);
             // Read on its own too. A chat closed first has no tab left to say anything of.
             let open = lock(&self.open).contains_key(&session);
             if open {
                 lock(&self.ended).insert(session);
+            }
+            // After it is said to have ended (#10230): a start that owes a restart and then reads
+            // `ended` either finds it there, or owed before this and has it dropped here.
+            lock(&self.owed).remove(&session);
+            if open {
                 self.studio_job_stopped(session);
             }
             // Its run without the sandbox is over, and what it passed on to its tasks with it
@@ -7707,16 +7711,30 @@ impl Chats {
             // amended 2026-11-27): its own git and gh are refused until a start hands it a route,
             // so it is owed a restart on its conversation, which the window takes at its next
             // pause. One with no conversation to resume is not: a restart would refuse it.
-            let owes_a_route = route.leaves_its_program_without_a_route()
-                && harness.is_some()
-                && chat.resume.is_some();
+            let unhanded = route.leaves_its_program_without_a_route();
+            let had_a_route = route.holds_a_route();
             // **One put back is kept only while its program runs** (#10201): a program that
             // ended before this start began left no exit for its route to be stopped by, so its
             // host is asked now, and an answer it cannot give keeps no route.
-            let committed =
+            let kept =
                 route.commit_while_it_runs(session, |session| self.sessions.still_runs(session));
-            if committed && owes_a_route {
+            // **Where its host could not say, its program may run on with no route** (#10230), so
+            // it is owed the restart that hands it one, whether the route stopped was made anew
+            // or was the one it held. One known to have ended is owed nothing: a restart would
+            // start it again unasked.
+            let owes_a_route = match kept {
+                Ok(()) => unhanded,
+                Err(crate::forgeroute::NotKept::ItsHostDidNotSay) => had_a_route,
+                Err(crate::forgeroute::NotKept::ItsProgramEnded) => false,
+            };
+            if owes_a_route && harness.is_some() && chat.resume.is_some() {
                 self.owe_restart(session, A_NEW_FORGE_ROUTE.to_owned());
+                // Read once it is owed, on its own: an end told before is found here, and one
+                // told after drops what is owed itself ([`Self::its_program_ended`]).
+                let ended = lock(&self.ended).contains(&session);
+                if ended {
+                    lock(&self.owed).remove(&session);
+                }
             }
         }
         Ok((session, failed))

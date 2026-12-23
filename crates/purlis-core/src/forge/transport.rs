@@ -321,13 +321,19 @@ impl Reply {
     /// which keep no status in the reply, the status is the one the CLI said the forge answered
     /// a failed call with (#10062): a 502 is the same failure over either transport.
     pub fn passing(&self) -> bool {
-        let status = self.status.or_else(|| {
+        matches!(self.refused_with(), Some(408 | 429 | 500..=599))
+            || matches!(self.failure(), Failure::RateLimited { .. })
+    }
+
+    /// The HTTP status of a refusal: the one the transport saw, else, through `gh` or `glab`,
+    /// the one the CLI said last on its line ([`super::cli::status_said`]), never a status its
+    /// message quotes.
+    pub(super) fn refused_with(&self) -> Option<u16> {
+        self.status.or_else(|| {
             (!self.ok())
                 .then(|| super::cli::status_said(&self.err))
                 .flatten()
-        });
-        matches!(status, Some(408 | 429 | 500..=599))
-            || matches!(self.failure(), Failure::RateLimited { .. })
+        })
     }
 
     /// Whether the forge answered the request, rather than refusing it.
