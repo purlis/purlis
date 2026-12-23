@@ -83,13 +83,13 @@ pub enum Expanded {
 }
 
 /// The other texts the git and credential arms read `cmd` as (the module's doc), each differing
-/// from it; `Err(())` where a brace in it is too large to expand ([`Expanded::TooLarge`]).
-pub fn readings(cmd: &str) -> Result<Vec<String>, ()> {
+/// from it; `None` where a brace in it is too large to expand ([`Expanded::TooLarge`]).
+pub fn readings(cmd: &str) -> Option<Vec<String>> {
     let mut out = Vec::new();
     let expanded = match with_braces_expanded(cmd) {
         Expanded::Same => None,
         Expanded::To(text) => Some(text),
-        Expanded::TooLarge => return Err(()),
+        Expanded::TooLarge => return None,
     };
     for text in std::iter::once(cmd).chain(expanded.as_deref()) {
         if let Some(filled) = with_xargs_verbs_filled(text) {
@@ -97,7 +97,7 @@ pub fn readings(cmd: &str) -> Result<Vec<String>, ()> {
         }
     }
     out.extend(expanded);
-    Ok(out)
+    Some(out)
 }
 
 /// How long a line's expansion may grow, in characters: a few times its own length.
@@ -583,7 +583,7 @@ fn sequence(inner: &[Ch]) -> Option<Vec<Vec<Ch>>> {
         n = if a <= b {
             n.checked_add(step)?
         } else {
-            n.checked_sub(step).unwrap_or(0)
+            n.saturating_sub(step)
         };
     }
     Some(made)
@@ -776,7 +776,10 @@ mod tests {
             ("git {c..a}", "git c b a"),
             ("g{i..i}t push", "git push"),
             ("{git,x} push", "git x push"),
-            ("sudo -u x /usr/bin/g{i..i}t push", "sudo -u x /usr/bin/git push"),
+            (
+                "sudo -u x /usr/bin/g{i..i}t push",
+                "sudo -u x /usr/bin/git push",
+            ),
             ("echo {a,b}; git pu{s..s}h", "echo {a,b}; git push"),
             ("ss{h..h} git@git{h..h}ub.com", "ssh git@github.com"),
             ("git {pus,x}\"h\"", "git pus\"h\" x\"h\""),
@@ -786,7 +789,10 @@ mod tests {
             ("bash <<E\ngit pu{s..s}h\nE\n", "bash <<E\ngit push\nE\n"),
             ("cat <<E\nit's\nE\ngit {a,b}", "cat <<E\nit's\nE\ngit a b"),
             ("git $'it\\'s' {a,b}", "git $'it\\'s' a b"),
-            ("grep \"x\\\" {1,3}\" f | git {a,b}", "grep \"x\\\" {1,3}\" f | git a b"),
+            (
+                "grep \"x\\\" {1,3}\" f | git {a,b}",
+                "grep \"x\\\" {1,3}\" f | git a b",
+            ),
         ] {
             assert_eq!(expanded(cmd), want, "{cmd}");
         }
@@ -832,7 +838,7 @@ mod tests {
         );
         let wide = format!("git {}", "{a,b}".repeat(11));
         assert_eq!(with_braces_expanded(&wide), Expanded::TooLarge);
-        assert!(readings("git {\u{1}..\u{10ffff}}").is_err());
+        assert!(readings("git {\u{1}..\u{10ffff}}").is_none());
     }
 
     #[test]

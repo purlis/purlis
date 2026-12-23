@@ -689,7 +689,7 @@ fn judged_in_its_directory(
                 // them by name (#10225): a brace the shell writes out (`pu{s..s}h`), and a git
                 // verb `xargs` fills in from its input. A brace too large to write out is
                 // refused as unreadable: what it makes may be any word.
-                let Ok(texts) = crate::shellexpand::readings(call.command) else {
+                let Some(texts) = crate::shellexpand::readings(call.command) else {
                     shellseg::met_an_unreadable_line();
                     return None;
                 };
