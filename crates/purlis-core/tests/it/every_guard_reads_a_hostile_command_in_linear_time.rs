@@ -1905,9 +1905,10 @@ fn ordinary_lines(hashed: bool, bytes: usize) -> [OrdinaryLine; 3] {
 /// How many large texts one whole verdict on each of [`ordinary_lines`] reads from the start, in
 /// each of [`MODES`]: with a `#` in its body, then without one. The same at both sizes. Exact, so
 /// a guard that reads one text more moves it (#10221). In a project, `default` asks fewer arms
-/// than `bypassPermissions` does.
+/// than `bypassPermissions` does. A body that holds quotes is read a third way where a quote cuts
+/// a piece of it short: there the `#` of `(see #917)` is in doubt, and is taken for text (#9844).
 const COLD_READINGS: [[(usize, usize); 2]; 3] =
-    [[(6, 4), (20, 8)], [(14, 8), (42, 22)], [(6, 4), (6, 4)]];
+    [[(6, 4), (30, 8)], [(14, 8), (42, 22)], [(11, 4), (11, 4)]];
 
 /// **An issue number in an ordinary large body costs the whole verdict no second reading of a
 /// text it has read** (#10053). A `#` is in nearly every commit message and pull request body,
