@@ -600,13 +600,15 @@ async function expectOnOneLine(row: HTMLElement, { body, lines }: { body: number
   };
   const sizeOf = (one: HTMLElement) => parseFloat(getComputedStyle(one).fontSize);
   const [mark, name, time, under] = ["lead", "label", "trail", "below"].map(part);
-  const line = body * 1.4;
+  // A line as the theme draws it: its height is the theme's, and the density's.
+  const line = parseFloat(getComputedStyle(name).lineHeight);
   const box = row.getBoundingClientRect();
   const [marked, named, timed, below] = [mark, name, time, under].map((one) =>
     one.getBoundingClientRect(),
   );
   await expect(named.height).toBeLessThanOrEqual(line * lines + 2);
-  await expect(timed.height).toBeLessThanOrEqual(line + 2);
+  // By what it holds: its box is one line tall whatever is in it.
+  await expect(time.scrollHeight).toBeLessThanOrEqual(line + 2);
   const first = named.top + line / 2;
   for (const one of [marked, timed])
     await expect(Math.abs((one.top + one.bottom) / 2 - first)).toBeLessThanOrEqual(3);
