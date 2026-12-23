@@ -767,7 +767,7 @@ impl State {
         let since = match what {
             Reads::Report | Reads::Changes => protocol::READS,
             Reads::Conversation => protocol::CONVERSATION,
-            Reads::History => protocol::SCREEN,
+            Reads::History => protocol::READS,
         };
         if (protocol::VERSION.0, connection.minor) < since {
             return Err(open_on_your_computer());
@@ -813,7 +813,7 @@ impl State {
             .filter(|connection| connection.viewed_at.is_some())
             .ok_or(SCREEN_ENDED)?;
         // A home before 1.6 cannot read the frame at all, and would end the link.
-        if (protocol::VERSION.0, connection.minor) < protocol::SCREEN {
+        if (protocol::VERSION.0, connection.minor) < protocol::READS {
             return Err(SCREEN_WITHHELD);
         }
         connection.next += 1;
@@ -1212,7 +1212,7 @@ impl State {
                     return;
                 };
                 // One of a watch that ended, on its way as it did, is nobody's.
-                if connection.watching != Some(id) {
+                if connection.watching.is_none() || id == 0 {
                     return;
                 }
                 if matches!(*screen, ScreenShown::Gone {}) {
