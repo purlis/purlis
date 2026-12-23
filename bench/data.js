@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798065375355,
+  "lastUpdate": 1798066862547,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85050,6 +85050,48 @@ window.BENCHMARK_DATA = {
             "value": 102.70352700000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.406, 100.899, 102.704, 102.936, 103.089 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2b5f862b6747795b2bb3e43278bd89cbab9e3b83",
+          "message": "A new secret is added only from a window showing the project (#10322) (#10327)\n\nvault_secret_add, which a Settings secret field's New secret… and the Vaults view\nwrite through, now asks written_from first, and the window-check scan lists it\namong the checked writes.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAHV55BFXFZCJKP15ZX1WZY7\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T22:15:51Z",
+          "tree_id": "8e9a7c0d85e8005dd0887fe86479b67998d0596a",
+          "url": "https://github.com/purlis/purlis/commit/2b5f862b6747795b2bb3e43278bd89cbab9e3b83"
+        },
+        "date": 1798066841531,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.707333,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.681, 0.685, 0.707, 0.708, 0.726 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.493972499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.365, 16.440, 16.494, 16.544, 16.574 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8355645,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.445, 101.718, 101.836, 102.265, 102.557 ms"
           }
         ]
       }
