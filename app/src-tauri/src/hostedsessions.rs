@@ -402,8 +402,86 @@ std::thread_local! {
         const { std::cell::RefCell::new(None) };
     /// Whether this thread runs a dispatch's start, which holds no lock around it (#4415).
     static A_DISPATCHS_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether this thread runs a start whose asker was answered already and is told each stage,
+    /// so it waits on a busy runner ([`waits_on_a_busy_runner`], #10245).
+    static WAITS_ON_A_BUSY_RUNNER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether this thread starts a short task, which purlis gives a fresh runner (#3818).
     static A_SHORT_TASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// **How long a start told as it moves waits for one answer of a runner that keeps its link**
+/// (#10245), where its pool's answer wait is shorter: past the 3 minutes a runner gives a program
+/// to start, so the runner's own answer comes first. A link that ends ends the wait at once.
+pub(crate) const A_BUSY_RUNNER_HAS: Duration = Duration::from_secs(300);
+
+/// Runs `start` as one nobody waits on a command for, whose asker is told each stage: a runner
+/// too busy to answer in its pool's answer wait is waited on, for [`A_BUSY_RUNNER_HAS`], and the
+/// start says it waits (`runner_busy`), rather than failing (#10245).
+pub(crate) fn waits_on_a_busy_runner<T>(start: impl FnOnce() -> T) -> T {
+    struct Forgets(bool);
+    impl Drop for Forgets {
+        fn drop(&mut self) {
+            WAITS_ON_A_BUSY_RUNNER.set(self.0);
+        }
+    }
+    let _forgets = Forgets(WAITS_ON_A_BUSY_RUNNER.replace(true));
+    start()
+}
+
+/// **One answer's wait**, which a start told as it moves makes longer where the runner is busy
+/// ([`waits_on_a_busy_runner`]): asked on each look whether it has run out.
+struct Patience {
+    until: Instant,
+    waited: Duration,
+    /// How much longer it may be made, once.
+    more: Option<Duration>,
+    /// The step that says the start waits on a busy runner, while it does.
+    busy: Option<purlis_session_protocol::steps::Step>,
+}
+
+impl Patience {
+    /// For `within`, on this thread's start.
+    fn new(within: Duration) -> Patience {
+        Patience {
+            until: Instant::now() + within,
+            waited: within,
+            more: WAITS_ON_A_BUSY_RUNNER
+                .get()
+                .then(|| A_BUSY_RUNNER_HAS.saturating_sub(within))
+                .filter(|more| !more.is_zero()),
+            busy: None,
+        }
+    }
+
+    /// Whether the wait has run out: the first time, a start told as it moves waits on instead.
+    fn ran_out(&mut self) -> bool {
+        if Instant::now() < self.until {
+            return false;
+        }
+        let Some(more) = self.more.take() else {
+            return true;
+        };
+        self.until += more;
+        self.waited += more;
+        self.busy = Some(purlis_session_protocol::steps::begin(
+            purlis_session_protocol::steps::Name::RunnerBusy,
+        ));
+        false
+    }
+
+    /// The runner answered.
+    fn answered(&mut self) {
+        if let Some(busy) = self.busy.take() {
+            busy.done();
+        }
+    }
+
+    /// The wait was given up on.
+    fn gave_up(&mut self) {
+        if let Some(busy) = self.busy.take() {
+            busy.gave_up();
+        }
+    }
 }
 
 /// Runs `start` as a short dispatched task's: a task, not a handoff, and not a long one (#3818).
@@ -3462,10 +3540,13 @@ impl HostLink {
         self.runtime.spawn(async move {
             let _ = answered.send(client.call(command).await);
         });
-        let until = within.map(|within| Instant::now() + within);
+        let mut patience = within.map(Patience::new);
         loop {
             match answer.recv_timeout(LOOKS_FOR_A_CANCEL_EVERY) {
                 Ok(said) => {
+                    if let Some(patience) = &mut patience {
+                        patience.answered();
+                    }
                     return said.map_err(|why| match why.refusal() {
                         Some(refused) => Unanswered::Host(refused.clone()),
                         None => Unanswered::Here(why.to_string()),
@@ -3480,9 +3561,13 @@ impl HostLink {
                     return Err(Unanswered::Here(START_CANCELLED.to_owned()));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                    if until.is_some_and(|until| Instant::now() >= until) =>
+                    if patience.as_mut().is_some_and(Patience::ran_out) =>
                 {
-                    purlis_core::applog::expired(HOST_ANSWER, within.unwrap_or_default());
+                    let waited = patience.as_mut().map_or(Duration::ZERO, |patience| {
+                        patience.gave_up();
+                        patience.waited
+                    });
+                    purlis_core::applog::expired(HOST_ANSWER, waited);
                     return Err(Unanswered::Here(NOT_IN_TIME.to_owned()));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -3544,10 +3629,8 @@ impl HostLink {
             .start
             .as_deref()
             .and_then(purlis_session_protocol::steps::StartId::parse);
-        let waits = (self.pool.is_some() && !can_be_cancelled()).then(|| {
-            let secs = self.limits().in_force(AnswerWait);
-            (Instant::now() + Duration::from_secs(secs), secs)
-        });
+        let mut waits = (self.pool.is_some() && !can_be_cancelled())
+            .then(|| Patience::new(Duration::from_secs(self.limits().in_force(AnswerWait))));
         let (answered, answer) = std::sync::mpsc::channel();
         let waited_for = Arc::new(Mutex::new(Some(answered)));
         let client = Arc::clone(&self.client);
@@ -3568,7 +3651,12 @@ impl HostLink {
         });
         let said = loop {
             match answer.recv_timeout(LOOKS_FOR_A_CANCEL_EVERY) {
-                Ok(said) => break said,
+                Ok(said) => {
+                    if let Some(waits) = &mut waits {
+                        waits.answered();
+                    }
+                    break said;
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     return Err(session::Refusal {
                         code: String::new(),
@@ -3589,11 +3677,14 @@ impl HostLink {
                     }
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                    if waits.is_some_and(|(until, _)| Instant::now() >= until) =>
+                    if step.inside(|| waits.as_mut().is_some_and(Patience::ran_out)) =>
                 {
                     // Only this machine's own clock says the wait ran out: no words of a runner can.
                     if lock(&waited_for).take().is_some() {
-                        let secs = waits.map_or(0, |(_, secs)| secs);
+                        let secs = waits.as_mut().map_or(0, |waits| {
+                            waits.gave_up();
+                            waits.waited.as_secs()
+                        });
                         let hit = self.limits().waited(AnswerWait, secs, None);
                         // The runner may still start the program after this (its answer goes to
                         // `late`): the window gave up, the start was not refused.
@@ -5188,10 +5279,34 @@ fn finish_view(shared: &Shared, view: u32) {
     }
 }
 
+/// Shows the phone that watches `watch` the screen `screen`, and says what the host made of it. A
+/// host that does not answer for ten seconds did not take it.
+async fn a_phones_screen(
+    client: &Client,
+    watch: u64,
+    screen: purlis_session_protocol::phones::PhoneScreen,
+) -> crate::phonescreens::Took {
+    use crate::phonescreens::Took;
+    let told = client.phone_screen(watch, screen);
+    match tokio::time::timeout(Duration::from_secs(10), told).await {
+        Ok(Ok(())) => Took::Watched,
+        Ok(Err(why))
+            if why.refusal().is_some_and(|refusal| {
+                refusal.code == purlis_session_protocol::session::NOT_WATCHED
+            }) =>
+        {
+            Took::NotWatched
+        }
+        Ok(Err(_)) | Err(_) => Took::Failed,
+    }
+}
+
 /// What the host pushes: a program's end, a view's, and its projects' hook lines.
 async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, lines: HookLines) {
     // Whether this link said a phone has the person, which its loss takes back (#9757).
     let mut said_at_a_phone = false;
+    // The screens phones watch through this link, which end with it (#9918).
+    let mut screens = crate::phonescreens::Screens::default();
     while let Some(told) = events.recv().await {
         match told {
             Told::Pushed(Pushed::Heard {
@@ -5378,6 +5493,37 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A phone watches a chat's screen (#9918): shown on a thread of its own for as long as
+            // it does, since it waits on the terminal.
+            Told::Pushed(Pushed::WatchForAPhone(watch)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&watch.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let following = screens.begins(&watch);
+                let number = watch.watch;
+                let (client, told) = (Arc::clone(&client), Arc::clone(&client));
+                let on = tokio::runtime::Handle::current();
+                let spawned = std::thread::Builder::new()
+                    .name("a phone's screen".to_owned())
+                    .spawn(move || {
+                        let mut send =
+                            |screen| on.block_on(a_phones_screen(&client, number, screen));
+                        crate::phonescreens::shows(&mut send, |send| match here {
+                            Some(here) => here.show_a_phone(&watch, &following, send),
+                            None => {
+                                send(purlis_session_protocol::phones::PhoneScreen::Gone {});
+                            }
+                        });
+                    });
+                if let Err(why) = spawned {
+                    tracing::warn!("purlis: a phone could not be shown a chat's screen ({why})");
+                    tokio::spawn(async move {
+                        use purlis_session_protocol::phones::PhoneScreen;
+                        a_phones_screen(&told, number, PhoneScreen::OpenOnYourComputer {}).await
+                    });
+                }
+            }
+            Told::Pushed(Pushed::UnwatchForAPhone { watch }) => screens.ends(watch),
             // A phone's mark of an ask (#9757): kept in the project's records off the runtime,
             // since it writes a file.
             Told::Pushed(Pushed::MarkForAPhone(mark)) => {
@@ -6786,7 +6932,7 @@ fn waits_off_the_lock(
     // The start's `hold_project` on the runner (#7864), until the hold after the wait ends it.
     let step =
         purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::HoldProject);
-    let waited = link.call_held_for_a_start(hold, within);
+    let waited = step.inside(|| link.call_held_for_a_start(hold, within));
     if let Err(Unanswered::Here(why)) = &waited
         && why == START_CANCELLED
     {

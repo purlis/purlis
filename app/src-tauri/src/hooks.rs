@@ -3149,6 +3149,18 @@ impl Hooks {
         move || crate::asking::tell(&plane, &asks, &told)
     }
 
+    /// Hands `asking`, read at any time before, to what is told this project's asks: a teller
+    /// that read them and was held up before it told.
+    #[cfg(test)]
+    pub(crate) fn tells_late(&self, asking: crate::asking::Asking) {
+        let teller = self
+            .asks_told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        teller.expect("something listens")(asking);
+    }
+
     /// Answers chat `session`'s ask `ask` with `option`, from `by`, on the
     /// hook that waits on it; then tells the window the asks as they now are, answered or not.
     ///

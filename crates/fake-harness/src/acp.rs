@@ -13,7 +13,8 @@
 //! - `foreign`: asks permission and reports text for another session's id;
 //! - `die`: exits in the middle of the turn;
 //! - `flood <n>`: sends `n` notifications charter has no handler for;
-//! - `chunks <n>`: sends `n` pieces of reply;
+//! - `chunks <n>`: sends `n` pieces of reply; `chunks and wait <n>` then works until the turn is
+//!   cancelled;
 //! - `big <n> <bytes>`: sends `n` pieces of reply, each `bytes` long;
 //! - `plans <n> <bytes>`: sends `n` plans, each of 100 steps `bytes` long;
 //! - `unread <shape> <n> <bytes>`: sends `n` lines of a shape charter answers, then never
@@ -356,6 +357,13 @@ fn prompt(
             chunk(out, &format!("{name}={value}"))?;
             Ok("end_turn")
         }
+        _ if text.starts_with("chunks and wait ") => {
+            let count: usize = text["chunks and wait ".len()..].parse().unwrap_or(0);
+            for at in 0..count {
+                chunk(out, &format!("{at} "))?;
+            }
+            until_cancelled(lines, script)
+        }
         _ if text.starts_with("chunks ") => {
             let count: usize = text["chunks ".len()..].parse().unwrap_or(0);
             for at in 0..count {
@@ -371,14 +379,7 @@ fn prompt(
                 .map_err(|err| format!("cannot write output: {err}"))?;
             Ok("end_turn")
         }
-        "wait" => loop {
-            let Some(message) = next(lines, script)? else {
-                return Ok("cancelled");
-            };
-            if message["method"] == "session/cancel" {
-                return Ok("cancelled");
-            }
-        },
+        "wait" => until_cancelled(lines, script),
         _ => {
             update(
                 out,
@@ -456,6 +457,16 @@ fn elicitation(id: u64, shape: &str) -> Value {
         _ => form(SESSION, "Your registry token, please".to_owned()),
     };
     json!({"jsonrpc": "2.0", "id": id, "method": "elicitation/create", "params": params})
+}
+
+/// Works until the client cancels the turn, or its input ends.
+fn until_cancelled(lines: &mut Lines<'_>, script: &Script) -> Result<&'static str, String> {
+    while let Some(message) = next(lines, script)? {
+        if message["method"] == "session/cancel" {
+            break;
+        }
+    }
+    Ok("cancelled")
 }
 
 /// The client's response to request `id`, skipping anything else it sends meanwhile.

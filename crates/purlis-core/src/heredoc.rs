@@ -1909,12 +1909,13 @@ pub fn as_a_shell_joins(script: &str) -> String {
     let hashes = Hashes::of(&chars);
     let mut out = String::with_capacity(script.len());
     let mut open: Option<char> = None;
-    let mut comment = false;
+    // Where the comment the walk is in ends.
+    let mut comment_to = 0;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        if comment {
-            comment = c != '\n';
+        if i < comment_to {
+            // A comment's text, as written.
         } else if open == Some('\'') {
             if c == '\'' {
                 open = None;
@@ -1940,7 +1941,7 @@ pub fn as_a_shell_joins(script: &str) -> String {
         } else if c == '\'' || c == '"' {
             open = Some(c);
         } else if c == '#' && hashes.begins_a_comment(&chars, i) {
-            comment = true;
+            comment_to = hashes.comment_end(&chars, i);
         }
         out.push(c);
         i += 1;
@@ -1958,8 +1959,9 @@ fn continues_onto_the_next(line: &str) -> bool {
 /// The offset of the `#` that begins an unquoted comment on `line`, or `-1` — `_comment_index`.
 ///
 /// Read off the quote map so a `#` inside quotes (`grep '#'`) or in a substitution is not one, and
-/// required at a WORD START so `a#b` is not. A comment runs to the end of the line, so a trailing
-/// backslash after this index is inside the comment and splices nothing — the fact
+/// required at a WORD START so `a#b` is not. One in a backtick's body ends at the backtick that
+/// closes it, and is not one of these (#10224). A comment runs to the end of the line, so a
+/// trailing backslash after this index is inside the comment and splices nothing: the fact
 /// [`heredoc_layout`] needs to stop folding a comment line into the next.
 pub fn comment_index(line: &Line) -> isize {
     let hashes = Hashes::of(&line.chars);
@@ -1968,6 +1970,7 @@ pub fn comment_index(line: &Line) -> isize {
             && !line.quoted(i)
             && (i == 0 || !line.quoted(i - 1))
             && hashes.begins_a_comment(&line.chars, i)
+            && line.chars.get(hashes.comment_end(&line.chars, i)) != Some(&'`')
         {
             return i as isize;
         }
@@ -2205,10 +2208,8 @@ impl SubstitutionContext {
                 }
                 i = k;
             } else if self.comments && c == '#' && hashes.begins_a_comment(chars, i) {
-                // A comment, to the end of the line.
-                while i + 1 < n && chars[i + 1] != '\n' {
-                    i += 1;
-                }
+                // A comment, to the last character of it.
+                i = hashes.comment_end(chars, i) - 1;
             } else if c == '"' {
                 self.push(Frame::DoubleQuoted);
             } else if c == '(' && opens_process_substitution(chars, i) {
@@ -3150,6 +3151,16 @@ fn walked_layout_of(cmd: &str) -> Vec<LayoutLine> {
             });
         }
     }
+    // A body only a program of another language runs is read as commands on the readings before
+    // the one that takes each `#` in doubt for text (#9844). No shell reads its `#`s, and most
+    // would be in doubt there (`f(  # so`), so on that one it is the data it is to a shell. What
+    // the shell expands in it first stays.
+    if shellseg::hashes_read_as_text() {
+        for line in layout.iter_mut().filter(|line| line.foreign) {
+            line.drop = !line.expands;
+            (line.executed, line.fed) = (false, false);
+        }
+    }
     layout
 }
 
@@ -3593,10 +3604,8 @@ fn quote_left_open(text: &str) -> Option<char> {
                 '\\' => i += 1,
                 '\'' | '"' => open = Some(c),
                 '#' if hashes.begins_a_comment(&chars, i) => {
-                    // A comment, to the end of its line.
-                    while i < chars.len() && chars[i] != '\n' {
-                        i += 1;
-                    }
+                    // The newline or the backtick that ends it is no quote.
+                    i = hashes.comment_end(&chars, i);
                 }
                 _ => {}
             },

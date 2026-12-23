@@ -169,7 +169,7 @@ pub enum SettingsSaved {
 /// refused unless `window`, the window that asked, is one of `plane`'s window set, the window
 /// holding it or one of its tab windows ([`crate::planes::Showing::settings_written_from`]).
 /// Every command its tests' `WINDOW_CHECKED_WRITES` table names asks it before it writes
-/// anything.
+/// anything. It trusts `window_holds_planes`, as said there (#10286).
 pub(crate) fn written_from<R: tauri::Runtime>(
     window: &tauri::Window<R>,
     plane: &PlaneId,

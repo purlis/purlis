@@ -3758,6 +3758,64 @@ fn a_command_s_end_is_read_with_the_status_each_harness_says() {
 }
 
 #[test]
+fn a_prompt_is_read_from_the_payload_and_a_text_a_hook_cut_is_known_as_cut() {
+    let of = |prompt: &str| Output::of_prompt(&serde_json::json!({"prompt": prompt}).to_string());
+    let whole = Output::Prompt {
+        text: "fix the build".to_owned(),
+    };
+    assert!(of(" fix the build\n") == Some(whole));
+    assert!(of("  ").is_none());
+    assert!(Output::of_prompt("{}").is_none());
+    assert!(!Output::may_be_cut("fix the build"));
+    // Cut by its length, and by how long JSON writes it.
+    for long in [
+        "é".repeat(Output::MOST_BYTES),
+        "\u{1}".repeat(Output::MOST_BYTES),
+    ] {
+        let Some(Output::Prompt { text }) = of(&format!("a{long}")) else {
+            panic!("a prompt");
+        };
+        assert!(text.len() <= Output::MOST_BYTES);
+        assert!(Output::may_be_cut(&text), "{} bytes", text.len());
+    }
+}
+
+#[test]
+fn a_question_past_the_bound_is_cut_at_its_end_and_known_as_cut() {
+    let Output::Asking { question } = Output::asking(&"é".repeat(Output::MOST_BYTES)) else {
+        panic!("a question");
+    };
+    assert!(question.len() <= Output::MOST_BYTES);
+    assert!(question.chars().all(|one| one == 'é'), "cut at its end");
+    assert!(Output::may_be_cut(&question));
+}
+
+#[test]
+fn no_debug_print_of_what_a_turn_put_out_shows_its_words() {
+    let words = || "words of the chat".to_owned();
+    for output in [
+        Output::Prompt { text: words() },
+        Output::Final { text: words() },
+        Output::Ran {
+            command: words(),
+            exit: Some(1),
+            failed: true,
+        },
+        Output::Asking { question: words() },
+    ] {
+        let shown = format!(
+            "{:?}",
+            TurnOutput {
+                chat: 4,
+                turn_output: output,
+                speaker: Speaker::default(),
+            }
+        );
+        assert!(!shown.contains("words"), "{shown}");
+    }
+}
+
+#[test]
 fn a_turn_s_last_message_is_cut_on_a_character_and_an_empty_one_is_none() {
     assert_eq!(Output::last_message(" \n\t"), None);
     let long = "é".repeat(Output::MOST_BYTES);

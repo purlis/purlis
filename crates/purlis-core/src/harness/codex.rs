@@ -58,10 +58,10 @@ pub fn briefed_in_parts(env: &dyn Fn(&str) -> Option<String>) -> bool {
 const DEFAULT_CHARS: usize = 8_000;
 
 /// How long Codex waits on each hook that tells a part of a briefing beside the briefing's own
-/// ([`SKILLS_WORD`], [`NOTES_WORD`], [`QUOTED_WORD`]), in seconds: the briefing's own 5, since
+/// ([`SKILLS_WORD`], [`NOTES_WORD`], [`QUOTED_WORD`]), in seconds: the briefing's own, since
 /// each tells what the briefing's hook told before, and the quoted asks the extensions within
 /// the same bound it did there.
-const PART_HOOK_TIMEOUT: u64 = 5;
+pub const PART_HOOK_TIMEOUT: u64 = crate::hookreg::A_REPORTING_HOOKS_TIMEOUT as u64;
 
 /// Codex's adapter.
 ///

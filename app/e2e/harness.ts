@@ -1134,7 +1134,7 @@ function theProfilesProgram(program: string): string {
     '  mkdir -p "$SEEN"',
     `  printf '%s' "\${CHARTER_HOOK_SOCKET:-}" > "$SEEN/socket-$CHARTER_CHAT"`,
     "  # The binary the bundled plugin's hooks run (`purlis_core::plugin::BINARY_ENV`).",
-    `  printf '%s' "\${CHARTER_HOOK_BINARY:-}" > "$SEEN/hookbinary-$CHARTER_CHAT"`,
+    `  printf '%s' "\${PURLIS_HOOK_BINARY:-}" > "$SEEN/hookbinary-$CHARTER_CHAT"`,
     "fi",
     "# What this start was handed, before the loop below drops it, for a stand-in that records",
     "# it (`STARTED_WITH`): the wrapper execs its program with no arguments.",

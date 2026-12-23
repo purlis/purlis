@@ -46,6 +46,7 @@
 //! purlis's window may send.
 
 mod channel;
+mod connecting;
 mod handshake;
 mod keep;
 pub mod phone;
@@ -62,6 +63,7 @@ use crate::link::{self, Link, LinkError, ProvenDevice};
 use crate::session;
 use crate::version::{self, Refused, Speaks, Version};
 
+pub use connecting::{BeforeEachChecked, NotChecked, Prepare, Prepared};
 pub use handshake::Handshake;
 pub use keep::{
     Connector, Down, FarEndGone, FarEndHostKeyChanged, FarEndRefused, KeyNoLongerHeld, Linked,
