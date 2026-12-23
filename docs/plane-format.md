@@ -1226,10 +1226,10 @@ key refuses.
 
 - **Format:** written since #9928. JSON: `{"version": 1, "waiting": [{"chat", "task", "pool",
   "starting"}]}`, one entry per dispatch held for the person's Approve (a dispatch heard from a
-  pool's runner, or one that names a place to run) or whose start the person approved and is
-  under way: the asking chat's lasting id (ADR 0066), the task's name as purlis's words give it,
-  the pool it would start on or the asking chat runs on (`null` where none is named), and
-  whether it was starting. Written whole each time what waits changes, 0600 through a temp
+  pool's runner, or one that names a place to run) or whose start is under way with its command
+  answered already (one the person approved, or one that goes on behind its answer, #10245): the
+  asking chat's lasting id (ADR 0066), the task's name as purlis's words give it, the pool it would start
+  on or the asking chat runs on (`null` where none is named), and whether it was starting. Written whole each time what waits changes, 0600 through a temp
   file of its own beside it, and removed when none waits. **No brief, no fact a start reads**: the dispatches
   themselves stay in the app's memory.
 - **Status:** **internal** — only the app reads it. At the next launch, once the project's chats

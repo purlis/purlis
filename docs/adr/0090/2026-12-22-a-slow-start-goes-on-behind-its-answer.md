@@ -8,14 +8,20 @@ not say whether its task had started.
 
 - A dispatch that cuts a branch folder or starts on a pool is decided and started off the thread
   that answers its command. The command still waits for the decision, so every refusal and every hold
-  is answered on it as before. Once the dispatch is let through, the command waits 5 seconds for the
-  start to end, and then answers that the task is being started, with its number.
+  is answered on it as before. The command waits 5 seconds from the ask, and longer only while the
+  dispatch is not decided yet. Where it was let through and its start has not ended by then, the
+  answer is that the task is being started, with its number.
 - The end of such a start is told to the asking chat on a later turn, by the words a start the person
   approved already had: each stage, then that it started, or its failed row and report. One lock
   decides whether the command or a later word tells it, so it is told once.
-- A start whose chat is told its stages waits on a runner that keeps its link and does not answer,
-  for 5 minutes in all, and says the pool is busy. A command, a handoff and a launch still give up at
-  the pool's answer wait.
+- Until that end is told, the start is in the project's record of what waits and starts. So where
+  purlis stops in the middle, the next launch tells the asking chat that it was lost.
+- A start refused because the asking chat is being stopped is no failed task, late as at once: it
+  leaves no row and raises no flag.
+- A start whose chat is told its stages waits up to 5 minutes for each answer of a runner that keeps
+  its link, as it holds the project there and starts the program, and says the pool is busy. Its
+  other calls to the runner, the profile's among them, keep their own limits. A command,
+  a handoff and a launch still give up at the pool's answer wait.
 
 **What stays.** The same function decides a dispatch, against the same limits, grants and locks, and
 its slot is held from the decision until its start ends. Nothing is started that was not let

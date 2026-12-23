@@ -17,7 +17,9 @@
 //!
 //! **Which of the two it is, is decided under one lock** ([`Shared`]): the command's giving up and
 //! the start's end, so its end is told once, by the command or by a later word, never both and
-//! never neither.
+//! never neither. **A restart in the middle is told too**: from that answer until its end is told,
+//! the start is in the project's record of what waits and starts (`crate::dispatchlost`), and the
+//! next launch tells its chat it was lost. A panic is one: a shipped build ends on it.
 //!
 //! **Nothing is let through that was not before**: the same function decides it, against the same
 //! limits and grants, and holds the same slot until it ends.
@@ -29,8 +31,9 @@ use purlis_session_protocol::steps::{self, StartId};
 
 use super::*;
 
-/// **How long the command waits for a start to end** once the dispatch is let through: long enough
-/// for a small repo's branch folder and a start on this machine, short enough to say "in seconds".
+/// **How long the command waits, from the ask, for a start to end**, and longer only where the
+/// dispatch is not decided yet: long enough for a small repo's branch folder and a start on this
+/// machine, short enough to say "in seconds".
 pub(crate) const ANSWERED_WITHIN: Duration = Duration::from_secs(5);
 
 /// How long the end of a start waits for the command's own answer to be kept under its start
@@ -65,6 +68,8 @@ struct Now {
     answered: bool,
     /// What tells the chat each stage, from the moment the command was answered.
     watch: Option<crate::startnotes::Watch>,
+    /// What the project's record names the start by, from the moment the command was answered.
+    recorded: Option<u32>,
     /// The start's thread is over, however it ended.
     over: bool,
 }
@@ -91,7 +96,7 @@ impl Shared {
         }
         Some(Late {
             ended,
-            persona: now.through.take().and_then(|(_, persona)| persona),
+            through: now.through.take(),
             watch: now.watch.take(),
         })
     }
@@ -100,18 +105,29 @@ impl Shared {
 /// A start that ended after its command was answered.
 struct Late {
     ended: Result<Dispatched, NotDispatched>,
-    persona: Option<String>,
+    /// The number it was let through under, which its chat was told, and its persona.
+    through: Option<(u32, Option<String>)>,
     watch: Option<crate::startnotes::Watch>,
 }
 
 /// Says the start's thread is over when it is dropped, so the command never waits on one that
-/// ended without a word.
-struct Over(Arc<Shared>);
+/// ended without a word, and takes the start out of the project's record.
+struct Over<'a> {
+    held: &'a Held,
+    shared: Arc<Shared>,
+}
 
-impl Drop for Over {
+impl Drop for Over<'_> {
     fn drop(&mut self) {
-        self.0.now().over = true;
-        self.0.moved.notify_all();
+        let recorded = {
+            let mut now = self.shared.now();
+            now.over = true;
+            now.recorded.take()
+        };
+        self.shared.moved.notify_all();
+        if let Some(id) = recorded {
+            self.held.runner_dispatches().start_over(id);
+        }
     }
 }
 
@@ -152,7 +168,10 @@ fn takes_a_while(held: &Held, wanted: &Wanted) -> bool {
 
 /// The start itself, on its own thread, each step of it named by `start`.
 fn starts(held: &Held, plane: &PlaneId, wanted: &Wanted, start: StartId, shared: &Arc<Shared>) {
-    let _over = Over(Arc::clone(shared));
+    let _over = Over {
+        held,
+        shared: Arc::clone(shared),
+    };
     let _named = steps::starting(start);
     // Its limits kept as data, so a stop names the one change that lets it start (#9928).
     let ((), _) = purlis_core::poollimits::attempt(|| {
@@ -172,9 +191,18 @@ fn starts(held: &Held, plane: &PlaneId, wanted: &Wanted, start: StartId, shared:
                     .begin(wanted.chat, token, ITS_ANSWER_IS_KEPT_WITHIN),
             );
         }
-        settled(held, (wanted, late.persona), late.ended, &|arrived| {
-            held.arrived(arrived);
+        // **A start the person's stop refused is not a failed one** (D-T59-j4), late as at once:
+        // no row, and nothing told to a chat that is being stopped.
+        let stopped = late.ended.as_ref().is_err_and(|not| {
+            not.row.is_none() && not.why.starts_with(crate::stopping::STARTS_NOTHING)
         });
+        if stopped {
+            stopped_with_its_asker(held, wanted);
+        } else {
+            let (number, persona) = late.through.unzip();
+            let told = (wanted, persona.flatten(), number);
+            settled(held, told, late.ended, &|arrived| held.arrived(arrived));
+        }
         drop(late.watch);
     });
 }
@@ -199,6 +227,9 @@ fn waits_for(held: &Held, wanted: &Wanted, start: &StartId, shared: &Shared) -> 
             && let Some((number, persona)) = now.through.clone()
         {
             now.answered = true;
+            // Before the answer is out, so no restart falls between the two.
+            let pool = crate::runnerdispatches::starts_on(held, wanted);
+            now.recorded = Some(held.runner_dispatches().starts_behind(wanted, pool));
             now.watch = Some(watched(held, wanted, start));
             return Outcome::StillStarting(Answer::Starting {
                 chat: number,

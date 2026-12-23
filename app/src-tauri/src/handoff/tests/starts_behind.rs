@@ -32,6 +32,12 @@ struct Slow {
 }
 
 fn a_steward_whose_host_is_slow() -> Slow {
+    slow_for(|_, _, steward| steward)
+}
+
+/// [`a_steward_whose_host_is_slow`], where the chat that dispatches is the one `asker` answers,
+/// from the steward, before the host is slow.
+fn slow_for(asker: impl FnOnce(&Held, &PlaneId, u32) -> u32) -> Slow {
     let plane = a_plane_with_personas();
     let host = Pretend::default();
     let arrived = Arc::<Mutex<Vec<u32>>>::default();
@@ -43,6 +49,10 @@ fn a_steward_whose_host_is_slow() -> Slow {
     let held = planes.held(&id).expect("held");
     let clone = a_clone(held.root());
     let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
+    let steward = asker(&held, &id, steward);
+    // The launch has told what the last run lost, so what starts from now on is recorded.
+    held.runner_dispatches().told_lost(|_| None);
+    arrived.lock().unwrap().clear();
     host.holds_once_announced();
     answering_within(Duration::from_millis(50));
     Slow {
@@ -203,6 +213,68 @@ fn a_start_that_fails_after_its_answer_takes_its_folder_back_and_the_chat_is_tol
     assert!(
         matches!(again, Answer::Dispatched { chat, .. } if chat != task),
         "{again:?}"
+    );
+}
+
+#[test]
+fn a_start_a_restart_cuts_off_is_told_to_its_chat_as_lost() {
+    let slow = a_steward_whose_host_is_slow();
+    let record = crate::dispatchlost::path_of(slow.held.root());
+    assert!(!record.exists());
+    slow.starting();
+
+    // purlis stops here: what the next launch reads is what is on the disk now.
+    let id = slow.held.chats().id_of(slow.steward).expect("its id");
+    let left = std::fs::read(&record).expect("the start is recorded once its command is answered");
+    let next = tempfile::tempdir().unwrap();
+    let there = crate::dispatchlost::path_of(next.path());
+    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+    std::fs::write(&there, left).unwrap();
+    let root = next.path().to_path_buf();
+    let launched = crate::dispatchlost::Record::new(root, Arc::new(|_| None));
+    let lost = launched.told(|one| (one == id).then_some(slow.steward));
+
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    let (chat, lost) = lost.into_iter().next().unwrap();
+    assert_eq!((chat, lost.task.as_str()), (slow.steward, "check the queue"));
+    assert_eq!(lost.said(), "it was starting");
+    crate::handoff::tell_lost(&slow.held, chat, lost.task.clone(), &lost.said());
+    assert_eq!(slow.last_word().answered, Some(Told::Lost));
+
+    // And one that ends with purlis still running leaves nothing for a launch to tell.
+    slow.host.lets_announced_go();
+    assert_eq!(slow.last_word().answered, Some(Told::Started));
+    eventually(|| (!record.exists()).then_some(())).expect("nothing starts any more");
+}
+
+#[test]
+fn a_start_its_askers_stop_refuses_after_its_answer_is_no_failed_task() {
+    // A task mid-turn, so its stop waits for the turn to end and holds it meanwhile.
+    let slow = slow_for(|held, id, steward| {
+        let task = a_task_of(held, id, steward, "look after the queue");
+        works(held, task);
+        task
+    });
+    let record = crate::dispatchlost::path_of(slow.held.root());
+    let task = slow.starting();
+    assert!(record.exists());
+
+    crate::stopping::press_in_a_test(&slow.held, slow.steward, false).expect("stopped");
+    slow.host.lets_announced_go();
+    eventually(|| (!record.exists()).then_some(())).expect("the start is over");
+
+    assert!(slow.held.chats().shown_name(task).is_none(), "it runs nothing");
+    assert_eq!(slow.folders(), Vec::<PathBuf>::new(), "its folder is gone");
+    let records = dispatch_records(&slow.held);
+    assert!(
+        records.iter().all(|one| !one.did_not_start),
+        "no failed row, under its number or another: {records:?}"
+    );
+    let told = told_on_its_next_turn(&slow.held, slow.steward);
+    assert!(
+        told.iter()
+            .all(|one| !one.summary.contains(crate::stopping::STARTS_NOTHING)),
+        "no failed report: {told:?}"
     );
 }
 

@@ -4138,15 +4138,16 @@ pub(crate) fn start_approved(
     arrived: &(dyn Fn(Arrived) + Send + Sync),
 ) -> String {
     let ended = dispatch_noting(held, plane, wanted, STARTING);
-    settled(held, (wanted, to), ended, arrived)
+    settled(held, (wanted, to, None), ended, arrived)
 }
 
 /// **What became of a dispatch whose command returned before it was `ended`** ([`start_approved`],
 /// [`behind`]): the asking chat is told on its next turn, its start token keeps the outcome, and
-/// what the window says of it is answered.
+/// what the window says of it is answered. `told` is the number that command was answered with,
+/// where it was: a task that did not start is a failed row under it.
 fn settled(
     held: &Held,
-    (wanted, to): (&Wanted, Option<String>),
+    (wanted, to, told): (&Wanted, Option<String>, Option<u32>),
     ended: Result<Dispatched, NotDispatched>,
     arrived: &(dyn Fn(Arrived) + Send + Sync),
 ) -> String {
@@ -4175,7 +4176,7 @@ fn settled(
                 "the person is already asked about this pair for '{first}', so it was not \
                  started; dispatch it again once that is answered"
             );
-            not_started_after_holding(held, wanted, to, None, &why);
+            not_started_as(held, wanted, to, (None, told), &why);
             why
         }
         Ok(Dispatched::WaitsOnMemory { .. }) => match waits_on_memory(held, wanted) {
@@ -4189,7 +4190,7 @@ fn settled(
                 "It waits on this machine's memory, and starts once memory frees.".to_owned()
             }
             Err(why) => {
-                not_started_after_holding(held, wanted, to, None, &why);
+                not_started_as(held, wanted, to, (None, told), &why);
                 why
             }
         },
@@ -4199,10 +4200,20 @@ fn settled(
             "It now waits on your answer about the sandbox, on the asking chat's pane.".to_owned()
         }
         Err(not) => {
-            not_started_after_holding(held, wanted, to, not.row, &not.why);
+            not_started_as(held, wanted, to, (not.row, told), &not.why);
             not.why
         }
     }
+}
+
+/// **A start the stop of its asking chat refused, after its command was answered** ([`behind`]):
+/// told as one refused at once is (D-T59-j4), so no stage follows, its start token keeps nothing,
+/// and it is no failed task.
+fn stopped_with_its_asker(held: &Held, wanted: &Wanted) {
+    let (chat, task) = start_key(wanted);
+    let start = purlis_session_protocol::steps::start_id();
+    crate::startnotes::ended(start.as_ref(), chat, &task);
+    its_token_decided_afresh(held, wanted);
 }
 
 /// **What Approve on a held dispatch from a pool would start, as it stands now**, read as
@@ -4492,6 +4503,18 @@ fn not_started_after_holding(
     row: Option<u32>,
     why: &str,
 ) {
+    not_started_as(held, wanted, persona, (row, None), why);
+}
+
+/// [`not_started_after_holding`], where the asking chat may have been `told` the task's number
+/// already: a row written here is written under that one.
+fn not_started_as(
+    held: &Held,
+    wanted: &Wanted,
+    persona: Option<String>,
+    (row, told): (Option<u32>, Option<u32>),
+    why: &str,
+) {
     // **A start that stopped says where, why and what to change** (#9928): the stage its watch
     // saw last, and the pool limits it was refused on, as data. Its last word: no stage after.
     let (chat, task) = start_key(wanted);
@@ -4503,6 +4526,7 @@ fn not_started_after_holding(
     );
     crate::startnotes::ended(start.as_ref(), chat, &task);
     its_token_decided_afresh(held, wanted);
+    let number = row.or(told);
     if wanted.moved.is_none()
         && let Ok(name) = dispatchdecision::task_name(&wanted.name)
     {
@@ -4510,7 +4534,7 @@ fn not_started_after_holding(
             asker: wanted.chat,
             // The number its start was dealt; one dealt now for a dispatch refused before a
             // start was tried, so the chat that asked has a number to wait on and list it by.
-            number: row.unwrap_or_else(|| held.chats().sessions().deal()),
+            number: number.unwrap_or_else(|| held.chats().sessions().deal()),
             name,
             persona,
             profile: wanted.profile.clone(),
