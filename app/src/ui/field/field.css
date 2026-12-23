@@ -235,6 +235,52 @@
   overflow-y: auto;
 }
 
+/* **A composer** (#10104): a phone's message box, rounded, in the words' face, with its send
+   button inside its end on the last line. One line tall at rest, which is as tall as that button,
+   and up to five as its lines need (`data-rows`, set by its wrapper), then it scrolls. A shape and
+   not a variant: it keeps the box's colours, its ring and its refused edge. */
+[data-scope="textarea"][data-part="root"][data-composer] {
+  align-items: flex-end;
+  gap: var(--space-2);
+  min-block-size: 0;
+  padding-block: 0;
+  padding-inline: var(--space-5) 0;
+  border-radius: calc(22px + 1px);
+  font-family: inherit;
+}
+
+[data-scope="textarea"][data-part="root"][data-composer] > textarea {
+  align-self: center;
+  block-size: 1lh;
+  margin-block: var(--space-3);
+  overflow-y: hidden;
+  resize: none;
+}
+
+[data-scope="textarea"][data-part="root"][data-composer][data-rows="2"] > textarea {
+  block-size: 2lh;
+}
+
+[data-scope="textarea"][data-part="root"][data-composer][data-rows="3"] > textarea {
+  block-size: 3lh;
+}
+
+[data-scope="textarea"][data-part="root"][data-composer][data-rows="4"] > textarea {
+  block-size: 4lh;
+}
+
+[data-scope="textarea"][data-part="root"][data-composer][data-rows="5"] > textarea {
+  block-size: 5lh;
+  overflow-y: auto;
+}
+
+/* Its send button is round, as the box's end is. */
+[data-scope="textarea"][data-part="root"][data-composer]
+  > [data-scope="button"][data-part="root"][data-icon-only] {
+  flex: none;
+  border-radius: var(--radius-full);
+}
+
 /* Its hint, small and quiet at its foot's start, inside it: seen only while it holds the caret,
    fading and rising in as the strip grows. */
 [data-scope="textarea"][data-part="hint"] {

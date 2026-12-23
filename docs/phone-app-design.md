@@ -322,7 +322,7 @@ Everything below holds only from two computers up.
 | a chat's state | chat mark (`ChatMark`) |
 | counts, High risk, Waits | badge (`Count`, `Badge`) |
 | every button, Back, Stop, Send | button (`Button`, `IconButton`, `touch` size) |
-| search, the composer, a reply | field (`TextField type="search"`, `TextArea`; the composer is the `strip` with its `end` slot) |
+| search, the composer, a reply | field (`TextField type="search"`, `TextArea`; the composer is its `composer` shape, with Send at its `end`) |
 | the project filter, the theme | select (`Select`) |
 | Conversation · Changes · Screen | tabs (`PageTabs`) |
 | an ask in a conversation, a report, Settings groups | card (`Card`, `CardTitle`, `Facts`, `Fact`) |

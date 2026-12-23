@@ -42,10 +42,14 @@ const openChat = (user: Drawn["user"], name: RegExp) =>
   user.click(screen.getByRole("row", { name }));
 const messages = () => screen.findByRole("list", { name: "Messages" });
 /** The chat's messages, as a reader has them. */
-const said = async () =>
-  within(await messages())
+const said = async () => {
+  const list = await messages();
+  // An answer's own bullets are list items too, and no messages.
+  return within(list)
     .getAllByRole("listitem")
+    .filter((one) => one.parentElement === list)
     .map((one) => one.textContent ?? "");
+};
 
 /** `RUNNING`, with Order page as the home sends it next. */
 const moved = (change: object): Shown => ({
@@ -118,15 +122,15 @@ describe("a chat's conversation", () => {
     const { user } = phone(SHOWN, { conversation });
     await openChat(user, /^Footer links/);
     expect(await said()).toHaveLength(5);
-    const earlier = () => screen.queryByRole("button", { name: "Show earlier messages" });
-    await user.click(earlier()!);
+    const earlier = () => screen.getByRole("button", { name: "Show earlier messages" });
+    await user.click(earlier());
     await waitFor(async () => expect(await said()).toHaveLength(10));
     expect(asked.at(-1)).toEqual({ before: 8 });
-    await user.click(earlier()!);
+    await user.click(earlier());
     await waitFor(async () => expect(await said()).toHaveLength(12));
     expect(asked.at(-1)).toEqual({ before: 3 });
     expect((await said())[0]).toMatch(/^Check page 1/);
-    expect(earlier()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show earlier messages" })).toBeNull();
   });
 
   it("keeps the messages it has when older ones can't be read, and says so", async () => {
@@ -208,7 +212,8 @@ describe("a chat's conversation", () => {
   });
 
   it("keeps the words you were writing while you look at the screen", async () => {
-    const { user } = phone(RUNNING);
+    // Its words are beside the point, and a terminal is not drawn without a layout.
+    const { user } = phone(RUNNING, { screen: () => Promise.resolve({ masked: false }) });
     await openChat(user, /^Order page/);
     await user.type(await screen.findByRole("textbox", { name: "Message" }), "And the total");
     await user.click(screen.getByRole("tab", { name: "Screen" }));

@@ -458,6 +458,13 @@
   outline: none;
 }
 
+/* For a finger (#10104): as tall as every target of a finger's, and the row shared between them. */
+[data-scope="page-tabs"][data-part="tab"][data-size="touch"] {
+  flex: 1 0 auto;
+  justify-content: center;
+  min-block-size: max(44px, var(--size-control));
+}
+
 [data-scope="page-tabs"][data-part="tab"][data-hovered] {
   color: var(--text-primary);
 }

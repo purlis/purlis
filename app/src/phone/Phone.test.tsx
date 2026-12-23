@@ -611,7 +611,7 @@ describe("an ask's answers", () => {
 describe("what a chat made", () => {
   const openFooter = async (user: ReturnType<typeof userEvent.setup>) => {
     await openChat(user, /^Footer links/);
-    await screen.findByText(/All 14 tests pass/);
+    await screen.findByRole("list", { name: "Messages" });
   };
 
   it("goes from a chat to a changed file and back, a screen at a time", async () => {
@@ -643,13 +643,15 @@ describe("what a chat made", () => {
   });
 
   it("offers to read again what the home did not send", async () => {
-    const conversation = vi
-      .fn<Home["conversation"]>()
-      .mockRejectedValueOnce(new Error("lost"))
-      .mockResolvedValue({ masked: true, shown: { entries: [], from_start: true } });
+    let isLost = true;
+    const conversation: Home["conversation"] = () =>
+      isLost
+        ? Promise.reject(new Error("lost"))
+        : Promise.resolve({ masked: true, shown: { entries: [], from_start: true } });
     const { user } = phone({ shown: SHOWN, home: { conversation } });
     await openChat(user, /^Footer links/);
     await screen.findByText("The conversation couldn't be read");
+    isLost = false;
     await user.click(button("Try again"));
     await screen.findByText("Nothing to show yet");
   });

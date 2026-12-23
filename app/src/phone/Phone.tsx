@@ -13,7 +13,7 @@
  *   thumb. Back and the edge swipe return to the tab.
  * - **Settings is no tab**: the computer button at the top end of both tabs' first screens.
  * - **A screen opened from another is pushed on the tab you are on**: an ask opened from a chat
- *   goes back to that chat.
+ *   goes back to that chat, on the part of it (Conversation, Changes, Screen) you were on.
  * - **Where there is room for both** (`phone.css`, by the layout's own width, so one interface
  *   serves both) the tab's list and what it opened stand side by side, the tab bar under the
  *   list.
@@ -28,8 +28,8 @@ import { IconButton } from "../ui/button/Button";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { TabBar } from "../ui/tab-bar/TabBar";
 import { AskPage } from "./AskPage";
-import { ChangesPage, FilePage } from "./ChangesPage";
-import { ChatPage } from "./ChatPage";
+import { FilePage } from "./ChangesPage";
+import { ChatPage, type ChatTab } from "./ChatPage";
 import { PhoneChats } from "./Chats";
 import {
   chatOf,
@@ -43,7 +43,6 @@ import {
 import { PhoneInbox, waitingSaid } from "./Inbox";
 import { PhonePage, type Back } from "./Page";
 import { askerSaid, chatSaid, oneLine, projectSaid } from "./said";
-import { ScreenPage } from "./ScreenPage";
 import { Standing } from "./Standing";
 
 /** The phone's two places. */
@@ -52,13 +51,14 @@ export type PhoneTab = "inbox" | "chats";
 /** The tabs' names, as their bars and Back say them. */
 const TAB_SAID: Record<PhoneTab, string> = { inbox: "Inbox", chats: "Chats" };
 
+/** A chat, on its conversation. */
+const toChat = (chat: string): Place => ({ at: "chat", chat, tab: "talk" });
+
 /** One screen opened. */
 type Place =
   | { at: "ask"; ask: Ask }
-  | { at: "chat"; chat: string }
-  | { at: "changes"; chat: string }
+  | { at: "chat"; chat: string; tab: ChatTab }
   | { at: "file"; file: ChangedFile }
-  | { at: "screen"; chat: string }
   | { at: "settings" };
 
 /** An ask's card, which stays as it last stood once the home lets the ask go, so what came of
@@ -168,8 +168,6 @@ export function Phone({
   };
   const titleOf = (one: Place): string => {
     if (one.at === "ask") return askerSaid(one.ask);
-    if (one.at === "changes") return "What changed";
-    if (one.at === "screen") return "Screen";
     if (one.at === "settings") return "Settings";
     return one.at === "file" ? oneLine(one.file.path) : named(one.chat);
   };
@@ -206,7 +204,7 @@ export function Phone({
             act={home.act}
             unlock={unlock}
             settleMs={settleMs}
-            onChat={(chat) => open({ at: "chat", chat })}
+            onChat={(chat) => open(toChat(chat))}
           />
         );
       case "chat": {
@@ -225,41 +223,20 @@ export function Phone({
           <ChatPage
             key={place.chat}
             chat={chat}
-            name={chatSaid(chat)}
-            project={projectSaid(chat.project, shown)}
-            now={snapshot.now}
-            back={back}
-            report={home.report}
-            act={home.act}
+            shown={shown}
+            home={home}
             unlock={unlock}
-            reached={shown.reached}
-            onChanges={() => open({ at: "changes", chat: place.chat })}
-            onScreen={() => open({ at: "screen", chat: place.chat })}
-          />
-        );
-      }
-      case "changes":
-        return (
-          <ChangesPage
-            key={place.chat}
-            chat={place.chat}
             back={back}
-            changes={home.changes}
+            tab={place.tab}
+            onTab={(to) => setStack(tab, (was) => [...was.slice(0, -1), { ...place, tab: to }])}
+            onChat={(to) => open(toChat(to))}
+            onAsk={(ask) => open({ at: "ask", ask })}
             onFile={(file) => open({ at: "file", file })}
           />
         );
+      }
       case "file":
         return <FilePage key={place.file.path} file={place.file} back={back} />;
-      case "screen":
-        return (
-          <ScreenPage
-            key={place.chat}
-            chat={place.chat}
-            name={named(place.chat)}
-            back={back}
-            screen={home.screen}
-          />
-        );
       case "settings":
         return (
           <PhonePage key="settings" title="Settings" back={back}>
@@ -284,6 +261,7 @@ export function Phone({
               shown={shown}
               end={computer}
               standing={<Standing shown={shown} />}
+              conversation={home.conversation}
               heading={(element) => {
                 headings.current.inbox = element;
               }}
@@ -291,7 +269,7 @@ export function Phone({
                 const ask = snapshot.asks.find((one) => one.ask === id);
                 if (ask !== undefined) fromList({ at: "ask", ask });
               }}
-              onChat={(chat) => fromList({ at: "chat", chat })}
+              onChat={(chat) => fromList(toChat(chat))}
             />
           </div>
           <div
@@ -308,7 +286,7 @@ export function Phone({
               heading={(element) => {
                 headings.current.chats = element;
               }}
-              onChat={(chat) => fromList({ at: "chat", chat })}
+              onChat={(chat) => fromList(toChat(chat))}
             />
           </div>
           <TabBar
