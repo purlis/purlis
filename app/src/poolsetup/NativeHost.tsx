@@ -26,7 +26,8 @@ function Heading({ first = false, children }: { first?: boolean; children: strin
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!first) ref.current?.focus();
-  }, [first]);
+    // What it asks changes under one heading drawn on, so its words say when to move again.
+  }, [first, children]);
   return (
     <h2 ref={ref} tabIndex={-1} className="pool-setup-h2">
       {children}

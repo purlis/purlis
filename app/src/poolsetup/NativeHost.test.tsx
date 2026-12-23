@@ -67,15 +67,15 @@ describe("a Linux machine without Docker, added in Pool setup (#10266)", () => {
   });
 
   it("says while a machine is being added, so the step can stay on it", async () => {
-    let answer = (_row: typeof ROW) => {};
-    core({ add_native_host: () => new Promise<typeof ROW>((done) => (answer = done)) });
+    let answer: () => void = () => undefined;
+    core({ add_native_host: () => new Promise((done) => (answer = () => done(ROW))) });
     const adding = vi.fn();
     render(<NativeHost onAdding={adding} />);
     await connect();
     await userEvent.click(await screen.findByRole("button", { name: "Trust and add" }));
     await screen.findByText(/Installing purlis on build-box/);
     expect(adding.mock.calls).toEqual([[true]]);
-    answer(ROW);
+    answer();
     await screen.findByText("Pool box is ready");
     expect(adding.mock.calls).toEqual([[true], [false]]);
   });
@@ -110,6 +110,7 @@ describe("a Linux machine without Docker, added in Pool setup (#10266)", () => {
     render(<NativeHost />);
     await connect();
     await userEvent.click(await screen.findByRole("button", { name: "This isn't it" }));
+    expect(screen.getByRole("heading", { name: "Which machine?" })).toHaveFocus();
     expect(screen.getByRole("textbox", { name: "The machine's address" })).toHaveValue(
       "ada@build-box:2222",
     );
