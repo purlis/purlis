@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798031275780,
+  "lastUpdate": 1798036438619,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84630,6 +84630,48 @@ window.BENCHMARK_DATA = {
             "value": 101.971553,
             "unit": "ms",
             "extra": "median of 5 runs: 101.034, 101.552, 101.972, 102.136, 102.315 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4584e127acef6b4e8af1891f85350aa37ff08b37",
+          "message": "Hooks end in time when the app is slow, and name the binary PURLIS_HOOK_BINARY (#10298)\n\n* Tests: a slow app must not cost a turn its context, and hooks name the binary by its purlis variable (#10297)\n\nRed on purpose: the fix is the next commit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAGWK5EBYXE5XGAR9EQ80VQ2\nPurlis-Persona: steward\n\n* Tests: a report an unanswering app did not take is taken by the hook, once (#10297)\n\nThe first version passed on the old code: two of the asks return at once in a test, so the old waits came to 3.75 s there. What the old code does wrong is seen on disk instead.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAGWK5EBYXE5XGAR9EQ80VQ2\nPurlis-Persona: steward\n\n* A slow app no longer costs a turn its context, and hooks name the binary by its purlis variable (#10297)\n\nThe asks a hook makes of the app share one 2.5 s wait, and the hook prints what it has. Hooks that are not guards have 10 s, held by a test. A chat asks at the socket it was handed without running lsof first. The plugin reads PURLIS_HOOK_BINARY; a chat is still handed the old name too.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGWK5EBYXE5XGAR9EQ80VQ2\nPurlis-Persona: steward\n\n* Tests: the app is always told what a turn was handed, however slow it is (#10297)\n\nReview of the fix found that a hook out of time took reports and messages off disk itself, so the app never started a question's clock.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGWK5EBYXE5XGAR9EQ80VQ2\nPurlis-Persona: steward\n\n* The app is always told what a turn was handed, and every hook's waits are counted (#10297)\n\nFrom review: a hook out of time took files without telling the app, which starts a question's clock; an abandoned where-working ask counted as told; eight sandbox blocks and Codex's quoted briefing outlasted their timeouts. Hooks that are not guards have 15 s. The plugin changed, so the runner contract rises to runner-2.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGWK5EBYXE5XGAR9EQ80VQ2\nPurlis-Persona: steward\n\n* A take is left to an app that is full, as to one that is slow (#10297)\n\nA full app read nothing of the take, so its busy answer is no refusal: the files stay and the next turn says it again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAGWK5EBYXE5XGAR9EQ80VQ2\nPurlis-Persona: steward\n\n* Tests: a Codex hook that is no guard may have 15 seconds (#10297)\n\nThe test keeps a hung hook from holding a turn for Codex's own ten minutes. The hooks end by themselves at 12.25 s at most.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAGWK5EBYXE5XGAR9EQ80VQ2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T13:45:26Z",
+          "tree_id": "53a6f8c33545e15da38213103b4ce18c823e7c87",
+          "url": "https://github.com/purlis/purlis/commit/4584e127acef6b4e8af1891f85350aa37ff08b37"
+        },
+        "date": 1798036418815,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.563716,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.552, 0.564, 0.567, 0.574 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.324734,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.250, 16.261, 16.325, 16.391, 16.444 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4119295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.763, 101.403, 101.412, 101.453, 102.514 ms"
           }
         ]
       }
