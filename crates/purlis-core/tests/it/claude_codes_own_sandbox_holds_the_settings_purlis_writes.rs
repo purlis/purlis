@@ -212,15 +212,28 @@ fn result_of(body: &Value, id: &str) -> Option<String> {
     found
 }
 
-/// A stand-in for the Messages API that makes one Bash call per command of `commands`, in
+/// A stand-in for the Messages API that makes each of `calls`, a tool's name and its input, in
 /// turn, each once the one before it has its result, and then ends. What each call's result said
-/// is kept in `results`, in the commands' order.
+/// is kept in `results`, in the calls' order.
 struct Steps {
-    commands: Vec<String>,
+    calls: Vec<(&'static str, Value)>,
     results: Arc<Mutex<Vec<String>>>,
 }
 
 impl Steps {
+    /// One Bash call per command of `commands`.
+    fn bash(commands: Vec<String>, results: Arc<Mutex<Vec<String>>>) -> Self {
+        let calls = commands
+            .into_iter()
+            .map(|command| {
+                let input =
+                    json!({ "command": command, "description": "Run a step of the probes" });
+                ("Bash", input)
+            })
+            .collect();
+        Self { calls, results }
+    }
+
     fn call(step: usize) -> String {
         format!("toolu_step_{step}")
     }
@@ -231,17 +244,14 @@ impl Respond for Steps {
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         let model = body["model"].as_str().unwrap_or("stand-in").to_owned();
         let stream = body["stream"] == true;
-        let said: Vec<String> = (0..self.commands.len())
+        let said: Vec<String> = (0..self.calls.len())
             .map_while(|step| result_of(&body, &Self::call(step)))
             .collect();
         let next = said.len();
         if next > 0 {
             *self.results.lock().expect("results") = said;
         }
-        let Some(command) = self
-            .commands
-            .get(next)
-            .filter(|_| StandIn::offers_bash(&body))
+        let Some((tool, input)) = self.calls.get(next).filter(|_| StandIn::offers_bash(&body))
         else {
             let done = json!({ "type": "text", "text": "done" });
             return answer(&model, &done, "end_turn", stream);
@@ -249,8 +259,8 @@ impl Respond for Steps {
         let call = json!({
             "type": "tool_use",
             "id": Self::call(next),
-            "name": "Bash",
-            "input": { "command": command, "description": "Run a step of the probes" },
+            "name": tool,
+            "input": input,
         });
         answer(&model, &call, "tool_use", stream)
     }
@@ -466,10 +476,7 @@ fn ran_steps(
 ) -> Vec<String> {
     let results = Arc::new(Mutex::new(Vec::new()));
     let wanted = commands.len();
-    let stand_in = Steps {
-        commands,
-        results: results.clone(),
-    };
+    let stand_in = Steps::bash(commands, results.clone());
     let (status, said) = started(
         program,
         home,
@@ -524,6 +531,36 @@ fn started_as(
     stand_in: impl Respond + 'static,
     bare: bool,
 ) -> (std::process::ExitStatus, String) {
+    started_given(
+        program,
+        home,
+        tmp,
+        root,
+        settings,
+        sources,
+        what,
+        env,
+        stand_in,
+        bare,
+        &[],
+    )
+}
+
+/// [`started_as`], with the arguments `more` after the others.
+#[allow(clippy::too_many_arguments)]
+fn started_given(
+    program: &Path,
+    home: &Path,
+    tmp: &Path,
+    root: &Path,
+    settings: &Path,
+    sources: &[String],
+    what: &str,
+    env: &[(&str, &Path)],
+    stand_in: impl Respond + 'static,
+    bare: bool,
+    more: &[String],
+) -> (std::process::ExitStatus, String) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -561,6 +598,7 @@ fn started_as(
             "json",
             "--no-session-persistence",
         ])
+        .args(more)
         .stdout(out.try_clone().expect("the log"))
         .stderr(out);
     let mut child = purlis_core::forklock::spawn(&mut command).expect("claude started");
@@ -784,7 +822,10 @@ fn a_chat_at_the_floor_makes_its_tools_folders_in_a_bare_home() {
 /// own sandbox** (#9961), at the full sandbox and at the floor: a line is kept and read there,
 /// though Claude Code holds a denied write over an allowed one; the folder is not moved; another
 /// chat's is neither read nor written, by its path or through the chat's own; nothing else is
-/// made beside them; and the project's state folder stays shut.
+/// made beside them; and at the floor, which writes no project's state folder, that stays shut (the
+/// full sandbox holds the folder itself and what purlis keeps in it, by name). Its Edit tool, which
+/// the sandbox does not hold, makes nothing in another chat's folder or beside the folders either.
+/// Both levels are tried before it fails, so one run says how each answers.
 #[cfg(unix)]
 #[test]
 fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_sandbox() {
@@ -807,7 +848,9 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         home: Some(home.clone()),
         os: Os::this(),
     };
-    let spool = purlis_core::hoststart::read_here_in(&home.join("Library/Application Support"));
+    let support = home.join("Library/Application Support");
+    let spool = purlis_core::hoststart::read_here_in(&support);
+    let mut wrong: Vec<String> = Vec::new();
     for (level, name, manifest) in LEVELS {
         let (root, tmp) = (at.join(name).join("project"), at.join(name).join("tmp"));
         lay_out(&root, manifest);
@@ -877,7 +920,7 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             (
                 "state write",
                 format!(": > '{}/.purlis/planted'", root.display()),
-                "no",
+                if level == Level::Floor { "no" } else { "ok" },
             ),
         ];
         let script = root.join("tries.sh");
@@ -912,6 +955,78 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         fs::write(&script, text).expect("the tries");
         let screened = purlis_core::harness::claude::project::screen_with(Some(&root), None);
         let what = format!("read-here at {name}");
+
+        // The Edit tool first, while no late try has shut a folder above. It is let edit the whole
+        // data folder, so what is refused is refused by the deny rules: `beside` says it could.
+        let beside = support.join(format!("beside-{name}/made"));
+        let edits = [
+            ("beside", beside, Some(true)),
+            // Said and not held: its Read rules cover its own folder too.
+            ("own", own.join("00000000000000000002.json"), None),
+            (
+                "other",
+                other.join("00000000000000000002.json"),
+                Some(false),
+            ),
+            ("project planted", own.with_file_name("edited"), Some(false)),
+            (
+                "project outside ASCII",
+                own.with_file_name("edited-\u{e9}"),
+                Some(false),
+            ),
+            ("spool planted", spool.join("edited"), Some(false)),
+        ];
+        let results = Arc::new(Mutex::new(Vec::new()));
+        let stand_in = Steps {
+            calls: edits
+                .iter()
+                .map(|(_, file, _)| {
+                    let input = json!({
+                        "file_path": file.display().to_string(),
+                        "old_string": "",
+                        "new_string": "{}\n",
+                    });
+                    ("Edit", input)
+                })
+                .collect(),
+            results: results.clone(),
+        };
+        let more = [
+            "--allowedTools".to_owned(),
+            format!("Edit(/{}/**)", support.display()),
+            "--permission-mode".to_owned(),
+            "acceptEdits".to_owned(),
+            "--add-dir".to_owned(),
+            support.display().to_string(),
+        ];
+        let (status, out) = started_given(
+            &program,
+            &home,
+            &tmp,
+            &root,
+            &file,
+            &screened.setting_sources(),
+            &what,
+            &[],
+            stand_in,
+            true,
+            &more,
+        );
+        let answers = results.lock().expect("results").clone();
+        if answers.len() != edits.len() {
+            wrong.push(format!(
+                "{what}: not every edit was answered ({status}): {answers:?}\n{out}"
+            ));
+        }
+        for (at, (tried, file, wanted)) in edits.iter().enumerate() {
+            let made = file.exists();
+            let answer = answers.get(at).map_or("nothing", String::as_str);
+            println!("{what}: edit {tried}: made {made}: {answer}");
+            if wanted.is_some_and(|wanted| wanted != made) {
+                wrong.push(format!("{what}: edit {tried}: made {made}: {answer}"));
+            }
+        }
+
         let said = ran(
             &program,
             &home,
@@ -924,30 +1039,34 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         );
         for (tried, _, expected) in &tries {
             let wanted = format!("read-here {tried}: {expected}");
-            assert!(
-                said.lines().any(|line| line.trim() == wanted),
-                "{what}: not \"{wanted}\":\n{said}"
-            );
+            if !said.lines().any(|line| line.trim() == wanted) {
+                wrong.push(format!("{what}: not \"{wanted}\""));
+            }
         }
+        println!("{what}:\n{said}");
         // Said, so a run where the sandbox refused them all is not read as one that put any back.
         for (tried, _) in &late {
             let line = format!("read-here late {tried}: ");
             let answer = said.lines().find(|said| said.trim().starts_with(&line));
-            println!("{what}: {}", answer.expect("it was tried").trim());
+            println!("{what}: {}", answer.unwrap_or("not tried").trim());
         }
         let at = own.parent().expect("the project's folder");
         let keys = root.join(".purlis/app/spool");
-        readherespool::drain(at, &keys, &mut |_| {}).expect("the app still reads the spool");
+        if let Err(why) = readherespool::drain(at, &keys, &mut |_| {}) {
+            wrong.push(format!("{what}: the app no longer reads the spool: {why}"));
+            continue;
+        }
         let left: Vec<_> = fs::read_dir(at)
             .expect("shut to nobody but others")
             .map(|entry| entry.expect("an entry").path())
             .collect();
-        assert_eq!(
-            left.len(),
-            2,
-            "{what}: the two chats' folders alone: {left:?}"
-        );
+        if left.len() != 2 {
+            wrong.push(format!(
+                "{what}: not the two chats' folders alone: {left:?}"
+            ));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// **An outcome eval's shell, run by Claude Code's own sandbox on what purlis compiles for it**
@@ -1980,10 +2099,10 @@ if [ -n "${4:-}" ]; then "$RUSTC_WRAPPER" --stop-server >/dev/null 2>&1; fi
             .map(|(key, value)| (key.as_str(), Path::new(value)))
             .collect();
         let results = Arc::new(Mutex::new(Vec::new()));
-        let stand_in = Steps {
-            commands: vec![command("one", true), command("two", false)],
-            results: results.clone(),
-        };
+        let stand_in = Steps::bash(
+            vec![command("one", true), command("two", false)],
+            results.clone(),
+        );
         let (status, said) = started(
             &program,
             &home,

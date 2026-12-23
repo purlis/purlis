@@ -1209,6 +1209,17 @@ fn listed(settings: &claude::Settings, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The path or glob of each `<tool>(…)` rule in the deny rules of `settings`.
+fn ruled(settings: &claude::Settings, tool: &str) -> Vec<String> {
+    settings
+        .deny
+        .iter()
+        .filter_map(|rule| rule.strip_prefix(tool)?.strip_prefix("(/"))
+        .filter_map(|rule| rule.strip_suffix(')'))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Whether one of `globs` holds `path`: matches it, or a folder above it, since Claude Code's
 /// sandbox holds all that is below what an entry names.
 fn holds(globs: &[regex::Regex], path: &std::path::Path) -> bool {
@@ -1264,7 +1275,14 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
 
         let before = compiled.reporting_on(Some(&root.join(".purlis/app/hooks.sock")));
         let after = before.spooling_reads_here(Some(&own));
-        let (had, has) = (listed(&before, "denyWrite"), listed(&after, "denyWrite"));
+        // Claude Code puts the paths of the Edit deny rules beside `denyWrite` in what a command may
+        // not write, so a folder either of them holds is shut.
+        let both = |settings: &claude::Settings| {
+            let mut all = listed(settings, "denyWrite");
+            all.extend(ruled(settings, "Edit"));
+            all
+        };
+        let (had, has) = (both(&before), both(&after));
         let read = |globs: &[String]| {
             globs
                 .iter()
@@ -1288,7 +1306,9 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
             assert_eq!(held, None, "{level:?}: {}", open.display());
         }
 
-        // Everything else of the spool stays denied, whatever its name.
+        // Everything else of the spool stays denied, whatever its name, to its commands and to its
+        // Edit tool, which has the Edit rules alone.
+        let edits = read(&ruled(&after, "Edit"));
         let name = own.file_name().expect("its name").to_string_lossy();
         let other_spelling = if name.ends_with('0') { "1" } else { "0" };
         for shut in [
@@ -1302,6 +1322,9 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
             project.join(" x"),
             project.join("!x"),
             project.join("\"x"),
+            project.join("\u{e9}"),
+            project.join("x\u{4e00}"),
+            spool.join("\u{e9}"),
             project.join(&name[..1]),
             project.join(&name[..name.len() - 1]),
             project.join(format!("{name}x")),
@@ -1317,6 +1340,11 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
             assert!(
                 holds(&held_after, &shut),
                 "{level:?}: {} is open",
+                shut.display()
+            );
+            assert!(
+                holds(&edits, &shut),
+                "{level:?}: {} is open to the Edit tool",
                 shut.display()
             );
         }
@@ -1339,15 +1367,17 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
         assert!(holds(&held_after, &root.join(".purlis/vaults/ops.json")));
         for gone in had.iter().filter(|one| !has.contains(one)) {
             assert!(
-                claude::uncased(gone).ends_with(&*spool.display().to_string()),
-                "{level:?}: {gone} left denyWrite"
+                claude::uncased(gone)
+                    .trim_end_matches("/**")
+                    .ends_with(&*spool.display().to_string()),
+                "{level:?}: {gone} is denied no more"
             );
         }
         // Its own folder is not moved, nor one above it: Claude Code pins what is above a path.
         let pin = own.join(super::PIN).display().to_string();
         assert!(has.contains(&pin), "{level:?}");
 
-        // Reads: its own folder alone again, and no tool reads or edits any of it.
+        // Reads: its own folder alone again, and no tool reads any of it.
         for key in ["allowRead", "allowWrite"] {
             let (had, has) = (listed(&before, key), listed(&after, key));
             let gained: Vec<&String> = has.iter().filter(|one| !had.contains(one)).collect();
@@ -1361,7 +1391,15 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
             holds(&read(&listed(&after, "denyRead")), &other),
             "{level:?}"
         );
-        assert_eq!(after.deny, before.deny, "{level:?}");
+        let but_edits = |settings: &claude::Settings| -> Vec<String> {
+            settings
+                .deny
+                .iter()
+                .filter(|rule| !rule.starts_with("Edit("))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(but_edits(&after), but_edits(&before), "{level:?}");
         let mut rest = after.sandbox.clone();
         let mut was = before.sandbox.clone();
         for key in ["allowWrite", "allowRead", "denyWrite"] {
