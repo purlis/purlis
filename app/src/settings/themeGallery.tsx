@@ -11,7 +11,7 @@ import {
   type WindowOption,
   type YourTheme,
 } from "../bindings";
-import { drawWhatIsInForce, THEME_FOLDERS_CHANGED } from "../Extensions";
+import { drawWhatIsInForce, THEME_FOLDERS_CHANGED, yourThemeChosen } from "../Extensions";
 import { listen } from "../here";
 import { projectThemeChanged } from "../projectTheme";
 import { ask, putBack, putBackSoon, showWhileOn } from "../theme/hoverPreview";
@@ -325,6 +325,8 @@ async function choose(
       ? await commands.themeChooseMachine(theme, appearance, from)
       : await commands.themeChoose(at.plane, at.workspace, theme, appearance, from);
   if (done.status === "error") return done.error;
+  // Every other window reads your theme again, for when Settings shows there (#10262).
+  if (at === null) yourThemeChosen();
   redraw(at);
   return undefined;
 }
@@ -790,6 +792,8 @@ function optionsRow(group: string, at: ThemeAt | null): LiveSetting {
             }
             setError(undefined);
             setSaid(done.data.length > 0 ? done.data : undefined);
+            // Your theme draws differently now, in every window (#10262).
+            if (at === null) yourThemeChosen();
             redraw(at);
           })
           .finally(() => setKeeping(false));
