@@ -284,7 +284,6 @@ fn braces_people_type_in_ordinary_commands_are_let_through() {
         "find . -name '*.rs' -exec grep -l x {} +",
         "jq '{a: .b, c: .d}' f.json",
         "awk '{print $1}' f",
-        "for i in {1..200}; do echo $i; done",
         "grep -E \"^[a-z\\\"].{1,3}$\" f",
         "python3 - <<'E'\nx = {\"|\",\"&&\",\";\"}\nE",
     ]);
@@ -419,4 +418,20 @@ fn a_word_xargs_places_past_a_wrapper_or_a_long_option_is_held_as_any_word() {
             "ssh git@github.com",
         ),
     ]);
+}
+
+#[test]
+fn a_loop_over_a_brace_is_held_as_its_words_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    // Unattended, the floor cannot read every word a loop of this many fills in, written out or
+    // as a brace alike.
+    let plain = format!(
+        "for i in {}; do echo $i; done",
+        (1..=200)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    p.refused_where(&[("for i in {1..200}; do echo $i; done", plain.as_str())]);
 }

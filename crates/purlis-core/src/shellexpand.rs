@@ -287,6 +287,34 @@ fn matching(s: &[char], at: usize, open: char, close: char) -> usize {
     s.len()
 }
 
+/// The programs that run a word they are handed as a script.
+const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "fish", "eval"];
+
+/// Whether `word`, read as a script with `mark` where `xargs` places a word, may run that word
+/// or names a program an arm reads: a command of it names one, or the placed word stands as a
+/// command's program, past its wrappers. A word holding no `mark` places nothing; a script the
+/// lexer makes no command of may run anything.
+fn a_script_may_run_a_placed_word(word: &str, mark: &str) -> bool {
+    const PLACED: &str = "zzplacedbyxargs";
+    if !word.contains(mark) {
+        return false;
+    }
+    let script = word.replace(mark, PLACED);
+    let readings = shellseg::segment_readings(&script);
+    if readings.is_empty() {
+        return true;
+    }
+    readings.iter().any(|reading| {
+        reading
+            .own
+            .iter()
+            .any(|own| NAMES_READ.contains(&shellwrap::base_lower(own).as_str()))
+            || shellwrap::split_env_chdir(&reading.own)
+                .prog
+                .contains(PLACED)
+    })
+}
+
 /// Whether `word`, quotes taken out, names a program in [`NAMES_READ`], by its path's last part.
 fn names_a_program_read(word: &[Ch]) -> bool {
     let bare: String = word
@@ -578,9 +606,10 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
         let own = &reading.own;
         // The `xargs` the segment runs, past its wrappers and assignments; a word `xargs`
         // that is no program (`grep xargs -A3 f`) runs nothing.
-        let Some(at) = own.iter().position(|word| {
-            matches!(shellwrap::base_lower(word).as_str(), "xargs" | "gxargs")
-        }) else {
+        let Some(at) = own
+            .iter()
+            .position(|word| matches!(shellwrap::base_lower(word).as_str(), "xargs" | "gxargs"))
+        else {
             continue;
         };
         if !shellwrap::split_env(&own[..at]).0.is_empty() {
@@ -605,6 +634,15 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
                     || run.prog.contains(mark.as_str())
                     || NAMES_READ.contains(&shellwrap::base_lower(&run.prog).as_str());
                 if !read {
+                    continue;
+                }
+                // A script handed to a shell runs a placed word only where it names a program
+                // an arm reads, or puts the word where a command starts (`sh -c '% push'`).
+                if SHELLS.contains(&shellwrap::base_lower(&run.prog).as_str())
+                    && !own[from..]
+                        .iter()
+                        .any(|word| a_script_may_run_a_placed_word(word, &mark))
+                {
                     continue;
                 }
                 // Past git's `--` a placed word is a path, not a verb or a flag.
@@ -924,6 +962,10 @@ mod tests {
                 "echo x | xargs -I% sh -c 'git % x'",
                 "sh -c 'git push x'".to_owned(),
             ),
+            (
+                "echo x | xargs -I% sh -c 'if :; then % x; fi'",
+                "then push x".to_owned(),
+            ),
             ("echo x | xargs -I% % push", "git push".to_owned()),
             (
                 "echo x | xargs -I% ssh git@%",
@@ -944,7 +986,9 @@ mod tests {
         }
         let scripted = readings("sh -c 'echo push | xargs git'").expect("read");
         assert!(
-            scripted.iter().any(|text| text.contains("xargs git add ;") && text.contains("; git push ;")),
+            scripted
+                .iter()
+                .any(|text| text.contains("xargs git add ;") && text.contains("; git push ;")),
             "{scripted:?}"
         );
     }
@@ -957,6 +1001,7 @@ mod tests {
             "seq 1 3 | xargs -I{} echo {}",
             "ls | xargs -I% grep -n x %",
             "git ls-files | xargs -I{} git log -1 -- {}",
+            "ls | xargs -I{} sh -c 'echo \"== {}\"; cat {}'",
             "grep xargs -A3 f",
             "echo xargs",
         ] {
