@@ -428,9 +428,9 @@ fn weight(event: &Event) -> usize {
 /// ```
 #[derive(Clone, PartialEq, Eq)]
 pub struct Heard {
-    pub event: Event,
+    pub(crate) event: Event,
     /// How many of the chat's events had been dropped when this one was sent.
-    pub dropped: u64,
+    pub(crate) dropped: u64,
 }
 
 impl Heard {

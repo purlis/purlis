@@ -713,7 +713,7 @@ impl Ring {
         let was_cut = kind.cut_to_share();
         self.bytes += kind.bytes();
         held.cut |= was_cut || words.cut;
-        held.under = words.under;
+        held.under = held.under.min(words.under);
         self.drop_past_bounds();
     }
 }
@@ -842,10 +842,6 @@ impl Turns {
     pub fn keep(&mut self, chat: u32, run: &str, at: u64, words: Masked) {
         if let Some(ring) = self.ring(chat, run) {
             let turn = ring.turn;
-            let words = Masked {
-                under: crate::secrets::seen::generation(),
-                ..words
-            };
             ring.keep(at, turn, words);
         }
     }
@@ -864,16 +860,7 @@ impl Turns {
     /// though a turn that began meanwhile had it down as delivered.
     pub fn not_sent(&mut self, chat: u32, run: &str, id: u64) {
         if let Some(ring) = self.rings.get_mut(&chat).filter(|ring| ring.run == run) {
-            ring.let_go(|entry| {
-                entry.id == id
-                    && matches!(
-                        entry.kind,
-                        Kind::Sent {
-                            state: Delivery::Waiting,
-                            ..
-                        }
-                    )
-            });
+            ring.let_go(|entry| entry.id == id);
         }
     }
 
@@ -1146,6 +1133,7 @@ impl Turns {
                 }
             }
             crate::acp::Event::Ended => {
+                ring.answer_dropped();
                 if !std::mem::take(&mut ring.answer_parted) {
                     return None;
                 }

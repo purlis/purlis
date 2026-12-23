@@ -31,6 +31,7 @@
 use std::sync::PoisonError;
 
 use purlis_core::dispatched::turns::{Kind, Masked, SentBy, TaskEnded, Turns};
+use purlis_core::handback;
 use purlis_core::hookwire::{Output, TurnOutput};
 use purlis_core::reopen::Mode;
 
@@ -111,7 +112,8 @@ pub(crate) fn heard(held: &Held, output: &TurnOutput) {
             };
             // A chat's MCP server outlives an update of the app, and an older one sent a long
             // question with its middle cut out.
-            keep(held, chat, kind, Output::may_be_cut(question));
+            let cut = Output::may_be_cut(question) || handback::may_have_lost_its_middle(question);
+            keep(held, chat, kind, cut);
         }
         Output::Asked => ask_ended(held, chat, QUESTION, NO_LONGER_WAITS),
         Output::OwnWorkStarted { .. } | Output::OwnWorkInFlight { .. } => {}
@@ -145,12 +147,13 @@ pub(crate) fn not_sent(held: &Held, sent: Option<Sent>) {
 /// **What it holds now is read here, one teller at a time**: tellers run on many threads and in
 /// any order, so what one read before it got here could be older than what another has kept, and
 /// would end an ask still open or bring back one that is over.
-pub(crate) fn asks_waiting(held: &Held, asking: &crate::asking::Asking) {
+pub(crate) fn asks_waiting(held: &Held) {
     let _one_at_a_time = held
         .tasks()
         .feeding_asks()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    let asking = held.asks();
     let shown: Vec<_> = asking
         .asks
         .iter()
@@ -229,9 +232,12 @@ pub(crate) fn task_reported(
         .task
         .as_ref()
         .map_or("reported", |task| task.outcome.word());
-    // Masked whole before its first line is taken, so a value of several lines is found.
-    let says =
-        purlis_core::secrets::forphone::masked_for_a_phone(&report.summary).and_then(|text| {
+    let how = held.chats().how_it_runs_for_a_phone(task);
+    let says = crate::phonereads::may_show(how.as_ref())
+        // Masked whole before its first line is taken, so a value of several lines is found.
+        .then(|| purlis_core::secrets::forphone::masked_for_a_phone(&report.summary))
+        .flatten()
+        .and_then(|text| {
             text.lines()
                 .map(str::trim)
                 .find(|line| !line.is_empty())

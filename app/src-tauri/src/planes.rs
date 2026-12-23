@@ -5265,7 +5265,7 @@ impl Planes {
             move |asking| {
                 if let Some(held) = held.upgrade() {
                     held.chats.sessions().asks_moved();
-                    crate::turnfeed::asks_waiting(&held, &asking);
+                    crate::turnfeed::asks_waiting(&held);
                 }
                 asks(asking);
             }

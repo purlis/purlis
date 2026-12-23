@@ -3654,8 +3654,9 @@ impl Output {
     /// output is, then cut at its end as a message is, never in its middle, so
     /// [`Self::may_be_cut`] says of it what it says of a message.
     pub fn asking(question: &str) -> Self {
+        let masked = crate::handback::masked_whole_and_by_line(question.trim());
         Self::Asking {
-            question: crate::handback::last_message_summary(Some(question)),
+            question: masked[..Self::end_within(&masked, Self::MOST_BYTES)].to_owned(),
         }
     }
 
