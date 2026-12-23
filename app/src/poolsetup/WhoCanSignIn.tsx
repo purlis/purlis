@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Notice } from "../Notice";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { Radio, RadioGroup } from "../ui/choice/Radio";
@@ -9,7 +9,7 @@ import { Recommended } from "./parts";
 
 /**
  * **Who can sign in to a pool's other machine** (#6271, ADR 0123 §5), as the accepted prototype
- * asks it (#6265, choice 9): the last question of Connect, and again on the pool's row in
+ * asks it (#6265, choice 9): the last question of Connect, and again among the pool's settings in
  * Settings › Pools. Not sure is recommended and is the default; only the person's own press says
  * that only they, and people they trust with their logins, sign in there, which is what lets the
  * pool's runner receive their saved logins. The answer is for the machine as pinned: a host key
@@ -27,7 +27,8 @@ export function WhoCanSignIn({
   over,
   onSave,
   forgetsLoginsOf,
-  onARow = false,
+  inSettings = false,
+  draft: kept,
 }: {
   host: string;
   /** Only the person, and people they trust with their logins, sign in there, as kept. */
@@ -38,21 +39,28 @@ export function WhoCanSignIn({
   onSave: (owned: boolean) => Promise<unknown>;
   /** The made pool whose logins taking the mark back forgets: Save asks first. */
   forgetsLoginsOf?: string;
-  /** Drawn on the pool's row in Settings › Pools, under no heading of a step's. */
-  onARow?: boolean;
+  /** Drawn as a group of the pool's settings in Settings › Pools, not as a step's part. */
+  inSettings?: boolean;
+  /** The answer chosen and not saved, where what draws this holds it past this part. */
+  draft?: [boolean | undefined, (to: boolean | undefined) => void];
 }) {
   const id = useId();
-  const [chosen, setChosen] = useState(owned);
+  // The answer chosen, while it is not the one kept.
+  const own = useState<boolean>();
+  const [draft, setDraft] = kept ?? own;
+  const chosen = draft ?? owned;
+  const setChosen = (to: boolean) => setDraft(to === owned ? undefined : to);
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState(false);
-  // What is kept moved (saved, or the pin trusted again): the choice shows it again, set as the
-  // answer kept is drawn, not after it.
-  const [kept, setKept] = useState(owned);
-  if (kept !== owned) {
-    setKept(owned);
-    setChosen(owned);
+  // What is kept moved (saved, or the pin trusted again): the choice is what is kept again.
+  const [was, setWas] = useState(owned);
+  if (was !== owned) {
+    setWas(owned);
     setAsking(false);
   }
+  useEffect(() => {
+    if (draft === owned) setDraft(undefined);
+  }, [draft, owned, setDraft]);
   const question = `Who can sign in to ${host}?`;
   const pinned = over === "tls" ? "CA" : "key";
   const save = () => {
@@ -79,9 +87,9 @@ export function WhoCanSignIn({
         <Radio
           value="not"
           description={
-            onARow
+            inSettings
               ? "Chats there never get your saved logins."
-              : "Chats there never get your saved logins. You can change this later, in Settings › Pools, on its row."
+              : "Chats there never get your saved logins. You can change this later, in Settings › Pools, under the pool's Settings."
           }
         >
           <span className="pool-setup-choice">
@@ -120,11 +128,11 @@ export function WhoCanSignIn({
       )}
     </>
   );
-  return onARow ? (
-    <div>
-      <p id={id} className="ui-setting-help">
+  return inSettings ? (
+    <div className="pool-detail-group">
+      <h4 id={id} className="ui-text-heading">
         {question}
-      </p>
+      </h4>
       {choices}
     </div>
   ) : (

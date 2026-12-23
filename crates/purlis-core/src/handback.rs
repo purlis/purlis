@@ -88,7 +88,8 @@ pub struct Handback {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answered {
-    /// The person allowed it, and the persona chat is running.
+    /// Its persona chat is running: the person allowed it, or it needed no answer and its start
+    /// ended after its command was answered (#10245).
     Started,
     /// The person kept it blocked: nothing was started, and no grant was made.
     KeptBlocked,
@@ -1470,8 +1471,8 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
     let task = &report.from;
     let heading = match answered {
         Answered::Started => format!(
-            "⬢ **The person allowed your dispatch: `{task}` has started.** Its report reaches \
-             this chat on a later turn; there is nothing to dispatch again."
+            "⬢ **Your dispatch `{task}` has started.** Its report reaches this chat on a later \
+             turn; there is nothing to dispatch again."
         ),
         Answered::KeptBlocked => format!(
             "⬢ **The person kept your dispatch blocked: `{task}` was not started.** No grant \
@@ -1954,8 +1955,8 @@ mod tests {
             context(&[answered(Answered::Started, "running as devops")], false).expect("context");
         assert_eq!(
             started,
-            "⬢ **The person allowed your dispatch: `check the queue` has started.** Its report \
-             reaches this chat on a later turn; there is nothing to dispatch again.\n\
+            "⬢ **Your dispatch `check the queue` has started.** Its report reaches this chat on a \
+             later turn; there is nothing to dispatch again.\n\
              > running as devops"
         );
         let blocked = context(
@@ -2129,7 +2130,7 @@ mod tests {
             lines
                 .next()
                 .unwrap()
-                .starts_with("⬢ **The person allowed your dispatch:")
+                .starts_with("⬢ **Your dispatch `check the queue` has started.**")
         );
         for line in lines {
             assert!(line.starts_with("> "), "{line}");

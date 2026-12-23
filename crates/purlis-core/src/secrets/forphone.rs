@@ -4,7 +4,8 @@
 //! **What a paired phone may be shown of a chat's words** (#9913, ADR 0135 §2): a chat's report
 //! and what its branch changed, each with every value this process read from a vault
 //! ([`super::seen`]) and every credential-shaped stretch ([`crate::secretshape`]) masked, or
-//! nothing at all.
+//! nothing at all. A value or a credential spelled in percent-encoding or HTML character
+//! references is masked too (`spelled`), and a private key's whole block (`keys`).
 //!
 //! **Only of a chat whose every secret this process saw** ([`may_read`]): one it started itself
 //! since it began, without bringing back a conversation an earlier run held, in a sandbox it
@@ -73,6 +74,9 @@ pub fn masked_for_a_phone(text: &str) -> Option<String> {
     masked_with(text, &Process)
 }
 
+mod keys;
+mod spelled;
+
 /// Where the masks find what to hide.
 trait Masks {
     /// Whether a value was read that could not be remembered.
@@ -94,6 +98,8 @@ impl Masks for Process {
 
     fn found_in(&self, text: &str) -> Vec<Range<usize>> {
         let mut found = super::seen::found_in(text);
+        found.extend(spelled::found_in(text));
+        found.extend(keys::found_in(text));
         found.extend(
             crate::secretshape::leak_spans_whole_and_by_line(text)
                 .into_iter()

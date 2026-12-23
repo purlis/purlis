@@ -966,13 +966,14 @@ fn sign_ins_reading(facts: &Facts) -> Reading {
                 format!(
                     "Pool {name} isn't marked as your own, so purlis keeps no profile of yours on \
                      its runner. Your cluster's admins, and whoever holds its nodes, can read \
-                     what a runner holds. Mark it on its row once you accept that."
+                     what a runner holds. Turn on This is my own under the pool's Settings once \
+                     you accept that."
                 ),
                 action(
                     ActionId::MarkAsOwn,
                     "Open Settings › Pools",
-                    "Opens your pools, where This is my own is on the pool's row. Only you can \
-                     turn it on.",
+                    "Opens your pools, where This is my own is under the pool's Settings. Only \
+                     you can turn it on.",
                 ),
             );
         }

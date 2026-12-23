@@ -304,6 +304,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "A_BUSY_RUNNER_HAS",
+        Internal,
+        "derived: outlasts the 3 minutes a runner gives a program to start, whatever its size; \
+         the pool's answerWait is the person's, and rules where it is longer (#10245)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "LOOKS_FOR_A_CANCEL_EVERY",
         Internal,
         "how purlis waits or looks",
