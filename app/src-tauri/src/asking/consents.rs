@@ -770,15 +770,15 @@ mod tests {
     /// `PersonaAllowAsk.stories.tsx` draws it, and with every host and tool line however many.
     #[test]
     fn a_row_whose_earlier_answers_were_lost_names_every_host_and_tool_its_allow_is_of() {
-        let project = tempfile::tempdir().expect("a project");
-        let (root, later) = (project.path(), Later::default());
-        commit(
-            root,
-            "[sandbox]\nmode = \"on\"\n\n[sandbox.personas.steward]\n\
-             tools = { gh = { vault = \"devops\", as = \"GH_TOKEN env\", key = \"token\" } }\n",
+        // Not read from a project: a tool is listed only where its program may be one here.
+        let mut steward = persona(
+            "steward",
+            &[],
+            &["gh with token from vault devops as GH_TOKEN env"],
         );
-        damage(root);
-        let asks = asks_of(root, &later);
+        steward.answers_lost = Some(AnswersLost::Unread);
+        let facts = purlis_core::askrisk::Facts::default();
+        let asks = persona_allows(&[steward], false, &Later::default(), &facts);
         assert_eq!(
             asks[0].says,
             "purlis could not read your earlier answers about this project's personas on this \
@@ -787,7 +787,10 @@ mod tests {
              vault devops as GH_TOKEN env."
         );
 
+        let project = tempfile::tempdir().expect("a project");
+        let root = project.path();
         commit(root, COMMITTED);
+        damage(root);
         let devops = &asks_of(root, &Later::default())[0];
         assert!(devops.says.starts_with(LOST), "{}", devops.says);
         for granted in [
@@ -850,7 +853,7 @@ mod tests {
         assert_eq!(rows(root, &later), with_scribe(false), "taken back");
         let ops_tool = more.replace(
             "hosts = [\"10.0.0.5:6443\"]\n",
-            "tools = { gh = { vault = \"devops\", as = \"GH_TOKEN env\", key = \"token\" } }\n",
+            "tools = { sentry-cli = { vault = \"devops\", as = \"SENTRY_TOKEN env\", key = \"read\" } }\n",
         );
         commit(root, &ops_tool);
         assert_eq!(rows(root, &later), with_scribe(false), "a new line");
