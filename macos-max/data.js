@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797982939922,
+  "lastUpdate": 1797985322404,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -43952,6 +43952,126 @@ window.BENCHMARK_DATA = {
             "value": 126,
             "unit": "ms",
             "extra": "median of 10 switches: 139, 123, 126, 121, 142, 115, 125, 126, 130, 128 ms; worst 142 ms; commit c828e9dd98a27851e18b8726b7c6534dc610c92c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "574b55d46729c8fb7964ebee7194cd1f12373d5c",
+          "message": "Persona answers that cannot be read are set aside, and a Notice says so (#10239) (#10256)\n\n* Tests: persona answers that cannot be read are set aside, and their lines wait\n\nThe next write sets the unreadable file aside as it was. Every line waits until\nit is answered here again, and no desktop's word arms one meanwhile. A second\ndamaged file never takes the first one's place.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* Persona answers that cannot be read are set aside, never written over\n\nThe next write keeps the unreadable file beside the new one under a name with\nthe time, and the new one says so. While it does, or while the file does not\nread, a tool line with no answer here waits and no desktop's word arms it.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* A Notice says your answers about personas could not be read\n\nIn the project's view and in Settings > Sandbox, with Open Sandbox settings, for\nas long as a persona waits to be answered again. It grants nothing.\n\nCloses #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* Story pictures of the Notice that answers about personas could not be read\n\nDrawn by the pull request's stories run.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* Tests: the write-sites guard knows answers_unread only reads\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* Tests: a set-aside file is never missing, its Notice ends, and a runner says why\n\nFor the review of #10256: no start sees the file missing and takes a\ndesktop's word, a failed write leaves the unreadable file where it was,\na file this user may not read is set aside, the newest five are kept,\nthe ask to answer again ends once each was answered, and a runner's\nrefusal says that answers kept there could not be read.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* A set-aside file is never missing, its Notice ends, and a runner says why\n\nFrom the review of #10256:\n- The new file is whole before the unreadable one gives up its name: a\n  second name, else a swap in one step. Where neither exists, a missing\n  file with one set aside beside it reads as answers lost.\n- The Notice ends once everything that waited was answered. The mark\n  that keeps a desktop's word out stays.\n- A runner's log names the file and the ways out, and its refusal of the\n  tool says why the desktop's Allow is not taken.\n- A name another writer took is skipped, and the newest five are kept.\n- The Notice says other things allowed here may be asked about again.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* A file set aside is an Aside: the module has a SetAside already\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n* Story pictures of the Notice with its new sentence\n\nDrawn by the pull request's stories run.\n\nRefs #10239\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFFDVRCMWTYWJMBJEV3554X\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T22:34:51Z",
+          "tree_id": "cc591b94e8d27b159ee681af657c15ed08941e67",
+          "url": "https://github.com/purlis/purlis/commit/574b55d46729c8fb7964ebee7194cd1f12373d5c"
+        },
+        "date": 1797985305558,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 43, 39, 38, 42, 41, 40, 39, 43 ms; worst 48 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 44, 44, 45, 44, 43, 43, 48, 47, 47 ms; worst 53 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 52, 56, 51, 52, 51, 48, 58, 49, 51 ms; worst 58 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 49, 66, 49, 50, 51, 48, 49, 51, 48 ms; worst 66 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 37, 54, 40, 45, 36, 53, 42, 40, 44 ms; worst 54 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 310, 304, 306, 325, 313, 312, 313, 310, 314, 333 ms; worst 333 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 45, 49, 43, 46, 49, 42, 50, 42, 50 ms; worst 50 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 128, 137, 150, 131, 128, 129, 127, 125, 123, 126 ms; worst 150 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 43, 38, 40, 40, 43, 43, 40, 41, 41 ms; worst 44 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 42, 39, 39, 37, 39, 39, 38, 41 ms; worst 42 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 42, 44, 42, 40, 43, 42, 43, 41, 45 ms; worst 45 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 34, 42, 42, 44, 41, 40, 43, 45, 42 ms; worst 45 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 41, 43, 39, 43, 41, 41, 46, 52, 54 ms; worst 54 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 271,
+            "unit": "ms",
+            "extra": "median of 10 switches: 272, 273, 262, 264, 286, 286, 270, 265, 272, 262 ms; worst 286 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 45, 44, 41, 54, 46, 48, 45, 42 ms; worst 54 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 129.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 133, 104, 110, 115, 136, 133, 152, 130, 124, 129 ms; worst 152 ms; commit 574b55d46729c8fb7964ebee7194cd1f12373d5c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
