@@ -48,7 +48,10 @@ fn a_native_host_is_kept_and_its_name_reaches_its_runner() {
     let config = tempfile::tempdir().unwrap();
     let (pool, kept) = (a_pool("box"), a_runner("box"));
     keep(config.path(), &pool, &kept).unwrap();
-    assert_eq!(host_pools(config.path()).unwrap(), [pool.clone()]);
+    assert_eq!(
+        host_pools(config.path()).unwrap(),
+        std::slice::from_ref(&pool)
+    );
     assert_eq!(
         runner_of(config.path(), "box").unwrap(),
         Reached::Host(pool, kept)

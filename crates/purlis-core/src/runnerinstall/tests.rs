@@ -37,6 +37,7 @@ impl Key {
 }
 
 /// `bytes` signed as `version`'s asset for `target` with a key of the test's own, and verified.
+#[cfg(target_os = "linux")]
 pub(crate) fn verified_for_a_test(bytes: &[u8], version: &str, target: Target) -> Verified {
     let key = Key::new();
     let signature = key.sign(bytes, version, &asset_name(version, target));

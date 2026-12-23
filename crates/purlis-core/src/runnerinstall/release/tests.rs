@@ -58,6 +58,6 @@ fn an_asset_changed_on_its_way_is_not_handed_on() {
 #[test]
 fn the_key_is_the_one_the_app_updates_with() {
     let config: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../app/src-tauri/tauri.conf.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../../app/src-tauri/tauri.conf.json")).unwrap();
     assert_eq!(config["plugins"]["updater"]["pubkey"], PUBLIC_KEY);
 }
