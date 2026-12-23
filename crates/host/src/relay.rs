@@ -1982,6 +1982,8 @@ async fn push_on(
             | Pushed::CarryAnswer(_)
             | Pushed::DeliverMessage(_)
             | Pushed::ReadForAPhone(_)
+            | Pushed::WatchForAPhone(_)
+            | Pushed::UnwatchForAPhone { .. }
             | Pushed::MarkForAPhone(_)
             | Pushed::PhonesChanged {}
             | Pushed::AtAPhone { .. } => {}

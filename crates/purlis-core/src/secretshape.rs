@@ -2771,6 +2771,30 @@ pub fn leak_spans(line: &str) -> Vec<(std::ops::Range<usize>, &'static str)> {
     spans_of(line, every_leak(line))
 }
 
+/// Every stretch of `text` that is a credential by its shape alone: [`leak_spans`] with none of
+/// the personal-data rules, for a text whose lines were joined, where the end of one line beside
+/// the start of the next would read as an address or a number nobody wrote.
+pub fn key_spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    joined(impersonal_leaks(text, true))
+        .into_iter()
+        .map(|(span, _)| span)
+        .collect()
+}
+
+/// Whether `text` holds a word one of the vendors' rules is known by: without one, no such rule
+/// finds anything in it, nor in any part of it.
+pub fn names_a_vendors_key(text: &str) -> bool {
+    vendor_keywords().0.is_match(text)
+}
+
+/// Whether `text` holds the beginning of a credential known by how it begins: a prefix of
+/// [`CREDENTIAL_PREFIXES`], AgentMail's, or a vendor's ([`names_a_vendors_key`]).
+pub fn begins_a_key(text: &str) -> bool {
+    CREDENTIAL_PREFIXES.iter().any(|one| text.contains(one))
+        || text.contains("am_us_")
+        || names_a_vendors_key(text)
+}
+
 /// [`leak_spans`] of `text`, then of each of its lines (split after each `\n`), each line's
 /// spans moved to where the line sits in `text`: what a caller that masks a text the way a save
 /// reads it, whole and a line at a time, asks.

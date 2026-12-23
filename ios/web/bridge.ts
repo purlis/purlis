@@ -7,7 +7,15 @@
  * question is refused.
  */
 
-import type { Acted, Doing, PageOf, Proof, Read, Unlocked } from "../../app/src/phone/home";
+import type {
+  Acted,
+  Doing,
+  PageOf,
+  Proof,
+  Read,
+  ScreenSaid,
+  Unlocked,
+} from "../../app/src/phone/home";
 
 /** What the native half answers `hello` with. */
 export interface Hello {
@@ -121,6 +129,9 @@ export interface LinkSaid {
   answers?: string;
 }
 
+/** What a read of a chat is of: the client protocol's words. */
+export type ReadWhat = "report" | "changes" | "conversation" | "history";
+
 /** **What the page may ask of the live link** (#9912). The page names what it acts on; the native
  *  half makes the act from what the computer showed, and asks for the phone's unlock in the
  *  computer's own words. */
@@ -131,13 +142,13 @@ export interface Link {
   unlock(doing: Doing): Promise<Unlocked>;
   /** Sends `doing`, or the act its `proof` names, and answers what came of it. */
   act(doing: Doing, proof?: Proof): Promise<Acted>;
-  /** Reads a chat's report or changes (#10076), or a page of its conversation (#10104: none for
-   *  the newest), in the run the computer showed. Rejects where the computer did not answer. */
-  read<T>(
-    chat: string,
-    what: "report" | "changes" | "conversation",
-    page?: PageOf,
-  ): Promise<Read<T>>;
+  /** Reads a chat's report or changes (#10076), or a page of its conversation (#10104) or of its
+   *  screen's history (#9918), none for the newest, in the run the computer showed. Rejects where
+   *  the computer did not answer. */
+  read<T>(chat: string, what: ReadWhat, page?: PageOf): Promise<Read<T>>;
+  /** Watches a chat's terminal screen (#9918) until what it answers is called: `told` is handed
+   *  each whole screen in place of the one before, and hears at the end why there are no more. */
+  watch(chat: string, told: (said: ScreenSaid) => void): () => void;
 }
 
 /** The native half's live link. */
@@ -148,10 +159,40 @@ export const link: Link = {
     (await ask(
       proof === undefined ? { ask: "home_act", doing } : { ask: "home_act", doing, proof },
     )) as Acted,
-  read: async <T>(chat: string, what: "report" | "changes" | "conversation", page?: PageOf) =>
+  read: async <T>(chat: string, what: ReadWhat, page?: PageOf) =>
     (await ask(
       page === undefined
         ? { ask: "home_read", chat, what }
         : { ask: "home_read", chat, what, page },
     )) as Read<T>,
+  watch: (chat, told) => {
+    let left = false;
+    let watch: number | undefined;
+    const unwatch = () => {
+      if (watch !== undefined) ask({ ask: "screen_unwatch", watch }).catch(() => undefined);
+    };
+    const follow = async () => {
+      const begun = (await ask({ ask: "screen_watch", chat })) as { watch: number };
+      watch = begun.watch;
+      // Left while it was asked for: the watch it made is let go of.
+      if (left) return unwatch();
+      for (let after = 0; ;) {
+        const now = (await ask({ ask: "screen_follow", watch, after })) as {
+          version: number;
+          screen: ScreenSaid;
+        };
+        if (left) return;
+        told(now.screen);
+        if (now.screen.is === "ended" || now.screen.is === "gone") return;
+        after = now.version;
+      }
+    };
+    follow().catch(() => {
+      if (!left) told({ is: "ended" });
+    });
+    return () => {
+      left = true;
+      unwatch();
+    };
+  },
 };

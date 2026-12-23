@@ -125,6 +125,13 @@ pub enum PhoneEvent<'a> {
     Paired { device: &'a str },
     /// It linked, and may read what it is shown.
     Linked { device: &'a str },
+    /// It began to watch the screen of the chat `chat`, in the run `run` (ADR 0139 §2). What it
+    /// saw is nowhere.
+    Watched {
+        device: &'a str,
+        chat: &'a str,
+        run: &'a str,
+    },
     /// It asked for the action `action` of the kind `act`, which came to `outcome`: told once for
     /// each action, as it is first decided.
     Did {
