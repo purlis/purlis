@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798053890679,
+  "lastUpdate": 1798061615621,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84924,6 +84924,48 @@ window.BENCHMARK_DATA = {
             "value": 100.86954800000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.740, 100.817, 100.870, 101.885, 102.620 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dbf54dcbf5a5d25737b851f2d0b627b00a9103df",
+          "message": "Your theme over Settings: the wait note is announced, a choice in another window is read again, no flash on leave (#10262) (#10326)\n\n* Your theme over Settings: the wait note is announced, your theme is read again when you choose it elsewhere, no flash on leave (#10262)\n\n- WindowNote: the status region is in the document empty, and the line arrives in it 100 ms later, so VoiceOver/WebKit announce it.\n- A choice of your own theme tells every window (your-theme-chosen); each reads your theme again, so entering Settings never draws your old one first.\n- Leaving Settings draws the project's theme in a layout effect, before the paint, as its tint is.\n- A project switched from under a hidden overlay keeps its view: tested with a checkVisibility stub.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHTDTJ3BZBGMG0FBY08DFNR\nPurlis-Persona: steward\n\n* The wait note's status region stays mounted, empty, so VoiceOver reads the line as it arrives (#10262)\n\nOpensOnceClosed is always in the window with a waiting prop, and WindowNote\nkeeps its status region and fills it, with no timer. Tests that asked for the\none status now find their line by its words; the cost baseline holds the\nyour-theme-chosen listener.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHTDTJ3BZBGMG0FBY08DFNR\nPurlis-Persona: steward\n\n* Your theme's options and a theme moved into a folder are told to every window (#10262)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAJ413C0C45PVE9W16BVHMSH\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T20:46:56Z",
+          "tree_id": "40347f423d7c0f30d65cd8d14d9119920c5a3817",
+          "url": "https://github.com/purlis/purlis/commit/dbf54dcbf5a5d25737b851f2d0b627b00a9103df"
+        },
+        "date": 1798061597345,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35682800000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.346, 0.357, 0.357, 0.364, 0.376 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.336824,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.200, 16.311, 16.337, 16.483, 16.910 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.662817,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.124, 101.609, 101.663, 101.785, 102.168 ms"
           }
         ]
       }
