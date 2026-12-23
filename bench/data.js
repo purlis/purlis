@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797981726157,
+  "lastUpdate": 1797984833916,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84210,6 +84210,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5029605,
             "unit": "ms",
             "extra": "median of 5 runs: 100.628, 101.467, 101.503, 101.641, 102.198 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3dcb82a9d995c1562c19f7c481755cd6f4562993",
+          "message": "Phone: a pressed tab fills its button, Back is never cut, and small navigation fixes (#10128) (#10248)\n\n* Phone: a pressed tab fills its button, Back is never cut, and small navigation fixes (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAF3FSYHPX01MP0K3FGA1JG2\nPurlis-Persona: steward\n\n* Phone stories: Back and its title are measured at one moment, the safe area from a core token (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAF3FSYHPX01MP0K3FGA1JG2\nPurlis-Persona: steward\n\n* Phone: a swipe back can start on a row or a button, and lets go of its press (#10128)\n\nReact Aria stops a press's pointerdown at the element, so the page listens on the way down.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAF3FSYHPX01MP0K3FGA1JG2\nPurlis-Persona: steward\n\n* Phone stories: Back's room is measured by layout, which the slide in does not move (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAF3FSYHPX01MP0K3FGA1JG2\nPurlis-Persona: steward\n\n* Phone story pictures from the pull request's stories run (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAF3FSYHPX01MP0K3FGA1JG2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T22:53:56Z",
+          "tree_id": "3b76b1dd58d04d5d78de8c82e4651a0e889705a2",
+          "url": "https://github.com/purlis/purlis/commit/3dcb82a9d995c1562c19f7c481755cd6f4562993"
+        },
+        "date": 1797984815217,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6151225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.602, 0.613, 0.615, 0.625, 0.638 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6261485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.510, 16.513, 16.626, 16.765, 16.767 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.373986,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.923, 101.271, 101.374, 101.453, 102.357 ms"
           }
         ]
       }
