@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798065904494,
+  "lastUpdate": 1798068387097,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -45870,6 +45870,126 @@ window.BENCHMARK_DATA = {
             "value": 125.5,
             "unit": "ms",
             "extra": "median of 10 switches: 133, 119, 123, 128, 114, 130, 129, 125, 125, 126 ms; worst 133 ms; commit dbce32445e24c08f0b65e964fd9c4e1402f3ae16, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f8317669bafc9880afde8ccf49cf2ed9e0b75ca9",
+          "message": "Phone: a chat's page shows its conversation, and a finished chat's row what it said last (Refs #9917, #10104) (#10323)\n\n* Phone conversation: the tests and stories first, failing (#9917, #10104)\n\nThe chat page shows no conversation and the Inbox's finished rows say nothing\na chat said. These say what they are to show.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone: a chat's page shows its conversation, and a finished chat's row what it said last (#9917, #10104)\n\nThe page has three tabs, Conversation, Changes and Screen, with the message\nbox under the conversation. It opens at the newest message, reads older ones a\npage at a time, and keeps up while the chat runs. The Inbox reads what each\nfinished chat said last once its row is in sight, one chat at a time.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone: the pictures of the report story go with it (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone conversation: it opens at its newest message once its task rows are drawn (#10104)\n\nA row drawn after the first paint moved the end away, and the scroll heard\nafter it was taken for the person's. Only going up leaves the end now. The\nmessage box takes its corner from the scale.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone conversation: typing never moves it off its newest message (#10104)\n\nMeasuring the message box took its height for an instant at each key, which\nmoved what scrolls beside it a line. The box around it keeps its height now.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone Inbox: the top finished row is read first, and the guards can read how a box is measured (#10104)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone conversation: the tabs stand under the bar, commands are quiet lines, and Send is quiet until there is something to send (#10104)\n\nReact Aria's hidden template took half the page above the tabs. An answered\nask, a task's end and an entry not shown are lines of the conversation now,\nand only an ask that waits is a card.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone conversation: the pictures its stories run drew (#10104)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone stories: a file's change is pictured once its colours are in (#10104)\n\nIts language loads after the change is drawn, so one WebKit baseline was\ntaken without colours and the next run did not match it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n* Phone stories: the picture of a file's change, in its colours (#10104)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHVGRB6MEDJK8D56DSETTTT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T21:47:33Z",
+          "tree_id": "f5cde92aa7036a8916502cf3bb98fe649f18e22a",
+          "url": "https://github.com/purlis/purlis/commit/f8317669bafc9880afde8ccf49cf2ed9e0b75ca9"
+        },
+        "date": 1798068368191,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 41, 38, 39, 40, 40, 41, 39, 41 ms; worst 46 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 45, 43, 46, 44, 43, 44, 42, 45, 44 ms; worst 53 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 67, 54, 50, 50, 51, 50, 51, 48, 52 ms; worst 67 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 50, 54, 48, 46, 52, 48, 50, 51, 49 ms; worst 58 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 41, 43, 38, 44, 53, 42, 37, 38, 59 ms; worst 59 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309,
+            "unit": "ms",
+            "extra": "median of 10 switches: 309, 308, 309, 309, 309, 314, 319, 304, 309, 325 ms; worst 325 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 46, 42, 52, 44, 42, 40, 54, 41, 47 ms; worst 54 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 128, 143, 119, 121, 128, 119, 131, 127, 126, 136 ms; worst 143 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 40, 40, 54, 40, 41, 41, 41, 39 ms; worst 54 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 39, 37, 40, 43, 45, 38, 40, 40 ms; worst 45 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 43, 43, 44, 44, 42, 44, 41, 42 ms; worst 47 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 36, 40, 42, 42, 43, 39, 42, 44, 42 ms; worst 57 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 36, 43, 43, 48, 39, 43, 36, 40, 57 ms; worst 57 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264,
+            "unit": "ms",
+            "extra": "median of 10 switches: 264, 264, 257, 265, 257, 257, 264, 264, 281, 256 ms; worst 281 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 68, 50, 40, 48, 60, 45, 43, 48, 46, 42 ms; worst 68 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 134, 146, 143, 105, 129, 125, 133, 127, 125, 123 ms; worst 146 ms; commit f8317669bafc9880afde8ccf49cf2ed9e0b75ca9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
