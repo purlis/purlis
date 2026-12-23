@@ -902,7 +902,7 @@ fn an_unlisted_file_a_stale_count_and_a_stale_entry_each_fail() {
             "app/src/a.ts: allowed 3 but spells 2 — lower its count in STILL_SPELLED",
             "app/src/b.ts: spells 1 old name(s), allowed 0 — write the purlis name:",
             "    app/src/b.ts:1: `CHARTER_` in \"CHARTER_ROOT\"",
-            "app/src/gone.ts: allowed (HookBinary) but spells none — remove its entry",
+            "app/src/gone.ts: allowed (Compat) but spells none — remove its entry",
         ]
     );
     let exact = [

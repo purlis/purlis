@@ -131,6 +131,11 @@ fn an_app_that_never_answers(
 /// #10297: the hook's asks of the app each had a wait of their own, one after another, and with
 /// an app that was there and silent they outlasted the five seconds the harness gave the hook.
 /// The harness then discarded what it had already read off disk.
+///
+/// Now they share one wait. Once it is spent the app is asked nothing more, so it is the hook
+/// that takes the report it printed off disk, and the next turn is not told it again. The time
+/// itself is held by `hookwait`'s own tests: two of the asks return at once here, where no app
+/// runs above this process.
 #[cfg(unix)]
 #[test]
 fn a_turn_is_handed_its_report_in_time_by_an_app_that_never_answers() {
@@ -150,6 +155,10 @@ fn a_turn_is_handed_its_report_in_time_by_an_app_that_never_answers() {
 
     assert!(taken.try_iter().count() > 0, "the app was asked");
     assert!(context_of(&out, "UserPromptSubmit").contains("reported back"));
+    assert!(
+        handback::waiting(plane.path(), For::Chat(3)).is_empty(),
+        "the report was left for the next turn to be told again"
+    );
     assert!(
         took < std::time::Duration::from_secs(5),
         "the hook took {took:?}"
