@@ -307,7 +307,14 @@ const CUT: &str = "\n…\n";
 /// **Whether [`last_message_summary`] may have cut the middle out of `text`**: it holds the mark,
 /// and is as long as a text so cut is, less what a cut on a character's edge can leave unused.
 pub fn may_have_lost_its_middle(text: &str) -> bool {
-    text.contains(CUT) && text.len() + 2 * char::MAX.len_utf8() >= crate::handoff::MOST_REPORT_BYTES
+    its_middle_may_be_cut_at(text).is_some()
+}
+
+/// **Where in `text` its middle may have been cut out**, where it may have been
+/// ([`may_have_lost_its_middle`]): the first mark in it, as the text may hold one of its own.
+pub(crate) fn its_middle_may_be_cut_at(text: &str) -> Option<usize> {
+    let as_long = text.len() + 2 * char::MAX.len_utf8() >= crate::handoff::MOST_REPORT_BYTES;
+    text.find(CUT).filter(|_| as_long)
 }
 
 /// `text` masked as tool output is ([`crate::secrets::mcpstart::masked`]): whole first, as a value

@@ -3589,20 +3589,17 @@ pub fn from_a_phone(
     // Done only where the chat's hook read it: one no longer kept for another reason (its line
     // not taken, its chat closed) was never handed over.
     let came_to = loop {
-        if let Some(came_to) = held.tasks().ledger().phone_message_looked_at(chat, number) {
+        // Out of time, it is taken back under the hold the hook hands it under: the chat has it,
+        // it never will, or the line typed for it is still to start its turn, which then hands
+        // it over.
+        let out_of_time = std::time::Instant::now() >= until;
+        if let Some(came_to) =
+            crate::turnfeed::phone_message_came_to(held, chat, number, sent.as_ref(), out_of_time)
+        {
             break came_to;
-        }
-        if std::time::Instant::now() >= until {
-            // Taken back under the hold the hook hands it under: the chat has it, it never
-            // will, or the line typed for it is still to start its turn, which then hands it
-            // over.
-            break held.tasks().ledger().phone_message_taken_back(chat, number);
         }
         std::thread::sleep(HANDED_LOOKED_AT_EVERY);
     };
-    if came_to == purlis_core::dispatched::PhoneMessage::TakenBack {
-        crate::turnfeed::not_sent(held, sent);
-    }
     match came_to {
         purlis_core::dispatched::PhoneMessage::Handed => AskOutcome::Done {},
         purlis_core::dispatched::PhoneMessage::TakenBack => AskOutcome::Refused {
