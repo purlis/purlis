@@ -23,6 +23,8 @@
 //! - **A read of a chat's conversation** ([`read`], ADR 0138, #10104): one page of the chat's turn
 //!   record, by the same rule as its last message. The page is taken while the project's ledger
 //!   is held and masked once it is let go of.
+//! - **A read of its terminal's history** ([`read`], ADR 0139 §2, #9918), masked together with the
+//!   screen and then cut into pages (`phonescreens`, which shows a phone the screen itself).
 //!
 //! **Nothing is sent where purlis is in doubt.** What a chat said or changed is shown only of a
 //! chat whose every secret came to it through this process (`forphone::may_read`), and only in
@@ -433,7 +435,7 @@ fn named(open: impl IntoIterator<Item = (u32, Option<String>)>) -> Vec<ChatNamed
 }
 
 /// Whether a phone may be shown what the chat that runs as `how` said or changed, in its own run.
-fn may_show(how: Option<&HowItRuns>) -> bool {
+pub(crate) fn may_show(how: Option<&HowItRuns>) -> bool {
     how.is_some_and(|how| {
         how.run
             .as_deref()
@@ -503,6 +505,15 @@ pub(crate) fn read(held: &Held, read: &ReadForAPhone) -> PhoneRead {
         PhoneReads::Report => report(held, read.chat),
         PhoneReads::Changes => changes(held, read.chat, Instant::now() + MOST_READ_TIME),
         PhoneReads::Conversation => conversation(held, read.chat, &read.run, read.page),
+        PhoneReads::History => crate::phonescreens::history(
+            &crate::phonescreens::OfAChat {
+                held: held.weak(),
+                chat: read.chat,
+                program: &read.program,
+                run: &read.run,
+            },
+            read.page,
+        ),
     };
     match shown {
         Some(shown) if fits(&shown) => shown,
@@ -513,7 +524,7 @@ pub(crate) fn read(held: &Held, read: &ReadForAPhone) -> PhoneRead {
 
 /// **Why nothing of the chat that runs as `how` is read in the run `run`**, whatever was asked for:
 /// none where it may be ([`forphone::may_read`]).
-fn not_read(how: Option<&HowItRuns>, run: &str) -> Option<PhoneRead> {
+pub(crate) fn not_read(how: Option<&HowItRuns>, run: &str) -> Option<PhoneRead> {
     let how = match how {
         Some(how) if how.run.as_deref() == Some(run) => how,
         _ => return Some(PhoneRead::Gone {}),
@@ -1157,11 +1168,15 @@ mod tests {
         // Built from parts so no line of this file holds the value whole.
         let value = format!("{}-{}", "conversation words", "k3x7");
         let answered = |text: String| turns::Kind::Answered { text };
-        held.tasks().ledger().keep_turns(|turns| {
-            turns.prompted(lead, "R1", 1, "Fix the build.");
-            turns.turn_began(lead, "R1");
+        held.tasks().ledger().keep_turns(|record| {
+            let prompt = turns::Kind::Asked {
+                text: "Fix the build.".into(),
+            };
+            record.prompted(lead, "R1", 1, turns::Masked::of(prompt));
+            record.turn_began(lead, "R1");
             for at in 2..=60 {
-                turns.keep(lead, "R1", at, answered(format!("{at}: used {value}.")));
+                let said = answered(format!("{at}: used {value}."));
+                record.keep(lead, "R1", at, turns::Masked::of(said));
             }
         });
         purlis_core::secrets::seen::remember(&value);

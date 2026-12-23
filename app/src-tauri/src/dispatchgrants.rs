@@ -3960,27 +3960,9 @@ struct ChatPoolGrant {
 impl PoolsHere {
     /// As they are now, for `held`'s open chats.
     fn of(held: &crate::planes::Held) -> Self {
-        let chats = held.chats();
-        let mut let_use: Vec<ChatPoolGrant> = Vec::new();
-        for one in held.runner_dispatches().chat_pools() {
-            // Closed, or a chat that runs again under a new number, which is listed there.
-            let Some(chat) = chats.recorded_chat(one.chat) else {
-                continue;
-            };
-            if let_use.iter().any(|listed| listed.id == one.grant) {
-                continue;
-            }
-            let_use.push(ChatPoolGrant {
-                id: one.grant,
-                chat: chats.shown_name(one.chat).unwrap_or(chat.name),
-                asking: chat.persona,
-                pool: one.pool,
-                gone: one.gone,
-            });
-        }
         Self {
             kept: purlis_core::machine::config_root().and_then(|config| pools_on(&config)),
-            chats: let_use,
+            chats: chat_pool_grants(held),
         }
     }
 
@@ -3990,6 +3972,29 @@ impl PoolsHere {
             .as_ref()
             .is_some_and(|kept| !kept.iter().any(|name| name == pool))
     }
+}
+
+/// The pools `held`'s open chats were let use. Reads no file.
+fn chat_pool_grants(held: &crate::planes::Held) -> Vec<ChatPoolGrant> {
+    let chats = held.chats();
+    let mut let_use: Vec<ChatPoolGrant> = Vec::new();
+    for one in held.runner_dispatches().chat_pools() {
+        // Closed, or a chat that runs again under a new number, which is listed there.
+        let Some(chat) = chats.recorded_chat(one.chat) else {
+            continue;
+        };
+        if let_use.iter().any(|listed| listed.id == one.grant) {
+            continue;
+        }
+        let_use.push(ChatPoolGrant {
+            id: one.grant,
+            chat: chats.shown_name(one.chat).unwrap_or(chat.name),
+            asking: chat.persona,
+            pool: one.pool,
+            gone: one.gone,
+        });
+    }
+    let_use
 }
 
 /// The names of the pools kept under `config`, of either kind; none where they do not read.
@@ -4393,8 +4398,11 @@ fn revoke(root: &Path, store: &Store, id: &str, audit: Audit<'_>) -> Result<(), 
 }
 
 /// **Revokes a chat's own grant for a pool** called `id` (#9694), one of `chats`: checked to be
-/// there, audited, then let go, so the chat's next dispatch to that pool asks again. None where
-/// `id` names no such grant, for [`revoke`] to take.
+/// there, audited, then let go, so the chat's next dispatch to that pool asks again. One whose
+/// chat closed since `chats` was read is refused, and nothing is recorded (#10286). One that goes
+/// while the audit is written is revoked all the same, as [`revoke`] answers for a chat's pair:
+/// the store's lock is not held while the event log writes. None where `id` names no such grant,
+/// for [`revoke`] to take.
 fn revoke_chat_pool(
     dispatches: &crate::runnerdispatches::RunnerDispatches,
     chats: &[ChatPoolGrant],
@@ -4405,7 +4413,10 @@ fn revoke_chat_pool(
         return None;
     }
     let gone = || "purlis did not revoke it: that grant is no longer there.".to_owned();
-    let Some(one) = chats.iter().find(|one| one.id == id) else {
+    let Some(one) = chats
+        .iter()
+        .find(|one| one.id == id && dispatches.has_kept(id))
+    else {
         return Some(Err(gone()));
     };
     let recorded = audit(
@@ -4418,12 +4429,8 @@ fn revoke_chat_pool(
             workspace: None,
         },
     );
-    Some(recorded.and_then(|()| {
-        if dispatches.forget_kept(id) {
-            Ok(())
-        } else {
-            Err(gone())
-        }
+    Some(recorded.map(|()| {
+        dispatches.forget_kept(id);
     }))
 }
 
@@ -4563,7 +4570,7 @@ pub(crate) fn revoking_grant(
         let audit = |number: Option<u32>, audited: &dispatchgrant::Audited<'_>| {
             held.hooks().record_dispatch_grant(root, number, audited)
         };
-        let chats = PoolsHere::of(&held).chats;
+        let chats = chat_pool_grants(&held);
         revoke_chat_pool(held.runner_dispatches(), &chats, &id, &audit)
             .unwrap_or_else(|| revoke(root, held.dispatch_grants(), &id, &audit))?;
         // A pool's grant is a rule in Rules I made too (#9922), whose Undo has nothing left.

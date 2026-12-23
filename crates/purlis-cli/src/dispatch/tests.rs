@@ -404,3 +404,28 @@ fn a_refusal_on_a_later_try_never_says_nothing_was_started() {
             .contains("nothing was started")
     );
 }
+
+/// #10297: only the app starts a question's clock, so a hook takes what it printed off disk
+/// itself only where no app will. A full app read nothing of the take, and will have room.
+#[test]
+fn a_take_is_left_to_an_app_that_is_full_or_slow_and_done_here_where_it_refuses_or_is_gone() {
+    use super::{Answer, is_the_app_s};
+    let no = |why: &str| {
+        Ok(Answer::No {
+            why: why.to_owned(),
+        })
+    };
+    let full = "the app is already serving as many connections as it serves at once (128), so \
+                this one was not read; try again in a moment";
+    assert!(
+        purlis_core::hookwire::turned_away(full),
+        "what a full app says"
+    );
+    let slow = Err(std::io::ErrorKind::TimedOut.into());
+
+    assert!(is_the_app_s(Some(Some(&no(full)))), "full");
+    assert!(is_the_app_s(Some(Some(&slow))), "slow");
+    assert!(is_the_app_s(None), "still being said");
+    assert!(!is_the_app_s(Some(Some(&no("not this chat's")))), "refused");
+    assert!(!is_the_app_s(Some(None)), "gone");
+}

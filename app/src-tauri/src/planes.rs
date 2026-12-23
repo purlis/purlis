@@ -3189,13 +3189,15 @@ impl Held {
             .unwrap_or(purlis_core::harness::hooked::Asker::Unread);
         // Whether the person refused it, read before it is answered and held no more: refusals
         // piling up are a loop, which pauses the chat (#6015).
-        let refused = self
+        let chosen = self
             .hooks
             .asks()
             .pending(std::time::Instant::now())
             .into_iter()
             .find(|raised| raised.id.to_string() == ask && raised.chat == session.to_string())
-            .and_then(|raised| raised.ask.options.into_iter().find(|one| one.id == option))
+            .and_then(|raised| raised.ask.options.into_iter().find(|one| one.id == option));
+        let refused = chosen
+            .as_ref()
             .map(|chosen| chosen.kind != purlis_core::harness::model::ChoiceKind::Allow);
         // **An ask that timed out** (#6007): its hook has gone, so the answer waits for the
         // chat's same request, and the chat is told on its next turn to make it again. The
@@ -3204,6 +3206,7 @@ impl Held {
             // An Allow of the harness's own ask resolves no block, late or not, so the block
             // count stands (Q263, Q280: `looping::allow_resolves`).
             let allowed = late.choice.kind == purlis_core::harness::model::ChoiceKind::Allow;
+            crate::turnfeed::ask_ended(self, session, ask, &late.choice.label);
             self.chats.tell_outcome(
                 session,
                 purlis_core::askoutcome::Outcome {
@@ -3216,6 +3219,9 @@ impl Held {
         }
         // The answer is in the chat's Chat log already, as the registry applied it, a late one
         // included ([`crate::hooks::Hooks::answer`], R-229).
+        if let Some(chosen) = &chosen {
+            crate::turnfeed::ask_ended(self, session, ask, &chosen.label);
+        }
         if let Some(refused) = refused {
             crate::pausing::answered(self, session, refused);
         }
@@ -4610,6 +4616,21 @@ impl crate::hostedasks::AsksHere for AsksOf {
         }
     }
 
+    fn show_a_phone(
+        &self,
+        watch: &purlis_session_protocol::phones::WatchForAPhone,
+        following: &std::sync::Arc<crate::phonescreens::Following>,
+        send: &mut dyn FnMut(purlis_session_protocol::phones::PhoneScreen) -> bool,
+    ) {
+        let terminal = crate::phonescreens::OfAChat {
+            held: self.0.clone(),
+            chat: watch.chat,
+            program: &watch.program,
+            run: &watch.run,
+        };
+        crate::phonescreens::follow(&terminal, following, send);
+    }
+
     fn mark_for_a_phone(
         &self,
         mark: &purlis_session_protocol::phones::MarkForAPhone,
@@ -5267,6 +5288,7 @@ impl Planes {
             move |asking| {
                 if let Some(held) = held.upgrade() {
                     held.chats.sessions().asks_moved();
+                    crate::turnfeed::asks_waiting(&held);
                 }
                 asks(asking);
             }
@@ -8389,6 +8411,7 @@ impl Showing {
     /// [`Self::move_into`] or [`Self::close_into`]. So a project another window holds is left
     /// out of what this one is recorded as holding.
     pub fn in_window(&self, window: &str, mut holding: Holding) {
+        holding.name_each_once();
         let mut showing = self.held();
         let elsewhere: Vec<PlaneId> = holding
             .planes
@@ -8431,7 +8454,9 @@ impl Showing {
     }
 
     /// The window holding `plane`, in front or behind — or none, when no window has said it
-    /// holds it yet (it is being opened, or the window holding it has not drawn it).
+    /// holds it yet (it is being opened, or the window holding it has not drawn it). At most one
+    /// does ([`Self::in_window`]), so the map's order decides nothing: of two windows that say
+    /// they hold it, the first to say so is its holder.
     pub fn holder(&self, plane: &PlaneId) -> Option<String> {
         self.held()
             .iter()
@@ -8562,6 +8587,20 @@ impl Showing {
 }
 
 impl Holding {
+    /// Leaves each project once, where it is first named, with the same one in front: one left
+    /// twice would stay behind when it is moved to another window, and both would hold it.
+    fn name_each_once(&mut self) {
+        let front = self.front().cloned();
+        let mut once: Vec<PlaneId> = Vec::new();
+        for plane in std::mem::take(&mut self.planes) {
+            if !once.contains(&plane) {
+                once.push(plane);
+            }
+        }
+        self.planes = once;
+        self.active = front.and_then(|front| self.planes.iter().position(|one| *one == front));
+    }
+
     /// Takes one project out, bringing the tab beside it forward when it was the one in front.
     fn take_out(&mut self, plane: &PlaneId) {
         let Some(at) = self.planes.iter().position(|held| held == plane) else {

@@ -60,8 +60,8 @@ enum Why {
     /// A test-only variable read by shipped code (`CHARTER_TEST_*`, the plane fence, the
     /// probes'): RN-11a moves them with the tests that set them (#1278).
     TestVariable,
-    /// A name a shipped artifact outside this code carries: the variable the plugin's hooks
-    /// file and the opencode shim read, the shim's own file and text, a bundled extension's
+    /// A name a shipped artifact outside this code carries: the session id the opencode
+    /// shim hands on, the shim's own file and text, a bundled extension's
     /// manifest file. It moves with that artifact: RN-8 (plugin, #1266), #1284.
     ArtifactContract,
 }
@@ -125,10 +125,9 @@ const STILL_SPELLED: &[(&str, usize, Why)] = &[
     ("crates/purlis-core/src/fence.rs", 1, Why::TestVariable),
     ("crates/session-protocol/src/bin/charter-session-peer.rs", 1, Why::TestVariable),
     // Names a shipped non-Rust artifact carries: RN-8 (#1266), #1284.
-    // The variable the plugin's hooks and the opencode shim read keeps its old name until 1.0
-    // (D-RN8-1), as the hook commands do (D-RN7-11).
+    // The opencode shim hands its commands the session id under both names. The variable that
+    // names the binary is purlis already (#10297).
     ("crates/purlis-core/src/opencode.rs", 2, Why::ArtifactContract),
-    ("crates/purlis-core/src/plugin.rs", 1, Why::ArtifactContract),
 ];
 
 /// Old names the name module still reads on purpose for a set time, by [`purlis_core::names`]

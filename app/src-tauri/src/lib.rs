@@ -234,6 +234,7 @@ mod pausing;
 mod personas;
 mod phonereads;
 mod phones;
+mod phonescreens;
 mod piecefiles;
 mod pin;
 mod pinproposals;
@@ -321,6 +322,7 @@ mod themegallery;
 mod themewatch;
 mod thismachine;
 mod todos;
+mod turnfeed;
 mod unicoderule;
 mod unstarted;
 mod updates;
@@ -5054,6 +5056,15 @@ pub fn run() {
                 let window = app.handle().clone();
                 purlis_core::runners::telling_of_sign_ins(Box::new(move || {
                     let _ = window.emit(dockerpools::POOL_SIGN_INS_WANTED, ());
+                }));
+            }
+            // A pool that gained its proof is offered no Finish setup in a Pools already open
+            // (#9952).
+            #[cfg(unix)]
+            {
+                let window = app.handle().clone();
+                purlis_core::poolsetup::telling_of_tried(Box::new(move || {
+                    let _ = window.emit(poolsetuptab::POOL_TRIED, ());
                 }));
             }
             // A finish leans on that lock, and is refused without it.

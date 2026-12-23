@@ -258,6 +258,7 @@ export function Phone({
             name={named(place.chat)}
             back={back}
             screen={home.screen}
+            history={home.history}
           />
         );
       case "settings":

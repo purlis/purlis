@@ -13060,6 +13060,14 @@ export type PoolSetupAction = {
 	url: string | null,
 };
 
+/**  **What Add a pool did** (#9952). */
+export type PoolSetupAdded = {
+	/**  The setup it replaced, where anything was chosen in one. */
+	left: PoolSetupLeft | null,
+	/**  Why the machine it was asked to start on was not kept. The new setup stands without it. */
+	unpicked: string | null,
+};
+
 /**  A CA, as Connect shows it to confirm (#6267). */
 export type PoolSetupCa = {
 	fingerprint: string,
@@ -13180,6 +13188,19 @@ export type PoolSetupForge = {
 export type PoolSetupKey = {
 	algorithm: string,
 	fingerprint: string,
+};
+
+/**
+ *  **The setup Add a pool replaced** (#9952): the pool it was on, which stays, or what was chosen
+ *  for one not made, which goes.
+ */
+export type PoolSetupLeft = {
+	/**  The pool it was on. None where it had made none, so nothing of it is kept. */
+	pool: string | null,
+	/**  The name typed for a pool not made. */
+	name: string | null,
+	/**  The kind chosen on Where: `docker`, `cluster` or `remote-docker`. */
+	kind: string | null,
 };
 
 /**  The machine of a pool on another machine, as Connect shows it (#6266). */

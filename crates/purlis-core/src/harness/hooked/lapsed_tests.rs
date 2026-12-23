@@ -299,3 +299,26 @@ fn a_chat_that_ended_keeps_neither_its_lapsed_asks_nor_its_waiting_answers() {
         .expect("raised");
     assert!(held.answered.try_recv().is_err());
 }
+
+#[test]
+fn an_ask_past_its_deadline_that_nothing_let_lapse_yet_is_not_over() {
+    let hooks = hooks();
+    let t0 = Instant::now();
+    let held = hooks
+        .raise("3", Source::ClaudeCode, &bash("npm test"), t0)
+        .expect("raised");
+    let id = held.raised.id;
+    let late = after_its_hook(t0);
+    assert!(
+        hooks.pending(late).is_empty() && hooks.lapsed(late).is_empty(),
+        "it is in neither list"
+    );
+    assert_eq!(hooks.not_over(late), std::slice::from_ref(&id));
+
+    hooks.lapse(&id, late);
+    assert_eq!(hooks.not_over(late), std::slice::from_ref(&id), "lapsed");
+    hooks
+        .answer_late("3", &id, "allow", window(), late)
+        .expect("it is answered");
+    assert!(hooks.not_over(late).is_empty(), "answered");
+}

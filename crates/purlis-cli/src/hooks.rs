@@ -605,7 +605,12 @@ fn attendance(hook: &Hook) -> purlis_core::dispatchunattended::Attendance {
         .payload
         .get("permission_mode")
         .and_then(serde_json::Value::as_str);
-    let asked = || crate::guard::attendance_of_this_chat(permission_mode);
+    let asked = || {
+        let mode = permission_mode.map(str::to_owned);
+        crate::hookwait::asked(move || crate::guard::attendance_of_this_chat(mode.as_deref()))
+            .answer()
+            .unwrap_or(Attendance::Unattended)
+    };
     let held = crate::session::chat_number().map(|_| &asked as &dyn Fn() -> Attendance);
     let harness = purlis_core::harness::Harness::of_chat(
         purlis_core::hookwire::chat_harness(hook.env).as_deref(),
@@ -623,6 +628,9 @@ fn attendance(hook: &Hook) -> purlis_core::dispatchunattended::Attendance {
 /// (SK-15c); and one line naming the files the operator changed since its last turn (ADR 0084
 /// §8).
 ///
+/// **Its asks of the app share one bounded wait** ([`crate::hookwait`], #10297): where the app is
+/// slow the turn is handed what is on disk, and nothing the app did not say in time.
+///
 /// Of the rest of the Python handler, the persona roster went with `routing:`, which is
 /// retired, and "control plane updated" is the window's to say, as a mark on the chat's tab
 /// (charter#369's ruling).
@@ -632,19 +640,10 @@ pub fn userpromptsubmit(payload: &str, now: Option<&str>) {
         if !hook.in_plane {
             return;
         }
-        let mut parts: Vec<String> = purlis_core::commitgate::nudge(hook, attendance(hook))
-            .into_iter()
-            .collect();
-        // What this chat's router points the prompt at (SK-15c): only where the chat's start
-        // armed it for a router that reads prompts, so no other chat's prompt leaves this hook.
-        if env(purlis_core::skills::PROMPT_ROUTER_ENV).as_deref() == Some("1")
-            && let Some(prompt) = hook
-                .payload
-                .get("prompt")
-                .and_then(serde_json::Value::as_str)
-        {
-            parts.extend(crate::dispatch::pointed(prompt));
-        }
+        // **The asks go in the order of what a turn can least do without** (#10297), not the order
+        // they are told in: they share one wait, and the last two first find the app by the
+        // process tree, which on a busy Mac can take all of it.
+        //
         // The app's number for this chat, which is what a report is left under. A chat the app
         // did not start has none, and nothing was left for it.
         let chat: Option<u32> = env(purlis_core::hookwire::CHAT_ENV).and_then(|id| id.parse().ok());
@@ -657,23 +656,36 @@ pub fn userpromptsubmit(payload: &str, now: Option<&str>) {
         // has changed since it was last told (#1450), by the app's own count of what it was
         // told.
         let person = chat.and_then(|_| crate::dispatch::from_the_person());
-        let working = crate::whereworking::update(hook.now);
-        // Read here and taken only once printed, below (#8411).
+        // Read here and taken only once printed, below (#8411). And what the chat that dispatched
+        // this one, or a task it dispatched, sent it (#1442): quoted as data, as a report is.
         let taken = chat.map(|chat| {
-            let reports =
-                crate::dispatch::handbacks(hook.root, purlis_core::handback::For::Chat(chat));
-            parts.extend(purlis_core::handback::context(&reports.handed, false));
-            // And what the chat that dispatched this one, or a task it dispatched, sent it
-            // (#1442): quoted as data, as a report is.
-            let messages = crate::dispatch::messages(hook.root, chat);
-            parts.extend(purlis_core::dispatchtalk::context(&messages.said));
-            (reports, messages)
+            (
+                crate::dispatch::handbacks(hook.root, purlis_core::handback::For::Chat(chat)),
+                crate::dispatch::messages(hook.root, chat),
+            )
         });
-        parts.extend(person.as_ref().map(|person| person.told.clone()));
-        parts.extend(working);
         // What the operator changed since this chat's last turn (ADR 0084 §8): context on a
         // turn it began anyway. The report made after this hook is what closes those edits.
-        parts.extend(chat.and_then(|_| crate::dispatch::human_edits()));
+        let edits = chat.and_then(|_| crate::dispatch::human_edits());
+        // What this chat's router points the prompt at (SK-15c): only where the chat's start
+        // armed it for a router that reads prompts, so no other chat's prompt leaves this hook.
+        let pointer = hook
+            .payload
+            .get("prompt")
+            .and_then(serde_json::Value::as_str)
+            .filter(|_| env(purlis_core::skills::PROMPT_ROUTER_ENV).as_deref() == Some("1"))
+            .and_then(crate::dispatch::pointed);
+        let nudge = purlis_core::commitgate::nudge(hook, attendance(hook));
+        let working = crate::whereworking::update(hook.now);
+
+        let mut parts: Vec<String> = nudge.into_iter().chain(pointer).collect();
+        if let Some((reports, messages)) = &taken {
+            parts.extend(purlis_core::handback::context(&reports.handed, false));
+            parts.extend(purlis_core::dispatchtalk::context(&messages.said));
+        }
+        parts.extend(person.as_ref().map(|person| person.told.clone()));
+        parts.extend(working);
+        parts.extend(edits);
         if !parts.is_empty() {
             say(&purlis_core::handback::emitted(
                 "UserPromptSubmit",
@@ -703,9 +715,10 @@ pub fn list(json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// How long a hook waits for the app to hold a draft of purlis's own failure: a scrub and one
-/// small write. The hook answers the harness nothing of it either way.
-const HOLDING_A_FAILURE_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long a hook waits, in all, for the app to hold a draft of purlis's own failure: a scrub
+/// and one small write. The hook answers the harness nothing of it either way.
+pub(crate) const HOLDING_A_FAILURE_TAKES_AT_MOST: std::time::Duration =
+    std::time::Duration::from_secs(3);
 
 /// **A failure of purlis's own in the call `word` heard come back, handed to the app** (#5697,
 /// spec #5683 layer 1): an internal-failure exit of a `purlis` command, or a purlis tool that
@@ -722,12 +735,14 @@ pub fn tell_the_app_what_failed(word: &str, payload: &str) {
     let Some(caught) = purlis_core::caught::of_hook(word, &data) else {
         return;
     };
-    let _ = crate::brokered::asked(
-        |chat| {
-            purlis_core::hookwire::Ask::ReportDraft(Box::new(
-                purlis_core::hookwire::ReportDraftAsk::caught(chat, caught),
-            ))
-        },
-        HOLDING_A_FAILURE_TAKES_AT_MOST,
-    );
+    let _ = crate::hookwait::bounded(HOLDING_A_FAILURE_TAKES_AT_MOST, move || {
+        let _ = crate::brokered::asked(
+            |chat| {
+                purlis_core::hookwire::Ask::ReportDraft(Box::new(
+                    purlis_core::hookwire::ReportDraftAsk::caught(chat, caught),
+                ))
+            },
+            HOLDING_A_FAILURE_TAKES_AT_MOST,
+        );
+    });
 }
