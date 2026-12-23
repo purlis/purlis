@@ -4294,6 +4294,26 @@ pub const A_TOOL_HOOK_TELLS_WITHIN: std::time::Duration = std::time::Duration::f
         + 2 * A_NOTICE_IS_SEEN_WITHIN.as_millis()) as u64,
 );
 
+/// The longest a chat's report can take a hook, with an app that has stopped reading
+/// ([`deliver_report`], and the spool it falls back to): all that a session's start and a prompt
+/// tell it (#10297).
+#[cfg(unix)]
+pub const A_REPORT_IS_DELIVERED_WITHIN: std::time::Duration = std::time::Duration::from_millis(
+    (A_NOTICE_TAKES_AT_MOST.as_millis() + spool::A_LINE_IS_SPOOLED_WITHIN.as_millis()) as u64,
+);
+
+/// The longest any other hook that is not a guard can spend telling an app that has stopped
+/// reading (#10297): what a tool hook does ([`A_TOOL_HOOK_TELLS_WITHIN`]), then what the call put
+/// out, a piece of the chat's own work and each sandbox block of the call
+/// ([`crate::sandboxblock::AT_MOST_PER_RESULT`]), each a line nothing records. A turn's end tells
+/// it less.
+#[cfg(unix)]
+pub const A_REPORTING_HOOK_TELLS_WITHIN: std::time::Duration = std::time::Duration::from_millis(
+    (A_TOOL_HOOK_TELLS_WITHIN.as_millis()
+        + (2 + crate::sandboxblock::AT_MOST_PER_RESULT as u128)
+            * A_NOTICE_IS_SEEN_WITHIN.as_millis()) as u64,
+);
+
 /// One conversation with the app: lines written, and each answered on the same connection.
 ///
 /// **The same connection is the point.** A ticket is bound to the connection it was minted
@@ -4315,7 +4335,7 @@ const A_FULL_APP_IS_WAITED_FOR: std::time::Duration = std::time::Duration::from_
 /// Whether `why` is what [`turn_away`] says: the app is full, and **read nothing** of the
 /// connection, so what was sent on it can be sent again.
 #[cfg(unix)]
-fn turned_away(why: &str) -> bool {
+pub fn turned_away(why: &str) -> bool {
     [Busy::Peer, Busy::Channel]
         .iter()
         .any(|busy| why == busy.to_string())

@@ -127,7 +127,7 @@ fn the_claude_code_adapter_arms_a_chat_with_the_bundled_plugin_for_that_chat_alo
     assert!(args.contains(&"--settings".to_owned()), "{args:?}");
     assert_eq!(
         env,
-        [("CHARTER_HOOK_BINARY".to_owned(), "/bin/charter".to_owned())]
+        [("PURLIS_HOOK_BINARY".to_owned(), "/bin/charter".to_owned())]
     );
     assert!(cannot_report.is_empty());
 }

@@ -49,6 +49,7 @@ mod gradelink;
 mod guard;
 mod handoff;
 mod hooks;
+mod hookwait;
 mod internal;
 #[cfg(unix)]
 mod listen;
@@ -2483,9 +2484,9 @@ const SAYS_ITS_GITS_GROUP_ENV: &str = "PURLIS_TEST_SAYS_ITS_GITS_GROUP";
 /// the whole report.
 ///
 /// This exists only against a harness that opens the hook's stdin and never writes, which
-/// would otherwise hang the turn for good. Two seconds is well under the plugin's own 5 s
-/// hook timeout, so the harness's deadline is still the one that fires first, and no ordinary
-/// payload can reach this one.
+/// would otherwise hang the turn for good. Two seconds is well under the hook's own
+/// timeout (`hookwait` holds the sum of a hook's waits under it), and no ordinary payload can
+/// reach it.
 ///
 /// A reporting hook only. A `PreToolUse` hook reads its payload inside its budget, and one that
 /// does not arrive in time is a refusal, never an empty payload (#928).

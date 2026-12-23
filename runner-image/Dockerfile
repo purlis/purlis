@@ -88,7 +88,7 @@ COPY plugin /usr/local/lib/purlis/plugin
 # The runner contract this build's purlis keeps (#10066): a desktop keeps its pool's runner across
 # an update while this says what the desktop's build says (`purlis_core::runnerimage::contract`,
 # a test holds the two together). An image built on this one keeps it.
-LABEL dev.purlis.runner-contract="session-1.link-1.runner-1"
+LABEL dev.purlis.runner-contract="session-1.link-1.runner-2"
 
 USER 10001:10001
 ENV HOME=/home/purlis

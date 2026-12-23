@@ -46,7 +46,7 @@ async function plugin(answer) {
       };
     },
   };
-  process.env.CHARTER_HOOK_BINARY = "/bin/purlis";
+  process.env.PURLIS_HOOK_BINARY = "/bin/purlis";
   // A fresh copy each time: the plugin takes `Bun.spawn` and the binary when it loads.
   const { PurlisPlugin } = await import(`${SHIM.href}?${Math.random()}`);
   const hooks = await PurlisPlugin({ directory: "/work", client: {} }, {});

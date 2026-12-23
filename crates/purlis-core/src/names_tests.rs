@@ -393,8 +393,8 @@ fn every_old_name_an_entry_holds_is_pinned_by_the_test_above() {
 #[test]
 fn every_variable_the_product_sets_is_written_under_the_purlis_prefix() {
     // RN-2d (V93k): the product writes `PURLIS_<X>` and reads `CHARTER_<X>` only as the
-    // fallback ([`crate::envvar`]). The plugin's hook text keeps its one old name until 1.0
-    // (D-RN8-1, beside D-RN7-11's hook commands); a chat is given both names, so either reads.
+    // fallback ([`crate::envvar`]). The plugin's hook text names the purlis one too (#10297);
+    // a chat is given both names, so a plugin it loaded before an update still reads its old one.
     for written in [
         crate::hookwire::SOCKET_ENV,
         crate::hookwire::CHAT_ENV,
@@ -416,16 +416,19 @@ fn every_variable_the_product_sets_is_written_under_the_purlis_prefix() {
         crate::shellguard::USER_ZDOTDIR_ENV,
         crate::shellguard::SHELL_TAB_ENV,
         crate::glstate::NO_BACKGROUND_CHECKS,
+        crate::plugin::BINARY_ENV,
     ] {
         assert!(written.starts_with(ENV_PREFIX.write), "{written}");
     }
+}
+
+#[test]
+fn a_chat_is_handed_the_hook_binary_under_the_name_an_older_plugin_reads() {
+    let handed = crate::envvar::twinned(vec![(crate::plugin::BINARY_ENV.into(), "/purlis".into())]);
+    let names: Vec<_> = handed.iter().map(|(name, _)| name.to_str()).collect();
     assert_eq!(
-        Some(crate::plugin::BINARY_ENV),
-        ENV_PREFIX
-            .reads
-            .first()
-            .map(|old| format!("{old}HOOK_BINARY"))
-            .as_deref()
+        names,
+        [Some("PURLIS_HOOK_BINARY"), Some("CHARTER_HOOK_BINARY")]
     );
 }
 
