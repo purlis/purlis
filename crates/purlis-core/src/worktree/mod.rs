@@ -1618,6 +1618,17 @@ pub fn has_branch(plane: &Path, ws: &str, repo: &str, branch: &str) -> Result<bo
     Ok(fresh::commit_of(&clone, &name::as_ref(branch))?.is_some())
 }
 
+/// Deletes `repo`'s own branch `branch` where it is still at the very commit its remote-tracking
+/// branch has, so that nothing is lost with it (#10313); whether it went.
+pub fn drop_the_remotes_copy(plane: &Path, ws: &str, repo: &str, branch: &str) -> bool {
+    let theirs = || {
+        let clone = clone_dir(plane, ws, repo).ok()?;
+        let tracking = fresh::followed(&clone, branch).ok()??;
+        fresh::commit_of(&clone, &tracking).ok()?
+    };
+    theirs().is_some_and(|tip| standing::drop_at(plane, ws, repo, branch, &tip))
+}
+
 /// A piece, removed.
 #[derive(Debug, Clone)]
 pub struct Removed {

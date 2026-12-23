@@ -1095,6 +1095,11 @@ pub fn cut(
                 .map_err(Refused::Cut)?;
             let on = ("origin", branch.as_str());
             return chatpiece::cut_on(root, ws, name, &piece, on, &base.branch, &judged)
+                .map(|mut cut| {
+                    cut.notes
+                        .extend(base.notes.into_iter().map(worktree::Note::Fresh));
+                    cut
+                })
                 .map_err(refused);
         }
         chatpiece::cut_based(root, ws, name, &piece, &base.branch, &judged)
@@ -1217,8 +1222,9 @@ pub fn told_on_a_branch(repo: &str, branch: &str, sandboxed: bool) -> String {
         format!(
             "This chat is sandboxed, so `git add` and `git commit` are refused here: commit with \
              `{COMMITS_WITH} -m \"<message>\" --all` (or paths in place of `--all`; a new file \
-             must be named). `{UPDATES_WITH}` brings the branch up to its base (`--merge` to \
-             keep its commits as they are) and `{PUSHES_WITH}` pushes it"
+             must be named). `{UPDATES_WITH} --merge` fetches the branch it is based on and \
+             merges that in, rewriting nothing; before it, that branch may not be here. \
+             `{PUSHES_WITH}` pushes it"
         )
     } else {
         "Commit your work on it".to_owned()
@@ -1303,11 +1309,10 @@ pub fn said_to_the_asker(ground: &Ground, cut: Option<&Cut>, sandboxed: bool) ->
             } else {
                 format!("Nothing is merged for it: its report names the branch, and {MERGED_BY}")
             };
-            // purlis names the branch it cuts for the folder, so another name was there already.
-            let cut_from = if cut.branch == cut.piece {
-                format!("cut from {from}")
-            } else {
+            let cut_from = if cut.was.there_before() {
                 "which was there already".to_owned()
+            } else {
+                format!("cut from {from}")
             };
             format!(
                 "in a worktree of its own, on the branch `{}` in {}, {cut_from}. {leaves}",
@@ -1389,9 +1394,10 @@ impl Tree {
     /// joined into a path.
     ///
     /// **And only the worktree purlis cut for that dispatch.** Its folder's name ends with the
-    /// end of the record's own id and its branch is that name ([`piece_name`]), so a record
-    /// that names another branch folder of the clone, a writing chat's or one cut by hand, is
-    /// no tree purlis looks at or offers to discard.
+    /// end of the record's own id and its branch is that name ([`piece_name`]), or is one the
+    /// record says was there before the task, which named it (#10313). So a record that names
+    /// another branch folder of the clone, a writing chat's or one cut by hand, is no tree purlis
+    /// looks at or offers to discard.
     pub fn of(record: &Record) -> Option<Self> {
         let tree = record.place.worktree.as_ref()?;
         let workspace = record.place.workspace.as_deref()?;
@@ -1399,7 +1405,13 @@ impl Tree {
             && crate::contain::repo_name_ok(&tree.repo)
             && name::piece_name_ok(&tree.piece)
             && tree.piece.ends_with(&format!("-{}", id_tail(&record.id)))
-            && tree.branch.as_deref() == Some(tree.piece.as_str());
+            && tree.branch.as_deref().is_some_and(|branch| {
+                if tree.there_before {
+                    name::branch_name_ok(branch).is_ok()
+                } else {
+                    branch == tree.piece
+                }
+            });
         named.then(|| Self {
             workspace: workspace.to_owned(),
             repo: tree.repo.clone(),
@@ -2440,7 +2452,8 @@ pub enum Discarded {
 /// finds it merged ([`standing::drop_if_merged`]), or where it landed by its files, as a squash
 /// merge leaves it ([`standing::drop_carried`], ADR 0110); one that holds work stays, an
 /// ordinary branch of the repo. Commits made in the folder on no branch at all are the one thing a
-/// discard does lose, and [`at_risk`] names them.
+/// discard does lose, and [`at_risk`] names them. A branch that was there before the task stays,
+/// merged or not (#10313).
 pub fn discard(root: &Path, tree: &Tree, isolation: &git::Isolated) -> Result<Discarded, NotDone> {
     discard_as_shown(root, tree, isolation, |_, _| true)
 }
@@ -2486,7 +2499,8 @@ pub fn discard_as_shown(
         worktree::remove(root, &tree.workspace, &tree.repo, &tree.piece, true, false)
             .map_err(|refusal| NotDone::Git(refusal.in_window()))
             .map(|_| {
-                let gone = tree.branch.as_deref().is_some_and(|branch| {
+                let its_own = tree.branch.as_deref().filter(|_| !tree.there_before);
+                let gone = its_own.is_some_and(|branch| {
                     standing::drop_if_merged(root, &tree.workspace, &tree.repo, branch)
                         || (carried
                             && tip.as_deref().is_some_and(|tip| {
@@ -2725,7 +2739,11 @@ pub fn branch_left(
     let clone = crate::repofolder::folder(root, &tree.workspace, &tree.repo)
         .map_err(|refused| NotDone::Repo(refused.to_string()))?;
     crate::gitbroker::in_a_checked_clone(root, &tree.workspace, &tree.repo, isolation, || {
-        left_in(&clone, branch)
+        let left = left_in(&clone, branch)?;
+        Ok(left.map(|left| BranchLeft {
+            deletable: left.deletable && !tree.there_before,
+            ..left
+        }))
     })
     .map_err(NotDone::Repo)?
 }
@@ -2747,6 +2765,9 @@ pub fn delete_left_branch(
     isolation: &git::Isolated,
 ) -> Result<(), NotDeleted> {
     let branch = tree.branch.as_deref().ok_or(NotDeleted::Gone)?;
+    if tree.there_before {
+        return Err(NotDeleted::NotCut);
+    }
     if tree.there(root) {
         return Err(NotDeleted::FolderThere);
     }
@@ -2909,8 +2930,11 @@ fn read_for_merge(root: &Path, tree: &Tree, folder: &Path) -> Result<MergeAsk, N
     })
 }
 
-/// The folder of `tree`, where it is there.
+/// The folder of `tree`, where it is there and its branch is purlis's to merge.
 fn folder_there(root: &Path, tree: &Tree) -> Result<PathBuf, NotMerged> {
+    if tree.there_before {
+        return Err(NotMerged::NotCut);
+    }
     tree.folder(root)
         .filter(|folder| folder.symlink_metadata().is_ok())
         .ok_or(NotMerged::Gone)
@@ -3000,7 +3024,8 @@ pub enum Tidied {
 ///   its own `config.worktree`, a commit only its HEAD's reflog holds. git deletes them with
 ///   the folder, and nothing else counts them.
 ///
-/// A folder on its base goes with its branch where `git branch -d` deletes it. Any other goes
+/// A folder on its base goes with its branch where `git branch -d` deletes it, unless the branch
+/// was there before the task (#10313). Any other goes
 /// and its branch stays: git does not find it merged, and `purlis worktree prune` deletes it
 /// later where that loses nothing. Its task's end and the chats that hold it are the caller's
 /// to read ([`tidy_recorded`], [`tidy_all`]).
@@ -3102,7 +3127,7 @@ fn tidy_linked_why(
         if own_kept {
             return Err(vec![Kept::OwnGitState]);
         }
-        let removed = if commits.git_sees_it_safe() {
+        let removed = if commits.git_sees_it_safe() && !tree.there_before {
             worktree::remove(root, ws, repo, piece, false, true)
         } else {
             worktree::remove_keeping_branch(root, ws, repo, piece)

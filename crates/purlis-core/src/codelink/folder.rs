@@ -81,6 +81,18 @@ pub fn stand(root: &Path, workspace: &str, folder: &BranchFolder) -> Result<Path
             if std::fs::symlink_metadata(&path).is_ok() {
                 return its_own(root, workspace, folder, &path);
             }
+            // An earlier task's folder may hold work nothing has fetched, so it is left as it is.
+            if let Some(tree) = worktree::fresh::checked_out_in(&clone, &folder.branch)
+                .map_err(|why| why.in_window())?
+            {
+                return Err(format!(
+                    "an earlier task's folder on the runner, {}, still has the branch {} checked \
+                     out, and git checks a branch out in one folder at a time, so no chat was \
+                     started. Start it on this computer instead",
+                    tree.display(),
+                    folder.branch
+                ));
+            }
             worktree::readd(
                 root,
                 workspace,

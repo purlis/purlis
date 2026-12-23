@@ -550,8 +550,17 @@ pub fn fetch_named(
     let _one_at_a_time = lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    fetch_branch(root, clone, remote, branch, hosts)
-        .map_err(|why| format!("purlis could not fetch {remote}/{branch} ({why})"))
+    fetch_branch(root, clone, remote, branch, hosts).map_err(|why| {
+        // git's words, which its C locale keeps in English.
+        if why.contains("couldn't find remote ref") {
+            format!(
+                "purlis could not fetch {remote}/{branch}: {remote} has no branch {branch}. Check \
+                 its name, or push it first"
+            )
+        } else {
+            format!("purlis could not fetch {remote}/{branch} ({why})")
+        }
+    })
 }
 
 /// Fetches branch `branch` of remote `remote` into its remote-tracking branch, bounded by

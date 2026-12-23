@@ -58,6 +58,25 @@ impl BranchWas {
     fn goes_back(self) -> bool {
         self != Self::InTheClone
     }
+
+    /// Whether nothing of the branch `branch` that the cut made is left, its folder `removed`.
+    /// The clone's copy of the remote's is not merged into its base, so git's safe delete keeps
+    /// it: it goes here, where it still is the remote's commit.
+    fn went(
+        self,
+        plane: &Path,
+        ws: &str,
+        repo: &str,
+        branch: &str,
+        removed: &worktree::Removed,
+    ) -> bool {
+        removed.branch_deleted
+            || match self {
+                Self::Cut => false,
+                Self::OnTheRemote => worktree::drop_the_remotes_copy(plane, ws, repo, branch),
+                Self::InTheClone => true,
+            }
+    }
 }
 
 /// A branch charter cut for a chat: where it is, and what git calls it.
@@ -225,6 +244,7 @@ pub fn cut_based(
         ws,
         repo,
         piece,
+        BranchWas::Cut,
         worktree::add_based(plane, ws, repo, piece, None, base, Some(vet)).map(|(added, up)| {
             fresh = Some(up);
             added
@@ -252,7 +272,7 @@ pub fn cut_on(
         BranchWas::OnTheRemote
     };
     let added = worktree::add_on(plane, ws, repo, piece, on, base, vet);
-    taken_back_unless_recorded(plane, ws, repo, piece, added).map(|cut| Cut { was, ..cut })
+    taken_back_unless_recorded(plane, ws, repo, piece, was, added)
 }
 
 fn cut_as(
@@ -268,17 +288,19 @@ fn cut_as(
         ws,
         repo,
         piece,
+        BranchWas::Cut,
         worktree::add_vetted(plane, ws, repo, piece, None, from, vet),
     )
 }
 
 /// What git's cut became: the [`Cut`], or the refusal, with a cut whose base could not be
-/// recorded taken back.
+/// recorded taken back, its branch with it unless the clone had that before (`was`).
 fn taken_back_unless_recorded(
     plane: &Path,
     ws: &str,
     repo: &str,
     piece: &str,
+    was: BranchWas,
     added: Result<worktree::Added, Refusal>,
 ) -> Result<Cut, Refusal> {
     match added {
@@ -292,14 +314,14 @@ fn taken_back_unless_recorded(
             branch: added.branch,
             base: added.base,
             notes: added.warnings,
-            was: BranchWas::Cut,
+            was,
         }),
         // git made the folder and the branch, and only the record of where it came from is
         // missing (GL-1 review S1). Nothing has used it, so it goes back rather than being
         // left for the operator to find; the refusal still says what happened.
         Err(Refusal::BaseNotRecorded { branch, why } | Refusal::BranchNotNoted { branch, why }) => {
             let kept = match worktree::remove(plane, ws, repo, piece, false, true) {
-                Ok(removed) if removed.branch_deleted => None,
+                Ok(removed) if was.went(plane, ws, repo, &branch, &removed) => None,
                 Ok(_) => Some("git kept the branch".to_string()),
                 Err(refusal) => Some(refusal.in_window()),
             };
@@ -377,7 +399,7 @@ pub fn undo(plane: &Path, cut: &Cut) -> Result<Undone, Refusal> {
         }
         other => other,
     }?;
-    Ok(if removed.branch_deleted || !cut.was.goes_back() {
+    Ok(if cut.was.went(plane, ws, repo, &cut.branch, &removed) {
         Undone::Gone
     } else {
         Undone::BranchKept

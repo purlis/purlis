@@ -2705,8 +2705,14 @@ fn a_branch_that_was_there_outlives_its_task_s_discard_and_is_not_merged_here() 
 fn a_cut_whose_base_is_not_recorded_leaves_a_branch_the_clone_had() {
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
-    let repo = with_a_pull_requests_branch(&f, "pr");
+    with_a_remote_that_moved_on(&f);
+    // The default holds all of it, so git's safe delete would take it.
+    support::git(&f.clone, &["push", "-q", "origin", "main:refs/heads/pr"]);
     support::git(&f.clone, &["branch", "-q", "--no-track", "pr", "main"]);
+    let repo = Repo {
+        on: Some("pr".to_owned()),
+        ..asked_from(&f, &f.workspace())
+    };
     // git cannot write the clone's config, where the base goes.
     let lock = f.clone.join(".git/config.lock");
     std::fs::write(&lock, "").unwrap();
