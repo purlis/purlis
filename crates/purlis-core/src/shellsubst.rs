@@ -16,7 +16,7 @@
 //! and never with how deep the substitutions nest or how many are left open.
 
 use crate::guardcaps;
-use crate::shellseg;
+use crate::shellseg::{self, HashReading};
 use crate::shellwrap::is_string_shell;
 
 /// What [`every_substitution`] read: the text of every command substitution a shell runs, at
@@ -171,7 +171,7 @@ pub(crate) fn scan(text: &str, heredocs: bool) -> Option<Scan> {
         return None;
     }
     let chars: Vec<char> = text.chars().collect();
-    let found = closes(&chars);
+    let found = closes(&chars, Takes::now());
     Some(Scan { chars, found })
 }
 
@@ -477,6 +477,12 @@ struct Closes {
     /// word's end: a `)` the word goes on past, an escaped character, or a blank or an operator
     /// in a pattern's parentheses ([`Hashes`]).
     hashes_in_words: Vec<usize>,
+    /// Where each `#` in doubt stands ([`Certain`]), in order: one that looks like a comment's
+    /// and is not one for certain, whatever this pass took it for.
+    doubts: Vec<usize>,
+    /// Whether a comment stands where bash 3.2 may read a quote or a `)` in it as one: after a
+    /// substitution whose end it finds elsewhere ([`moves_an_old_bash`]).
+    moved_in_an_old_bash: bool,
     /// The first `#` read as text for the pattern's parentheses it stands in alone, on a line
     /// that then never ends: a quote, a substitution or a parenthesis is open at the text's end.
     misread: Option<usize>,
@@ -501,21 +507,59 @@ pub(crate) const BEFORE_COMMENT: &str = " \t\n;|&()<>";
 /// open and it is not plainly something else: every plain `(` in a `[[ … ]]`, an `=(` that makes
 /// no array (only one right after a name standing where a command starts does), a `<(` or `>(`
 /// whose `<` or `>` does not start its word unescaped, and a `( )` after no name standing so
-/// (#9806). Taking a group for a pattern's only adds a reading, and the second reading keeps the
-/// old one. bash and zsh part on an array's and a pattern's: each is taken
-/// for word text here, and [`shellseg::on_either_hash_reading`] judges the line again with the
-/// `#` as a comment.
+/// (#9806). bash and zsh part on an array's and a pattern's: each is taken for word text here.
+///
+/// **That is a best reading, and no guard rests on it** (#9844). Whether a `(` holds a pattern
+/// turns on what the shell's parser stands in, which this pass only guesses at, and each guess
+/// that was wrong hid a command. So a `#` counts as a comment for certain only where
+/// [`Certain`] says it is one whatever that state is, and every other is in doubt:
+/// [`shellseg::on_either_hash_reading`] judges the line again with each one in doubt as a
+/// comment, and once more with each as text. A wrong guess then adds a reading, and hides
+/// nothing.
 #[derive(Debug, Default)]
 pub(crate) struct Hashes {
     in_words: std::collections::HashSet<usize>,
+    /// Each backtick's body, from its first character to the backtick that closes it, in order:
+    /// a comment in one ends there (#10224).
+    ticks: Vec<(usize, usize)>,
 }
 
 impl Hashes {
     /// The rule for `chars`. Costs a search for a `#` in a text that has none in doubt.
     pub(crate) fn of(chars: &[char]) -> Self {
+        if !chars.contains(&'#') {
+            return Self::default();
+        }
+        let mut ticks = if chars.contains(&'`') {
+            ticks(chars)
+        } else {
+            Vec::new()
+        };
+        if !shellseg::hashes_read_as_text() {
+            // As before on the readings before that one, and it is asked for.
+            if ticks
+                .iter()
+                .any(|&(from, to)| chars[from..to].contains(&'#'))
+            {
+                shellseg::met_a_hash_that_reads_otherwise_as_text();
+            }
+            ticks.clear();
+        }
         Self {
             in_words: Self::read(chars, 0),
+            ticks,
         }
+    }
+
+    /// Where the comment that begins at `k` ends: at its line's end, or at the backtick that
+    /// closes the substitution it stands in, if that comes first (#10224), which the reading that
+    /// takes a `#` in doubt for text knows, and the ones before it do not.
+    pub(crate) fn comment_end(&self, chars: &[char], k: usize) -> usize {
+        let next = self.ticks.partition_point(|&(_, to)| to <= k);
+        let in_ticks = self.ticks.get(next).is_some_and(|&(from, _)| from <= k);
+        (k..chars.len())
+            .find(|&j| chars[j] == '\n' || (in_ticks && chars[j] == '`'))
+            .unwrap_or(chars.len())
     }
 
     /// Each `#` of `chars` that may go on with a word though it looks as if a word begins at it:
@@ -545,22 +589,43 @@ impl Hashes {
     /// then stands before it.
     pub(crate) fn makes_data_of(foreign: &str) -> bool {
         let data = foreign.contains('#')
-            && !shellseg::hashes_read_as_before()
+            && shellseg::hash_reading() != HashReading::AsBefore
             && (foreign.contains("`#")
                 || !Self::in_doubt(&foreign.chars().collect::<Vec<_>>()).is_empty());
         if data {
-            shellseg::met_a_hash_in_a_word();
+            shellseg::met_a_hash_in_doubt();
         }
         data
     }
 
     /// [`Hashes::of`] for a text that stands in `depth` heredocs' bodies.
     fn read(chars: &[char], depth: usize) -> std::collections::HashSet<usize> {
-        let in_doubt = Self::in_doubt(chars);
-        if in_doubt.is_empty() || shellseg::hashes_read_as_before() {
+        let reading = shellseg::hash_reading();
+        if reading == HashReading::AsBefore {
             return std::collections::HashSet::new();
         }
-        let found = closes(chars);
+        let in_doubt = Self::in_doubt(chars);
+        let moved = reading == HashReading::NoComment || moves_hashes(chars);
+        if moved {
+            shellseg::met_a_text_that_moves_hashes();
+        }
+        // What puts a `#` in doubt is a bracket, an escape, a `$$'…'` or a heredoc before it.
+        if in_doubt.is_empty() && !moved && !chars.iter().any(|c| "()[{\\<'".contains(*c)) {
+            return std::collections::HashSet::new();
+        }
+        let moved = moved && chars.contains(&'#');
+        let found = closes_where(chars, Takes::now(), moved);
+        if reading == HashReading::AsPlaced && chars.contains(&'#') {
+            let as_text = closes_where(chars, Takes::Text, moved);
+            if as_text.comments != found.comments
+                || as_text.hashes_in_words != found.hashes_in_words
+            {
+                shellseg::met_a_hash_that_reads_otherwise_as_text();
+            }
+        }
+        if in_doubt.is_empty() && reading == HashReading::AsPlaced {
+            return std::collections::HashSet::new();
+        }
         let scripts = if depth < guardcaps::MAX_NESTING && names_a_shell(chars, &found.bodies) {
             found.bodies
         } else {
@@ -590,7 +655,7 @@ impl Hashes {
     pub(crate) fn in_a_word(&self, k: usize) -> bool {
         let in_a_word = self.in_words.contains(&k);
         if in_a_word {
-            shellseg::met_a_hash_in_a_word();
+            shellseg::met_a_hash_in_doubt();
         }
         in_a_word
     }
@@ -599,6 +664,181 @@ impl Hashes {
     pub(crate) fn begins_a_comment(&self, chars: &[char], k: usize) -> bool {
         (k == 0 || BEFORE_COMMENT.contains(chars[k - 1])) && !self.in_a_word(k)
     }
+}
+
+/// Each `#` of `text` in doubt ([`Certain`]), in order, on the reading that takes each for text.
+/// On the ones before it there are none, and that reading is asked for.
+pub(crate) fn hashes_in_doubt(text: &str) -> Vec<usize> {
+    if !text.contains('#') || shellseg::hash_reading() == HashReading::AsBefore {
+        return Vec::new();
+    }
+    let doubts = closes(&text.chars().collect::<Vec<_>>(), Takes::Text).doubts;
+    if !doubts.is_empty() && !shellseg::hashes_read_as_text() {
+        shellseg::met_a_hash_that_reads_otherwise_as_text();
+        return Vec::new();
+    }
+    doubts
+}
+
+/// **Whether no reading of `text` may be the shell's**, for the `#`s in it: one in doubt may
+/// change what a later one is ([`one_may_move_another`]), or where bash 3.2 ends a substitution
+/// ([`moves_an_old_bash`]).
+///
+/// Asked only of a text a shell reads whole: the command, and each text it hands a shell
+/// ([`crate::guardcaps::meets_hashes_no_reading_settles`]). A part a guard cuts out of one, or a
+/// script in another language, has quotes and `#`s that stand as no shell reads them.
+///
+/// Answered on the reading that takes each `#` in doubt for text, which the ones before it ask
+/// for: on those a script in another language still reads as one a shell is handed.
+pub(crate) fn hashes_no_reading_settles(text: &str) -> bool {
+    if !text.contains('#') {
+        return false;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let unsettled = unsettled(&chars, 0);
+    if !shellseg::hashes_read_as_text() {
+        if unsettled {
+            shellseg::met_a_hash_that_reads_otherwise_as_text();
+        }
+        // And whether that reading is one where no `#` is a comment for certain.
+        let _ = Hashes::of(&chars);
+        return false;
+    }
+    unsettled
+}
+
+/// [`hashes_no_reading_settles`], for a text that stands in `depth` backticks' bodies. Each
+/// backtick's body is a text of its own, which its shell reads with the escapes taken off.
+fn unsettled(chars: &[char], depth: usize) -> bool {
+    if !chars.contains(&'#') {
+        return false;
+    }
+    if depth > guardcaps::MAX_NESTING {
+        return true;
+    }
+    let moved = shellseg::hash_reading() == HashReading::NoComment || moves_hashes(chars);
+    let found = closes_where(chars, Takes::Text, moved);
+    found.moved_in_an_old_bash
+        || one_may_move_another(chars, &found.doubts)
+        || one_may_move_another(chars, &closes_where(chars, Takes::Comment, moved).doubts)
+        || found.all.iter().any(|(from, opened)| {
+            let Opened::Tick { quoted } = *opened else {
+                return false;
+            };
+            let to = found.closes.get(from).copied().unwrap_or(chars.len());
+            let body: Vec<char> = untick(&chars[(*from).min(to)..to], quoted)
+                .chars()
+                .collect();
+            // One in doubt here may hide what follows the body too: where it is text, what
+            // stands after it opens something, and where it is a comment, nothing. The readings
+            // that take it for a comment do not know where one in a backtick ends.
+            closes(&body, Takes::Text)
+                .doubts
+                .first()
+                .is_some_and(|&k| body[k..].iter().any(|c| "'\"()\\`".contains(*c)))
+                || unsettled(&body, depth + 1)
+        })
+}
+
+/// Each backtick's body in `chars`, as [`Hashes::ticks`] keeps them: what [`shellseg::unbacktick`]
+/// writes as a `$( … )`.
+fn ticks(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut open = None;
+    for k in 0..chars.len() {
+        if chars[k] == '`' && (k == 0 || chars[k - 1] != '\\') {
+            match open.take() {
+                Some(from) => out.push((from, k)),
+                None => open = Some(k + 1),
+            }
+        }
+    }
+    out
+}
+
+/// Whether the text may change what a `#` is, or what stands around one, to a shell that reads
+/// it: `histchars`, which names zsh's comment character, the option by which an interactive shell
+/// knows comments, a shell started as an interactive one, or an alias's definition, whose text is
+/// read in the middle of the line that names it. Quotes, escapes, case and `_` are passed over,
+/// as the shells pass over them in an option's name.
+fn moves_hashes(chars: &[char]) -> bool {
+    let text: String = chars
+        .iter()
+        .filter(|c| !"_'\"\\".contains(**c))
+        .map(char::to_ascii_lowercase)
+        .collect();
+    if [
+        "histchars",
+        "interactivecomments",
+        "aliases[",
+        "aliases=",
+        "aliases+=",
+    ]
+    .iter()
+    .any(|name| text.contains(name))
+    {
+        return true;
+    }
+    text.lines().any(|line| {
+        let mut words = line.split(|c: char| c.is_whitespace() || ";&|()<>`{}".contains(c));
+        while let Some(word) = words.next() {
+            if word == "alias" && words.clone().any(|w| w.contains('=')) {
+                return true;
+            }
+            if !is_string_shell(word.rsplit('/').next().unwrap_or(word)) {
+                continue;
+            }
+            // Its own options, before any script it is handed.
+            let mut option = false;
+            for flag in words.clone() {
+                let named = std::mem::take(&mut option);
+                if named && flag == "interactive" {
+                    return true;
+                }
+                if !named && !flag.starts_with(['-', '+']) {
+                    break;
+                }
+                if !named && !flag.starts_with("--") && flag.contains('i') {
+                    return true;
+                }
+                option = !named && flag.ends_with('o');
+            }
+        }
+        false
+    })
+}
+
+/// Whether one of `doubts`, the `#`s in doubt of `chars`, may change what a later one is: what
+/// follows it on its line opens or closes something if it is text, and nothing if it is a
+/// comment. The shell may then take one for text and another for a comment, which neither
+/// reading does, so such a text is one nobody can read.
+fn one_may_move_another(chars: &[char], doubts: &[usize]) -> bool {
+    let Some((_, earlier)) = doubts.split_last() else {
+        return false;
+    };
+    let mut read_to = 0;
+    earlier.iter().any(|&k| {
+        let from = read_to.max(k);
+        let to = (from..chars.len())
+            .find(|&j| chars[j] == '\n')
+            .unwrap_or(chars.len());
+        read_to = to;
+        let rest = &chars[from..to];
+        rest.last() == Some(&'\\')
+            || rest.iter().any(|c| "'\"`()".contains(*c))
+            || ["${", "$[", "[[", "<<", "case"].iter().any(|opens| {
+                let opens: Vec<char> = opens.chars().collect();
+                rest.windows(opens.len()).any(|w| w == opens)
+            })
+    })
+}
+
+/// Whether `text`, a heredoc's body in a `$( … )` or a comment in a `"$( … )"`, may move where
+/// bash 3.2 (macOS's) ends that substitution: it looks for the `)` there knowing neither, so a
+/// quote or a parenthesis in one counts.
+fn moves_an_old_bash(text: &[char]) -> bool {
+    let count = |c: char| text.iter().filter(|&&t| t == c).count();
+    text.contains(&'\'') || text.contains(&'"') || count('(') != count(')')
 }
 
 /// Whether a word of `chars` outside its heredocs' `bodies` names what runs a script it is fed:
@@ -648,6 +888,41 @@ struct Pending {
     dash: bool,
 }
 
+/// Where each line of a text last starts, as written and with its leading tabs taken off.
+struct LastLines<'a> {
+    whole: std::collections::HashMap<&'a [char], usize>,
+    dashed: std::collections::HashMap<&'a [char], usize>,
+}
+
+impl<'a> LastLines<'a> {
+    fn of(chars: &'a [char]) -> Self {
+        let mut lines = Self {
+            whole: std::collections::HashMap::new(),
+            dashed: std::collections::HashMap::new(),
+        };
+        let mut from = 0;
+        for line in chars.split(|&c| c == '\n') {
+            lines.whole.insert(line, from);
+            let tabs = line.iter().take_while(|&&c| c == '\t').count();
+            lines.dashed.insert(&line[tabs..], from);
+            from += line.len() + 1;
+        }
+        lines
+    }
+
+    /// Whether the delimiter of `heredoc` stands on a line at or after `from`.
+    fn ends(&self, heredoc: &Pending, from: usize) -> bool {
+        let lines = if heredoc.dash {
+            &self.dashed
+        } else {
+            &self.whole
+        };
+        lines
+            .get(heredoc.delim.as_slice())
+            .is_some_and(|&at| at >= from)
+    }
+}
+
 /// A context the pass is inside.
 enum Ctx {
     Single,
@@ -660,11 +935,12 @@ enum Ctx {
     },
     /// A `$(` whose body starts here.
     Sub(usize),
-    /// A plain `(`, whether the word it stands in goes on past its `)`, and what stands in it
-    /// ([`Hashes`]).
+    /// A plain `(`, whether the word it stands in goes on past its `)`, what stands in it
+    /// ([`Hashes`]), and whether that is commands or an array's values for certain ([`Certain`]).
     Group {
         in_word: bool,
         holds: Holds,
+        certain: bool,
     },
     /// A backtick whose body starts here.
     Tick(usize),
@@ -705,6 +981,142 @@ const LEADS_A_COMMAND: [&str; 10] = [
     "then", "do", "else", "elif", "if", "while", "until", "!", "{", "time",
 ];
 
+/// What a pass takes a `#` in doubt for ([`Certain`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    /// What its best reading of the grammar says ([`HashReading::AsPlaced`]).
+    AsPlaced,
+    /// What it was before #9791 ([`HashReading::AsBefore`]).
+    AsBefore,
+    /// Text.
+    Text,
+    /// A comment.
+    Comment,
+}
+
+impl Takes {
+    /// What [`shellseg::hash_reading`] asks for now.
+    fn now() -> Self {
+        match shellseg::hash_reading() {
+            HashReading::AsPlaced => Self::AsPlaced,
+            HashReading::AsBefore => Self::AsBefore,
+            HashReading::OnlyCertain | HashReading::NoComment => Self::Text,
+        }
+    }
+}
+
+/// **What is certain where a pass stands** (#9844): the few things that settle, whatever state
+/// the shell's parser is in, that a `#` begins a comment to bash and to zsh.
+///
+/// Both take a `#` at the start of a token for a comment, always. It is text only inside a
+/// token, and the only tokens that run on past an unquoted blank or operator are those that hold
+/// something open. So a `#` that starts a word is a comment for certain unless
+///
+/// - it stands in a `(` that is not a subshell's, a `[[ … ]]`, a `case`'s head or pattern, or a
+///   subscript; or
+/// - it stands right after a `)` that ends no such subshell, a redirection's operator or an
+///   escaped character; or
+/// - something before it may have left the pass out of step with the shell ([`Certain::lost`]).
+///
+/// A `(` opens a subshell for certain only at the start of a command that nothing but a plain
+/// `;`, `&`, `&&`, `||`, `|`, `|&` or newline set off. Nothing here asks whether a word stands
+/// in command position: that is the guess that went wrong.
+struct Certain {
+    /// Where the pass may first have lost its place, from where on no `#` is certain.
+    lost: Option<usize>,
+    /// Whether a `(` here opens a subshell for certain.
+    starts: bool,
+    /// Whether the word being read began where that held.
+    word_starts: bool,
+    /// Whether what came last is a word or an operator a newline does not end a command after:
+    /// `in`, or what ends a `case`'s branch.
+    goes_on: bool,
+    /// Whether a word whose own syntax takes a `(` was read, and not yet what ends its head.
+    in_a_head: bool,
+    /// The run of `;`, `&` and `|` being read, and whether a `<` or `>` stands right before it.
+    run: String,
+    after_a_redirection: bool,
+    /// The stack's depth at each `[[` that may be open.
+    tests: Vec<usize>,
+    /// Whether a `[` glued to a word is open: a subscript bash reads on past a blank.
+    in_a_subscript: bool,
+}
+
+impl Certain {
+    fn new() -> Self {
+        Self {
+            lost: None,
+            starts: true,
+            word_starts: true,
+            goes_on: false,
+            in_a_head: false,
+            run: String::new(),
+            after_a_redirection: false,
+            tests: Vec::new(),
+            in_a_subscript: false,
+        }
+    }
+
+    /// The pass may be out of step with the shell from `k` on.
+    fn lose(&mut self, k: usize) {
+        self.lost.get_or_insert(k);
+    }
+
+    /// A substitution's body begins.
+    fn opens(&mut self) {
+        (self.starts, self.goes_on) = (true, false);
+        self.run.clear();
+    }
+
+    /// A word begins, and is `word` as far as it is one of a reserved word's characters.
+    fn reads_a_word(&mut self, word: &str) {
+        self.word_starts = self.starts;
+        match word {
+            "for" | "foreach" | "select" | "case" | "function" | "repeat" => self.in_a_head = true,
+            "do" | "in" | "esac" | "{" => self.in_a_head = false,
+            _ => {}
+        }
+        (self.starts, self.goes_on) = (false, word == "in");
+        self.run.clear();
+    }
+
+    /// The character `c` of a command is read, `before` standing right before it.
+    fn reads(&mut self, c: char, before: Option<char>) {
+        match c {
+            ' ' | '\t' => self.run.clear(),
+            ';' | '&' | '|' => {
+                if self.run.is_empty() {
+                    self.after_a_redirection = matches!(before, Some('<' | '>'));
+                }
+                self.run.push(c);
+                self.starts = !self.after_a_redirection
+                    && [";", "&", "&&", "||", "|", "|&"].contains(&self.run.as_str());
+                self.goes_on = !self.starts;
+            }
+            '\n' => {
+                self.run.clear();
+                self.starts |= !self.goes_on;
+            }
+            _ => {
+                self.run.clear();
+                (self.starts, self.goes_on) = (false, false);
+            }
+        }
+    }
+
+    /// Whether what stands in `ctx`, the innermost context, is read as commands or as an
+    /// array's values for certain.
+    fn in_commands(&self, stack: &[Ctx]) -> bool {
+        self.lost.is_none()
+            && self.tests.last() != Some(&stack.len())
+            && match stack.last() {
+                None | Some(Ctx::Sub(_) | Ctx::Case(CasePart::Branch)) => true,
+                Some(Ctx::Group { certain, .. }) => *certain,
+                _ => false,
+            }
+    }
+}
+
 /// Where each command substitution in `chars` closes, keyed by where its body starts: the `)`
 /// that balances a `$(`, or the backtick that ends one. Quotes are read as quotes, `$' … '` with
 /// its escapes, a `'` inside a double-quoted `${ … }` as a plain character, a `#` comment to its
@@ -716,10 +1128,18 @@ const LEADS_A_COMMAND: [&str; 10] = [
 /// end ([`Closes::misread`]): no shell runs a line with a quote or a parenthesis left open, and
 /// prose (`(#1, see #2)`) often leaves one. One misread is read as a comment in another pass, up
 /// to [`MOST_MISREAD`] of them; a text with more stays unclosed, which the guards refuse.
-fn closes(chars: &[char]) -> Closes {
+fn closes(chars: &[char], takes: Takes) -> Closes {
+    let moved = chars.contains(&'#')
+        && (shellseg::hash_reading() == HashReading::NoComment || moves_hashes(chars));
+    closes_where(chars, takes, moved)
+}
+
+/// [`closes`], for a caller that has asked [`moves_hashes`] of `chars` already: `moved` says that
+/// no `#` in it is a comment for certain.
+fn closes_where(chars: &[char], takes: Takes, moved: bool) -> Closes {
     let mut misread = Vec::new();
     loop {
-        let found = closes_past(chars, &misread);
+        let found = closes_past(chars, &misread, takes, moved);
         match found.misread {
             Some(k) if misread.len() < MOST_MISREAD => misread.push(k),
             _ => return found,
@@ -730,8 +1150,9 @@ fn closes(chars: &[char]) -> Closes {
 /// How many `#` [`closes`] reads again as comments in one text, each a pass over it.
 const MOST_MISREAD: usize = 8;
 
-/// One pass of [`closes`], each `#` at `comments` read as a comment.
-fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
+/// One pass of [`closes`], each `#` at `comments` read as a comment. `moved` says that no `#` is
+/// a comment for certain ([`moves_hashes`]).
+fn closes_past(chars: &[char], comments: &[usize], takes: Takes, moved: bool) -> Closes {
     let mut out = Closes::default();
     let mut stack: Vec<Ctx> = Vec::new();
     // Heredocs whose `<<` is read and whose bodies start after the next newline, in order.
@@ -754,7 +1175,15 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
     // Whether a `(` stands open in the `case` pattern being read.
     let mut case_pattern_open = false;
     // Every such `#` was a comment's here too before #9791, and is on the second reading.
-    let as_before = shellseg::hashes_read_as_before();
+    let as_before = takes == Takes::AsBefore;
+    let mut certain = Certain::new();
+    // Where the last subshell that was one for certain closed: a `#` may follow it at once.
+    let mut subshell_closed_at = usize::MAX;
+    // Whether bash 3.2 may be out of step from here on ([`moves_an_old_bash`]).
+    let mut old_bash_moved = false;
+    if moved {
+        certain.lose(0);
+    }
     // Where the word the pass is in (or met last) began, and whether a command may start
     // there: only a name standing so makes an `=(` an array's or a `( )` a function's.
     let mut word_began = 0;
@@ -762,10 +1191,16 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
     // The stack's depth at each `[[` still open: every plain `(` in a test holds a pattern.
     let mut tests: Vec<usize> = Vec::new();
     out.gone = vec![false; chars.len()];
+    // Where each line last stands, for the reading that asks whether a heredoc's body ends.
+    let last_lines = (takes == Takes::Text && chars.contains(&'#') && chars.contains(&'<'))
+        .then(|| LastLines::of(chars));
     let mut k = 0;
     while k < chars.len() {
         while tests.last().is_some_and(|&depth| depth > stack.len()) {
             tests.pop(); // its context closed with the test left open
+        }
+        while certain.tests.last().is_some_and(|&d| d > stack.len()) {
+            certain.tests.pop();
         }
         if chars[k] == '\\' && chars.get(k + 1) == Some(&'\n') && splices(stack.last()) {
             out.gone[k] = true;
@@ -777,6 +1212,15 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
         // The character after this one, past any line continuation, and where it stands.
         let nj = past_continuations(chars, k + 1);
         let next = chars.get(nj).copied();
+        let quoted = matches!(
+            stack.last(),
+            Some(Ctx::Single | Ctx::AnsiC | Ctx::Comment | Ctx::Tick(_))
+        );
+        // The old arithmetic, `$[ … ]`, holds a `#` and quotes as text, and nothing here reads it;
+        // and the `$` of `$$'…'` is the shell's PID's, so its quote is a plain one.
+        if c == '$' && !quoted && (next == Some('[') || is_a_pids(chars, &out.gone, k, next)) {
+            certain.lose(k);
+        }
         match stack.last() {
             Some(Ctx::Single) => {
                 if c == '\'' {
@@ -820,6 +1264,8 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                     if line == body.delim.as_slice() {
                         stack.pop();
                         out.bodies.push((started, line_end));
+                        old_bash_moved |= stack.iter().any(|ctx| matches!(ctx, Ctx::Sub(_)))
+                            && moves_an_old_bash(&chars[started..k.max(started)]);
                         if let Some(more) = pending.pop_front() {
                             stack.push(Ctx::Body(more, line_end + 1));
                         }
@@ -840,6 +1286,7 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                     '$' if next == Some('(') => {
                         stack.push(Ctx::Sub(nj + 1));
                         outer_words.push(not_bare);
+                        certain.opens();
                         out.all.push((nj + 1, Opened::Dollar));
                         k = jump(&mut out.gone, chars, k, nj);
                     }
@@ -868,6 +1315,7 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                 '$' if next == Some('(') => {
                     stack.push(Ctx::Sub(nj + 1));
                     outer_words.push(not_bare);
+                    certain.opens();
                     command_position = true;
                     out.all.push((nj + 1, Opened::Dollar));
                     out.in_quotes.insert(nj + 1);
@@ -886,6 +1334,21 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
             },
             Some(Ctx::Brace { quoted }) => {
                 let quoted = *quoted;
+                // zsh counts a plain `{` in one, and bash runs `${ …; }`'s commands; and whether
+                // a `'` quotes in a quoted one turns on the expansion.
+                if (c == '{' && !quoted)
+                    || (c == '\'' && quoted)
+                    || (matches!(c, ' ' | '\t' | '\n' | '|') && opens_a_brace(chars, k))
+                {
+                    certain.lose(k);
+                }
+                // Text to every shell, where a reader that knows no `${` takes it for a comment's.
+                if c == '#' && BEFORE_COMMENT.contains(chars[k - 1]) {
+                    out.doubts.push(k);
+                    if takes == Takes::Text {
+                        out.hashes_in_words.push(k);
+                    }
+                }
                 match c {
                     '\\' => k += 1,
                     '}' => {
@@ -903,6 +1366,7 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                     '$' if next == Some('(') => {
                         stack.push(Ctx::Sub(nj + 1));
                         outer_words.push(not_bare);
+                        certain.opens();
                         command_position = true;
                         out.all.push((nj + 1, Opened::Dollar));
                         if quoted {
@@ -940,13 +1404,64 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                     word_began = k;
                     word_at_command = command_position;
                 }
+                // Whether a `(` here opens a subshell for certain, and a word here an array.
+                let (starts, goes_on) = (certain.starts, certain.goes_on);
+                let run_is_plain = certain.run.is_empty() || starts;
+                if certain.in_a_subscript {
+                    if " \t\n;&|()<>#".contains(c) {
+                        certain.lose(k);
+                    }
+                    certain.in_a_subscript = c != ']';
+                } else if c == '['
+                    && before.is_some_and(|j| chars[j].is_ascii_alphanumeric() || chars[j] == '_')
+                {
+                    certain.in_a_subscript = true;
+                }
+                if word_start && !" \t\n;&|()<>".contains(c) {
+                    let mut word = String::new();
+                    let mut end = k;
+                    while let Some(&w) = chars.get(end).filter(|&&w| is_word_char(w)) {
+                        word.push(w);
+                        end = past_continuations(chars, end + 1);
+                    }
+                    if chars.get(end).is_some_and(|e| !" \t\n;&|()<>".contains(*e)) {
+                        word.clear();
+                    }
+                    certain.reads_a_word(&word);
+                } else {
+                    certain.reads(c, before.map(|j| chars[j]));
+                }
+                // A `case` in parentheses has a `)` in it that closes nothing, and whether a
+                // `case` is one turns on where it stands.
+                if c == 'c'
+                    && !stack.iter().all(|ctx| matches!(ctx, Ctx::Case(_)))
+                    && before.is_none_or(|j| !is_word_char(chars[j]))
+                    && is_the_word_case(chars, k)
+                {
+                    certain.lose(k);
+                }
                 let after_next = || {
                     let after = past_continuations(chars, nj + 1);
                     chars.get(after).copied()
                 };
-                if word_start && command_position && c == '[' && next == Some('[') {
+                if word_start && c == '[' && next == Some('[') {
                     if after_next().is_none_or(|e| matches!(e, ' ' | '\t' | '\n')) {
-                        tests.push(stack.len());
+                        if command_position {
+                            tests.push(stack.len());
+                        }
+                        if certain.tests.last() != Some(&stack.len()) {
+                            certain.tests.push(stack.len());
+                        }
+                    }
+                } else if word_start
+                    && c == ']'
+                    && next == Some(']')
+                    && certain.tests.last() == Some(&stack.len())
+                    && after_next().is_none_or(|e| " \t\n;&|)<>".contains(e))
+                {
+                    certain.tests.pop();
+                    if tests.last() == Some(&stack.len()) {
+                        tests.pop();
                     }
                 } else if word_start
                     && c == ']'
@@ -1024,11 +1539,23 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                         continue;
                     }
                 }
+                // A `#` right after an operator other than a plain one is in doubt, too.
+                let surely_a_comment = c == '#'
+                    && word_start
+                    && before
+                        .is_none_or(|j| " \t\n;&|".contains(chars[j]) || j == subshell_closed_at)
+                    && (run_is_plain && certain.in_commands(&stack)
+                        // Or where a `case`'s next pattern has not begun.
+                        || goes_on
+                            && matches!(before.map(|j| chars[j]), Some(' ' | '\t' | '\n'))
+                            && matches!(stack.last(), Some(Ctx::Case(CasePart::Pattern)))
+                            && certain.lost.is_none());
                 match c {
                     ' ' | '\t' => {}
                     // `;;`, `;&` and `;;&` end a branch: a pattern stands next.
                     ';' if part == Some(CasePart::Branch) && matches!(next, Some(';' | '&')) => {
                         command_position = true;
+                        (certain.starts, certain.goes_on) = (false, true);
                         if let Some(Ctx::Case(part)) = stack.last_mut() {
                             *part = CasePart::Pattern;
                         }
@@ -1044,22 +1571,54 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                         if stack.is_empty() {
                             out.misread = None; // the line before is whole, and runs
                         }
+                        // A reader may hand on a command with a body taken out, its delimiter's
+                        // line with it (#9844). What follows is then no body, but commands. The
+                        // shells do read one never ended as a body, which this only adds to.
+                        if let Some(lines) = &last_lines {
+                            pending.retain(|heredoc| lines.ends(heredoc, k + 1));
+                        }
                         if let Some(first) = pending.pop_front() {
                             stack.push(Ctx::Body(first, k + 1));
                         }
                     }
                     '#' if word_start
-                        && before != Some(group_closed_at)
-                        && (!in_a_pattern || comments.contains(&k)) =>
+                        && match takes {
+                            Takes::AsPlaced | Takes::AsBefore => {
+                                before != Some(group_closed_at)
+                                    && (!in_a_pattern || comments.contains(&k))
+                            }
+                            Takes::Text => surely_a_comment || comments.contains(&k),
+                            Takes::Comment => true,
+                        } =>
                     {
+                        if !surely_a_comment {
+                            out.doubts.push(k);
+                        }
+                        // A newline after it ends what one before it would.
+                        (certain.starts, certain.goes_on) = (starts, goes_on);
                         out.comments.push(k);
+                        let end = (k..chars.len())
+                            .find(|&j| chars[j] == '\n')
+                            .unwrap_or(chars.len());
+                        if old_bash_moved {
+                            out.moved_in_an_old_bash |=
+                                chars[k..end].iter().any(|c| "'\")".contains(*c));
+                        }
+                        old_bash_moved |= stack.iter().any(|ctx| matches!(ctx, Ctx::Double))
+                            && moves_an_old_bash(&chars[k..end]);
                         stack.push(Ctx::Comment);
                     }
                     '#' => {
                         command_position = false;
+                        if k > 0 && BEFORE_COMMENT.contains(chars[k - 1]) {
+                            out.doubts.push(k);
+                        }
                         if word_start {
-                            shellseg::met_a_hash_in_a_word();
-                            if before != Some(group_closed_at) {
+                            shellseg::met_a_hash_in_doubt();
+                            // Where the pass may be out of step, what is left open says nothing.
+                            if before != Some(group_closed_at)
+                                && (takes == Takes::AsPlaced || certain.lost.is_none())
+                            {
                                 out.misread.get_or_insert(k);
                             }
                             if part == Some(CasePart::Pattern) {
@@ -1097,6 +1656,7 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                     '$' if next == Some('(') => {
                         stack.push(Ctx::Sub(nj + 1));
                         outer_words.push(not_bare);
+                        certain.opens();
                         command_position = true;
                         out.all.push((nj + 1, Opened::Dollar));
                         if not_bare || glued_to_a_quote(chars, k, escaped_at) {
@@ -1124,16 +1684,30 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                         if chars.get(third) == Some(&'<') {
                             k = jump(&mut out.gone, chars, k, third); // a here-string
                         } else if let Some((heredoc, end)) = heredoc_header(chars, nj + 1) {
+                            // A `<<` in a pattern or in arithmetic opens none, and a delimiter
+                            // that holds an expansion ends where each shell says.
+                            if !certain.in_commands(&stack)
+                                || chars[nj + 1..end.min(chars.len())]
+                                    .iter()
+                                    .any(|c| "$`{}\n".contains(*c))
+                            {
+                                certain.lose(k);
+                            }
                             jump(&mut out.gone, chars, k, nj);
                             pending.push_back(heredoc);
                             k = end;
                             continue;
                         } else {
+                            certain.lose(k);
                             k = jump(&mut out.gone, chars, k, nj);
                         }
                     }
                     // A pattern's optional leading `(` opens nothing.
                     '(' if part == Some(CasePart::Pattern) => {
+                        // A pattern's own group closes nothing here, though it does there.
+                        if case_pattern_open || !word_start {
+                            certain.lose(k);
+                        }
                         out.case_opens.push(k);
                         case_pattern_open = true;
                     }
@@ -1176,11 +1750,31 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                             _ if in_word => Holds::Pattern,
                             _ => Holds::Commands,
                         };
-                        stack.push(Ctx::Group { in_word, holds });
+                        let an_array = holds == Holds::Values && certain.word_starts;
+                        let a_subshell = starts
+                            && !certain.in_a_head
+                            && next != Some('(')
+                            && !matches!(stack.last(), Some(Ctx::Sub(from)) if *from == k)
+                            && !inside_words;
+                        let is_certain = (an_array || a_subshell) && certain.in_commands(&stack);
+                        stack.push(Ctx::Group {
+                            in_word,
+                            holds,
+                            certain: is_certain,
+                        });
+                        certain.starts = a_subshell;
                         command_position = true;
                     }
                     ')' => {
                         command_position = true;
+                        if let Some(Ctx::Group {
+                            certain: true,
+                            holds: Holds::Commands,
+                            ..
+                        }) = stack.last()
+                        {
+                            subshell_closed_at = k;
+                        }
                         match stack.last_mut() {
                             // A pattern's `)`: the command after it is in command position.
                             Some(Ctx::Case(part)) => {
@@ -1222,6 +1816,19 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
     if stack.iter().all(|ctx| matches!(ctx, Ctx::Comment)) {
         out.misread = None;
     }
+    // Where the pass may have lost its place, every `#` that looks like a comment's is in doubt,
+    // the ones it took for quoted or for a heredoc's among them.
+    if let Some(lost) = certain.lost {
+        let looks =
+            |k: &usize| chars[*k] == '#' && (*k == 0 || BEFORE_COMMENT.contains(chars[*k - 1]));
+        let after: Vec<usize> = (lost..chars.len()).filter(looks).collect();
+        if takes == Takes::Text {
+            out.hashes_in_words.extend(&after);
+        }
+        out.doubts.extend(after);
+        out.doubts.sort_unstable();
+        out.doubts.dedup();
+    }
     // A body left open runs to the end of the text, where it may have no line at all.
     for ctx in &stack {
         if let Ctx::Body(_, started) = ctx {
@@ -1229,6 +1836,32 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
         }
     }
     out
+}
+
+/// Whether the `$` at `k` ends a `$$`, the shell's PID, with a quote right after it.
+fn is_a_pids(chars: &[char], gone: &[bool], k: usize, next: Option<char>) -> bool {
+    next == Some('\'')
+        && (0..k)
+            .rev()
+            .find(|&j| !gone[j])
+            .is_some_and(|j| chars[j] == '$')
+}
+
+/// Whether `k` stands right after a `${`.
+fn opens_a_brace(chars: &[char], k: usize) -> bool {
+    k > 1 && chars[k - 1] == '{' && chars[k - 2] == '$'
+}
+
+/// Whether the word at `k` of `chars` is `case`, line continuations taken out.
+fn is_the_word_case(chars: &[char], k: usize) -> bool {
+    let mut at = k;
+    for letter in "case".chars() {
+        if chars.get(at) != Some(&letter) {
+            return false;
+        }
+        at = past_continuations(chars, at + 1);
+    }
+    chars.get(at).is_none_or(|&c| !is_word_char(c))
 }
 
 /// Whether the word from `from` up to the `=` at `equals` (`before`'s index) is an array's
@@ -1839,5 +2472,180 @@ mod tests {
             }
         }
         assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+
+    /// Each `#` of `line`, as the last reading takes it: `C` for a comment's and `t` for text;
+    /// and whether no reading of the line may be the shell's.
+    fn on_the_last_reading(line: &str) -> (String, bool) {
+        let chars: Vec<char> = line.chars().collect();
+        let marks = last_of(|| {
+            let hashes = Hashes::of(&chars);
+            (0..chars.len())
+                .filter(|&k| chars[k] == '#')
+                .map(|k| {
+                    if hashes.begins_a_comment(&chars, k) {
+                        'C'
+                    } else {
+                        't'
+                    }
+                })
+                .collect()
+        });
+        (marks, last_of(|| hashes_no_reading_settles(line)))
+    }
+
+    /// #9844: a `#` bash or zsh may read as text is read as text on the last reading, whatever
+    /// the first takes it for.
+    #[test]
+    fn a_hash_that_is_no_comment_for_certain_is_also_read_as_text() {
+        let mut missed = Vec::new();
+        for line in [
+            // A group after a redirection's operator.
+            ": >& ( #|a) ; x",
+            ": >&  ( #|a) ; x",
+            ": >&\t\t( #|a) ; x",
+            ": >& \\\n ( #|a) ; x",
+            ": >|  ( #|a) ; x",
+            ": >&! ( #|a) ; x",
+            ": >>&! ( #|a) ; x",
+            ": >&!  (a)#x ; x",
+            ": >& (a)#x ; x",
+            "<<< ( #|a) ; x",
+            "<<<  ( #|a) ; x",
+            "<<< (a)#x ; x",
+            ": 2>&1 | <<< (a)#x ; x",
+            "<< ( #|a) ; x",
+            "<<- ( #|a) ; x",
+            "true && << ( #|a) ; x",
+            // A numeric glob before an operator, and what follows read as a `case`.
+            "echo a(b$(: <->|case a in a) : ;; esac) #|c) ; x",
+            "echo a(b$(: <->& f() case a in a) : ;; esac) #|c) ; x",
+            "echo a(b$(: a<1-9>|f() case a in a) : ;; esac) #|c) ; x",
+            "echo a(b$(: [[ ; f () case a in a) : ;; esac) #|c) ; x",
+            "echo a(b$([[ [[ == a ]] ; f () case a in a) : ;; esac) #|c) ; x",
+            // A group in a test, on a line of its own or after a prefix.
+            "[[ a ==\n(a)#c ]] ; x",
+            ">/dev/null [[ a ==\n( #|a) ]] ; x",
+            "[[ a == a || b ==\n(a)#c ]] ; x",
+            "coproc [[ a == a && x( )#c ]] ; x",
+            "[[ [[ == a && x( )#c ]] ; x",
+            // A `case`'s patterns.
+            "case x in (a(b) #|c)) ;; esac ; x",
+            "case x in a) ;| (b #c) ;; esac ; x",
+            "case x in a) ;;\n(b #c) ;; esac ; x",
+            "case x in a) ;; # y\n(b #c) ;; esac ; x",
+            // Arithmetic, a subscript, and braces in an expansion.
+            "echo $[ 1 + #a ] ; x",
+            "echo $(( #a )) ; x",
+            "x[ 1 #b ]=3 ; x",
+            "echo ${x:-{a} #b} ; x",
+            "((1<<2))\necho a(b #c) ; x",
+            // A quote right after the shell's PID.
+            "echo $$'\\' ; x # '",
+            // What changes what a `#` is.
+            "histchars='!^%'\necho # ; x",
+            "zsh -is <<'E'\necho # ; x\nE",
+            "zsh -o interactive <<'E'\necho # ; x\nE",
+            "bash -i <<'E'\nshopt -u interactive_comments\necho # ; x\nE",
+            "alias y='echo a( '\ny #b) ; x",
+        ] {
+            let (marks, _) = on_the_last_reading(line);
+            if !marks.ends_with('t') {
+                missed.push(format!("{line:?}: {marks}"));
+            }
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+
+    #[test]
+    fn a_comment_in_an_ordinary_line_is_one_for_certain() {
+        let mut missed = Vec::new();
+        for line in [
+            "git status # check",
+            "cmd >&2 # note",
+            "make 2>&1 | tee log # x",
+            "make >& out.log & (cd x && ls) # done",
+            "true >&  2 # c",
+            "cat <<<  (a) # c",
+            "echo a |& (grep b # c\n)",
+            "(true)#c",
+            "(cd a; make) # it's (fine)",
+            "(cd a\n# it's\n(make) # it's\n) # it's",
+            "x=(\n a # it's\n b # it's\n)",
+            "if [[ -n $x ]]; then # it's\n y # it's\nfi # it's",
+            "case $x in\n a) y ;; # it's\n b|c) z ;; # it's\nesac # it's",
+            "f() { # it's\n x\n} # it's",
+            "for x in a b; do # it's\n y # it's\ndone # it's",
+            "x=$(\n a # it's\n) # it's",
+            "echo $((1 << 2)) ${x:-a} \"${y[1]}\" x[1] # it's",
+            "cat <<'E' # it's\nf(a, #b\n)\nE\ny # it's",
+            "bash -c 'x' -i # it's",
+        ] {
+            let (marks, unread) = on_the_last_reading(line);
+            if !marks.ends_with('C') || unread {
+                missed.push(format!("{line:?}: {marks}, unread: {unread}"));
+            }
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+
+    /// One `#` in doubt with a quote after it can hide the next from the reading that takes both
+    /// for text, and the next hides what follows it from the one that takes both for comments.
+    #[test]
+    fn a_line_where_one_hash_in_doubt_may_move_another_is_unread() {
+        for (line, expected) in [
+            ("[[ a == b # it's\n]]\n[[ a ==\n(a)#c ]] ; x # '", true),
+            ("[[ a == (b #c)#d ]] ; x", true),
+            ("[[ a == b # c\n]]\n[[ a ==\n(a)#c ]] ; x", false),
+            ("[[ a ==\n(a)#c ]] ; x", false),
+            // Where bash 3.2 ends a substitution past a quote in it, and a comment after one.
+            ("echo \"$(y # '\n)\" # ' )\" ; x", true),
+            ("echo $(cat <<'E'\n'\nE\n) # ' ) ; x", true),
+            ("echo \"$(cat <<'E'\nit's\nE\n)\"\n# done\nx", false),
+            ("echo $(y # it's\n) # it's", false),
+        ] {
+            assert_eq!(on_the_last_reading(line).1, expected, "{line:?}");
+        }
+    }
+
+    /// #10224.
+    #[test]
+    fn a_comment_in_a_backticks_body_ends_with_the_body() {
+        for (line, end) in [
+            ("echo `a #b`; c", 10),
+            ("echo `a #b\n`; c", 10),
+            ("echo `a`; b #c`d", 16),
+            ("echo #`a`", 9),
+        ] {
+            let chars: Vec<char> = line.chars().collect();
+            let k = chars.iter().position(|&c| c == '#').expect("a hash");
+            let last = last_of(|| Hashes::of(&chars).comment_end(&chars, k));
+            assert_eq!(last, end, "{line:?}");
+        }
+        for (line, read) in [
+            ("echo `a # b`; c", "echo $(a # b\n); c"),
+            ("echo `#`; c", "echo $(#\n); c"),
+            (
+                "echo `a \\`b # c\\`; d`; e",
+                "echo $(a \\`b # c\n\\`; d); e",
+            ),
+            ("echo `a#b` # c`", "echo $(a#b) # c$("),
+            ("echo `a # b\nc`; d", "echo $(a # b\nc); d"),
+        ] {
+            assert_eq!(last_of(|| shellseg::unbacktick(line)), read, "{line:?}");
+        }
+        // A `#` in doubt there that may hide the body's end, and one that does not.
+        for (line, unread) in [
+            ("echo `y <->|(a)#'`; c", true),
+            ("echo `y <->|(a)#b`; c", false),
+            ("echo `y # it's`; c", false),
+        ] {
+            assert_eq!(on_the_last_reading(line).1, unread, "{line:?}");
+        }
+    }
+
+    /// What `read` answers where each `#` in doubt is text.
+    fn last_of<T>(read: impl FnOnce() -> T) -> T {
+        shellseg::reading_hashes_as_text(read)
     }
 }

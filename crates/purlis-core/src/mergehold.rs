@@ -308,6 +308,7 @@ pub fn held(cmd: &str) -> Option<Held> {
 /// [`held`], with nothing kept.
 fn held_unkept(cmd: &str) -> Option<Held> {
     let (held, unread) = crate::shellseg::unread_within(|| {
+        crate::guardcaps::meets_hashes_no_reading_settles(cmd);
         // Read twice where a `${…}` held a blank or an operator, and what both readings hold
         // put together ([`crate::shellseg::on_both_readings`], #7709, rounds 4 and 6).
         let held = crate::shellseg::on_both_readings(|| held_once(cmd), held_on_both);
@@ -317,6 +318,7 @@ fn held_unkept(cmd: &str) -> Option<Held> {
             return held;
         };
         let held = lines.iter().fold(held, |held, taken| {
+            crate::guardcaps::meets_hashes_no_reading_settles(taken);
             held_on_both(
                 held,
                 crate::shellseg::on_both_readings(|| held_once(taken), held_on_both),
