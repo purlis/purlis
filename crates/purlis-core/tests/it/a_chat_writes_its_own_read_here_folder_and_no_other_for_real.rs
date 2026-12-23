@@ -17,7 +17,9 @@
 //! for that one folder alone.
 //!
 //! On macOS a process that is itself sandboxed cannot apply a second profile: there the test says
-//! so and stops, except on CI, where a skip is a failure. On Linux, `sandbox-probe` comes from the
+//! so and stops, except on CI, where a skip is a failure. The macOS test is
+//! `the_profiles_a_wrapped_chat_starts_under_are_written_out.rs`'s, which the merge queue's macOS
+//! sandbox run names, so a change that breaks it does not merge. On Linux, `sandbox-probe` comes from the
 //! workspace's test build (`PURLIS_SANDBOX_PROBE` names another); a build of this package alone has
 //! none, and only its absence is said.
 
@@ -281,10 +283,9 @@ fn read_as_the_linux_supervisor_reads_it_the_grant_opens_that_one_folder_alone()
     }
 }
 
+/// The tries, under Seatbelt itself: a test of the module the merge queue runs on macOS.
 #[cfg(target_os = "macos")]
-#[test]
-fn a_chat_writes_its_own_read_here_folder_and_no_other_under_seatbelt() {
-    purlis_core::unsteered!();
+pub(crate) fn tried_under_seatbelt() {
     const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
     let applies = purlis_core::forklock::status(std::process::Command::new(SANDBOX_EXEC).args([
         "-p",
