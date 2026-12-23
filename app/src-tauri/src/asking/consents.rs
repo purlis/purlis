@@ -548,17 +548,83 @@ mod tests {
 
     /// What a persona's row says where its earlier answers were lost (#10281).
     const LOST: &str = "purlis could not read your earlier answers about this project's personas \
-                        on this machine, the ones you refused included. ";
+                        on this machine, any refusals included. ";
 
-    /// Each persona's row in Asks for the project at `root`, as the window is handed it: its
-    /// persona and whether it opens with [`LOST`].
-    fn rows(root: &std::path::Path) -> Vec<(String, bool)> {
+    /// A project that lists devops's hosts and two of its tools, and ops's hosts.
+    const COMMITTED: &str = "[sandbox]\nmode = \"on\"\n\n\
+                             [sandbox.personas.devops]\nhosts = [\"10.0.0.7:6443\"]\n\
+                             tools = { sentry-read = { program = \"sentry-cli\", vault = \
+                             \"devops\", as = \"SENTRY_TOKEN env\", key = \"read\" }, sentry-write \
+                             = { program = \"sentry-cli\", vault = \"devops\", as = \"SENTRY_TOKEN \
+                             env\", key = \"write\" } }\n\n\
+                             [sandbox.personas.ops]\nhosts = [\"10.0.0.5:6443\"]\n";
+
+    fn commit(root: &std::path::Path, text: &str) {
+        std::fs::write(root.join("charter.toml"), text).expect("toml");
+    }
+
+    /// This machine's file of answers for the project at `root` no longer reads.
+    fn damage(root: &std::path::Path) {
+        let file = purlis_core::sandbox::local::path(root);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("its folder");
+        std::fs::write(file, "{ \"persona_hosts_mine\": [").expect("cut");
+    }
+
+    /// A write that answers nothing, a chat start's: it sets a file that does not read aside.
+    fn set_aside(root: &std::path::Path) {
+        use purlis_core::sandbox::local;
+        local::count(root, local::Started::Sandboxed).expect("counted");
+    }
+
+    fn listed_as(root: &std::path::Path, name: &str) -> purlis_core::sandbox::persona::Shown {
+        purlis_core::sandbox::persona::shown(root)
+            .into_iter()
+            .find(|one| one.persona == name)
+            .expect("listed")
+    }
+
+    /// The person allows `name`'s hosts, or takes their Allow back.
+    fn answer_hosts(root: &std::path::Path, name: &str, allow: bool) {
+        use purlis_core::sandbox::persona;
+        let one = listed_as(root, name);
+        let digest = persona::digest(&one.hosts, one.default);
+        persona::keep_hosts(root, &one, &digest, allow).expect("kept");
+    }
+
+    /// The person presses `press` on devops's `tool`.
+    fn answer_tool(
+        root: &std::path::Path,
+        tool: &str,
+        press: purlis_core::sandbox::persona::Press,
+    ) {
+        let one = listed_as(root, "devops");
+        let line = one.lines.iter().find(|line| line.tool.name == tool);
+        let digest = line.expect("listed").digest.clone();
+        purlis_core::sandbox::persona::keep_line(root, &one, tool, &digest, press).expect("kept");
+    }
+
+    /// Each persona's row in Asks for the project at `root`, as the asks registry reads it.
+    fn asks_of(root: &std::path::Path, later: &Later) -> Vec<Shown> {
         let (personas, hosts_locked) = crate::sandboxing::persona_hosts_here(root);
         let facts = purlis_core::askrisk::Facts::default();
-        persona_allows(&personas, hosts_locked, &Later::default(), &facts)
+        persona_allows(&personas, hosts_locked, later, &facts)
+    }
+
+    /// Each row of [`asks_of`]: its persona, and whether it opens with [`LOST`].
+    fn rows(root: &std::path::Path, later: &Later) -> Vec<(String, bool)> {
+        asks_of(root, later)
             .into_iter()
             .map(|one| (one.chain[0].clone(), one.says.starts_with(LOST)))
             .collect()
+    }
+
+    fn row(name: &str, lost: bool) -> (String, bool) {
+        (name.to_owned(), lost)
+    }
+
+    /// The person says Not now to `name`'s row, as it stands.
+    fn not_now(root: &std::path::Path, later: &Later, name: &str) {
+        later.say(name, &listed_as(root, name).digest);
     }
 
     /// **#10281: a persona's row says that its earlier answers could not be read**, before a
@@ -567,77 +633,153 @@ mod tests {
     #[test]
     fn a_persona_s_row_says_its_earlier_answers_were_lost_until_it_is_answered() {
         use purlis_core::sandbox::persona::Press;
-        use purlis_core::sandbox::{local, persona};
         let project = tempfile::tempdir().expect("a project");
-        let root = project.path();
-        let committed = "[sandbox]\nmode = \"on\"\n\n\
-                         [sandbox.personas.devops]\n\
-                         tools = { sentry-read = { program = \"sentry-cli\", vault = \"devops\", \
-                         as = \"SENTRY_TOKEN env\", key = \"read\" }, sentry-write = { program = \
-                         \"sentry-cli\", vault = \"devops\", as = \"SENTRY_TOKEN env\", key = \
-                         \"write\" } }\n\n\
-                         [sandbox.personas.ops]\nhosts = [\"10.0.0.5:6443\"]\n";
-        std::fs::write(root.join("charter.toml"), committed).expect("toml");
-        let row = |name: &str, lost: bool| (name.to_owned(), lost);
-        let shown = |name: &str| {
-            persona::shown(root)
-                .into_iter()
-                .find(|one| one.persona == name)
-                .expect("listed")
-        };
-        let allow_hosts = || {
-            let ops = shown("ops");
-            persona::keep_hosts(root, &ops, &persona::digest(&ops.hosts, ops.default), true)
-                .expect("kept");
-        };
-        let press = |tool: &str, press: Press| {
-            let devops = shown("devops");
-            let line = devops.lines.iter().find(|one| one.tool.name == tool);
-            let digest = line.expect("listed").digest.clone();
-            persona::keep_line(root, &devops, tool, &digest, press).expect("kept");
-        };
+        let (root, later) = (project.path(), Later::default());
+        commit(root, COMMITTED);
         assert_eq!(
-            rows(root),
+            rows(root, &later),
             [row("devops", false), row("ops", false)],
             "never answered: nothing was lost"
         );
-        allow_hosts();
-        press("sentry-read", Press::Allow);
-        press("sentry-write", Press::Refuse);
-        assert!(rows(root).is_empty(), "each answered");
+        let answer_devops = || {
+            answer_hosts(root, "devops", true);
+            answer_tool(root, "sentry-read", Press::Allow);
+        };
+        answer_hosts(root, "ops", true);
+        answer_devops();
+        answer_tool(root, "sentry-write", Press::Refuse);
+        assert!(rows(root, &later).is_empty(), "each answered");
 
-        std::fs::write(local::path(root), "{ \"persona_hosts_mine\": [").expect("cut");
+        damage(root);
         let both = [row("devops", true), row("ops", true)];
-        assert_eq!(rows(root), both, "as it was found");
-        local::count(root, local::Started::Sandboxed).expect("counted");
-        assert_eq!(rows(root), both, "once a write set it aside");
+        assert_eq!(rows(root, &later), both, "as it was found");
+        set_aside(root);
+        assert_eq!(rows(root, &later), both, "once a write set it aside");
 
         // One persona answered, whose list then changes: it was answered since.
-        allow_hosts();
-        assert_eq!(rows(root), [row("devops", true)]);
-        std::fs::write(
-            root.join("charter.toml"),
-            committed.replace("10.0.0.5", "10.0.0.6"),
-        )
-        .expect("changed");
-        assert_eq!(rows(root), [row("devops", true), row("ops", false)]);
-        allow_hosts();
+        answer_hosts(root, "ops", true);
+        assert_eq!(rows(root, &later), [row("devops", true)]);
+        commit(root, &COMMITTED.replace("10.0.0.5", "10.0.0.6"));
+        assert_eq!(rows(root, &later), [row("devops", true), row("ops", false)]);
+        answer_hosts(root, "ops", true);
 
         // One of two lines answered: the other's answer is still the one that was lost.
-        press("sentry-read", Press::Allow);
-        assert_eq!(rows(root), [row("devops", true)]);
-        press("sentry-write", Press::Refuse);
-        assert!(rows(root).is_empty(), "each answered again");
+        answer_devops();
+        assert_eq!(rows(root, &later), [row("devops", true)]);
+        answer_tool(root, "sentry-write", Press::Refuse);
+        assert!(rows(root, &later).is_empty(), "each answered again");
 
         // A line listed after that is new.
-        std::fs::write(
-            root.join("charter.toml"),
-            committed.replace("sentry-write", "sentry-admin"),
-        )
-        .expect("changed");
-        assert_eq!(rows(root), [row("devops", false), row("ops", false)]);
+        commit(root, &COMMITTED.replace("sentry-write", "sentry-admin"));
+        assert_eq!(
+            rows(root, &later),
+            [row("devops", false), row("ops", false)]
+        );
 
-        std::fs::write(local::path(root), "damaged").expect("damaged again");
-        assert_eq!(rows(root), both, "said again for another file");
+        damage(root);
+        assert_eq!(rows(root, &later), both, "said again for another file");
+    }
+
+    /// **#10281: a row that says so is still read whole before its Allow**: word for word as
+    /// `PersonaAllowAsk.stories.tsx` draws it, and with every host and tool line however many.
+    #[test]
+    fn a_row_whose_earlier_answers_were_lost_names_every_host_and_tool_its_allow_is_of() {
+        let project = tempfile::tempdir().expect("a project");
+        let (root, later) = (project.path(), Later::default());
+        commit(
+            root,
+            "[sandbox]\nmode = \"on\"\n\n[sandbox.personas.steward]\n\
+             tools = { gh = { vault = \"devops\", as = \"GH_TOKEN env\", key = \"token\" } }\n",
+        );
+        damage(root);
+        let asks = asks_of(root, &later);
+        assert_eq!(
+            asks[0].says,
+            "purlis could not read your earlier answers about this project's personas on this \
+             machine, any refusals included. steward's tools wait for your Allow on this machine: \
+             until then chats as steward get none of them. Allowed, they run gh with token from \
+             vault devops as GH_TOKEN env."
+        );
+
+        commit(root, COMMITTED);
+        let devops = &asks_of(root, &Later::default())[0];
+        assert!(devops.says.starts_with(LOST), "{}", devops.says);
+        for granted in [
+            "10.0.0.7:6443",
+            "with read from vault devops as SENTRY_TOKEN env",
+            "with write from vault devops as SENTRY_TOKEN env",
+        ] {
+            assert!(devops.says.contains(granted), "{granted}: {}", devops.says);
+        }
+    }
+
+    /// **#10281: a file damaged after a Not now brings the row back**, whether the persona was
+    /// answered in between or not. The write that sets that same file aside does not.
+    #[test]
+    fn answers_lost_after_a_not_now_bring_its_row_back_once_for_each_file() {
+        let project = tempfile::tempdir().expect("a project");
+        let (root, later) = (project.path(), Later::default());
+        commit(
+            root,
+            "[sandbox]\nmode = \"on\"\n\n[sandbox.personas.ops]\nhosts = [\"10.0.0.5:6443\"]\n",
+        );
+        assert_eq!(rows(root, &later), [row("ops", false)]);
+        not_now(root, &later, "ops");
+        assert!(rows(root, &later).is_empty(), "put away");
+        answer_hosts(root, "ops", true);
+        assert!(rows(root, &later).is_empty(), "answered in Settings");
+
+        for file in ["the first", "the second"] {
+            damage(root);
+            assert_eq!(rows(root, &later), [row("ops", true)], "{file}");
+            not_now(root, &later, "ops");
+            assert!(rows(root, &later).is_empty(), "{file}, put away");
+            set_aside(root);
+            assert!(rows(root, &later).is_empty(), "{file}, set aside");
+        }
+    }
+
+    /// **#10281: what was never answered, or was answered since, is not said to be lost**: a
+    /// persona and a line listed after the loss, and hosts allowed again and taken back.
+    #[test]
+    fn a_new_line_and_hosts_taken_back_are_not_said_to_have_lost_answers() {
+        let project = tempfile::tempdir().expect("a project");
+        let (root, later) = (project.path(), Later::default());
+        commit(root, COMMITTED);
+        damage(root);
+        set_aside(root);
+        assert_eq!(rows(root, &later), [row("devops", true), row("ops", true)]);
+
+        let more = format!("{COMMITTED}\n[sandbox.personas.scribe]\nhosts = [\"10.0.0.9:443\"]\n");
+        commit(root, &more);
+        let with_scribe = |ops: bool| [row("devops", true), row("ops", ops), row("scribe", false)];
+        assert_eq!(rows(root, &later), with_scribe(true), "a new persona");
+
+        answer_hosts(root, "ops", true);
+        assert_eq!(
+            rows(root, &later),
+            [row("devops", true), row("scribe", false)]
+        );
+        answer_hosts(root, "ops", false);
+        assert_eq!(rows(root, &later), with_scribe(false), "taken back");
+        let ops_tool = more.replace(
+            "hosts = [\"10.0.0.5:6443\"]\n",
+            "tools = { gh = { vault = \"devops\", as = \"GH_TOKEN env\", key = \"token\" } }\n",
+        );
+        commit(root, &ops_tool);
+        assert_eq!(rows(root, &later), with_scribe(false), "a new line");
+
+        // A line taken out and put back was never answered meanwhile.
+        commit(root, "[sandbox]\nmode = \"on\"\n");
+        assert!(rows(root, &later).is_empty());
+        commit(root, &more);
+        assert_eq!(rows(root, &later), with_scribe(false), "put back");
+
+        // Its hosts answered since and changed, its lines not: one reason is given, not two.
+        answer_hosts(root, "devops", true);
+        commit(root, &more.replace("10.0.0.7", "10.0.0.8"));
+        let devops = &asks_of(root, &later)[0];
+        assert!(devops.says.starts_with(LOST), "{}", devops.says);
+        assert!(!devops.says.contains("changed since"), "{}", devops.says);
     }
 }
