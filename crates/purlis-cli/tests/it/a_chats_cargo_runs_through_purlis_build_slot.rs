@@ -357,7 +357,13 @@ fn what_a_test_started_ends_with_it() {
     while runs(&left) && Instant::now() < gone_by {
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(!runs(&left), "cargo's child outlived the test");
+    let outlived = runs(&left);
+    if outlived {
+        // It holds this test's stderr, which the run around the test reads to its end: left
+        // running, it would hang the test where it should fail.
+        let _ = Command::new("/bin/kill").args(["-KILL", &left]).status();
+    }
+    assert!(!outlived, "cargo's child outlived the test");
 }
 
 /// The hook channel's part, stood in for on a bound socket: each connection's one line read,
