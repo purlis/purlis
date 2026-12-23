@@ -109,6 +109,10 @@ fn a_tab_s_defaults_are_what_tab_bar_css_draws() {
         token(css, &format!("{TAB}[data-selected]"), "color")
     );
     assert_eq!(
+        look(&[parts::State::Selected])[0],
+        token(css, &format!("{TAB}[data-selected]"), "background-color")
+    );
+    assert_eq!(
         look(&[parts::State::Pressed])[0],
         token(css, &format!("{TAB}[data-pressed]"), "background-color")
     );

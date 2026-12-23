@@ -571,6 +571,102 @@ export const InboxWithMarks: Story = {
   },
 };
 
+/** A name no phone has room for on one line, nor on two at the accessibility sizes. */
+const LONG = "Move the opening hours and the holiday closures into one shared settings page";
+
+/** The grouped home with a long name on a high-risk ask, on finished work and on a chat. */
+const LONG_NAMES: Shown = {
+  ...GROUPED,
+  snapshot: {
+    ...GROUPED.snapshot,
+    asks: [{ ...PUSH, chain: [LONG, "Release"] }, INSTALL],
+    chats: GROUPED.snapshot.chats.map((one) =>
+      one.name === "Footer links" || one.name === "Order page" ? { ...one, name: LONG } : one,
+    ),
+  },
+};
+
+/**
+ * **A row's mark, name and time are on one line** (#10128): the mark at its start, the time at its
+ * end, each beside the name's first line, whole and never wrapped, and the preview under the name.
+ * The name has `lines` lines at most, then "…". In the phone design's sizes: the name in the body
+ * role, the preview and the time in the secondary one.
+ */
+async function expectOnOneLine(row: HTMLElement, { body, lines }: { body: number; lines: 1 | 2 }) {
+  const part = (name: string) => {
+    const found = row.querySelector<HTMLElement>(`[data-scope="list"][data-part="${name}"]`);
+    if (found === null) throw new Error(`the row has no ${name}`);
+    return found;
+  };
+  const sizeOf = (one: HTMLElement) => parseFloat(getComputedStyle(one).fontSize);
+  const [mark, name, time, under] = ["lead", "label", "trail", "below"].map(part);
+  // A line as the theme draws it: its height is the theme's, and the density's.
+  const line = parseFloat(getComputedStyle(name).lineHeight);
+  const box = row.getBoundingClientRect();
+  const [marked, named, timed, below] = [mark, name, time, under].map((one) =>
+    one.getBoundingClientRect(),
+  );
+  await expect(named.height).toBeLessThanOrEqual(line * lines + 2);
+  // By what it holds: its box is one line tall whatever is in it.
+  await expect(time.scrollHeight).toBeLessThanOrEqual(line + 2);
+  const first = named.top + line / 2;
+  for (const one of [marked, timed])
+    await expect(Math.abs((one.top + one.bottom) / 2 - first)).toBeLessThanOrEqual(3);
+  await expect(marked.right).toBeLessThanOrEqual(named.left);
+  await expect(named.right).toBeLessThanOrEqual(timed.left);
+  const room = parseFloat(getComputedStyle(row).paddingInlineEnd);
+  await expect(timed.right).toBeCloseTo(box.right - room, 0);
+  await expect(below.top).toBeGreaterThanOrEqual(named.bottom - 1);
+  await expect(below.left).toBeCloseTo(named.left, 0);
+
+  await expect(sizeOf(name)).toBeCloseTo(body, 0);
+  for (const one of [time, under]) await expect(sizeOf(one)).toBeCloseTo((body * 12) / 13, 0);
+}
+
+/** Every row whose name is too long, in the lists drawn now. */
+const longRows = () => screen.getAllByRole("row", { name: new RegExp(`^${LONG}`) });
+
+/** The Inbox's long names at one of the phone's text sizes. */
+const longNamesAtTheSize = (body: number, lines: 1 | 2): Story => ({
+  args: { shown: LONG_NAMES },
+  decorators: [atAPhonesTextSize(body)],
+  play: async ({ canvas, userEvent }) => {
+    const rows = longRows();
+    await expect(rows).toHaveLength(2);
+    for (const row of rows) await expectOnOneLine(row, { body, lines });
+    // The risk is said under the name, where it takes none of its room.
+    await expect(canvas.getByText("High risk").closest('[data-part="below"]')).not.toBeNull();
+    await expectFingersTargets();
+    expectReadableAtTwiceTheText(rows);
+    await userEvent.tab();
+    await userEvent.tab();
+    await untilFocused(
+      () => within(canvas.getByRole("grid", { name: "Waiting for you" })).getAllByRole("row")[0],
+      "Tab lands on what waits first",
+    );
+    expectFocusInSight();
+  },
+});
+
+/** **A long name gives way** to its mark and its time, on one line. */
+export const LongNames = longNamesAtTheSize(PHONE_BODIES.default, 1);
+
+/** At the accessibility sizes a long name takes two lines, its mark and time beside the first. */
+export const LongNamesAtAnAccessibilityText = longNamesAtTheSize(PHONE_BODIES.accessibility, 2);
+
+/** **A long name in Chats** is drawn as the Inbox draws one. */
+export const LongNamesInChats: Story = {
+  args: { shown: LONG_NAMES },
+  play: async ({ userEvent }) => {
+    await toChats(userEvent);
+    const [row] = longRows();
+    await expectOnOneLine(row, { body: PHONE_BODIES.default, lines: 1 });
+    row.focus();
+    await untilFocused(() => row, "the long name's row");
+    expectFocusInSight();
+  },
+};
+
 /** The grouped chats at one of the phone's text sizes: every target a finger's, nothing
  *  scrolled sideways, search and the filter each on its own line. */
 const chatsAtTheSize = (body: number): Story => ({

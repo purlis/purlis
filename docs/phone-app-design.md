@@ -77,11 +77,13 @@ Two states hold on every screen:
 - **A pushed screen's title is in the bar, once.** A chat's bar has its name on one line and, under
   it, its state mark, its state and where it is ("Working · shop › checkout"). There is no second,
   large copy of the name in the page.
-- **The tab bar** is 49 points over the 34-point safe area: a 26-point icon over 11-point words,
+- **The tab bar** is 49 points over the 34-point safe area: a 26-point icon over 10-point words,
   the count on the icon 20 points high. The room under the words is the home indicator's safe
-  area, which iOS keeps clear.
+  area, which iOS keeps clear: no tab fills it. The chosen tab and a pressed one are told by a
+  capsule about the icon and words, 64 × 42 points, never by the whole of the tab (seen on an
+  iPhone, 2026-12-23).
 - **The bars do not grow past a point.** The navigation bar's words stop at 19 points and the tab
-  bar's at 11, whatever the text size, as iOS's own bars do (iOS offers its large content viewer
+  bar's at 10, whatever the text size, as iOS's own bars do (iOS offers its large content viewer
   for them). The content takes the room the larger text needs.
 - **A screen opened from somewhere else is pushed on the tab you are on**: an ask opened from a
   chat's conversation goes back to that chat. A notification opens its ask on the Inbox tab.
@@ -274,6 +276,9 @@ Everything below holds only from two computers up.
 - **At larger text sizes a row has two layouts, chosen, never wrapped into:**
   - **Up to the larger sizes** (body 21 points in the prototype): the same grid; the name may take
     two lines before "…", and the end stays beside its first line.
+  - **As built (2026-12-23), the accessibility sizes draw the first layout too**: the name takes
+    two lines, and the mark and the time stay beside its first. What follows is the design's, not
+    built.
   - **At the accessibility sizes** (body 28 points): the second layout. The mark and the whole
     name, in as many lines as it needs, on top; then the end (time, badges) on its own line; then
     the line under the name; all in the name's column. iOS switches at the same point (an
