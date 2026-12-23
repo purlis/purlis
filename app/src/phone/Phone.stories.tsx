@@ -369,6 +369,19 @@ export const ChangedFiles: Story = {
   },
 };
 
+/** **The change of `site/footer.html` in its colours**: its language is loaded after it is drawn, so
+ *  a picture taken before that has none. */
+async function changeInColour(canvas: ReturnType<typeof within>) {
+  const drawn = () => canvas.getByRole("textbox", { name: "site/footer.html, what changed" });
+  await waitFor(
+    () => {
+      const parts = [...drawn().querySelectorAll(".cm-line span[class]")];
+      return expect(parts.map((part) => part.textContent)).toContain("footer");
+    },
+    { timeout: 10_000 },
+  );
+}
+
 /** One file's change, in one column, its long lines broken. */
 export const AFilesChange: Story = {
   play: async ({ canvas, userEvent }) => {
@@ -386,6 +399,7 @@ export const AFilesChange: Story = {
     const scroller = drawn().closest(".cm-scroller");
     if (scroller === null) throw new Error("the change is drawn in no scroller");
     await expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
+    await changeInColour(canvas);
     await userEvent.tab();
     await untilFocused(drawn, "Tab reaches the change");
   },
@@ -799,6 +813,7 @@ export const ALongBack: Story = {
       name: "Back to Footer links and the legal pages",
     });
     await expect(back).toHaveTextContent(/^Back$/);
+    await changeInColour(canvas);
     await userEvent.tab({ shift: true });
     await untilFocused(() => back, "Back");
     expectFocusInSight();
