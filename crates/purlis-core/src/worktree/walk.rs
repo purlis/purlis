@@ -31,13 +31,27 @@ pub(crate) fn run(
     args: &[&str],
     timeout: Duration,
 ) -> Result<git::Run, git::GitUnavailable> {
-    let mut ran = git::run(clone, args, timeout)?;
+    again_while_lost(|| git::run(clone, args, timeout))
+}
+
+/// [`run`] with no time limit, for a `remove` that deletes a whole checkout: stopped part-way it
+/// leaves a folder whose missing files read as uncommitted changes, which every later removal
+/// refuses over (#10245).
+pub(crate) fn run_untimed(clone: &Path, args: &[&str]) -> Result<git::Run, git::GitUnavailable> {
+    again_while_lost(|| git::run_untimed(clone, args))
+}
+
+/// What `walk` answers, asked again while it says it died on a registration going under it.
+fn again_while_lost(
+    walk: impl Fn() -> Result<git::Run, git::GitUnavailable>,
+) -> Result<git::Run, git::GitUnavailable> {
+    let mut ran = walk()?;
     for wait in WAITS {
         if ran.ok() || !lost_a_record(&ran.err) {
             break;
         }
         between(wait);
-        ran = git::run(clone, args, timeout)?;
+        ran = walk()?;
     }
     Ok(ran)
 }

@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   commands,
   type ClusterContexts,
@@ -103,6 +103,12 @@ export type Held = {
   unreachable: Readonly<Record<string, Unreachable>>;
   /** The runner change of each pool whose end the person put away, by the pool's name (#10241). */
   putAway: Readonly<Record<string, number>>;
+  /** Each pool's profiles as its runner last answered, kept while they are asked again, so what
+   *  the list says of them holds still meanwhile. */
+  answered: Readonly<Record<string, Exclude<PoolProfiles, "asking">>>;
+  /** What the parts of a pool's detail hold for it, by the pool's name and then the part's
+   *  ({@link useKept}). */
+  kept: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 };
 
 /** A pool's machine that doesn't answer, as its Remove found: `host`, and why in Pool setup's words. */
@@ -130,6 +136,8 @@ const START: Held = {
   said: undefined,
   unreachable: {},
   putAway: {},
+  answered: {},
+  kept: {},
 };
 let held: Held = START;
 const listeners = new Set<() => void>();
@@ -213,6 +221,55 @@ export function forgetPools() {
 
 export function usePools(): Held {
   return useSyncExternalStore(subscribe, () => held);
+}
+
+/**
+ * **State of pool `pool` that outlives the part of its detail that draws it** (#10265), as
+ * `useState` for the part named `part`. One tab of one pool is drawn at a time, so what a part
+ * holds itself goes as the person looks at another: an answer still on its way would come to
+ * nothing, and a choice not saved yet would be lost. It goes with the pool.
+ */
+export function useKept<T>(pool: string, part: string, start: T): [T, (to: T) => void] {
+  const parts = usePools().kept[pool];
+  const value = parts !== undefined && part in parts ? (parts[part] as T) : start;
+  const keep = useCallback(
+    (to: T) =>
+      set((was) => ({
+        ...was,
+        kept: { ...was.kept, [pool]: { ...was.kept[pool], [part]: to } },
+      })),
+    [pool, part],
+  );
+  return [value, keep];
+}
+
+/** The parts whose answers a pool's line in the list says too ({@link useKept}). */
+export const KEPT = {
+  updating: "update.runs",
+  updateRefused: "update.refused",
+  replacing: "replace.runs",
+  replaceRefused: "replace.refused",
+  imageRefused: "image.refused",
+} as const;
+
+/** What Update runner, Replace the runner and Change runner came to on pool `name`, as its line
+ *  says it: that one runs, or that one was refused. */
+export function runnerWorkOf(
+  { kept }: Pick<Held, "kept">,
+  name: string,
+): { runs: boolean; failed: string | undefined } {
+  const parts = kept[name] ?? {};
+  return {
+    runs: parts[KEPT.updating] === true || parts[KEPT.replacing] === true,
+    failed:
+      parts[KEPT.updateRefused] !== undefined
+        ? "Update failed"
+        : parts[KEPT.replaceRefused] !== undefined
+          ? "Replace failed"
+          : parts[KEPT.imageRefused] !== undefined
+            ? "Change failed"
+            : undefined,
+  };
 }
 
 /** Whether this machine keeps a pool of either kind, as last read: the palette offers Devices
@@ -551,7 +608,13 @@ export function useRunnerChange(pool: PoolRow, plane?: string): PoolChange | und
     before.current = now;
     if (now !== "runs") void readAfterANewRunner(name, plane);
   }, [now, name, plane]);
-  return usePools().putAway[name] === change?.id ? undefined : change;
+  return changeShown(pool, usePools().putAway);
+}
+
+/** The change of `pool`'s runner as it is said: one whose end the person put away is not. */
+export function changeShown(pool: PoolRow, putAway: Held["putAway"]): PoolChange | undefined {
+  const change = pool.changing ?? undefined;
+  return putAway[pool.name] === change?.id ? undefined : change;
 }
 
 /** Puts away how change `id` of pool `name`'s runner ended. */
@@ -582,13 +645,17 @@ export async function askProfiles(name: string, plane?: string, { quietly = fals
   const said = await asked.finally(() => {
     if (quietly) askingQuietly.delete(name);
   });
-  const rows: PoolProfiles =
+  const rows: Exclude<PoolProfiles, "asking"> =
     said.status === "error"
       ? { trouble: said.error }
       : typeof said.data === "object" && said.data !== null && Array.isArray(said.data.kept)
         ? said.data
         : { trouble: "purlis did not say which profiles the runner keeps." };
-  set((was) => ({ ...was, profiles: { ...was.profiles, [name]: rows } }));
+  set((was) => ({
+    ...was,
+    profiles: { ...was.profiles, [name]: rows },
+    answered: { ...was.answered, [name]: rows },
+  }));
 }
 
 /**
@@ -925,6 +992,8 @@ function gone(name: string, said: string | undefined) {
     links: without(was.links, name),
     versions: without(was.versions, name),
     profiles: without(was.profiles, name),
+    answered: without(was.answered, name),
+    kept: without(was.kept, name),
     limits: without(was.limits, name),
     unreachable: without(was.unreachable, name),
     said,

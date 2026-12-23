@@ -311,8 +311,24 @@ pub enum Undone {
 /// **Deleting the branch is not the row action ADR 0072 §4 rules out.** That rule is about a
 /// branch the operator has had and may have pushed; this is one charter cut a moment ago for a
 /// chat that never started, with nothing on it, so taking it back leaves the repo as it was.
+///
+/// **What an earlier removal left half gone is finished** (#10245), and a folder git could not
+/// read in time is asked about once more: a busy disk is no reason to leave it behind.
 pub fn undo(plane: &Path, cut: &Cut) -> Result<Undone, Refusal> {
-    let removed = worktree::remove(plane, &cut.workspace, &cut.repo, &cut.piece, false, true)?;
+    let (ws, repo, piece) = (&cut.workspace, &cut.repo, &cut.piece);
+    let remove = || worktree::remove(plane, ws, repo, piece, false, true);
+    let removed = match remove() {
+        Err(Refusal::DirtUnknown { .. }) => remove(),
+        first => first,
+    };
+    let removed = match removed {
+        Err(Refusal::Uncommitted { .. })
+            if worktree::set_aside_deleted(plane, ws, repo, piece)? =>
+        {
+            remove()
+        }
+        other => other,
+    }?;
     Ok(if removed.branch_deleted {
         Undone::Gone
     } else {

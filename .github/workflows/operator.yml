@@ -39,6 +39,7 @@ on:
       - crates/purlis-core/src/pools*
       - crates/purlis-core/src/poollogins*
       - crates/purlis-core/src/dockerpool*
+      - crates/purlis-core/src/driver*
       - crates/purlis-core/src/profilestore/sign_in*
       - crates/purlis-cli/src/main.rs
       - crates/purlis-core/tests/it/a_chat_runs_on_a_cluster_runner_through_kubectl_exec.rs
@@ -100,6 +101,7 @@ on:
       - crates/purlis-core/src/pools*
       - crates/purlis-core/src/poollogins*
       - crates/purlis-core/src/dockerpool*
+      - crates/purlis-core/src/driver*
       - crates/purlis-core/src/profilestore/sign_in*
       - crates/purlis-cli/src/main.rs
       - crates/purlis-core/tests/it/a_chat_runs_on_a_cluster_runner_through_kubectl_exec.rs
