@@ -495,7 +495,9 @@ describe("You › This machine › Pools", () => {
     expect(within(group).getByText("Pool builds: Update failed.")).toBeInTheDocument();
     await userEvent.click(within(group).getByRole("tab", { name: "Overview" }));
     expect(
-      within(group).getByText("purlis couldn't update pool builds's runner: no space left on device"),
+      within(group).getByText(
+        "purlis couldn't update pool builds's runner: no space left on device",
+      ),
     ).toBeInTheDocument();
 
     const again = await update(group);
@@ -506,7 +508,9 @@ describe("You › This machine › Pools", () => {
     );
     await userEvent.click(inTheList(group, "builds"));
     expect(
-      within(group).getByText("purlis couldn't update pool builds's runner: Docker did not answer."),
+      within(group).getByText(
+        "purlis couldn't update pool builds's runner: Docker did not answer.",
+      ),
     ).toBeInTheDocument();
   });
 

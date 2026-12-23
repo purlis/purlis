@@ -1343,7 +1343,9 @@ describe("ConnectStep", () => {
       expect(screen.getByRole("radio", { name: /Others might, or I.m not sure/ })).toBeChecked();
       expect(screen.getByRole("radio", { name: MINE })).not.toBeChecked();
       expect(screen.queryByText(/owned/i)).toBeNull();
-      expect(screen.getByText(/in Settings › Pools, under the pool's Settings/)).toBeInTheDocument();
+      expect(
+        screen.getByText(/in Settings › Pools, under the pool's Settings/),
+      ).toBeInTheDocument();
     });
 
     it("keeps the answer for the machine trusted, before the pool is made, once Save is pressed", async () => {
