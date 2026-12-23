@@ -691,14 +691,6 @@ while (accept(my $c, $s)) {
             );
             return;
         }
-        // Temporary, for #10233's proof.
-        for turn in 1..=50 {
-            allowed_socket_once();
-            let _ = writeln!(std::io::stderr(), "turn {turn} of 50 passed");
-        }
-    }
-
-    fn allowed_socket_once() {
         let base = tempfile::tempdir().expect("a folder");
         let folder = base.path().canonicalize().expect("real").join("serve");
         std::fs::DirBuilder::new()

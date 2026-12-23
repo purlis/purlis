@@ -44,28 +44,9 @@ fn for_a_chat() -> Reach<'static> {
     }
 }
 
-/// Temporary, for #10253's proof: the test ten times over, in five tests that run side by side.
-macro_rules! ten_times {
-    ($($name:ident)*) => {$(
-        #[test]
-        fn $name() {
-            purlis_core::unsteered!();
-            for _ in 0..10 {
-                once();
-            }
-        }
-    )*};
-}
-
-ten_times! {
-    a_push_refused_for_unsigned_commits_is_told_apart_and_sign_and_retry_sends_it_signed
-    temporary_loop_2
-    temporary_loop_3
-    temporary_loop_4
-    temporary_loop_5
-}
-
-fn once() {
+#[test]
+fn a_push_refused_for_unsigned_commits_is_told_apart_and_sign_and_retry_sends_it_signed() {
+    purlis_core::unsteered!();
     let w = world();
     let (code, cut) = add(&w, "p1", None);
     assert_eq!(code, 0, "{cut}");
