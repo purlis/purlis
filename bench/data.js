@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798013109963,
+  "lastUpdate": 1798015731627,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -84462,6 +84462,48 @@ window.BENCHMARK_DATA = {
             "value": 102.103611,
             "unit": "ms",
             "extra": "median of 5 runs: 100.827, 101.396, 102.104, 102.599, 102.639 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65",
+          "message": "Two flaky tests: a door on a port nothing can take first, and a signing key that is known (#10233, #10253) (#10288)\n\n* Temporary: #10233 and #10253 made to fail every time, for a red run\n\nA listener takes the localport test's port before its door opens on it, and Sign and retry signs with a key whose signature reads as a Square token. Signer::from_seed makes a known key for a test (Refs #10253). The next commits fix both.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGHMH654970EZ8BC7M3TNNX\nPurlis-Persona: steward\n\n* The Claude Code socket-rules test opens its door on a port nothing can take first (#10233)\n\nThe test asked for a free port, let it go, and opened the door on it afterwards, so anything on the machine could take it in between. Its door is now opened on a listener bound once, on a port the system picks, and never let go. Door::open is as it was: the part after its binds is now a function both share.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGHMH654970EZ8BC7M3TNNX\nPurlis-Persona: steward\n\n* The sign-and-retry tests sign with a known key, so none is refused as a Square token (#10253)\n\nThe test made a random signing key on each run. The push scan reads a commit's signature with the rest of its header, and an SSH signature holds the public key right before fixed zero bytes: about 1 key in 512 makes that text read as a Square token, so the retried push was refused. The key is now the same on every run, here and in the two tests of signed.rs that push what a random key signed. Every assertion stays as it was.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGHMH654970EZ8BC7M3TNNX\nPurlis-Persona: steward\n\n* Temporary: each fixed test run 50 times, for its proof in CI\n\nThe localport test loops 50 times in one test. The sign-and-retry test runs ten times in each of five tests, so each stays inside nextest's limit. The next commit takes both out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGHMH654970EZ8BC7M3TNNX\nPurlis-Persona: steward\n\n* The temporary 50-run loops are taken out\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAGHMH654970EZ8BC7M3TNNX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T08:03:32Z",
+          "tree_id": "54e7ee840afc40247d0a62625c77ee6efd083d5b",
+          "url": "https://github.com/purlis/purlis/commit/b1bf0cfd15e889e0ed1a8a82fa3f8173b31f5d65"
+        },
+        "date": 1798015721213,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.47605300000000006,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.474, 0.474, 0.476, 0.477, 0.488 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.373415,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.230, 16.358, 16.373, 16.377, 16.499 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.19181950000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.020, 101.057, 101.192, 102.688, 103.592 ms"
           }
         ]
       }
