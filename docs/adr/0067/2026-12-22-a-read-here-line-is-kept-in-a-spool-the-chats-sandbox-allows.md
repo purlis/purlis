@@ -42,16 +42,18 @@ sandbox (#7178). The person found no line for the read. Now the line is kept for
     so a chat can still rewrite a line of its own, which only spoils its own claim.
   - In Claude Code's own sandbox, on macOS, a denied folder cannot be given back in part. For a chat
     with a folder, the `denyWrite` entries of `read-here` itself are replaced by globs for the other
-    names in it and in the project's folder, and no other entry changes. The chat's folder, and each
-    one above it, cannot be moved. Inside its own folder the chat may write anything, folders and
-    links included. Reads stay denied but for the chat's own folder, and the Read and Edit tools are
-    denied all of it.
+    names in it and in the project's folder, and no other entry changes. Its Edit rules are replaced
+    the same way, since Claude Code holds a sandboxed command to those paths too. The chat's folder,
+    and each one above it, cannot be moved. Inside its own folder the chat may write anything, folders
+    and links included, by a command or by its Edit tool. Reads stay denied but for the chat's own
+    folder, which its commands read, and the Read tool is denied all of it.
   - How Claude Code reads those globs is measured, by its own sandbox run in CI on the version purlis
     supports. At the floor they are all that keeps a chat out of the other folders, so a floor chat on
     a newer Claude Code, or on one that does not say its version, is given no folder: the whole spool
-    stays denied to it and it keeps no line. At the full sandbox the chat has no write there to begin
-    with, so it is given one on any version.
-  - The globs cannot hold every name (none holds one outside ASCII), nor the mode, the flags and
+    stays denied to it and it keeps no line. At the full sandbox the chat's commands have no write
+    there to begin with, so it is given one on any version; its Edit tool, which no sandbox holds, is
+    kept out of the other folders by its rules alone, at either level.
+  - The globs cannot hold every name (none holds a control character), nor the mode, the flags and
     the access list of `read-here` and of the project's folder. The app puts those two folders back
     where it finds them changed, and refuses them only where another user owns them.
   - The reader relies on none of this. What is in the project's folder of the spool and is not named

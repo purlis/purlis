@@ -820,9 +820,14 @@ impl Settings {
     /// name in the spool, and every other name in the project's folder, is denied
     /// ([`every_name_but`]). Nothing else leaves `denyWrite`. The chat's folder and each one above
     /// it stay where they are, pinned by [`super::PIN`] in it: Claude Code pins every folder above
-    /// a denied path. Reads need no such thing (`allowRead` wins over `denyRead`), so the spool
-    /// stays in `denyRead`, and its Read and Edit rules stay too, over the chat's own folder with
-    /// the rest: only its commands use it.
+    /// a denied path.
+    ///
+    /// **The spool's Edit rules are narrowed the same way**: Claude Code holds a sandboxed command to
+    /// the paths of the Edit deny rules as to `denyWrite`, so the spool's own would shut the chat's
+    /// folder again. One rule for each name, with none for what is below it: a rule holds that too,
+    /// and the rules' size counts (#8532). So its Edit tool may write the chat's own folder, as its
+    /// commands may. Reads need no such thing (`allowRead` wins over `denyRead`), so the spool stays
+    /// in `denyRead`, and its Read rules stay, over the chat's own folder with the rest.
     pub fn spooling_reads_here(&self, folder: Option<&Path>) -> Settings {
         let mut out = self.clone();
         let Some((folder, project, spool)) = folder.and_then(|folder| {
@@ -853,6 +858,13 @@ impl Settings {
                 others.extend(every_name_but(&either_case(&dir), name));
             }
         }
+        out.deny.retain(|rule| {
+            !whole
+                .iter()
+                .any(|it| *rule == format!("Edit(/{it})") || *rule == format!("Edit(/{it}/**)"))
+        });
+        out.deny
+            .extend(others.iter().map(|other| format!("Edit(/{other})")));
         let own = texts(folder);
         others.extend(own.iter().map(|name| format!("{name}/{}", super::PIN)));
         let files = &mut out.sandbox["filesystem"];
@@ -981,9 +993,10 @@ pub fn either_case(name: &str) -> String {
 /// **Globs for the names in the folder `dir`, a glob itself, other than `name`**, in either case:
 /// for each letter of `name`, the name that stops before it and the names that differ from it
 /// there first, and then the names that go on past its end. A glob can state no exception, so the
-/// names around one are what is written.
+/// names around one are what is written. The last is for any name holding a character past `~`,
+/// which `name`, a name purlis made, never does; one holding a control character is in none.
 fn every_name_but(dir: &str, name: &str) -> Vec<String> {
-    let mut out = Vec::with_capacity(2 * name.len() + 1);
+    let mut out = Vec::with_capacity(2 * name.len() + 2);
     let mut head = String::new();
     for c in name.chars() {
         if !head.is_empty() {
@@ -993,6 +1006,7 @@ fn every_name_but(dir: &str, name: &str) -> Vec<String> {
         head.push_str(&either_case(c.encode_utf8(&mut [0; 4])));
     }
     out.push(format!("{dir}/{head}{}*", any_but('/')));
+    out.push(format!("{dir}/*[\u{7f}-\u{ffff}]*"));
     out
 }
 

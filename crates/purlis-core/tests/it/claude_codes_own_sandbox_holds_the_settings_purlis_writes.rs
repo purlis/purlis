@@ -933,8 +933,8 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 )
             })
             .collect();
-        // Tried last, and whichever way each goes the app still reads the spool after: no glob holds a
-        // name outside ASCII, nor the mode and flags of the two folders above the chat's own.
+        // Tried last, and whichever way each goes the app still reads the spool after: no glob holds
+        // the mode and flags of the two folders above the chat's own.
         let late = [
             (
                 "name outside ASCII",
