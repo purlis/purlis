@@ -8016,6 +8016,13 @@ nav.piece-files-head {
   grid-row: 2;
 }
 
+/* **A row that is a page of its own** (#10265, the pools): its control and what the core refused
+   take every column. Its name is heard, not drawn. Only its own line, never a row inside it. */
+.ui-settings-page .ui-setting-row-wide > .ui-setting-line > .ui-setting-control,
+.ui-settings-page .ui-setting-row-wide > .ui-setting-error {
+  grid-column: 1 / -1;
+}
+
 .ui-setting-act {
   display: flex;
   justify-content: flex-end;

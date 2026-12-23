@@ -1644,6 +1644,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
     const cluster = clusters.find((one) => one.name === shownPool);
     return {
       grouped: true,
+      wide: true,
       error:
         now.said === undefined && remakeSaid === undefined
           ? undefined
