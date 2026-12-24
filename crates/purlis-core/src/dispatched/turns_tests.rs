@@ -1334,7 +1334,8 @@ fn kept_of(before: String, message: String) -> Vec<Kind> {
     turns.hears_as(7, RUN, 3, &Event::Text(message), knows(None));
     let ended = Event::Said(Said::Turn(Turn::Ended));
     turns.hears_as(7, RUN, 4, &ended, knows(None));
-    kinds(&turns)
+    let read = read_as_cut(&turns);
+    read.entries.into_iter().map(|entry| entry.kind).collect()
 }
 
 #[test]
