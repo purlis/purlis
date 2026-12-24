@@ -6,7 +6,8 @@
 //! "pools": [{"name", "kind", "image", "imageKind"?, "cpus", "memory", "processes", "tmp",
 //! "suspendAfter", "frames", "width", "profiles"}], "runners":
 //! [{"name", "pool", "container", "image", "user", "home", "device", "key", "paired", "of"?,
-//! "draining"?, "last_stop"?, "engine"?, "home_created"?, "desktop"?, "home_volume"?}]}`.
+//! "draining"?, "sign_in_again"?, "last_stop"?, "engine"?, "home_created"?, "desktop"?,
+//! "home_volume"?}]}`.
 //!
 //! - **A pool is named and defined only here** ([`Pool`]): a Docker pool's name, the runner
 //!   image by digest, and the limits the person set, each left out where purlis's default
@@ -661,6 +662,10 @@ pub struct Kept {
     /// terminal: their sign-ins here are never carried, even where the sign-out could not reach
     /// it.
     pub signed_out: Vec<String>,
+    /// **The profiles to sign in again on it** (#10174): signed in on the runner it replaced, whose
+    /// sign-ins stay there until it drains. Names alone. One goes as it is signed in or out here,
+    /// and all go once a drain carries the sign-ins here.
+    pub sign_in_again: Vec<String>,
     /// When its container last stopped as its drain began, in seconds since the epoch, `0` where
     /// it never had: any other stop Docker says since is one its drain did not expect, so it
     /// is held ([`crate::pools::drain_look`]). `None` where this was not read, a row from before
@@ -1896,6 +1901,7 @@ fn keep_in(
         carry_failed: false,
         unpaired: false,
         signed_out: Vec::new(),
+        sign_in_again: Vec::new(),
         last_stop: None,
         held: false,
         engine: None,
@@ -2138,6 +2144,93 @@ pub fn note_locked(
     Ok(())
 }
 
+/// What tells the window that the profiles to sign in again moved (#10174).
+static TOLD_OF_SIGN_INS: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+/// Tells the window with `tell` each time [`sign_ins_wanted`] may answer otherwise (#10174). What
+/// it answers is kept in `runners.json`, so a window opened later reads it there.
+pub fn telling_of_sign_ins(tell: Box<dyn Fn() + Send + Sync>) {
+    let _ = TOLD_OF_SIGN_INS.set(tell);
+}
+
+fn tell_of_sign_ins() {
+    if let Some(tell) = TOLD_OF_SIGN_INS.get() {
+        tell();
+    }
+}
+
+/// **Names `profiles`, and no others, as the ones to sign in again on the runner `name`**
+/// (#10174), under `locked`, and tells the window.
+pub(crate) fn note_sign_ins_wanted(
+    config_root: &Path,
+    name: &str,
+    profiles: Vec<String>,
+    locked: &Locked,
+) -> Result<(), Refused> {
+    note_locked(
+        config_root,
+        name,
+        |kept| kept.sign_in_again = profiles,
+        locked,
+    )?;
+    tell_of_sign_ins();
+    Ok(())
+}
+
+/// Takes `profile` off the ones to sign in again on pool `pool`'s runner: whether it was one.
+fn no_longer_to_sign_in(held: &mut Held, pool: &str, profile: &str) -> bool {
+    let mut named = false;
+    for kept in held.runners.iter_mut().filter(|kept| kept.pool() == pool) {
+        let before = kept.sign_in_again.len();
+        kept.sign_in_again.retain(|name| name != profile);
+        named |= kept.sign_in_again.len() != before;
+    }
+    named
+}
+
+/// **`profile` needs no new sign-in on pool `pool`'s runner** (#10174), as that runner answered:
+/// it is named no more, however it came to be signed in there. Nothing is written where it was
+/// not named, so each answer may be told here.
+pub fn no_sign_in_wanted(config_root: &Path, pool: &str, profile: &str) -> Result<(), Refused> {
+    let named = |held: &Held| {
+        held.runners
+            .iter()
+            .any(|kept| kept.pool() == pool && kept.sign_in_again.iter().any(|one| one == profile))
+    };
+    if !named(&load(config_root)?) {
+        return Ok(());
+    }
+    let _locked = lock(config_root);
+    let mut held = load(config_root)?;
+    if no_longer_to_sign_in(&mut held, pool, profile) {
+        write(config_root, &held)?;
+        tell_of_sign_ins();
+    }
+    Ok(())
+}
+
+/// **The profiles to sign in again on each pool's runner, since it took another's place**
+/// (#10174), by the pool's name. A pool with none is left out, and so is a profile taken off its
+/// pool since.
+pub fn sign_ins_wanted(config_root: &Path) -> Result<Vec<(String, Vec<String>)>, Refused> {
+    let held = load(config_root)?;
+    let mut wanted = Vec::new();
+    for kept in held.runners.iter().filter(|kept| !kept.draining) {
+        let Some(pool) = held.pools.iter().find(|pool| pool.name() == kept.pool()) else {
+            continue;
+        };
+        let mut names = kept.sign_in_again.clone();
+        if let Some(chosen) = pool.profiles() {
+            names.retain(|name| chosen.contains(name));
+        }
+        if !names.is_empty() {
+            wanted.push((pool.name().to_owned(), names));
+        }
+    }
+    Ok(wanted)
+}
+
 /// **Notes on every runner of `pool` that `profile` is being signed out of the pool**, so no drain
 /// carries its sign-in while the person's own sign-out waits in a terminal: taken back by
 /// [`carries_again`] when it is signed in there again.
@@ -2161,8 +2254,12 @@ pub fn hold_every_runner_from_carrying(
             changed = true;
         }
     }
-    if changed {
+    let named = no_longer_to_sign_in(&mut held, pool, profile);
+    if changed || named {
         write(config_root, &held)?;
+    }
+    if named {
+        tell_of_sign_ins();
     }
     Ok(())
 }
@@ -2182,9 +2279,13 @@ pub fn carries_again(config_root: &Path, pool: &str, profile: &str) -> Result<()
         kept.signed_out.retain(|name| name != profile);
         changed |= kept.signed_out.len() != before;
     }
-    if changed {
+    let named = no_longer_to_sign_in(&mut held, pool, profile);
+    if changed || named {
         write(config_root, &held)?;
     }
+    // Told each time: `purlis profile sign-in` may have taken the name off in its own process,
+    // which tells no window.
+    tell_of_sign_ins();
     Ok(())
 }
 
@@ -2217,8 +2318,12 @@ pub fn hold_from_carrying(
         }
         draining.push(kept.clone());
     }
-    if changed {
+    let named = no_longer_to_sign_in(&mut held, pool, profile);
+    if changed || named {
         write(config_root, &held)?;
+    }
+    if named {
+        tell_of_sign_ins();
     }
     Ok(draining)
 }
@@ -2308,6 +2413,9 @@ fn to_row(kept: &Kept) -> serde_json::Value {
     if !kept.signed_out.is_empty() {
         row["signed_out"] = kept.signed_out.clone().into();
     }
+    if !kept.sign_in_again.is_empty() {
+        row["sign_in_again"] = kept.sign_in_again.clone().into();
+    }
     if let Some(last_stop) = kept.last_stop {
         row["last_stop"] = last_stop.into();
     }
@@ -2382,6 +2490,7 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
         "carry_failed",
         "unpaired",
         "signed_out",
+        "sign_in_again",
         "last_stop",
         "held",
         "engine",
@@ -2433,8 +2542,8 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
         Some(_) => return None,
     };
     // Each a profile's name, which goes to the carry's shell as a word of its own.
-    let signed_out = match fields.get("signed_out") {
-        None => Vec::new(),
+    let names = |key: &str| match fields.get(key) {
+        None => Some(Vec::new()),
         Some(names) => names
             .as_array()?
             .iter()
@@ -2443,8 +2552,10 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
                     .filter(|name| crate::profiles::name_ok(name))
                     .map(str::to_owned)
             })
-            .collect::<Option<Vec<_>>>()?,
+            .collect::<Option<Vec<_>>>(),
     };
+    let signed_out = names("signed_out")?;
+    let sign_in_again = names("sign_in_again")?;
     // Left out where nothing was noted; anything else that is not usable is a file of another shape.
     let noted = |key: &str| match fields.get(key) {
         None => Some(None),
@@ -2486,6 +2597,7 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
         carry_failed,
         unpaired,
         signed_out,
+        sign_in_again,
         last_stop,
         held,
         engine,

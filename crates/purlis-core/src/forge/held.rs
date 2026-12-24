@@ -214,8 +214,10 @@ fn json_of(reply: &Reply) -> Value {
     serde_json::from_str(&reply.out).unwrap_or(Value::Null)
 }
 
+/// Whether the forge answered that the thing asked is not there: a `404`, the transport's status
+/// where it saw one, else the one said last on its line (#10261), never one a message quotes.
 fn not_there(reply: &Reply) -> bool {
-    reply.status == Some(404) || reply.both().contains("HTTP 404")
+    reply.refused_with() == Some(404)
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {

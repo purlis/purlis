@@ -26,6 +26,7 @@ import {
   markRemotePoolOwned,
   makeRunnerAgain,
   moveRunnerToThisVersion,
+  namesSaid,
   removedSaid,
   removePool,
   profilesHeld,
@@ -33,6 +34,7 @@ import {
   runnerWorkOf,
   setPoolImageKind,
   setPoolWarmsOnOpen,
+  signedInThere,
   forgetPool,
   kindOfPool,
   dismissUnreachable,
@@ -651,6 +653,7 @@ export function PoolImageChoice({
   onChange: (kind: PoolImageKind) => void;
 }) {
   const now: PoolImageKind = builds ? "dev_lane" : "runner";
+  const signedIn = signedInThere(usePools().profiles[name]);
   const runs = underWay(change);
   // The kind picked and not changed to yet: kept as the person looks at another tab or pool.
   const [picked, pick] = useKept<PoolImageKind | undefined>(name, "image.picked", undefined);
@@ -678,8 +681,10 @@ export function PoolImageChoice({
       {wanted !== now && (
         <>
           <p className="ui-setting-help ui-text-secondary">
-            New chats start on a new runner, where they ask you to sign in. Chats running now finish
-            on the old one.
+            {signedIn.length === 0
+              ? "New chats start on a new runner, where they ask you to sign in."
+              : `New chats start on a new runner, where you sign in again: ${namesSaid(signedIn)}.`}{" "}
+            Chats running now finish on the old one.
           </p>
           <ButtonRow size="sm">
             <Button

@@ -5136,6 +5136,12 @@ export const commands = {
 	 */
 	poolsPinChanged: () => typedError<PoolPinChanged[], string>(__TAURI_INVOKE("pools_pin_changed")),
 	/**
+	 *  **The pools whose runner took another's place, with the profiles to sign in again there**
+	 *  (#10174), as this machine keeps them: no runner is asked. The window's alone
+	 *  (`ui::WINDOW_ONLY`).
+	 */
+	poolsSignInAgain: () => typedError<PoolSignInAgain[], string>(__TAURI_INVOKE("pools_sign_in_again")),
+	/**
 	 *  **The Docker pools whose runner was removed outside purlis** (#4149): Docker has no
 	 *  container of its id. What a refused start's Notice offers to make again; a pool whose Docker
 	 *  does not answer is not among them.
@@ -6878,6 +6884,8 @@ export const PERSONA_SCOPE_KEY = "persona/" as const;
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
+
+export const POOL_SIGN_INS_WANTED = "pool-sign-ins-wanted" as const;
 
 export const POOL_SIGN_IN_NEXT_WITHIN_SECS = 60 as const;
 
@@ -17454,6 +17462,13 @@ export type PoolSetupTrustedAndCreated = {
 	breaks: string[],
 	/**  Why the add was refused, where it was: the pool is kept, Refused, with this reason. */
 	refused: string | null,
+};
+
+/**  **The profiles to sign in again on a pool's new runner** (#10174), by name. */
+export type PoolSignInAgain = {
+	pool: string,
+	/**  The profiles signed in on the runner it replaced. */
+	profiles: string[],
 };
 
 /**

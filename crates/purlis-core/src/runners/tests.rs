@@ -1899,6 +1899,47 @@ fn a_sign_out_in_progress_holds_the_running_runner_until_a_sign_in_there() {
     assert!(read(config.path()).unwrap()[0].signed_out.is_empty());
 }
 
+/// **A profile to sign in again is named until it is signed in or out there** (#10174), and is
+/// read back from the file.
+#[test]
+fn a_profile_to_sign_in_again_is_named_until_it_is_signed_in_or_out() {
+    let config = tempfile::tempdir().unwrap();
+    let runner = answered("01JB0RUNNER0000000000000000");
+    let kept = keep(config.path(), &made(), &runner, &OURS).unwrap();
+    let to_sign_in = |names: &[&str]| {
+        let locked = lock(config.path());
+        let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+        note_locked(
+            config.path(),
+            kept.name(),
+            |row| row.sign_in_again = names,
+            &locked,
+        )
+        .unwrap();
+    };
+    let left = || read(config.path()).unwrap()[0].sign_in_again.clone();
+
+    to_sign_in(&["work", "spare"]);
+    assert_eq!(left(), ["work", "spare"]);
+    carries_again(config.path(), kept.pool(), "work").unwrap();
+    assert_eq!(left(), ["spare"], "signed in there");
+    hold_every_runner_from_carrying(config.path(), kept.pool(), "spare").unwrap();
+    assert!(left().is_empty(), "signed out there");
+
+    to_sign_in(&["work"]);
+    hold_from_carrying(config.path(), kept.pool(), "work").unwrap();
+    assert!(left().is_empty(), "signed out of the pool");
+
+    to_sign_in(&["work"]);
+    no_sign_in_wanted(config.path(), kept.pool(), "spare").unwrap();
+    assert_eq!(left(), ["work"], "another profile's answer");
+    no_sign_in_wanted(config.path(), kept.pool(), "work").unwrap();
+    assert!(
+        left().is_empty(),
+        "the runner answered that it is signed in"
+    );
+}
+
 /// #4281: the file has no key for a limit that can't change: one typed in changes nothing.
 #[test]
 fn a_fixed_limit_typed_into_the_file_is_read_as_no_limit() {
