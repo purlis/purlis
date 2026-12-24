@@ -865,6 +865,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "what came of a message or a stop sent from a phone (#9912), inside the chat's page, " +
       "beside the field and buttons that send again",
   },
+  "phone/NewChat.tsx": {
+    count: 1,
+    why:
+      "what came of a start from a phone (#9914), under the message it was made with, which stays " +
+      "there to be tried again",
+  },
   "phone/Conversation.tsx": {
     count: 3,
     why:

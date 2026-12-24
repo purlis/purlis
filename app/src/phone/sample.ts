@@ -225,6 +225,15 @@ export const GROUPED: Shown = {
   },
 };
 
+/** `GROUPED` on a home that takes a start from a phone, in both its projects (#9914). */
+export const STARTS: Shown = {
+  ...GROUPED,
+  snapshot: {
+    ...GROUPED.snapshot,
+    projects: (GROUPED.snapshot.projects ?? []).map((one) => ({ ...one, starts: true })),
+  },
+};
+
 /** `GROUPED` as the window sends it today (#10130): no Chat state, no time and no change. */
 export const GROUPED_TODAY: Shown = {
   ...GROUPED,

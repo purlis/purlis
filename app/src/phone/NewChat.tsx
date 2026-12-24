@@ -1,0 +1,195 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **Starting a chat from the phone** (#9914, ADR 0135 §4): a project the computer lists as one
+ * that takes a start, and the first message. The computer picks everything else: the persona, the
+ * harness and the folder.
+ *
+ * - **One project is not a choice**: the project is asked only where two or more take a start.
+ * - **A start needs the phone's own unlock**, as a message does, and is one act with one id, so a
+ *   retry of it starts one chat.
+ * - **The chat it started opens by itself** once the computer lists it with that act's id, also
+ *   where the answer was lost: what the computer lists is what happened.
+ * - **The words are kept** until the chat starts, whatever came of the try. They are drawn nowhere
+ *   else: the chat's conversation shows them as the computer masked them.
+ */
+import { useEffect, useId, useRef, useState } from "react";
+import { ArrowUp } from "lucide-react";
+import { IconButton } from "../ui/button/Button";
+import { TextArea } from "../ui/field/Field";
+import { Select } from "../ui/select/Select";
+import type { Doing, Home, Outcome, Project, Proof, Shown, Unlock } from "./home";
+import { PhonePage, type Back } from "./Page";
+import { oneLine } from "./said";
+
+/** What is said where no one can say whether the chat started. */
+const START_NOT_KNOWN =
+  "purlis can't tell whether the chat started. Look in Chats before you start it again.";
+
+/** The projects a phone may start a chat in now, as the computer lists them. */
+export const startable = ({ snapshot }: Shown): Project[] =>
+  (snapshot.projects ?? []).filter((one) => one.starts === true);
+
+/** What came of a start. */
+export function startedSaid(outcome: Outcome): string {
+  if ("done" in outcome) return "Started. It opens here once your computer lists it.";
+  if ("too_old" in outcome)
+    return "This waited too long to go, so nothing was started. Start it again.";
+  if ("gone" in outcome || "changed" in outcome)
+    return "This project no longer takes a chat from your phone, so nothing was started.";
+  if ("refused" in outcome)
+    return `Your computer didn't start it: ${oneLine(outcome.refused.why)}. Start it on your computer.`;
+  return START_NOT_KNOWN;
+}
+
+/** Where the start is. */
+type At =
+  { is: "ready"; said?: string } | { is: "unlocking" } | { is: "starting" } | { is: "started" };
+
+export function NewChat({
+  shown,
+  back,
+  act,
+  unlock,
+  onStarted,
+}: {
+  shown: Shown;
+  back: Back;
+  act: Home["act"];
+  unlock: Unlock;
+  /** Opens the chat this started, by its id. */
+  onStarted: (chat: string) => void;
+}) {
+  const label = useId();
+  const projects = startable(shown);
+  const [picked, setPicked] = useState("");
+  const [words, setWords] = useState("");
+  const [at, setAt] = useState<At>({ is: "ready" });
+  /** Every act sent from here: a chat any of them started is this screen's to open. */
+  const [sent, setSent] = useState<readonly Proof[]>([]);
+  // Which start is waited on: leaving the screen moves it on, so a late answer finds itself late.
+  const turn = useRef(0);
+  useEffect(
+    () => () => {
+      turn.current += 1;
+    },
+    [],
+  );
+  const started = shown.snapshot.chats.find(
+    (chat) => chat.action !== undefined && sent.includes(chat.action),
+  )?.chat;
+  const opens = useRef(onStarted);
+  useEffect(() => {
+    opens.current = onStarted;
+  });
+  useEffect(() => {
+    if (started !== undefined) opens.current(started);
+  }, [started]);
+
+  const project = projects.find((one) => one.project === picked) ?? projects[0];
+  const busy = at.is !== "ready";
+  const empty = words.trim() === "";
+
+  const start = () => {
+    if (project === undefined || empty || busy) return;
+    const doing: Doing = { start_chat: { project: project.project, words: words.trim() } };
+    turn.current += 1;
+    const mine = turn.current;
+    const now = (to: At) => turn.current === mine && setAt(to);
+    const ready = (said: string) => now({ is: "ready", said });
+    now({ is: "unlocking" });
+    unlock(doing).then(
+      (unlocked) => {
+        if (turn.current !== mine) return;
+        if (unlocked.is === "declined")
+          return ready("Your phone wasn't unlocked, so nothing was started.");
+        if (unlocked.is === "failed")
+          return ready(
+            `Your phone couldn't ask you to unlock it, so nothing was started: ${unlocked.why}`,
+          );
+        now({ is: "starting" });
+        setSent((was) => [...was, unlocked.proof]);
+        act(doing, unlocked.proof).then(
+          (acted) =>
+            acted.class === "done" ? now({ is: "started" }) : ready(startedSaid(acted.outcome)),
+          () => ready(START_NOT_KNOWN),
+        );
+      },
+      () => ready("Your phone couldn't ask you to unlock it, so nothing was started."),
+    );
+  };
+
+  const closed = !shown.reached
+    ? "You can start a chat when your computer is back in reach."
+    : project === undefined
+      ? "No project on your computer takes a chat from your phone now."
+      : undefined;
+  return (
+    <PhonePage
+      title="New chat"
+      back={back}
+      foot={
+        <div className="phone-foot">
+          <section aria-label="Start a chat" aria-busy={busy || undefined}>
+            {closed === undefined ? (
+              <TextArea
+                composer
+                aria-label="Message"
+                placeholder="Message"
+                value={words}
+                onChange={setWords}
+                enterKeyHint="enter"
+                isReadOnly={busy}
+                end={
+                  <IconButton
+                    aria-label="Start chat"
+                    size="touch"
+                    variant={empty ? "ghost" : "primary"}
+                    icon={<ArrowUp />}
+                    isDisabled={busy || empty}
+                    onPress={start}
+                  />
+                }
+              />
+            ) : (
+              <p className="phone-closed ui-text-secondary">{closed}</p>
+            )}
+            <p role="status" className="phone-line ui-text-secondary">
+              {at.is === "unlocking"
+                ? "Unlock your phone to start this chat."
+                : at.is === "starting"
+                  ? "Starting it on your computer…"
+                  : at.is === "started"
+                    ? startedSaid({ done: {} })
+                    : at.said}
+            </p>
+          </section>
+        </div>
+      }
+    >
+      {projects.length > 1 && (
+        <div className="phone-picks">
+          <span id={label} className="ui-text-label">
+            Project
+          </span>
+          <Select
+            size="touch"
+            aria-labelledby={label}
+            value={project?.project ?? ""}
+            options={projects.map((one) => ({
+              value: one.project,
+              label: one.name === undefined ? "A project" : oneLine(one.name),
+            }))}
+            onValueChange={setPicked}
+            isDisabled={busy}
+          />
+        </div>
+      )}
+      <p className="phone-line ui-text-secondary">
+        Your computer starts it with the project&apos;s own persona and harness, as a new chat there
+        does.
+      </p>
+    </PhonePage>
+  );
+}

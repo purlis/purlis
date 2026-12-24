@@ -33,6 +33,7 @@ import {
   sampleHome,
   sampleUnlock,
   SHOWN,
+  STARTS,
   withAsks,
 } from "./sample";
 
@@ -785,6 +786,77 @@ export const Settings: Story = {
       () => canvas.getByRole("heading", { level: 2, name: "Settings" }),
       "Settings opens again",
     );
+  },
+};
+
+/** Opens New chat from the Chats tab by the keyboard, and writes its first message. */
+async function writeANewChat(keys: Keys) {
+  await toChats(keys);
+  const start = screen.getByRole("button", { name: "New chat" });
+  start.focus();
+  await untilFocused(() => start, "the New chat button");
+  await keys.keyboard("{Enter}");
+  await untilFocused(
+    () => screen.getByRole("heading", { level: 2, name: "New chat" }),
+    "New chat opens with the keyboard on its heading",
+  );
+  const page = within(screen.getByRole("region", { name: "New chat" }));
+  await keys.tab();
+  await untilFocused(
+    () => page.getByRole("button", { name: /Project/ }),
+    "the project comes first",
+  );
+  expectFocusInSight();
+  await keys.tab();
+  await untilFocused(() => page.getByRole("textbox", { name: "Message" }), "then the message");
+  await keys.keyboard("Fix the broken links in the footer");
+  await keys.tab();
+  await untilFocused(() => page.getByRole("button", { name: "Start chat" }), "then Start chat");
+  expectFocusInSight();
+  return page;
+}
+
+/**
+ * **Starting a chat** (#9914): New chat is on the Chats tab where the computer takes a start from
+ * a phone. The project, then the first message, then Start chat. Drawn ready to start.
+ */
+export const ANewChat: Story = {
+  args: { shown: STARTS },
+  play: async ({ userEvent }) => {
+    await writeANewChat(userEvent);
+    await expectFingersTargets();
+  },
+};
+
+/** A start the computer refused: why, under the message, which is kept. */
+export const ANewChatNotStarted: Story = {
+  args: {
+    shown: STARTS,
+    home: sampleHome({
+      act: () =>
+        Promise.resolve({
+          class: "nothing_done",
+          outcome: { refused: { why: "this project's profile isn't approved yet" } },
+        }),
+    }),
+  },
+  play: async ({ userEvent }) => {
+    const page = await writeANewChat(userEvent);
+    await userEvent.keyboard("{Enter}");
+    await page.findByText(/^Your computer didn't start it/);
+    await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(
+      "Fix the broken links in the footer",
+    );
+  },
+};
+
+/** New chat at an accessibility text size: nothing is cut, and Start chat stays in reach. */
+export const ANewChatAtAnAccessibilityText: Story = {
+  args: { shown: STARTS },
+  decorators: [atAPhonesTextSize(PHONE_BODIES.accessibility)],
+  play: async ({ userEvent }) => {
+    await writeANewChat(userEvent);
+    await expectFingersTargets();
   },
 };
 
