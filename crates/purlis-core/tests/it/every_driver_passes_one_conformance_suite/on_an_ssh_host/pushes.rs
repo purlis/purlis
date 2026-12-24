@@ -205,14 +205,14 @@ impl Pushing {
     }
 }
 
-/// The project the host keeps has its manifest, as one whose code crossed to it has: a sandboxed
-/// chat starts in no other.
+/// The project the host keeps has its manifest, as one whose code crossed to it has (a sandboxed
+/// chat starts in no other), and none of the orders another test's chat was left there.
 fn has_a_manifest(machine: &str) {
     let (made, said) = as_root(
         machine,
         &format!(
             "at=$(find /home/keeper -type d -path '*/{}/{PROJECT}') && [ -d \"$at\" ] && \
-             install -o keeper -g keeper -m 0644 /dev/null \"$at/{}\"",
+             rm -rf \"$at/orders\" && install -o keeper -g keeper -m 0644 /dev/null \"$at/{}\"",
             purlis_core::datahome::PROJECTS,
             purlis_core::plane::MANIFEST,
         ),
@@ -341,6 +341,7 @@ fn a_revoked_token_stops_the_pushes_of_a_chat_that_runs_already() {
     chat.clones();
     let (pushed, said) = chat.pushes("conform-before", "nothing to hide");
     assert!(pushed, "it pushes while the host holds the token: {said}");
+    assert!(chat.forge.fake.tip("conform-before").is_some(), "{said}");
 
     let held = chat
         .pool

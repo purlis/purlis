@@ -368,14 +368,18 @@ fn all_removed(config_root: &Path) -> Result<(), String> {
         _ => {}
     }
     for read in [QUARANTINES, OBJECTS] {
-        match std::fs::remove_dir_all(folder_path(config_root).join(read)) {
-            Err(why) if why.kind() != io::ErrorKind::NotFound => {
-                return Err(format!(
-                    "what this host's push gate read could not be removed: {why}"
-                ));
+        // A push being read may write into it as it goes, so it is tried again.
+        let mut left = Ok(());
+        for _ in 0..3 {
+            left = match std::fs::remove_dir_all(folder_path(config_root).join(read)) {
+                Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+                _ => Ok(()),
+            };
+            if left.is_ok() {
+                break;
             }
-            _ => {}
         }
+        left.map_err(|why| format!("what this host's push gate read could not be removed: {why}"))?;
     }
     Ok(())
 }
@@ -387,8 +391,8 @@ fn all_removed(config_root: &Path) -> Result<(), String> {
 ///
 /// **It is recorded first, under the lock [`set`] takes** ([`RAN_UNHELD`]), on a machine that holds
 /// none too: a token given while that program starts, runs, or after it, by a desktop that never
-/// heard of it, is not kept. A machine that never held one starts its chats whether or not the
-/// record is written.
+/// heard of it, is not kept. This runs at every such start on any machine, so one that holds no
+/// token starts its chats whether or not the record is written.
 pub fn forgotten_unless_held(
     config_root: Option<&Path>,
     kind: ProgramKind,
@@ -400,16 +404,22 @@ pub fn forgotten_unless_held(
     if !crate::runnertaint::taints(kind, Some(ran)) {
         return Ok(());
     }
-    // One that cannot be looked at may hold some.
-    let never_held = not_there(&folder_path(config_root));
-    let done = locked(config_root).and_then(|_locked| {
+    // Held to the end where it is had: what is there is looked at with no token given meanwhile.
+    let lock = locked(config_root);
+    let recorded = || {
+        if folder_path(config_root).join(RAN_UNHELD).is_file() {
+            return Ok(());
+        }
         folder(config_root)
             .and_then(|dir| dir.replace_file(RAN_UNHELD, b""))
-            .map_err(|why| format!("that such a chat ran could not be recorded: {why}"))?;
-        all_removed(config_root)
-    });
+            .map_err(|why| format!("that such a chat ran could not be recorded: {why}"))
+    };
+    let done = match &lock {
+        Ok(_) => recorded().and_then(|()| all_removed(config_root)),
+        Err(why) => Err(why.clone()),
+    };
     match done {
-        Err(why) if never_held => {
+        Err(why) if holds_none(config_root) => {
             tracing::warn!("purlis: a chat starts without the sandbox and is not recorded ({why})");
             Ok(())
         }
@@ -419,6 +429,15 @@ pub fn forgotten_unless_held(
                  and it could not be removed ({why}), so the chat was not started"
             )
         }),
+    }
+}
+
+/// Whether no credential is here, nor what a write of one left: not where that cannot be told.
+fn holds_none(config_root: &Path) -> bool {
+    match std::fs::read_dir(folder_path(config_root)) {
+        Err(why) => why.kind() == io::ErrorKind::NotFound,
+        Ok(mut names) => names
+            .all(|name| name.is_ok_and(|name| !name.file_name().to_string_lossy().contains(FILE))),
     }
 }
 

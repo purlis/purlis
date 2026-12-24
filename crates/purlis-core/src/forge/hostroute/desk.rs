@@ -43,6 +43,11 @@ pub const UNANSWERED: &str = "purlis handed this to the person's desktop, and th
                               it answered. This machine sent nothing to the forge. Ask the person \
                               what their desktop shows before you try again.";
 
+/// What a chat is told where the desktop did not read the repo's branches, so was handed no push.
+pub const UNREAD: &str = "purlis did not send this push: it needs the person's yes, and their \
+                          desktop did not finish reading the repo's branches from the forge. \
+                          Nothing was sent and nobody was asked. Try again.";
+
 /// The most of an answer that is read: a held act's sentence, or git's report of a push.
 const MOST_ANSWER: u64 = 4 * 1024 * 1024;
 /// The most of the head the desktop's door answers a `CONNECT` with.
@@ -215,12 +220,20 @@ impl Desk for DesktopRoute {
         if asked.method.contains([' ', '\r', '\n']) || asked.target.contains([' ', '\r', '\n']) {
             return Err(WAITS.to_owned());
         }
-        let waits = |_| WAITS.to_owned();
         if let Some(repo) = asked.target.strip_suffix(PUSH) {
             // Whatever it answers, the push is judged there. Only a read, so nobody is asked yet.
             let branches = format!("{repo}{BRANCHES}");
-            self.answered(asked, ("GET", &branches), &[], &[], MOST_BRANCHES)
-                .map_err(waits)?;
+            // Read as the chat's git, which is who a forge serves them to.
+            let git: Vec<_> = headers
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+                .cloned()
+                .collect();
+            self.answered(asked, ("GET", &branches), &git, &[], MOST_BRANCHES)
+                .map_err(|unheard| match unheard {
+                    Unheard::NotHanded => WAITS.to_owned(),
+                    Unheard::Unanswered => UNREAD.to_owned(),
+                })?;
         }
         let request = (asked.method.as_str(), asked.target.as_str());
         self.answered(asked, request, headers, body, MOST_ANSWER)

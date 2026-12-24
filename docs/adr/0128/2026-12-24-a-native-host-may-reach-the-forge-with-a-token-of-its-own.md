@@ -67,4 +67,8 @@ forge only through its person's desktop, over the link. With the desktop off, it
   asked about twice there: first whether the chat may push the branch, then the CI files.
 - A fine-grained token made for all repositories is taken too: GitHub does not say which ones it
   covers. purlis serves only the confirmed ones, but a leaked token reaches them all.
-- A read is not checked against the repo's id again, only a push is.
+- Only a push is checked against the repo's id again. A read, or a pull request or comment made from
+  the host, goes to whatever repo the forge has at the confirmed path.
+- A chat without the sandbox runs as the person, so it can delete the host's record that it ran. The
+  desktop that started it still marks the host; one paired later does not know. A chat that an older
+  purlis started leaves no record.

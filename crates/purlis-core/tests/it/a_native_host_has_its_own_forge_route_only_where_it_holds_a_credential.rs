@@ -221,6 +221,28 @@ fn a_machine_that_never_held_a_credential_starts_such_a_chat_where_it_cannot_rec
     }
 }
 
+/// Any machine a person starts such chats on, with its disk full since the first.
+#[test]
+fn a_machine_that_holds_no_credential_keeps_starting_such_chats_when_nothing_can_be_written() {
+    purlis_core::unsteered!();
+    let host = Host::new();
+    let start = || {
+        credential::forgotten_unless_held(
+            Some(&host.config),
+            ProgramKind::Harness,
+            &RunSandbox::Off,
+        )
+    };
+    start().unwrap();
+    let folder = credential::path(&host.config).parent().unwrap().to_owned();
+    std::fs::remove_file(folder.join(credential::RAN_UNHELD)).unwrap();
+    // The record's name is taken by what no record can replace.
+    std::fs::create_dir(folder.join(credential::RAN_UNHELD)).unwrap();
+    std::fs::write(folder.join(credential::RAN_UNHELD).join("x"), "").unwrap();
+
+    start().unwrap();
+}
+
 #[test]
 fn a_run_reaches_the_forge_from_the_host_with_the_hosts_credential_and_no_link() {
     purlis_core::unsteered!();

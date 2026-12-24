@@ -126,7 +126,7 @@ fn push(world: &World, old: &str) -> Reply {
     ));
     let body = format!("{command}0000PACK");
     let request = format!(
-        "POST /acme/app.git/git-receive-pack HTTP/1.1\r\nHost: github.com\r\nAuthorization: {}\r\nContent-Type: application/x-git-receive-pack-request\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /acme/app.git/git-receive-pack HTTP/1.1\r\nHost: github.com\r\nUser-Agent: git/2.51.0\r\nAuthorization: {}\r\nContent-Type: application/x-git-receive-pack-request\r\nContent-Length: {}\r\n\r\n{body}",
         basic("x-access-token", world.sentinel.expose()),
         body.len()
     );
@@ -277,6 +277,14 @@ fn a_push_of_ci_files_on_a_new_branch_is_judged_by_the_desktops_gate_against_the
             .ends_with("/acme/app.git/info/refs?service=git-receive-pack"),
         "{}",
         read[0].url
+    );
+    assert!(
+        read[0]
+            .headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("user-agent") && value == "git/2.51.0"),
+        "read as git: {:?}",
+        read[0].headers
     );
     assert!(host.fake.requests().is_empty());
 }
