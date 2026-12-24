@@ -110,6 +110,9 @@ export const NoProjectOpen: Story = {
   },
 };
 
+/** A dialog is drawn over the page, outside the story's frame: the page is pictured. */
+const PAGE = { screenshot: "page" };
+
 const giving: NonNullable<Story["play"]> = async ({ canvas, userEvent, parameters }) => {
   const host = parameters.giving as string;
   await userEvent.click(await canvas.findByRole("button", { name: `Give a token: ${host}` }));
@@ -120,19 +123,20 @@ const giving: NonNullable<Story["play"]> = async ({ canvas, userEvent, parameter
 
 /** Give a token… on GitHub: a fine-grained token, for the project's repos alone. */
 export const GivingAGitHubToken: Story = {
-  parameters: { giving: "github.com" },
+  parameters: { ...PAGE, giving: "github.com" },
   play: giving,
 };
 
 /** Give a token… on GitLab: a project's own token. */
 export const GivingAGitLabToken: Story = {
-  parameters: { giving: "gitlab.com" },
+  parameters: { ...PAGE, giving: "gitlab.com" },
   play: giving,
 };
 
 /** A token purlis does not take: why, and the box is empty for another. */
 export const TokenRefused: Story = {
   parameters: {
+    ...PAGE,
     giving: "github.com",
     refused:
       "the token reaches none of this project's repos on github.com, so nothing was sent to the machine.",
@@ -159,7 +163,7 @@ const askedToRevoke: NonNullable<Story["play"]> = async ({ canvas, userEvent }) 
 
 /** Revoke… asked: pushes there stop at once, and the token stays valid on the forge. */
 export const RevokeAsked: Story = {
-  parameters: { held: [HELD] },
+  parameters: { ...PAGE, held: [HELD] },
   play: askedToRevoke,
 };
 
