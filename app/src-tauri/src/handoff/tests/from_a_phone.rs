@@ -208,30 +208,27 @@ fn a_finished_task_of_a_phones_chat_is_reopened_in_the_sandbox_as_one_from_the_p
     assert!(recorded.from_a_phone, "and at every later start");
 }
 
+/// On this module's own profile `work`, which a chat runs on without the sandbox on every system.
+/// Where purlis wraps Claude Code its tasks are refused on that profile, and elsewhere they start in
+/// the sandbox: nowhere is the person asked about them.
 #[test]
-fn a_task_of_a_phones_chat_restarted_without_the_sandbox_starts_in_it_and_nobody_is_asked() {
-    if ran_on_a_sandbox_only_stand_in() {
-        return;
-    }
+fn a_task_of_a_phones_chat_restarted_without_the_sandbox_starts_only_in_it_and_nobody_is_asked() {
     let plane = a_project_with_no_sandbox();
     let host = Pretend::default();
     let planes = planes_on(&host);
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
     // The person's Restart without the sandbox, in the window, of a chat from their phone.
-    let ready = purlis_core::start::ready(
-        &purlis_core::start::Start {
-            profile: Some("work".to_owned()),
-            persona: Some("ops".to_owned()),
-            name: "1".to_owned(),
-            cwd: Some(held.root().to_path_buf()),
-            without_sandbox: Some(purlis_core::sandbox::OptOut::default()),
-            made: purlis_core::sandbox::Made::Phone,
-            ..Default::default()
-        },
-        held.root(),
-    )
-    .expect("it is ready");
+    let start = purlis_core::start::Start {
+        profile: Some("work".to_owned()),
+        persona: Some("ops".to_owned()),
+        name: "1".to_owned(),
+        cwd: Some(held.root().to_path_buf()),
+        without_sandbox: Some(purlis_core::sandbox::OptOut::default()),
+        made: purlis_core::sandbox::Made::Phone,
+        ..Default::default()
+    };
+    let ready = purlis_core::start::ready(&start, held.root()).expect("it is ready");
     let phones = Chat {
         program: ready.program.clone(),
         cwd: ready.cwd.clone(),
@@ -250,9 +247,14 @@ fn a_task_of_a_phones_chat_restarted_without_the_sandbox_starts_in_it_and_nobody
 
     let (said, told) = dispatch(&held, &id, &Tickets::default(), chat, None, "check a link");
 
-    let task = told
-        .unwrap_or_else(|| panic!("it starts: {said:?}"))
-        .session;
-    assert!(level_of(&held, task).is_some(), "in the sandbox");
+    assert!(
+        !matches!(said, Answer::HeldForTheSandbox { .. }),
+        "{said:?}"
+    );
     assert!(crate::passon::shown(&held).is_empty(), "nothing is offered");
+    let wrapped = crate::sandboxing::claude_is_wrapped_here_for_tests();
+    assert_eq!(told.is_none(), wrapped, "{said:?}");
+    if let Some(task) = told {
+        assert!(level_of(&held, task.session).is_some(), "in the sandbox");
+    }
 }
