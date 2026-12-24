@@ -24,7 +24,7 @@ use std::time::Instant;
 
 use html5ever::data::{C1_REPLACEMENTS, NAMED_ENTITIES};
 
-use super::draws_nothing;
+use super::{as_read, draws_nothing};
 use crate::secrets::seen;
 
 /// The most decodings of one character, one inside another, that are read.
@@ -424,21 +424,36 @@ fn readings(text: &str, most: usize, until: Option<Instant>) -> Option<Vec<Readi
 }
 
 /// **The fewest bytes any reading of `text` holds from `from` on**, where `from` is a place in the
-/// text as written: `None` where the text could not be read whole, or it or a reading of it holds a
-/// backslash, through which a stretch of any length may read as nothing.
+/// text as written, and the text is read as the masks read it ([`as_read`]). `None` where the text
+/// could not be read whole, or it or a reading of it holds a backslash.
 pub(super) fn fewest_from(text: &str, from: usize) -> Option<usize> {
+    let from = as_read(&text[..text.ceil_char_boundary(from)]).len();
+    let text = as_read(text);
     if text.contains('\\') {
         return None;
     }
-    let mut fewest = text.len().saturating_sub(from);
-    for read in readings(text, MOST_READ_BYTES, None)? {
+    let mut fewest = bytes_read(&text[from..]);
+    for read in readings(&text, MOST_READ_BYTES, None)? {
         if read.text.contains('\\') {
             return None;
         }
         let before = read.from.partition_point(|at| (*at as usize) < from);
-        fewest = fewest.min(read.text.len() - before);
+        fewest = fewest.min(bytes_read(&read.text[before..]));
     }
     Some(fewest)
+}
+
+/// The bytes of `text` with each blank counted as one, as [`blanks_as_spaces`] reads it.
+fn bytes_read(text: &str) -> usize {
+    text.chars()
+        .map(|one| {
+            if one.is_whitespace() {
+                1
+            } else {
+                one.len_utf8()
+            }
+        })
+        .sum()
 }
 
 /// The number `len` hex digits at `at` in `text` write.
@@ -499,8 +514,8 @@ fn percent_at(text: &[u8], at: usize) -> Option<Spelled> {
     })
 }
 
-/// Whether the `+` at `at` in `text` may be a form's blank: one inside a word, and not a `+=`'s. A
-/// form writes a `=` of a value's own as `%3D`.
+/// Whether the `+` at `at` in `text` is read as a form's blank: it stands inside a word, with no `=`
+/// after it.
 fn is_a_forms_blank(text: &str, at: usize) -> bool {
     let inside = |one: Option<char>| one.is_some_and(|one| !one.is_whitespace());
     let after = text[at + 1..].chars().next();

@@ -23,17 +23,17 @@ use regex::Regex;
 const BLANK: &str = r"[\s&&[^\n]]";
 
 /// The first or the last line of a private key kept between dashes, up to what closes it, `_` for
-/// each blank, which may be missing: PEM's, OpenSSH's, PGP's (and `SECRET` in its oldest), SSH2's
-/// (four dashes and a blank), and OpenVPN's static and `tls-crypt` keys.
+/// each place blanks may stand ([`with_blanks`]): PEM's, OpenSSH's, PGP's (and `SECRET` in its
+/// oldest), SSH2's (four dashes and a blank), and OpenVPN's static and `tls-crypt` keys.
 const DASHED: &str = concat!(
     r"-{4,}_(?<dashed>BEGIN|END)_",
     r"(?:(?:[A-Z0-9]|_)*(?:PRIVATE|SECRET)_KEY",
     r"|OpenVPN_(?:[A-Za-z0-9-]+_){1,4}key)",
 );
 
-/// `pattern` with a blank that may be missing for each `_` in it.
+/// `pattern` with zero, one or more blanks for each `_` in it, for a text and a screen alike.
 fn with_blanks(pattern: &str) -> String {
-    pattern.replace('_', &format!("{BLANK}?"))
+    pattern.replace('_', &format!("{BLANK}*"))
 }
 
 /// The first or the last line of a private key: [`DASHED`], closed, or PuTTY's, which has no
@@ -42,11 +42,10 @@ fn with_blanks(pattern: &str) -> String {
 static EDGE: LazyLock<Regex> = LazyLock::new(|| {
     let dashed = with_blanks(DASHED);
     let closed = with_blanks(r"(?:_BLOCK|_V[0-9]+)?_-{4,5}");
-    let putty = concat!(
-        r"(?<putty>PuTTY-User-Key-File-[0-9]+:|Private-Lines:_*[0-9])",
-        r"|Private-(?:MAC|Hash):_*[0-9a-fA-F]{40,}",
-    )
-    .replace('_', BLANK);
+    let putty = with_blanks(concat!(
+        r"(?<putty>PuTTY-User-Key-File-[0-9]+:|Private-Lines:_[0-9])",
+        r"|Private-(?:MAC|Hash):_[0-9a-fA-F]{40,}",
+    ));
     Regex::new(&format!("{dashed}{closed}|{putty}")).expect("the pattern of a key's edge is valid")
 });
 
