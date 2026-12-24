@@ -1106,7 +1106,7 @@ fn own_route(
     let (Some(chat), Some(run)) = (start.program.as_deref(), start.run.as_deref()) else {
         return Ok(None);
     };
-    let Some(config_root) = crate::machine::config_root_if_there() else {
+    let Some(config_root) = crate::machine::config_root_a_start_may_change() else {
         return Ok(None);
     };
     let routes = crate::forgewire::route_root(&crate::sandbox::Machine::this())
