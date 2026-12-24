@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::grant::Grants;
-use super::super::{At, Decided, Form, Level, Machine, Words, claude, decide};
+use super::super::{At, Compiled, Decided, Form, Level, Machine, Words, claude, decide};
 use super::{armed_with, compiled_at, glob_regex, holds, listed, machine, ruled, settings_in};
 use crate::harness::Harness;
 use crate::hoststart::read_here_in;
@@ -77,18 +77,20 @@ fn only_its_own_is_open(after: &claude::Settings, spool: &Path) {
 
 /// In a home on this Mac, with every spelling of its path written, a folder adds at most 64 KB,
 /// whatever it is named: a letter costs a glob four characters, so the longest name holds one wherever
-/// it may. It added about 228 KB, and the merge queue's macOS run could start no command at all.
+/// it may. It added about 228 KB, and the merge queue's macOS run could start no command at all. At the
+/// floor, whose one entry becomes the names beside the way to the spool (#10395), at most 80 KB.
 #[test]
-fn a_read_here_folder_adds_at_most_64_kb_to_a_chats_rules() {
+fn a_read_here_folder_adds_at_most_64_kb_to_a_chats_rules_and_80_at_the_floor() {
     let spool = read_here_in(Path::new("/Users/someone/Library/Application Support"));
-    let before = compiled();
     let longest = super::super::longest_reads_here(&spool);
     let named = longest.file_name().expect("its name").len();
     assert_eq!(named, OWN.len(), "as long as a chat's folder is named");
-    for folder in [spool.join(PROJECT).join(OWN), longest] {
-        let after = before.spooling_reads_here(Some(&folder));
-        let added = text_of(&after) - text_of(&before);
-        assert!(added <= 64 * 1024, "{}: {added} bytes", folder.display());
+    for (before, most) in [(compiled(), 64 * 1024), (at_the_floor(), 80 * 1024)] {
+        for folder in [spool.join(PROJECT).join(OWN), longest.clone()] {
+            let after = before.spooling_reads_here(Some(&folder));
+            let added = text_of(&after) - text_of(&before);
+            assert!(added <= most, "{}: {added} bytes", folder.display());
+        }
     }
 }
 
@@ -477,4 +479,152 @@ fn a_projects_chats_with_no_room_for_the_folder_are_logged_once() {
     let new = |root: &Path| super::super::no_room_is_new_for(root);
     assert!(new(one.path()) && !new(one.path()));
     assert!(new(two.path()) && !new(two.path()));
+}
+
+/// The floor's settings, which write every folder but what they deny.
+fn at_the_floor() -> claude::Settings {
+    let root = tempfile::tempdir().expect("a project");
+    let compiled = Compiled {
+        level: Level::Floor,
+        ..compiled_at(root.path(), None, &Grants::default())
+    };
+    claude::settings(&compiled).expect("compiles")
+}
+
+/// The entries of `allowWrite` in `settings`, as macOS reads each: a path holds what is below it, and
+/// so does a glob. None for the floor's one entry for every folder.
+fn writes(settings: &claude::Settings) -> Vec<Option<regex::bytes::Regex>> {
+    listed(settings, "allowWrite")
+        .iter()
+        .map(|entry| (entry != "/").then(|| folded_regex(entry)))
+        .collect()
+}
+
+/// Whether one of `writes` lets a command write `path` itself, its mode and flags among what that is.
+fn lets_write(writes: &[Option<regex::bytes::Regex>], path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    writes.iter().any(|entry| {
+        entry
+            .as_ref()
+            .is_none_or(|regex| regex.is_match(path.as_bytes()))
+    })
+}
+
+/// #10395: at the floor a chat's commands change neither the mode nor the flags of the spool, of the
+/// project's folder in it, or of a folder above them, as at the full sandbox: no entry lets them write
+/// one. A deny can't say so, since a glob holds what is below it, the chat's own folder with it.
+#[test]
+fn at_the_floor_the_spool_and_the_projects_folder_are_not_written_themselves() {
+    for home in [
+        "/Users/someone",
+        "/Users/some_one-x.y",
+        "/Users/a b+c@d",
+        "/Users/Library",
+    ] {
+        let written = format!("{home}/Library/Application Support");
+        let spool = read_here_in(Path::new(&written));
+        let own = spool.join(PROJECT).join(OWN);
+        let after = writes(&at_the_floor().spooling_reads_here(Some(&own)));
+        for spelling in ["", "/System/Volumes/Data"] {
+            let project = format!("{spelling}{}/{PROJECT}", spool.display());
+            let open: Vec<&str> = Path::new(&project)
+                .ancestors()
+                .filter_map(Path::to_str)
+                .filter(|path| lets_write(&after, path))
+                .collect();
+            assert!(open.is_empty(), "{home}: written themselves: {open:?}");
+        }
+        for path in [own.clone(), own.join("00000000000000000001.json")] {
+            let path = path.display().to_string();
+            assert!(lets_write(&after, &path), "{path} is shut");
+        }
+    }
+}
+
+/// #10395: and every other path stays the floor's to write: beside each folder on the way to the spool,
+/// whatever letter or digit a name first differs from it in, and everywhere else.
+#[test]
+fn at_the_floor_every_path_beside_the_way_to_the_spool_is_still_written() {
+    let home = "/Users/some_one-x.y";
+    let spool = read_here_in(Path::new(&format!("{home}/Library/Application Support")));
+    let after = writes(&at_the_floor().spooling_reads_here(Some(&spool.join(PROJECT).join(OWN))));
+    let mut shut: Vec<String> = [
+        "/private/tmp/x",
+        "/tmp",
+        "/dev/null",
+        "/Volumes/usb/x",
+        "/Users/Shared/x",
+        "/System/Volumes/Data/private/x",
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .chain(
+        [
+            ".zshrc",
+            "\u{e9}",
+            "\u{1f600}/x",
+            "Icon\r",
+            "Lib",
+            "Library2",
+            "Library/Caches/x",
+            "Library/Application",
+            "Library/Application Support/other/x",
+            "Library/Application Support/dev.purlis",
+            "Library/Application Support/dev.purlis.app/logs/x",
+            "Library/Application Support/dev.purlis.app/read-here2",
+        ]
+        .map(|name| format!("{home}/{name}")),
+    )
+    .filter(|path| !lets_write(&after, path))
+    .collect();
+    let mut dir = String::new();
+    for name in spool.display().to_string().split('/').skip(1) {
+        for at in 0..=name.len() {
+            for c in ('0'..='9').chain('a'..='z').chain([' ', '.', '_', '-']) {
+                let other = format!("{}{c}", &name[..at]);
+                let its_own = name[at..].starts_with(|own: char| own.eq_ignore_ascii_case(&c));
+                if its_own || other == "." {
+                    continue;
+                }
+                let path = format!("{dir}/{other}");
+                if !lets_write(&after, &path) {
+                    shut.push(path);
+                }
+            }
+        }
+        dir = format!("{dir}/{name}");
+    }
+    assert!(shut.is_empty(), "{}: {shut:?}", shut.len());
+}
+
+/// #10395: a home whose name a glob could not leave out keeps the floor's one entry: every folder is
+/// written, and the app puts the two back where it finds them changed.
+#[test]
+fn at_the_floor_a_way_no_glob_can_leave_out_keeps_every_folder_written() {
+    for home in ["/Users/jos\u{e9}", "/Users/a[b]"] {
+        let spool = read_here_in(Path::new(&format!("{home}/Library/Application Support")));
+        let own = spool.join(PROJECT).join(OWN);
+        let after = at_the_floor().spooling_reads_here(Some(&own));
+        assert!(
+            listed(&after, "allowWrite").contains(&"/".to_owned()),
+            "{home}"
+        );
+    }
+}
+
+/// #10395: the full sandbox, which writes no such folder already, gains its own folder and no glob.
+#[test]
+fn at_the_full_sandbox_only_the_chats_own_folder_is_added_to_what_it_writes() {
+    let spool = read_here_in(Path::new("/Users/someone/Library/Application Support"));
+    let own = spool.join(PROJECT).join(OWN);
+    let before = compiled();
+    let had = listed(&before, "allowWrite");
+    let gained: Vec<String> = listed(&before.spooling_reads_here(Some(&own)), "allowWrite")
+        .into_iter()
+        .filter(|entry| !had.contains(entry))
+        .collect();
+    assert!(
+        !gained.is_empty() && gained.iter().all(|entry| entry.ends_with(OWN)),
+        "{gained:?}"
+    );
 }
