@@ -672,6 +672,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "persona_remove",
     "vault_remove",
     "vault_secret_delete",
+    // Making a vault is a write to the project like the two above, so, as every write the window
+    // check covers is (#10329), it comes only from a window showing the project.
+    "vault_create",
     "todo_forget",
     "todo_forget_done",
     "clear_finished_tasks",
@@ -1971,7 +1974,6 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "update_channel",
     "use_built_in_theme",
     "use_default_layout",
-    "vault_create",
     "vault_list",
     "vault_open",
     "vault_refresh",
