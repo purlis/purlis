@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798144653122,
+  "lastUpdate": 1798145971423,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85848,6 +85848,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6090585,
             "unit": "ms",
             "extra": "median of 5 runs: 99.776, 100.565, 101.609, 101.622, 101.817 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "36bf91b570f2babc59c4a86a147ac66f26050c05",
+          "message": "Forge refusals are read by their line-final status, and a bare 404 is never \"not there\" (#10346) (#10392)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMC46QPE9NQM5GY86WEY3TF\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T20:12:27Z",
+          "tree_id": "965365fa44b20b9869fe4c28316c0dfcf6b6d210",
+          "url": "https://github.com/purlis/purlis/commit/36bf91b570f2babc59c4a86a147ac66f26050c05"
+        },
+        "date": 1798145952421,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5591090000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.548, 0.554, 0.559, 0.564, 0.569 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.29241,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.259, 16.272, 16.292, 16.303, 16.369 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.39309449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.087, 100.373, 100.393, 100.569, 103.087 ms"
           }
         ]
       }
