@@ -185,10 +185,10 @@ const RESERVES: readonly { rule: string; property: string; written: string; why:
     why: "a phone's tab bar, whose words do not grow with the text, as iOS's do not (#10128)",
   },
   {
-    rule: ".phone",
-    property: "--phone-bar",
-    written: "44px",
-    why: "the height of a phone's bars, which do not grow with the text, as iOS's do not (#10128)",
+    rule: '[data-scope="tab-bar"][data-part="count"]',
+    property: "font-size",
+    written: "min(var(--font-size-xs), 15px)",
+    why: "the count on a phone's tab bar, which stays inside the bar at every text size (#10128)",
   },
   {
     rule: ".phone",

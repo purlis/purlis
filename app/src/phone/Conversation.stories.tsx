@@ -124,8 +124,12 @@ export const Running: Story = {
       "true",
     );
     await userEvent.tab({ shift: true });
-    await untilFocused(() => canvas.getByRole("button", { name: "Stop…" }), "Stop is over it");
+    const stop = canvas.getByRole("button", { name: "Stop…" });
+    await untilFocused(() => stop, "Stop is over it");
     expectFocusInSight();
+    // Its ring is whole: the box under it covers none of what Stop reaches over (#10128).
+    const { left, width, bottom } = stop.getBoundingClientRect();
+    await expect(document.elementFromPoint(left + width / 2, bottom - 1)).toBe(stop);
   },
 };
 

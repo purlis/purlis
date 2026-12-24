@@ -98,9 +98,8 @@
    what gives way. It is 44 px over its line at every text size, one line in it or two: what
    stands in it is sized by the bar's own lengths, never the text's (`.phone`). */
 .phone-head {
-  --size-control: var(--phone-bar);
-  --font-size-base: var(--phone-bar-title);
-  --font-size-xs: var(--phone-bar-under);
+  --touch-size: var(--phone-bar);
+  --touch-words: var(--phone-bar-title);
 
   display: grid;
   grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
@@ -120,6 +119,14 @@
 .phone-head-start,
 .phone-head-end {
   display: flex;
+}
+
+.phone-head .phone-title {
+  font-size: var(--phone-bar-title);
+}
+
+.phone-head .phone-under {
+  font-size: var(--phone-bar-under);
 }
 
 .phone-head-end {
@@ -203,6 +210,7 @@ p.phone-title {
 
 .phone-under {
   --chat-mark-size: min(0.875rem, 16px);
+  --chat-mark-badge: min(calc(var(--space-4) + var(--space-2)), 16px);
 
   display: flex;
   align-items: center;
@@ -233,7 +241,7 @@ p.phone-title {
 
 .phone-chat [data-scope="page-tabs"][data-part="list"] {
   /* A bar's height, which does not grow with the text. */
-  --size-control: var(--phone-bar);
+  --touch-size: var(--phone-bar);
 
   flex: none;
   padding-inline: var(--space-5);
@@ -372,8 +380,10 @@ p.phone-title {
 }
 
 /* **The line over the composer** is as thin as its words, 32 px at least (#10128): Stop, a finger's
-   44, reaches past it into the room above and below. */
+   44, reaches past it into the room above and below, over the box's edge, so its ring is whole. */
 .phone-doing {
+  position: relative;
+  z-index: 1;
   --chat-mark-size: 0.875rem;
 
   display: flex;

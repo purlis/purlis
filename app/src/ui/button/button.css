@@ -285,13 +285,16 @@
 
 /* **touch** (#9763): a finger's target, at least 44 CSS px each way whatever the text size and
    density, which is Apple's least and over WCAG 2.5.8's. Its words break over lines rather than
-   push a phone's page sideways, so 44 is its least height and never its most. */
+   push a phone's page sideways, so 44 is its least height and never its most. A bar that does not
+   grow with the text hands its buttons two sizes, and only these (#10128): `--touch-size`, their
+   least height, and `--touch-words`, their words'. */
 [data-scope="button"][data-part="root"][data-size="touch"] {
   block-size: auto;
-  min-block-size: max(44px, var(--size-control));
+  min-block-size: max(44px, var(--touch-size, var(--size-control)));
   min-inline-size: 44px;
   padding-block: var(--space-2);
   padding-inline: var(--space-5);
+  font-size: var(--touch-words, var(--font-size-base));
   line-height: var(--line-height-tight);
   white-space: normal;
   overflow-wrap: anywhere;
