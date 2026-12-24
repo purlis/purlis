@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798080171762,
+  "lastUpdate": 1798087410740,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85302,6 +85302,48 @@ window.BENCHMARK_DATA = {
             "value": 101.91592650000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.483, 101.376, 101.916, 102.462, 102.677 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ffa110e2a760999fe653f47211290e1f5159f45b",
+          "message": "Window-check the move of a plain-file vault into the keychain, and record why finishing the launch's vault moves needs none (#10336) (#10339)\n\nmove_vault_to_keychain took any project the app holds, so a window showing\nanother project could move this project's plain-file vaults. It now asks\ncrate::settings::written_from first, as confirm_sandbox_level beside it does,\nand moves to the scan's checked writes.\n\nfinish_moving_vaults names no project: it finishes the keychain copy the\nlaunch began, over the launch's own list, across every project, with the\nsystem asking for each item. The scan now reads vaultswaiting.rs and holds it\nin a new list of vault moves that name no project, with that reason.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAJQSQ3NZ00D8E60Y8P0AH5G\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T03:57:55Z",
+          "tree_id": "677e2628b19e0554ec34fdaa71e081fe83ed7767",
+          "url": "https://github.com/purlis/purlis/commit/ffa110e2a760999fe653f47211290e1f5159f45b"
+        },
+        "date": 1798087379702,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35041,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.344, 0.349, 0.350, 0.359, 0.391 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.356261,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.203, 16.339, 16.356, 16.357, 16.706 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.544597,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.859, 101.059, 101.545, 101.707, 102.363 ms"
           }
         ]
       }
