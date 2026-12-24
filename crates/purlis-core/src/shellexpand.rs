@@ -19,20 +19,21 @@
 //!   substitution, a comment or a loop around it is read by the lexer every arm reads by. A
 //!   script handed to a shell ([`shellwrap::scripts_handed_on`]: `sh -c`, `eval`, a here-string)
 //!   is read the same way and put back quoted, and a heredoc's body is read where a shell runs
-//!   it and left as data where only another language does ([`heredoc::heredoc_layout`]). A
-//!   brace the shells read differently (a quoted, escaped or `$` end, a step, a `+` sign, a
-//!   zero-padded end) or a sequence too long to write out is left as it stands, except in a
-//!   command one of whose words names a program the arms read (`NAMES_READ`), where it makes
-//!   the line one the gate cannot read; so does a brace past [`MOST_WORDS`] words anywhere;
+//!   it and left as data where only another language does ([`heredoc::heredoc_layout`]); so is
+//!   a script a `find` runs. A brace the shells read differently anywhere on the line (a quoted,
+//!   escaped or `$` end, a `$…` or a backquote among a brace's dots, which zsh writes out
+//!   before it reads the brace, a step, a `+` sign) or one past [`MOST_WORDS`] words makes the
+//!   line one the gate cannot read;
 //! * [`with_xargs_words_filled`]: a command `xargs` places its input into (`-I`, `-J`, `-i`,
-//!   `--replace`) written once for each word an arm reads by name (every subcommand git runs as
-//!   its own, a program, a forge's host, the flags that write), and a git `xargs` appends its
-//!   input to written with each subcommand where it has none and with those flags where it has
-//!   one. Each is read again in each script a shell is handed.
+//!   `--replace`) or appends it to, written once for each word an arm reads by name (every
+//!   subcommand git runs as its own, a program, a forge's host) and with the flags that write,
+//!   where it places a whole word. One that places part of a word, or a whole script, in git,
+//!   ssh, a forge's CLI or a shell, or that a shell may run as a program it cannot see, makes
+//!   the line one the gate cannot read. Each is read again in each script a shell is handed.
 //!
-//! No text made here is longer than [`guardcaps::MAX_COMMAND_BYTES`]: one that would be makes
-//! the line one the gate cannot read. Each is asked only where it differs from the line, so an
-//! ordinary line costs one scan.
+//! No text made here is longer than [`guardcaps::MAX_COMMAND_BYTES`], and all of them together
+//! hold no more than [`DERIVED_BYTES`]: past either the line is one the gate cannot read. Each
+//! is asked only where it differs from the line, so an ordinary line costs one scan.
 
 use crate::guardcaps;
 use crate::heredoc;
@@ -42,8 +43,8 @@ use crate::shellwrap;
 /// The most words one word's braces may make before the line is read as unreadable.
 pub const MOST_WORDS: usize = 1024;
 
-/// The programs whose words the arms read by name: a brace the shells read differently is
-/// refused only in a command one of whose words, expanded, names one of them.
+/// The programs whose words the arms read by name: a word `xargs` places in one of them is
+/// written out.
 const NAMES_READ: &[&str] = &[
     "git", "ssh", "scp", "sftp", "gh", "glab", "purlis", "sh", "bash", "zsh", "dash", "ksh",
     "fish", "eval", "env", "xargs",
@@ -56,9 +57,8 @@ pub enum Expanded {
     Same,
     /// The line with its brace expansions written out as their words.
     To(String),
-    /// A brace in it makes more than [`MOST_WORDS`] words, is one the shells read differently in
-    /// a command that names a program the arms read, or the line would grow past
-    /// [`guardcaps::MAX_COMMAND_BYTES`].
+    /// A brace in it makes more than [`MOST_WORDS`] words, is one the shells read differently, or
+    /// the line would grow past [`guardcaps::MAX_COMMAND_BYTES`].
     Unreadable,
 }
 
@@ -73,19 +73,28 @@ pub fn readings(cmd: &str) -> Option<Vec<String>> {
     shellseg::unread_within(|| readings_of(cmd)).0
 }
 
+/// The most bytes all the texts [`readings`] makes of one line may hold together: twice the
+/// largest command the gate reads. A line whose texts would hold more is one the gate cannot
+/// read, so a line of many `xargs` costs no more than this however many it has.
+pub const DERIVED_BYTES: usize = 2 * guardcaps::MAX_COMMAND_BYTES;
+
 /// [`readings`], its lexer's unread parts told to the caller.
 fn readings_of(cmd: &str) -> Option<Vec<String>> {
+    let mut room = DERIVED_BYTES;
     let expanded = match with_braces_expanded(cmd) {
         Expanded::Same => None,
         Expanded::To(text) => Some(text),
         Expanded::Unreadable => return None,
     };
+    if let Some(text) = &expanded {
+        room = room.checked_sub(text.len())?;
+    }
     let mut out = Vec::new();
     for text in std::iter::once(cmd).chain(expanded.as_deref()) {
-        out.extend(with_xargs_words_filled(text)?);
+        out.extend(xargs_filled(text, &mut room)?);
         if text.contains("xargs") {
             for script in handed_scripts(text, 0)? {
-                out.extend(with_xargs_words_filled(&script)?);
+                out.extend(xargs_filled(&script, &mut room)?);
             }
         }
     }
@@ -93,42 +102,33 @@ fn readings_of(cmd: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// Whether `text` holds a `{` that a `,` or a `..` follows at its own depth before the `}`
-/// that closes it: only such a brace expands, in bash and in zsh (`${x:-y}` and `{}` do not).
-/// One pass, quotes not looked at but for two dots they split (`.''.`, `."".`, `.\.`), which
-/// zsh still reads as a range: so it says yes to more than expands and never no to one that
-/// does. Where it says no, the text is read as written and no reader is asked to lex it again
-/// for nothing (#10221's cold reads).
-fn may_expand_a_brace(text: &str) -> bool {
-    let chars: Vec<char> = text.chars().collect();
-    let mut open: Vec<bool> = Vec::new();
-    for (at, &c) in chars.iter().enumerate() {
-        match c {
-            '{' => open.push(false),
-            '}' => {
-                if open.pop() == Some(true) {
-                    return true;
-                }
-            }
-            ',' => {
-                if let Some(top) = open.last_mut() {
-                    *top = true;
-                }
-            }
-            '.' if !open.is_empty()
-                && chars[at + 1..]
-                    .iter()
-                    .find(|next| !matches!(next, '\'' | '"' | '\\' | '$'))
-                    == Some(&'.') =>
-            {
-                if let Some(top) = open.last_mut() {
-                    *top = true;
-                }
-            }
-            _ => {}
+/// Whether a `{` of `cmd` that may open a brace stands outside a heredoc's body no shell runs
+/// ([`data_lines`]): a line whose only braces are data, as a commit message's, is read as
+/// written, and no reader lexes it again for nothing (#10221's cold reads). A `{` right after a
+/// `$` opens a parameter (`${x:-y}`), which neither shell expands as a brace; one nested in it
+/// still counts.
+fn a_brace_stands_outside_data(cmd: &str) -> bool {
+    let mut after_dollar = false;
+    let mut may_open = false;
+    for c in cmd.chars() {
+        if c == '{' && !after_dollar {
+            may_open = true;
+            break;
         }
+        after_dollar = c == '$';
     }
-    false
+    if !may_open {
+        return false;
+    }
+    if !cmd.contains("<<") {
+        return true;
+    }
+    let lines: Vec<&str> = cmd.split('\n').collect();
+    let data = data_lines(cmd, lines.len());
+    lines
+        .iter()
+        .zip(&data)
+        .any(|(line, &data)| !data && line.contains('{'))
 }
 
 /// How many scripts deep, a script handed to a shell in one, a brace is still read.
@@ -137,7 +137,7 @@ const MOST_LEVELS: usize = 4;
 /// **`cmd` with each word that holds a brace written out as the shell's words** (the module's
 /// doc).
 pub fn with_braces_expanded(cmd: &str) -> Expanded {
-    if !may_expand_a_brace(cmd) {
+    if !a_brace_stands_outside_data(cmd) {
         return Expanded::Same;
     }
     match expanded_text(cmd, 0) {
@@ -148,8 +148,8 @@ pub fn with_braces_expanded(cmd: &str) -> Expanded {
     }
 }
 
-/// The line cannot be read whole: a brace in it is too large, or one the shells read
-/// differently stands where an arm reads the word.
+/// The line cannot be read whole: a brace in it is too large or one the shells read differently,
+/// or a word `xargs` places is one the gate cannot write out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stop;
 
@@ -162,12 +162,6 @@ fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
     let mut budget = chars.len().saturating_mul(8).max(4096);
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     for reading in shellseg::segment_readings(cmd) {
-        let mut names = reading
-            .own
-            .iter()
-            .any(|word| NAMES_READ.contains(&shellwrap::base_lower(word).as_str()));
-        let mut doubtful = false;
-        let mut words: Vec<(usize, usize, String)> = Vec::new();
         for (k, source) in reading.own_source.iter().enumerate() {
             let Some(Some((start, end))) = reading.own_span.get(k).copied() else {
                 continue;
@@ -176,28 +170,19 @@ fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
                 continue;
             }
             let word = word_of(source);
-            match expand_word(&word, &mut budget, 0) {
-                Ok(made) => {
-                    names |= made.iter().any(|made| names_a_program_read(made));
-                    if made.len() != 1 || made[0] != word {
-                        let spelled: Vec<String> = made
-                            .iter()
-                            .map(|made| made.iter().map(|&(c, _)| c).collect())
-                            .collect();
-                        words.push((start, end, spelled.join(" ")));
-                    }
-                }
-                Err(Brace::Doubtful) => doubtful = true,
-                Err(Brace::TooMany) => return Err(Stop),
+            // A brace the shells read differently is refused wherever it stands: a word is
+            // the program's, a verb or a host according to what it expands to.
+            let made = expand_word(&word, &mut budget, 0).map_err(|_| Stop)?;
+            if made.len() != 1 || made[0] != word {
+                let spelled: Vec<String> = made
+                    .iter()
+                    .map(|made| made.iter().map(|&(c, _)| c).collect())
+                    .collect();
+                edits.push((start, end, spelled.join(" ")));
             }
         }
-        if doubtful && names {
-            return Err(Stop);
-        }
-        edits.extend(words);
-        let (program, _, argv) = shellwrap::split_env(&reading.own);
-        for script in shellwrap::scripts_handed_on(&program, &argv) {
-            if !may_expand_a_brace(&script) {
+        for script in scripts_of(&reading.own) {
+            if !script.contains('{') {
                 continue;
             }
             if level >= MOST_LEVELS {
@@ -338,41 +323,6 @@ fn matching(s: &[char], at: usize, open: char, close: char) -> usize {
 /// The programs that run a word they are handed as a script.
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "fish", "eval"];
 
-/// Whether `word`, read as a script with `mark` where `xargs` places a word, may run that word
-/// or names a program an arm reads: a command of it names one, or the placed word stands as a
-/// command's program, past its wrappers. A word holding no `mark` places nothing; a script the
-/// lexer makes no command of may run anything.
-fn a_script_may_run_a_placed_word(word: &str, mark: &str) -> bool {
-    const PLACED: &str = "zzplacedbyxargs";
-    if !word.contains(mark) {
-        return false;
-    }
-    let script = word.replace(mark, PLACED);
-    let readings = shellseg::segment_readings(&script);
-    if readings.is_empty() {
-        return true;
-    }
-    readings.iter().any(|reading| {
-        reading
-            .own
-            .iter()
-            .any(|own| NAMES_READ.contains(&shellwrap::base_lower(own).as_str()))
-            || shellwrap::split_env_chdir(&reading.own)
-                .prog
-                .contains(PLACED)
-    })
-}
-
-/// Whether `word`, quotes taken out, names a program in [`NAMES_READ`], by its path's last part.
-fn names_a_program_read(word: &[Ch]) -> bool {
-    let bare: String = word
-        .iter()
-        .filter(|&&(c, counts)| counts || !matches!(c, '\'' | '"' | '\\'))
-        .map(|&(c, _)| c)
-        .collect();
-    NAMES_READ.contains(&shellwrap::base_lower(&bare).as_str())
-}
-
 /// Why a word's braces are not written out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Brace {
@@ -488,6 +438,7 @@ fn alternatives(
 ) -> Result<Option<Vec<Vec<Ch>>>, Brace> {
     let mut commas = Vec::new();
     let mut nested = false;
+    let (mut dot, mut expansion) = (false, false);
     let mut j = open + 1;
     while j < close {
         match word[j] {
@@ -499,11 +450,21 @@ fn alternatives(
                 commas.push(j);
                 j += 1;
             }
-            _ => j += 1,
+            (c, _) => {
+                dot |= c == '.';
+                expansion |= matches!(c, '$' | '`');
+                j += 1;
+            }
         }
     }
     if commas.is_empty() {
         let inner = &word[open + 1..close];
+        // zsh writes out a `$…` or a backquote before it reads the brace around it, so dots it
+        // stands among may make a range there (`pu{s.$e.s}h` runs `push`) that bash never reads.
+        // Only those at the brace's own depth: a brace nested in it is no range for either.
+        if dot && expansion && !nested {
+            return Err(Brace::Doubtful);
+        }
         if nested || inner.len() > LONGEST_SEQUENCE {
             return Ok(None);
         }
@@ -522,8 +483,9 @@ fn alternatives(
 /// 3.2 and zsh both read it. `None` where `inner` is no sequence for either shell, and
 /// [`Brace::Doubtful`] where the two read it differently or it is too long to write out: an end
 /// quoted, escaped or holding a `$` (zsh reads it, bash does not), a step (bash 3.2 reads
-/// none, and zsh reverses a negative one), a `+` sign (zsh's alone), a zero-padded end (bash 3.2
-/// pads none), or past [`MOST_WORDS`] words.
+/// none, and zsh reverses a negative one), a `+` sign (zsh's alone), or past [`MOST_WORDS`]
+/// words. A zero-padded end is written as zsh pads it: bash 3.2 pads none, and the two differ
+/// only in a number's leading zeros, which no arm reads by name.
 fn sequence(inner: &[Ch]) -> Result<Option<Vec<Vec<Ch>>>, Brace> {
     let plain: String = inner
         .iter()
@@ -555,10 +517,18 @@ fn sequence(inner: &[Ch]) -> Result<Option<Vec<Vec<Ch>>>, Brace> {
     if escaped
         || [from, to]
             .iter()
-            .any(|p| p.contains('$') || p.starts_with('+') || padded(p))
+            .any(|p| p.contains('$') || p.starts_with('+'))
     {
         return Err(Brace::Doubtful);
     }
+    let width = if padded(from) || padded(to) {
+        if from.starts_with('-') || to.starts_with('-') {
+            return Err(Brace::Doubtful);
+        }
+        from.len().max(to.len())
+    } else {
+        0
+    };
     let word = |s: String| s.chars().map(|c| (c, false)).collect::<Vec<Ch>>();
     let ends = match (from.parse::<i64>(), to.parse::<i64>()) {
         (Ok(a), Ok(b)) => (a, b),
@@ -581,7 +551,7 @@ fn sequence(inner: &[Ch]) -> Result<Option<Vec<Vec<Ch>>>, Brace> {
     let mut n = a;
     loop {
         let spelled = if numbers {
-            n.to_string()
+            format!("{n:0width$}")
         } else {
             match u32::try_from(n).ok().and_then(char::from_u32) {
                 Some(c) => c.to_string(),
@@ -597,13 +567,24 @@ fn sequence(inner: &[Ch]) -> Result<Option<Vec<Vec<Ch>>>, Brace> {
     Ok(Some(made))
 }
 
+/// The scripts a segment of `own` words hands a shell: its own ([`shellwrap::scripts_handed_on`])
+/// and those of each command a `find` in it runs ([`shellwrap::commands_a_find_runs`]).
+fn scripts_of(own: &[String]) -> Vec<String> {
+    let (program, _, argv) = shellwrap::split_env(own);
+    let mut scripts = shellwrap::scripts_handed_on(&program, &argv);
+    for run in shellwrap::commands_a_find_runs(&program, &argv) {
+        let (program, _, argv) = shellwrap::split_env(&run);
+        scripts.extend(shellwrap::scripts_handed_on(&program, &argv));
+    }
+    scripts
+}
+
 /// Every script a shell is handed on `cmd`, and in those, `level` scripts deep; `None` past
 /// [`MOST_LEVELS`].
 fn handed_scripts(cmd: &str, level: usize) -> Option<Vec<String>> {
     let mut out = Vec::new();
     for reading in shellseg::segment_readings(cmd) {
-        let (program, _, argv) = shellwrap::split_env(&reading.own);
-        for script in shellwrap::scripts_handed_on(&program, &argv) {
+        for script in scripts_of(&reading.own) {
             if level >= MOST_LEVELS {
                 return None;
             }
@@ -619,15 +600,8 @@ fn handed_scripts(cmd: &str, level: usize) -> Option<Vec<String>> {
 const FLAGS_READ: &str =
     "--no-verify --force --force-with-lease --mirror --delete --prune --hard --all --tags -f -D";
 
-/// What a word `xargs` places is written as ([`with_xargs_words_filled`]), in two groups each
-/// written into texts of its own: every subcommand git runs as its own, an alias's name and the
-/// programs and forge hosts the arms read by name; then [`FLAGS_READ`]. Apart, so that no text
-/// spells a verb from one filled command and a flag from another as one command's.
-fn words_filled() -> [Vec<&'static str>; 2] {
-    [names_filled().collect(), vec![FLAGS_READ]]
-}
-
-/// The first group of [`words_filled`].
+/// The subcommands git runs as its own, an alias's name, and the programs and forge hosts the
+/// arms read by name: what a word `xargs` places is written as ([`with_xargs_words_filled`]).
 fn names_filled() -> impl Iterator<Item = &'static str> {
     crate::branchgit::GITS_OWN.iter().copied().chain([
         "zz-alias",
@@ -640,17 +614,312 @@ fn names_filled() -> impl Iterator<Item = &'static str> {
     ])
 }
 
+/// What the words an `xargs` places in its command are written as: nothing, [`FLAGS_READ`],
+/// [`names_filled`], or each, the last two in texts of their own, so that no text spells a verb
+/// from one filled command and a flag from another as one command's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fill {
+    Nothing,
+    Flags,
+    Names,
+    Both,
+}
+
+impl Fill {
+    /// What `self` and `other` write out between them.
+    fn and(self, other: Fill) -> Fill {
+        match (self, other) {
+            (Fill::Nothing, other) => other,
+            (fill, Fill::Nothing) => fill,
+            (a, b) if a == b => a,
+            _ => Fill::Both,
+        }
+    }
+
+    /// The groups of words written out, each into texts of its own.
+    fn groups(self) -> Vec<Vec<&'static str>> {
+        let names = || names_filled().collect::<Vec<_>>();
+        match self {
+            Fill::Nothing => Vec::new(),
+            Fill::Flags => vec![vec![FLAGS_READ]],
+            Fill::Names => vec![names()],
+            Fill::Both => vec![names(), vec![FLAGS_READ]],
+        }
+    }
+}
+
+/// Where an `xargs -I` places its input, in the words [`placed_into`] reads.
+const PLACED: &str = "zzplacedbyxargs";
+
+/// **What a word `xargs` places in the command `words` is written as**, [`PLACED`] standing
+/// where it goes: only a whole word, or the program, is written out. Part of a word in a git, an
+/// ssh, a forge's CLI or `purlis`, the whole script of a shell, a word a shell's script may run
+/// as a program the gate cannot see, or one placed into another `xargs` or past
+/// [`MOST_LEVELS`] scripts deep, is [`Stop`]. A git whose verb only reads whatever it is given
+/// ([`crate::branchgit::ONLY_READ`]), a path past git's `--` and a word placed in another
+/// program are written as nothing.
+fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
+    let holds = |word: &String| word.contains(PLACED);
+    if !words.iter().any(holds) {
+        return Ok(Fill::Nothing);
+    }
+    if level > MOST_LEVELS || runs_another_xargs(words) {
+        return Err(Stop);
+    }
+    let run = shellwrap::split_env_chdir(words);
+    if run.prog.contains(PLACED) {
+        return if run.prog == PLACED {
+            Ok(Fill::Names)
+        } else {
+            Err(Stop)
+        };
+    }
+    let program = shellwrap::base_lower(&run.prog);
+    if NAMES_READ.contains(&program.as_str()) && run.env.iter().any(holds) {
+        return Err(Stop);
+    }
+    let args = run.argv.get(1..).unwrap_or(&[]);
+    let whole = |fill: Fill| {
+        if args
+            .iter()
+            .filter(|word| holds(word))
+            .all(|word| word == PLACED)
+        {
+            Ok(fill)
+        } else {
+            Err(Stop)
+        }
+    };
+    match program.as_str() {
+        "git" => git_placed(&run.argv),
+        "ssh" | "scp" | "sftp" | "purlis" => whole(Fill::Both),
+        "gh" | "glab" => whole(Fill::Names),
+        "xargs" | "gxargs" => Err(Stop),
+        "find" => {
+            let mut fill = Fill::Nothing;
+            for command in shellwrap::commands_a_find_runs(&run.prog, &run.argv) {
+                fill = fill.and(placed_into(&command, level + 1)?);
+            }
+            Ok(fill)
+        }
+        shell if SHELLS.contains(&shell) => {
+            let scripts = shellwrap::scripts_handed_on(&run.prog, &run.argv);
+            let mut fill = Fill::Nothing;
+            for script in &scripts {
+                if script == PLACED {
+                    return Err(Stop);
+                }
+                if script.contains(PLACED) {
+                    fill = fill.and(script_placed(script, level + 1)?);
+                }
+            }
+            let positional = args
+                .iter()
+                .any(|word| holds(word) && !scripts.iter().any(|script| script == word));
+            if positional && (scripts.is_empty() || shell == "eval") {
+                return Err(Stop);
+            }
+            if positional {
+                for script in &scripts {
+                    runs_only_programs_it_names(script)?;
+                }
+            }
+            Ok(fill)
+        }
+        _ => Ok(Fill::Nothing),
+    }
+}
+
+/// Whether the command `words` runs an `xargs` past its wrappers, which reads a word placed in
+/// it as its own options and command.
+fn runs_another_xargs(words: &[String]) -> bool {
+    words.iter().enumerate().any(|(k, word)| {
+        matches!(shellwrap::base_lower(word).as_str(), "xargs" | "gxargs")
+            && shellwrap::split_env(&words[..k]).0.is_empty()
+    })
+}
+
+/// [`placed_into`] for a git, `argv` with the program: a global that wants a value and has none
+/// is [`Stop`].
+fn git_placed(argv: &[String]) -> Result<Fill, Stop> {
+    if a_git_global_wants_a_value(argv) {
+        return Err(Stop);
+    }
+    let holds = |word: &String| word.contains(PLACED);
+    let (globals, post) = shellwrap::git_globals(argv);
+    // A global's value: a configuration (`-c`, `--config-env`) may name anything git runs, and
+    // is one the gate cannot write out; a place (`-C`, `--git-dir`) is read as written.
+    for pair in globals.windows(2) {
+        if holds(&pair[1]) && (holds(&pair[0]) || matches!(pair[0].as_str(), "-c" | "--config-env"))
+        {
+            return Err(Stop);
+        }
+    }
+    if globals
+        .iter()
+        .any(|word| word.starts_with('-') && holds(word))
+    {
+        return Err(Stop);
+    }
+    let mut fill = Fill::Nothing;
+    match post.first() {
+        None => return Ok(fill),
+        Some(sub) if sub == PLACED => return Ok(Fill::Both),
+        Some(sub) if holds(sub) => return Err(Stop),
+        Some(sub) if crate::branchgit::ONLY_READ.contains(&sub.as_str()) => return Ok(fill),
+        Some(_) => {}
+    }
+    let ends = post
+        .iter()
+        .position(|word| word == "--")
+        .unwrap_or(post.len());
+    for word in post[1..ends].iter().filter(|word| holds(word)) {
+        if word != PLACED {
+            return Err(Stop);
+        }
+        fill = Fill::Both;
+    }
+    Ok(fill)
+}
+
+/// Whether the last of git's globals in `argv` (the program first) wants a value that does not
+/// follow: what `xargs` appends is then that value and the words after it.
+fn a_git_global_wants_a_value(argv: &[String]) -> bool {
+    let words = argv.get(1..).unwrap_or(&[]);
+    let mut i = 0;
+    while i < words.len() && words[i].starts_with('-') {
+        i += if shellwrap::GIT_VALUE_OPTS.contains(&words[i].as_str()) {
+            2
+        } else {
+            1
+        };
+    }
+    i > words.len()
+}
+
+/// [`placed_into`] for each command of a shell's `script`; one the lexer makes no command of
+/// may run anything, and is [`Stop`].
+fn script_placed(script: &str, level: usize) -> Result<Fill, Stop> {
+    let readings = shellseg::segment_readings(script);
+    if readings.is_empty() {
+        return Err(Stop);
+    }
+    let mut fill = Fill::Nothing;
+    for reading in &readings {
+        fill = fill.and(placed_into(&reading.own, level)?);
+    }
+    Ok(fill)
+}
+
+/// [`Stop`] where a command of `script` runs a program the arms read, or one a word names that
+/// the gate cannot see (`"$1"`): a word `xargs` hands such a script as an argument may then be
+/// what it runs.
+fn runs_only_programs_it_names(script: &str) -> Result<(), Stop> {
+    let readings = shellseg::segment_readings(script);
+    if readings.is_empty() {
+        return Err(Stop);
+    }
+    for reading in &readings {
+        let run = shellwrap::split_env_chdir(&reading.own);
+        let program = shellwrap::base_lower(&run.prog);
+        if run.prog.contains(['$', '`']) || NAMES_READ.contains(&program.as_str()) {
+            return Err(Stop);
+        }
+    }
+    Ok(())
+}
+
+/// What the words an `xargs` appends to the command `words` are written as: each subcommand and
+/// flag of a git that names no verb, the flags of one that names a verb that may write, a forge
+/// CLI's subcommand. Appended where no program is named yet, to an ssh, to `eval`, to another
+/// `xargs`, as a shell's script, or as the arguments of a script that may run them, is
+/// [`Stop`].
+fn appended_to(words: &[String]) -> Result<Fill, Stop> {
+    if words.is_empty() {
+        return Ok(Fill::Nothing);
+    }
+    if runs_another_xargs(words) {
+        return Err(Stop);
+    }
+    // Words appended where the program or a wrapper's option is still to come are the program
+    // and every word it is given: no one word written there stands for them.
+    let (run, open) = shellwrap::split_env_chdir_open(words);
+    if run.prog.is_empty() || open.is_some() {
+        return Err(Stop);
+    }
+    let program = shellwrap::base_lower(&run.prog);
+    let args = run.argv.get(1..).unwrap_or(&[]);
+    match program.as_str() {
+        "git" => {
+            if a_git_global_wants_a_value(&run.argv) {
+                return Err(Stop);
+            }
+            let (_, post) = shellwrap::git_globals(&run.argv);
+            Ok(match post.first() {
+                None => Fill::Both,
+                Some(sub)
+                    if post.iter().any(|word| word == "--")
+                        || crate::branchgit::ONLY_READ.contains(&sub.as_str()) =>
+                {
+                    Fill::Nothing
+                }
+                Some(_) => Fill::Flags,
+            })
+        }
+        "gh" | "glab" | "purlis" => Ok(if args.is_empty() {
+            Fill::Names
+        } else {
+            Fill::Nothing
+        }),
+        "ssh" | "scp" | "sftp" | "eval" | "xargs" | "gxargs" => Err(Stop),
+        shell if SHELLS.contains(&shell) => {
+            let scripts = shellwrap::scripts_handed_on(&run.prog, &run.argv);
+            let takes_one = args
+                .iter()
+                .any(|word| word.starts_with('-') && !word.starts_with("--") && word.contains('c'));
+            if takes_one && scripts.is_empty() {
+                return Err(Stop);
+            }
+            for script in &scripts {
+                runs_only_programs_it_names(script)?;
+            }
+            Ok(Fill::Nothing)
+        }
+        "find" if !shellwrap::commands_a_find_runs(&run.prog, &run.argv).is_empty() => Err(Stop),
+        _ => Ok(Fill::Nothing),
+    }
+}
+
 /// **`cmd` with each command `xargs` fills in from its input written out as the words the arms
 /// read by name** (the module's doc): each text is the line with one such command's words, from
 /// the first after `xargs`'s options to the segment's last, replaced by a run of them joined by
 /// `;`, as many texts as [`guardcaps::MAX_COMMAND_BYTES`] asks. `None` where an option of an
-/// `xargs` is one it does not know, or a single filled command would not fit.
+/// `xargs` is one it does not know, a placed word is one the gate cannot write out
+/// ([`placed_into`], [`appended_to`]), a single filled command would not fit, or the texts would
+/// hold more than [`DERIVED_BYTES`]. An `xargs` in a heredoc's body no shell runs is data.
 pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
+    let mut room = DERIVED_BYTES;
+    xargs_filled(cmd, &mut room)
+}
+
+/// [`with_xargs_words_filled`], its texts spending `room`.
+fn xargs_filled(cmd: &str, room: &mut usize) -> Option<Vec<String>> {
     if !cmd.contains("xargs") {
         return Some(Vec::new());
     }
     let text = shellseg::unbacktick(cmd);
     let chars: Vec<char> = text.chars().collect();
+    let newlines: Vec<usize> = (0..chars.len()).filter(|&k| chars[k] == '\n').collect();
+    let data = data_lines(cmd, newlines.len() + 1);
+    // Where each character starts in bytes, so what a text keeps of the line is counted in one
+    // step however many `xargs` it has.
+    let mut bytes_before = Vec::with_capacity(chars.len() + 1);
+    let mut total = 0usize;
+    for c in &chars {
+        bytes_before.push(total);
+        total += c.len_utf8();
+    }
+    bytes_before.push(total);
     let mut out = Vec::new();
     for reading in shellseg::segment_readings(cmd) {
         let own = &reading.own;
@@ -665,6 +934,11 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
         if !shellwrap::split_env(&own[..at]).0.is_empty() {
             continue;
         }
+        if let Some(Some((start, _))) = reading.own_span.get(at)
+            && data.get(line_of(&newlines, *start)) == Some(&true)
+        {
+            continue;
+        }
         let (placed, from) = xargs_command(own, at)?;
         let spans = &reading.own_span;
         let (Some(Some((start, _))), Some(Some((_, end)))) = (spans.get(from), spans.last()) else {
@@ -673,59 +947,14 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
         let sources = &reading.own_source[from..];
         let groups: Vec<Vec<String>> = match placed {
             Placed::Into(mark) => {
-                if !sources.iter().any(|source| source.contains(mark.as_str())) {
-                    continue;
-                }
-                // A word placed into a program no arm reads (`xargs -I{} echo {}`) is no
-                // program's word an arm reads; one placed as the program, or into one an arm
-                // reads (git, ssh, a shell, env), is written out.
-                let run = shellwrap::split_env_chdir(&own[from..]);
-                let read = run.prog.is_empty()
-                    || run.prog.contains(mark.as_str())
-                    || NAMES_READ.contains(&shellwrap::base_lower(&run.prog).as_str());
-                if !read {
-                    continue;
-                }
-                // A script handed to a shell runs a placed word only where it names a program
-                // an arm reads, or puts the word where a command starts (`sh -c '% push'`).
-                if SHELLS.contains(&shellwrap::base_lower(&run.prog).as_str())
-                    && !own[from..]
-                        .iter()
-                        .any(|word| a_script_may_run_a_placed_word(word, &mark))
-                {
-                    continue;
-                }
-                // A git whose verb, not placed, is one that only reads whatever it is given
-                // reads whatever is placed.
-                if shellwrap::base_lower(&run.prog) == "git" {
-                    let (_, post) = shellwrap::git_globals(&run.argv);
-                    if post.first().is_some_and(|sub| {
-                        !sub.contains(mark.as_str())
-                            && crate::branchgit::ONLY_READ.contains(&sub.as_str())
-                    }) {
-                        continue;
-                    }
-                }
-                // Past git's `--` a placed word is a path, not a verb or a flag.
-                if shellwrap::base_lower(&run.prog) == "git" {
-                    let ends = sources.iter().position(|source| source == "--");
-                    let placed_before = sources
-                        .iter()
-                        .take(ends.unwrap_or(sources.len()))
-                        .any(|source| source.contains(mark.as_str()));
-                    if !placed_before {
-                        continue;
-                    }
-                }
-                // git's flags change nothing a forge's own CLI does.
-                let groups = if matches!(shellwrap::base_lower(&run.prog).as_str(), "gh" | "glab") {
-                    1
-                } else {
-                    2
-                };
-                words_filled()
+                let words: Vec<String> = own[from..]
                     .iter()
-                    .take(groups)
+                    .map(|word| word.replace(mark.as_str(), PLACED))
+                    .collect();
+                placed_into(&words, 0)
+                    .ok()?
+                    .groups()
+                    .iter()
                     .map(|group| {
                         group
                             .iter()
@@ -741,45 +970,35 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
                     .collect()
             }
             Placed::Appended => {
-                let run = shellwrap::split_env_chdir(&own[from..]);
-                if shellwrap::base_lower(&run.prog) != "git" {
-                    continue;
-                }
-                let (_, post) = shellwrap::git_globals(&run.argv);
                 let head = sources.join(" ");
-                if post.is_empty() {
-                    words_filled()
-                        .iter()
-                        .map(|group| {
+                appended_to(&own[from..])
+                    .ok()?
+                    .groups()
+                    .iter()
+                    .map(|group| {
+                        if group.len() == 1 && group[0] == FLAGS_READ {
+                            vec![format!("{head} {FLAGS_READ}")]
+                        } else {
                             group
                                 .iter()
                                 .map(|filled| format!("{head} {filled}"))
                                 .collect()
-                        })
-                        .collect()
-                } else if post.iter().any(|word| word == "--")
-                    || crate::branchgit::ONLY_READ.contains(&post[0].as_str())
-                {
-                    continue;
-                } else {
-                    vec![vec![format!("{head} {FLAGS_READ}")]]
-                }
+                        }
+                    })
+                    .collect()
             }
         };
-        let rest: usize = chars[..*start]
-            .iter()
-            .chain(&chars[*end..])
-            .map(|c| c.len_utf8())
-            .sum();
-        let room = guardcaps::MAX_COMMAND_BYTES.saturating_sub(rest);
+        let rest = total - (bytes_before[*end] - bytes_before[*start]);
+        let max = guardcaps::MAX_COMMAND_BYTES.saturating_sub(rest);
         for calls in groups {
             let mut run: Vec<String> = Vec::new();
             let mut run_len = 0;
             for call in calls {
-                if call.len() + 3 > room {
+                if call.len() + 3 > max {
                     return None;
                 }
-                if run_len + call.len() + 3 > room {
+                if run_len + call.len() + 3 > max {
+                    *room = room.checked_sub(rest + run_len)?;
                     out.push(with_edits(&chars, vec![(*start, *end, run.join(" ; "))]));
                     run.clear();
                     run_len = 0;
@@ -788,6 +1007,7 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
                 run.push(call);
             }
             if !run.is_empty() {
+                *room = room.checked_sub(rest + run_len)?;
                 out.push(with_edits(&chars, vec![(*start, *end, run.join(" ; "))]));
             }
         }
@@ -944,6 +1164,15 @@ mod tests {
             ("bash -c 'git pu{s..s}h'", "bash -c 'git push'"),
             ("echo $(git pu{s..s}h)", "echo $(git push)"),
             ("cp f{,.bak}", "cp f f.bak"),
+            ("cp $f{,.bak}", "cp $f $f.bak"),
+            ("git {commit,-m'{'}", "git commit -m'{'"),
+            ("env {A='}',git,push}", "env A='}' git push"),
+            ("mkdir d{01..03}", "mkdir d01 d02 d03"),
+            ("echo {8..10}", "echo 8 9 10"),
+            (
+                "find . -exec sh -c 'git pu{s..s}h' \\;",
+                "find . -exec sh -c 'git push' \\;",
+            ),
         ] {
             assert_eq!(expanded(cmd), want, "{cmd}");
         }
@@ -963,25 +1192,33 @@ mod tests {
             "echo {a..bc}",
             "echo # {a,b}",
             "echo {",
+            "echo {$x}",
             "grep -E \"^[a-z\\\"].{1,3}$\" f",
             "grep -E \"x.{1,3}$y.{1,3}\" f",
             "python3 - <<'E'\nx = {\"|\",\"&&\"}\ny = json.loads('{\"a\":[{\"b\",\"c\"}]}')\nE\n",
-            "mkdir d{01..10}",
-            "echo {1..7..3}",
+            "git commit -m \"$(cat <<'EOF'\nSee ${x:-y}, g{\"i\"..i}t and {a..c..2}.\nEOF\n)\"",
         ] {
             assert_eq!(expanded(cmd), cmd, "{cmd}");
         }
     }
 
     #[test]
-    fn a_brace_the_shells_read_differently_in_a_git_or_ssh_command_is_unreadable() {
+    fn a_brace_the_shells_read_differently_anywhere_is_unreadable() {
         for cmd in [
             "git pu{\"s\"..s}h",
             "git pu{\\s..s}h",
             "git pu{$a..$a}h",
+            "git pu{s.$e.s}h",
+            "git pu{s.${e}.s}h",
+            "git pu{s.$(:).s}h",
+            "git pu{s.`:`.s}h",
+            "g{\"i\"..i}t push",
+            "ss{\"h\"..h} git@github.com",
             "git -c a.b={a..c..2} pu{s..s}h",
             "git -c a.b={+1..2} push",
-            "git {01..03}",
+            "echo {1..7..3}",
+            "echo {a..c..2}",
+            "echo {-01..3}",
             "ssh -p {22..90000} host",
             "git {\u{1}..\u{10ffff}}",
         ] {
@@ -990,6 +1227,19 @@ mod tests {
         let wide = format!("echo {}", "{a,b}".repeat(11));
         assert_eq!(with_braces_expanded(&wide), Expanded::Unreadable);
         assert!(readings("git pu{\"s\"..s}h").is_none());
+    }
+
+    #[test]
+    fn a_brace_only_in_a_heredocs_data_is_not_lexed() {
+        assert!(!a_brace_stands_outside_data(
+            "git commit -m \"$(cat <<'EOF'\n${x:-y} {a,b}\nEOF\n)\""
+        ));
+        assert!(!a_brace_stands_outside_data("echo x"));
+        assert!(!a_brace_stands_outside_data("echo ${x:-y} ${#a}"));
+        assert!(a_brace_stands_outside_data("echo ${x:-{a,b}}"));
+        assert!(a_brace_stands_outside_data("echo {a,b}"));
+        assert!(a_brace_stands_outside_data("bash <<'E'\ngit pu{s..s}h\nE"));
+        assert!(a_brace_stands_outside_data("cat <<'E' {a,b}\nx\nE"));
     }
 
     #[test]
@@ -1010,10 +1260,25 @@ mod tests {
             (format!("echo {}", "x{a,b}".repeat(40_000)), true),
             (format!("echo {}", "'{a,b} '".repeat(30_000)), false),
             (format!("git {}", "pu{s..s}h ".repeat(12_000)), false),
+            (
+                format!("echo {}.${}", "{".repeat(50_000), "}".repeat(50_000)),
+                true,
+            ),
         ] {
             let read = with_braces_expanded(&cmd);
             assert_eq!(read == Expanded::Unreadable, unreadable, "{}", &cmd[..40]);
         }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn many_xargs_on_one_line_are_held_to_one_budget() {
+        let started = std::time::Instant::now();
+        let many = "echo x|xargs -I% git %;".repeat(5_000);
+        assert!(readings(&many).is_none());
+        let few = "echo x|xargs -I% git %;".repeat(3);
+        let texts = readings(&few).expect("read");
+        assert!(texts.iter().map(String::len).sum::<usize>() <= DERIVED_BYTES);
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
@@ -1052,8 +1317,20 @@ mod tests {
             ),
             ("echo x | xargs -I% % push", "git push".to_owned()),
             (
-                "echo x | xargs -I% ssh git@%",
-                "ssh git@github.com".to_owned(),
+                "echo x | xargs -I% ssh % uptime",
+                "ssh github.com uptime".to_owned(),
+            ),
+            (
+                "echo push | xargs -I% env -- git % origin main",
+                "env -- git push origin main".to_owned(),
+            ),
+            (
+                "echo push | xargs -I% git --namespace -- % origin main",
+                "git --namespace -- push origin main".to_owned(),
+            ),
+            (
+                "echo x | xargs -I% git push origin %",
+                format!("git push origin {flag}"),
             ),
             (
                 "echo x | xargs --max-a 1 git",
@@ -1087,6 +1364,30 @@ mod tests {
     }
 
     #[test]
+    fn a_word_xargs_places_the_gate_cannot_write_out_makes_the_line_unreadable() {
+        for cmd in [
+            "echo us | xargs -I% git p%h origin main",
+            "echo hub | xargs -I% ssh git@git%.com",
+            "echo x | xargs -I% gh pr view %x",
+            "echo a.b=c push origin main | xargs git -c",
+            "echo 'git push origin main' | xargs -I% sh -c %",
+            "echo push | xargs -I% sh -c 'git \"$1\"' _ %",
+            "echo push | xargs sh -c 'git \"$@\"' _",
+            "echo push | xargs sh -c",
+            "echo host | xargs ssh",
+            "echo 'git push' | xargs eval",
+            "echo x | xargs -I% xargs git %",
+            "echo x | xargs -I% env GIT_DIR=% git status",
+            "echo git push | xargs env",
+            "echo 10 git push | xargs nice -n",
+            "echo x | xargs -I% git -c % push",
+        ] {
+            assert!(with_xargs_words_filled(cmd).is_none(), "{cmd}");
+            assert!(readings(cmd).is_none(), "{cmd}");
+        }
+    }
+
+    #[test]
     fn a_command_whose_words_xargs_does_not_place_is_left_alone() {
         for cmd in [
             "git ls-files | xargs git log -1 --",
@@ -1095,41 +1396,19 @@ mod tests {
             "ls | xargs -I% grep -n x %",
             "git ls-files | xargs -I{} git log -1 -- {}",
             "git rev-list HEAD | xargs -I{} git show {} --stat",
+            "git rev-list HEAD | xargs -I{} git show {}:a.txt",
             "git rev-list HEAD | xargs git log -1",
             "ls | xargs -I{} sh -c 'echo \"== {}\"; cat {}'",
+            "ls | xargs -I{} sh -c 'wc -l {}'",
+            "ls | xargs -0 sh -c 'wc -l \"$@\"' _",
+            "ls | xargs -I% git add -- %/x",
+            "ls | xargs -I% git -C % push",
+            "cat <<'E'\nls | xargs -I% git p%h\nE",
             "grep xargs -A3 f",
             "echo xargs",
         ] {
             let filled = with_xargs_words_filled(cmd).expect("read");
             assert!(filled.is_empty(), "{cmd}: {filled:?}");
-        }
-    }
-
-    #[test]
-    fn only_a_brace_with_a_comma_or_a_range_at_its_depth_may_expand() {
-        for text in [
-            "a{b,c}",
-            "{1..3}",
-            "x{a,{b,c}}",
-            "{a,b",
-            "${x:-y} {p,q}",
-            "{{a,b}}",
-            "pu{s.''.s}h",
-            "pu{s.\"\".s}h",
-            "pu{s.\\.s}h",
-        ] {
-            let open_only = text == "{a,b";
-            assert_eq!(may_expand_a_brace(text), !open_only, "{text}");
-        }
-        for text in [
-            "${x:-y}",
-            "{}",
-            "f() { :; }",
-            "a{b}c",
-            "{a}, {b}",
-            "a.b {c} d..e",
-        ] {
-            assert!(!may_expand_a_brace(text), "{text}");
         }
     }
 }

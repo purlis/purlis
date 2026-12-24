@@ -435,3 +435,86 @@ fn a_loop_over_a_brace_is_held_as_its_words_written_plainly() {
     );
     p.refused_where(&[("for i in {1..200}; do echo $i; done", plain.as_str())]);
 }
+
+#[test]
+fn a_brace_list_holding_a_quoted_brace_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("git {commit,-m'{'}", "git commit -m'{'"),
+        (
+            "git {push,origin,main,--repo='{'}",
+            "git push origin main --repo='{'",
+        ),
+        ("env {A='}',git,push}", "env A='}' git push"),
+    ]);
+}
+
+#[test]
+fn a_brace_the_shells_read_differently_anywhere_on_the_line_is_refused() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("g{\"i\"..i}t push origin main", "git push origin main"),
+        ("ss{\"h\"..h} git@github.com", "ssh git@github.com"),
+        ("git pu{s.$e.s}h origin main", "git push origin main"),
+        ("git pu{s.${e}.s}h origin main", "git push origin main"),
+        ("git pu{s.$(:).s}h origin main", "git push origin main"),
+        ("git pu{s.`:`.s}h origin main", "git push origin main"),
+    ]);
+}
+
+#[test]
+fn a_brace_in_a_script_find_runs_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[(
+        "find . -maxdepth 0 -exec sh -c 'git pu{s..s}h origin main' \\;",
+        "git push origin main",
+    )]);
+}
+
+#[test]
+fn a_word_xargs_places_outside_the_plain_shape_is_refused() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        (
+            "echo us | xargs -I% git p%h origin main",
+            "git push origin main",
+        ),
+        (
+            "echo hub | xargs -I% ssh git@git%.com",
+            "ssh git@github.com",
+        ),
+        (
+            "echo push | xargs -I% env -- git % origin main",
+            "git push origin main",
+        ),
+        (
+            "echo push | xargs -I% git --namespace -- % origin main",
+            "git push origin main",
+        ),
+        (
+            "echo a.b=c push origin main | xargs git -c",
+            "git -c a.b=c push origin main",
+        ),
+        (
+            "echo 'git push origin main' | xargs -I% sh -c %",
+            "git push origin main",
+        ),
+    ]);
+}
+
+#[test]
+fn a_placed_word_no_arm_reads_and_a_brace_that_reads_alike_are_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.let_through(&[
+        "cp $f{,.bak}",
+        "mkdir d{01..03}",
+        "git rev-list HEAD | xargs -I{} git show {}:a.txt",
+        "git ls-files -z | xargs -0 wc -l",
+        "printf '%s\\n' a b | xargs -n1 echo",
+    ]);
+}

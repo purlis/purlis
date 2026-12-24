@@ -43,6 +43,15 @@ fn fill(unit: &str, bytes: usize) -> String {
 fn shapes(deep: usize) -> Vec<Shape> {
     vec![
         (
+            // An xargs that places a git verb, again and again: what the gate writes out for each
+            // is held to one budget for the whole line (#10225).
+            "a run of xargs that each place a git verb",
+            Box::new(|b| {
+                let unit = "echo x|xargs -I% git %;";
+                format!("{}\n", unit.repeat(b / unit.len()))
+            }),
+        ),
+        (
             // Every word of a program that is no reader is opened from the place (#8627).
             "a long place in the state folder before many words",
             Box::new(|b| {
