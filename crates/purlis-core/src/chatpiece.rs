@@ -320,7 +320,8 @@ fn taken_back_unless_recorded(
         // missing (GL-1 review S1). Nothing has used it, so it goes back rather than being
         // left for the operator to find; the refusal still says what happened.
         Err(Refusal::BaseNotRecorded { branch, why } | Refusal::BranchNotNoted { branch, why }) => {
-            let kept = match worktree::remove(plane, ws, repo, piece, false, true) {
+            let goes = was.goes_back();
+            let kept = match worktree::remove(plane, ws, repo, piece, false, goes) {
                 Ok(removed) if was.went(plane, ws, repo, &branch, &removed) => None,
                 Ok(_) => Some("git kept the branch".to_string()),
                 Err(refusal) => Some(refusal.in_window()),
