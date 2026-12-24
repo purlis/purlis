@@ -8,11 +8,13 @@ import {
   KEPT,
   askLimits,
   checkLimit,
+  namesSaid,
   replaceRunner,
   rereadPools,
   resetPoolCode,
   saveLimits,
   setPoolCode,
+  signedInThere,
   useKept,
   usePools,
 } from "../pools";
@@ -51,6 +53,7 @@ export function ReplaceRunner({
   onCancel: () => void;
   onReplace: () => void;
 }) {
+  const signedIn = signedInThere(usePools().profiles[pool]);
   return (
     <AlertDialog
       onClose={onCancel}
@@ -60,6 +63,7 @@ export function ReplaceRunner({
           {onCurrentImage
             ? REPLACE_SAID.replace("a new runner held", "a new runner on the current image, held")
             : REPLACE_SAID}
+          {signedIn.length > 0 && ` Signed in there now: ${namesSaid(signedIn)}.`}
         </p>
       }
       main={{ children: "Replace the runner", onPress: onReplace }}

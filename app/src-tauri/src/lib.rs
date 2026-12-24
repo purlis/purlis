@@ -4143,6 +4143,8 @@ fn commands() -> Builder<tauri::Wry> {
         )
         // The event a pool's pin found changed, or holding again, raises its Notice on (#6270).
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
+        // The event the profiles to sign in again on a pool's new runner moved on (#10174).
+        .constant("POOL_SIGN_INS_WANTED", dockerpools::POOL_SIGN_INS_WANTED)
         // The event the engine's downloads changed on (#2207).
         .constant("ENGINE_DOWNLOAD", enginedownload::ENGINE_DOWNLOAD)
         // Every step of the step contract, by its name in the log (#7865): what the window's
@@ -5048,6 +5050,14 @@ pub fn run() {
                 let window = app.handle().clone();
                 purlis_core::poolsetup::pinchange::telling(Box::new(move || {
                     let _ = window.emit(dockerpools::POOL_PIN_CHANGED, ());
+                }));
+            }
+            // A runner that took another's place names the profiles to sign in again, and a sign-in
+            // or a carry puts its Notice away (#10174).
+            {
+                let window = app.handle().clone();
+                purlis_core::runners::telling_of_sign_ins(Box::new(move || {
+                    let _ = window.emit(dockerpools::POOL_SIGN_INS_WANTED, ());
                 }));
             }
             // A pool that gained its proof is offered no Finish setup in a Pools already open

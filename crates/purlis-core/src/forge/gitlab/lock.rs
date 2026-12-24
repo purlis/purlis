@@ -899,6 +899,16 @@ fn actors_of(entry: &Value, person: &Person, rule: &str) -> Result<Vec<Actor>, S
             "{rule} lists an entry with a {key} purlis does not know"
         ));
     }
+    if GRANT_KEYS
+        .iter()
+        .filter(|key| !entry[**key].is_null())
+        .count()
+        > 1
+    {
+        return Err(format!(
+            "{rule} lists an entry that names more than one of a user, a group and a deploy key"
+        ));
+    }
     if let Some(id) = entry["user_id"].as_u64() {
         return Ok(vec![Actor::User(Named {
             id,
@@ -1154,6 +1164,38 @@ mod tests {
         let mut named = entry("user_id", json!(9));
         named["member_role_id"] = json!(5);
         assert!(read(&named).is_err_and(|why| why.contains("member_role_id")));
+    }
+
+    /// **An entry names one grant** (#10261): where GitLab fills more than one of the user, the
+    /// group and the deploy key, which one it means cannot be read, so it is an error, never
+    /// the first one read.
+    #[test]
+    fn a_gitlab_access_level_with_more_than_one_grant_filled_cannot_be_read() {
+        let base = json!({"id": 1, "access_level": 40, "access_level_description": "Maintainers",
+            "user_id": null, "group_id": null, "deploy_key_id": null});
+        let read = |entry: &Value| actors_of(entry, &person(), "protected branch main");
+        for (one, other) in [
+            ("user_id", "group_id"),
+            ("user_id", "deploy_key_id"),
+            ("group_id", "deploy_key_id"),
+        ] {
+            let mut entry = base.clone();
+            entry[one] = json!(9);
+            entry[other] = json!(5);
+            let got = read(&entry);
+            assert!(
+                got.as_ref().is_err_and(|why| why.contains("more than one")),
+                "{one} and {other}: {got:?}"
+            );
+        }
+        let mut all = base.clone();
+        for key in GRANT_KEYS {
+            all[key] = json!(3);
+        }
+        assert!(read(&all).is_err());
+        let mut one = base;
+        one["group_id"] = json!(3);
+        assert!(read(&one).is_ok());
     }
 
     /// **A wildcard names a branch only where GitLab's `*` would, whichever way it reads a `/`**
