@@ -1227,7 +1227,8 @@ mod tests {
         let (rows, earlier) = page(&terminal, Some(PhonePage::Before(150)));
         assert_eq!((rows[0].as_str(), earlier), ("row 31", None));
         assert_eq!(page(&terminal, Some(PhonePage::Before(200))).0.len(), 0);
-        assert_eq!(history(&terminal, Some(PhonePage::After(1))), None);
+        let until = Instant::now() + Duration::from_secs(600);
+        assert_eq!(history(&terminal, Some(PhonePage::After(1)), until), None);
         assert!(terminal.wrote().views.is_empty(), "no view is left open");
     }
 

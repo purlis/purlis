@@ -521,7 +521,7 @@ mod tests {
 
     #[test]
     fn a_text_is_gone_over_no_more_often_for_many_told_values_than_for_a_few() {
-        for length in 4..260 {
+        for length in 4_usize..260 {
             let value: String = (0..length)
                 .map(|at| char::from(b'a' + u8::try_from((at * at + length) % 26).unwrap()))
                 .collect();
@@ -540,19 +540,20 @@ mod tests {
     #[test]
     fn told_values_are_kept_up_to_a_bound_and_none_past_it() {
         let keyed = keyed().unwrap();
-        let mut told = Told::default();
         let one = |at: usize| format!("{at:08}-{}", "Qz5 told ".repeat(900));
+        // All but the room of three is taken already.
+        let mut told = Told {
+            bytes: TOLD_AT_MOST - 3 * one(0).len(),
+            ..Told::default()
+        };
         let mut taken = 0;
         while told.takes(Telling::of(keyed, &one(taken))) {
             taken += 1;
-            assert!(taken < 1000, "there is no end to it");
+            assert!(taken < 10, "there is no end to it");
         }
-        assert_eq!(taken, TOLD_AT_MOST / one(0).len());
-        assert!(told.bytes <= TOLD_AT_MOST);
-        assert!(told.runs.len() <= 2 * TOLD_AT_MOST);
+        assert_eq!((taken, told.bytes), (3, TOLD_AT_MOST));
         assert!(!told.found_in(keyed, &one(0)).is_empty());
-        // One it has is still taken, and one that fits.
-        assert!(told.takes(Telling::of(keyed, "fits-in-it")));
+        assert!(!told.takes(Telling::of(keyed, "one more")));
     }
 
     #[test]

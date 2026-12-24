@@ -520,21 +520,6 @@ impl ValuesTold {
     }
 }
 
-#[cfg(test)]
-mod told_tests {
-    use super::*;
-
-    #[test]
-    fn a_chat_tells_so_many_values_and_so_many_bytes_and_another_chat_its_own() {
-        let told = ValuesTold::default();
-        assert!((0..VALUES_A_CHAT_TELLS).all(|_| told.takes(1, 20)));
-        assert!(!told.takes(1, 20), "one more value");
-        assert!(told.takes(2, BYTES_A_CHAT_TELLS));
-        assert!(!told.takes(2, 1), "one more byte");
-        assert!(told.takes(3, 20));
-    }
-}
-
 /// The answer to a line the app took: said, with nothing to say.
 fn said() -> purlis_core::hookwire::Answer {
     purlis_core::hookwire::Answer::Said {
@@ -2524,6 +2509,21 @@ pub(crate) async fn vault_secret_copy(
     .await?;
     tauri::async_runtime::spawn(clear_later(pasting, copied));
     Ok(())
+}
+
+#[cfg(test)]
+mod told_tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_tells_so_many_values_and_so_many_bytes_and_another_chat_its_own() {
+        let told = ValuesTold::default();
+        assert!((0..VALUES_A_CHAT_TELLS).all(|_| told.takes(1, 20)));
+        assert!(!told.takes(1, 20), "one more value");
+        assert!(told.takes(2, BYTES_A_CHAT_TELLS));
+        assert!(!told.takes(2, 1), "one more byte");
+        assert!(told.takes(3, 20));
+    }
 }
 
 #[cfg(test)]
