@@ -6,6 +6,12 @@
    phone and a wide screen: one screen at a time, or a tab's list beside what is open. */
 
 .phone {
+  /* **What the bars are sized by** (#10128): iOS's own do not grow with the text past a point, so
+     a bar's height is 44 px and its words stop at 19 and 15 px. The content takes the room. */
+  --phone-bar: 44px;
+  --phone-bar-title: min(var(--font-size-base), 19px);
+  --phone-bar-under: min(var(--font-size-xs), 15px);
+
   container: phone / inline-size;
   block-size: 100%;
   color: var(--text-primary);
@@ -89,10 +95,16 @@
 /* **The navigation bar**: Back at its start, the title centred, what the screen offers at its
    end. A side is never narrower than what it holds, so Back is never cut (#10128); past that the
    sides share the room equally, so the title is centred wherever it fits, and a long title is
-   what gives way. Its lengths do not grow with the text, as iOS's bar does not. */
+   what gives way. It is 44 px over its line at every text size, one line in it or two: what
+   stands in it is sized by the bar's own lengths, never the text's (`.phone`). */
 .phone-head {
+  --size-control: var(--phone-bar);
+  --font-size-base: var(--phone-bar-title);
+  --font-size-xs: var(--phone-bar-under);
+
   display: grid;
   grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  grid-template-rows: var(--phone-bar);
   flex: none;
   align-items: center;
   padding-block-start: env(safe-area-inset-top, 0px);
@@ -118,6 +130,7 @@
   overflow: hidden;
   margin: 0;
   min-inline-size: 0;
+  line-height: var(--line-height-tight);
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -189,13 +202,14 @@ p.phone-title {
 }
 
 .phone-under {
-  --chat-mark-size: 0.875rem;
+  --chat-mark-size: min(0.875rem, 16px);
 
   display: flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
   margin: 0;
+  line-height: var(--line-height-tight);
 }
 
 .phone-under > span:last-child {
@@ -218,6 +232,9 @@ p.phone-title {
 }
 
 .phone-chat [data-scope="page-tabs"][data-part="list"] {
+  /* A bar's height, which does not grow with the text. */
+  --size-control: var(--phone-bar);
+
   flex: none;
   padding-inline: var(--space-5);
 }
@@ -329,10 +346,11 @@ p.phone-title {
   display: none;
 }
 
-/* **The composer** at the foot of a chat, over the safe area. */
+/* **The composer** at the foot of a chat, right on the safe area, whose empty room is all it
+   needs under it (#10128). */
 .phone-foot {
   flex: none;
-  padding-block: var(--space-2) calc(env(safe-area-inset-bottom, 0px) + var(--space-3));
+  padding-block: var(--space-2) max(env(safe-area-inset-bottom, 0px), var(--space-3));
   padding-inline: var(--space-4);
   border-block-start: 1px solid var(--border-subtle);
 }
@@ -353,10 +371,13 @@ p.phone-title {
   text-align: center;
 }
 
+/* **The line over the composer** is as thin as its words, 32 px at least (#10128): Stop, a finger's
+   44, reaches past it into the room above and below. */
 .phone-doing {
   --chat-mark-size: 0.875rem;
 
   display: flex;
+  block-size: max(32px, 1lh);
   align-items: center;
   gap: var(--space-2);
   padding-inline-start: var(--space-2);

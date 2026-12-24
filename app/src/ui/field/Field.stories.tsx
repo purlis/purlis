@@ -405,8 +405,8 @@ export const TextareaStrip: Story = {
   },
 };
 
-/** A phone's composer (#10104): one line at rest, as tall as the send button at its end, and as
- *  many as its words need up to five, then it scrolls. */
+/** A phone's composer (#10104): one line at rest, as tall as the send button at its end is
+ *  drawn, and as many as its words need up to five, then it scrolls. */
 function Composer() {
   const [value, setValue] = useState("");
   return (
@@ -439,8 +439,16 @@ export const TextareaComposer: Story = {
     const root = () => canvasElement.querySelector<HTMLElement>("[data-composer]");
     const send = canvas.getByRole("button", { name: "Send" });
     await expect(root()).toHaveAttribute("data-rows", "1");
-    // Its border apart, the box's one line is exactly as tall as Send.
-    await expect(root()?.clientHeight).toBe(send.getBoundingClientRect().height);
+    // Its border apart, the box's one line is as tall as Send is drawn, and each is pressed over
+    // a finger's 44 px (#10128).
+    const drawn = send.getBoundingClientRect();
+    await expect(Math.abs((root()?.clientHeight ?? 0) - drawn.height)).toBeLessThanOrEqual(1);
+    await expect(drawn.height).toBeLessThan(44);
+    const below = drawn.top + 43;
+    await expect(document.elementFromPoint(drawn.left + drawn.width / 2, below)).toBe(send);
+    await expect(document.elementFromPoint(box.getBoundingClientRect().left + 8, below)).toBe(
+      root(),
+    );
     await userEvent.tab();
     await expect(box).toHaveFocus();
     await expect(root()).toHaveAttribute("data-rows", "1");

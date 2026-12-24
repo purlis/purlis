@@ -70,15 +70,16 @@
   outline-offset: var(--focus-ring-inset);
 }
 
-/* **The icon**, 26 px, which the count stands on the corner of. */
+/* **The icon**, 30 px, whose strokes are 25 across, as iOS's icon is drawn (#10128); the count
+   stands on its corner. */
 [data-scope="tab-bar"][data-part="icon"] {
   position: relative;
   display: inline-flex;
 }
 
 [data-scope="tab-bar"][data-part="icon"] > svg {
-  inline-size: 26px;
-  block-size: 26px;
+  inline-size: 30px;
+  block-size: 30px;
 }
 
 /* **The words**: 10 px at every text size, iOS's own, which the type guard holds to this one
@@ -96,7 +97,7 @@
   position: absolute;
   inset-block-start: 0;
   inset-inline-start: 0;
-  translate: 85% -25%;
+  translate: 85% -10%;
   box-sizing: border-box;
   min-inline-size: 20px;
   min-block-size: 20px;

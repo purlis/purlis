@@ -77,14 +77,15 @@ Two states hold on every screen:
 - **A pushed screen's title is in the bar, once.** A chat's bar has its name on one line and, under
   it, its state mark, its state and where it is ("Working · shop › checkout"). There is no second,
   large copy of the name in the page.
-- **The tab bar** is 49 points over the 34-point safe area: a 26-point icon over 10-point words,
-  the count on the icon 20 points high. The room under the words is the home indicator's safe
-  area, which iOS keeps clear: no tab fills it. The chosen tab and a pressed one are told by a
+- **The tab bar** is 49 points over the 34-point safe area: an icon drawn 25 points across over
+  10-point words, the count on the icon 20 points high. The room under the words is the home
+  indicator's safe area, which iOS keeps clear: no tab fills it. The chosen tab and a pressed one are told by a
   capsule about the icon and words, 64 × 42 points, never by the whole of the tab (seen on an
   iPhone, 2026-12-23).
-- **The bars do not grow past a point.** The navigation bar's words stop at 19 points and the tab
-  bar's at 10, whatever the text size, as iOS's own bars do (iOS offers its large content viewer
-  for them). The content takes the room the larger text needs.
+- **The bars do not grow past a point.** The navigation bar, with one line in it or two, and
+  a chat's tabs are 44 points at every text size. The navigation bar's words stop at 19 points, the
+  line under them at 15 and the tab bar's at 10, whatever the text size, as iOS's own bars do (iOS
+  offers its large content viewer for them). The content takes the room the larger text needs.
 - **A screen opened from somewhere else is pushed on the tab you are on**: an ask opened from a
   chat's conversation goes back to that chat. A notification opens its ask on the Inbox tab.
 - **The keyboard and a screen reader**: opening a screen puts focus on its title; going back
@@ -244,8 +245,9 @@ Everything below holds only from two computers up.
   keyboard when it is up.
   - **One line at rest, growing to five, then it scrolls.** A rounded box on the raised ground, in
     the interface font at the body size, "Message" in the quiet tier, no resize handle.
-  - **Send is round, inside the box's end**, on its last line. The box's one line is exactly as
-    tall as Send, so the words and the arrow share a centre. With nothing to send it stays where
+  - **Send is round, inside the box's end**, on its last line. The box's one line is as
+    tall as Send is drawn (about 38 points, as Messages' box is), so the words and the arrow share a
+    centre. Each takes a press over 44 points, the rest of them in the room under the box. With nothing to send it stays where
     it is, drawn off (the sunken ground, the faint tier), so nothing moves when you start typing.
     Send and Stop keep the keyboard up; only leaving the composer lowers it.
   - Send needs the phone's unlock.
@@ -253,7 +255,7 @@ Everything below holds only from two computers up.
 - **The status line over the composer**, only while the chat runs, on one line: its mark, what it
   is doing and how many of your messages wait for it ("Working · 1 queued"), cut with "…" if it
   must be, and **Stop** at its end, a button with its words and a
-  square. Stop asks first, in an alert dialog whose Cancel holds the keyboard. The first round put
+  square. The line is 32 points tall, and Stop's 44 reach past it, above and below. Stop asks first, in an alert dialog whose Cancel holds the keyboard. The first round put
   Stop in the bar as an empty square with no words.
 
 ## Type sizes, and larger text

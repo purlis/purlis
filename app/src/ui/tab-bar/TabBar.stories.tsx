@@ -30,11 +30,11 @@ function Places({ waiting }: { waiting: number }) {
           {
             id: "inbox",
             label: "Inbox",
-            icon: <Inbox aria-hidden strokeWidth={1.75} />,
+            icon: <Inbox aria-hidden strokeWidth={1.5} />,
             count: waiting,
             countSaid: waiting === 1 ? "1 ask waits for you" : `${waiting} asks wait for you`,
           },
-          { id: "chats", label: "Chats", icon: <MessagesSquare aria-hidden strokeWidth={1.75} /> },
+          { id: "chats", label: "Chats", icon: <MessagesSquare aria-hidden strokeWidth={1.5} /> },
         ]}
         selected={place}
         onSelect={(id) => {
