@@ -19,6 +19,7 @@ import type {
 import { Notice } from "../Notice";
 import { SecretField } from "../SecretField";
 import {
+  forgetPoolContext,
   meetPoolMachine,
   readPoolConnection,
   setClusterPoolContext,
@@ -68,19 +69,28 @@ function SavedField({
 }: Saved) {
   const [typed, setTyped] = useKept<string | undefined>(pool, `${part}.typed`, undefined);
   const [why, setWhy] = useKept<string | undefined>(pool, `${part}.why`, undefined);
-  const [saving, setSaving] = useState(false);
+  // The words last sent and not answered yet, and the save they wait on: one after another.
+  const [sent, setSent] = useKept<string | undefined>(pool, `${part}.sent`, undefined);
+  const saves = useRef<Promise<unknown>>(Promise.resolve());
   const save = () => {
-    if (typed === undefined || saving) return;
-    if (typed.trim() === value) {
+    if (typed === undefined || typed === sent) return;
+    if (sent === undefined && typed.trim() === value) {
       setTyped(undefined);
       setWhy(undefined);
       return;
     }
-    setSaving(true);
-    void onSave(typed.trim()).then((refused) => {
-      setSaving(false);
-      setWhy(refused);
-      if (refused === undefined) setTyped(undefined);
+    const mine = typed;
+    setSent(mine);
+    saves.current = saves.current.then(async () => {
+      const refused = await onSave(mine.trim());
+      setSent((now) => (now === mine ? undefined : now));
+      // Words typed since are not this save's to clear or to refuse.
+      let still = false;
+      setTyped((now) => {
+        still = now === mine;
+        return still && refused === undefined ? undefined : now;
+      });
+      if (still) setWhy(refused);
     });
   };
   return (
@@ -112,7 +122,7 @@ function SavedField({
         }}
       />
       <p className="ui-setting-help ui-text-secondary" role="status">
-        {saving ? "Saving…" : ""}
+        {sent === undefined ? "" : "Saving…"}
       </p>
     </div>
   );
@@ -158,14 +168,11 @@ export function PoolBrowsers({
   const width = pool.width ?? defaults.width;
   const own = (value: number | undefined, normal: number | undefined) =>
     value === undefined || value === normal ? null : value;
-  const save = (to: { frames?: string; width?: string }) => {
-    const wanted = {
-      frames: to.frames === undefined ? own(frames, defaults.frames) : whole(to.frames),
-      width: to.width === undefined ? own(width, defaults.width) : whole(to.width),
-    };
-    return wanted.frames === undefined || wanted.width === undefined
+  const save = (typed: string, change: (to: number | null) => Promise<string | undefined>) => {
+    const to = whole(typed);
+    return to === undefined
       ? Promise.resolve("Write a whole number, or leave it empty for the default.")
-      : setPoolLinkFrames(pool.name, wanted.frames, wanted.width);
+      : change(to);
   };
   const shown = (value: number | undefined, normal: number | undefined) =>
     own(value, normal) === null ? "" : String(value);
@@ -184,7 +191,7 @@ export function PoolBrowsers({
         help="Empty is the default."
         numeric
         columns={8}
-        onSave={(typed) => save({ frames: typed })}
+        onSave={(typed) => save(typed, (frames) => setPoolLinkFrames(pool.name, { frames }))}
       />
       <SavedField
         pool={pool.name}
@@ -195,7 +202,7 @@ export function PoolBrowsers({
         help="Empty is the default."
         numeric
         columns={8}
-        onSave={(typed) => save({ width: typed })}
+        onSave={(typed) => save(typed, (width) => setPoolLinkFrames(pool.name, { width }))}
       />
     </PoolGroup>
   );
@@ -209,9 +216,9 @@ export function PoolBrowsers({
 export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
   const [file, setFile] = useKept(pool.name, "cluster.kubeconfig", "");
   const [typed, setTyped] = useKept<string | undefined>(pool.name, "cluster.context", undefined);
-  const [saving, setSaving] = useState(false);
-  const [why, setWhy] = useState<string>();
-  const [kept, setKept] = useState(false);
+  const [saving, setSaving] = useKept(pool.name, "cluster.saving", false);
+  const [why, setWhy] = useKept<string | undefined>(pool.name, "cluster.why", undefined);
+  const [kept, setKept] = useKept(pool.name, "cluster.saved", false);
   const context = (typed ?? pool.context).trim();
   const save = () => {
     if (saving || context === "") return;
@@ -235,6 +242,7 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
         <TextField
           label="Kubeconfig"
           value={file}
+          isReadOnly={saving}
           onChange={(to) => {
             setFile(to);
             setKept(false);
@@ -245,6 +253,7 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
         <TextField
           label="Context"
           value={typed ?? pool.context}
+          isReadOnly={saving}
           onChange={(to) => {
             setTyped(to);
             setKept(false);
@@ -305,10 +314,16 @@ export function PoolConnection({
 }) {
   const [read, setRead] = useState<{ is?: Connection; trouble?: string }>({});
   const [typed, setTyped] = useKept<Connection | undefined>(pool, "connection.typed", undefined);
-  const [met, setMet] = useState<PoolMet>();
-  const [runs, setRuns] = useState<"meeting" | "trusting">();
-  const [why, setWhy] = useState<string>();
-  const [kept, setKept] = useState(false);
+  // Kept with the pool, so an answer that comes while another tab or pool is shown is there after.
+  const [met, setMet] = useKept<PoolMet | undefined>(pool, "connection.met", undefined);
+  const [runs, setRuns] = useKept<"meeting" | "trusting" | undefined>(
+    pool,
+    "connection.runs",
+    undefined,
+  );
+  const [why, setWhy] = useKept<string | undefined>(pool, "connection.why", undefined);
+  const [kept, setKept] = useKept(pool, "connection.saved", false);
+  const busy = runs !== undefined;
   const keyIn = useId();
   const reads = useRef(0);
   const reread = useCallback(() => {
@@ -322,10 +337,14 @@ export function PoolConnection({
     return () => {
       reads.current++;
     };
-  }, [reread]);
+    // Read again once a change of it is kept.
+  }, [reread, kept]);
   const checked = useRef<HTMLDivElement>(null);
+  const shownBefore = useRef(met);
   // What the machine showed is what to look at next, and where the way on is (WCAG 2.4.3).
   useEffect(() => {
+    if (met === shownBefore.current) return;
+    shownBefore.current = met;
     if (met !== undefined && met.state !== "not_met") checked.current?.focus();
   }, [met]);
 
@@ -351,6 +370,8 @@ export function PoolConnection({
     );
   const to = typed ?? read.is;
   const set = (change: Partial<Connection>) => {
+    // What the machine is being asked about stays what the fields say.
+    if (busy) return;
     setTyped({ ...to, ...change });
     // A key checked for one address is checked again for another.
     setMet(undefined);
@@ -358,10 +379,19 @@ export function PoolConnection({
     setKept(false);
   };
   const wanted = { ...to, route: routed(to.route) };
+  const context = read.is.context;
+  const forget = () => {
+    if (busy) return;
+    setWhy(undefined);
+    void forgetPoolContext(pool).then((refused) => {
+      if (refused === undefined) reread();
+      else setWhy(refused);
+    });
+  };
   const tls = !native && overTls(to.route);
   const inVault = to.key_vault !== null;
   const meet = () => {
-    if (plane === undefined || runs !== undefined) return;
+    if (plane === undefined || busy) return;
     setRuns("meeting");
     setMet(undefined);
     setWhy(undefined);
@@ -374,7 +404,7 @@ export function PoolConnection({
     });
   };
   const trust = (fingerprint: string) => {
-    if (plane === undefined || runs !== undefined) return;
+    if (plane === undefined || busy) return;
     setRuns("trusting");
     setWhy(undefined);
     void trustPoolMachine(plane, pool, wanted, fingerprint).then((refused) => {
@@ -386,7 +416,6 @@ export function PoolConnection({
       setMet(undefined);
       setTyped(undefined);
       setKept(true);
-      reread();
     });
   };
   return (
@@ -400,6 +429,7 @@ export function PoolConnection({
         <TextField
           label="The machine's address"
           value={to.route}
+          isReadOnly={busy}
           onChange={(route) => set({ route })}
           placeholder="ssh://me@build-box"
           help={
@@ -413,12 +443,14 @@ export function PoolConnection({
             <TextField
               label="Authority (CA) file"
               value={to.ca ?? ""}
+              isReadOnly={busy}
               onChange={(ca) => set({ ca })}
               placeholder="~/.docker/ca.pem"
             />
             <TextField
               label="Certificate"
               value={to.cert ?? ""}
+              isReadOnly={busy}
               onChange={(cert) => set({ cert })}
               placeholder="~/.docker/cert.pem"
             />
@@ -439,7 +471,7 @@ export function PoolConnection({
               <Radio value="file">In a file</Radio>
               <Radio value="vault">In a vault entry</Radio>
             </RadioGroup>
-            {inVault ? (
+            {inVault && plane !== undefined ? (
               <SettingRow
                 label="Vault entry"
                 grouped
@@ -457,10 +489,11 @@ export function PoolConnection({
                   />
                 )}
               />
-            ) : (
+            ) : inVault ? null : (
               <TextField
                 label="Key"
                 value={to.key ?? ""}
+                isReadOnly={busy}
                 onChange={(key) => set({ key })}
                 placeholder="~/.docker/key.pem"
               />
@@ -470,6 +503,7 @@ export function PoolConnection({
           <TextField
             label="Key file"
             value={to.identity ?? ""}
+            isReadOnly={busy}
             onChange={(identity) => set({ identity: identity === "" ? null : identity })}
             help="Leave it empty to sign in with your own SSH agent."
           />
@@ -486,6 +520,7 @@ export function PoolConnection({
             {typed !== undefined && (
               <Button
                 variant="ghost"
+                isDisabled={busy}
                 onPress={() => {
                   setTyped(undefined);
                   setWhy(undefined);
@@ -531,6 +566,18 @@ export function PoolConnection({
             ? "Saved. purlis reaches the pool there from now on."
             : ""}
       </p>
+      {context !== null && (
+        <>
+          <p className="ui-setting-help ui-text-secondary">
+            {`This address was read from your Docker context ${context}. purlis pool doctor says when that context points somewhere else.`}
+          </p>
+          <ButtonRow size="sm">
+            <Button isDisabled={busy} onPress={forget}>
+              {`Stop comparing with ${context}`}
+            </Button>
+          </ButtonRow>
+        </>
+      )}
       {children}
     </PoolGroup>
   );

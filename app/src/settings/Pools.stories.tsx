@@ -963,6 +963,19 @@ const ON_LAB: PoolRow = {
   pin: '{"engine":"ABCD","hostKey":"ssh-ed25519 AAAA"}',
 };
 
+/** **A pool reached at another machine than its runner is on** (#10265): Make the runner again
+ *  makes one there. */
+export const NoRunnerOnItsMachine: Story = {
+  parameters: { kept: { pools: [ON_LAB], link: { state: "on_another_engine" } } satisfies Kept },
+  play: async ({ canvas }) => {
+    const group = await canvas.findByRole("region", { name: "Pools" });
+    await within(group).findByText(/has no runner on the Docker engine at lab/);
+    await within(group).findByRole("button", { name: "Make the runner again" });
+    // Its version settles before the picture.
+    await waitFor(() => expect(within(group).queryByText("Asking its runner…")).toBeNull());
+  },
+};
+
 const LAB_SILENT =
   "lab didn't answer on port 22. Check that it's on and on this network, and connect your VPN if you use one.";
 

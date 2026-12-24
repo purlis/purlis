@@ -1215,9 +1215,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     "cluster_pool_key",
     "runner_stage",
     "add_cluster_pool",
+    // Which kubeconfig context a cluster pool signs in by (#10265): it runs this machine's kubectl
+    // with the person's credentials, so only their own press in their window does.
+    "set_cluster_pool_context",
     // The person's mark that a cluster pool is their own (#4071): half of what lets its runner
     // receive vault values and tokens, so only their own press in their window sets it.
-    "set_cluster_pool_context",
     "set_cluster_pool_owned",
     // The person's mark that a pool on another machine is their own, as pinned (#6271): what lets
     // its runner receive vault values, so only their own press in their window sets it, on its
@@ -1238,6 +1240,7 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Which of purlis's two images a pool uses (#9610): a change makes a runner beside its own and
     // drains the old one, so only the person's own press in their window makes it.
     "set_docker_pool_image_kind",
+    // The same change, to an image the person's team built (#10265).
     "set_docker_pool_own_image",
     "pool_setup_choose_owned",
     // The Notice that a cluster pool began minting without asking (#4442): the person's to read

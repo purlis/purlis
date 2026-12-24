@@ -125,12 +125,31 @@ fn kept(config: &std::path::Path, name: &str) -> Result<PoolConnection, String> 
     }
 }
 
-/// **`to`, as Connect reads a machine**, a vault entry being one of the project at `root`'s: or
-/// why it can't be, before anything is contacted.
+/// Where pool `name`'s client key comes from now, where it is reached over TLS.
+#[cfg(unix)]
+fn key_kept(
+    config: &std::path::Path,
+    name: &str,
+) -> Result<Option<purlis_core::tlsroute::KeyFrom>, String> {
+    use purlis_core::runners::RemoteEngine;
+    let pools = purlis_core::runners::pools(config).map_err(|why| why.to_string())?;
+    Ok(pools
+        .iter()
+        .find(|pool| pool.name() == name)
+        .and_then(|pool| match pool.remote_engine() {
+            Some(RemoteEngine::Tls(remote)) => Some(remote.files.key.clone()),
+            _ => None,
+        }))
+}
+
+/// **`to`, as Connect reads a machine**, or why it can't be, before anything is contacted. A vault
+/// entry is one of the project at `root`'s, but for the one the pool uses already, `was`: that
+/// stays its own project's, whichever project is in front.
 #[cfg(unix)]
 fn chosen(
     to: &PoolConnection,
     root: &std::path::Path,
+    was: Option<&purlis_core::tlsroute::KeyFrom>,
 ) -> Result<purlis_core::poolsetup::Chosen, String> {
     use purlis_core::tlsroute::{Files, KeyFrom, is_tcp};
     let filled = |text: &Option<String>| {
@@ -152,10 +171,19 @@ fn chosen(
         };
         let key = match (filled(&to.key), filled(&to.key_vault), filled(&to.key_name)) {
             (Some(key), None, None) => KeyFrom::File(path(&key)),
-            (None, Some(vault), Some(key)) => KeyFrom::Vault {
-                plane: root.to_path_buf(),
-                vault,
-                key,
+            (None, Some(vault), Some(key)) => match was {
+                Some(
+                    kept @ KeyFrom::Vault {
+                        vault: same,
+                        key: entry,
+                        ..
+                    },
+                ) if *same == vault && *entry == key => kept.clone(),
+                _ => KeyFrom::Vault {
+                    plane: root.to_path_buf(),
+                    vault,
+                    key,
+                },
             },
             _ => {
                 return Err(
@@ -239,7 +267,7 @@ pub async fn pool_connection_meet(
                 let config = config_root()?;
                 // Refused where the pool is gone, or has no connection.
                 kept(&config, &pool)?;
-                let to = chosen(&to, &root)?;
+                let to = chosen(&to, &root, key_kept(&config, &pool)?.as_ref())?;
                 if crate::nativehosts::is_one(&config, &pool)? {
                     let (on, identity) = over_ssh(&to)?;
                     return Ok(crate::nativehosts::met(on, identity));
@@ -286,7 +314,14 @@ pub async fn pool_connection_trust(
     {
         crate::answer("pool_connection_trust", "checking the machine", move || {
             use purlis_core::poolsetup;
-            let (config, to) = (config_root()?, chosen(&to, held.root())?);
+            let config = config_root()?;
+            // A runner being made or replaced there is made where the pool is reached now.
+            if crate::poolchange::under_way(&config, &pool) {
+                return Ok(Some(format!(
+                    "purlis is changing pool {pool}'s runner. Try again once that ends."
+                )));
+            }
+            let to = chosen(&to, held.root(), key_kept(&config, &pool)?.as_ref())?;
             if crate::nativehosts::is_one(&config, &pool)? {
                 let (on, identity) = over_ssh(&to)?;
                 let reached =
@@ -318,5 +353,50 @@ pub async fn pool_connection_trust(
     {
         let _ = (held, pool, to, fingerprint);
         Err(crate::dockerpools::NOT_HERE.to_owned())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use purlis_core::tlsroute::KeyFrom;
+
+    fn over_tls(vault: &str, entry: &str) -> PoolConnection {
+        PoolConnection {
+            route: "tcp://lab:2376".to_owned(),
+            ca: Some("/certs/ca.pem".to_owned()),
+            cert: Some("/certs/cert.pem".to_owned()),
+            key_vault: Some(vault.to_owned()),
+            key_name: Some(entry.to_owned()),
+            ..PoolConnection::default()
+        }
+    }
+
+    /// **A pool's vault entry stays its own project's** (#10265): trusting its machine again from
+    /// another project's window does not look the key up there.
+    #[test]
+    fn a_vault_entry_left_as_it_was_stays_the_project_it_was_picked_in() {
+        let was = KeyFrom::Vault {
+            plane: "/work/first".into(),
+            vault: "infra".to_owned(),
+            key: "docker".to_owned(),
+        };
+        let from = |to: &PoolConnection| {
+            chosen(to, std::path::Path::new("/work/second"), Some(&was))
+                .unwrap()
+                .tls
+                .unwrap()
+                .key
+        };
+        assert_eq!(from(&over_tls("infra", "docker")), was);
+        assert_eq!(
+            from(&over_tls("infra", "another")),
+            KeyFrom::Vault {
+                plane: "/work/second".into(),
+                vault: "infra".to_owned(),
+                key: "another".to_owned(),
+            },
+            "one picked now is the project in front's"
+        );
     }
 }

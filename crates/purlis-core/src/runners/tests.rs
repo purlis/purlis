@@ -2776,18 +2776,41 @@ fn a_pool_is_reached_elsewhere_and_forgets_only_its_old_docker_context() {
     let kept = || pools(config.path()).unwrap().remove(0);
 
     // The same machine: nothing said of it changes.
-    reach_at(config.path(), "build-box", &remote().into()).unwrap();
+    reach_at(
+        config.path(),
+        "build-box",
+        &remote().into(),
+        &remote().into(),
+    )
+    .unwrap();
     assert!(kept().owned());
     assert_eq!(kept().docker_context(), Some("lab"));
 
     let mut moved = remote();
     moved.route = crate::sshroute::Route::parse("ssh://ci@another-box").unwrap();
-    reach_at(config.path(), "build-box", &moved.clone().into()).unwrap();
-    assert_eq!(kept().remote_engine(), Some(&moved.into()));
+    let moved_to = || RemoteEngine::from(moved.clone());
+    reach_at(
+        config.path(),
+        "build-box",
+        &remote().into(),
+        &moved.clone().into(),
+    )
+    .unwrap();
+    assert_eq!(kept().remote_engine(), Some(&moved_to()));
     assert_eq!(kept().docker_context(), None);
     assert_eq!(kept().set(), set);
 
     for name in ["here", "nowhere"] {
-        assert!(reach_at(config.path(), name, &remote().into()).is_err());
+        assert!(reach_at(config.path(), name, &remote().into(), &remote().into()).is_err());
     }
+
+    // Checked while it was reached another way than it is now: what was checked is not kept.
+    let late = reach_at(
+        config.path(),
+        "build-box",
+        &remote().into(),
+        &remote().into(),
+    );
+    assert!(late.is_err(), "a change begun before this one won");
+    assert_eq!(kept().remote_engine(), Some(&moved_to()));
 }

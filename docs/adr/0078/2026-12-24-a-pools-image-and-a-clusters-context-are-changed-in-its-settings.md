@@ -12,7 +12,8 @@ it by its digest in the pool's settings. Until now a pool of a team's own image 
 a rebuilt image meant adding the pool again.
 
 1. The image is held to the runner image contract first, as Pool setup holds one. What it lacks is
-   said, and the pool stays as it is.
+   said, and the pool stays as it is. purlis's own image is refused here, since its digest does not
+   say which of its two kinds it is: those are chosen by kind.
 2. The runner is made beside the old one, which keeps its chats until they end, then drains: the
    same change as between purlis's two images.
 3. **purlis still never moves such a pool itself.** No update, and no start of the app, does.

@@ -719,7 +719,11 @@ function PoolSetupGuide({
                 }}
                 onNext={() => after("where")}
                 onRecheck={reread}
-                onStartChat={(on) => onOpenChat?.(on, workspace)}
+                onStartChat={(on) => {
+                  // As Try it ends: the page comes back to the pool.
+                  closePoolSetup(on);
+                  askNewChatOnPool(plane, on, workspace);
+                }}
                 onChose={() => {
                   setTrouble(undefined);
                   setShowing(undefined);

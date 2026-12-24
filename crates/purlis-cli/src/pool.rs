@@ -125,10 +125,10 @@ pub enum PoolCommand {
     /// Take a profile off a pool: its runner forgets it first, and its sign-in there with it, and
     /// then the pool leaves it out.
     ///
-    /// This is what Pool setup's Sign-ins button does to a profile you untick. Only the running
+    /// This is what Remove does to a profile on the pool's Profiles tab, in Settings. Only the running
     /// purlis window can reach the runner, so you confirm it there, against the code this prints,
     /// and with no window it refuses. A pool that names no profiles yet keeps your project's
-    /// default: take that off in Pool setup.
+    /// default: take that off there.
     RemoveProfile {
         /// The pool's name.
         pool: String,

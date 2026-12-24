@@ -1229,7 +1229,7 @@ pub(crate) fn not_reached(pool: &str, why: &str) -> String {
         pool,
         format!(
             "purlis couldn't reach pool {pool}'s runner for this chat, so nothing was started. \
-             Try again once the runner is back, check the pool in Pool setup, or run this chat \
+             Try again once the runner is back, check the pool in Settings › Pools, or run this chat \
              on this machine this once."
         ),
     )

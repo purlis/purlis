@@ -1686,7 +1686,7 @@ pub async fn set_docker_pool_own_image(name: String, image: String) -> Result<()
             "set_docker_pool_own_image",
             "beginning the change of the pool's image",
             move || {
-                let image = purlis_core::dockerpool::Image::pinned(&wanted).map_err(|why| why.0)?;
+                let image = teams_image(&wanted)?;
                 let config = config_root()?;
                 let changing = Changing::begin(&config, &pool, PoolImageKind::Runner, Told::Row)?;
                 changing.to_own_image(image.as_str());
@@ -1717,6 +1717,21 @@ pub async fn set_docker_pool_own_image(name: String, image: String) -> Result<()
     }
 }
 
+/// `typed` as a team's own image, by its digest. purlis's own is refused: a digest does not say
+/// which of its two kinds it is, and one of them chosen by name is kept up to date.
+#[cfg(unix)]
+fn teams_image(typed: &str) -> Result<purlis_core::dockerpool::Image, String> {
+    let image = purlis_core::dockerpool::Image::pinned(typed).map_err(|why| why.0)?;
+    if image.is_purlis_own() {
+        return Err(
+            "That is purlis's own image. Choose Runs chats, or Runs chats and builds code, and \
+             purlis picks the one this version works with."
+                .to_owned(),
+        );
+    }
+    Ok(image)
+}
+
 /// [`set_docker_pool_own_image`]'s work on `machine`: `image` is held to the runner contract, then
 /// the pool is moved to it.
 #[cfg(unix)]
@@ -1726,18 +1741,16 @@ fn own_image_on(
     image: &purlis_core::dockerpool::Image,
     changing: &crate::poolchange::Changing,
 ) -> Result<(), String> {
-    if !image.is_purlis_own() {
-        let problems = machine
-            .for_pool(name)?
-            .docker
-            .contract_problems(image)
-            .map_err(|why| refused_said(&why.0))?;
-        if !problems.is_empty() {
-            return Err(format!(
-                "the image is missing what a runner needs. {}",
-                problems.join(" ")
-            ));
-        }
+    let problems = machine
+        .for_pool(name)?
+        .docker
+        .contract_problems(image)
+        .map_err(|why| refused_said(&why.0))?;
+    if !problems.is_empty() {
+        return Err(format!(
+            "the image is missing what a runner needs. {}",
+            problems.join(" ")
+        ));
     }
     change_kind_on(
         machine,

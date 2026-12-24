@@ -253,15 +253,22 @@ export function usePools(): Held {
  * holds itself goes as the person looks at another: an answer still on its way would come to
  * nothing, and a choice not saved yet would be lost. It goes with the pool.
  */
-export function useKept<T>(pool: string, part: string, start: T): [T, (to: T) => void] {
+export function useKept<T>(
+  pool: string,
+  part: string,
+  start: T,
+): [T, (to: T | ((was: T) => T)) => void] {
   const parts = usePools().kept[pool];
+  const first = useRef(start);
   const value = parts !== undefined && part in parts ? (parts[part] as T) : start;
   const keep = useCallback(
-    (to: T) =>
-      set((was) => ({
-        ...was,
-        kept: { ...was.kept, [pool]: { ...was.kept[pool], [part]: to } },
-      })),
+    (to: T | ((was: T) => T)) =>
+      set((was) => {
+        const parts = was.kept[pool];
+        const now = parts !== undefined && part in parts ? (parts[part] as T) : first.current;
+        const next = typeof to === "function" ? (to as (was: T) => T)(now) : to;
+        return { ...was, kept: { ...was.kept, [pool]: { ...parts, [part]: next } } };
+      }),
     [pool, part],
   );
   return [value, keep];
@@ -670,15 +677,28 @@ export async function setPoolPrice(
   return said.status === "error" ? said.error : undefined;
 }
 
-/** Sets how pool `name`'s browsers are watched over its link (#10265), each its default at null. */
-export async function setPoolLinkFrames(
+/** The last change of how a pool's browsers are watched: the core keeps both settings at once, so
+ *  each change waits for the one before it and reads what that left. */
+let framing: Promise<unknown> = Promise.resolve();
+
+/** Sets one of how pool `name`'s browsers are watched over its link (#10265), its default at null.
+ *  The other stays as it is. */
+export function setPoolLinkFrames(
   name: string,
-  frames: number | null,
-  width: number | null,
+  change: { frames: number | null } | { width: number | null },
 ): Promise<string | undefined> {
-  const said = await caught(commands.setPoolLinkFrames(name, frames, width));
-  await rereadPools();
-  return said.status === "error" ? said.error : undefined;
+  const mine = framing.then(async () => {
+    const row =
+      held.read.state === "read"
+        ? held.read.shown.pools.find((pool) => pool.name === name)
+        : undefined;
+    const to = { frames: row?.frames ?? null, width: row?.width ?? null, ...change };
+    const said = await caught(commands.setPoolLinkFrames(name, to.frames, to.width));
+    await rereadPools();
+    return said.status === "error" ? said.error : undefined;
+  });
+  framing = mine.catch(() => undefined);
+  return mine;
 }
 
 /** How pool `name`'s other machine is reached now, or why that could not be read (#10265). */
@@ -690,6 +710,13 @@ export async function readPoolConnection(
   // A core that answered nothing (an older one, or none) is said as trouble, never drawn.
   const is = said.data as PoolConnection | null;
   return is === null ? { trouble: "purlis did not say how the pool is reached." } : { is };
+}
+
+/** Has pool `name` forget the Docker context its address was read from (#6268, #10265): the pool
+ *  stays where it is reached. `undefined` once it is kept, else why not. */
+export async function forgetPoolContext(name: string): Promise<string | undefined> {
+  const said = await caught(commands.poolSetupKeepPoolAsItIs(name));
+  return said.status === "error" ? said.error : undefined;
 }
 
 /** Meets the machine at `to` for pool `name`: what it shows, with nothing kept (#10265). */
@@ -1274,6 +1301,12 @@ export function removedSaid(name: string, homeKept: boolean): string {
 /** What a row says of a runner made on another engine than Docker reaches now (#4166). */
 export function anotherEngineSaid(name: string): string {
   return `Docker points at another engine than the one pool ${name}'s runner was made on. Point Docker back at that engine and its chats come back. If that engine is gone for good, remove the pool and add it again; anything still on that engine stays there.`;
+}
+
+/** What a Notice says where a pool on another machine is reached at an engine its runner is not on:
+ *  its address was changed (#10265), or the engine there was made anew and trusted (#6270). */
+export function movedEngineSaid(name: string, host: string): string {
+  return `Pool ${name} has no runner on the Docker engine at ${host}: its runner was made on another one. Make the runner again makes one there from the pool's image and limits, whose profiles you sign in again. The old runner stays where it is, with its chats.`;
 }
 
 /**

@@ -18,6 +18,7 @@ import { Notice } from "../Notice";
 import { useProjectsNotHeld } from "../notheld";
 import {
   anotherEngineSaid,
+  movedEngineSaid,
   askLink,
   askProfiles,
   changeShown,
@@ -1256,9 +1257,18 @@ function PoolEntry({
               onMakeAgain={onMakeAgain}
             />
           )}
-          {typeof link === "object" && link.state === "on_another_engine" && (
-            <p className="ui-setting-help ui-text-secondary">{anotherEngineSaid(pool.name)}</p>
-          )}
+          {typeof link === "object" &&
+            link.state === "on_another_engine" &&
+            (machine === undefined ? (
+              <p className="ui-setting-help ui-text-secondary">{anotherEngineSaid(pool.name)}</p>
+            ) : (
+              <MovedNotice
+                name={pool.name}
+                host={machine}
+                remaking={remaking}
+                onMakeAgain={onMakeAgain}
+              />
+            ))}
           {imageRefused !== undefined ? (
             <NotChangedNotice
               name={pool.name}
@@ -1502,6 +1512,30 @@ export function RemovedNotice({
       fixes={[{ label: "Make the runner again", onPress: onMakeAgain, busy: remaking }]}
     >
       {removedSaid(name, homeKept)}
+    </Notice>
+  );
+}
+
+/** **A pool on another machine has no runner on the engine it is reached at** (#10265): Make the
+ *  runner again makes one there. */
+function MovedNotice({
+  name,
+  host,
+  remaking,
+  onMakeAgain,
+}: {
+  name: string;
+  host: string;
+  remaking: boolean;
+  onMakeAgain: () => void;
+}) {
+  return (
+    <Notice
+      cause={`pool-runner-elsewhere:${name}`}
+      tone="trouble"
+      fixes={[{ label: "Make the runner again", onPress: onMakeAgain, busy: remaking }]}
+    >
+      {movedEngineSaid(name, host)}
     </Notice>
   );
 }

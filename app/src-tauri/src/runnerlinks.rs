@@ -714,17 +714,20 @@ fn on_one_link_within<T>(
 
 /// **A link that is down, with where the person looks next** (finding of 2026-11-17): a runner
 /// that answers with another key is paired anew; one gone for good already says what to do; any
-/// other is checked in Pool setup, which says what it finds.
+/// other is looked at in the pool's Settings, which say what purlis finds.
 fn with_a_way_on(pool: &str, mut down: hostlink::Down) -> hostlink::Down {
     if down.gone {
         return down;
     }
     let way_on = if down.host_key_changed {
-        format!("Check pool {pool} in Pool setup, and trust it again if the change is expected")
+        format!(
+            "Check pool {pool}'s machine in Settings › Pools, and trust it again if the change is \
+             expected"
+        )
     } else if down.key_changed {
-        format!("To pair it again, remove pool {pool} in Pool setup and add it again")
+        format!("To pair it again, remove pool {pool} in Settings › Pools and add it again")
     } else {
-        format!("Check pool {pool} in Pool setup")
+        format!("Look at pool {pool} in Settings › Pools")
     };
     down.why = format!("{}. {way_on}", down.why.trim_end_matches('.'));
     down

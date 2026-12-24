@@ -168,8 +168,8 @@ pub fn may_take_off(config: &Path, pool: &str, name: &str) -> Result<(), String>
     let Some(named) = runners::profiles_of(config, pool).map_err(|why| why.to_string())? else {
         return Err(format!(
             "pool {pool} names none of its profiles yet: it keeps the profile a new chat in your \
-             project gets. Take this one off in the window: tick another profile in Pool setup's \
-             Sign-ins step and untick this one, or use Remove on the pool in Settings"
+             project gets. Take this one off in the window: use Remove beside it on the pool's \
+             Profiles tab, in Settings › Pools"
         ));
     };
     if named.iter().any(|one| one == name) {

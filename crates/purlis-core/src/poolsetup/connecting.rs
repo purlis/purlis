@@ -1944,7 +1944,13 @@ pub fn trust_pool_at(
     if let Err(finding) = engine_checked(docker, &[&chosen.route], &engine, Some(pool.image())) {
         return Ok(Err(finding));
     }
-    crate::runners::reach_at(config, name, &engine)?;
+    crate::runners::reach_at(config, name, &was, &engine)?;
+    // Nothing kept of the way it was reached answers for the way it is reached now.
+    crate::sshroute::forward::let_go(name);
+    crate::sshroute::pool::pool_gone(name);
+    if let crate::runners::RemoteEngine::Tls(left) = &was {
+        crate::tlsroute::pool::forget_pool(name, left);
+    }
     super::pinchange::holds(name);
     Ok(Ok(()))
 }

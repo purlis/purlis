@@ -1175,6 +1175,19 @@ describe("You › This machine › Pools", () => {
     expect(within(group).queryByRole("button", { name: "Make the runner again" })).toBeNull();
   });
 
+  it("offers to make the runner again where another machine's engine has none (#10265)", async () => {
+    pools = [{ ...a_pool("far"), machine: "lab", owned: true, over: "ssh", pin: "{}" }];
+    link = { state: "on_another_engine" };
+    render(<App />);
+    const nav = await yourSettings();
+    await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
+    const group = await screen.findByRole("region", { name: "Pools" });
+    await within(group).findByText(/^Pool far has no runner on the Docker engine at lab/);
+    expect(group).not.toHaveTextContent(/Point Docker back at that engine/);
+    await userEvent.click(within(group).getByRole("button", { name: "Make the runner again" }));
+    await waitFor(() => expect(madeAgain).toEqual(["far"]));
+  });
+
   it("asks Remove in words that say a runner on another engine stays there (#4325)", async () => {
     pools = [a_pool("builds")];
     link = { state: "on_another_engine" };

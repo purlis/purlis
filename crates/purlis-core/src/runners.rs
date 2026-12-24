@@ -1209,17 +1209,31 @@ pub fn pin_again(config_root: &Path, name: &str, remote: &RemoteEngine) -> Resul
 ///
 /// Its runner is not moved: where `remote` is another engine, the pool's link says its runner is
 /// not there, and Make the runner again makes one.
-pub fn reach_at(config_root: &Path, name: &str, remote: &RemoteEngine) -> Result<(), Refused> {
+///
+/// `was` is how the pool was reached as the person's change began: refused where it is reached
+/// another way since, such as one removed and added again by its name meanwhile.
+pub fn reach_at(
+    config_root: &Path,
+    name: &str,
+    was: &RemoteEngine,
+    remote: &RemoteEngine,
+) -> Result<(), Refused> {
     changing_pool(config_root, name, |pool| {
         let route = |engine: &RemoteEngine| match engine {
             RemoteEngine::Ssh(remote) => remote.route.spelled(),
             RemoteEngine::Tls(remote) => remote.route.spelled(),
         };
-        let Some(was) = pool.remote_engine() else {
+        let Some(now) = pool.remote_engine() else {
             return Err(Refused::Other(format!(
                 "pool {name} runs on this machine's Docker, so it has no connection to change"
             )));
         };
+        if now != was {
+            return Err(Refused::Other(format!(
+                "pool {name}'s connection changed while purlis checked the machine, so this one \
+                 was not kept"
+            )));
+        }
         let context = (route(was) == route(remote))
             .then(|| pool.docker_context.clone())
             .flatten();
@@ -3469,10 +3483,11 @@ pub fn set_cluster_owned(config_root: &Path, name: &str, owned: bool) -> Result<
 /// `context`, from now on** (#10265), its kubectl running `holds`: its copy and its row are
 /// written under one lock, and where the row can't be, the copy it had is put back. The caller has
 /// shown that it reaches the cluster and the operator key the pool pins
-/// ([`crate::pools::reach_cluster_by`]).
+/// ([`crate::pools::reach_cluster_by`]) of the pool as it `was` then: refused where the pool of its
+/// name is another one now.
 pub fn reach_cluster_at(
     config_root: &Path,
-    name: &str,
+    was: &ClusterPool,
     context: &str,
     kubeconfig: &str,
     holds: Vec<std::path::PathBuf>,
@@ -3482,11 +3497,17 @@ pub fn reach_cluster_at(
             "\"{context}\" is not a kubeconfig context purlis can name"
         )));
     }
+    let name = was.name();
     let _locked = lock(config_root);
     let mut held = load(config_root)?;
-    let Some(at) = held.clusters.iter().position(|pool| pool.name() == name) else {
+    let Some(at) = held.clusters.iter().position(|pool| {
+        pool.name() == name
+            && pool.pool() == was.pool()
+            && pool.namespace() == was.namespace()
+            && pool.cluster == was.cluster
+    }) else {
         return Err(Refused::Other(format!(
-            "no cluster pool named {name} is on this machine"
+            "no cluster pool named {name} is on this machine as it was when purlis checked it"
         )));
     };
     let copy = kubeconfig_kept_at(config_root, name);

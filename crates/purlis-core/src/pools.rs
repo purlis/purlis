@@ -3102,7 +3102,7 @@ pub fn reach_cluster_by(
             .map(|home| crate::sandbox::real(&home))
             .as_deref(),
     )?;
-    runners::reach_cluster_at(config_root, name, context, &kept, holds)
+    runners::reach_cluster_at(config_root, &pool, context, &kept, holds)
 }
 
 /// `why`, once the cluster pool `name`'s record and its copy of the context are forgotten. The

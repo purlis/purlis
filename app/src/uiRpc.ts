@@ -2176,6 +2176,9 @@ export const commands = {
 	poolSetupTrust: __WINDOW_ONLY_RESULT,
 	poolSetupCheckAndTrustAgain: __WINDOW_ONLY_RESULT,
 	poolSetupTrustAgain: __WINDOW_ONLY_RESULT,
+	poolConnection: __WINDOW_ONLY_RESULT,
+	poolConnectionMeet: __WINDOW_ONLY_RESULT,
+	poolConnectionTrust: __WINDOW_ONLY_RESULT,
 	poolSetupTlsFiles: __WINDOW_ONLY_RESULT,
 	poolSetupChooseOwned: __WINDOW_ONLY_RESULT,
 	poolSetupChooseCluster: __WINDOW_ONLY_RESULT,
@@ -2222,10 +2225,14 @@ export const commands = {
 	clusterPoolKey: __WINDOW_ONLY_RESULT,
 	runnerStage: __WINDOW_ONLY_RESULT,
 	addClusterPool: __WINDOW_ONLY_LIMIT_REFUSED,
+	setClusterPoolContext: __WINDOW_ONLY_RESULT,
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
 	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
+	setPoolPrice: __WINDOW_ONLY_RESULT,
+	setPoolLinkFrames: __WINDOW_ONLY_RESULT,
 	setDockerPoolImageKind: __WINDOW_ONLY_RESULT,
+	setDockerPoolOwnImage: __WINDOW_ONLY_RESULT,
 	poolsMintingWithoutAsking: __WINDOW_ONLY_RESULT,
 	putAwayPoolMintingNotice: __WINDOW_ONLY_RESULT,
 	poolProfiles: __WINDOW_ONLY_RESULT,
@@ -3385,8 +3392,8 @@ export type AnswerPath =
  */
 { via: "signing" } | 
 /**
- *  Open Pool setup sends `pool_setup_stop_waiting` and opens the project's Pool setup tab;
- *  Dismiss sends `pool_setup_stop_waiting` alone (#4496).
+ *  Open Pool setup sends `pool_setup_stop_waiting` and opens the new pool's setup in
+ *  Settings › Pools; Dismiss sends `pool_setup_stop_waiting` alone (#4496).
  */
 { via: "pool-setup" } | 
 /**
@@ -12625,6 +12632,8 @@ export type PoolChange = {
 	id: number,
 	/**  Which of purlis's two images the new runner is of. */
 	kind: PoolImageKind,
+	/**  The team's own image it is of instead, by its digest (#10265). */
+	image?: string | null,
 	at: PoolChangeAt,
 };
 
@@ -12689,6 +12698,26 @@ export type PoolCodeSettingRow = {
 	 *  where the person set it or it could not be read.
 	 */
 	origin: PoolCodeOrigin,
+};
+
+/**
+ *  **How a pool's machine is reached**, as it is kept or as the person typed it: an `ssh://` or
+ *  `tcp://` address, and what signs in there. A file's path and a vault entry's name alone, never
+ *  what they hold.
+ */
+export type PoolConnection = {
+	route: string,
+	/**  Over SSH: the key file ssh signs in with, where one is named. Else the person's own agent. */
+	identity: string | null,
+	/**  Over TLS: the authority's file, the client certificate's, and its key's file. */
+	ca: string | null,
+	cert: string | null,
+	key: string | null,
+	/**  Over TLS: the vault entry that holds the key, in place of its file. */
+	key_vault: string | null,
+	key_name: string | null,
+	/**  The Docker context the address was read from, where it was read from one. */
+	context: string | null,
 };
 
 /**
@@ -12869,6 +12898,18 @@ export type PoolLink =
  */
 { state: "pin_changed"; change: PoolPinChanged };
 
+/**  **What the machine showed**, for the person to check before it is trusted. */
+export type PoolMet = 
+/**
+ *  The key an SSH machine shows. `known` says whether the person's own ssh knows it for that
+ *  machine: `None` where it knows none.
+ */
+{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null } | 
+/**  The authority a TLS machine's certificate is signed by, and the file it was read from. */
+{ state: "ca"; fingerprint: string; subject: string | null; file: string } | 
+/**  It was not met, `why`. */
+{ state: "not_met"; why: string };
+
 /**
  *  **A project, and its workspaces, that name a pool** (#4678): what removing the pool sets back
  *  to this machine, which its question names first.
@@ -12929,6 +12970,15 @@ export type PoolPinChanged = {
 	now: string,
 	title: string,
 	said: string,
+};
+
+/**
+ *  **What an hour of a pool's runner costs** (#3491): a decimal as it was typed, and an ISO 4217
+ *  currency code.
+ */
+export type PoolPrice = {
+	amount: string,
+	currency: string,
 };
 
 /**  One of this machine's profiles, as a pool's runner stands with it. */
@@ -13055,8 +13105,8 @@ export type PoolRow = {
 	 */
 	warms_on_open?: boolean | null,
 	/**
-	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
-	 *  Finish setup. Left out once one has.
+	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its
+	 *  Overview says so. Left out once one has.
 	 */
 	unfinished?: boolean | null,
 	/**
@@ -13069,6 +13119,15 @@ export type PoolRow = {
 	 *  where there was none since the app started.
 	 */
 	changing?: PoolChange | null,
+	/**
+	 *  **What an hour of its runner costs, as the person declared it** (#3491, #10265): left out
+	 *  where they declared none.
+	 */
+	price?: PoolPrice | null,
+	/**  The most frames a second its runner's browsers are watched at over the link (#3297). */
+	frames?: number | null,
+	/**  The widest frame its runner's browsers are watched at over the link, in pixels (#3297). */
+	width?: number | null,
 };
 
 /**  One step's next action. */

@@ -4,11 +4,12 @@
 /** **How a pool's machine is reached, changed in place** (#10265, ADR 0123): nothing is kept until
  *  the person trusts what the machine shows. */
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { PoolConnection as Connection } from "../bindings";
-import { PoolConnection } from "./PoolKept";
+import type { PoolConnection as Connection, PoolRow } from "../bindings";
+import { rereadPools } from "../pools";
+import { PoolBrowsers, PoolConnection, PoolPrice } from "./PoolKept";
 
 const AT: Connection = {
   route: "ssh://me@lab",
@@ -25,23 +26,130 @@ const AT: Connection = {
 let trusted: { pool: string; to: Connection; fingerprint: string }[];
 /** Why the core refuses to keep it, where a test has it refuse. */
 let refuses: string | null;
+/** The machine's answer to a check, where a test holds it back. */
+let meets: Promise<unknown> | undefined;
+/** The pools kept, and each save of a pool's own fields, held back where a test says so. */
+let kept: PoolRow[];
+let saved: Record<string, unknown>[];
+let saves: Promise<unknown> | undefined;
+/** The Docker context the address was read from. */
+let context: string | null;
+
+const MET = { state: "key", algorithm: "ssh-ed25519", fingerprint: "SHA256:met", known: null };
+
+/** An answer a test gives when it says so. */
+const heldBack = () => {
+  let answer: (what: unknown) => void = () => undefined;
+  const promise = new Promise<unknown>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+};
+
+const row = (name: string): PoolRow => ({
+  name,
+  image: `ghcr.io/purlis/purlis-runner@sha256:${"4f".repeat(32)}`,
+  limits: { cpus: "4", memory: "8g", processes: 4096, tmp: "4g" },
+  suspend_after: "24h",
+});
 
 beforeEach(() => {
   trusted = [];
   refuses = null;
+  meets = undefined;
+  kept = [];
+  saved = [];
+  saves = undefined;
+  context = null;
   mockIPC((cmd, args) => {
-    if (cmd === "pool_connection") return AT;
-    if (cmd === "pool_connection_meet")
-      return { state: "key", algorithm: "ssh-ed25519", fingerprint: "SHA256:met", known: null };
+    if (cmd === "pool_connection") return { ...AT, context };
+    if (cmd === "pool_setup_keep_pool_as_it_is") {
+      context = null;
+      return null;
+    }
+    if (cmd === "pool_connection_meet") return meets ?? MET;
     if (cmd === "pool_connection_trust") {
       trusted.push(args as unknown as (typeof trusted)[number]);
       return refuses;
     }
-    if (cmd === "docker_pools") return { pools: [], clusters: [], native: [] };
+    if (cmd === "set_pool_price" || cmd === "set_pool_link_frames") {
+      saved.push(args as Record<string, unknown>);
+      return saves ?? null;
+    }
+    if (cmd === "docker_pools") return { pools: kept, clusters: [], native: [] };
     return null;
   });
 });
-afterEach(() => clearMocks());
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+describe("A check of a machine still on its way", () => {
+  it("is there when the person comes back to the pool's Settings", async () => {
+    const answer = heldBack();
+    meets = answer.promise;
+    const { unmount } = render(<PoolConnection pool="left" host="lab" plane="p" />);
+    await typeAddress("ssh://ada@one");
+    await press("Check this machine");
+    unmount();
+    answer.answer(MET);
+    render(<PoolConnection pool="left" host="lab" plane="p" />);
+    expect(await screen.findByText("SHA256:met")).toBeInTheDocument();
+  });
+
+  it("is of the address that stands in the field, which waits for it", async () => {
+    const answer = heldBack();
+    meets = answer.promise;
+    render(<PoolConnection pool="waits" host="lab" plane="p" />);
+    const address = await typeAddress("ssh://ada@one");
+    await press("Check this machine");
+    await userEvent.type(address, "-other");
+    expect(address).toHaveValue("ssh://ada@one");
+    answer.answer(MET);
+    expect(await screen.findByText("SHA256:met")).toBeInTheDocument();
+  });
+});
+
+describe("A field saved as the person leaves it", () => {
+  it("keeps what is typed while an earlier value is being saved, and saves it next", async () => {
+    const first = heldBack();
+    saves = first.promise;
+    render(<PoolPrice pool={row("priced")} />);
+    const price = screen.getByRole("textbox", { name: "Price per hour" });
+    await userEvent.type(price, "0.12 EUR{Enter}");
+    await waitFor(() => expect(saved).toHaveLength(1));
+    await userEvent.clear(price);
+    await userEvent.type(price, "0.20 EUR");
+    saves = undefined;
+    first.answer(null);
+    await waitFor(() => expect(screen.queryByText("Saving…")).toBeNull());
+    expect(price).toHaveValue("0.20 EUR");
+    await userEvent.tab();
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(saved[1]).toMatchObject({ price: { amount: "0.20", currency: "EUR" } });
+  });
+
+  it("saves one of how browsers are watched without undoing the other", async () => {
+    const pool = row("watched");
+    kept = [pool];
+    await rereadPools();
+    render(<PoolBrowsers pool={pool} defaults={{ frames: 15, width: 1280 }} />);
+    const first = heldBack();
+    saves = first.promise;
+    const field = (name: string) => screen.getByRole("textbox", { name });
+    await userEvent.type(field("Frames a second, at most"), "5{Enter}");
+    await userEvent.type(field("Widest picture, in pixels"), "800{Enter}");
+    kept = [{ ...pool, frames: 5 }];
+    saves = undefined;
+    first.answer(null);
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(saved).toEqual([
+      { name: "watched", frames: 5, width: null },
+      { name: "watched", frames: 5, width: 800 },
+    ]);
+  });
+});
 
 const typeAddress = async (to: string) => {
   const address = await screen.findByRole("textbox", { name: "The machine's address" });
@@ -100,4 +208,13 @@ it("offers Docker's TLS fields only to a pool that has Docker", async () => {
   render(<PoolConnection pool="tls-native" host="lab" plane="p" native />);
   await typeAddress("tcp://lab:2376");
   expect(screen.queryByRole("textbox", { name: "Authority (CA) file" })).toBeNull();
+});
+
+it("forgets the Docker context an address was read from, and stays where it is reached", async () => {
+  context = "lab";
+  render(<PoolConnection pool="from-context" host="lab" plane="p" />);
+  await press("Stop comparing with lab");
+  await waitFor(() => expect(screen.queryByText(/your Docker context lab/)).toBeNull());
+  expect(screen.getByRole("textbox", { name: "The machine's address" })).toHaveValue(AT.route);
+  expect(trusted).toEqual([]);
 });

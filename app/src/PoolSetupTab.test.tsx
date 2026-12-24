@@ -701,18 +701,13 @@ describe("Options and See what this does (#4481)", () => {
     );
   });
 
-  it("says a name is taken, and a pool already there is picked only by a press", async () => {
+  it("says a name is taken, and never takes a pool already there into its steps", async () => {
     const calls = core(() => ({ ...CHOSEN, others: ["dev-box"] }));
     render(<PoolSetup plane="p" />);
     await userEvent.type(await screen.findByRole("textbox", { name: /^Name/ }), "dev-box");
     expect(await screen.findByText("You already have a pool called dev-box.")).toBeTruthy();
     expect(calls.some((call) => call.cmd === "pool_setup_pool")).toBe(false);
-    await userEvent.click(screen.getByRole("button", { name: "Use pool dev-box" }));
-    await waitFor(() =>
-      expect(calls.find((call) => call.cmd === "pool_setup_pool")?.args).toEqual({
-        name: "dev-box",
-      }),
-    );
+    expect(screen.queryByRole("button", { name: /dev-box/ })).toBeNull();
   });
 
   it("shows a step's own commands and what running them means", async () => {
