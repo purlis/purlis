@@ -287,7 +287,8 @@ fn claude_code_on_linux_is_wrapped_and_holds_the_route_folder_but_for_its_own_so
         let Form::ClaudeWrapped(wrap) = applied.form_in(Some(&it.cwd)) else {
             panic!("Claude Code on Linux is wrapped");
         };
-        let profile = claude_wrap::profile(&wrap, &it.cwd, tmp, &[4040], None).expect("a profile");
+        let profile =
+            claude_wrap::profile(&wrap, &it.cwd, tmp, &[4040], None, None).expect("a profile");
         assert_eq!(
             writes(&profile, &own),
             routed,
@@ -491,6 +492,7 @@ fn started_line_declaring(
     let at = At {
         cwd: Some(&it.cwd),
         hook_socket: None,
+        read_here: None,
         confinement: confined.then_some(&confinement),
         no_opt_out: false,
         purlis: None,

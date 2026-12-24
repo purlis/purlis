@@ -16,7 +16,7 @@ use super::checks::{self, Annotation, Checks, FailedCheck};
 use super::pr::{
     AutoMerge, Changes, GITHUB_AUTO_MERGE_NOT_ALLOWED, GITHUB_METHODS, GITHUB_NOTHING_TO_WAIT_FOR,
     Gate, Gated, HeadAt, Image, Landing, MergeAs, MergedAt, Opened, Pinned, Pr, Ready, Request,
-    Review, ReviewState, Reviewer, State, check_gate, commit_named, first,
+    Review, ReviewState, Reviewer, State, check_gate, commit_named, first, github_refused_saying,
     held_to_the_forges_clock, is_object_name, is_ours, none_will_run, not_queued_when,
     not_this_saves, pr_of, unknown_state,
 };
@@ -26,6 +26,8 @@ use super::{
     listed_description, listed_id, listed_str, listed_topics, mapped, parse, quote, word_of,
 };
 
+#[cfg(test)]
+mod auto_merge_tests;
 // `WorkItems::read` (FW-6a) calls the reads; the writes, and the board queries, have only their
 // tests until the seam takes them, so the compiler would call them dead.
 #[allow(dead_code)]
@@ -1284,10 +1286,12 @@ impl Requests for GitHub {
             LIST_TIMEOUT,
         );
         match self.0.said(caller, &call) {
-            Ok(Err(why)) if why.contains(GITHUB_AUTO_MERGE_NOT_ALLOWED) => Ok(not_allowed(why)),
+            Ok(Err(why)) if github_refused_saying(&why, &[GITHUB_AUTO_MERGE_NOT_ALLOWED]) => {
+                Ok(not_allowed(why))
+            }
             said => not_queued_when(
                 said,
-                &GITHUB_NOTHING_TO_WAIT_FOR,
+                |why| github_refused_saying(why, &GITHUB_NOTHING_TO_WAIT_FOR),
                 &format!("asking {path} to auto-merge #{number}"),
             ),
         }
