@@ -7620,7 +7620,8 @@ impl Chats {
         drop(open);
         // **A root** (#7612 part 2): this run starts without the sandbox on the person's own word
         // (the picker, or a restart without it). A task that inherited it is never one, and a
-        // chat reattached is none: what it passed on was the app's memory of a run it held.
+        // chat reattached is none: what it passed on was the app's memory of a run it held. Nor is
+        // one that came from the person's phone, whose tasks start in the sandbox (#9914).
         if !reattaching
             && unsandboxed.is_some_and(|lifted| lifted.by == purlis_core::sandbox::By::Person)
         {
@@ -9158,6 +9159,11 @@ impl Chats {
     /// from a chat's tab ([`purlis_core::reopen::HandedFrom::by_person`]) is the window's, and
     /// attended. A later start reads its own record, which kept the fact (Q275), and never the
     /// asker again, which may be gone by then.
+    ///
+    /// **One the person starts from their paired phone is theirs too** ([`Begun::Person`], #9914).
+    /// Attended says a person reads the chat and answers its asks, wherever they are, and not that
+    /// they sit at the computer: they read this one on the phone, where its asks reach them. A
+    /// task it asks for is [`Begun::Task`], as any task is.
     fn began_attended_or_not(
         &self,
         session: u32,

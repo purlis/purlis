@@ -7652,7 +7652,7 @@ pub enum NotStarted {
     /// this system (D-1423-1): the chat is not started, and never started unconfined.
     /// [`Self::said`] names the policy and who set it.
     RequiredWithoutBackend(Os),
-    /// A chat that came from a paired phone would run without the sandbox, which it never does
+    /// A chat that came from a paired phone runs only in the sandbox
     /// ([`Made::came_from_a_phone`]): why the sandbox was not applied.
     FromAPhone(String),
 }
@@ -9132,7 +9132,6 @@ pub fn your_level_read_as(
     Some(
         level
             .unwrap_or(unset)
-            .min(personal::base_read_as(root, plane, locks))
             .min(personal::Choice::Floor),
     )
 }

@@ -8058,7 +8058,7 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   does the report of a task the person started themselves (`asker.by_person`: it is their
   conversation, and they close it), nor one that reached no chat because the asking chat had
   gone. Those chats stay open as the chats they are, and are finished rows once they are
-  closed. Seven more keys, all absent from a record written before them:
+  closed. Eight more keys, all absent from a record written before them:
   - `conversation` — the conversation the persona chat was in when the dispatch ended: **the
     id that chat's own harness reported**, as the board follows it, and only where the harness
     reported none, the id the app started the chat on. Never a value a line on the hook
@@ -8078,6 +8078,11 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     workspace runs its chats by then, as before. Only where that is this machine, this machine
     keeps a pool, and the conversation was looked for here and not found is it refused.
     A value that is neither is read as absent.
+  - `from_a_phone` — `true` where the persona chat came from the person's paired phone (#9914): a
+    chat that came from there asked for it, as its own record says
+    (`chats[].from_a_phone`). The app's own fact, written at its start. A Reopen of the finished
+    task starts its chat in the sandbox, as every start of a chat from a phone. Absent for every
+    other dispatch and in every record written before it.
   - `cleared` — `true` once the finished task's row was taken off its asking chat's list: by
     Clear finished, by a Reopen whose new chat was heard from (or lived past a quarter of a
     minute), or because the asking chat closed. Absent until then. A Reopen whose chat ended

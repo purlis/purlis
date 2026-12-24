@@ -8077,6 +8077,21 @@ fn a_chat_asked_for_by_one_from_a_phone_is_sandboxed_as_that_one_is() {
 }
 
 #[test]
+fn a_chat_from_a_phone_runs_at_the_projects_own_level_where_that_is_stricter_than_the_persons() {
+    // The project's own level is the full sandbox, and the person's, confirmed, is the floor.
+    let plane = plane_with_local("[sandbox]\nlevel = \"floor\"\n");
+    personal::set_by_you(plane.path(), None, Some(personal::Choice::Floor)).unwrap();
+    let level = |made: &Made| level_of(&decided_made(plane.path(), None, made));
+
+    assert_eq!(level(&Made::Window), Some(Level::Floor), "the person's own");
+    assert_eq!(level(&Made::Phone), Some(Level::Full));
+    for how in [Asking::Dispatch, Asking::Handoff] {
+        let made = asked_from_a_phone(how, Some(vec![None]));
+        assert_eq!(level(&made), Some(Level::Full), "{how:?}");
+    }
+}
+
+#[test]
 fn a_chat_asked_for_by_one_from_a_phone_is_refused_where_the_sandbox_cannot_be_applied() {
     let plane = plane_saying("schema = 1\n");
     let made = asked_from_a_phone(Asking::Dispatch, Some(vec![None]));

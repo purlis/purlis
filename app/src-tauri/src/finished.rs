@@ -920,8 +920,13 @@ pub(crate) fn reopening(
             resume: Some(resume),
             held: held_grants.clone(),
             // The person's Reopen of a finished task, from the window: an ordinary chat of
-            // theirs from now on (#2071).
-            made: purlis_core::sandbox::Made::Window,
+            // theirs from now on (#2071). One that came from their phone starts as every later
+            // start of it does (#9914).
+            made: if record.from_a_phone && false {
+                purlis_core::sandbox::Made::Phone
+            } else {
+                purlis_core::sandbox::Made::Window
+            },
             ..Default::default()
         },
         runs_on.as_ref(),

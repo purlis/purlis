@@ -2153,7 +2153,7 @@ fn a_plane_whose_profile_asks_nobody() -> Plane {
 /// #9914: as a chat another chat asked for, at its first start and at every later one, which is
 /// made the same way.
 #[test]
-fn a_chat_started_from_a_phone_starts_without_its_profiles_prompts_off_words() {
+fn a_chat_started_from_a_phone_starts_with_its_harnesss_prompts_on() {
     purlis_core::unsteered!();
     let plane = a_plane_whose_profile_asks_nobody();
     let ready = |made| {
@@ -2176,7 +2176,7 @@ fn a_chat_started_from_a_phone_starts_without_its_profiles_prompts_off_words() {
     assert_eq!(phones.command, ["--verbose"], "{:?}", phones.command);
     assert!(
         phones.notices.iter().any(|n| {
-            n.contains("a chat started from your phone never runs that way")
+            n.contains("a chat that came from your phone never runs that way")
                 && n.contains("started without it")
         }),
         "{:?}",
@@ -2190,10 +2190,10 @@ fn a_chat_started_from_a_phone_starts_without_its_profiles_prompts_off_words() {
     );
 }
 
-/// A pool's runner composes a chat from the profile as it is, so there the words cannot be left
-/// out and the start is refused (#9914).
+/// On a pool's runner a chat that came from a phone starts on a profile that keeps the prompts on
+/// (#9914).
 #[test]
-fn a_chat_started_from_a_phone_is_refused_on_a_runner_whose_profile_asks_nobody() {
+fn a_chat_from_a_phone_starts_on_a_runner_only_on_a_profile_that_keeps_the_prompts_on() {
     purlis_core::unsteered!();
     let plane = a_plane_whose_profile_asks_nobody();
 
@@ -2210,7 +2210,40 @@ fn a_chat_started_from_a_phone_is_refused_on_a_runner_whose_profile_asks_nobody(
     .expect_err("refused");
 
     assert!(why.contains("--dangerously-skip-permissions"), "{why}");
-    assert!(why.contains("Its runner would"), "{why}");
+    assert!(why.contains("a profile that keeps them on"), "{why}");
+}
+
+#[test]
+fn the_notice_of_a_chat_another_chat_asked_for_says_what_its_runner_starts_it_with() {
+    purlis_core::unsteered!();
+    let plane = a_plane_whose_profile_asks_nobody();
+
+    let there = start::ready_for_a_runner_on(
+        &Start {
+            made: purlis_core::sandbox::Made::Asked {
+                how: purlis_core::sandbox::Asking::Dispatch,
+                from_a_phone: false,
+                above: Some(vec![None]),
+            },
+            ..plane.start("work")
+        },
+        plane.root(),
+        &purlis_core::harness_declaration::read(plane.root()),
+        &a_mac(),
+        &|_| true,
+    )
+    .expect("it starts");
+
+    let notice = there
+        .notices
+        .iter()
+        .find(|said| said.contains("--dangerously-skip-permissions"))
+        .unwrap_or_else(|| panic!("{:?}", there.notices));
+    assert!(
+        notice.contains("on the profile as it is written"),
+        "{notice}"
+    );
+    assert!(!notice.contains("started without it"), "{notice}");
 }
 
 /// A machine with no sandbox of its own refuses no phone's chat a pool's runner sandboxes

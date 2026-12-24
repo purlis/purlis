@@ -2234,7 +2234,12 @@ impl Home {
             .await
             .unwrap();
         self.window
-            .phone_started(start.question, AskOutcome::Done {}, Some(STARTED))
+            .phone_started(
+                start.question,
+                &start.action,
+                AskOutcome::Done {},
+                Some(STARTED),
+            )
             .await
             .unwrap();
     }
@@ -2361,7 +2366,7 @@ async fn why_the_window_did_not_start_a_chat_is_what_the_phone_is_told() {
     let why = "its harness profile is not approved";
     let refused = AskOutcome::Refused { why: why.into() };
     home.window
-        .phone_started(start.question, refused, None)
+        .phone_started(start.question, &start.action, refused, None)
         .await
         .unwrap();
 
@@ -2426,7 +2431,7 @@ async fn a_phones_sixth_start_in_a_minute_is_refused_and_handed_to_no_window() {
         let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
         let start = home.is_handed_a_start().await;
         home.window
-            .phone_started(start.question, AskOutcome::Gone {}, None)
+            .phone_started(start.question, &start.action, AskOutcome::Gone {}, None)
             .await
             .unwrap();
         assert_eq!(on.outcome(id).await, Outcome::Gone {});
@@ -2472,7 +2477,12 @@ async fn a_start_refused_after_its_phone_was_told_its_end_is_not_known_is_record
 
     let why = "its profile is not approved".to_owned();
     home.window
-        .phone_started(start.question, AskOutcome::Refused { why }, None)
+        .phone_started(
+            start.question,
+            &start.action,
+            AskOutcome::Refused { why },
+            None,
+        )
         .await
         .unwrap();
 
@@ -2481,6 +2491,103 @@ async fn a_start_refused_after_its_phone_was_told_its_end_is_not_known_is_record
     assert!(said.contains(&refused), "{said:?}");
     let told = |word: &str| said.iter().any(|line| line.contains(word));
     assert!(!told("footer") && !told("approved"), "{said:?}");
+}
+
+impl Home {
+    /// The window's link ends, and the host hears it.
+    async fn the_windows_link_ends(&mut self) {
+        self.window.end_link();
+        while tokio::time::timeout(PATIENCE, self.told.recv())
+            .await
+            .expect("the link ends")
+            .is_some()
+        {}
+    }
+
+    /// The window links again and holds its project there, as it does after its link ended.
+    async fn the_window_links_again(&mut self) {
+        let (window, told) = linked_to(&self.host, Scope::LocalUi).await;
+        window
+            .hold_project(PROJECT, self.folder.path().to_str().unwrap())
+            .await
+            .unwrap();
+        window.hold_asks(PROJECT, Vec::new()).await.unwrap();
+        window
+            .phone_summary(PROJECT, the_chats_tab())
+            .await
+            .unwrap();
+        (self.window, self.told) = (Arc::new(window), told);
+    }
+}
+
+#[tokio::test]
+async fn a_start_whose_windows_link_ended_is_recorded_and_opens_once_the_window_links_again() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let mut starts = Vec::new();
+    for _ in 0..2 {
+        let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Fix the footer.")));
+        let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+        starts.push((id, home.is_handed_a_start().await));
+    }
+
+    home.the_windows_link_ends().await;
+    for (id, _) in &starts {
+        assert_eq!(on.outcome(*id).await, Outcome::NotKnown {});
+    }
+    home.the_window_links_again().await;
+
+    // The window is still starting both.
+    let why = is_not_started(&mut on, &snapshot).await;
+    assert!(why.contains("still starting"), "{why}");
+    let start = &starts[0].1;
+    home.starts_the_chat_of(start).await;
+
+    let chats = home.linked().await.reads().await.chats;
+    assert_eq!(chats[0].action.as_deref(), Some(start.action.as_str()));
+    let started = format!("{PHONE} start_chat - {} Done", chats[0].chat);
+    let said = home.log.said();
+    assert!(said.contains(&started), "{said:?}");
+    // And there is room for another.
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+    on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    home.is_handed_a_start().await;
+}
+
+#[tokio::test]
+async fn a_chat_that_ended_before_its_window_said_it_started_is_recorded_by_its_id() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+    let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    let start = home.is_handed_a_start().await;
+    let program = home
+        .window
+        .start_program(StartProgram {
+            run: Some(RUN.into()),
+            number: Some(STARTED),
+            ..StartProgram::of(PROJECT, session::ProgramKind::Harness)
+        })
+        .await
+        .unwrap();
+    home.window.close(&program).await.unwrap();
+
+    home.window
+        .phone_started(
+            start.question,
+            &start.action,
+            AskOutcome::Done {},
+            Some(STARTED),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+    let said = home.log.said();
+    let started = format!("{PHONE} start_chat - {program} Done");
+    assert!(said.contains(&started), "{said:?}");
 }
 
 #[tokio::test]
@@ -2494,7 +2601,7 @@ async fn a_chat_this_host_cannot_name_is_recorded_as_started_and_unnamed() {
         let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
         let start = home.is_handed_a_start().await;
         home.window
-            .phone_started(start.question, AskOutcome::Done {}, number)
+            .phone_started(start.question, &start.action, AskOutcome::Done {}, number)
             .await
             .unwrap();
         assert_eq!(on.outcome(id).await, Outcome::Done {});

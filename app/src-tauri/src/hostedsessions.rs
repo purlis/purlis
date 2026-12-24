@@ -5558,8 +5558,8 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 let client = Arc::clone(&client);
                 tokio::spawn(async move {
                     use purlis_session_protocol::asks::AskOutcome;
-                    let question = asked.question;
-                    let (outcome, chat) = match here {
+                    let (question, action) = (asked.question, asked.action.clone());
+                    let (outcome, chat) = match here.clone() {
                         Some(here) => crate::off_the_window_background(
                             "a_start_from_a_phone",
                             "starting a chat the person asked for on their phone",
@@ -5569,13 +5569,20 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .unwrap_or((AskOutcome::NotKnown {}, None)),
                         None => (AskOutcome::Gone {}, None),
                     };
-                    let _ = client
-                        .call(Command::PhoneStarted {
-                            question,
-                            outcome,
-                            chat,
-                        })
-                        .await;
+                    let said = Command::PhoneStarted {
+                        question,
+                        action,
+                        outcome,
+                        chat,
+                    };
+                    // This link may have ended while the chat was starting: said on the next.
+                    let unsaid = client
+                        .call(said.clone())
+                        .await
+                        .is_err_and(|why| why.refusal().is_none());
+                    if let (true, Some(here)) = (unsaid, here) {
+                        here.says_later(said);
+                    }
                 });
             }
             // A client's that follows them, which this window is not: it draws its own.

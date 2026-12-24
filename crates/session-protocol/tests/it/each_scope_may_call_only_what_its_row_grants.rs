@@ -573,6 +573,7 @@ fn every_command() -> Vec<Command> {
         // A chat a phone asked for, started by the window (1.126, #9914).
         Command::PhoneStarted {
             question: 1,
+            action: "01JB2Z3V5K7M9P1R3T5W7Y9A1F".into(),
             outcome: purlis_session_protocol::asks::AskOutcome::Done {},
             chat: Some(9),
         },

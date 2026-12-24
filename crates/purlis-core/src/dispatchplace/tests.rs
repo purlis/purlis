@@ -863,6 +863,7 @@ fn a_record(worktree: Option<dispatchrecord::Worktree>, workspace: Option<&str>)
         undelivered: None,
         earlier: Vec::new(),
         asker_last_record: None,
+        from_a_phone: false,
     }
 }
 

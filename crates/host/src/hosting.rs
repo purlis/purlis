@@ -3166,6 +3166,7 @@ impl Hosting {
             }
             // Its window went while it was being started: ended once it is listed, below.
             let windowless = ends_with_its_window && state.windows.is_empty();
+            state.phone_starts.began(&at.project, number, &program);
             state.programs.insert(
                 program.clone(),
                 Hosted {
@@ -5489,13 +5490,14 @@ impl session::Host for Hosting {
             }
             Command::PhoneStarted {
                 question,
+                action,
                 outcome,
                 chat,
             } => {
                 let late = self
                     .state()
                     .phone_starts
-                    .said(link_of(peer), question, outcome, chat);
+                    .said(question, &action, outcome, chat);
                 // The phones' view names the action on its chat.
                 self.inner.changed.notify_one();
                 if let Some(late) = late {
@@ -5600,7 +5602,8 @@ impl session::Host for Hosting {
             state.deliveries.link_gone(link_of(peer));
             // A read it took and did not answer, and what it said of its projects (#9913).
             state.phone_reads.link_gone(link_of(peer));
-            state.phone_starts.link_gone(link_of(peer));
+            // A chat it was starting for a phone: it says that end on its next link (#9914).
+            state.phone_starts.link_gone(link_of(peer), Instant::now());
             // A screen it showed a phone: nothing shows it now (#9918).
             state.phone_screens.link_gone(link_of(peer));
         }

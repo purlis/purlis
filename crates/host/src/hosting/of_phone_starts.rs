@@ -37,6 +37,11 @@ const MOST_AN_HOUR: usize = 20;
 
 const AN_HOUR: Duration = Duration::from_secs(60 * 60);
 
+/// How long a start still counts as under way after its window's link ended, where the window has
+/// not said its end on another link by then: longer than a start takes, so one that goes on in
+/// the window keeps its place.
+const COUNTED_WITHOUT_A_LINK: Duration = Duration::from_secs(10 * 60);
+
 /// What a phone is told while its earlier starts are still under way.
 const STILL_STARTING: &str = "it is still starting the chats you asked for. Wait for one to start, \
                               then start this one again";
@@ -64,17 +69,26 @@ const STOPPED_HERE: &str = "every chat is stopped there. Let chats start again o
 #[derive(Default)]
 pub(super) struct Starts {
     asked: u64,
-    /// Each start handed to a window's link whose end it has not said, by its question: at most
-    /// [`MOST_AT_ONCE`] for each phone, until the window says it or its link goes.
+    /// Each start handed to a window whose end it has not said, by its question: at most
+    /// [`MOST_AT_ONCE`] for each phone, until the window says it, on this link or its next. One
+    /// whose link ended counts for [`COUNTED_WITHOUT_A_LINK`], and is heard for an hour.
     under_way: HashMap<u64, UnderWay>,
     /// When each phone's starts of the last hour were handed to a window, oldest first.
     handed: HashMap<String, VecDeque<Instant>>,
-    /// The chats started, each by its project and number, with its action's id: oldest first.
-    /// In memory alone, so a host started again names no action.
-    started: VecDeque<((String, u32), String)>,
+    /// The chats started, oldest first. In memory alone, so a host started again names no action.
+    started: VecDeque<Started>,
 }
 
-/// A start handed to a window: the link it went to, which alone says its end, and whose it is.
+/// A chat an action started: its project and its number there, and the program this host ran it
+/// as, where it did.
+struct Started {
+    action: String,
+    project: String,
+    chat: u32,
+    program: Option<String>,
+}
+
+/// A start handed to a window: the link it went to, and whose it is.
 struct Asked {
     link: u64,
     project: String,
@@ -85,6 +99,11 @@ struct Asked {
 /// A start its window has not said the end of.
 struct UnderWay {
     asked: Asked,
+    /// When the link it was handed to ended, where it did.
+    unlinked: Option<Instant>,
+    /// The programs this host started in its project meanwhile, by their number there: one of
+    /// them is its chat's, which may have ended by the time its window says so.
+    programs: HashMap<u32, String>,
     /// Whom its end is told to, until it is not waited for any more.
     tell: Option<tokio::sync::oneshot::Sender<AskOutcome>>,
 }
@@ -102,18 +121,38 @@ impl Starts {
     fn ask(&mut self, asked: Asked) -> (u64, tokio::sync::oneshot::Receiver<AskOutcome>) {
         self.asked += 1;
         let (tell, told) = tokio::sync::oneshot::channel();
-        let tell = Some(tell);
-        self.under_way.insert(self.asked, UnderWay { asked, tell });
+        let one = UnderWay {
+            asked,
+            unlinked: None,
+            programs: HashMap::new(),
+            tell: Some(tell),
+        };
+        self.under_way.insert(self.asked, one);
         (self.asked, told)
+    }
+
+    /// This host started `program` as chat `chat` of `project`: the chat of any start under way
+    /// there, for all it knows yet.
+    pub(super) fn began(&mut self, project: &str, chat: u32, program: &str) {
+        for one in self.under_way.values_mut() {
+            if one.asked.project == project {
+                one.programs.insert(chat, program.to_owned());
+            }
+        }
     }
 
     /// Why `device` starts no chat at `now`, or `None` where it may: at most [`MOST_AT_ONCE`]
     /// under way, [`MOST_A_MINUTE`] in a minute and [`MOST_AN_HOUR`] in an hour.
     fn holds_back(&mut self, device: &str, now: Instant) -> Option<&'static str> {
+        let gone_for = |one: &UnderWay| {
+            one.unlinked
+                .map_or(Duration::ZERO, |at| now.saturating_duration_since(at))
+        };
+        self.under_way.retain(|_, one| gone_for(one) < AN_HOUR);
         let under_way = self
             .under_way
             .values()
-            .filter(|one| one.asked.device == device)
+            .filter(|one| one.asked.device == device && gone_for(one) < COUNTED_WITHOUT_A_LINK)
             .count();
         if under_way >= MOST_AT_ONCE {
             return Some(STILL_STARTING);
@@ -141,24 +180,34 @@ impl Starts {
         }
     }
 
-    /// The window's link `link` said the start it was handed as `question` came to `outcome`, as
-    /// chat `chat` where it started one. **Heard however late it is**: the phone that was told
-    /// its end is not known finds the chat by its action, and the end is answered here for the
-    /// event log, also where nothing was started. A link that was not handed it says nothing of
-    /// it.
+    /// A window said the start it was handed as `question`, for `action`, came to `outcome`, as
+    /// chat `chat` where it started one. **Heard however late it is, and on whichever link**: the
+    /// phone that was told its end is not known finds the chat by its action, and the end is
+    /// answered here for the event log, also where nothing was started. One that names another
+    /// action than the question's, as a host started again may be told, says nothing.
     pub(super) fn said(
         &mut self,
-        link: u64,
         question: u64,
+        action: &str,
         outcome: AskOutcome,
         chat: Option<u32>,
     ) -> Option<EndedLate> {
-        if self.under_way.get(&question)?.asked.link != link {
+        if self.under_way.get(&question)?.asked.action != action {
             return None;
         }
-        let UnderWay { asked, tell } = self.under_way.remove(&question)?;
+        let UnderWay {
+            asked,
+            tell,
+            mut programs,
+            ..
+        } = self.under_way.remove(&question)?;
         if let (AskOutcome::Done {}, Some(chat)) = (&outcome, chat) {
-            self.keep(asked.project, chat, asked.action.clone());
+            self.keep(Started {
+                action: asked.action.clone(),
+                project: asked.project,
+                chat,
+                program: programs.remove(&chat).filter(|_| false),
+            });
         }
         let outcome = crate::asks::said_by_the_window(outcome);
         let Some(tell) = tell else {
@@ -172,16 +221,19 @@ impl Starts {
         None
     }
 
-    /// Keeps that `action` started chat `chat` of `project`, among the newest [`MOST_KEPT`].
-    fn keep(&mut self, project: String, chat: u32, action: String) {
+    /// Keeps `started`, among the newest [`MOST_KEPT`].
+    fn keep(&mut self, started: Started) {
         if self.started.len() == MOST_KEPT {
             self.started.pop_front();
         }
-        self.started.push_back(((project, chat), action));
+        self.started.push_back(started);
     }
 
-    /// The link `link` ended: what it was handed and did not say the end of is not known.
-    pub(super) fn link_gone(&mut self, link: u64) {
+    /// The link `link` ended at `now`. Whoever waits for what it was handed is told its end is
+    /// not known. The window may still be starting it, so it stays under way, and its end is
+    /// heard on the window's next link.
+    pub(super) fn link_gone(&mut self, link: u64, now: Instant) {
+        let _ = now;
         self.under_way.retain(|_, one| one.asked.link != link);
     }
 
@@ -190,17 +242,18 @@ impl Starts {
         self.started
             .iter()
             .rev()
-            .find(|((of, number), _)| of == project && *number == chat)
-            .map(|(_, action)| action.as_str())
+            .find(|one| one.project == project && one.chat == chat)
+            .map(|one| one.action.as_str())
     }
 
-    /// The project and number of the chat `action` started.
-    fn chat_of(&self, action: &str) -> Option<&(String, u32)> {
+    /// The program this host ran the chat `action` started as.
+    fn program_of(&self, action: &str) -> Option<&str> {
         self.started
             .iter()
             .rev()
-            .find(|(_, by)| by == action)
-            .map(|(chat, _)| chat)
+            .find(|one| one.action == action)?
+            .program
+            .as_deref()
     }
 }
 
@@ -292,7 +345,7 @@ impl Hosting {
             Some(Ok(ended)) => ended,
         };
         if let Ok(said) = tokio::time::timeout(self.start_for_a_phone_within(), &mut ended).await {
-            // Its window went: it may have started it.
+            // Its window's link ended: it may have started it.
             return said.unwrap_or(AskOutcome::NotKnown {});
         }
         self.state().phone_starts.waited_enough(question);
@@ -316,16 +369,13 @@ impl Hosting {
         });
     }
 
-    /// The id of the chat `action` started, where this host holds it: never one a pool's runner
-    /// runs, nor one its window gave no number for.
+    /// The id of the chat `action` started, where this host ran it, also once it ended: never one
+    /// a pool's runner runs, nor one its window gave no number for.
     pub(super) fn started_as(&self, action: &str) -> Option<String> {
-        let state = self.state();
-        let (project, number) = state.phone_starts.chat_of(action)?;
-        state
-            .programs
-            .iter()
-            .find(|(_, hosted)| hosted.at.project == *project && hosted.number == *number)
-            .map(|(id, _)| id.clone())
+        self.state()
+            .phone_starts
+            .program_of(action)
+            .map(str::to_owned)
     }
 }
 
@@ -354,12 +404,12 @@ mod tests {
 
         assert_eq!(starts.holds_back("a", now), Some(STILL_STARTING));
         assert_eq!(starts.holds_back("b", now), None);
-        starts.said(LINK, first, AskOutcome::Gone {}, None);
+        starts.said(first, "1", AskOutcome::Gone {}, None);
         assert_eq!(starts.holds_back("a", now), None, "one of them ended");
     }
 
     #[test]
-    fn a_start_not_waited_for_any_more_counts_until_its_window_says_its_end_or_its_link_goes() {
+    fn a_start_not_waited_for_any_more_counts_until_its_window_says_its_end() {
         let mut starts = Starts::default();
         let now = Instant::now();
         let (first, _told) = starts.ask(asked("a", "1"));
@@ -368,12 +418,55 @@ mod tests {
         starts.waited_enough(second);
 
         assert_eq!(starts.holds_back("a", now), Some(STILL_STARTING));
-        starts.said(LINK, first, AskOutcome::Done {}, Some(7));
+        starts.said(first, "1", AskOutcome::Done {}, Some(7));
         assert_eq!(starts.holds_back("a", now), None, "its window said it");
+    }
+
+    #[test]
+    fn a_start_whose_link_ended_counts_until_its_window_says_its_end_on_another_or_ten_minutes_pass()
+     {
+        let mut starts = Starts::default();
+        let now = Instant::now();
+        let (first, mut told) = starts.ask(asked("a", "1"));
+        let _second = starts.ask(asked("a", "2"));
+        starts.link_gone(LINK + 1, now);
+        assert!(
+            told.try_recv()
+                .is_err_and(|why| why == tokio::sync::oneshot::error::TryRecvError::Empty)
+        );
+
+        starts.link_gone(LINK, now);
+
+        assert!(
+            told.try_recv()
+                .is_err_and(|why| why == tokio::sync::oneshot::error::TryRecvError::Closed),
+            "whoever waited is told its end is not known"
+        );
+        assert_eq!(starts.holds_back("a", now), Some(STILL_STARTING));
+        let ended = starts.said(first, "1", AskOutcome::Done {}, Some(7));
+        assert!(ended.is_some_and(|late| late.action == "1"));
+        assert_eq!(starts.action_of("p", 7), Some("1"));
+        assert_eq!(starts.holds_back("a", now), None);
+
+        // The second's window never comes back to say it.
         let _third = starts.ask(asked("a", "3"));
         assert_eq!(starts.holds_back("a", now), Some(STILL_STARTING));
-        starts.link_gone(LINK);
-        assert_eq!(starts.holds_back("a", now), None, "its window went");
+        let ten_minutes = Duration::from_secs(10 * 60);
+        assert_eq!(starts.holds_back("a", now + ten_minutes), None);
+    }
+
+    #[test]
+    fn a_started_chat_is_named_by_the_program_it_ran_as_in_its_own_project() {
+        let mut starts = Starts::default();
+        let (question, _told) = starts.ask(asked("a", "1"));
+        starts.began("p", 6, "another chat's");
+        starts.began("elsewhere", 7, "another project's");
+        starts.began("p", 7, "its own");
+
+        starts.said(question, "1", AskOutcome::Done {}, Some(7));
+
+        assert_eq!(starts.program_of("1"), Some("its own"));
+        assert_eq!(starts.program_of("2"), None);
     }
 
     #[test]
@@ -419,9 +512,9 @@ mod tests {
             let (question, _told) = starts.ask(asked("a", "1"));
             starts.waited_enough(question);
 
-            assert_eq!(starts.said(LINK + 1, question, outcome.clone(), chat), None);
+            assert_eq!(starts.said(question, "2", outcome.clone(), chat), None);
             assert_eq!(
-                starts.said(LINK, question, outcome.clone(), chat),
+                starts.said(question, "1", outcome.clone(), chat),
                 Some(EndedLate {
                     device: "a".into(),
                     action: "1".into(),
@@ -429,11 +522,7 @@ mod tests {
                 })
             );
             assert_eq!(starts.action_of("p", 7), started);
-            assert_eq!(
-                starts.said(LINK, question, outcome, chat),
-                None,
-                "said once"
-            );
+            assert_eq!(starts.said(question, "1", outcome, chat), None, "said once");
         }
     }
 }

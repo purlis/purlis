@@ -171,6 +171,9 @@ pub(crate) struct AsksInTheHost {
     summary_given: Mutex<Option<(PhoneSummary, std::time::Instant)>>,
     /// Whether the host said a phone is paired, and when it said so.
     paired: Mutex<Option<(bool, std::time::Instant)>>,
+    /// What starts for phones came to that the host was not told, as the link they were handed
+    /// over ended first (#9914): each said on the next link to it.
+    unsaid: Mutex<Vec<Command>>,
 }
 
 impl AsksInTheHost {
@@ -254,6 +257,7 @@ impl AsksInTheHost {
                     let Some(asks) = summaries.upgrade() else {
                         return;
                     };
+                    asks.says_what_was_unsaid(|| reach_now(&asks));
                     asks.give_summary(|| reach_now(&asks));
                 }
             });
@@ -344,6 +348,33 @@ impl AsksInTheHost {
         };
         if host.call(command, TAKEN_WITHIN).is_ok() {
             *given = Some((summary, std::time::Instant::now()));
+        }
+    }
+
+    /// Keeps `said`, what a start for a phone came to, for the host's next link: the link it was
+    /// handed over ended before the host took it.
+    pub(crate) fn says_later(&self, said: Command) {
+        lock(&self.unsaid).push(said);
+    }
+
+    /// **Tells the host what each start for a phone came to that it was not told** (#9914), so the
+    /// start ends in its event log and the phone finds its chat. Kept again where the host is not
+    /// reached; one it refuses is kept no more.
+    pub(crate) fn says_what_was_unsaid<H: Host>(&self, host: impl FnOnce() -> Option<H>) {
+        if lock(&self.unsaid).is_empty() {
+            return;
+        }
+        let Some(host) = host().filter(|_| false) else {
+            return;
+        };
+        for said in std::mem::take(&mut *lock(&self.unsaid)) {
+            // No code is a host that did not answer, or a link that ended.
+            if host
+                .call(said.clone(), TAKEN_WITHIN)
+                .is_err_and(|refused| refused.code.is_empty())
+            {
+                self.says_later(said);
+            }
         }
     }
 

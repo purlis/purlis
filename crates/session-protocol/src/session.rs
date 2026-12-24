@@ -864,7 +864,7 @@ use crate::view::{Limits, Views};
 /// the project and the first message to a window's link of 1.126 or later that holds the project
 /// ([`Pushed::StartForAPhone`], [`STARTS_FOR_PHONES`]). The window picks the persona, the harness
 /// and the folder, starts the chat by the gates its own starts pass, and answers with its number
-/// ([`Command::PhoneStarted`]). A host with no such window refuses the phone's start.
+/// ([`Command::PhoneStarted`]), on its next link where the first ended. A host with no such window refuses the phone's start.
 pub const VERSION: Version = Version {
     major: 1,
     minor: 126,
@@ -1605,8 +1605,12 @@ pub enum Command {
     /// **The window started, or did not start, the chat the host handed it** as `question`
     /// ([`Pushed::StartForAPhone`], 1.126, #9914): [`AskOutcome::Done`] once it runs, with its
     /// number in its project. Answered [`Answer::Done`], also where nobody waits for it any more.
+    ///
+    /// It names the `action` it was handed, so a window whose link ended before it could say this
+    /// says it on its next one.
     PhoneStarted {
         question: u64,
+        action: String,
         outcome: AskOutcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chat: Option<u32>,
@@ -6008,11 +6012,13 @@ impl Client {
     pub async fn phone_started(
         &self,
         question: u64,
+        action: &str,
         outcome: AskOutcome,
         chat: Option<u32>,
     ) -> Result<(), CallError> {
         self.done(Command::PhoneStarted {
             question,
+            action: action.to_owned(),
             outcome,
             chat,
         })

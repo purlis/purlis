@@ -76,6 +76,8 @@ fn a_phones_chat_starts_as_the_projects_persona_and_profile_on_the_message_and_i
     assert_eq!(open.persona.as_deref(), Some("ops"));
     assert_eq!(open.cwd.as_deref(), Some(held.root()));
     assert!(open.sandbox.is_some(), "it runs in the sandbox: {open:?}");
+    let attendance = held.chats().attendance_of(chat).expect("held");
+    assert!(!attendance.unattended(), "the person reads it on the phone");
     let args = host.openings().last().expect("its start").args.clone();
     let said = args.last().expect("its first message");
     assert!(said.contains("\n> --help\n> /clear the footer\n"), "{said}");
@@ -179,4 +181,78 @@ fn a_task_a_phones_chat_asks_for_is_in_the_sandbox_and_stays_there_when_started_
     for one in &opened {
         assert!(one.sandbox.is_some(), "in the sandbox again: {one:?}");
     }
+}
+
+#[test]
+fn a_finished_task_of_a_phones_chat_is_reopened_in_the_sandbox_as_one_from_the_phone() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_project_with_no_sandbox();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let (outcome, chat) = crate::phonestart::start(&held, &asked("Fix the footer."));
+    assert_eq!(outcome, AskOutcome::Done {});
+    let chat = chat.expect("its number");
+    let task = a_task_of(&held, &id, chat, "check the links");
+    super::ends_at_report::reports_and_ends(&held, &id, task);
+    assert!(record_of(&held, task).from_a_phone, "its record says so");
+    let row = super::ends_at_report::finished_under(&held, chat).remove(0);
+
+    let reopened = crate::finished::reopen(&held, &row.id, A_SIZE).expect("reopened");
+
+    assert!(level_of(&held, reopened).is_some(), "in the sandbox");
+    let recorded = held.chats().recorded_chat(reopened).expect("open");
+    assert!(recorded.from_a_phone, "and at every later start");
+}
+
+#[test]
+fn a_task_of_a_phones_chat_restarted_without_the_sandbox_starts_in_it_and_nobody_is_asked() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_project_with_no_sandbox();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    // The person's Restart without the sandbox, in the window, of a chat from their phone.
+    let ready = purlis_core::start::ready(
+        &purlis_core::start::Start {
+            profile: Some("work".to_owned()),
+            persona: Some("ops".to_owned()),
+            name: "1".to_owned(),
+            cwd: Some(held.root().to_path_buf()),
+            without_sandbox: Some(purlis_core::sandbox::OptOut::default()),
+            made: purlis_core::sandbox::Made::Phone,
+            ..Default::default()
+        },
+        held.root(),
+    )
+    .expect("it is ready");
+    let phones = Chat {
+        program: ready.program.clone(),
+        cwd: ready.cwd.clone(),
+        name: "1".to_owned(),
+        resume: ready.session.clone(),
+        profile: Some("work".to_owned()),
+        persona: Some("ops".to_owned()),
+        from_a_phone: true,
+        ..Default::default()
+    };
+    let chat = held
+        .chats()
+        .start_ready(&phones, &ready, STARTING)
+        .expect("it runs");
+    assert!(held.chats().started_unsandboxed(chat));
+
+    let (said, told) = dispatch(&held, &id, &Tickets::default(), chat, None, "check a link");
+
+    let task = told
+        .unwrap_or_else(|| panic!("it starts: {said:?}"))
+        .session;
+    assert!(level_of(&held, task).is_some(), "in the sandbox");
+    assert!(crate::passon::shown(&held).is_empty(), "nothing is offered");
 }
