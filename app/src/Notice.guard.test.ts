@@ -907,11 +907,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "under the switch and beside the network and port that change it",
   },
   "settings/HostForge.tsx": {
-    count: 3,
+    count: 2,
     why:
       "a machine's forge tokens (#10267): why the machine could not be asked, beside Check tokens " +
-      "again; that it may still hold a token it was told to forget, above the button that opens " +
-      "the forge's page to delete it; and why a pasted token was not taken, inside its dialog",
+      "again; and why a pasted token was not taken, inside its dialog",
   },
   "settings/PoolChooseProfiles.tsx": {
     count: 1,

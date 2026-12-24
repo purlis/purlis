@@ -13,6 +13,8 @@
 //!   else answers on the link is handed nothing.
 //! - **The host's credential never crosses**: the request carries the run's desktop sentinel, worth
 //!   nothing but at that route, in place of the chat's own.
+//! - **A push is handed over after the repo's branches** ([`BRANCHES`]): the desktop's route judges
+//!   one against the branches the forge listed over it, and this run read them from the host's.
 //! - **While the link is down nothing is asked and nothing is sent**, and the chat is told so
 //!   ([`WAITS`]).
 
@@ -45,6 +47,11 @@ pub const UNANSWERED: &str = "purlis handed this to the person's desktop, and th
 const MOST_ANSWER: u64 = 4 * 1024 * 1024;
 /// The most of the head the desktop's door answers a `CONNECT` with.
 const MOST_HEAD: usize = 8 * 1024;
+/// Where git reads a repo's branches before a push, and where it sends one: under the repo's path.
+const BRANCHES: &str = "/info/refs?service=git-receive-pack";
+const PUSH: &str = "/git-receive-pack";
+/// The most of a repo's branches that is read: what the listener passes on of them.
+const MOST_BRANCHES: u64 = 64 * 1024 * 1024;
 /// How long one read or write on the link may take. The desktop reads a push before it asks.
 const IO_WITHIN: Duration = Duration::from_secs(300);
 
@@ -108,6 +115,58 @@ impl DesktopRoute {
         }
         Some(rustls::StreamOwned::new(session, window))
     }
+
+    /// What the desktop's route answers `method` of `target`, read to its end, as this run there.
+    fn answered(
+        &self,
+        asked: &RequestHead,
+        (method, target): (&str, &str),
+        headers: &[(String, String)],
+        body: &[u8],
+        most: u64,
+    ) -> Result<Vec<u8>, Unheard> {
+        let mut route = self
+            .met(&asked.host, asked.port)
+            .ok_or(Unheard::NotHanded)?;
+        let host = if asked.port == 443 {
+            asked.host.clone()
+        } else {
+            format!("{}:{}", asked.host, asked.port)
+        };
+        let pair =
+            data_encoding::BASE64.encode(format!("x-access-token:{}", self.sentinel).as_bytes());
+        let mut sent = format!(
+            "{method} {target} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Basic {pair}\r\n"
+        );
+        for (name, value) in passed_on(headers) {
+            sent.push_str(&format!("{name}: {value}\r\n"));
+        }
+        sent.push_str(&format!(
+            "Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        ));
+        // From here the desktop may have heard it, whatever comes back.
+        route
+            .write_all(sent.as_bytes())
+            .and_then(|()| route.write_all(body))
+            .and_then(|()| route.flush())
+            .map_err(|_| Unheard::Unanswered)?;
+        let mut answer = Vec::new();
+        let read = (&mut route).take(most + 1).read_to_end(&mut answer);
+        // An answer that ended with no TLS close is one the link may have cut short.
+        if read.is_err() || answer.len() as u64 > most || !answer.starts_with(b"HTTP/1.") {
+            return Err(Unheard::Unanswered);
+        }
+        Ok(answer)
+    }
+}
+
+/// Why there is no answer of the desktop's route.
+enum Unheard {
+    /// It was sent nothing.
+    NotHanded,
+    /// It was sent the request, or some of it.
+    Unanswered,
 }
 
 /// Whether the door answered the `CONNECT` with a `200`, its head read to its end.
@@ -156,41 +215,19 @@ impl Desk for DesktopRoute {
         if asked.method.contains([' ', '\r', '\n']) || asked.target.contains([' ', '\r', '\n']) {
             return Err(WAITS.to_owned());
         }
-        let mut route = self
-            .met(&asked.host, asked.port)
-            .ok_or_else(|| WAITS.to_owned())?;
-        let host = if asked.port == 443 {
-            asked.host.clone()
-        } else {
-            format!("{}:{}", asked.host, asked.port)
-        };
-        let pair =
-            data_encoding::BASE64.encode(format!("x-access-token:{}", self.sentinel).as_bytes());
-        let mut sent = format!(
-            "{} {} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Basic {pair}\r\n",
-            asked.method, asked.target
-        );
-        for (name, value) in passed_on(headers) {
-            sent.push_str(&format!("{name}: {value}\r\n"));
+        let waits = |_| WAITS.to_owned();
+        if let Some(repo) = asked.target.strip_suffix(PUSH) {
+            // Whatever it answers, the push is judged there. Only a read, so nobody is asked yet.
+            let branches = format!("{repo}{BRANCHES}");
+            self.answered(asked, ("GET", &branches), &[], &[], MOST_BRANCHES)
+                .map_err(waits)?;
         }
-        sent.push_str(&format!(
-            "Content-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        ));
-        // From here the desktop may have been asked, whatever comes back.
-        let unanswered = || UNANSWERED.to_owned();
-        route
-            .write_all(sent.as_bytes())
-            .and_then(|()| route.write_all(body))
-            .and_then(|()| route.flush())
-            .map_err(|_| unanswered())?;
-        let mut answer = Vec::new();
-        let read = (&mut route).take(MOST_ANSWER + 1).read_to_end(&mut answer);
-        // An answer that ended with no TLS close is one the link may have cut short.
-        if read.is_err() || answer.len() as u64 > MOST_ANSWER || !answer.starts_with(b"HTTP/1.") {
-            return Err(unanswered());
-        }
-        Ok(answer)
+        let request = (asked.method.as_str(), asked.target.as_str());
+        self.answered(asked, request, headers, body, MOST_ANSWER)
+            .map_err(|unheard| match unheard {
+                Unheard::NotHanded => WAITS.to_owned(),
+                Unheard::Unanswered => UNANSWERED.to_owned(),
+            })
     }
 
     fn is_asked_there(&self, said: &str) -> bool {

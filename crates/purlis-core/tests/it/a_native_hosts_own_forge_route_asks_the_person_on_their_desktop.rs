@@ -18,7 +18,7 @@ use purlis_core::forge::proxy::listener::{
 };
 use purlis_session_protocol::forge::{Door, Forwarded, Opens};
 
-use crate::support::forge_listener::{Reply, World, basic, pkt, plain};
+use crate::support::forge_listener::{Answer, Reply, World, basic, pkt, plain};
 
 fn authority() -> ChatCa {
     ChatCa::new(&["github.com".to_owned(), "api.github.com".to_owned()]).unwrap()
@@ -33,8 +33,12 @@ struct Desktop {
 
 impl Desktop {
     fn new() -> Self {
+        Self::of(World::new())
+    }
+
+    fn of(world: World) -> Self {
         Self {
-            world: Arc::new(World::new()),
+            world: Arc::new(world),
             ca: Arc::new(authority()),
             opened: Arc::default(),
         }
@@ -92,16 +96,24 @@ impl PushGate for Says {
 
 /// The host's own route, handing what is held to `desk`.
 fn host(desk: DesktopRoute, gate: PushVerdict) -> World {
-    let mut world = World::on_a_native_host();
+    host_listing(&["main", "task"], desk, gate)
+}
+
+/// [`host`], where the forge lists `branches`.
+fn host_listing(branches: &[&str], desk: DesktopRoute, gate: PushVerdict) -> World {
+    let mut world = World::on_a_native_host(branches);
     world.wiring.desk = Some(Arc::new(desk));
     world.wiring.push = Arc::new(Says(gate));
     world
 }
 
 fn merge(world: &World) -> Reply {
+    // It pins the head, as a merge that can be asked about does.
+    let body = format!(r#"{{"sha":"{}"}}"#, "b".repeat(40));
     let request = format!(
-        "PUT /repos/acme/app/pulls/7/merge HTTP/1.1\r\nHost: api.github.localhost\r\nAuthorization: token {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
-        world.sentinel.expose()
+        "PUT /repos/acme/app/pulls/7/merge HTTP/1.1\r\nHost: api.github.localhost\r\nAuthorization: token {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        world.sentinel.expose(),
+        body.len()
     );
     plain(world, request.as_bytes())
 }
@@ -158,7 +170,7 @@ fn with_the_link_down_a_merge_and_a_push_of_ci_files_are_told_they_wait_and_noth
     let down: Opens = Arc::new(|_| Err(std::io::Error::other("no link")));
     let desktop = Desktop::new();
     let desk = DesktopRoute::new(&desktop.forwarded(&desktop.ca), down).unwrap();
-    let host = host(desk, PushVerdict::OnTheDesktop);
+    let host = host_listing(&["main"], desk, PushVerdict::OnTheDesktop);
 
     assert!(merge(&host).text().contains(WAITS));
     assert!(push(&host, MADE).text().contains("no link to it now"));
@@ -191,14 +203,80 @@ fn a_push_to_a_branch_not_the_chats_that_the_hosts_gate_refuses_never_reaches_th
     assert!(host.fake.requests().is_empty());
 }
 
+/// The forge's list of `acme/app`'s branches, as git reads it before a push.
+fn listing(branches: &[&str]) -> Answer {
+    let listed: String = branches
+        .iter()
+        .map(|branch| pkt(&format!("{MOVED} refs/heads/{branch}\n")))
+        .collect();
+    Answer::ok(&format!(
+        "{}0000{listed}0000",
+        pkt("# service=git-receive-pack\n")
+    ))
+}
+
+/// A desktop whose person can be asked, and the project it asks in. Its forge lists `branches`,
+/// which it has not read: the run's git reads them from the host's route.
+fn asking(branches: &[&str]) -> (Desktop, tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let config = root.join("config");
+    std::fs::create_dir(&config).unwrap();
+    let desktop = Desktop::of(World::asking_unread(config, root.clone()));
+    desktop.world.fake.answer(listing(branches));
+    (desktop, dir, root)
+}
+
 #[test]
-fn a_push_to_a_branch_not_the_chats_that_the_gate_lets_by_is_handed_to_the_desktop() {
+fn a_push_to_a_branch_not_the_chats_that_the_gate_lets_by_is_asked_about_on_the_desktop() {
     purlis_core::unsteered!();
-    let desktop = Desktop::new();
+    let (desktop, _dir, root) = asking(&["main", "task"]);
     let host = host(desktop.route(), PushVerdict::Forward);
 
-    push(&host, MOVED);
+    let reply = push(&host, MOVED);
 
-    assert_eq!(desktop.opened.load(Ordering::SeqCst), 1);
+    assert!(
+        reply
+            .text()
+            .contains("Let this chat push it is waiting in the window"),
+        "{}",
+        reply.text()
+    );
+    assert_eq!(purlis_core::windowonly::every(&root).len(), 1);
+    // The desktop only read the branches: the push went nowhere.
+    let read: Vec<String> = desktop
+        .world
+        .fake
+        .requests()
+        .into_iter()
+        .map(|sent| sent.method)
+        .collect();
+    assert_eq!(read, ["GET"]);
+    assert!(host.fake.requests().is_empty());
+    purlis_core::windowonly::project_ended(&root);
+}
+
+/// The desktop's own gate reads it, and asks: here it says so.
+#[test]
+fn a_push_of_ci_files_on_a_new_branch_is_judged_by_the_desktops_gate_against_the_forges_branches() {
+    purlis_core::unsteered!();
+    let (mut desktop, _dir, _root) = asking(&["main"]);
+    let asks = "the person is asked about its CI files";
+    Arc::get_mut(&mut desktop.world).unwrap().wiring.push =
+        Arc::new(Says(PushVerdict::Refuse(asks.to_owned())));
+    let host = host_listing(&["main"], desktop.route(), PushVerdict::OnTheDesktop);
+
+    let reply = push(&host, MADE);
+
+    assert!(reply.text().contains(asks), "{}", reply.text());
+    let read = desktop.world.fake.requests();
+    assert_eq!(read.len(), 1);
+    assert!(
+        read[0]
+            .url
+            .ends_with("/acme/app.git/info/refs?service=git-receive-pack"),
+        "{}",
+        read[0].url
+    );
     assert!(host.fake.requests().is_empty());
 }

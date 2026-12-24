@@ -10,7 +10,9 @@
 //!   a GitLab access token. A classic token and an OAuth one reach everything their owner can, and
 //!   are refused.
 //! - **It is served for the repos it was given for alone** ([`HostCredentials`]), each by its path
-//!   and the forge's own id for it, so a repo renamed into a confirmed path is not served.
+//!   and the forge's own id for it. The push gate asks the forge for that id again at each push
+//!   ([`super::gate`]), so a repo renamed into a confirmed path is sent nothing. A read is not
+//!   asked about again.
 //! - **Every request reads the file again**, so a revoked credential stops the next request, in a
 //!   chat that runs already too.
 //! - **It fails closed.** A file that cannot be read safely, or is not as this module writes it,
@@ -41,6 +43,15 @@ use crate::secrets::keyring::Secret;
 
 /// The file, in [`FORGE_HOST_DIR`].
 pub const FILE: &str = "credentials.json";
+
+/// **The record that a program that could read this folder ran on this machine**, in
+/// [`FORGE_HOST_DIR`]: while it is there no credential is kept, whichever desktop gives it. Only a
+/// person takes it away, on the machine.
+pub const RAN_UNHELD: &str = "ran-without-the-sandbox";
+
+/// The folders the push gate reads pushes in ([`super::gate`]), which go with the credentials.
+pub(super) const QUARANTINES: &str = "quarantine";
+pub(super) const OBJECTS: &str = "objects";
 
 /// The lock each read-modify-write of [`FILE`] takes.
 const LOCK: &str = "forge-host-credentials.lock";
@@ -295,10 +306,19 @@ fn locked(config_root: &Path) -> Result<crate::machine::Lock, String> {
 }
 
 /// **Keeps `given`**, in place of the one its project had on that forge host. Refused, and nothing
-/// written, where the token reaches more than its repos by its kind, or the file cannot be read.
+/// written, where the token reaches more than its repos by its kind, the file cannot be read, or a
+/// program that could read it ran here ([`RAN_UNHELD`]).
 pub fn set(config_root: &Path, given: Given) -> Result<(), String> {
     refused(&given)?;
     let _locked = locked(config_root)?;
+    let mark = folder_path(config_root).join(RAN_UNHELD);
+    if !not_there(&mark) {
+        return Err(format!(
+            "a chat ran on this machine without the sandbox, and could still read a token kept \
+             here, so none is kept. Once you trust the machine again, delete {} on it",
+            mark.display()
+        ));
+    }
     sweep(config_root)?;
     let mut kept = read(config_root)?;
     kept.credentials
@@ -329,23 +349,46 @@ pub fn revoke(config_root: &Path, project: &str, host: Option<&str>) -> Result<b
     Ok(true)
 }
 
-/// **Forgets every credential this host holds**, as the desktop that gave them lets the host go.
+/// **Forgets every credential this host holds**, as the desktop that gave them lets the host go,
+/// and what its push gate read with them.
 pub fn revoke_all(config_root: &Path) -> Result<(), String> {
     let _locked = locked(config_root)?;
+    all_removed(config_root)
+}
+
+/// [`revoke_all`], under the lock.
+fn all_removed(config_root: &Path) -> Result<(), String> {
     sweep(config_root)?;
     match folder(config_root).and_then(|dir| dir.remove_file(FILE)) {
-        Err(why) if why.kind() != io::ErrorKind::NotFound => Err(format!(
-            "this host's forge {FILE} could not be removed: {why}"
-        )),
-        _ => Ok(()),
+        Err(why) if why.kind() != io::ErrorKind::NotFound => {
+            return Err(format!(
+                "this host's forge {FILE} could not be removed: {why}"
+            ));
+        }
+        _ => {}
     }
+    for read in [QUARANTINES, OBJECTS] {
+        match std::fs::remove_dir_all(folder_path(config_root).join(read)) {
+            Err(why) if why.kind() != io::ErrorKind::NotFound => {
+                return Err(format!(
+                    "what this host's push gate read could not be removed: {why}"
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// **A program with no sandbox that holds its files runs as the user this host's tokens are
 /// readable to**, so the host forgets every one of them before it starts one, and refuses the start
 /// where it cannot. Which program that is, is what the desktop marks the host by
-/// ([`crate::runnertaint::taints`]). Any other start leaves them, and so does a machine that never
-/// held one.
+/// ([`crate::runnertaint::taints`]). Any other start leaves them.
+///
+/// **It is recorded first, under the lock [`set`] takes** ([`RAN_UNHELD`]), on a machine that holds
+/// none too: a token given while that program starts, runs, or after it, by a desktop that never
+/// heard of it, is not kept. A machine that never held one starts its chats whether or not the
+/// record is written.
 pub fn forgotten_unless_held(
     config_root: Option<&Path>,
     kind: ProgramKind,
@@ -354,21 +397,35 @@ pub fn forgotten_unless_held(
     let Some(config_root) = config_root else {
         return Ok(());
     };
-    if !crate::runnertaint::taints(kind, Some(ran)) || never_held(config_root) {
+    if !crate::runnertaint::taints(kind, Some(ran)) {
         return Ok(());
     }
-    revoke_all(config_root).map_err(|why| {
-        format!(
-            "this machine holds a forge token that a chat without the sandbox could read, and it \
-             could not be removed ({why}), so the chat was not started"
-        )
-    })
+    // One that cannot be looked at may hold some.
+    let never_held = not_there(&folder_path(config_root));
+    let done = locked(config_root).and_then(|_locked| {
+        folder(config_root)
+            .and_then(|dir| dir.replace_file(RAN_UNHELD, b""))
+            .map_err(|why| format!("that such a chat ran could not be recorded: {why}"))?;
+        all_removed(config_root)
+    });
+    match done {
+        Err(why) if never_held => {
+            tracing::warn!("purlis: a chat starts without the sandbox and is not recorded ({why})");
+            Ok(())
+        }
+        done => done.map_err(|why| {
+            format!(
+                "this machine may hold a forge token that a chat without the sandbox could read, \
+                 and it could not be removed ({why}), so the chat was not started"
+            )
+        }),
+    }
 }
 
-/// Whether there is no folder of credentials here at all. One that cannot be looked at may hold them.
-fn never_held(config_root: &Path) -> bool {
+/// Whether nothing is at `path`: not where it cannot be looked at.
+fn not_there(path: &Path) -> bool {
     matches!(
-        std::fs::symlink_metadata(folder_path(config_root)),
+        std::fs::symlink_metadata(path),
         Err(why) if why.kind() == io::ErrorKind::NotFound
     )
 }

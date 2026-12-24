@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { HostForgeGiven, HostForgeLeftOut, HostForgeRow } from "../bindings";
+import { Notice } from "../Notice";
 import { giveHostForgeToken, readHostForge, revokeHostForgeToken, useKept } from "../pools";
 import { useRefusalFocus } from "../refusalFocus";
 import { Button } from "../ui/button/Button";
@@ -189,15 +190,20 @@ export function HostForge({ pool, plane }: { pool: string; plane: string | undef
         </ul>
       )}
       {notRevoked !== undefined && (
-        <>
-          <p className="ui-setting-help ui-text-secondary" role="alert">
-            The machine may still hold its token for {notRevoked.row.host}:{" "}
-            <bdi>{notRevoked.why}</bdi> Delete the token on {notRevoked.row.host} to stop it now.
-          </p>
-          <Button size="sm" onPress={() => void openUrl(notRevoked.row.tokens_at)}>
-            Open your tokens on {notRevoked.row.host}
-          </Button>
-        </>
+        <Notice
+          cause={`host-forge-not-revoked:${pool}:${notRevoked.row.host}`}
+          tone="trouble"
+          fixes={[
+            {
+              label: `Open your tokens on ${notRevoked.row.host}`,
+              onPress: () => void openUrl(notRevoked.row.tokens_at),
+            },
+          ]}
+          onDismiss={() => setNotRevoked(undefined)}
+        >
+          The machine may still hold its token for {notRevoked.row.host}:{" "}
+          <bdi>{notRevoked.why}</bdi> Delete the token on {notRevoked.row.host} to stop it now.
+        </Notice>
       )}
       {giving !== undefined && plane !== undefined && (
         <GiveToken

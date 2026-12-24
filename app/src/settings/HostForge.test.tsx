@@ -135,6 +135,9 @@ describe("the forge tokens a machine without Docker holds (#10267)", () => {
     expect(screen.getByText("Chats reach acme/app from the machine itself.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Open your tokens on github.com" }));
     expect(sent("plugin:opener|open_url")[0]?.args).toMatchObject({ url: GITHUB.tokens_at });
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("build-box did not answer.")).not.toBeInTheDocument();
   });
 
   it("says why the machine could not be asked, and asks again", async () => {

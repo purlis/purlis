@@ -28,7 +28,8 @@ forge only through its person's desktop, over the link. With the desktop off, it
 
 5. **The push gate and the secret scan run on the host** (D-10267-5), before any of a push leaves
    it: the push is read in a quarantine no chat writes, against the forge as it is now, and scanned
-   there under the project's policy whatever the chat did with its hooks. A push that cannot be
+   there under the project's policy whatever the chat did with its hooks. The forge must still have
+   the confirmed repo at that path, by its id. A push that cannot be
    read or scanned is refused. A push that will be asked about is scanned first.
 6. **The host's proxy is the desktop's** (D-10267-6): the same rules for every request, with the
    credential read from its file at each one. A revoked token stops the next request, a push
@@ -45,8 +46,10 @@ forge only through its person's desktop, over the link. With the desktop off, it
 11. **A host forgets its tokens before it starts a chat that could read them** (D-10267-11): one
     without the sandbox, or one held by its egress proxy alone, since it runs as the user the file
     is readable to. What the chat runs in is read from its own command line, whoever composed it.
-    The host refuses the start where it cannot forget them. The desktop then gives that host no
-    other. The person's own shell there is not counted, as on their desktop.
+    The host refuses the start where it cannot forget them. It records that such a chat ran and
+    takes no token from any desktop after, until the person deletes that record on the machine. The
+    desktop marks the host too, for its sign-ins and vault values, and keeps the mark when the pool
+    is removed and added again. The person's own shell there is not counted, as on their desktop.
 12. **Removing the pool revokes them first** (D-10267-12). Where the machine does not answer, the
     window says a token may be left there and where to delete it on the forge.
 
@@ -60,3 +63,8 @@ forge only through its person's desktop, over the link. With the desktop off, it
   a project with several GitLab repos has one of them served from the host.
 - After the desktop makes a push the host asked for, the host does not know that branch's new tip.
   A later push of it from the host is asked about on the desktop.
+- The desktop does not know which branches the host pushed for a chat. A push of CI files to one is
+  asked about twice there: first whether the chat may push the branch, then the CI files.
+- A fine-grained token made for all repositories is taken too: GitHub does not say which ones it
+  covers. purlis serves only the confirmed ones, but a leaked token reaches them all.
+- A read is not checked against the repo's id again, only a push is.

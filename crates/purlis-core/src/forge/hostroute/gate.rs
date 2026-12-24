@@ -16,14 +16,15 @@
 //!
 //! **It fails closed**: a push that cannot be read or scanned is refused, with nothing sent.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::credential::{self, HostCredentials};
 use crate::diffscan::{self, Stopped};
-use crate::forge::confirmed::address_of;
+use crate::forge::confirmed::{address_of, read_with};
 use crate::forge::held::{WorkflowTransports, held_forge};
 use crate::forge::http::TokenSource;
 use crate::forge::proxy::listener::{PushGate, PushRead, PushUpdate, PushVerdict};
@@ -119,6 +120,7 @@ impl HostGate {
         chat: &str,
         reaches: Reaches,
     ) -> Self {
+        swept_once(config_root);
         Self {
             config_root: config_root.to_path_buf(),
             project: project.to_owned(),
@@ -276,7 +278,18 @@ impl PushGate for HostGate {
 /// Where a host's quarantines are made: in the folder of its credentials, which chats are held out
 /// of ([`crate::machine::FORGE_HOST_DIR`]).
 fn quarantines(config_root: &Path) -> PathBuf {
-    credential::folder_path(config_root).join("quarantine")
+    credential::folder_path(config_root).join(credential::QUARANTINES)
+}
+
+/// Removes the quarantines a host that ended mid-push left, before this process makes its first in
+/// `config_root`: one host serves a user, so none there is another's.
+fn swept_once(config_root: &Path) {
+    static SWEPT: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+    let at = quarantines(config_root);
+    let mut swept = SWEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if swept.get_or_insert_default().insert(at.clone()) {
+        crate::heldact::sweep_quarantines(&at);
+    }
 }
 
 /// The host's credential for one repo, as a forge call's token: read as each call is made.
@@ -305,6 +318,20 @@ struct NoWorkflow;
 impl WorkflowTransports for NoWorkflow {
     fn with(&self, _: &Forge, _: &Secret) -> Result<Arc<dyn Transport>, String> {
         Err("a native host sends no CI files".to_owned())
+    }
+}
+
+/// Refused unless the forge still has at `served`'s path the very repo the credential was given
+/// for: another may have been made there since it was renamed or moved.
+fn still_the_one(api: &dyn Transport, forge: &Forge, served: &Served) -> Result<(), String> {
+    let now = read_with(api, forge, &served.path)?;
+    if now.id == served.repo_id {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} on {} is another repo now than the one this machine's token was given for",
+            served.path, served.host
+        ))
     }
 }
 
@@ -337,10 +364,11 @@ fn over_https(
     };
     let api = accounts::over_https(&forge, tokens)
         .map_err(|why| format!("it could not reach {}: {why}", served.host))?;
+    still_the_one(api.as_ref(), &forge, served)?;
     let helper = gitcredential::helper_for_native_host(exe, config_root, project)
         .ok_or("this machine has no credential helper for git")?;
     let cache = ObjectCache::of(
-        &credential::folder_path(config_root).join("objects"),
+        &credential::folder_path(config_root).join(credential::OBJECTS),
         &served.host,
         &served.path,
     );
@@ -352,3 +380,6 @@ fn over_https(
     let held = held_forge(forge, api, Arc::new(NoClone), Arc::new(NoWorkflow), None);
     Ok((held, Box::new(from)))
 }
+
+#[cfg(test)]
+mod tests;

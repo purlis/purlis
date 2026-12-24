@@ -686,17 +686,11 @@ pub fn spec(
                 launch_by_words_refused(launch, crate::sandbox::Machine::this().is_a_runner())?;
             }
             let spec = crate::chatspec::from_launch_here(launch, starting.number, size)?;
-            // What it runs in is read from its own words, as its host tells the desktop (#10267).
             #[cfg(unix)]
             crate::forge::hostroute::credential::forgotten_unless_held(
                 crate::machine::config_root_if_there().as_deref(),
                 starting.start.kind,
-                &crate::sandbox::ran::applied_to(
-                    &spec.program,
-                    &spec.args,
-                    launch.confinement.is_some(),
-                    crate::sandbox::Os::this(),
-                ),
+                &surely_held(&spec, launch.confinement.is_some()),
             )?;
             Ok(spec)
         }
@@ -813,6 +807,26 @@ fn refused_where_a_token_is_near(kind: ProgramKind) -> Result<(), String> {
 #[cfg(not(unix))]
 fn refused_where_a_token_is_near(_kind: ProgramKind) -> Result<(), String> {
     Ok(())
+}
+
+/// **What a launch by its words surely runs in**, for what it may be left near (#10267). Its words
+/// are read as its host tells the desktop ([`crate::sandbox::ran::applied_to`]), but where that
+/// takes a line that only looks sandboxed for one that is, this does not: purlis's own Linux wrap
+/// counts only where this very binary makes it, and no other program's own sandbox does there.
+#[cfg(unix)]
+fn surely_held(spec: &Spec, confined: bool) -> session::RunSandbox {
+    use session::RunSandbox;
+    let os = crate::sandbox::Os::this();
+    let this_binary = || {
+        let real = |path: &Path| std::fs::canonicalize(path).ok();
+        let me = std::env::current_exe().ok().and_then(|me| real(&me));
+        me.is_some() && real(Path::new(&spec.program)) == me
+    };
+    match crate::sandbox::ran::applied_to(&spec.program, &spec.args, confined, os) {
+        RunSandbox::By(word) if word == "landlock" && !this_binary() => RunSandbox::Off,
+        RunSandbox::By(word) if word == "bubblewrap" => RunSandbox::Off,
+        ran => ran,
+    }
 }
 
 /// What a runner says to a harness's launch by its words, which no sandbox of its making holds.

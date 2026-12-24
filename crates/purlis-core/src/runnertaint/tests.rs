@@ -200,3 +200,31 @@ fn a_chat_with_no_sandbox_on_a_native_host_marks_its_pool_and_no_other() {
     assert!(pool_ran_unsandboxed(config.path(), "box"));
     assert!(!pool_ran_unsandboxed(config.path(), "other"));
 }
+
+/// It is the same machine when it is added again, with what the chat could change in it.
+#[test]
+fn a_native_host_stays_marked_through_its_removal_another_pools_mark_and_its_return() {
+    use crate::runners::sshhost::{keep_host_locked, tests as host};
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let [the_box, other] = ["box", "other"].map(host::a_runner);
+    let kept = |runner: &crate::runners::sshhost::HostKept| {
+        keep_host_locked(
+            config.path(),
+            &host::a_pool(&runner.name),
+            runner,
+            &host::a_desktop(),
+            &crate::runners::lock(config.path()),
+        )
+        .unwrap();
+    };
+    kept(&the_box);
+    kept(&other);
+    mark_pool(config.path(), "box").unwrap();
+
+    crate::runners::forget_pool(config.path(), "box").unwrap();
+    mark_pool(config.path(), "other").unwrap();
+    kept(&the_box);
+
+    assert!(pool_ran_unsandboxed(config.path(), "box"));
+}

@@ -97,6 +97,7 @@ impl Pushing {
                 .hold_project(PROJECT, "")
                 .await
                 .expect("the host holds the project");
+            has_a_manifest(&machine);
             let chat = client
                 .start_program(StartProgram {
                     harness: Some("codex".into()),
@@ -137,13 +138,15 @@ impl Pushing {
 
     /// The desktop goes away: nothing of its link is left on the machine.
     fn cuts_the_link(&mut self) {
+        let linked = || as_root(&self.machine, "pgrep -u keeper -f 'purlis bridge'").0;
+        assert!(linked(), "the link's bridge runs on the machine");
         let (client, kept) = self.link.take().expect("the link is up");
         kept.abort();
         drop(client);
         until_within(
             PATIENCE,
             "the desktop's link is gone from the machine",
-            || !as_root(&self.machine, "pgrep -u keeper -f 'purlis bridge'").0,
+            || !linked(),
         );
     }
 
@@ -200,6 +203,21 @@ impl Pushing {
             .expect("the chat's place is let go of");
         self.runtime.shutdown_timeout(Duration::from_secs(5));
     }
+}
+
+/// The project the host keeps has its manifest, as one whose code crossed to it has: a sandboxed
+/// chat starts in no other.
+fn has_a_manifest(machine: &str) {
+    let (made, said) = as_root(
+        machine,
+        &format!(
+            "at=$(find /home/keeper -type d -path '*/{}/{PROJECT}') && [ -d \"$at\" ] && \
+             install -o keeper -g keeper -m 0644 /dev/null \"$at/{}\"",
+            purlis_core::datahome::PROJECTS,
+            purlis_core::plane::MANIFEST,
+        ),
+    );
+    assert!(made, "the kept project is given its manifest: {said}");
 }
 
 fn given() -> Ask {
