@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798121255475,
+  "lastUpdate": 1798121700908,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85722,6 +85722,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7419605,
             "unit": "ms",
             "extra": "median of 5 runs: 100.708, 101.450, 101.742, 101.918, 103.615 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c1bd1241771d49d5f219494a570b660c2867402f",
+          "message": "The kind job compiles every test binary before its cluster is made (#10337) (#10380)\n\npurlis-app's tests, compiled beside a running kind cluster, took the\nrunner's memory: GitHub stopped the job four times in two days with no\ntest failed. kind.sh now compiles each stage's very command with --no-run\nbefore the first cluster, caps cargo's jobs at half the cores while a\ncluster is up, and prints the machine's memory at each stage.\ntools/operator-workflow.test.mjs holds each stage's command to its\ncompile before the cluster.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAKZWXW6AR4J5QJ92YFCHAK7\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T13:30:27Z",
+          "tree_id": "45f6d226ebeca53859745a022eebaa65fea64ef9",
+          "url": "https://github.com/purlis/purlis/commit/c1bd1241771d49d5f219494a570b660c2867402f"
+        },
+        "date": 1798121684360,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.574811,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.557, 0.568, 0.575, 0.578, 0.592 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.397709499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.272, 16.321, 16.398, 16.407, 16.407 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.43629,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.977, 101.150, 101.436, 101.910, 101.963 ms"
           }
         ]
       }
