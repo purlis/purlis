@@ -202,7 +202,7 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
 }
 
 /// **What a phone's Chats tab is told of each of `open`** (#10098), in their order.
-fn told_about(held: &Held, open: &[crate::chats::Open]) -> Vec<ChatAbout> {
+pub(crate) fn told_about(held: &Held, open: &[crate::chats::Open]) -> Vec<ChatAbout> {
     let chats = held.chats();
     open.iter().map(|one| about(held, chats, one)).collect()
 }

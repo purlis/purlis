@@ -332,6 +332,119 @@ fn a_value_remembered_after_a_long_question_was_asked_shows_no_part_of_it() {
     }
 }
 
+/// What a phone is told chat `chat`'s Chat state is, and when it came into it.
+fn told_state(held: &Held, chat: u32) -> (Option<String>, Option<u64>) {
+    let about = crate::phonereads::told_about(held, &held.chats().open_now());
+    let one = about.into_iter().find(|one| one.chat == chat);
+    let one = one.expect("the chat is told of");
+    (one.chat_state, one.last)
+}
+
+/// The window's page last told chat `chat`'s Chat state as `state`.
+fn the_page_told(held: &Held, chat: u32, state: &str) {
+    held.shown_for_phones()
+        .told(&[crate::phonereads::ChatStateForAPhone {
+            session: chat,
+            state: state.to_owned(),
+            since: Some(1_797_500_014_250.0),
+        }]);
+}
+
+/// A page nobody looks at tells its states late: the phone goes by the board, as a send does.
+#[test]
+fn a_chat_whose_turn_began_since_the_page_told_its_state_is_told_to_a_phone_as_working() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    the_page_told(&held, chat, "needs");
+    let as_told = (Some("needs".to_owned()), Some(1_797_500_014));
+    assert_eq!(told_state(&held, chat), as_told, "it waits, as told");
+
+    works(&held, chat);
+
+    assert_eq!(
+        told_state(&held, chat),
+        (Some("working".to_owned()), None),
+        "and when its turn began is not known"
+    );
+}
+
+/// Chat `chat`, which waits on the person, begins a turn nobody typed.
+fn a_background_turn_begins(held: &Held, chat: u32) {
+    use purlis_core::hookwire::{Conversation, Report};
+    let conversation = held
+        .board()
+        .conversation(chat)
+        .map_or(Conversation::Unknown, Conversation::Named);
+    let report = Report {
+        chat,
+        event: Event::UserPromptSubmit,
+        conversation,
+        pid: Some(4000 + chat),
+        agent: None,
+        detail: purlis_core::state::Detail::default(),
+    };
+    let waits = purlis_core::state::Waits {
+        background_turn: true,
+        ..purlis_core::state::Waits::default()
+    };
+    held.hooks().board().reported_while(&report, waits);
+    assert!(
+        held.hooks().board().background_turn(chat),
+        "it runs over the wait"
+    );
+}
+
+#[test]
+fn a_message_refused_during_a_background_turn_says_the_chat_still_waits_for_the_person() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    the_page_told(&held, chat, "needs");
+    a_background_turn_begins(&held, chat);
+
+    let (state, _) = told_state(&held, chat);
+    assert_eq!(state.as_deref(), Some("needs"), "its wait on them stands");
+    let came_to = crate::dispatched::from_a_phone(&held, chat, "go on".to_owned());
+    let AskOutcome::Refused { why } = came_to else {
+        panic!("a chat in a turn is sent nothing: {came_to:?}");
+    };
+    assert!(why.contains("still waits for you"), "{why}");
+    assert_eq!(kept(&held, chat), [], "nothing was sent");
+}
+
+#[test]
+fn one_entry_of_a_long_chat_that_cannot_be_masked_is_withheld_alone() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let run = held.chats().run_of(chat).expect("a run");
+    for at in 1..=40 {
+        let text = if at == 25 {
+            "step 25\u{1b}[0m is done".to_owned()
+        } else {
+            format!("Step {at} is done: the pages on keys, masks and secrets are reworded.")
+        };
+        let words = purlis_core::dispatched::turns::Masked::of(Kind::Answered { text });
+        held.tasks()
+            .ledger()
+            .keep_turns(|turns| turns.keep(chat, &run, at, words));
+    }
+
+    let kept = kept(&held, chat);
+
+    assert_eq!(kept.len(), 40);
+    let withheld: Vec<usize> = (1..=kept.len())
+        .filter(|at| kept[at - 1] == Kind::Withheld)
+        .collect();
+    assert_eq!(withheld, [25], "every other entry is read");
+}
+
 /// Chat `chat` runs as one a phone may read: in a sandbox that holds its whole program and keeps
 /// the vaults out.
 fn a_phone_may_read(held: &Held, chat: u32) {
