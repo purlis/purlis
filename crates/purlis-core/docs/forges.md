@@ -743,7 +743,10 @@ After that, nothing is pushed to the fixture by hand. Besides what follows, each
 case makes its own **per-run** scene (A7b, #8839) and clears it when it ends: the branches
 `live/<run>/<case>/base` (at `main`) and `live/<run>/<case>/head` (one commit more, a file of
 its own), and the request from the head into the base, which the case merges, comments on or
-leaves open. `enqueue_at` does it on `queue`, with the request into `main` through the merge
+leaves open. `recently_closed` merges its request, as `merge_at` does, and then asserts that
+request in the closed list: the list is one page of the requests updated last, so the fixture's
+long-merged `charter/landed` request falls off it once a hundred later ones close (run
+51323144086), and the request merged a moment ago never does. `enqueue_at` does it on `queue`, with the request into `main` through the merge
 queue, so `queue`'s `main` grows by one merge a night; the request is left to the queue.
 
 GitLab's per-run scene (G2, #8842) is the same branches and merge request in `api`, made through

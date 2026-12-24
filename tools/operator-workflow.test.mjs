@@ -77,6 +77,8 @@ function kindTests(script, packages) {
   const tests = [];
   for (const command of script.replace(/\\\n/g, " ").split("\n")) {
     if (!/\bcargo test\b/.test(command) || !command.includes('"$repo/Cargo.toml"')) continue;
+    // A compile before the cluster is made runs no test (#10337).
+    if (/ --no-run\b/.test(command)) continue;
     const pkg = / -p ([\w-]+)/.exec(command);
     const filter = / -- ([\w:]+)::\s/.exec(command);
     assert.ok(pkg && filter, `kind.sh runs a root workspace test with no package or filter to find it by: ${command.trim()}`);
@@ -129,6 +131,25 @@ test("every crate a kind test reaches into, and every crate it depends on, start
     }
   }
   assert.deepEqual([...uncovered], [], "operator.yml's filter misses crates the kind run drives");
+});
+
+test("every cargo command kind.sh runs beside a cluster is compiled before the first cluster is made", () => {
+  // purlis-app's tests, compiled beside the cluster, took the runner's memory (#10337). Each
+  // stage's command, up to its `--`, is the very one compiled before `kind create cluster`, with
+  // `--no-run` for a test, so the stage only runs it.
+  const lines = KIND.replace(/\\\n/g, " ").split("\n");
+  const cluster = lines.findIndex((line) => /\bkind create cluster\b/.test(line));
+  assert.ok(cluster > 0, "kind.sh makes no kind cluster");
+  const cargoOf = (line) => line.slice(line.indexOf("cargo ")).split(" -- ")[0].replace(/\s+/g, " ").trim();
+  const commands = lines.map((line, at) => ({ line, at })).filter(({ line }) => /\bcargo (test|build)\b/.test(line));
+  const before = new Set(commands.filter(({ at }) => at < cluster).map(({ line }) => cargoOf(line)));
+  const after = commands.filter(({ at }) => at > cluster);
+  assert.ok(after.length >= 6, `kind.sh runs ${after.length} cargo commands beside a cluster`);
+  const missing = after
+    .map(({ line }) => cargoOf(line))
+    .map((command) => (command.startsWith("cargo test ") ? `${command} --no-run` : command))
+    .filter((command) => !before.has(command));
+  assert.deepEqual(missing, [], "kind.sh compiles these only once a cluster is up");
 });
 
 test("the push filter is read from the push trigger, not the pull request's", () => {

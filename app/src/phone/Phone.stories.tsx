@@ -21,6 +21,7 @@ import {
   PHONE_BODIES,
   untilFocused,
 } from "../stories.testkit";
+import { expectNativeBars } from "./bars.testkit";
 import type { Home, KeptAnswer, Shown, Unlock } from "./home";
 import { LISTED_WITHIN } from "./NewChat";
 import { Phone } from "./Phone";
@@ -1026,6 +1027,7 @@ const atTheSize = (body: number): Story => ({
   decorators: [atAPhonesTextSize(body)],
   play: async ({ canvas, userEvent }) => {
     await expectFingersTargets();
+    expectNativeBars(["navigation bar", "tab bar"]);
     const rows = within(canvas.getByRole("grid", { name: "Waiting for you" })).getAllByRole("row");
     expectReadableAtTwiceTheText(rows);
     await userEvent.tab();
