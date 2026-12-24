@@ -365,7 +365,9 @@ impl AsksInTheHost {
             return;
         }
         let Some(host) = host() else { return };
-        for said in std::mem::take(&mut *lock(&self.unsaid)) {
+        // Taken before the loop, so the list is not held while the host is asked or one is kept again.
+        let unsaid = std::mem::take(&mut *lock(&self.unsaid));
+        for said in unsaid {
             // No code is a host that did not answer, or a link that ended.
             if host
                 .call(said.clone(), TAKEN_WITHIN)
