@@ -247,7 +247,7 @@ keeping the response headers (`curl -D`).
 One more read is trusted, not read the way that fails closed, and is on the same list for the
 live fixture (#8842, #10222): **an existing branch's own `protected: false`** where a group's
 rule list is unread. The push check then lets a push to that branch through on the branch's own
-flag (`open_unless_flagged` in `forge/gitlab/mod.rs`). That holds only if GitLab works the flag
+flag (`branch_flag` in `forge/gitlab/mod.rs`). That holds only if GitLab works the flag
 out from the group's protected branch rules as well as the project's, on every version purlis
 meets. To settle it, the probe records `GET /projects/:id/repository/branches/<branch>` for a
 branch that only a top-level group's rule covers, with no project rule naming it, on gitlab.com
