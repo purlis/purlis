@@ -2198,8 +2198,193 @@ async fn a_phone_is_shown_what_the_window_says_the_chats_tab_shows_each_chat_nam
         [purlis_client_protocol::ProjectShown {
             project: PROJECT.into(),
             name: Some("purlis".into()),
+            starts: true,
         }]
     );
+}
+
+/// The phone's start of a chat in the project the window shows, on `words`.
+fn a_chat_started_on(words: &str) -> Doing {
+    Doing::StartChat {
+        project: PROJECT.into(),
+        words: words.into(),
+    }
+}
+
+/// The number the window starts a phone's chat under.
+const STARTED: u32 = CHAT + 5;
+
+impl Home {
+    /// Waits for the start the host hands the window, and starts its chat as the window does:
+    /// the program first, then the word that it runs.
+    async fn starts_a_chat(&mut self) -> purlis_session_protocol::phones::StartForAPhone {
+        let start = self.is_handed_a_start().await;
+        self.window
+            .start_program(StartProgram {
+                run: Some(RUN.into()),
+                number: Some(STARTED),
+                ..StartProgram::of(PROJECT, session::ProgramKind::Harness)
+            })
+            .await
+            .unwrap();
+        self.window
+            .phone_started(start.question, AskOutcome::Done {}, Some(STARTED))
+            .await
+            .unwrap();
+        start
+    }
+
+    async fn is_handed_a_start(&mut self) -> purlis_session_protocol::phones::StartForAPhone {
+        loop {
+            let told = tokio::time::timeout(PATIENCE, self.told.recv()).await;
+            if let Ok(Some(Told::Pushed(Pushed::StartForAPhone(start)))) = told {
+                return start;
+            }
+            assert!(matches!(told, Ok(Some(_))), "no start was handed over");
+        }
+    }
+
+    /// Whether the window was handed any start within a moment.
+    async fn was_handed_a_start(&mut self) -> bool {
+        loop {
+            match tokio::time::timeout(Duration::from_millis(300), self.told.recv()).await {
+                Ok(Some(Told::Pushed(Pushed::StartForAPhone(_)))) => return true,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        }
+    }
+
+    /// A home whose window shows its project to phones.
+    async fn showing_its_project() -> Home {
+        let home = Self::with(Vec::new()).await;
+        home.window
+            .phone_summary(PROJECT, the_chats_tab())
+            .await
+            .unwrap();
+        home
+    }
+}
+
+#[tokio::test]
+async fn a_chat_a_phone_starts_is_started_once_by_the_window_and_carries_the_actions_id() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Fix the footer.")));
+
+    let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    let start = home.starts_a_chat().await;
+
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+    assert_eq!(start.project, PROJECT);
+    assert_eq!(start.words, "Fix the footer.");
+    assert_eq!(start.by, format!("phone:{PHONE}"));
+    assert_eq!(start.action, sent.action);
+    let mut again = home.linked().await;
+    let chats = again.reads().await.chats;
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].number, Some(STARTED));
+    assert_eq!(chats[0].action.as_deref(), Some(sent.action.as_str()));
+
+    // The same action again comes to what it came to, and starts nothing more.
+    assert_eq!(on.does(sent).await, Outcome::Done {});
+    assert!(!home.was_handed_a_start().await);
+    // Recorded once, with the phone and the chat, and never with the words.
+    let said = home.log.said();
+    let starts: Vec<_> = said
+        .iter()
+        .filter(|line| line.contains("start_chat"))
+        .collect();
+    assert_eq!(
+        starts,
+        [&format!("{PHONE} start_chat - {} Done", chats[0].chat)]
+    );
+}
+
+#[tokio::test]
+async fn a_chat_is_not_started_from_a_phone_without_its_unlock_or_in_a_project_no_window_shows() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let locked = on.does(act(&snapshot, a_chat_started_on("Go."))).await;
+    let elsewhere = Doing::StartChat {
+        project: "01J9PRJCT00000000000000009".into(),
+        words: "Go.".into(),
+    };
+    let elsewhere = on.does(phone().unlocked(act(&snapshot, elsewhere))).await;
+    let empty = on
+        .does(phone().unlocked(act(&snapshot, a_chat_started_on(" \n"))))
+        .await;
+
+    assert!(is_refused(&locked), "{locked:?}");
+    assert_eq!(elsewhere, Outcome::Gone {});
+    assert!(is_refused(&empty), "{empty:?}");
+    assert!(!home.was_handed_a_start().await);
+}
+
+#[tokio::test]
+async fn no_chat_is_started_from_a_phone_while_every_chat_is_stopped() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    assert!(snapshot.projects[0].starts);
+    home.window.stop_all().await.unwrap();
+
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, a_chat_started_on("Go."))))
+        .await;
+
+    let Outcome::Refused { why } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(why.contains("stopped"), "{why}");
+    assert!(!home.was_handed_a_start().await);
+    assert!(!home.linked().await.reads().await.projects[0].starts);
+}
+
+#[tokio::test]
+async fn why_the_window_did_not_start_a_chat_is_what_the_phone_is_told() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+
+    let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    let start = home.is_handed_a_start().await;
+    let why = "its harness profile is not approved";
+    let refused = AskOutcome::Refused { why: why.into() };
+    home.window
+        .phone_started(start.question, refused, None)
+        .await
+        .unwrap();
+
+    assert_eq!(on.outcome(id).await, Outcome::Refused { why: why.into() });
+}
+
+#[tokio::test]
+async fn a_window_before_1_126_is_never_asked_to_start_a_chat_and_its_project_takes_none() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default());
+    let at_1_124 = Speaks::new([Version {
+        major: 1,
+        minor: 124,
+    }]);
+    let mut home = Home::with_a_window_of(folder, host, Vec::new(), at_1_124).await;
+    home.window
+        .phone_summary(PROJECT, the_chats_tab())
+        .await
+        .unwrap();
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    assert!(!snapshot.projects[0].starts);
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, a_chat_started_on("Go."))))
+        .await;
+    assert!(is_refused(&outcome), "{outcome:?}");
+    assert!(!home.was_handed_a_start().await);
 }
 
 #[tokio::test]
@@ -2282,6 +2467,7 @@ async fn a_project_a_window_names_reaches_a_following_phone_of_1_4_and_never_one
         [purlis_client_protocol::ProjectShown {
             project: PROJECT.into(),
             name: Some("purlis".into()),
+            starts: true,
         }]
     );
     // The older phone's next frame is the next change it knows, and never the projects.

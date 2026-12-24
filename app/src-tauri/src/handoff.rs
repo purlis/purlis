@@ -4872,6 +4872,30 @@ pub(crate) fn profile_now(
         .map(|chosen| chosen.profile)
 }
 
+/// **The profile a chat a paired phone starts runs on** (#9914): `persona`'s own, else the
+/// project's default, by the rules a dispatched chat's is held to ([`profile_for`]), or why there
+/// is none.
+pub(crate) fn profile_for_a_phones_chat(
+    root: &std::path::Path,
+    persona: Option<&str>,
+) -> Result<String, String> {
+    use purlis_core::personaprofile::Refused;
+    let default = crate::curation::default_profile(root, "nothing was started");
+    let of_the_project = default.as_ref().ok().map(|(name, _)| name.as_str());
+    match profile_for(root, of_the_project, persona, None).chosen {
+        Ok(chosen) => Ok(chosen.profile),
+        Err(Refused::NoProfile) => Err(default
+            .err()
+            .unwrap_or_else(|| "this project has no harness profile".to_owned())),
+        // No chat asked, so none is named in the reason.
+        Err(Refused::NotApproved { profile, .. }) => Err(format!(
+            "you have not approved what the harness profile '{}' runs on this computer",
+            purlis_core::shown::short(&profile)
+        )),
+        Err(refused) => Err(refused.say()),
+    }
+}
+
 /// `ready` with `message` as the chat's first message, **by the route the harness it runs
 /// takes one** (`purlis_core::handoff::first_message_argv`): the harness is the one `profile`
 /// names, whatever the asking chat runs, so nothing here knows which harness asked.

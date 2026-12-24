@@ -21,7 +21,8 @@ use purlis_session_protocol::asks::{
 };
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    MarkForAPhone, PhoneRead, PhoneScreen, PhoneSummary, ReadForAPhone, WatchForAPhone,
+    MarkForAPhone, PhoneRead, PhoneScreen, PhoneSummary, ReadForAPhone, StartForAPhone,
+    WatchForAPhone,
 };
 use purlis_session_protocol::session::{self, Answer, Command};
 
@@ -89,6 +90,12 @@ pub(crate) trait AsksHere: Send + Sync {
     /// is gone.
     fn mark_for_a_phone(&self, _mark: &MarkForAPhone, _asks_of_its_chat: &[String]) -> AskOutcome {
         AskOutcome::Gone {}
+    }
+
+    /// **Starts the chat a phone asks for** in the project (#9914), and says its number once it
+    /// runs. A side that starts none says the project is gone.
+    fn start_for_a_phone(&self, _asked: &StartForAPhone) -> (AskOutcome, Option<u32>) {
+        (AskOutcome::Gone {}, None)
     }
 }
 
@@ -390,6 +397,15 @@ impl AsksInTheHost {
         match self.here() {
             Some(here) => here.mark_for_a_phone(mark, &asks),
             None => AskOutcome::Gone {},
+        }
+    }
+
+    /// **Starts the chat for a phone the host handed this window** (#9914), on the project's own
+    /// side ([`AsksHere::start_for_a_phone`]).
+    pub(crate) fn start_for_a_phone(&self, asked: &StartForAPhone) -> (AskOutcome, Option<u32>) {
+        match self.here() {
+            Some(here) => here.start_for_a_phone(asked),
+            None => (AskOutcome::Gone {}, None),
         }
     }
 

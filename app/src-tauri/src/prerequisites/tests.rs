@@ -789,6 +789,7 @@ fn the_starts_that_hold_are_these_and_no_others() {
             "lib.rs: start_chat",
             "lib.rs: start_on_item",
             "lib.rs: started_fresh",
+            "phonestart.rs: started",
             "poolsetuptab.rs: try_on",
         ]
     );

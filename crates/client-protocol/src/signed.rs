@@ -105,6 +105,7 @@ pub fn bytes(home: &str, act: &Act) -> Vec<u8> {
             workspace,
             persona,
         } => fields.text(project).text(workspace).text(persona),
+        Doing::StartChat { project, words } => fields.text(project).text(words),
         Doing::Mark {
             project,
             item,

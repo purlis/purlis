@@ -570,6 +570,12 @@ fn every_command() -> Vec<Command> {
             question: 1,
             outcome: purlis_session_protocol::asks::AskOutcome::Done {},
         },
+        // A chat a phone asked for, started by the window (1.126, #9914).
+        Command::PhoneStarted {
+            question: 1,
+            outcome: purlis_session_protocol::asks::AskOutcome::Done {},
+            chat: Some(9),
+        },
         Command::FollowAsks { since: None },
         // The phones paired with a host (1.116, #9758): the window's and a terminal's.
         Command::Phones,
@@ -726,6 +732,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "phone_read",
             "phone_screen",
             "phone_marked",
+            "phone_started",
             "follow_asks",
             "phones",
             "remove_phone",

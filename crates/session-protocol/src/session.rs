@@ -854,9 +854,21 @@ use crate::view::{Limits, Views};
 /// more ([`Pushed::UnwatchForAPhone`]). A page of the terminal's history is a read
 /// ([`crate::phones::PhoneReads::History`]). A window before 1.124 is pushed neither, and the
 /// phone is told to open the screen on the computer.
+///
+/// 1.126 has the window start a chat a paired phone asks for (#9914, ADR 0135 §4): the host pushes
+/// the project and the first message to a window's link of 1.126 or later that holds the project
+/// ([`Pushed::StartForAPhone`], [`STARTS_FOR_PHONES`]). The window picks the persona, the harness
+/// and the folder, starts the chat by the gates its own starts pass, and answers with its number
+/// ([`Command::PhoneStarted`]). A host with no such window refuses the phone's start.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 124,
+    minor: 126,
+};
+
+/// The version whose window starts a chat a phone asks for (#9914).
+pub const STARTS_FOR_PHONES: Version = Version {
+    major: 1,
+    minor: 126,
 };
 
 /// The version whose window shows a phone a chat's terminal screen (#9918).
@@ -1585,6 +1597,15 @@ pub enum Command {
     /// ([`Pushed::MarkForAPhone`], 1.120, #9757): [`AskOutcome::Done`] once it is in the project's
     /// records. Answered [`Answer::Done`], also where nobody waits for it any more.
     PhoneMarked { question: u64, outcome: AskOutcome },
+    /// **The window started, or did not start, the chat the host handed it** as `question`
+    /// ([`Pushed::StartForAPhone`], 1.126, #9914): [`AskOutcome::Done`] once it runs, with its
+    /// number in its project. Answered [`Answer::Done`], also where nobody waits for it any more.
+    PhoneStarted {
+        question: u64,
+        outcome: AskOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat: Option<u32>,
+    },
     /// **Follow the asks the host holds** (1.115, #9756), on a link that subscribed: the changes
     /// after the cursor `since`, or, without one or where the host cannot continue from it, a new
     /// snapshot, each pushed in order on the link's subscription ([`Pushed::Asks`],
@@ -4354,6 +4375,10 @@ pub enum Pushed {
     /// ([`Command::PhoneMarked`]). This machine's own host's word alone, as
     /// [`Pushed::CarryAnswer`] is.
     MarkForAPhone(crate::phones::MarkForAPhone),
+    /// **Start this chat for a phone** (1.126, #9914): pushed to a window's link that holds its
+    /// project, which starts it and says how that ended ([`Command::PhoneStarted`]). This
+    /// machine's own host's word alone, as [`Pushed::CarryAnswer`] is.
+    StartForAPhone(crate::phones::StartForAPhone),
     /// **Something of the phones paired with this host changed** (1.116, M82): one was removed,
     /// linked or let go. A client asks again ([`Command::Phones`]). Pushed to a link that
     /// subscribed, whose scope reads them and which speaks 1.116.
@@ -4512,6 +4537,7 @@ wire_words!(Command {
     PhoneRead => "phone_read",
     PhoneScreen => "phone_screen",
     PhoneMarked => "phone_marked",
+    PhoneStarted => "phone_started",
     FollowAsks => "follow_asks",
     Phones => "phones",
     RemovePhone => "remove_phone",
@@ -4619,7 +4645,8 @@ impl Command {
             | Command::PhoneSummary { .. }
             | Command::PhoneRead { .. }
             | Command::PhoneScreen { .. }
-            | Command::PhoneMarked { .. } => Power::HoldAsks,
+            | Command::PhoneMarked { .. }
+            | Command::PhoneStarted { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
             Command::SetRoute { .. }
             | Command::PairPhone
@@ -4737,7 +4764,8 @@ impl Pushed {
             | Pushed::ReadForAPhone(_)
             | Pushed::WatchForAPhone(_)
             | Pushed::UnwatchForAPhone { .. }
-            | Pushed::MarkForAPhone(_) => Some(Power::HoldAsks),
+            | Pushed::MarkForAPhone(_)
+            | Pushed::StartForAPhone(_) => Some(Power::HoldAsks),
             Pushed::PhonesChanged {} | Pushed::AtAPhone { .. } => Some(Power::Phones),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
@@ -4831,6 +4859,7 @@ wire_words!(Pushed {
     WatchForAPhone => "watch_for_a_phone",
     UnwatchForAPhone => "unwatch_for_a_phone",
     MarkForAPhone => "mark_for_a_phone",
+    StartForAPhone => "start_for_a_phone",
     PhonesChanged => "phones_changed",
     AtAPhone => "at_a_phone",
 });
@@ -5266,9 +5295,10 @@ impl Lane {
             // Never behind the answer it ends the wait of (1.115), nor the message (1.117).
             | Command::AnswerCarried { .. }
             | Command::MessageDelivered { .. }
-            // Nor the read a phone waits on (1.119), nor its mark (1.120).
+            // Nor the read a phone waits on (1.119), nor its mark (1.120), nor its start (1.126).
             | Command::PhoneRead { .. }
             | Command::PhoneMarked { .. }
+            | Command::PhoneStarted { .. }
             // Nor the screen a phone watches (1.124).
             | Command::PhoneScreen { .. }
             // A read, and what waits for no other command (1.116).
@@ -5962,6 +5992,22 @@ impl Client {
     /// #9757).
     pub async fn phone_marked(&self, question: u64, outcome: AskOutcome) -> Result<(), CallError> {
         self.done(Command::PhoneMarked { question, outcome }).await
+    }
+
+    /// **Says how the start for a phone the host handed this window ended** as `question` (1.126,
+    /// #9914), with the number of the chat it started.
+    pub async fn phone_started(
+        &self,
+        question: u64,
+        outcome: AskOutcome,
+        chat: Option<u32>,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneStarted {
+            question,
+            outcome,
+            chat,
+        })
+        .await
     }
 
     /// **The phones paired with the host** (1.116, #9758).
@@ -7156,6 +7202,7 @@ impl Subscribed {
                 | Pushed::WatchForAPhone(_)
                 | Pushed::UnwatchForAPhone { .. }
                 | Pushed::MarkForAPhone(_)
+                | Pushed::StartForAPhone(_)
                 | Pushed::PhonesChanged {}
                 | Pushed::AtAPhone { .. } => {}
             };

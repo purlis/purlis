@@ -54,6 +54,7 @@
 
 mod of_phone_reads;
 mod of_phone_screens;
+mod of_phone_starts;
 mod of_phones;
 
 use std::collections::{HashMap, HashSet};
@@ -794,6 +795,8 @@ struct State {
     /// The phones' reads handed to a window and not yet answered, and what each window says a
     /// phone's screens show of its projects (#9913).
     phone_reads: of_phone_reads::Reads,
+    /// The chats phones start, handed to a window (#9914).
+    phone_starts: of_phone_starts::Starts,
     /// The screens phones watch (#9918).
     phone_screens: of_phone_screens::Watches,
     /// The window that started this host, if one did.
@@ -848,6 +851,8 @@ struct Subscriber {
     at_a_phone: bool,
     /// Whether its link keeps a phone's mark of an ask (1.120, #9757): a window's.
     marks: bool,
+    /// Whether its link starts a chat a phone asks for (1.126, #9914): a window's.
+    starts: bool,
 }
 
 /// A chat's confinement the host holds (#1999), whose it is, and who may act on it (#2444).
@@ -5462,6 +5467,18 @@ impl session::Host for Hosting {
                     .marked(link_of(peer), question, outcome);
                 Ok(Answer::Done)
             }
+            Command::PhoneStarted {
+                question,
+                outcome,
+                chat,
+            } => {
+                self.state()
+                    .phone_starts
+                    .said(link_of(peer), question, outcome, chat);
+                // The phones' view names the action on its chat.
+                self.inner.changed.notify_one();
+                Ok(Answer::Done)
+            }
             Command::FollowAsks { since } => self.follow_asks(since.as_ref(), peer),
             Command::Phones => self.phones_now().await,
             Command::RemovePhone { device } => self.remove_phone(device, peer.scope()).await,
@@ -5555,6 +5572,7 @@ impl session::Host for Hosting {
             state.deliveries.link_gone(link_of(peer));
             // A read it took and did not answer, and what it said of its projects (#9913).
             state.phone_reads.link_gone(link_of(peer));
+            state.phone_starts.link_gone(link_of(peer));
             // A screen it showed a phone: nothing shows it now (#9918).
             state.phone_screens.link_gone(link_of(peer));
         }
@@ -5632,6 +5650,8 @@ impl session::Host for Hosting {
                 at_a_phone: peer.version() >= session::TELLS_AT_A_PHONE
                     && peer.scope().may(Power::Phones),
                 marks: peer.version() >= session::KEEPS_PHONE_MARKS
+                    && peer.scope().may(Power::HoldAsks),
+                starts: peer.version() >= session::STARTS_FOR_PHONES
                     && peer.scope().may(Power::HoldAsks),
             });
             // What it is told from now on is what moved: so first, where it is not the default.

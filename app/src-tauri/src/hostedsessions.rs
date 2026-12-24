@@ -5549,6 +5549,35 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A chat a phone asks for (#9914): started off the runtime, since it reads the
+            // project and starts a program.
+            Told::Pushed(Pushed::StartForAPhone(asked)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&asked.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::asks::AskOutcome;
+                    let question = asked.question;
+                    let (outcome, chat) = match here {
+                        Some(here) => crate::off_the_window_background(
+                            "a_start_from_a_phone",
+                            "starting a chat the person asked for on their phone",
+                            move || Ok(here.start_for_a_phone(&asked)),
+                        )
+                        .await
+                        .unwrap_or((AskOutcome::NotKnown {}, None)),
+                        None => (AskOutcome::Gone {}, None),
+                    };
+                    let _ = client
+                        .call(Command::PhoneStarted {
+                            question,
+                            outcome,
+                            chat,
+                        })
+                        .await;
+                });
+            }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
             // The paired phones: the window asks for them where it shows them (#9758).

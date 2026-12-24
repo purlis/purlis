@@ -21,6 +21,7 @@ use purlis_session_protocol::phones::{
 };
 use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
 
+use super::of_phone_starts::takes_a_start;
 use super::{AtWork, HeldAt, Hosting, a_ulid, no_longer_paired, stopping_by};
 use crate::asks::answers::{Known, Named};
 use crate::asks::{By, age_of};
@@ -283,6 +284,18 @@ impl Hosting {
                 .marks(|project, ask| state.asks.holds(project, ask));
             (summaries, marks)
         };
+        // The action of a phone that started each chat, where one did (#9914).
+        let actions: HashMap<(String, u32), String> = {
+            let state = self.state();
+            listed
+                .iter()
+                .filter_map(|chat| {
+                    let number = chat.number?;
+                    let action = state.phone_starts.action_of(&chat.project, number)?;
+                    Some(((chat.project.clone(), number), action.to_owned()))
+                })
+                .collect()
+        };
         let mut finished = Vec::new();
         let listed: Vec<_> = listed
             .into_iter()
@@ -319,6 +332,9 @@ impl Hosting {
                     });
                 }
                 let shown = client::ChatShown {
+                    action: chat
+                        .number
+                        .and_then(|number| actions.get(&(chat.project.clone(), number)).cloned()),
                     turn: places
                         .get(&chat.chat)
                         .and_then(|(at, number)| self.turns_begun(at, *number))
@@ -346,7 +362,10 @@ impl Hosting {
                 .into_iter()
                 .map(|(ask, left_out)| as_shown(ask, left_out, &ids))
                 .collect();
-            let projects = state.phone_reads.projects();
+            let stopped = self.is_stopped();
+            let projects = state
+                .phone_reads
+                .projects(|project| !stopped && takes_a_start(&state, project));
             view.refreshed(chats, asks, finished, marks, projects, |project, ask| {
                 state.asks.answered_by(project, ask)
             });
@@ -705,6 +724,11 @@ impl AtWork {
                             .sent_by_a_phone(device, chat, run, last_turn, words)
                             .await
                     }
+                    Doing::StartChat { project, words } => {
+                        hosting
+                            .started_by_a_phone(device, &act.action, project, words)
+                            .await
+                    }
                     Doing::Mark {
                         project,
                         item,
@@ -767,11 +791,15 @@ impl Hosting {
             AskOutcome::Refused { .. } | AskOutcome::Gone {} => None,
             _ => act.doing.names(),
         };
+        // A start names no chat: the one it started is on its record.
+        let started = matches!(act.doing, Doing::StartChat { .. })
+            .then(|| self.started_as(&act.action))
+            .flatten();
         self.recorded(&PhoneEvent::Did {
             device,
             action: &act.action,
             act: act.doing.kind(),
-            on,
+            on: started.as_deref().or(on),
             choice,
             outcome,
             unwritten,
@@ -792,9 +820,10 @@ impl Hosting {
         match doing {
             // Seen or snoozed, and nothing wider: it only takes an ask out of sight (#9757).
             Doing::Stop { .. } | Doing::RemoveThisPhone {} | Doing::Mark { .. } => Ok(()),
-            // A start is not done from a phone at all, stopped or not: nothing says it would be
-            // once every chat starts again.
-            Doing::Send { .. } => Ok(()),
+            // Started by a window, by its own gates (#9914).
+            Doing::Send { .. } | Doing::StartChat { .. } => Ok(()),
+            // A start that names its persona is not done from a phone at all, stopped or not:
+            // nothing says it would be once every chat starts again.
             Doing::Start { .. }
             | Doing::StartAgain { .. }
             | Doing::Reply { .. }
@@ -922,7 +951,7 @@ fn turn_word(epoch: &str, turns: u64) -> String {
 
 /// `words`, where a phone may send them as a message, or why not: some words, at most
 /// [`MOST_MESSAGE_BYTES`], and no control character but a line's end.
-fn a_message_that_fits(words: &str) -> Result<(), &'static str> {
+pub(super) fn a_message_that_fits(words: &str) -> Result<(), &'static str> {
     if words.trim().is_empty() {
         return Err("the message is empty, so nothing was sent");
     }
