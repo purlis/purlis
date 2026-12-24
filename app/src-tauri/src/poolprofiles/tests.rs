@@ -1594,43 +1594,16 @@ fn the_code_groups_control_sets_and_resets_a_code_setting() {
 /// paired, and not after a chat ran there without the sandbox, nor through a runner paired since.
 #[test]
 fn a_native_ssh_host_is_sent_sign_ins_until_a_chat_runs_there_without_the_sandbox() {
-    use purlis_core::runners::{HostKept, HostPool, sshhost};
     use purlis_session_protocol::hostlink::{LinkKey, Pinned};
     let config = tempfile::tempdir().unwrap();
-    let pinned = |device: &str| Pinned {
-        device: device.to_owned(),
-        key: LinkKey::generate().unwrap().public(),
-    };
-    let pool = HostPool::new(
-        "box",
-        purlis_core::sshroute::Route::parse("ssh://ada@build-box").unwrap(),
-        purlis_core::sshroute::HostKey::parse(
-            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0wmN/Cr3JXqmLW7u+g9pTh+wyqDHpSQEIQczXkVx9q",
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let kept = HostKept {
-        name: "box".to_owned(),
-        version: "1.2.3".to_owned(),
-        binary: "/srv/ada/.config/purlis/server/1.2.3/purlis".to_owned(),
-        pinned: pinned("01JB0RUNNER0000000000000000"),
-        paired: 1,
-    };
-    let locked = purlis_core::runners::lock(config.path());
-    sshhost::keep_host_locked(
-        config.path(),
-        &pool,
-        &kept,
-        &pinned("01JA0DESKT0P00000000000000"),
-        &locked,
-    )
-    .unwrap();
-    drop(locked);
+    let kept = crate::nativehosts::kept_for_a_test(config.path());
     let judged = yours(config.path(), "box").unwrap();
     assert_eq!(judged, Yours::Native(Box::new(kept.clone())));
     let mut another = kept.clone();
-    another.pinned = pinned("01JB0RUNNER0000000000000001");
+    another.pinned = Pinned {
+        device: "01JB0RUNNER0000000000000001".to_owned(),
+        key: LinkKey::generate().unwrap().public(),
+    };
     assert!(still_that_host(config.path(), "box", &another).is_err());
 
     purlis_core::runnertaint::mark_pool(config.path(), "box").unwrap();

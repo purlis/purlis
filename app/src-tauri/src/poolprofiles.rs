@@ -1954,7 +1954,7 @@ pub struct OpenProject {
 
 /// The root of the open project `plane`, whose default a pool that names no profiles keeps;
 /// none with no project open. Refused for a project this window does not hold.
-fn root_of(
+pub(crate) fn root_of(
     planes: &crate::planes::Planes,
     plane: Option<&crate::planes::PlaneId>,
 ) -> Result<Option<PathBuf>, String> {

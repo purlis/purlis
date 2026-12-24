@@ -340,6 +340,26 @@ pub fn revoke_all(config_root: &Path) -> Result<(), String> {
     }
 }
 
+/// **A chat with no sandbox runs as the user this host's tokens are readable to**, so the host
+/// forgets every one of them before it starts such a chat, and refuses the start where it cannot.
+/// A start in the sandbox leaves them, and so does a machine that never held one.
+pub fn forgotten_unless_sandboxed(
+    config_root: Option<&Path>,
+    sandboxed: bool,
+) -> Result<(), String> {
+    let Some(config_root) =
+        config_root.filter(|root| !sandboxed && root.join(FORGE_HOST_DIR).exists())
+    else {
+        return Ok(());
+    };
+    revoke_all(config_root).map_err(|why| {
+        format!(
+            "this machine holds a forge token that a chat without the sandbox could read, and it \
+             could not be removed ({why}), so the chat was not started"
+        )
+    })
+}
+
 /// The longest line [`asked_on`] reads: what a file kept may hold, and the ask around it.
 const MOST_LINE: u64 = purlis_same_user::A_PRIVATE_FILE_IS_AT_MOST + 1024;
 

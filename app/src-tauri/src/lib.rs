@@ -161,6 +161,7 @@ mod hibernation;
 mod homepush;
 mod hooks;
 mod host;
+mod hostforge;
 mod inboxupdates;
 mod machineprofiles;
 mod mainwatch;

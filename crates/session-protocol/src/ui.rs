@@ -1185,6 +1185,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     // key, so only their own press in their window does.
     "native_host_key",
     "add_native_host",
+    // The forge token such a machine holds (#10267): what it holds is read there as the person, and
+    // giving or revoking it is their press alone.
+    "native_host_forge",
+    "give_native_host_forge_token",
+    "revoke_native_host_forge_token",
     "remove_docker_pool",
     // Forget it here, offered where Remove found the pool's machine doesn't answer: the person's
     // press alone.

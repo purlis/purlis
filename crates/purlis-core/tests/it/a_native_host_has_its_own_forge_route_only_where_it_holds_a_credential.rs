@@ -122,6 +122,31 @@ fn a_host_with_no_credential_for_the_project_has_no_route_of_its_own() {
 }
 
 #[test]
+fn a_host_forgets_its_credentials_before_a_chat_without_the_sandbox_and_only_then() {
+    purlis_core::unsteered!();
+    let host = Host::new();
+    let held = || credential::status(&host.config).unwrap().len();
+    give(&host.config);
+
+    credential::forgotten_unless_sandboxed(Some(&host.config), true).unwrap();
+    assert_eq!(held(), 1);
+
+    credential::forgotten_unless_sandboxed(Some(&host.config), false).unwrap();
+    assert_eq!(held(), 0);
+}
+
+#[test]
+fn a_machine_that_never_held_a_credential_starts_such_a_chat_and_keeps_nothing_of_it() {
+    purlis_core::unsteered!();
+    let host = Host::new();
+
+    credential::forgotten_unless_sandboxed(Some(&host.config), false).unwrap();
+    credential::forgotten_unless_sandboxed(None, false).unwrap();
+
+    assert_eq!(std::fs::read_dir(&host.config).unwrap().count(), 0);
+}
+
+#[test]
 fn a_run_reaches_the_forge_from_the_host_with_the_hosts_credential_and_no_link() {
     purlis_core::unsteered!();
     let host = Host::new();

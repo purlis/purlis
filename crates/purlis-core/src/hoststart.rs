@@ -1388,6 +1388,11 @@ pub fn compose_ready(
             Err(refused) => return Err(refused),
         }
     }
+    #[cfg(unix)]
+    crate::forge::hostroute::credential::forgotten_unless_sandboxed(
+        crate::machine::config_root_if_there().as_deref(),
+        sandbox.is_some(),
+    )?;
     // What the start decided about the sandbox, written before anything runs (ADR 0067 §7).
     let (trust, counted) =
         crate::sandbox::at_start(ready.unsandboxed.as_ref(), sandbox.is_some(), false, true);
