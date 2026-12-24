@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798152563535,
+  "lastUpdate": 1798154751037,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85932,6 +85932,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0057415,
             "unit": "ms",
             "extra": "median of 5 runs: 100.541, 100.612, 101.006, 102.465, 102.782 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3a6f46f19ee1173cb5ef27778f65c5612c880530",
+          "message": "Read only the heard chat's read-here folders (#10234) (#10396)\n\n* Tests: a line heard from one chat opens no other chat's read-here folder (#10234)\n\nThe app now asks for the heard chat's folders by its lasting id. The read is still of every chat's, so both new tests fail.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAMW1TQQNSTN6NC2R94AZBYA\nPurlis-Persona: steward\n\n* Read only the heard chat's read-here folders (#10234)\n\nA line heard from one chat had the read-here folder of every chat of the project opened and listed. Now only the folders whose name starts with that chat's id are. The reads as the project opens and as a chat ends still cover them all.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAMW1TQQNSTN6NC2R94AZBYA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T22:39:09Z",
+          "tree_id": "82d6601ba1ec25d5f626814d6325f4024ea2f8a5",
+          "url": "https://github.com/purlis/purlis/commit/3a6f46f19ee1173cb5ef27778f65c5612c880530"
+        },
+        "date": 1798154732057,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.570828,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.566, 0.571, 0.573, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3182285,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.207, 16.272, 16.318, 16.323, 16.383 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.176657,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.176, 100.470, 101.177, 101.264, 101.283 ms"
           }
         ]
       }
