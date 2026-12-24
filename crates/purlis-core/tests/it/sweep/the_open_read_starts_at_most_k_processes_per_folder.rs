@@ -145,6 +145,7 @@ fn the_open_read_starts_at_most_k_processes_per_folder_kept_early() {
                         repo: "api".to_owned(),
                         piece: piece.clone(),
                         branch: Some(piece.clone()),
+                        there_before: false,
                         removed: None,
                         kept: Vec::new(),
                     }),

@@ -855,6 +855,11 @@ use crate::view::{Limits, Views};
 /// ([`crate::phones::PhoneReads::History`]). A window before 1.124 is pushed neither, and the
 /// phone is told to open the screen on the computer.
 ///
+/// 1.125 has the branch folder a chat starts in say what its branch was cut from (#10313,
+/// [`BranchFolder::base`]), which the runner records for that branch, so `purlis worktree update`
+/// there fetches it. A runner before 1.125 ignores the field; from a desktop before 1.125 it
+/// hears of no base, and a fetch there asks the remote for its default branch.
+///
 /// 1.126 has the window start a chat a paired phone asks for (#9914, ADR 0135 §4): the host pushes
 /// the project and the first message to a window's link of 1.126 or later that holds the project
 /// ([`Pushed::StartForAPhone`], [`STARTS_FOR_PHONES`]). The window picks the persona, the harness
@@ -2973,6 +2978,10 @@ pub struct BranchFolder {
     /// The clone's `origin`, where it is an https address with nothing but a host and a path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// The branch its branch was cut from, as the clone records it (`origin/main`; 1.125,
+    /// #10313).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 /// What a [`Command::StartProgram`] asks for: the full start (1.2).

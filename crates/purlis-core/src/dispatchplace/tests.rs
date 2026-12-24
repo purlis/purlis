@@ -276,6 +276,7 @@ fn by_default(ws: &str, repo: &str) -> Ground {
         repo: repo.to_owned(),
         piece: None,
         from_default: true,
+        on: None,
     })
 }
 
@@ -581,6 +582,7 @@ fn a_chat_in_one_clone_may_name_another_clone_of_its_workspace() {
         repo: "api".to_owned(),
         piece: None,
         from_default: false,
+        on: None,
     });
     assert_eq!(
         ground(&root, Some(Where::Worktree(None)), None, Some(&api)),
@@ -671,12 +673,14 @@ fn what_the_chats_are_told_names_the_branch_and_says_nothing_merges() {
         branch: "check-the-queue-b5rc0def".to_owned(),
         base: worktree::Base::Branch("main".to_owned()),
         notes: Vec::new(),
+        was: chatpiece::BranchWas::Cut,
     };
     let ground = Ground::Worktree(Repo {
         workspace: "alpha".to_owned(),
         repo: "api".to_owned(),
         piece: None,
         from_default: false,
+        on: None,
     });
     assert_eq!(
         said_to_the_asker(&ground, Some(&cut), false),
@@ -867,6 +871,7 @@ fn a_tree(piece: &str, removed: Option<Removed>) -> dispatchrecord::Worktree {
         repo: "api".to_owned(),
         piece: piece.to_owned(),
         branch: Some(piece.to_owned()),
+        there_before: false,
         removed,
         kept: Vec::new(),
     }
@@ -911,6 +916,7 @@ fn a_record_whose_worktree_names_climb_is_no_tree_purlis_acts_on() {
                 repo: repo.to_owned(),
                 piece: piece.to_owned(),
                 branch: Some("b".to_owned()),
+                there_before: false,
                 removed: None,
                 kept: Vec::new(),
             }),
@@ -972,6 +978,21 @@ fn a_record_names_only_the_worktree_purlis_cut_for_that_dispatch() {
         Some("alpha"),
     );
     assert_eq!(Tree::of(&other_branch), None);
+    // Unless the record says the task was put on it, and it was there already (#10313).
+    let named = |branch: &str| {
+        a_record(
+            Some(dispatchrecord::Worktree {
+                branch: Some(branch.to_owned()),
+                there_before: true,
+                ..a_tree("check-b5rc0def", None)
+            }),
+            Some("alpha"),
+        )
+    };
+    let on_it = Tree::of(&named("fix-login")).expect("its own folder");
+    assert!(on_it.there_before);
+    assert_eq!(standing(&root, &named("fix-login")), Some(Standing::Kept));
+    assert_eq!(Tree::of(&named("--force")), None, "no branch's name");
 }
 
 #[test]
@@ -1738,6 +1759,7 @@ fn a_task_with_no_folder_has_nothing_to_merge_and_git_is_never_asked() {
         repo: "api".to_owned(),
         piece: "check-the-queue-b5rc0def".to_owned(),
         branch: Some("check-the-queue-b5rc0def".to_owned()),
+        there_before: false,
     };
     let isolation = git::Isolated::default();
 
@@ -1931,6 +1953,7 @@ fn a_branch_whose_folder_is_there_is_discarded_never_deleted_and_git_is_never_as
         repo: "api".to_owned(),
         piece: "check-the-queue-b5rc0def".to_owned(),
         branch: Some("check-the-queue-b5rc0def".to_owned()),
+        there_before: false,
     };
     std::fs::create_dir_all(tree.folder(&root).unwrap()).unwrap();
     let isolation = git::Isolated::default();
@@ -2305,6 +2328,7 @@ fn a_handoff_reads_its_persona_s_isolation_in_the_workspace_it_moves_into() {
             repo: "api".to_owned(),
             piece: None,
             from_default: false,
+            on: None,
         })
     );
 }
@@ -2315,5 +2339,84 @@ fn a_line_under_the_stamp_is_whole_and_ends_above_the_brief() {
     assert_eq!(
         under_the_stamp("stamp\nnote\n\nbrief\n\nmore", &long),
         format!("stamp\nnote\n⟨{long}⟩\n\nbrief\n\nmore")
+    );
+}
+
+// ----- a branch that is there already (#10313) --------------------------------------------
+
+#[test]
+fn a_worktrees_word_takes_a_branch_after_an_at_and_no_other_word_does() {
+    let on = |workspace: Option<&str>, repo: Option<&str>, branch: &str| {
+        Ok(Some(Where::WorktreeOn {
+            workspace: workspace.map(str::to_owned),
+            repo: repo.map(str::to_owned),
+            branch: branch.to_owned(),
+        }))
+    };
+    assert_eq!(
+        asked(Some("worktree@fix/login")),
+        on(None, None, "fix/login")
+    );
+    assert_eq!(
+        asked(Some("worktree:api@v1@2")),
+        on(None, Some("api"), "v1@2")
+    );
+    assert_eq!(
+        asked(Some("workspace:beta:worktree@fix")),
+        on(Some("beta"), None, "fix")
+    );
+    assert_eq!(
+        asked(Some("workspace:beta:worktree:api@fix")),
+        on(Some("beta"), Some("api"), "fix")
+    );
+    for word in ["here@fix", "beta@fix"] {
+        assert_eq!(asked(Some(word)), Err(Refused::Word(word.to_owned())));
+    }
+    assert_eq!(
+        asked(Some("workspace:beta@fix")),
+        Err(Refused::WorkspaceName("beta@fix".to_owned()))
+    );
+}
+
+#[test]
+fn what_git_would_not_take_as_a_branch_is_refused_before_anything_is_looked_up() {
+    for branch in ["", "-f", "@{-1}", "a..b", "a b", "a:b", "main~1", "x.lock"] {
+        assert_eq!(
+            asked(Some(&format!("worktree@{branch}"))),
+            Err(Refused::BranchName(branch.to_owned())),
+            "{branch}"
+        );
+    }
+}
+
+#[test]
+fn a_named_branch_is_looked_for_in_the_clone_a_new_one_would_be_cut_from() {
+    let (_dir, root) = project();
+    let api = clone_in(&root, "alpha", "api");
+    clone_in(&root, "beta", "web");
+    let on = |workspace: Option<&str>| Where::WorktreeOn {
+        workspace: workspace.map(str::to_owned),
+        repo: None,
+        branch: "fix".to_owned(),
+    };
+
+    let Ok(Ground::Worktree(here)) = ground(&root, Some(on(None)), None, Some(&api)) else {
+        panic!("a worktree of this chat's repo");
+    };
+    assert_eq!(
+        (here.repo.as_str(), here.on.as_deref()),
+        ("api", Some("fix"))
+    );
+    let Ok(Ground::Worktree(there)) = ground(&root, Some(on(Some("beta"))), None, Some(&api))
+    else {
+        panic!("a worktree of that workspace's repo");
+    };
+    assert_eq!(
+        (
+            there.workspace.as_str(),
+            there.repo.as_str(),
+            there.on.as_deref()
+        ),
+        ("beta", "web", Some("fix"))
     );
 }

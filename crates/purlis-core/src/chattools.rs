@@ -1036,8 +1036,10 @@ pub static TOOLS: [Tool; 33] = [
                                         its one clone, and `worktree:<repo>` names which \
                                         clone where it holds several. \
                                         `workspace:<name>:worktree` (or `...:worktree:<repo>`) \
-                                        is a new branch of its own in that other workspace. A \
-                                        sandboxed chat \
+                                        is a new branch of its own in that other workspace. \
+                                        `@<branch>` after any of these stands it on a branch \
+                                        the remote has already, such as an open pull \
+                                        request's (`worktree@fix-login`). A sandboxed chat \
                                         commits there with `purlis worktree commit`. `here` is \
                                         this chat's folder. Left out, it is the persona's own \
                                         default, else this chat's folder.",

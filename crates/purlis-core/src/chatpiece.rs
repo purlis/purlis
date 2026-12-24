@@ -37,6 +37,48 @@ pub enum Naming {
     After(Option<String>),
 }
 
+/// Where the branch a [`Cut`]'s folder stands on came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchWas {
+    /// purlis made it for the folder.
+    Cut,
+    /// On the remote already (#10313): the cut made the clone's own copy of it.
+    OnTheRemote,
+    /// On the remote and in the clone already.
+    InTheClone,
+}
+
+impl BranchWas {
+    /// Whether the branch was there before the task, which named it.
+    pub fn there_before(self) -> bool {
+        self != Self::Cut
+    }
+
+    /// Whether taking the cut back takes the clone's branch with it: only one the cut made.
+    fn goes_back(self) -> bool {
+        self != Self::InTheClone
+    }
+
+    /// Whether nothing of the branch `branch` that the cut made is left, its folder `removed`.
+    /// The clone's copy of the remote's is not merged into its base, so git's safe delete keeps
+    /// it: it goes here, where it still is the remote's commit.
+    fn went(
+        self,
+        plane: &Path,
+        ws: &str,
+        repo: &str,
+        branch: &str,
+        removed: &worktree::Removed,
+    ) -> bool {
+        removed.branch_deleted
+            || match self {
+                Self::Cut => false,
+                Self::OnTheRemote => worktree::drop_the_remotes_copy(plane, ws, repo, branch),
+                Self::InTheClone => true,
+            }
+    }
+}
+
 /// A branch charter cut for a chat: where it is, and what git calls it.
 #[derive(Debug, Clone)]
 pub struct Cut {
@@ -50,6 +92,8 @@ pub struct Cut {
     /// What the cut found to say: a dirty clone whose changes stay behind, or a layer that did
     /// not land. Each has the CLI's sentence and the window's.
     pub notes: Vec<Note>,
+    /// Where the branch came from.
+    pub was: BranchWas,
 }
 
 /// The workspace and repo whose clone `cwd` is, or `None` when it is not one.
@@ -200,12 +244,35 @@ pub fn cut_based(
         ws,
         repo,
         piece,
+        BranchWas::Cut,
         worktree::add_based(plane, ws, repo, piece, None, base, Some(vet)).map(|(added, up)| {
             fresh = Some(up);
             added
         }),
     )?;
     Ok((cut, fresh.unwrap_or_default()))
+}
+
+/// A worktree on the remote's branch `on` (its remote and its name), which is there already
+/// ([`worktree::add_on`], #10313), under the same lock as every other cut.
+pub fn cut_on(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    on: (&str, &str),
+    base: &str,
+    vet: worktree::Vet<'_>,
+) -> Result<Cut, Refusal> {
+    let lock = clone_lock(plane, ws, repo);
+    let _one_at_a_time = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let was = if worktree::has_branch(plane, ws, repo, on.1)? {
+        BranchWas::InTheClone
+    } else {
+        BranchWas::OnTheRemote
+    };
+    let added = worktree::add_on(plane, ws, repo, piece, on, base, vet);
+    taken_back_unless_recorded(plane, ws, repo, piece, was, added)
 }
 
 fn cut_as(
@@ -221,17 +288,19 @@ fn cut_as(
         ws,
         repo,
         piece,
+        BranchWas::Cut,
         worktree::add_vetted(plane, ws, repo, piece, None, from, vet),
     )
 }
 
 /// What git's cut became: the [`Cut`], or the refusal, with a cut whose base could not be
-/// recorded taken back.
+/// recorded taken back, its branch with it unless the clone had that before (`was`).
 fn taken_back_unless_recorded(
     plane: &Path,
     ws: &str,
     repo: &str,
     piece: &str,
+    was: BranchWas,
     added: Result<worktree::Added, Refusal>,
 ) -> Result<Cut, Refusal> {
     match added {
@@ -245,13 +314,15 @@ fn taken_back_unless_recorded(
             branch: added.branch,
             base: added.base,
             notes: added.warnings,
+            was,
         }),
         // git made the folder and the branch, and only the record of where it came from is
         // missing (GL-1 review S1). Nothing has used it, so it goes back rather than being
         // left for the operator to find; the refusal still says what happened.
         Err(Refusal::BaseNotRecorded { branch, why } | Refusal::BranchNotNoted { branch, why }) => {
-            let kept = match worktree::remove(plane, ws, repo, piece, false, true) {
-                Ok(removed) if removed.branch_deleted => None,
+            let goes = was.goes_back();
+            let kept = match worktree::remove(plane, ws, repo, piece, false, goes) {
+                Ok(removed) if was.went(plane, ws, repo, &branch, &removed) => None,
                 Ok(_) => Some("git kept the branch".to_string()),
                 Err(refusal) => Some(refusal.in_window()),
             };
@@ -298,7 +369,7 @@ pub fn claim(plane: &Path, cut: &Cut, who: &Who, now: Timestamp) -> Option<PathB
 /// What taking a cut back did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Undone {
-    /// The folder and the branch are both gone.
+    /// The folder and the branch are both gone; a branch that was there before the cut stays.
     Gone,
     /// The folder is gone and git kept the branch: something landed on it after all.
     BranchKept,
@@ -316,7 +387,7 @@ pub enum Undone {
 /// read in time is asked about once more: a busy disk is no reason to leave it behind.
 pub fn undo(plane: &Path, cut: &Cut) -> Result<Undone, Refusal> {
     let (ws, repo, piece) = (&cut.workspace, &cut.repo, &cut.piece);
-    let remove = || worktree::remove(plane, ws, repo, piece, false, true);
+    let remove = || worktree::remove(plane, ws, repo, piece, false, cut.was.goes_back());
     let removed = match remove() {
         Err(Refusal::DirtUnknown { .. }) => remove(),
         first => first,
@@ -329,7 +400,7 @@ pub fn undo(plane: &Path, cut: &Cut) -> Result<Undone, Refusal> {
         }
         other => other,
     }?;
-    Ok(if removed.branch_deleted {
+    Ok(if cut.was.went(plane, ws, repo, &cut.branch, &removed) {
         Undone::Gone
     } else {
         Undone::BranchKept
