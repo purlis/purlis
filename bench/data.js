@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798074595585,
+  "lastUpdate": 1798079021807,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85218,6 +85218,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4611235,
             "unit": "ms",
             "extra": "median of 5 runs: 100.019, 101.396, 101.461, 101.484, 102.572 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "031ba59fa76b1e09a6433c18d34279ef2c1d2920",
+          "message": "Every vault write comes only from a window showing the project (#10329) (#10335)\n\n* A new secret is added only from a window showing the project (#10322)\n\nvault_secret_add, which a Settings secret field's New secret… and the Vaults view\nwrite through, now asks written_from first, and the window-check scan lists it\namong the checked writes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAHV55BFXFZCJKP15ZX1WZY7\nPurlis-Persona: steward\n\n* Every vault write comes only from a window showing the project (#10329)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAJDB18K38G40Y285BE8CCXZ\nPurlis-Persona: steward\n\n* Regenerate the bindings for the window-checked vault writes (#10329)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAJDB18K38G40Y285BE8CCXZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T01:38:31Z",
+          "tree_id": "556f2587ce26a345bdbda869167a11ce33c4267e",
+          "url": "https://github.com/purlis/purlis/commit/031ba59fa76b1e09a6433c18d34279ef2c1d2920"
+        },
+        "date": 1798079006267,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.573593,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.563, 0.572, 0.574, 0.581, 0.586 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.244515999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.203, 16.241, 16.245, 16.399, 16.526 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.69625500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.754, 101.222, 101.696, 101.973, 102.153 ms"
           }
         ]
       }
