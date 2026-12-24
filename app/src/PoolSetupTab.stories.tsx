@@ -280,9 +280,12 @@ export const ThePoolWasRefused: Story = {
   },
 };
 
+// By the keyboard: a click leaves its hover on the button, which WebKit draws on some runs only.
 const fold = async (canvasElement: HTMLElement, name: string) => {
-  const canvas = within(canvasElement);
-  await userEvent.click(await canvas.findByRole("button", { name }));
+  const button = await within(canvasElement).findByRole("button", { name });
+  button.focus();
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(button).toHaveAttribute("aria-expanded", "true"));
 };
 
 /** Options open: the image, and every limit with what purlis recommends. */
