@@ -146,6 +146,74 @@ fn a_tip_one_commit_ahead_of_an_older_main_is_rebased_onto_main_moved_since_and_
     assert_eq!(out(&w.forge, &["rev-parse", "p1^"]), main);
 }
 
+/// A pull request's branch `p1`, pushed, in a clone cut as a runner's is for a chat on it
+/// (#10313): the branch's tip alone, no remote-tracking branch, and no record of its base. The
+/// forge's `main` has moved on since. Answers the folder and `main`'s commit.
+fn a_pull_requests_branch_on_a_runner(w: &World) -> (std::path::PathBuf, String) {
+    for n in 0..3 {
+        w.they_commit(&format!("history-{n}.txt"), "history\n");
+    }
+    let (code, cut) = add(w, "p1", None);
+    assert_eq!(code, 0, "{cut}");
+    let piece = w.piece("p1");
+    commit_in(&piece, "mine.txt", "mine\n");
+    let (code, said) = push(w, "p1");
+    assert_eq!(code, 0, "{said}");
+    cut_to(w, &out(&piece, &["rev-parse", "HEAD"]));
+    git(&w.clone, &["update-ref", "-d", "refs/remotes/origin/p1"]);
+    git(&w.clone, &["config", "--unset", "branch.p1.charterBase"]);
+    w.they_commit("newer.txt", "newer\n");
+    assert_eq!(
+        out(&w.clone, &["for-each-ref", "refs/remotes"]),
+        "",
+        "the clone starts with no branch of the remote's"
+    );
+    (piece, forge_has(w, "main"))
+}
+
+#[test]
+fn a_fetch_alone_in_a_tip_with_no_recorded_base_brings_the_remotes_default_and_says_so() {
+    purlis_core::unsteered!();
+    let w = world();
+    let (piece, main) = a_pull_requests_branch_on_a_runner(&w);
+
+    let (code, said) = update(&w, "p1", &UpdateStep::FetchOnly, &Reach::default());
+
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(out(&piece, &["rev-parse", "origin/main"]), main);
+    assert_eq!(
+        out(&piece, &["rev-parse", "origin/p1"]),
+        forge_has(&w, "p1")
+    );
+    for fetched in ["origin/main", "origin/p1"] {
+        assert!(said.contains(fetched), "{said}");
+    }
+}
+
+#[test]
+fn a_tip_alone_merges_the_remotes_main_named_as_the_remotes_and_pushes_without_force() {
+    purlis_core::unsteered!();
+    let w = world();
+    let (piece, main) = a_pull_requests_branch_on_a_runner(&w);
+    let before = forge_has(&w, "p1");
+    let merge = UpdateStep::Merge {
+        base: Some("origin/main".to_owned()),
+        take_base_baselines: false,
+    };
+
+    let (code, said) = update(&w, "p1", &merge, &Reach::default());
+
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(
+        out(&piece, &["log", "-1", "--format=%P"]),
+        format!("{before} {main}"),
+        "the branch as it was pushed, and main, are the merge's two parents"
+    );
+    let (code, said) = push(&w, "p1");
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(forge_has(&w, "p1"), out(&piece, &["rev-parse", "HEAD"]));
+}
+
 /// A value purlis's scan refuses, spelled so this file holds none.
 fn a_token() -> String {
     format!("ghp_{}", "aB3dE5gH7".repeat(4))

@@ -15,12 +15,13 @@ use crate::worktree::{self, git};
 
 /// **The workspace and branch folder `cwd` is in**, in the project at `root`, as a runner is
 /// told of it: none where `cwd` is in no branch folder, or the folder is on no branch. The
-/// commit name and email are the ones git would commit there with, and `origin` the clone's
-/// own, as an https address with no sign-in in it.
+/// commit name and email are the ones git would commit there with, `origin` the clone's own, as
+/// an https address with no sign-in in it, and `base` the one recorded for the branch.
 pub fn branch_folder_of(root: &Path, cwd: &Path) -> Option<(String, BranchFolder)> {
     let at = worktree::locate(root, cwd)?;
     let tree = worktree::path_for(root, &at.workspace, &at.repo, &at.piece).ok()?;
     let branch = super::current_branch(&tree)?;
+    let base = worktree::recorded_base(&tree, &branch);
     let config = |key: &str| {
         let ran = run(&tree, &["config", "--get", key]).ok()?;
         ran.ok()
@@ -36,14 +37,15 @@ pub fn branch_folder_of(root: &Path, cwd: &Path) -> Option<(String, BranchFolder
             name: config("user.name"),
             email: config("user.email"),
             origin: config("remote.origin.url").and_then(|url| https_with_no_sign_in(&url)),
+            base,
         },
     ))
 }
 
 /// **The branch folder `folder` of `workspace`, on this runner**: its branch, which the
 /// desktop sent, checked out in the same place in this project's clone, with the person's
-/// commit name and email and the clone's `origin` kept in the clone. A folder already there is
-/// left as it is, with the work in it.
+/// commit name and email, the clone's `origin` and the branch's base kept in the clone. A folder
+/// already there is left as it is, with the work in it.
 pub fn stand(root: &Path, workspace: &str, folder: &BranchFolder) -> Result<PathBuf, String> {
     let (repo, piece) = (folder.repo.as_str(), folder.piece.as_str());
     let path = worktree::path_for(root, workspace, repo, piece).map_err(|why| why.in_window())?;
@@ -68,8 +70,28 @@ pub fn stand(root: &Path, workspace: &str, folder: &BranchFolder) -> Result<Path
                 let how = if has { "set-url" } else { "add" };
                 keep(&clone, &["remote", how, "origin", &origin])?;
             }
+            // A base recorded here already is the one the chat moved its branch onto since.
+            if let Some(base) = folder.base.as_deref()
+                && worktree::recorded_base_of(&clone, &folder.branch)
+                    == worktree::RecordedBase::None
+                && let Err(why) = worktree::record_base(&clone, &folder.branch, base)
+            {
+                tracing::warn!("purlis: {why}");
+            }
             if std::fs::symlink_metadata(&path).is_ok() {
                 return its_own(root, workspace, folder, &path);
+            }
+            // An earlier task's folder may hold work nothing has fetched, so it is left as it is.
+            if let Some(tree) = worktree::fresh::checked_out_in(&clone, &folder.branch)
+                .map_err(|why| why.in_window())?
+            {
+                return Err(format!(
+                    "an earlier task's folder on the runner, {}, still has the branch {} checked \
+                     out, and git checks a branch out in one folder at a time, so no chat was \
+                     started. Start it on this computer instead",
+                    tree.display(),
+                    folder.branch
+                ));
             }
             worktree::readd(
                 root,
