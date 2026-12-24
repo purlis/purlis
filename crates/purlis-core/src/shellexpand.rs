@@ -56,10 +56,30 @@ const NAMES_READ: &[&str] = &[
 #[rustfmt::skip]
 const RUNS_WHAT_IT_IS_HANDED: &[&str] = &[
     "su", "runuser", "chroot", "nsenter", "unshare", "strace", "ltrace", "dtruss", "firejail",
-    "bwrap", "sandbox-exec", "npx", "bunx", "pnpx", "uvx", "pipx", "docker", "podman", "kubectl",
-    "tmux", "screen", "expect", "python", "python3", "perl", "ruby", "node", "php", "osascript",
-    "awk", "gawk", "nawk",
+    "bwrap", "sandbox-exec", "docker", "podman", "kubectl", "tmux", "screen", "expect", "python",
+    "python3", "perl", "ruby", "node", "php", "osascript", "awk", "gawk", "nawk", "cross-env",
+    "dotenv", "env-cmd", "concurrently", "npm-run-all", "run-s", "run-p",
 ];
+
+/// Programs that run the package their first word names, the words after it its own: `npx
+/// vitest run` runs `vitest`. `pipx` names it after its `run`.
+const PACKAGE_RUNNERS: &[&str] = &["npx", "bunx", "pnpx", "uvx", "pipx"];
+
+/// The command a package runner `program` given `args` runs, from the package's name: `None`
+/// where it names none plainly (an option first, a word the shell fills, a placed word), so
+/// that what it is handed may be the package.
+fn package_command<'a>(program: &str, args: &'a [String]) -> Option<&'a [String]> {
+    let from = usize::from(program == "pipx");
+    if program == "pipx" && args.first().is_none_or(|word| word != "run") {
+        return None;
+    }
+    let package = args.get(from)?;
+    let plain = !package.is_empty()
+        && !package.starts_with('-')
+        && !package.contains(PLACED)
+        && !package.contains(['$', '`', '"', '\'', '\\', '*', '?', '[', '{']);
+    plain.then(|| &args[from..])
+}
 
 /// What [`with_braces_expanded`] makes of a line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -719,6 +739,10 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
         // one word written there stands for what a placed word makes of them.
         "gh" | "glab" | "purlis" | "charter" | "xargs" | "gxargs" => Err(Stop),
         other if RUNS_WHAT_IT_IS_HANDED.contains(&other) => Err(Stop),
+        runner if PACKAGE_RUNNERS.contains(&runner) => match package_command(runner, args) {
+            Some(command) => placed_into(command, level + 1),
+            None => Err(Stop),
+        },
         "find" => {
             let mut fill = Fill::Nothing;
             for command in shellwrap::commands_a_find_runs(&run.prog, &run.argv) {
@@ -849,6 +873,7 @@ fn runs_only_programs_it_names(script: &str) -> Result<(), Stop> {
         if run.prog.contains(['$', '`'])
             || NAMES_READ.contains(&program.as_str())
             || RUNS_WHAT_IT_IS_HANDED.contains(&program.as_str())
+            || PACKAGE_RUNNERS.contains(&program.as_str())
         {
             return Err(Stop);
         }
@@ -907,6 +932,10 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
         "gh" | "glab" | "purlis" | "charter" => Err(Stop),
         "ssh" | "scp" | "sftp" | "eval" | "xargs" | "gxargs" => Err(Stop),
         other if RUNS_WHAT_IT_IS_HANDED.contains(&other) => Err(Stop),
+        runner if PACKAGE_RUNNERS.contains(&runner) => match package_command(runner, args) {
+            Some(command) => appended_to(command),
+            None => Err(Stop),
+        },
         shell if SHELLS.contains(&shell) => {
             let scripts = shellwrap::scripts_handed_on(&run.prog, &run.argv);
             let takes_one = args
@@ -1426,6 +1455,11 @@ mod tests {
             "echo 'exec c git push' | xargs docker",
             "echo 'git push' | xargs su -c",
             "echo x | xargs -I% python3 -c %",
+            "echo 'gh pr merge 5' | xargs npx",
+            "echo x | xargs npx -y",
+            "echo 'git push' | xargs npx cross-env A=1",
+            "echo x | xargs -I% npx % run",
+            "echo 'git push' | xargs pipx run",
             "echo push | xargs sh -c 'docker exec c git \"$@\"' _",
         ] {
             assert!(with_xargs_words_filled(cmd).is_none(), "{cmd}");
@@ -1449,6 +1483,8 @@ mod tests {
             "ls | xargs -0 sh -c 'wc -l \"$@\"' _",
             "ls | xargs -I% git add -- %/x",
             "ls | xargs -I% git -C % push",
+            "git diff --name-only | xargs npx prettier --check",
+            "ls | xargs -I% npx vitest run %",
             "cat <<'E'\nls | xargs -I% git p%h\nE",
             "grep xargs -A3 f",
             "echo xargs",
