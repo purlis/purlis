@@ -14,14 +14,20 @@ import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolNamedBy } from "../bindings";
+import type { KeptKind } from "../pools";
 import { expectFocusInSight, pictureNow, untilFocused } from "../stories.testkit";
 import { RemovePool } from "./pools";
 
 /** Pool builds's question, until it is answered. */
-function Asking() {
+function Asking({ kind }: { kind?: KeptKind }) {
   const [open, setOpen] = useState(true);
   return open ? (
-    <RemovePool name="builds" onRemove={() => setOpen(false)} onCancel={() => setOpen(false)} />
+    <RemovePool
+      name="builds"
+      kind={kind}
+      onRemove={() => setOpen(false)}
+      onCancel={() => setOpen(false)}
+    />
   ) : null;
 }
 
@@ -116,6 +122,25 @@ export const NothingNamesIt: Story = {
     );
     await expect(within(alert).queryByText(/go back to this machine/)).toBeNull();
     await expect(within(alert).queryByRole("list")).toBeNull();
+    await walked(alert, userEvent);
+    await pictureNow();
+    await dismissed(userEvent);
+  },
+};
+
+/** **A machine that runs chats without Docker** (#10266): its chats stop, and its files stay. */
+export const AMachineWithoutDocker: Story = {
+  args: { kind: "native" },
+  play: async ({ userEvent }) => {
+    const page = within(document.body);
+    const alert = await page.findByRole("alertdialog", { name: "Remove pool builds?" });
+    // The dialog fades in, so its words are there before they can be seen.
+    await waitFor(() =>
+      expect(within(alert).getByText(/Files chats left there stay/)).toBeVisible(),
+    );
+    await waitFor(() =>
+      expect(within(alert).getByRole("button", { name: "Remove pool" })).toBeEnabled(),
+    );
     await walked(alert, userEvent);
     await pictureNow();
     await dismissed(userEvent);

@@ -334,6 +334,7 @@ mod tests {
             repo: "svc".to_owned(),
             piece: "talk-01".to_owned(),
             branch: Some("task/talk-01".to_owned()),
+            there_before: false,
             removed: None,
             kept: Vec::new(),
         });

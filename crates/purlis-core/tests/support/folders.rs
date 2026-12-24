@@ -46,6 +46,7 @@ pub fn task_folder(f: &Fixture, task: &str, ended: bool) -> Cut {
         repo: f.repo.clone(),
         piece: None,
         from_default: false,
+        on: None,
     };
     let cut = dispatchplace::cut(&f.plane, &repo, task, &id, &Isolated::default()).expect("cut");
     task_record(f, id, &cut.repo, &cut.piece, &cut.branch, task, ended);
@@ -97,6 +98,7 @@ pub fn task_record(
                     repo: repo.to_owned(),
                     piece: piece.to_owned(),
                     branch: Some(branch.to_owned()),
+                    there_before: false,
                     removed: None,
                     kept: Vec::new(),
                 }),

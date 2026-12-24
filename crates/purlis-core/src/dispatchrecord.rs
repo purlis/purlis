@@ -259,6 +259,10 @@ pub struct Worktree {
     pub piece: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// Whether the branch was on the remote before the task, which named it (#10313): purlis
+    /// made its folder and not the branch, so it neither merges nor deletes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub there_before: bool,
     /// Set once purlis has taken the worktree away, and how. Absent while it is kept, and for
     /// one removed by other means, which the folder's absence says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2345,6 +2349,7 @@ fn capped(record: &Record) -> Record {
                 repo: name(&tree.repo),
                 piece: name(&tree.piece),
                 branch: tree.branch.as_deref().map(name),
+                there_before: tree.there_before,
                 removed: tree.removed.clone(),
                 kept: tree.kept.clone(),
             }),

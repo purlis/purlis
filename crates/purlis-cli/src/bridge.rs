@@ -20,6 +20,9 @@
 //! key. `purlis bridge --pair --key-made-at-start <file>` then pairs with it, and the desktop
 //! accepts the runner only when its answer is the vouched key. Pairing and making the key are
 //! the bridge's only acts that are not a pipe.
+//!
+//! `purlis bridge --pair --or-again` pairs a native SSH host (#10266): a machine the person keeps,
+//! so its own desktop may pair it again.
 
 use std::io::{BufRead, Read, Write};
 use std::time::{Duration, Instant};
@@ -34,6 +37,8 @@ pub enum Asked {
     /// Pair the runner, with a new key, or with the key its pod made as it started.
     Pair {
         key_made_at_start: Option<std::path::PathBuf>,
+        /// A native SSH host, which its own desktop may pair again.
+        or_again: bool,
     },
     /// Make a cluster runner's link key as its pod starts (#2056), with its home on its pod's
     /// volume (#2057).
@@ -88,7 +93,11 @@ pub fn run(asked: Asked) -> Result<u8, String> {
     let config = purlis_core::machine::config_root()
         .ok_or("there is no home folder, so this runner keeps no link key")?;
     let folder = purlis_core::machine::charterd(&config);
-    if let Asked::Pair { key_made_at_start } = &asked {
+    if let Asked::Pair {
+        key_made_at_start,
+        or_again,
+    } = &asked
+    {
         let mut line = String::new();
         std::io::stdin()
             .lock()
@@ -100,6 +109,7 @@ pub fn run(asked: Asked) -> Result<u8, String> {
             Some(handoff) => {
                 purlis_core::runnerlink::pair_with_key_made_at_start(&config, &desktop, handoff)?
             }
+            None if *or_again => purlis_core::runnerlink::pair_or_again(&config, &desktop)?,
             None => purlis_core::runnerlink::pair(&config, &desktop)?,
         };
         let mut out = std::io::stdout().lock();

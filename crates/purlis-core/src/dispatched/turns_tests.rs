@@ -765,6 +765,63 @@ fn at_level_3_a_reply_that_ran_over_with_no_backslash_is_kept_and_cut() {
 }
 
 #[test]
+fn at_level_3_a_reply_cut_inside_a_long_spelling_of_a_value_is_withheld() {
+    use crate::acp::Event;
+    // A value that starts before the cut, spelled in so many bytes that what is gathered ends
+    // inside it. Its length is given as the longest remembered.
+    let value = "spelled past the reach 6h1t";
+    crate::secrets::seen::remember(value);
+    let spellings: [fn(char) -> String; 2] = [
+        |one| format!("&#{:0>900};", u32::from(one)),
+        // Two encodings, one inside the other.
+        |one| format!("%26%23{:0>900}%3B", u32::from(one)),
+    ];
+    for spell in spellings {
+        let spelled: String = value.chars().map(spell).collect();
+        let start = ENTRY_MOST_BYTES - CUT_MARK.len() - 1000;
+        let text = format!("{}{spelled}", "a".repeat(start));
+        let longest = Some(value.len());
+        let mut turns = Turns::default();
+        turns.hears_as(7, RUN, 1, &Event::Text(text.clone()), knows(longest));
+        let ring = &turns.rings[&7];
+        assert!(ring.answer_ran_over, "the reply did not run over");
+        assert!(ring.answer.len() < text.len(), "the value was not parted");
+        assert!(
+            ring.answer.len() >= ENTRY_MOST_BYTES + reach(longest),
+            "the reply is withheld for its length as written alone"
+        );
+        let ended = Event::Said(Said::Turn(Turn::Ended));
+        turns.hears_as(7, RUN, 2, &ended, knows(longest));
+
+        let read = read_as_cut(&turns);
+        assert_eq!(read.entries[0].kind, Kind::Withheld);
+    }
+}
+
+#[test]
+fn at_level_3_a_reply_that_ran_over_with_links_in_it_is_kept_and_cut() {
+    use crate::acp::Event;
+    let mut turns = Turns::default();
+    for at in 1..20 {
+        let piece = "see https://example.com/a%20page?b=1&amp;c=2 for more ".repeat(80);
+        turns.hears_as(7, RUN, at, &Event::Text(piece), knows(None));
+    }
+    assert!(
+        turns.rings[&7].answer_ran_over,
+        "the reply did not run over"
+    );
+    let ended = Event::Said(Said::Turn(Turn::Ended));
+    turns.hears_as(7, RUN, 20, &ended, knows(None));
+
+    let read = read_as_cut(&turns);
+    let Kind::Answered { text } = &read.entries[0].kind else {
+        panic!("{:?}", read.entries[0].kind);
+    };
+    assert!(text.starts_with("see https://example.com/a%20page"));
+    assert!(text.ends_with(CUT_MARK));
+}
+
+#[test]
 fn at_level_3_a_reply_parted_by_the_next_turn_beginning_is_withheld() {
     use crate::acp::Event;
     // A second prompt begins a turn before the first one's reply ended: the rest of that reply
@@ -1218,6 +1275,127 @@ fn at_level_3_a_value_that_runs_into_the_final_message_from_the_text_before_is_w
     turns.hears(7, RUN, 3, &whole(Event::Text(format!("{tail}, as asked."))));
     turns.hears(7, RUN, 4, &whole(Event::Said(Said::Turn(Turn::Ended))));
     assert_eq!(kinds(&turns), [ran("Read a file"), Kind::Withheld]);
+}
+
+#[test]
+fn at_level_3_a_long_spelling_of_a_value_that_runs_into_the_final_message_is_withheld() {
+    use crate::acp::Event;
+    let value = "spelled before a tool call 8r3d";
+    crate::secrets::seen::remember(value);
+    let (head, tail) = value.split_at(12);
+    let spelled: String = head
+        .chars()
+        .map(|one| format!("&#{:0>900};", u32::from(one)))
+        .collect();
+    let knows = knows(Some(value.len()));
+    assert!(spelled.len() > reach(knows.longest), "it is within reach");
+    let mut turns = Turns::default();
+    turns.hears_as(7, RUN, 1, &Event::Text(format!("It is {spelled}")), knows);
+    turns.hears_as(7, RUN, 2, &a_tool_call("Read a file"), knows);
+    turns.hears_as(7, RUN, 3, &Event::Text(format!("{tail}, as asked.")), knows);
+    let ended = Event::Said(Said::Turn(Turn::Ended));
+    turns.hears_as(7, RUN, 4, &ended, knows);
+    assert_eq!(kinds(&turns), [ran("Read a file"), Kind::Withheld]);
+}
+
+#[test]
+fn the_text_before_a_message_is_cut_to_what_reaches_it() {
+    let mut before = "a".repeat(GATHER_MOST);
+    assert!(keep_what_reaches(&mut before, Some(20)));
+    assert_eq!(before.len(), reach(Some(20)));
+}
+
+#[test]
+fn the_text_before_a_message_is_cut_to_what_reaches_it_as_the_masks_read_it() {
+    for one in ["a\u{200B}", "a\r\n", "a\u{3000}"] {
+        let mut before = one.repeat(GATHER_MOST / one.len() / 2);
+        let all = before.len();
+        assert!(keep_what_reaches(&mut before, Some(20)));
+        assert!(before.len() < all, "it was not cut: {one:?}");
+        let read = before.replace("\r\n", "\n").replace('\u{200B}', "");
+        assert!(read.chars().count() >= reach(Some(20)), "{one:?}");
+    }
+}
+
+/// A made-up key's first and last line, built in halves so no scanner takes this file for a key,
+/// and a line of its body.
+fn a_keys_lines() -> [String; 3] {
+    let edge = |which: &str| ["-----", which, " PRIVATE", " KEY-----"].concat();
+    let line = "TWFkZSB1cCBrZXkgYm9keSBsaW5l\n";
+    [edge("BEGIN"), edge("END"), line.to_owned()]
+}
+
+/// What is kept of a turn that says `before`, calls a tool, and ends on `message`.
+fn kept_of(before: String, message: String) -> Vec<Kind> {
+    use crate::acp::Event;
+    let mut turns = Turns::default();
+    turns.hears_as(7, RUN, 1, &Event::Text(before), knows(None));
+    turns.hears_as(7, RUN, 2, &a_tool_call("Read a file"), knows(None));
+    turns.hears_as(7, RUN, 3, &Event::Text(message), knows(None));
+    let ended = Event::Said(Said::Turn(Turn::Ended));
+    turns.hears_as(7, RUN, 4, &ended, knows(None));
+    let read = read_as_cut(&turns);
+    read.entries.into_iter().map(|entry| entry.kind).collect()
+}
+
+#[test]
+fn at_level_3_a_message_that_goes_on_with_a_key_begun_far_before_it_is_withheld() {
+    let [begin, _, line] = a_keys_lines();
+    let before = format!("{begin}\n{}", line.repeat(2 * SHAPE_REACH / line.len()));
+    assert!(before.len() - begin.len() > SHAPE_REACH, "it is in reach");
+    assert_eq!(
+        kept_of(before, line.repeat(3)),
+        [ran("Read a file"), Kind::Withheld]
+    );
+}
+
+#[test]
+fn at_level_3_a_message_after_a_whole_key_or_one_that_ends_it_is_kept() {
+    let [begin, end, line] = a_keys_lines();
+    let open = format!("{begin}\n{}", line.repeat(2 * SHAPE_REACH / line.len()));
+    assert_eq!(
+        kept_of(format!("{open}{end}\n"), "It is done.".to_owned()),
+        [ran("Read a file"), answered("It is done.")]
+    );
+    assert_eq!(
+        kept_of(open, format!("{line}{end}\nIt is done.")),
+        [ran("Read a file"), answered("***\n***\nIt is done.")]
+    );
+}
+
+#[test]
+fn the_text_before_a_message_does_not_reach_where_a_value_is_longer_than_is_gathered() {
+    let mut before = "a short text".to_owned();
+    assert!(keep_what_reaches(&mut before, Some(20)));
+    assert!(!keep_what_reaches(&mut before, Some(GATHER_MOST)));
+    assert!(!keep_what_reaches(&mut before, Some(usize::MAX)));
+}
+
+#[test]
+fn the_text_before_a_message_that_was_cut_and_reads_shorter_than_the_reach_does_not_reach() {
+    // 1024 bytes to a character, so all that is gathered reads as 64 of them.
+    let one = format!("&#{:0>1021};", u32::from('A'));
+    let mut cut = one.repeat(GATHER_MOST / one.len());
+    assert_eq!(cut.len(), GATHER_MOST);
+    assert!(!keep_what_reaches(&mut cut, None));
+    // One that was not cut is all there is, however short.
+    let mut whole = one.repeat(GATHER_MOST / one.len() - 1);
+    let all = whole.clone();
+    assert!(keep_what_reaches(&mut whole, None));
+    assert!(whole == all, "it was cut");
+}
+
+#[test]
+fn the_text_before_a_message_that_cannot_be_counted_is_kept_whole_and_does_not_reach_once_cut() {
+    for backslash in ["\\", "%5C"] {
+        let mut whole = format!("{backslash}{}", "a".repeat(8 * SHAPE_REACH));
+        let all = whole.clone();
+        assert!(keep_what_reaches(&mut whole, None));
+        assert!(whole == all, "it was cut: {backslash}");
+        let mut cut = format!("{backslash}{}", "a".repeat(GATHER_MOST - backslash.len()));
+        assert_eq!(cut.len(), GATHER_MOST);
+        assert!(!keep_what_reaches(&mut cut, None), "{backslash}");
+    }
 }
 
 #[test]

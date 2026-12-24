@@ -1128,8 +1128,9 @@ fn upstream_of(clone: &Path, branch: &str, remote: &str) -> String {
 }
 
 /// **What `base` names in the folder's clone** ([`worktree::fresh::named`]), and where a clone cut
-/// to its tips has no branch of that name (#10022, #10067), the remote's branch `base`, fetched
-/// into its remote-tracking branch and named as it (`origin/main`, #8365).
+/// to its tips has no branch of that name (#10022, #10067), the remote's branch it reads as
+/// ([`base_on_remote`]: `main` and `origin/main` alike, #10313), fetched into its remote-tracking
+/// branch and named as it (`origin/main`, #8365).
 fn named_or_fetched(
     piece: &Piece,
     here: &Here,
@@ -1143,12 +1144,12 @@ fn named_or_fetched(
     if !crate::repocmd::sync::shallow(&here.clone) {
         return Err(refused);
     }
-    let Some(remote) = remote_of(&here.clone, base) else {
+    let Some((remote, branch)) = base_on_remote(&here.clone, base) else {
         return Err(refused);
     };
-    crate::repocmd::sync::fetch_branches(piece.root, &here.clone, &remote, &[base], reach.hosts)
+    crate::repocmd::sync::fetch_branches(piece.root, &here.clone, &remote, &[&branch], reach.hosts)
         .map_err(|why| format!("{why}. Nothing was moved"))?;
-    worktree::fresh::named(&here.clone, &format!("{remote}/{base}")).map_err(|_| refused)
+    worktree::fresh::named(&here.clone, &format!("{remote}/{branch}")).map_err(|_| refused)
 }
 
 /// **The remote and the name there of the branch a base read as `named` follows** (#10067): the
@@ -2519,7 +2520,8 @@ fn a_step_not_planned(line: &[u8]) -> Option<String> {
 }
 
 /// `purlis worktree update --fetch-only` in a branch folder: the remote of its base and of its
-/// branch fetched, and nothing else moved.
+/// branch fetched, and nothing else moved. A clone cut to its tips fetches those branches alone,
+/// and the remote's default where no base is recorded, and says which came (#10313).
 fn fetched_piece(
     piece: &Piece,
     here: &Here,
@@ -2537,33 +2539,39 @@ fn fetched_piece(
         Some((_, branches)) => branches.push(branch),
         None => remotes.push((remote, vec![branch])),
     };
-    let named = recorded.as_deref().and_then(|base| {
-        let named = worktree::fresh::named(&here.clone, base).ok();
-        // A clone cut to its tips holds no branch but the folder's (#10022): its base is the
-        // remote's, fetched as its remote-tracking branch.
-        if named.is_none()
-            && crate::repocmd::sync::shallow(&here.clone)
-            && let Some(remote) = remote_of(&here.clone, base)
-        {
-            wants(remote, base.to_owned());
-        }
-        named
-    });
-    if let Some((remote, branch)) = named.and_then(|named| named_on_remote(&here.clone, &named)) {
+    if let Some((remote, branch)) = recorded
+        .as_deref()
+        .and_then(|base| base_on_remote(&here.clone, base))
+    {
         wants(remote, branch);
     }
     if !here.branch.is_empty()
         && let Some(remote) = remote_of(&here.clone, &here.branch)
     {
+        // With no base recorded, the default is what an update would name (#10313). A whole clone
+        // fetches every branch, so it is not asked.
+        if recorded.is_none() && crate::repocmd::sync::shallow(&here.clone) {
+            match worktree::fresh::asked_default(piece.root, &here.clone, &remote, reach.hosts) {
+                Ok(default) => wants(remote.clone(), default),
+                Err(why) => say(Say::Warn(
+                    format!(
+                        "{remote} did not say which branch is its default: {}",
+                        plain(&why)
+                    )
+                    .into(),
+                )),
+            }
+        }
         let branch = on_remote(&here.clone, &here.branch, &remote);
         wants(remote, branch);
     }
     if remotes.is_empty() {
         return Err(format!("{label} has no remote to fetch"));
     }
+    let mut came: Vec<String> = Vec::new();
     for (remote, branches) in &remotes {
         let branches: Vec<&str> = branches.iter().map(String::as_str).collect();
-        crate::repocmd::sync::fetch_branches(
+        let fetched = crate::repocmd::sync::fetch_branches(
             piece.root,
             &here.clone,
             remote,
@@ -2571,14 +2579,19 @@ fn fetched_piece(
             reach.hosts,
         )
         .map_err(|why| format!("{why}. Nothing was moved"))?;
+        match fetched {
+            None => came.push(remote.clone()),
+            Some(fetched) => came.extend(fetched.iter().map(|one| format!("{remote}/{one}"))),
+        }
     }
-    let remotes: Vec<String> = remotes.into_iter().map(|(remote, _)| remote).collect();
+    if came.is_empty() {
+        return Err(format!(
+            "the remote has none of the branches {label} reads, so nothing was fetched. Name what \
+             to bring it up to with `purlis worktree update --base <branch>`"
+        ));
+    }
     say(Say::Done(
-        format!(
-            "{label}: fetched {}. Nothing else moved",
-            remotes.join(", ")
-        )
-        .into(),
+        format!("{label}: fetched {}. Nothing else moved", came.join(", ")).into(),
     ));
     Ok(0)
 }

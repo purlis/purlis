@@ -69,13 +69,18 @@ pub async fn plain_file_vaults(
 }
 
 /// Moves plain-file vault `name` into the system keychain, or says why it was not moved.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows moves its vaults (#10336).
 #[tauri::command]
 #[specta::specta]
 pub async fn move_vault_to_keychain(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     name: String,
 ) -> Result<String, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let ctx = Ctx::new(&root, Env::from_process());

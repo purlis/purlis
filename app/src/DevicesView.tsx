@@ -37,7 +37,7 @@ import { Button } from "./ui/button/Button";
 import { Notice } from "./Notice";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
 import type { DevicesShown, PlaneId } from "./bindings";
-import { removePool } from "./pools";
+import { kindOfPool, removePool, usePools } from "./pools";
 import { RemovePool } from "./settings/pools";
 import { HeldRunnerNotice } from "./HeldRunnerNotice";
 import { KeptRunnerNotice } from "./KeptRunnerNotice";
@@ -267,6 +267,7 @@ export function DevicesView({ now = new Date(clockNow()) }: { now?: Date }) {
   const { read, asked, disk } = useDevices();
   // The pool a key-changed runner's row asks to remove, the one being removed, and what its
   // removal left (#3533). It asks first, with the Pools settings' own question.
+  const pools = usePools();
   const [asking, setAsking] = useState<string | undefined>();
   const [removing, setRemoving] = useState<string | undefined>();
   const [left, setLeft] = useState<{ pool: string; said: string } | undefined>();
@@ -366,6 +367,7 @@ export function DevicesView({ now = new Date(clockNow()) }: { now?: Date }) {
       {asking !== undefined && (
         <RemovePool
           name={asking}
+          kind={kindOfPool(pools, asking)}
           onCancel={() => setAsking(undefined)}
           onRemove={(discarding) => remove(asking, discarding)}
         />

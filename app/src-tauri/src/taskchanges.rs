@@ -896,7 +896,11 @@ pub(crate) fn sharing_before_asking(
         Some(dispatchplace::Where::Workspace(name)) => {
             dispatchplace::workspace_folder(held.root(), &name).ok()?.1
         }
-        Some(dispatchplace::Where::Worktree(_) | dispatchplace::Where::WorktreeThere { .. }) => {
+        Some(
+            dispatchplace::Where::Worktree(_)
+            | dispatchplace::Where::WorktreeThere { .. }
+            | dispatchplace::Where::WorktreeOn { .. },
+        ) => {
             return None;
         }
     };

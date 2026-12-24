@@ -304,8 +304,10 @@ fn set_to_merge_later(record: &Value) -> bool {
 /// The merge trains API's refusals read as "this request does not join the train now": 400,
 /// GitLab would not add it, and 404, a GitLab older than the API. `doc/api/merge_trains.md`
 /// documents only the 201 and 202 answers, so these two are purlis's reading, to be confirmed
-/// by the live nightly (FG-4). Any other refusal, a 401, 403 or 409, is an error.
-const GITLAB_TRAIN_REFUSED: [&str; 2] = ["(HTTP 400)", "(HTTP 404)"];
+/// by the live nightly (FG-4). Any other refusal, a 401, 403 or 409, is an error. Each is read
+/// as the status said last on its line, after GitLab's message (#10261), never one a message
+/// quotes, nor `glab`'s bare `HTTP 404`.
+const GITLAB_TRAIN_REFUSED: [u16; 2] = [400, 404];
 
 /// GitLab's pipeline `status` → charter's neutral vocabulary. Python's `gitlab._CI_MAP`, plus
 /// the two statuses GitLab added after it (GitLab 19.4 `doc/api/pipelines.md`, the `status`
@@ -378,12 +380,13 @@ fn no_such_group(answer: &Reply) -> bool {
 /// `glab` says last on its line after GitLab's message, `(HTTP 404)`. A `5xx` whose message
 /// quotes a `404` is a `5xx`. The bare `glab: HTTP 404` is none: `glab` says it of an answer
 /// that names no message, a proxy's page, and the reads that ask this take a refusal for less
-/// protection, so they fail on it.
+/// protection, so they fail on it. Only that last line is judged (#10261): an earlier line that
+/// quotes `(HTTP 404)` does not make a bare one GitLab's.
 fn refusal(answer: &Reply) -> Option<u16> {
     answer.status.or_else(|| {
-        answer
-            .refused_with()
-            .filter(|status| answer.err.contains(&format!("(HTTP {status})")))
+        (!answer.ok())
+            .then(|| super::cli::status_said_after_words(&answer.err))
+            .flatten()
     })
 }
 
@@ -2160,11 +2163,19 @@ impl GitLab {
                 Field::text("sha", head_sha),
             ],
         );
-        let asked = not_queued_when(
-            self.0.said(caller, &call),
-            &GITLAB_TRAIN_REFUSED,
-            &format!("adding !{} of {path} to its merge train", pr.number),
-        )?;
+        let asked = match self.0.said(caller, &call)? {
+            Err(why)
+                if super::cli::status_said_after_words(&why)
+                    .is_some_and(|status| GITLAB_TRAIN_REFUSED.contains(&status)) =>
+            {
+                AutoMerge::NotQueued(why)
+            }
+            said => not_queued_when(
+                Ok(said),
+                &[],
+                &format!("adding !{} of {path} to its merge train", pr.number),
+            )?,
+        };
         Ok(match asked {
             AutoMerge::Queued => AutoMerge::JoinedTrain,
             AutoMerge::NotQueued(why) => AutoMerge::NotQueued(format!(
