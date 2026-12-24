@@ -25,6 +25,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use purlis_same_user::PrivateDirectory;
+use purlis_session_protocol::session::{ProgramKind, RunSandbox};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -340,24 +341,36 @@ pub fn revoke_all(config_root: &Path) -> Result<(), String> {
     }
 }
 
-/// **A chat with no sandbox runs as the user this host's tokens are readable to**, so the host
-/// forgets every one of them before it starts such a chat, and refuses the start where it cannot.
-/// A start in the sandbox leaves them, and so does a machine that never held one.
-pub fn forgotten_unless_sandboxed(
+/// **A program with no sandbox that holds its files runs as the user this host's tokens are
+/// readable to**, so the host forgets every one of them before it starts one, and refuses the start
+/// where it cannot. Which program that is, is what the desktop marks the host by
+/// ([`crate::runnertaint::taints`]). Any other start leaves them, and so does a machine that never
+/// held one.
+pub fn forgotten_unless_held(
     config_root: Option<&Path>,
-    sandboxed: bool,
+    kind: ProgramKind,
+    ran: &RunSandbox,
 ) -> Result<(), String> {
-    let Some(config_root) =
-        config_root.filter(|root| !sandboxed && root.join(FORGE_HOST_DIR).exists())
-    else {
+    let Some(config_root) = config_root else {
         return Ok(());
     };
+    if !crate::runnertaint::taints(kind, Some(ran)) || never_held(config_root) {
+        return Ok(());
+    }
     revoke_all(config_root).map_err(|why| {
         format!(
             "this machine holds a forge token that a chat without the sandbox could read, and it \
              could not be removed ({why}), so the chat was not started"
         )
     })
+}
+
+/// Whether there is no folder of credentials here at all. One that cannot be looked at may hold them.
+fn never_held(config_root: &Path) -> bool {
+    matches!(
+        std::fs::symlink_metadata(folder_path(config_root)),
+        Err(why) if why.kind() == io::ErrorKind::NotFound
+    )
 }
 
 /// The longest line [`asked_on`] reads: what a file kept may hold, and the ask around it.

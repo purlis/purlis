@@ -42,9 +42,11 @@ forge only through its person's desktop, over the link. With the desktop off, it
 10. **The token is checked on the desktop, then sent once** (D-10267-10) over the pinned SSH, on
     standard input and never as an argument. The desktop keeps no copy. No log, answer or error
     holds it.
-11. **A host forgets its tokens before it starts a chat without the sandbox** (D-10267-11), since that
-    chat runs as the user the file is readable to. It refuses the start where it cannot. The
-    desktop then gives that host no other.
+11. **A host forgets its tokens before it starts a chat that could read them** (D-10267-11): one
+    without the sandbox, or one held by its egress proxy alone, since it runs as the user the file
+    is readable to. What the chat runs in is read from its own command line, whoever composed it.
+    The host refuses the start where it cannot forget them. The desktop then gives that host no
+    other. The person's own shell there is not counted, as on their desktop.
 12. **Removing the pool revokes them first** (D-10267-12). Where the machine does not answer, the
     window says a token may be left there and where to delete it on the forge.
 

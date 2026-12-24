@@ -685,7 +685,20 @@ pub fn spec(
                 refused_where_a_token_is_near(starting.start.kind)?;
                 launch_by_words_refused(launch, crate::sandbox::Machine::this().is_a_runner())?;
             }
-            crate::chatspec::from_launch_here(launch, starting.number, size)
+            let spec = crate::chatspec::from_launch_here(launch, starting.number, size)?;
+            // What it runs in is read from its own words, as its host tells the desktop (#10267).
+            #[cfg(unix)]
+            crate::forge::hostroute::credential::forgotten_unless_held(
+                crate::machine::config_root_if_there().as_deref(),
+                starting.start.kind,
+                &crate::sandbox::ran::applied_to(
+                    &spec.program,
+                    &spec.args,
+                    launch.confinement.is_some(),
+                    crate::sandbox::Os::this(),
+                ),
+            )?;
+            Ok(spec)
         }
         None => {
             let mut launch = compose(starting, kit, beside)?;
@@ -1389,9 +1402,12 @@ pub fn compose_ready(
         }
     }
     #[cfg(unix)]
-    crate::forge::hostroute::credential::forgotten_unless_sandboxed(
+    crate::forge::hostroute::credential::forgotten_unless_held(
         crate::machine::config_root_if_there().as_deref(),
-        sandbox.is_some(),
+        start.kind,
+        &sandbox.map_or(session::RunSandbox::Off, |applied| {
+            session::RunSandbox::By(applied.backend_word().unwrap_or("proxy").to_owned())
+        }),
     )?;
     // What the start decided about the sandbox, written before anything runs (ADR 0067 §7).
     let (trust, counted) =

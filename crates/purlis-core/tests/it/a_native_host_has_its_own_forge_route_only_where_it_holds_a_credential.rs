@@ -16,6 +16,7 @@ use purlis_core::forge::hostroute::desk::WAITS;
 use purlis_core::forge::hostroute::route::{HostRoute, Run};
 use purlis_core::forge::proxy::listener::{ForwardAll, Wiring};
 use purlis_core::forgewire::Inputs;
+use purlis_session_protocol::session::{ProgramKind, RunSandbox};
 
 use crate::support::forge_listener::{Answer, Fake};
 
@@ -121,18 +122,44 @@ fn a_host_with_no_credential_for_the_project_has_no_route_of_its_own() {
     assert!(!host.routes.exists());
 }
 
+/// By the rule the desktop marks such a host by ([`purlis_core::runnertaint::taints`]): a program
+/// its proxy alone holds reads the host's files too.
 #[test]
-fn a_host_forgets_its_credentials_before_a_chat_without_the_sandbox_and_only_then() {
+fn a_host_forgets_its_credentials_before_a_program_that_could_read_them_and_only_then() {
     purlis_core::unsteered!();
     let host = Host::new();
-    let held = || credential::status(&host.config).unwrap().len();
+    let held_after = |kind, ran: &RunSandbox| {
+        give(&host.config);
+        credential::forgotten_unless_held(Some(&host.config), kind, ran).unwrap();
+        credential::status(&host.config).unwrap().len()
+    };
+    let by = |word: &str| RunSandbox::By(word.to_owned());
+
+    assert_eq!(held_after(ProgramKind::Harness, &by("landlock")), 1);
+    // The person's own terminal, which they open.
+    assert_eq!(held_after(ProgramKind::Shell, &RunSandbox::Off), 1);
+    assert_eq!(held_after(ProgramKind::Harness, &by("proxy")), 0);
+    assert_eq!(held_after(ProgramKind::Harness, &RunSandbox::Off), 0);
+}
+
+#[test]
+fn a_program_is_not_started_where_the_credentials_it_could_read_cannot_be_removed() {
+    purlis_core::unsteered!();
+    let host = Host::new();
     give(&host.config);
+    let folder = credential::path(&host.config).parent().unwrap().to_owned();
+    std::fs::remove_dir_all(&folder).unwrap();
+    // Something else is at the folder's name, which no credential can be removed from.
+    std::fs::write(&folder, "").unwrap();
 
-    credential::forgotten_unless_sandboxed(Some(&host.config), true).unwrap();
-    assert_eq!(held(), 1);
+    let why = credential::forgotten_unless_held(
+        Some(&host.config),
+        ProgramKind::Harness,
+        &RunSandbox::Off,
+    )
+    .unwrap_err();
 
-    credential::forgotten_unless_sandboxed(Some(&host.config), false).unwrap();
-    assert_eq!(held(), 0);
+    assert!(why.contains("not started"), "{why}");
 }
 
 #[test]
@@ -140,8 +167,9 @@ fn a_machine_that_never_held_a_credential_starts_such_a_chat_and_keeps_nothing_o
     purlis_core::unsteered!();
     let host = Host::new();
 
-    credential::forgotten_unless_sandboxed(Some(&host.config), false).unwrap();
-    credential::forgotten_unless_sandboxed(None, false).unwrap();
+    for config in [Some(host.config.as_path()), None] {
+        credential::forgotten_unless_held(config, ProgramKind::Harness, &RunSandbox::Off).unwrap();
+    }
 
     assert_eq!(std::fs::read_dir(&host.config).unwrap().count(), 0);
 }
