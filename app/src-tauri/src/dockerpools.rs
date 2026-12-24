@@ -685,10 +685,13 @@ pub async fn set_pool_price(name: String, price: Option<PoolPrice>) -> Result<()
     #[cfg(unix)]
     {
         crate::answer("set_pool_price", "keeping your pool's price", move || {
-            let price = price
-                .map(|price| purlis_core::runners::Price::new(&price.amount, &price.currency))
-                .transpose()
-                .map_err(|why| why.to_string())?;
+            let price = match price {
+                Some(price) => Some(
+                    purlis_core::runners::Price::new(&price.amount, &price.currency)
+                        .map_err(|why| why.to_string())?,
+                ),
+                None => None,
+            };
             purlis_core::runners::set_pool_price(&config_root()?, &name, price)
                 .map_err(|why| why.to_string())
         })

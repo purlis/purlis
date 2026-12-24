@@ -10,6 +10,7 @@ import {
   MAKING,
   TRYING,
   on,
+  pickInTheList,
   press,
   showing,
   tabsAdded,
@@ -268,7 +269,7 @@ describe("Pool setup on a kind cluster", () => {
     await press("Open Settings › Pools");
     await markAsMyOwn();
     // Its setup goes on where it was, from its line in the same list (#10265).
-    await press("New pool");
+    await pickInTheList("New pool");
     // Then the project's profile, kept on the runner, which says it is signed in.
     // The guide goes on from Sign-ins by itself once the profile is kept there and signed in.
     await goOnFrom("Sign-ins", "Forge sign-in", MAKING, [

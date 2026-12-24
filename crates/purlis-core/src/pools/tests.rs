@@ -732,10 +732,15 @@ fn the_person_moves_a_pool_to_a_teams_own_image_and_back() {
     let ours = desktop();
     let fake = a_docker(&runner_answers());
     a_pool_added(config.path(), &fake, &ours);
-    let moved = |to: &str| {
+    // Each runner made has a device id of its own.
+    let moved = |to: &str, device: &str| {
         let image = crate::dockerpool::Image::pinned(to).unwrap();
         let successor = crate::dockerpool::successor_name("first", &image);
-        makes(&fake, &successor, to, &successor_answers());
+        let answers = Pinned {
+            device: device.into(),
+            ..successor_answers()
+        };
+        makes(&fake, &successor, to, &answers);
         let kind = crate::runnerimage::Kind::Runner;
         let kept = change_kind(config.path(), &fake.docker(), "first", kind, &image, &ours)
             .unwrap()
@@ -744,7 +749,7 @@ fn the_person_moves_a_pool_to_a_teams_own_image_and_back() {
         assert_eq!(runners::pools(config.path()).unwrap()[0].image(), &image);
     };
 
-    moved(TEAM);
+    moved(TEAM, "01JB0RUNNER0000000000000001");
     assert_eq!(runners::draining(config.path()).unwrap().len(), 1);
     let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
     let refused = follow(config.path(), &fake.docker(), "first", &new_image, &ours).unwrap_err();
@@ -753,7 +758,7 @@ fn the_person_moves_a_pool_to_a_teams_own_image_and_back() {
         "{refused}"
     );
 
-    moved(NEW);
+    moved(NEW, "01JB0RUNNER0000000000000002");
 }
 
 #[test]

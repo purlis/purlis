@@ -688,11 +688,19 @@ export function setPoolLinkFrames(
   change: { frames: number | null } | { width: number | null },
 ): Promise<string | undefined> {
   const mine = framing.then(async () => {
-    const row =
-      held.read.state === "read"
-        ? held.read.shown.pools.find((pool) => pool.name === name)
-        : undefined;
-    const to = { frames: row?.frames ?? null, width: row?.width ?? null, ...change };
+    // Read now, not from what the page holds: a read of it may have failed, or be on its way.
+    const now = await caught(commands.dockerPools());
+    if (now.status === "error") return now.error;
+    const row = now.data.pools.find((pool) => pool.name === name);
+    if (row === undefined) return `Pool ${name} is not on this machine any more.`;
+    // A row says what is in force: a default there is no choice of the person's to keep.
+    const own = (value: number | null | undefined, normal: number | null | undefined) =>
+      value === undefined || value === normal ? null : value;
+    const to = {
+      frames: own(row.frames, now.data.frames),
+      width: own(row.width, now.data.width),
+      ...change,
+    };
     const said = await caught(commands.setPoolLinkFrames(name, to.frames, to.width));
     await rereadPools();
     return said.status === "error" ? said.error : undefined;
@@ -1322,7 +1330,7 @@ export function anotherEngineSaid(name: string): string {
 /** What a Notice says where a pool on another machine is reached at an engine its runner is not on:
  *  its address was changed (#10265), or the engine there was made anew and trusted (#6270). */
 export function movedEngineSaid(name: string, host: string): string {
-  return `Pool ${name} has no runner on the Docker engine at ${host}: its runner was made on another one. Make the runner again makes one there from the pool's image and limits, whose profiles you sign in again. The old runner stays where it is, with its chats.`;
+  return `Pool ${name} has no runner on the Docker engine at ${host}: its runner was made on another one. Make the runner again makes one there from the pool's image and limits, whose profiles you sign in again. The old runner stays where it is, and purlis stops reaching its chats. To keep them, put the old address back under Connection first.`;
 }
 
 /**

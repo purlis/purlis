@@ -2828,7 +2828,8 @@ fn a_pool_is_reached_elsewhere_and_forgets_only_its_old_docker_context() {
     assert_eq!(kept().docker_context(), Some("lab"));
 
     let mut moved = remote();
-    moved.route = crate::sshroute::Route::parse("ssh://ci@another-box").unwrap();
+    moved.route =
+        crate::sshroute::Route::parse("ssh://ci@another-box/var/run/docker.sock").unwrap();
     let moved_to = || RemoteEngine::from(moved.clone());
     reach_at(
         config.path(),

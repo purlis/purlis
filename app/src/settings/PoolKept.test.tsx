@@ -8,7 +8,6 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PoolConnection as Connection, PoolRow } from "../bindings";
-import { rereadPools } from "../pools";
 import { PoolBrowsers, PoolConnection, PoolPrice } from "./PoolKept";
 
 const AT: Connection = {
@@ -49,7 +48,7 @@ const heldBack = () => {
 const row = (name: string): PoolRow => ({
   name,
   image: `ghcr.io/purlis/purlis-runner@sha256:${"4f".repeat(32)}`,
-  limits: { cpus: "4", memory: "8g", processes: 4096, tmp: "4g" },
+  limits: { cpus: "4", memory_mib: 8192, processes: 4096, tmp_mib: 4096 },
   suspend_after: "24h",
 });
 
@@ -98,6 +97,15 @@ describe("A check of a machine still on its way", () => {
     expect(await screen.findByText("SHA256:met")).toBeInTheDocument();
   });
 
+  it("is asked again in another project, whose vaults are others", async () => {
+    const { rerender } = render(<PoolConnection pool="planes" host="lab" plane="p" />);
+    await press("Check this machine");
+    await screen.findByText("SHA256:met");
+    rerender(<PoolConnection pool="planes" host="lab" plane="q" />);
+    expect(screen.queryByRole("button", { name: "Trust this machine" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check this machine" })).toBeInTheDocument();
+  });
+
   it("is of the address that stands in the field, which waits for it", async () => {
     const answer = heldBack();
     meets = answer.promise;
@@ -133,7 +141,6 @@ describe("A field saved as the person leaves it", () => {
   it("saves one of how browsers are watched without undoing the other", async () => {
     const pool = row("watched");
     kept = [pool];
-    await rereadPools();
     render(<PoolBrowsers pool={pool} defaults={{ frames: 15, width: 1280 }} />);
     const first = heldBack();
     saves = first.promise;

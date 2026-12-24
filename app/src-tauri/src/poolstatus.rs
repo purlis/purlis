@@ -110,7 +110,7 @@ pub fn answer(config: &Path, kept: &Kept, pool: &str) -> Result<Standing, String
     let named = pool_names(config)?;
     if !named.iter().any(|one| one == pool) {
         return Err(format!(
-            "this machine has no pool named '{}'. Pool setup in the window lists its pools.",
+            "this machine has no pool named '{}'. Settings › Pools in the window lists its pools.",
             purlis_core::shown::short(pool)
         ));
     }
@@ -131,7 +131,8 @@ pub fn standings(config: &Path, kept: &Kept) -> Result<Vec<Standing>, String> {
 /// answer goes to a chat.
 fn pool_names(config: &Path) -> Result<Vec<String>, String> {
     purlis_core::runners::pool_names(config).map_err(|_| {
-        "this machine's pools could not be read. Pool setup in the window says why.".to_owned()
+        "this machine's pools could not be read. Settings › Pools in the window says why."
+            .to_owned()
     })
 }
 

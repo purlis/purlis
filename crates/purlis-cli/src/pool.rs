@@ -540,7 +540,7 @@ fn status_in_a_chat(name: &str) -> Result<purlis_core::poolstatus::Standing, Str
         A_STATUS_IS_SAID_WITHIN,
     );
     let no_answer = "the app that started this chat did not say where the pool stands, so \
-                     nothing is shown. Pool setup in the window shows it.";
+                     nothing is shown. Settings › Pools in the window shows it.";
     match asked {
         Ok(Ok(Answer::PoolStatus(standing))) => (*standing).checked().ok_or_else(|| {
             "the app answered for no pool, so nothing is shown: update purlis.".to_owned()
@@ -579,8 +579,8 @@ fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standin
                 .ok_or_else(|| purlis_core::poolstatus::NOT_A_POOL_NAME.to_owned())
         }
         Answered::NoAnswer => Err(
-            "the purlis window did not say in time where the pool stands. Pool setup in the \
-             window shows it."
+            "the purlis window did not say in time where the pool stands. Settings › Pools in \
+             the window shows it."
                 .to_owned(),
         ),
     }
@@ -592,7 +592,7 @@ fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standin
     runners::usable_pool_name(name)?;
     Err(
         "only the purlis window keeps a pool's link, and this command cannot reach it on this \
-         system. Pool setup in the window shows it."
+         system. Settings › Pools in the window shows it."
             .to_owned(),
     )
 }

@@ -71,6 +71,50 @@ fn changes() -> std::sync::MutexGuard<'static, BTreeMap<Of, PoolChange>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The pools whose machine the person is trusting now (#10265). Locked after [`changes`], never
+/// before it.
+#[cfg(unix)]
+fn moving() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<Of>> {
+    static MOVING: std::sync::Mutex<std::collections::BTreeSet<Of>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    MOVING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// **Pool `pool`'s machine is being trusted**, for as long as this is held: no change of its runner
+/// begins, which would make one where the pool is about to leave.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct Moving(Of);
+
+#[cfg(unix)]
+impl Moving {
+    /// Refused, saying why, while its runner is being changed or its machine trusted already.
+    pub fn begin(config: &Path, pool: &str) -> Result<Moving, String> {
+        let of = (config.to_path_buf(), pool.to_owned());
+        let changes = changes();
+        if changes.get(&of).is_some_and(|one| one.at.under_way()) {
+            return Err(format!(
+                "purlis is changing pool {pool}'s runner. Try again once that ends."
+            ));
+        }
+        if !moving().insert(of.clone()) {
+            return Err(format!(
+                "purlis is checking pool {pool}'s machine already. Try again once that ends."
+            ));
+        }
+        Ok(Moving(of))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Moving {
+    fn drop(&mut self) {
+        moving().remove(&self.0);
+    }
+}
+
 /// The change of pool `pool`'s runner that runs, or the last one whose end its row says.
 #[cfg(unix)]
 pub fn of(config: &Path, pool: &str) -> Option<PoolChange> {
@@ -128,6 +172,12 @@ impl Changing {
             return Err(format!(
                 "purlis is changing pool {pool}'s runner already, so it did not start another \
                  change. Its row in Settings › Pools says when that ends; try again then."
+            ));
+        }
+        if moving().contains(&of) {
+            return Err(format!(
+                "purlis is checking the machine pool {pool} is reached at, so it did not change \
+                 its runner. Try again once that ends."
             ));
         }
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

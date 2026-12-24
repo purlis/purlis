@@ -379,8 +379,8 @@ fn taken(
     let lock = folder.join(HELD);
     let until = Instant::now() + FORWARD_WITHIN;
     let mut silent_since = None;
-    // Whether the holder was asked to let go, once.
-    let mut asked = false;
+    // The way of the holder waited on: another holder's wait begins anew.
+    let mut holds = None;
     loop {
         match held.try_lock() {
             Ok(()) => return Ok(Taken::Held),
@@ -389,11 +389,19 @@ fn taken(
                 return Ok(Taken::Shared);
             }
             Err(std::fs::TryLockError::WouldBlock) => {
-                if !asked && !forwards(&lock, way) {
-                    std::fs::write(folder.join(WANTED), way).map_err(|why| {
+                let now = std::fs::read_to_string(&lock).unwrap_or_default();
+                if holds.as_ref() != Some(&now) {
+                    silent_since = None;
+                    holds = Some(now);
+                }
+                // Asked again of each holder: the one before it took the asking away with it.
+                let wanted = folder.join(WANTED);
+                if !forwards(&lock, way)
+                    && std::fs::read_to_string(&wanted).ok().as_deref() != Some(way)
+                {
+                    std::fs::write(&wanted, way).map_err(|why| {
                         format!("purlis could not ask for {}: {why}", folder.display())
                     })?;
-                    asked = true;
                 }
                 if std::fs::symlink_metadata(socket).is_ok() {
                     let since = *silent_since.get_or_insert_with(Instant::now);

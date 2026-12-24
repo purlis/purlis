@@ -316,11 +316,10 @@ pub async fn pool_connection_trust(
             use purlis_core::poolsetup;
             let config = config_root()?;
             // A runner being made or replaced there is made where the pool is reached now.
-            if crate::poolchange::under_way(&config, &pool) {
-                return Ok(Some(format!(
-                    "purlis is changing pool {pool}'s runner. Try again once that ends."
-                )));
-            }
+            let _moving = match crate::poolchange::Moving::begin(&config, &pool) {
+                Ok(moving) => moving,
+                Err(why) => return Ok(Some(why)),
+            };
             let to = chosen(&to, held.root(), key_kept(&config, &pool)?.as_ref())?;
             if crate::nativehosts::is_one(&config, &pool)? {
                 let (on, identity) = over_ssh(&to)?;

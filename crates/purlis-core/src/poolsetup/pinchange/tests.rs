@@ -154,7 +154,7 @@ fn doctor_says_a_pin_change_in_the_notices_words_and_exits_1() {
     let change = of("builds", &key_changed()).unwrap();
     assert!(said.starts_with(&change.title), "{said}");
     assert!(said.contains(&self::said(&change)), "{said}");
-    assert!(said.contains("Check and trust again"), "{said}");
+    assert!(said.contains("press Check this machine"), "{said}");
     assert!(said.contains("Remove pool"), "{said}");
     for finding in [ca_changed(), engine_changed(false)] {
         let (said, code) = doctor_said("builds", Err(&finding));

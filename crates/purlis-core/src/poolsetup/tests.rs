@@ -1261,8 +1261,8 @@ fn a_pool_whose_host_kernel_is_short_is_not_offered_and_says_why() {
             "builds".to_owned(),
             InThePicker::NotOffered(
                 "old-kernel-box runs Linux 6.8.0-45-generic, and purlis's sandbox needs Linux \
-                 6.12 or later, so no chat on this pool will start. Pool setup says how to \
-                 update it."
+                 6.12 or later, so no chat on this pool will start. `purlis pool doctor` \
+                 says how to update it."
                     .into()
             )
         )]

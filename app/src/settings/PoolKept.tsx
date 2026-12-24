@@ -315,7 +315,13 @@ export function PoolConnection({
   const [read, setRead] = useState<{ is?: Connection; trouble?: string }>({});
   const [typed, setTyped] = useKept<Connection | undefined>(pool, "connection.typed", undefined);
   // Kept with the pool, so an answer that comes while another tab or pool is shown is there after.
-  const [met, setMet] = useKept<PoolMet | undefined>(pool, "connection.met", undefined);
+  const [checkedIn, setCheckedIn] = useKept<{ plane: PlaneId; met: PoolMet } | undefined>(
+    pool,
+    "connection.met",
+    undefined,
+  );
+  // A vault entry is the project's in front: what was checked in one is checked again in another.
+  const met = checkedIn !== undefined && checkedIn.plane === plane ? checkedIn.met : undefined;
   const [runs, setRuns] = useKept<"meeting" | "trusting" | undefined>(
     pool,
     "connection.runs",
@@ -334,8 +340,10 @@ export function PoolConnection({
   }, [pool]);
   useEffect(() => {
     reread();
+    // An answer that comes after is of the pool shown before.
+    const asked = reads;
     return () => {
-      reads.current++;
+      asked.current++;
     };
     // Read again once a change of it is kept.
   }, [reread, kept]);
@@ -374,7 +382,7 @@ export function PoolConnection({
     if (busy) return;
     setTyped({ ...to, ...change });
     // A key checked for one address is checked again for another.
-    setMet(undefined);
+    setCheckedIn(undefined);
     setWhy(undefined);
     setKept(false);
   };
@@ -393,14 +401,14 @@ export function PoolConnection({
   const meet = () => {
     if (plane === undefined || busy) return;
     setRuns("meeting");
-    setMet(undefined);
+    setCheckedIn(undefined);
     setWhy(undefined);
     setKept(false);
     void meetPoolMachine(plane, pool, wanted).then((said) => {
       setRuns(undefined);
       if (said.status === "error") setWhy(said.error);
       else if (said.data.state === "not_met") setWhy(said.data.why);
-      else setMet(said.data);
+      else setCheckedIn({ plane, met: said.data });
     });
   };
   const trust = (fingerprint: string) => {
@@ -413,7 +421,7 @@ export function PoolConnection({
         setWhy(refused);
         return;
       }
-      setMet(undefined);
+      setCheckedIn(undefined);
       setTyped(undefined);
       setKept(true);
     });
@@ -544,7 +552,7 @@ export function PoolConnection({
           address={wanted.route}
           trusting={runs === "trusting"}
           onTrust={trust}
-          onNotIt={() => setMet(undefined)}
+          onNotIt={() => setCheckedIn(undefined)}
         />
       )}
       {why !== undefined && (

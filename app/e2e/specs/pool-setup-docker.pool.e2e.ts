@@ -8,6 +8,7 @@ import {
   MAKING,
   TRYING,
   on,
+  pickInTheList,
   press,
   pressTheOneOf,
   tabsAdded,
@@ -71,11 +72,11 @@ describe("Pool setup on Docker", () => {
 
     // #10265: the pool made is in the list, where nothing offers to set it up again, and New pool
     // comes back to this setup where it was.
-    await press(POOL);
+    await pickInTheList(POOL);
     await $(`aria/About pool ${POOL}`).waitForDisplayed({ timeout: 30_000 });
     for (const offer of [`Finish setup of pool ${POOL}`, `Open setup of pool ${POOL}`])
       expect(await $(`aria/${offer}`).isExisting()).toBe(false);
-    await press("New pool");
+    await pickInTheList("New pool");
 
     // Forge sign-in: skipped (above).
     await on("Forge sign-in", MAKING);

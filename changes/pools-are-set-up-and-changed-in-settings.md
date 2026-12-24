@@ -18,8 +18,13 @@
   image first, and chats running now finish on the old runner (#10265).
 - **A cluster pool takes a changed kubeconfig, or another context, in its Settings**, where it
   reaches the same cluster under the same operator key (#10265).
+- **A pool can stop being compared with the Docker context its address came from**, in its Settings
+  (#10265).
+- **A pool moved to a machine that has no runner of it says so, with Make the runner again** (#10265).
 
 ### Fixed
 
 - **A pool whose runner was removed outside purlis offers only Make the runner again.** It no
   longer says that the runner still works, or offers to update it (#10265).
+- **A pool's new address is used at once.** purlis no longer goes on over the SSH connection to the
+  machine the pool left (#10265).
