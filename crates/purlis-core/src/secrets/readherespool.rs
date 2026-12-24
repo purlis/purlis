@@ -241,12 +241,17 @@ fn make_in(dir: impl AsFd, name: &str) -> io::Result<()> {
 /// itself, refused where another user owns it, and **put back where its mode, its flags or its access
 /// list are not as the app made it**. A Claude Code chat at the floor can change those of these two,
 /// which hold no chat's lines themselves; refused for it, every chat's lines would go unread from
-/// then on.
+/// then on. No sandboxed chat can move either, or a folder above it, so its path names it throughout.
 fn apps_own_in(dir: impl AsFd, name: &str, path: &Path) -> io::Result<OwnedFd> {
     let opened = match at::folder_in(&dir, name) {
         Err(why) if why.kind() != io::ErrorKind::PermissionDenied => return Err(why),
         opened => opened.ok(),
     };
+    // A folder itself, then, and no link, which does not open as one whatever it leads to.
+    let looked = rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW);
+    if matches!(looked, Err(rustix::io::Errno::ACCESS)) {
+        let_be_looked_at(path)?;
+    }
     let stat = match &opened {
         Some(folder) => rustix::fs::fstat(folder)?,
         None => rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)?,
@@ -307,19 +312,39 @@ fn unflagged(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
         .map_err(io::Error::from)
 }
 
+/// Takes off the folder at `path` what keeps its owner from its attributes, which only an access list
+/// does (#10395): its flags first, since a folder held by one keeps its list. Both calls are its
+/// owner's to make whatever the list denies, and fail on another user's folder.
+#[cfg(target_os = "macos")]
+fn let_be_looked_at(path: &Path) -> io::Result<()> {
+    nix::unistd::chflags(path, nix::sys::stat::FileFlag::empty())?;
+    unlisted(path)
+}
+
+/// Elsewhere nothing keeps a folder's owner from its attributes.
+#[cfg(not(target_os = "macos"))]
+fn let_be_looked_at(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Only macOS lets a file's owner hold it so.
 #[cfg(not(target_os = "macos"))]
 fn unflagged(_stat: &rustix::fs::Stat, _path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Takes the access list off the folder at `path`, read as `stat`: by the system's own `chmod`, since
-/// no safe call does. Not with its `-h`, which opens the folder first and so fails on a list that
-/// denies reading it.
+/// Takes the access list off the folder at `path`, read as `stat`.
 #[cfg(target_os = "macos")]
 fn without_access_list(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
-    use std::process::Stdio;
     still_at(stat, path)?;
+    unlisted(path)
+}
+
+/// Takes the access list off the folder at `path`: by the system's own `chmod`, since no safe call
+/// does. Not with its `-h`, which opens the folder first and so fails on a list that denies reading it.
+#[cfg(target_os = "macos")]
+fn unlisted(path: &Path) -> io::Result<()> {
+    use std::process::Stdio;
     let mut chmod = std::process::Command::new("/bin/chmod");
     chmod
         .arg("-N")
@@ -376,9 +401,13 @@ pub fn ready(spool: &Path, root: &Path, chat: &str, key: &PromptSalt) -> io::Res
     let project = project_in(spool, root);
     let clone = crate::plane::CloneKey::of(root);
     make_in(&parent, spool_name)?;
+    // Of any access list, too, before a folder is made in either (#10395): one that denies only what is
+    // made there leaves them open, and would shut the new folder to the chat and to the app.
     let opened = apps_own_in(&parent, spool_name, spool)?;
+    without_access_list(&rustix::fs::fstat(&opened)?, spool)?;
     make_in(&opened, clone.as_str())?;
     let held = apps_own_in(&opened, clone.as_str(), &project)?;
+    without_access_list(&rustix::fs::fstat(&held)?, &project)?;
     make_in(&held, &name)?;
     private_in(&held, &name)?;
     Ok(project.join(name))

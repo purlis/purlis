@@ -621,6 +621,71 @@ fn the_apps_own_folders_opened_to_others_are_shut_again_and_every_read_and_start
     }
 }
 
+/// #10395: a Claude Code chat at the sandbox's floor can shut the spool and the project's folder by
+/// their mode, their flags and an access list, each alone and all at once. The app opens them again as
+/// it next reads and as it next makes a chat's folder: the line kept there is read, and the new folder
+/// opens. macOS alone has such flags and lists, and Claude Code's own sandbox.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_apps_own_folders_a_chat_locked_are_opened_again_by_the_next_read_and_the_next_start() {
+    use std::os::macos::fs::MetadataExt;
+    let no_look = "everyone deny list,search,add_file,add_subdirectory,delete_child,readattr,\
+                   writeattr,readsecurity,writesecurity";
+    let what_is_made = "everyone deny list,search,add_file,readattr,file_inherit,\
+                        directory_inherit,only_inherit";
+    // The list first: a folder held by a flag takes none.
+    let locks: [&[[&str; 3]]; 7] = [
+        &[["/bin/chmod", "000", ""]],
+        &[["/usr/bin/chflags", "uchg", ""]],
+        &[["/usr/bin/chflags", "uappnd", ""]],
+        &[["/bin/chmod", "+a", "everyone deny list"]],
+        &[["/bin/chmod", "+a", no_look]],
+        &[["/bin/chmod", "+a", what_is_made]],
+        &[
+            ["/bin/chmod", "+a", no_look],
+            ["/bin/chmod", "000", ""],
+            ["/usr/bin/chflags", "uchg", ""],
+        ],
+    ];
+    let lock = |folder: &Path, with: &[[&str; 3]]| {
+        for [program, how, list] in with {
+            let mut run = std::process::Command::new(program);
+            run.arg(how);
+            if !list.is_empty() {
+                run.arg(list);
+            }
+            assert!(run.arg(folder).status().unwrap().success(), "{with:?}");
+        }
+    };
+    let project = project();
+    let mut start = 0_u8;
+    for folder in [&project.project, &project.spool] {
+        for with in locks {
+            let what = format!("{} locked with {with:?}", folder.display());
+            append(&project.sevens, &project.seven, &read(7, &["TOKEN"])).unwrap();
+            lock(folder, with);
+            let read = drain(&project.project, &project.keys, &mut |_| {});
+            assert_eq!(read.map(|read| read.claims).ok(), Some(1), "{what}");
+
+            start += 1;
+            // A list a read leaves is no second one: this is the same.
+            lock(folder, with);
+            let made = ready(
+                &project.spool,
+                &project.root,
+                EIGHT,
+                &salt(&format!("{start:02x}")),
+            )
+            .unwrap_or_else(|why| panic!("{what}: no later start's folder: {why}"));
+            std::fs::write(made.join("x"), b"").unwrap_or_else(|why| panic!("{what}: {why}"));
+            assert_eq!(files_in(&made), 1, "{what}");
+            assert_eq!(mode_of(folder), 0o700, "{what}");
+            let flags = std::fs::metadata(folder).unwrap().st_flags();
+            assert_eq!(flags & 0b110, 0, "{what}: still held");
+        }
+    }
+}
+
 /// Linux alone: macOS refuses such a name.
 #[cfg(target_os = "linux")]
 #[test]
