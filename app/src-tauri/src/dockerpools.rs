@@ -1730,20 +1730,7 @@ pub async fn set_docker_pool_own_image(name: String, image: String) -> Result<()
             },
         )
         .await?;
-        tauri::async_runtime::spawn(async move {
-            let changing = std::sync::Arc::new(changing);
-            let (on, pool) = (changing.clone(), name.clone());
-            let done = crate::off_the_window_background(
-                "pool_image_changed",
-                "changing the pool's image",
-                move || own_image_on(&Machine::here(&config)?, &pool, &image, &on),
-            )
-            .await;
-            if let Err(why) = &done {
-                tracing::warn!("purlis: pool {name} was not moved to a team's image: {why}");
-            }
-            changing.ended(done);
-        });
+        tauri::async_runtime::spawn(own_image_changed(config, name, image, changing));
         Ok(())
     }
     #[cfg(not(unix))]
@@ -1766,6 +1753,29 @@ fn teams_image(typed: &str) -> Result<purlis_core::dockerpool::Image, String> {
         );
     }
     Ok(image)
+}
+
+/// **The change [`set_docker_pool_own_image`] began, carried out**: no command answers with it,
+/// and the pool's row says how it ended.
+#[cfg(unix)]
+async fn own_image_changed(
+    config: std::path::PathBuf,
+    name: String,
+    image: purlis_core::dockerpool::Image,
+    changing: crate::poolchange::Changing,
+) {
+    let changing = std::sync::Arc::new(changing);
+    let (on, pool) = (changing.clone(), name.clone());
+    let done = crate::off_the_window_background(
+        "pool_image_changed",
+        "changing the pool's image",
+        move || own_image_on(&Machine::here(&config)?, &pool, &image, &on),
+    )
+    .await;
+    if let Err(why) = &done {
+        tracing::warn!("purlis: pool {name} was not moved to a team's image: {why}");
+    }
+    changing.ended(done);
 }
 
 /// [`set_docker_pool_own_image`]'s work on `machine`: `image` is held to the runner contract, then

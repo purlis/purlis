@@ -7,8 +7,8 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { PoolConnection as Connection, PoolRow } from "../bindings";
-import { PoolBrowsers, PoolConnection, PoolPrice } from "./PoolKept";
+import type { ClusterPoolRow, PoolConnection as Connection, PoolRow } from "../bindings";
+import { PoolBrowsers, PoolCluster, PoolConnection, PoolPrice } from "./PoolKept";
 
 const AT: Connection = {
   route: "ssh://me@lab",
@@ -19,6 +19,15 @@ const AT: Connection = {
   key_vault: null,
   key_name: null,
   context: null,
+};
+
+const TEAM: ClusterPoolRow = {
+  name: "team",
+  context: "kind-team",
+  pool: "chats",
+  namespace: "agents",
+  operator_key: `ed25519:${"0a".repeat(32)}`,
+  owned: false,
 };
 
 /** What the core was asked to trust. */
@@ -205,6 +214,28 @@ describe.each([
     expect(screen.queryByRole("button", { name: "Trust this machine" })).toBeNull();
     expect(screen.getByRole("button", { name: "Check this machine" })).toBeEnabled();
   });
+});
+
+/** The browser's own submit loads the page anew, and the window with it: only a real one shows it. */
+it("checks a connection without the browser sending its form, which reloads the window", async () => {
+  const sent: boolean[] = [];
+  const heard = (event: Event) => {
+    sent.push(!event.defaultPrevented);
+    event.preventDefault();
+  };
+  window.addEventListener("submit", heard);
+  try {
+    const { unmount } = render(<PoolConnection pool="submits" host="lab" plane="p" />);
+    await press("Check this machine");
+    await screen.findByText("SHA256:met");
+    unmount();
+    render(<PoolCluster pool={TEAM} />);
+    await press("Check and save");
+    await screen.findByText("Saved. It reaches the same cluster.");
+  } finally {
+    window.removeEventListener("submit", heard);
+  }
+  expect(sent).toEqual([false, false]);
 });
 
 it("offers Docker's TLS fields only to a pool that has Docker", async () => {

@@ -9326,7 +9326,7 @@ nav.piece-files-head {
 }
 
 /* A new pool's setup (spec #4469, #4480), in Settings › Pools (#10265): the steps over the one
-   shown, and beside it where the pools' own room is wide enough for both. The page scrolls. */
+   shown. The page scrolls. */
 .pool-setup {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -9339,17 +9339,6 @@ nav.piece-files-head {
 }
 .pool-setup-main {
   min-inline-size: 0;
-}
-@container pools (min-width: 60rem) {
-  .pool-setup {
-    grid-template-columns: 14rem minmax(0, 1fr);
-  }
-  .pool-setup-rail {
-    padding-block-end: 0;
-    padding-inline-end: var(--space-4);
-    border-block-end: 0;
-    border-inline-end: 1px solid var(--border-subtle);
-  }
 }
 .pool-setup-page,
 .pool-setup-alone {

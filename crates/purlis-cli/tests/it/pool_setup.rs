@@ -224,7 +224,7 @@ fn doctor_says_a_pool_whose_ca_changed_and_exits_1() {
     );
     assert!(said.contains(&fingerprint(&pinned).shown()), "{said}");
     assert!(said.contains(&fingerprint(&ca).shown()), "{said}");
-    assert!(said.contains("press Check this machine"), "{said}");
+    assert!(said.contains("Check and trust again"), "{said}");
 }
 
 #[test]

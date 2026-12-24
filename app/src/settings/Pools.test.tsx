@@ -1904,6 +1904,32 @@ describe("A cluster pool (#3292)", () => {
     );
   });
 
+  it("moves to a team's own image on Enter, and never loads the window anew (#10265)", async () => {
+    pools = [a_pool("build-box")];
+    const group = await poolsGroup();
+    await openTab(group, "Settings");
+    await userEvent.click(await within(group).findByRole("radio", { name: "My team's own image" }));
+    const sent: boolean[] = [];
+    const heard = (event: Event) => {
+      sent.push(!event.defaultPrevented);
+      event.preventDefault();
+    };
+    window.addEventListener("submit", heard);
+    try {
+      const image = within(group).getByRole("textbox", { name: "Image, by digest" });
+      await userEvent.type(image, `${TEAM}{Enter}`);
+    } finally {
+      window.removeEventListener("submit", heard);
+    }
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "set_docker_pool_own_image",
+        args: { name: "build-box", image: TEAM },
+      }),
+    );
+    expect(sent).toEqual([false]);
+  });
+
   it("tries the team's own image again where the change to it failed (#10265)", async () => {
     pools = [
       {

@@ -7,7 +7,16 @@
  * watched, and how its machine is reached. Each saves by itself, says while it saves, and says why
  * under it where it was refused, with what was typed still there.
  */
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { KeyRound } from "lucide-react";
 import type {
   ClusterPoolRow,
@@ -35,6 +44,12 @@ import { CodeBlock } from "../ui/code/CodeBlock";
 import { Form, TextField } from "../ui/field/Field";
 import { SettingRow } from "./components";
 import { PoolGroup } from "./PoolCard";
+
+/** A form's send, done here: the browser's own would load the window anew. */
+const here = (send: () => void) => (event: FormEvent) => {
+  event.preventDefault();
+  send();
+};
 
 /** What {@link SavedField} types and keeps. */
 type Saved = {
@@ -238,7 +253,7 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
       <p className="ui-setting-help ui-text-secondary">
         {`The pool keeps its own copy of the context. Save again after your kubeconfig changes. Its runner is claimed from ${pool.pool} in namespace ${pool.namespace}: for another, set up a new pool.`}
       </p>
-      <Form className="pool-kept-form" onSubmit={save}>
+      <Form className="pool-kept-form" onSubmit={here(save)}>
         <TextField
           label="Kubeconfig"
           value={file}
@@ -433,7 +448,7 @@ export function PoolConnection({
           ? "Nothing changes until you check the machine and trust it. It has to be the same machine: to run chats on another one, add it as a new pool."
           : `Nothing changes until you check the machine and trust it. On another machine than ${host}, the pool needs a new runner: its old one stays on ${host}.`}
       </p>
-      <Form className="pool-kept-form" onSubmit={meet}>
+      <Form className="pool-kept-form" onSubmit={here(meet)}>
         <TextField
           label="The machine's address"
           value={to.route}

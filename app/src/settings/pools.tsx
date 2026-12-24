@@ -741,7 +741,14 @@ export function PoolImageChoice({
         </Radio>
       </RadioGroup>
       {wanted === "team" && (
-        <Form className="pool-kept-form" onSubmit={go}>
+        <Form
+          className="pool-kept-form"
+          onSubmit={(event) => {
+            // The browser's own submit would load the window anew.
+            event.preventDefault();
+            go();
+          }}
+        >
           <TextField
             label="Image, by digest"
             value={image}

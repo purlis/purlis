@@ -1232,6 +1232,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "poolconnection.rs",
+        "a pool's record on this machine: the project names only the vault a TLS key is read from",
+        &["pool_connection_meet", "pool_connection_trust"],
+    ),
+    (
         "poolprofiles.rs",
         "reads, and writes nothing",
         &["pool_profiles"],

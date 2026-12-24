@@ -106,7 +106,7 @@ const meta = {
   args: { plane: "p" },
   decorators: [
     (Story) => (
-      <div className="pools-room">
+      <div style={{ inlineSize: "37.5rem" }}>
         <Story />
       </div>
     ),
