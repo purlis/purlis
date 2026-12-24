@@ -2438,11 +2438,7 @@ export const commands = {
 	 *  a keyring vault, so a refresh never makes the Keychain ask anything. Never a value.
 	 */
 	vaultRefresh: (plane: PlaneId, vault: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_refresh", { plane, vault })),
-	/**
-	 *  Make a new vault on this plane, kept by `provider` — the keyring when `null` — and answer
-	 *  with it opened. No value crosses.
-	 */
-	vaultCreate: (plane: PlaneId, vault: string, provider: string | null, opVault: string | null) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_create", { plane, vault, provider, opVault })),
+	vaultCreate: __WINDOW_ONLY_RESULT,
 	vaultRemove: __WINDOW_ONLY_RESULT,
 	vaultSecretAdd: __WINDOW_ONLY_RESULT,
 	vaultSecretSet: __WINDOW_ONLY_RESULT,
