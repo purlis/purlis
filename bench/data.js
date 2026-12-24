@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798071301996,
+  "lastUpdate": 1798072499803,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85134,6 +85134,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9292115,
             "unit": "ms",
             "extra": "median of 5 runs: 100.476, 101.812, 101.929, 102.066, 104.215 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fc9369a738bbeb18b06d1346e252f55990e1eb85",
+          "message": "Phone: fewer reads of a conversation, an ended chat says so, and a refused Inbox row is read again (Refs #9917, #10104) (#10332)\n\n* Phone: fewer reads of a conversation, an ended chat says so, and a refused Inbox row is read again (Refs #9917, #10104)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAJE08RY8DA64MGM9P594541\nPurlis-Persona: steward\n\n* Phone: the pictures of an ended chat's conversation, as CI drew them (Refs #10104)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAJE08RY8DA64MGM9P594541\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T23:44:03Z",
+          "tree_id": "40faecb4fb00778959a83873110db13317e7c3f7",
+          "url": "https://github.com/purlis/purlis/commit/fc9369a738bbeb18b06d1346e252f55990e1eb85"
+        },
+        "date": 1798072479197,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6994765000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.688, 0.695, 0.699, 0.702, 0.705 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.469551000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.415, 16.438, 16.470, 16.514, 16.557 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.15396150000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.275, 101.778, 102.154, 102.372, 103.198 ms"
           }
         ]
       }
