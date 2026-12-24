@@ -14,7 +14,7 @@
 //! - **What a machine holds is asked of it each time**, and kept nowhere here.
 
 use crate::forgeaccounts::ForgeToken;
-use crate::poolprofiles::OpenProject;
+use crate::planes::PlaneId;
 
 /// One forge the project's repos are on, and what a machine holds for it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -58,9 +58,9 @@ const NOT_HERE: &str = "purlis gives a machine a forge token on macOS and Linux 
 pub async fn native_host_forge(
     planes: tauri::State<'_, crate::planes::Planes>,
     pool: String,
-    open: OpenProject,
+    plane: PlaneId,
 ) -> Result<Vec<HostForgeRow>, String> {
-    let root = crate::poolprofiles::root_of(&planes, open.plane.as_ref())?;
+    let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(all(unix, feature = "forge-wiring"))]
     {
         crate::answer(
@@ -80,19 +80,23 @@ pub async fn native_host_forge(
 /// **Gives the machine of pool `pool` the pasted `token`** for the open project's confirmed repos on
 /// the forge `kind` at `host`, checked with the forge first. It takes the place of the one the
 /// machine held for them. The person's press alone.
+///
+/// Refused from a window that does not show the project: only its own window or one of its tab
+/// windows changes what its chats reach (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn give_native_host_forge_token(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     pool: String,
-    open: OpenProject,
+    plane: PlaneId,
     kind: String,
     host: String,
     token: ForgeToken,
 ) -> Result<HostForgeGiven, String> {
-    // Taken first, so a refusal below still leaves only the core's wiped copy.
+    crate::settings::written_from(&window, &plane)?;
     let token = token.pasted();
-    let root = crate::poolprofiles::root_of(&planes, open.plane.as_ref())?;
+    let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(all(unix, feature = "forge-wiring"))]
     {
         crate::answer(
@@ -112,15 +116,20 @@ pub async fn give_native_host_forge_token(
 /// **Has the machine of pool `pool` forget the token it holds** for the open project on the forge
 /// host `host`: its chats' next request there finds none. It fails where the machine cannot be
 /// reached, which then still holds it. The person's press alone.
+///
+/// Refused from a window that does not show the project: only its own window or one of its tab
+/// windows changes what its chats reach (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn revoke_native_host_forge_token(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     pool: String,
-    open: OpenProject,
+    plane: PlaneId,
     host: String,
 ) -> Result<Vec<HostForgeRow>, String> {
-    let root = crate::poolprofiles::root_of(&planes, open.plane.as_ref())?;
+    crate::settings::written_from(&window, &plane)?;
+    let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(all(unix, feature = "forge-wiring"))]
     {
         crate::answer(
@@ -162,9 +171,7 @@ mod on {
     }
 
     impl Project {
-        pub(super) fn at(root: Option<PathBuf>) -> Result<Self, String> {
-            let root =
-                root.ok_or("Open a project first: a token is given for one project's repos.")?;
+        pub(super) fn at(root: PathBuf) -> Result<Self, String> {
             let config = purlis_core::machine::config_root()
                 .ok_or("purlis found no home directory to read this machine's pools from")?;
             let id = purlis_core::scaffold::planefile::id_to_hold_by(&root)

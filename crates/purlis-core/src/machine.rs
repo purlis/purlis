@@ -352,6 +352,20 @@ pub fn config_root_if_there() -> Option<PathBuf> {
     Some(found)
 }
 
+/// [`config_root_if_there`], for what every start of a chat does to this machine's store
+/// ([`crate::forge::hostroute::credential::forgotten_unless_held`]): a fenced (test) build that
+/// pinned no store of its own has none here, and starts its chats with the person's untouched. A
+/// build that is not fenced asks no fence, and answers as [`config_root_if_there`] does.
+#[cfg(unix)]
+pub(crate) fn config_root_a_start_may_change() -> Option<PathBuf> {
+    let found = config_root_unheld()?;
+    #[cfg(feature = "fenced")]
+    if !crate::fence::inside(&found, &crate::fence::fence()) {
+        return None;
+    }
+    found.is_dir().then_some(found)
+}
+
 /// [`config_root_if_there`], with the environment asked through `env` rather than read off the
 /// process — for a hook, which is handed its environment as a lookup and is tested that way.
 pub fn config_root_in(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {

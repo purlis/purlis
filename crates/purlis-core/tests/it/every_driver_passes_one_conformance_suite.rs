@@ -28,6 +28,7 @@ use purlis_host::CommandConnector;
 use purlis_session_protocol::hostlink::{
     self, Handshake, Identity, LinkKey, Linked, Liveness, Pinned,
 };
+use purlis_session_protocol::link::Acceptor;
 use purlis_session_protocol::session::Client;
 
 use crate::support::remote_rig::{PATIENCE, PROJECT, chat, running, runtime};
@@ -63,6 +64,15 @@ impl Rig {
 
 /// This desktop's client of the host at `place`, and the task that keeps its link.
 async fn linked_to(rig: &Rig, place: &Place) -> (Client, tokio::task::JoinHandle<()>) {
+    let (client, _views, kept) = linked_with_views(rig, place).await;
+    (client, kept)
+}
+
+/// [`linked_to`], with the views the host opens on the link.
+async fn linked_with_views(
+    rig: &Rig,
+    place: &Place,
+) -> (Client, Acceptor, tokio::task::JoinHandle<()>) {
     let to = rig
         .driver
         .attach(place, Asleep::Wake, &rig.device)
@@ -79,14 +89,17 @@ async fn linked_to(rig: &Rig, place: &Place) -> (Client, tokio::task::JoinHandle
         to.pinned,
         Liveness::default(),
     );
-    let client = match tokio::time::timeout(PATIENCE, links.next()).await {
-        Ok(Some(Linked::Up(link))) => Client::new(*link).0,
+    let (client, views) = match tokio::time::timeout(PATIENCE, links.next()).await {
+        Ok(Some(Linked::Up(link))) => {
+            let (client, views, _events) = Client::new(*link);
+            (client, views)
+        }
         Ok(Some(Linked::Down(down))) => panic!("not linked: {}", down.why),
         Ok(None) => panic!("the kept link ended"),
         Err(_) => panic!("no link within the test's patience"),
     };
     let kept = tokio::spawn(async move { while links.next().await.is_some() {} });
-    (client, kept)
+    (client, views, kept)
 }
 
 /// **A chat starts within its time budget**: a place for it, a link there, its program running.

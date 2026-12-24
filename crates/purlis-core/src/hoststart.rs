@@ -688,7 +688,7 @@ pub fn spec(
             let spec = crate::chatspec::from_launch_here(launch, starting.number, size)?;
             #[cfg(unix)]
             crate::forge::hostroute::credential::forgotten_unless_held(
-                crate::machine::config_root_if_there().as_deref(),
+                crate::machine::config_root_a_start_may_change().as_deref(),
                 starting.start.kind,
                 &surely_held(&spec, launch.confinement.is_some()),
             )?;
@@ -1417,7 +1417,7 @@ pub fn compose_ready(
     }
     #[cfg(unix)]
     crate::forge::hostroute::credential::forgotten_unless_held(
-        crate::machine::config_root_if_there().as_deref(),
+        crate::machine::config_root_a_start_may_change().as_deref(),
         start.kind,
         &sandbox.map_or(session::RunSandbox::Off, |applied| {
             session::RunSandbox::By(applied.backend_word().unwrap_or("proxy").to_owned())

@@ -10,11 +10,13 @@
 //!   host, kept on the native host, and served for the repos it was given for alone.
 //! - [`desk`]: what only the person lets by, handed to their desktop over the link.
 //! - [`gate`]: what every push is held to on the host, the secret scan included.
+//! - [`githelper`]: what the gate's git is answered its credential by.
 //! - [`give`]: what is checked on the desktop before the host is sent a credential.
 //! - [`route`]: one run's proxy and listener over the credential.
 
 pub mod credential;
 pub mod desk;
 pub mod gate;
+pub mod githelper;
 pub mod give;
 pub mod route;

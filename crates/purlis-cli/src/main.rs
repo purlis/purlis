@@ -5742,7 +5742,7 @@ fn main() -> ExitCode {
     }
     // Started by the git a native SSH host's own push gate runs, as its credential helper (#10267).
     #[cfg(unix)]
-    if let Some(code) = purlis_core::forge::gitcredential::serve_native_host_if_asked() {
+    if let Some(code) = purlis_core::forge::hostroute::githelper::serve_native_host_if_asked() {
         std::process::exit(code);
     }
     // Started by a chat's ssh as its route's `ProxyCommand` (#3536): carry one connection

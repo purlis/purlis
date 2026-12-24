@@ -79,7 +79,7 @@ describe("the forge tokens a machine without Docker holds (#10267)", () => {
 
     await screen.findByText("Chats reach acme/app from the machine itself.");
     expect(sent("give_native_host_forge_token").map((one) => one.args)).toEqual([
-      { pool: "box", open: { plane: "/p" }, kind: "github", host: "github.com", token: PASTED },
+      { pool: "box", plane: "/p", kind: "github", host: "github.com", token: PASTED },
     ]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByText("the forge has no such repo for this token")).toBeInTheDocument();
@@ -117,7 +117,7 @@ describe("the forge tokens a machine without Docker holds (#10267)", () => {
     await screen.findByText(/^No token here/);
     expect(sent("revoke_native_host_forge_token")[0]?.args).toEqual({
       pool: "box",
-      open: { plane: "/p" },
+      plane: "/p",
       host: "github.com",
     });
   });

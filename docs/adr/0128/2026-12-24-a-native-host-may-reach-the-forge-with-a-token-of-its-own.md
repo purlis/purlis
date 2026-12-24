@@ -30,7 +30,9 @@ forge only through its person's desktop, over the link. With the desktop off, it
    it: the push is read in a quarantine no chat writes, against the forge as it is now, and scanned
    there under the project's policy whatever the chat did with its hooks. The forge must still have
    the confirmed repo at that path, by its id. A push that cannot be
-   read or scanned is refused. A push that will be asked about is scanned first.
+   read or scanned is refused. A push that will be asked about is scanned first. The git the
+   gate runs is answered the host's token by the `purlis` binary, from that file alone and
+   never in a chat's process tree. That binary still serves none of the person's own accounts.
 6. **The host's proxy is the desktop's** (D-10267-6): the same rules for every request, with the
    credential read from its file at each one. A revoked token stops the next request, a push
    included, with no restart.

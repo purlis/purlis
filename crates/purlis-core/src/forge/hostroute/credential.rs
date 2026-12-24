@@ -579,7 +579,7 @@ fn is_for(held: &Given, request: &CredentialRequest) -> bool {
 }
 
 /// **What git is answered on a native host** (#10267), started by the host's own git as
-/// [`crate::forge::gitcredential::HOST_HELPER_ARG`]: the user name and token held for `project` on
+/// [`super::githelper::HOST_HELPER_ARG`]: the user name and token held for `project` on
 /// the forge `asked` for over HTTPS, or nothing. Which repo is asked for is the caller's own URL:
 /// only the host's gate starts this git, for a repo of the credential.
 pub(in crate::forge) fn for_git(

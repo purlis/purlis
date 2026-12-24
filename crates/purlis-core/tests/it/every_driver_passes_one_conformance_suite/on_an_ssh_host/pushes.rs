@@ -13,7 +13,8 @@ use std::path::Path;
 use purlis_core::driver::Place;
 use purlis_core::forge::hostroute::credential::{Ask, Given, HostRepo, Token};
 use purlis_core::profilestore::{self, Folders, MachineProfile};
-use purlis_session_protocol::session::{ProgramKind, StartProgram};
+use purlis_session_protocol::session::{ProgramKind, StartProgram, ViewKind};
+use purlis_session_protocol::view::{Chunk, Viewer};
 
 use super::*;
 use crate::support::native_forge::NativeForge;
@@ -91,8 +92,8 @@ impl Pushing {
             .expect("the chat has a place")
             .place;
         let runtime = runtime();
-        let link = runtime.block_on(async {
-            let (client, kept) = linked_to(&rig, &place).await;
+        let (client, mut views, kept, chat) = runtime.block_on(async {
+            let (client, views, kept) = linked_with_views(&rig, &place).await;
             client
                 .hold_project(PROJECT, "")
                 .await
@@ -109,11 +110,11 @@ impl Pushing {
                 })
                 .await
                 .expect("the sandboxed chat starts on the host");
-            assert_eq!(running(&client).await, [chat], "it runs there");
-            (client, kept)
+            (client, views, kept, chat)
         });
         let mut folder = String::new();
         until_within(PATIENCE, "the chat takes orders", || {
+            runtime.block_on(still_runs(&client, &mut views, &chat));
             let (there, said) = as_root(
                 &machine,
                 "for p in $(pgrep -u keeper -f '^/bin/sh /usr/local/bin/codex'); do \
@@ -130,7 +131,7 @@ impl Pushing {
             forge,
             place,
             runtime,
-            link: Some(link),
+            link: Some((client, kept)),
             folder,
             orders: std::cell::Cell::new(0),
         })
@@ -203,6 +204,29 @@ impl Pushing {
             .expect("the chat's place is let go of");
         self.runtime.shutdown_timeout(Duration::from_secs(5));
     }
+}
+
+/// `chat` runs still; where it ended, this fails with its last screen, which says why.
+async fn still_runs(client: &Client, views: &mut Acceptor, chat: &str) {
+    if running(client).await == [chat] {
+        return;
+    }
+    client
+        .attach_view(chat, ViewKind::Terminal)
+        .await
+        .expect("an ended chat is kept with its last screen");
+    let mut screen = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(10), async {
+        let stream = views.accept().await.expect("its view opens");
+        let mut reader = Viewer::default().accept(stream).await.expect("a view");
+        while let Some(chunk) = reader.next().await {
+            let (Chunk::Snapshot(bytes) | Chunk::Live(bytes)) = chunk.expect("it draws");
+            screen.extend_from_slice(&bytes);
+        }
+    });
+    // What was read by then is told, whether or not its view ended.
+    let _ = read.await;
+    panic!("the chat ended: {}", String::from_utf8_lossy(&screen));
 }
 
 /// The project the host keeps has its manifest, as one whose code crossed to it has (a sandboxed

@@ -55,7 +55,7 @@ pub mod vouch;
 pub const HELPER_ARG: &str = "purlis-git-credential";
 
 /// The most the helper reads of what git sends: a handful of `key=value` lines.
-const MOST_INPUT: u64 = 64 * 1024;
+pub(super) const MOST_INPUT: u64 = 64 * 1024;
 
 /// What the helper says, on its standard error, when a chat's process tree starts it.
 pub const REFUSED_IN_A_CHAT: &str =
@@ -154,83 +154,6 @@ pub fn helper_for_account(
     account: &ForgeAccount,
 ) -> Option<String> {
     helper_command(exe, config_root, &account.id)
-}
-
-/// The argument that starts the `purlis` command as the credential helper of **the git a native SSH
-/// host's own push gate runs** (#10267).
-#[cfg(unix)]
-pub const HOST_HELPER_ARG: &str = "purlis-git-host-credential";
-
-/// The `credential.helper` value for a git a native host's push gate runs: this binary, which reads
-/// the credential held for `project` under `config_root` and answers git's pipe, so the token is in
-/// no argument, variable or file of git's. `None` where a path or the id cannot be quoted.
-#[cfg(unix)]
-pub fn helper_for_native_host(exe: &Path, config_root: &Path, project: &str) -> Option<String> {
-    if project.is_empty() || !project.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return None;
-    }
-    Some(format!(
-        "!{} {HOST_HELPER_ARG} --config {} --project {project}",
-        quoted(exe)?,
-        quoted(config_root)?
-    ))
-}
-
-/// Started again by git as [`HOST_HELPER_ARG`]: answer git and exit. `None` when this process was
-/// not started as one. It answers nothing in a chat's process tree, as [`serve`] does, and a chat
-/// is held out of the file it reads besides.
-#[cfg(unix)]
-pub fn serve_native_host_if_asked() -> Option<i32> {
-    let mut args = std::env::args_os().skip(1);
-    if args.next()? != HOST_HELPER_ARG {
-        return None;
-    }
-    let rest: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
-    Some(serve_native_host(
-        &rest,
-        &mut std::io::stdin().lock(),
-        &mut std::io::stdout().lock(),
-        &mut std::io::stderr().lock(),
-        &crate::envvar::var,
-    ))
-}
-
-/// [`serve_native_host_if_asked`], over what it is given.
-#[cfg(unix)]
-pub fn serve_native_host(
-    args: &[String],
-    input: &mut dyn Read,
-    output: &mut dyn Write,
-    error: &mut dyn Write,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> i32 {
-    let mut sent = Vec::new();
-    if input.take(MOST_INPUT).read_to_end(&mut sent).is_err() {
-        return 1;
-    }
-    let [config, root, flag, project, operation] = args else {
-        return 1;
-    };
-    if config != "--config" || flag != "--project" {
-        return 1;
-    }
-    if operation != "get" {
-        return 0;
-    }
-    if HostScope::claim_in(env).is_none() {
-        let _ = writeln!(error, "{REFUSED_IN_A_CHAT}");
-        return 0;
-    }
-    let asked = Asked::from(&sent);
-    let Some(answer) = super::hostroute::credential::for_git(
-        Path::new(root),
-        project,
-        &asked.protocol,
-        &asked.host,
-    ) else {
-        return 0;
-    };
-    i32::from(output.write_all(answer.as_bytes()).is_err() || output.flush().is_err())
 }
 
 /// Whether `account` is still signed in once its token was renewed, if it was about to expire:
@@ -551,7 +474,7 @@ fn helper_command(exe: &Path, config_root: &Path, id: &str) -> Option<String> {
 }
 
 /// `path` single-quoted for the shell, or `None` when it holds a quote or is not UTF-8.
-fn quoted(path: &Path) -> Option<String> {
+pub(super) fn quoted(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     (!text.contains('\'')).then(|| format!("'{text}'"))
 }
@@ -723,13 +646,13 @@ impl Named {
 
 /// What git asked: the protocol and host of the URL it is fetching or pushing.
 #[derive(Default)]
-struct Asked {
-    protocol: String,
-    host: String,
+pub(super) struct Asked {
+    pub(super) protocol: String,
+    pub(super) host: String,
 }
 
 impl Asked {
-    fn from(sent: &[u8]) -> Asked {
+    pub(super) fn from(sent: &[u8]) -> Asked {
         let mut asked = Asked::default();
         for line in String::from_utf8_lossy(sent).lines() {
             match line.split_once('=') {

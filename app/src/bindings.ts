@@ -5094,13 +5094,16 @@ export const commands = {
 	 *  **What the machine of pool `pool` holds for the open project `open`**, forge by forge: asked of
 	 *  the machine now, so it fails while the machine cannot be reached.
 	 */
-	nativeHostForge: (pool: string, open: OpenProject) => typedError<HostForgeRow[], string>(__TAURI_INVOKE("native_host_forge", { pool, open })),
+	nativeHostForge: (pool: string, plane: PlaneId) => typedError<HostForgeRow[], string>(__TAURI_INVOKE("native_host_forge", { pool, plane })),
 	/**
 	 *  **Has the machine of pool `pool` forget the token it holds** for the open project on the forge
 	 *  host `host`: its chats' next request there finds none. It fails where the machine cannot be
 	 *  reached, which then still holds it. The person's press alone.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its tab
+	 *  windows changes what its chats reach (#10003).
 	 */
-	revokeNativeHostForgeToken: (pool: string, open: OpenProject, host: string) => typedError<HostForgeRow[], string>(__TAURI_INVOKE("revoke_native_host_forge_token", { pool, open, host })),
+	revokeNativeHostForgeToken: (pool: string, plane: PlaneId, host: string) => typedError<HostForgeRow[], string>(__TAURI_INVOKE("revoke_native_host_forge_token", { pool, plane, host })),
 	/**
 	 *  **Removes the pool `name`**: this desktop is taken out of its runner's peers over a link of
 	 *  its own while the runner answers, then its container and home volume are removed, and the
@@ -6856,8 +6859,11 @@ export const commands = {
 	 *  **Gives the machine of pool `pool` the pasted `token`** for the open project's confirmed repos on
 	 *  the forge `kind` at `host`, checked with the forge first. It takes the place of the one the
 	 *  machine held for them. The person's press alone.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its tab
+	 *  windows changes what its chats reach (#10003).
 	 */
-	giveNativeHostForgeToken: (pool: string, open: OpenProject, kind: string, host: string, token: ForgeToken) => typedError<HostForgeGiven, string>(__TAURI_INVOKE("give_native_host_forge_token", { pool, open, kind, host, token })),
+	giveNativeHostForgeToken: (pool: string, plane: PlaneId, kind: string, host: string, token: ForgeToken) => typedError<HostForgeGiven, string>(__TAURI_INVOKE("give_native_host_forge_token", { pool, plane, kind, host, token })),
 	/**
 	 *  The clipboard's text, for the window to paste into the terminal the person pressed Paste
 	 *  on ([`pasted`]). None where the clipboard holds no text. Read off the window's thread: a

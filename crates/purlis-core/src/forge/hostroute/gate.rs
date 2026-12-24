@@ -30,7 +30,7 @@ use crate::forge::http::TokenSource;
 use crate::forge::proxy::listener::{PushGate, PushRead, PushUpdate, PushVerdict};
 use crate::forge::proxy::{self, ChatId, CredentialRequest, CredentialSource};
 use crate::forge::transport::Transport;
-use crate::forge::{Failure, Forge, ForgeError, Kind, accounts, gitcredential};
+use crate::forge::{Failure, Forge, ForgeError, Kind, accounts};
 use crate::forgewire::SecretString;
 use crate::heldact::{
     BaseObjects, FromForge, HeldForge, NoClone, ObjectCache, PUSH, PushedUpdate, ReadUpdate,
@@ -365,7 +365,7 @@ fn over_https(
     let api = accounts::over_https(&forge, tokens)
         .map_err(|why| format!("it could not reach {}: {why}", served.host))?;
     still_the_one(api.as_ref(), &forge, served)?;
-    let helper = gitcredential::helper_for_native_host(exe, config_root, project)
+    let helper = super::githelper::helper_for_native_host(exe, config_root, project)
         .ok_or("this machine has no credential helper for git")?;
     let cache = ObjectCache::of(
         &credential::folder_path(config_root).join(credential::OBJECTS),

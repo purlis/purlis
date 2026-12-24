@@ -110,6 +110,13 @@ impl std::fmt::Debug for ForgeToken {
     }
 }
 
+/// One refused before it is handed over is wiped as well: the core wipes what it is given.
+impl Drop for ForgeToken {
+    fn drop(&mut self) {
+        drop(Pasted::new(std::mem::take(&mut self.0)));
+    }
+}
+
 impl ForgeToken {
     /// The token, as the core holds it: the `String` it came in is wiped there.
     pub(crate) fn pasted(mut self) -> Pasted {

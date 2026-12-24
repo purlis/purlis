@@ -566,7 +566,7 @@ export async function readHostForge(
   pool: string,
   plane: string,
 ): Promise<HostForgeRow[] | { trouble: string }> {
-  const said = await caught(commands.nativeHostForge(pool, { plane }));
+  const said = await caught(commands.nativeHostForge(pool, plane));
   return said.status === "error" ? { trouble: said.error } : said.data;
 }
 
@@ -579,7 +579,7 @@ export async function giveHostForgeToken(
   token: string,
 ): Promise<HostForgeGiven | { trouble: string }> {
   const said = await caught(
-    commands.giveNativeHostForgeToken(pool, { plane }, forge.kind, forge.host, token),
+    commands.giveNativeHostForgeToken(pool, plane, forge.kind, forge.host, token),
   );
   return said.status === "error" ? { trouble: said.error } : said.data;
 }
@@ -591,7 +591,7 @@ export async function revokeHostForgeToken(
   plane: string,
   host: string,
 ): Promise<HostForgeRow[] | { trouble: string }> {
-  const said = await caught(commands.revokeNativeHostForgeToken(pool, { plane }, host));
+  const said = await caught(commands.revokeNativeHostForgeToken(pool, plane, host));
   return said.status === "error" ? { trouble: said.error } : said.data;
 }
 

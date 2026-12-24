@@ -113,11 +113,11 @@ impl Machine {
     }
 }
 
-fn no_env(_: &str) -> Option<String> {
+pub(crate) fn no_env(_: &str) -> Option<String> {
     None
 }
 
-fn asked(protocol: &str, host: &str) -> String {
+pub(crate) fn asked(protocol: &str, host: &str) -> String {
     format!("protocol={protocol}\nhost={host}\n\n")
 }
 
@@ -430,8 +430,6 @@ fn the_helper_git_starts_in_a_chats_process_tree_answers_nothing() {
     assert!(!run.out.contains(TOKEN) && !run.err.contains(TOKEN));
 }
 
-#[cfg(unix)]
-mod on_a_native_host;
 mod over_http;
 
 /// The window's helper on `host`, for a push from `clone` to `url`, as the window would ask.
