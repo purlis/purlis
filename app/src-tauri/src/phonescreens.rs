@@ -13,7 +13,8 @@
 //! **It only shows.** The view is read and never typed into: nothing here writes to the terminal,
 //! resizes it, or hands on what the emulator would answer the program.
 //!
-//! **A screen that cannot be masked for sure is sent as none**, in place of the one before it. A
+//! **A row that cannot be masked for sure is hidden whole**, and a screen whose doubt has no rows to
+//! be kept to is sent as none, in place of the one before it. A
 //! value this process learns while a phone watches is masked at once, whatever the pace, and each
 //! screen says how many it learned, so the phone lets go of the earlier lines it read before.
 //!
@@ -461,17 +462,19 @@ fn follow_masked_by(
 }
 
 /// `grid`'s screen as a phone is shown it, once this process had learned `learned` values. The rows
-/// above it are masked with it only where one wraps into it: what else scrolled off is not on the
-/// screen, and never withholds it, but for a private key that goes on into it.
+/// above it are masked with it only where one wraps into it, or where a private key goes on from
+/// them into it, whose rows on the screen are then hidden: what else scrolled off is not on the
+/// screen, and hides nothing of it.
 fn masked(mut grid: Grid, learned: u64) -> PhoneScreen {
-    if screen::goes_on_with_a_key(&grid) {
-        return PhoneScreen::OpenOnYourComputer {};
-    }
-    let above = grid.rows[..grid.history]
-        .iter()
-        .rev()
-        .take_while(|row| row.wraps)
-        .count();
+    let above = if screen::goes_on_with_a_key(&grid) {
+        grid.history
+    } else {
+        grid.rows[..grid.history]
+            .iter()
+            .rev()
+            .take_while(|row| row.wraps)
+            .count()
+    };
     grid.rows.drain(..grid.history - above);
     grid.history = above;
     match screen::masked(&grid) {
@@ -797,7 +800,7 @@ mod tests {
     }
 
     #[test]
-    fn a_withheld_screen_clears_the_one_before() {
+    fn a_row_in_doubt_is_hidden_and_the_rows_around_it_are_shown() {
         let value = a_value("withheld");
         seen::remember(&value);
         let phone = Phone::watches(Fake::default());
@@ -809,8 +812,8 @@ mod tests {
         let part = &value[..12];
         phone.terminal.writes(part);
 
-        assert_eq!(phone.next(), PhoneScreen::OpenOnYourComputer {});
-        // And once it is gone, the screen is shown again.
+        assert_eq!(phone.rows(), ["a line", "***"]);
+        // And once it is gone, its row is shown again.
         phone.terminal.writes("\r\x1b[K");
         assert_eq!(phone.rows(), ["a line"]);
     }
@@ -961,7 +964,7 @@ mod tests {
 
     /// A key of 27 lines on a screen of 24, once its last lines are written and before they are.
     #[test]
-    fn a_key_whose_first_line_scrolled_off_shows_nothing() {
+    fn a_key_whose_first_line_scrolled_off_has_its_rows_hidden() {
         let begin = ["-----BEGIN RSA ", "PRIVATE KEY-----\r\n"].concat();
         let end = begin.replace("BEGIN", "END");
         let body = format!("{}\r\n", "MIIEpAIBAAKCAQEA".repeat(4)).repeat(25);
@@ -982,9 +985,13 @@ mod tests {
                     .all(|row| !row.contains("BEGIN")),
                 "its first line scrolled off"
             );
-            assert_eq!(
-                masked(engine.grid_within(ROWS_ABOVE), 0),
-                PhoneScreen::OpenOnYourComputer {}
+            let PhoneScreen::Shown { rows, .. } = masked(engine.grid_within(ROWS_ABOVE), 0) else {
+                panic!("the screen is shown");
+            };
+            assert!(
+                rows.iter()
+                    .all(|row| row.is_empty() || row == "***" || row == "$"),
+                "every row of the key is hidden: {rows:?}"
             );
             // And once the key itself has scrolled off, the screen is shown.
             engine.advance(format!("{end}{}", "done\r\n".repeat(24)).as_bytes());
@@ -1192,9 +1199,10 @@ mod tests {
     }
 
     #[test]
-    fn history_that_cannot_be_masked_is_not_read() {
+    fn a_row_of_history_in_doubt_is_hidden_and_the_others_are_read() {
         let value = a_value("unread");
         seen::remember(&value);
-        assert_eq!(history(&after_rows(10, &value[..12]), None), None);
+        let (rows, _) = page(&after_rows(10, &value[..12]), None);
+        assert_eq!(rows[8..], ["row 9", "***"]);
     }
 }

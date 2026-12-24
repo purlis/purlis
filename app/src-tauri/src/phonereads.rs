@@ -633,7 +633,7 @@ fn report(held: &Held, chat: u32) -> Option<PhoneRead> {
     drop(ledger);
     Some(PhoneRead::Report {
         text: match said {
-            Some(said) => Some(forphone::masked_for_a_phone(&said)?),
+            Some(said) => Some(forphone::masked_by_line_for_a_phone(&said, None)?),
             None => None,
         },
     })
@@ -651,7 +651,7 @@ fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
         return Some(PhoneRead::TooLarge {});
     }
     let base = match status.base {
-        Some(base) => forphone::masked_for_a_phone(&base)?,
+        Some(base) => forphone::masked_by_line_for_a_phone(&base, None)?,
         None => String::new(),
     };
     changes_for_a_phone(base, status.changes, until, |path| {
@@ -679,10 +679,10 @@ fn changes_for_a_phone(
             return (Instant::now() >= until).then_some(PhoneRead::TooLarge {});
         };
         let mut file = PhoneFileChanged {
-            path: forphone::masked_for_a_phone(&change.path)?,
+            path: forphone::masked_by_line_for_a_phone(&change.path, None)?,
             mark: mark_word(change.mark).to_owned(),
             from: match change.from {
-                Some(from) => Some(forphone::masked_for_a_phone(&from)?),
+                Some(from) => Some(forphone::masked_by_line_for_a_phone(&from, None)?),
                 None => None,
             },
             diff,
@@ -721,11 +721,11 @@ fn diff_for_a_phone(diff: FileDiff, until: Instant) -> Option<PhoneDiff> {
                     bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
                 });
             }
-            // Each side masked whole, so a stretch the masks find over several lines withholds
-            // it, though the lines sent hold only a part of it. A mask never takes a line's end,
-            // so each line stands where it stood.
-            let base = forphone::masked_for_a_phone_by(&base, until)?;
-            let head = forphone::masked_for_a_phone_by(&head, until)?;
+            // Each side masked whole, so a stretch the masks find over several lines hides each
+            // of them, though the lines sent hold only a part of it. A mask never takes a line's
+            // end, so each line stands where it stood.
+            let base = forphone::masked_by_line_for_a_phone(&base, Some(until))?;
+            let head = forphone::masked_by_line_for_a_phone(&head, Some(until))?;
             let base: Vec<&str> = base.lines().collect();
             let head: Vec<&str> = head.lines().collect();
             PhoneDiff::Text {
@@ -1437,13 +1437,57 @@ mod tests {
             );
             soon *= 2;
         }
-        // In time, the file is sent, and one that cannot be masked is not said to be too large.
+        // In time, the file is sent, and one that cannot be masked by its lines is not said to be
+        // too large.
         let later = Instant::now() + Duration::from_secs(600);
         let Some(PhoneRead::Changes { files, .. }) = read("two\n", later, false) else {
             panic!("the changes are sent");
         };
         assert_eq!(files.len(), 1);
-        assert_eq!(read("t\u{1b}wo\n", later, false), None);
+        assert_eq!(read("t\u{1b}[2Awo\n", later, false), None);
+    }
+
+    #[test]
+    fn a_line_in_doubt_in_one_file_hides_itself_and_neither_its_file_nor_the_others() {
+        let change = |path: &str| FileChange {
+            path: path.into(),
+            mark: ChangeMark::Changed,
+            from: None,
+            uncommitted: false,
+        };
+        let paths: Vec<String> = (1..=20).map(|at| format!("src/page{at}.rs")).collect();
+        let read = changes_for_a_phone(
+            "main".into(),
+            paths.iter().map(|path| change(path)).collect(),
+            Instant::now() + Duration::from_secs(600),
+            |path| {
+                let head = if path == "src/page7.rs" {
+                    "two\n\u{1b}[31mred\u{1b}[0m\nfour\n"
+                } else {
+                    "two\nthree\nfour\n"
+                };
+                Some(FileDiff::Text {
+                    base: "one\n".into(),
+                    head: head.into(),
+                    hunks: vec![hunk(1, 1, 1, 3)],
+                })
+            },
+        );
+        let Some(PhoneRead::Changes { files, .. }) = read else {
+            panic!("the changes are sent: {read:?}");
+        };
+        assert_eq!(files.len(), 20);
+        for file in files {
+            let PhoneDiff::Text { hunks, .. } = &file.diff else {
+                panic!("{file:?}");
+            };
+            let third = if file.path == "src/page7.rs" {
+                "+***"
+            } else {
+                "+three"
+            };
+            assert_eq!(hunks[0].lines, ["-one", "+two", third, "+four"]);
+        }
     }
 
     #[test]

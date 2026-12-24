@@ -31,8 +31,10 @@
 //! is taken out before the masks look, so none can part a value from its mask.
 
 use std::ops::Range;
+use std::sync::LazyLock;
 use std::time::Instant;
 
+use regex::Regex;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 
 pub mod screen;
@@ -84,6 +86,17 @@ pub fn masked_for_a_phone(text: &str) -> Option<String> {
 /// The time is looked at between one pass over the text and the next.
 pub fn masked_for_a_phone_by(text: &str, until: Instant) -> Option<String> {
     masked_with(text, &Process, Some(until))
+}
+
+/// **`text` masked, with each line in doubt hidden whole and every other line shown**: what a
+/// phone reads of a long text, where one line must not hide the rest. A line is in doubt where a
+/// stretch to mask runs over its end, or where it is coloured. Every line stands where it stood.
+///
+/// `None` where the doubt has no lines to be kept to: a value read could not be remembered, a
+/// control character other than a colour's could draw over what the masks look at, or the masks
+/// still find something in what is left. Where `until` passes first, too.
+pub fn masked_by_line_for_a_phone(text: &str, until: Option<Instant>) -> Option<String> {
+    by_line_with(text, &Process, until)
 }
 
 /// **The fewest bytes `text` holds from `from` on, over the ways the masks read it**: with its line
@@ -280,6 +293,97 @@ fn masked_with(text: &str, masks: &dyn Masks, until: Option<Instant>) -> Option<
     Some(super::mcpstart::replaced(&text, found))
 }
 
+fn by_line_with(text: &str, masks: &dyn Masks, until: Option<Instant>) -> Option<String> {
+    if masks.blind() {
+        return None;
+    }
+    let text = as_read(text);
+    // Without its colours it is the text they are drawn on, so the masks look at it whole.
+    let (text, coloured) = without_colours(&text)?;
+    let mut hidden = to_mask_by_line(&text, masks, until)?;
+    hidden.extend(
+        lines_of(&text)
+            .into_iter()
+            .zip(coloured)
+            .filter_map(|(line, coloured)| coloured.then_some(line)),
+    );
+    Some(super::mcpstart::replaced(&text, hidden))
+}
+
+/// Each line of `text`, without its end.
+fn lines_of(text: &str) -> Vec<Range<usize>> {
+    let mut at = 0;
+    text.split('\n')
+        .map(|line| {
+            let whole = at..at + line.len();
+            at = whole.end + 1;
+            whole
+        })
+        .collect()
+}
+
+/// Whether `one` and `other` share a byte.
+fn touch(one: &Range<usize>, other: &Range<usize>) -> bool {
+    one.start < other.end && other.start < one.end
+}
+
+/// **`text` without its colours**, and which of its lines had any. `None` where it holds another
+/// control character than a line's end or a tab.
+fn without_colours(text: &str) -> Option<(String, Vec<bool>)> {
+    static COLOUR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\x1b\[[0-9;:]*m").expect("a pattern this module wrote"));
+    let plain = COLOUR.replace_all(text, "");
+    if plain
+        .chars()
+        .any(|one| one.is_control() && one != '\n' && one != '\t')
+    {
+        return None;
+    }
+    let coloured = text.split('\n').map(|line| COLOUR.is_match(line));
+    Some((plain.to_string(), coloured.collect()))
+}
+
+/// **Each stretch of `text` to mask, none over a line's end**: where [`to_mask`] would refuse the
+/// whole text, each line a stretch in doubt touches is one. `None` where that is not enough to
+/// leave nothing a mask finds, or not by `until`.
+fn to_mask_by_line(
+    text: &str,
+    masks: &dyn Masks,
+    until: Option<Instant>,
+) -> Option<Vec<Range<usize>>> {
+    let read = Readings::of(text, until);
+    let found = masks.found_in(&read);
+    let lines = lines_of(text);
+    let whole = |span: &Range<usize>| -> Vec<Range<usize>> {
+        lines
+            .iter()
+            .filter(|line| touch(span, line))
+            .cloned()
+            .collect()
+    };
+    let leaves_some = |hidden: &[Range<usize>]| {
+        !hidden.is_empty()
+            && read
+                .left(hidden)
+                .iter()
+                .any(|left| masks.find_in_what_is_left(left))
+    };
+    let mut hidden: Vec<Range<usize>> = found
+        .iter()
+        .flat_map(|span| match text.get(span.clone()) {
+            Some(hid) if !hid.contains('\n') => vec![span.clone()],
+            _ => whole(span),
+        })
+        .collect();
+    if leaves_some(&hidden) {
+        hidden = found.iter().flat_map(whole).collect();
+        if leaves_some(&hidden) {
+            return None;
+        }
+    }
+    (!read.late()).then_some(hidden)
+}
+
 /// **Each stretch of `text` to mask**, or `None` where masking them would not make it one a phone
 /// may be shown, or not by `until`. `text` holds no character that draws nothing.
 fn to_mask(text: &str, masks: &dyn Masks, until: Option<Instant>) -> Option<Vec<Range<usize>>> {
@@ -450,6 +554,79 @@ mod tests {
         let value = "first-line-of-a-key\nsecond-line-of-a-key";
         let text = format!("key:\n{value}\nend");
         assert_eq!(masked_with(&text, &Values::of(&[value])), None);
+    }
+
+    /// `text` masked a line at a time with masks that hide `values`.
+    fn by_line(text: &str, values: &[&str]) -> Option<String> {
+        by_line_with(text, &Values::of(values), None)
+    }
+
+    #[test]
+    fn a_line_in_doubt_is_hidden_alone_and_every_other_line_of_a_long_text_is_shown() {
+        let mut lines: Vec<String> = (1..=60)
+            .map(|at| format!("Step {at}: the pages on keys and secrets."))
+            .collect();
+        lines[30] = "Step 31: \u{1b}[31mred\u{1b}[0m words".to_owned();
+        let text = lines.join("\n");
+        assert_eq!(
+            masked_with(&text, &Values::of(&[])),
+            None,
+            "it hides them all"
+        );
+
+        lines[30] = "***".to_owned();
+        assert_eq!(by_line(&text, &[]), Some(lines.join("\n")));
+    }
+
+    #[test]
+    fn a_value_over_several_lines_hides_those_lines_alone() {
+        let value = "first-line-of-a-key\nsecond-line-of-a-key";
+        let text = format!("one\nkey: {value} end\ntwo");
+        assert_eq!(
+            by_line(&text, &[value]).as_deref(),
+            Some("one\n***\n***\ntwo")
+        );
+    }
+
+    #[test]
+    fn a_value_goes_on_being_hidden_on_the_lines_after_a_coloured_one() {
+        let value = "first-line-of-a-key\nsecond-line-of-a-key";
+        let coloured = value.replace("-line-of-a-key\n", "-line\u{1b}[1m-of-a-key\n");
+        let text = format!("one\n{coloured}\ntwo");
+        assert_eq!(
+            by_line(&text, &[value]).as_deref(),
+            Some("one\n***\n***\ntwo")
+        );
+    }
+
+    #[test]
+    fn a_text_in_doubt_with_no_lines_to_keep_it_to_is_not_shown() {
+        for text in [
+            "one\n\u{1b}[2Aover the line above",
+            "one\nover\rwritten\ntwo",
+            "one\nover\u{8}written\ntwo",
+            "one\n\u{1b}[3\u{1b}[0m1mtwo",
+            "one\n\u{1b}]0;title\u{7}two",
+        ] {
+            assert_eq!(by_line(text, &[]), None, "{text:?}");
+        }
+        let mut masks = Values::of(&[]);
+        masks.blind = true;
+        assert_eq!(by_line_with("one", &masks, None), None);
+    }
+
+    #[test]
+    fn a_text_with_no_line_in_doubt_is_masked_as_any_text_is() {
+        let value = "plain-vault-words-77";
+        for text in [
+            format!("one\npassword {value}, and more\n\n\ttwo\n"),
+            format!("export TOKEN={}\r\ndone", a_token()),
+            "nothing".to_owned(),
+        ] {
+            let shown = by_line(&text, &[value]);
+            assert_eq!(shown, masked_with(&text, &Values::of(&[value])));
+            assert!(shown.is_some_and(|shown| !shown.contains(value)));
+        }
     }
 
     #[test]

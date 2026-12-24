@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **A terminal's screen as a paired phone is shown it** (#9918, ADR 0139 §2): lines of text,
-//! masked as a whole, or nothing at all.
+//! searched as a whole, each row in doubt hidden and the others shown.
 //!
 //! **The cells are masked, never the bytes that drew them.** The terminal has already applied
 //! every colour, cursor move and overwrite, so a value drawn in any order stands in its cells as
@@ -15,10 +15,11 @@
 //! cut by an edge. A credential's shape is looked for from the start of each row as well
 //! ([`shapes_over_rows`]), since a shape is known by where it begins, and the row above says
 //! nothing of that, and down each column ([`columns`]), where something else stands beside it.
-//! **Anything found there that no mask hides means nothing is shown.** Nor is anything where a
-//! private key's first or last line stands, where its first line stands above the screen with no
-//! last line after it ([`goes_on_with_a_key`]), or where rows look like a key's body and neither
-//! line is there ([`keybody`]).
+//! **A row that holds anything found there that no mask hides is hidden whole**, and so is each
+//! row of a private key, from its first line to its last or to the edge of what is read, and each
+//! row that looks like a key's body where neither line is there ([`keybody`]). What is left is
+//! then looked at again as though those rows were blank, until nothing more is found. Nothing is
+//! shown where that has no end, or where a value read could not be remembered.
 //!
 //! What is sent is cut from the masked rows alone, the history's and the screen's masked
 //! together.
@@ -32,7 +33,7 @@ use crate::engine::{Grid, Row};
 
 use super::{
     MASK, Masks, Process, draws_nothing, keys, squeezed, squeezed_by, stands_at_a_words_edge,
-    to_mask,
+    to_mask_by_line,
 };
 
 mod columns;
@@ -163,15 +164,6 @@ fn text_of(rows: &[Row]) -> (String, Vec<Drawn>) {
     (text, drawn)
 }
 
-/// Whether every byte of `text` that `found` holds is one of `hidden`'s, where `from` says which
-/// byte of the masked text each is.
-fn all_hidden(found: &[Range<usize>], hidden: &[bool], from: impl Fn(usize) -> usize) -> bool {
-    found
-        .iter()
-        .flat_map(Clone::clone)
-        .all(|byte| hidden.get(from(byte)).copied().unwrap_or(false))
-}
-
 /// **Whether the rows above `grid`'s screen end inside a private key**: its first line stands
 /// among them, and no last line after it, or rows that look like a key's body go on from them into
 /// the screen. The screen may then be nothing but the key's own lines.
@@ -220,6 +212,85 @@ fn shapes_over_rows(joined: &str, rows: &[usize]) -> Vec<Range<usize>> {
     found
 }
 
+/// The most times the rows left are looked at again once some of them were hidden whole.
+const LOOKS: usize = 8;
+
+/// What the masks found of a grid.
+struct Looked {
+    /// Each character of the text searched, and its cell.
+    drawn: Vec<Drawn>,
+    /// Which bytes of that text a mask hides.
+    hidden: Vec<bool>,
+    /// The rows in doubt: something found on them is hidden by no mask.
+    in_doubt: Vec<usize>,
+}
+
+/// **Looks through `rows` once**: what a mask hides, and which rows hold something found that none
+/// does. `None` where the doubt has no rows to be kept to.
+fn look(rows: &[Row], masks: &dyn Masks) -> Option<Looked> {
+    let (text, drawn) = text_of(rows);
+    let mut hidden = vec![false; text.len()];
+    for span in to_mask_by_line(&text, masks, None)?
+        .into_iter()
+        .chain(web_tokens(&text))
+    {
+        hidden[span].fill(true);
+    }
+    let mut row_of = vec![None; text.len()];
+    for one in &drawn {
+        row_of[one.at.clone()].fill(Some(one.cell.0));
+    }
+    let mut in_doubt = Vec::new();
+    let mut doubts = |byte: usize| {
+        if !hidden[byte] {
+            in_doubt.extend(row_of[byte]);
+        }
+    };
+    let (joined, from, lines) = squeezed(&text);
+    masks
+        .pieces_in(&text)
+        .into_iter()
+        .flatten()
+        .for_each(&mut doubts);
+    masks
+        .pieces_in(&joined)
+        .into_iter()
+        .chain(shapes_over_rows(&joined, &lines))
+        .flatten()
+        .for_each(|byte| doubts(from[byte]));
+    // Again without what a banner or a comment draws at a row's edges.
+    let (edgeless, edgeless_from, edgeless_lines) = squeezed_by(&text, stands_at_a_words_edge);
+    shapes_over_rows(&edgeless, &edgeless_lines)
+        .into_iter()
+        .flatten()
+        .for_each(|byte| doubts(edgeless_from[byte]));
+    columns::shapes_in(rows, &text, &drawn)?
+        .into_iter()
+        .flatten()
+        .for_each(&mut doubts);
+    // A key's every row, from its first line to its last, or to the edge of what is read.
+    for block in keys::blocks_on_a_screen(&joined) {
+        let row_at = |byte: usize| from.get(byte).and_then(|byte| row_of[*byte]);
+        let first = if block.start == 0 {
+            0
+        } else {
+            row_at(block.start).unwrap_or(0)
+        };
+        let last = if block.end == joined.len() {
+            rows.len()
+        } else {
+            row_at(block.end - 1).map_or(rows.len(), |row| row + 1)
+        };
+        in_doubt.extend(first..last);
+    }
+    in_doubt.extend(keybody::runs(rows).into_iter().flatten());
+    Some(Looked {
+        drawn,
+        hidden,
+        in_doubt,
+    })
+}
+
 pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
     if grid.size.rows > MOST_ROWS || grid.size.columns > MOST_COLUMNS {
         return Screen::TooLarge;
@@ -227,37 +298,30 @@ pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
     if masks.blind() {
         return Screen::Withheld;
     }
-    let (text, drawn) = text_of(&grid.rows);
-    let Some(found) = to_mask(&text, masks, None) else {
-        return Screen::Withheld;
+    // A row in doubt is hidden whole, and what is left looked at again as though it were blank:
+    // nothing is shown that a last look finds anything in.
+    let mut left = grid.rows.clone();
+    let mut whole = vec![false; left.len()];
+    let mut looks = 0;
+    let (drawn, hidden) = loop {
+        let Some(looked) = look(&left, masks) else {
+            return Screen::Withheld;
+        };
+        if looked.in_doubt.is_empty() {
+            break (looked.drawn, looked.hidden);
+        }
+        looks += 1;
+        if looks == LOOKS {
+            return Screen::Withheld;
+        }
+        for row in looked.in_doubt {
+            whole[row] = true;
+            for cell in &mut left[row].cells {
+                cell.c = ' ';
+                cell.marks.clear();
+            }
+        }
     };
-    let (joined, from, lines) = squeezed(&text);
-    if !keys::lines_on_a_screen(&joined).is_empty() || !keybody::runs(&grid.rows).is_empty() {
-        return Screen::Withheld;
-    }
-    let mut hidden = vec![false; text.len()];
-    for span in found.into_iter().chain(web_tokens(&text)) {
-        hidden[span].fill(true);
-    }
-    if !all_hidden(&masks.pieces_in(&text), &hidden, |byte| byte)
-        || !all_hidden(&masks.pieces_in(&joined), &hidden, |byte| from[byte])
-        || !all_hidden(&shapes_over_rows(&joined, &lines), &hidden, |byte| {
-            from[byte]
-        })
-    {
-        return Screen::Withheld;
-    }
-    // Again without what a banner or a comment draws at a row's edges.
-    let (joined, from, lines) = squeezed_by(&text, stands_at_a_words_edge);
-    if !all_hidden(&shapes_over_rows(&joined, &lines), &hidden, |byte| {
-        from[byte]
-    }) {
-        return Screen::Withheld;
-    }
-    let columns = columns::shapes_in(&grid.rows, &text, &drawn);
-    if columns.is_none_or(|found| found.iter().flatten().any(|byte| !hidden[*byte])) {
-        return Screen::Withheld;
-    }
 
     // Each cell a mask touches, and whether the mask begins there.
     let mut under: Vec<Vec<Option<bool>>> = grid
@@ -278,7 +342,12 @@ pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
         next = one.at.end;
     }
     let mut rows: Vec<String> = Vec::with_capacity(grid.rows.len());
-    for (row, under) in grid.rows.iter().zip(&under) {
+    for ((row, under), whole) in grid.rows.iter().zip(&under).zip(&whole) {
+        if *whole {
+            let holds = row.cells.iter().any(|cell| !cell.c.is_whitespace());
+            rows.push(if holds { MASK } else { "" }.to_owned());
+            continue;
+        }
         let mut out = String::new();
         for (cell, under) in row.cells.iter().zip(under) {
             match under {
@@ -295,7 +364,9 @@ pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
         rows.push(out);
     }
     let says_how_long = |row: usize| {
-        under[row].iter().any(Option::is_some) || grid.rows[row].cells.iter().any(|one| one.hidden)
+        whole[row]
+            || under[row].iter().any(Option::is_some)
+            || grid.rows[row].cells.iter().any(|one| one.hidden)
     };
     let cursor = grid.cursor.filter(|(row, _)| {
         let row = grid.history + usize::from(*row);
@@ -346,6 +417,20 @@ mod tests {
         }
     }
 
+    /// The rows shown of `screen` that hold anything, having checked that none holds any of
+    /// `parts`, each as its row was drawn, and that a row was hidden whole.
+    fn hides(screen: Screen, parts: &[&str]) -> Vec<String> {
+        let shown = rows(screen);
+        for part in parts {
+            assert!(
+                !shown.iter().any(|row| row.contains(part)),
+                "{part} is shown: {shown:?}"
+            );
+        }
+        assert!(shown.iter().any(|row| row == MASK), "{shown:?}");
+        shown
+    }
+
     /// The text of the grid as it stands, to say what a test's terminal holds.
     fn holds(term: &mut AlacrittyEngine) -> Vec<String> {
         term.screen().lines
@@ -390,13 +475,14 @@ mod tests {
     }
 
     #[test]
-    fn a_value_wrapped_inside_a_box_shows_nothing() {
+    fn a_value_wrapped_inside_a_box_hides_its_rows_alone() {
         let (first, rest) = VALUE.split_at(12);
         let boxed = format!(
             "\u{256d}{line}\u{256e}\r\n\u{2502} {first} \u{2502}\r\n\u{2502} {rest:<12} \u{2502}\r\n\u{2570}{line}\u{256f}",
             line = "\u{2500}".repeat(14)
         );
-        assert_eq!(of(&mut terminal(30, &boxed)), Screen::Withheld);
+        let shown = hides(of(&mut terminal(30, &boxed)), &[first, rest]);
+        assert_eq!(shown.len(), 4, "the box around it is shown");
         // The same box around other words is shown.
         let other = boxed
             .replace(first, "Nothing here")
@@ -405,10 +491,10 @@ mod tests {
     }
 
     #[test]
-    fn a_value_of_four_bytes_wrapped_by_hand_shows_nothing() {
+    fn a_value_of_four_bytes_wrapped_by_hand_is_hidden() {
         let short = Values::of(&["Q7z9"]);
         let mut term = terminal(30, "\u{2502} pin Q7 \u{2502}\r\n\u{2502} z9     \u{2502}");
-        assert_eq!(masked_with(&term.grid_within(0), &short), Screen::Withheld);
+        hides(masked_with(&term.grid_within(0), &short), &["Q7", "z9"]);
     }
 
     /// `rows` in a box, as a program that wraps its own text draws them.
@@ -426,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn a_token_wrapped_inside_a_box_shows_nothing() {
+    fn a_token_wrapped_inside_a_box_hides_its_rows_alone() {
         let token = a_token();
         let (first, rest) = token.split_at("ghp_".len() + 12);
         let mut term = terminal(60, &boxed(&["New token", first, rest]));
@@ -434,14 +520,15 @@ mod tests {
             found_in_the_rows_joined(&mut term).is_empty(),
             "the row above it does not hide where it begins"
         );
-        assert_eq!(of(&mut term), Screen::Withheld);
+        let shown = hides(of(&mut term), &[first, rest]);
+        assert!(shown[0].contains("New token"), "{shown:?}");
         // The same box around other words is shown.
         let mut other = terminal(60, &boxed(&["New token", "is made", "for you"]));
         assert_eq!(rows(of(&mut other)).len(), 3);
     }
 
     #[test]
-    fn a_long_token_wrapped_over_several_rows_shows_nothing() {
+    fn a_long_token_wrapped_over_several_rows_is_hidden() {
         let token = ["github_pat_", &"Ab1".repeat(27)].concat();
         let parts: Vec<&str> = [0..26, 26..52, 52..78, 78..token.len()]
             .into_iter()
@@ -449,32 +536,33 @@ mod tests {
             .collect();
         let mut term = terminal(60, &boxed(&[&["Your token"][..], &parts[..]].concat()));
         assert!(found_in_the_rows_joined(&mut term).is_empty());
-        assert_eq!(of(&mut term), Screen::Withheld);
+        hides(of(&mut term), &parts);
     }
 
     #[test]
-    fn a_wrapped_token_known_by_where_it_ends_shows_nothing_with_words_under_it() {
+    fn a_wrapped_token_known_by_where_it_ends_is_hidden_with_words_under_it() {
         let token = ["pul-", &"a1".repeat(20)].concat();
         let (first, rest) = token.split_at(30);
         let mut term = terminal(60, &boxed(&["Your token", first, rest, "Copy it now"]));
         assert!(found_in_the_rows_joined(&mut term).is_empty());
-        assert_eq!(of(&mut term), Screen::Withheld);
+        let shown = hides(of(&mut term), &[first, rest]);
+        assert!(shown[3].contains("Copy it now"), "{shown:?}");
     }
 
     #[test]
-    fn a_piece_of_a_value_at_an_edge_shows_nothing() {
+    fn a_piece_of_a_value_at_an_edge_hides_its_row() {
         // Its first part has scrolled away: a program scrolled its own rows.
         let end = &VALUE[VALUE.len() - 10..];
-        assert_eq!(of(&mut terminal(40, end)), Screen::Withheld);
+        assert_eq!(hides(of(&mut terminal(40, end)), &[end]), ["***"]);
         let less = &VALUE[VALUE.len() - 7..];
         assert_eq!(rows(of(&mut terminal(40, less))), [less]);
     }
 
     #[test]
-    fn half_a_value_between_two_redraws_shows_nothing() {
+    fn half_a_value_between_two_redraws_hides_its_row() {
         let (first, rest) = VALUE.split_at(12);
         let mut term = terminal(60, &format!("key {first}"));
-        assert_eq!(of(&mut term), Screen::Withheld);
+        assert_eq!(hides(of(&mut term), &[first]), ["***"]);
         term.advance(rest.as_bytes());
         assert_eq!(rows(of(&mut term)), ["key ***"]);
     }
@@ -485,7 +573,7 @@ mod tests {
         let unseen = format!("key {first}\u{200b}{rest} end");
         assert_eq!(rows(of(&mut terminal(60, &unseen))), ["key *** end"]);
         let marked: String = VALUE.chars().flat_map(|c| [c, '\u{301}']).collect();
-        assert_eq!(of(&mut terminal(60, &marked)), Screen::Withheld);
+        assert_eq!(hides(of(&mut terminal(60, &marked)), &["K"]), ["***"]);
     }
 
     #[test]
@@ -524,7 +612,7 @@ mod tests {
         );
 
         let half = format!("key \x1b[8m{}", &VALUE[..12]);
-        assert_eq!(of(&mut terminal(60, &half)), Screen::Withheld);
+        assert_eq!(hides(of(&mut terminal(60, &half)), &["key"]), ["***"]);
     }
 
     #[test]
@@ -538,10 +626,10 @@ mod tests {
     }
 
     #[test]
-    fn a_private_keys_first_line_shows_nothing() {
+    fn a_private_key_is_hidden_from_its_first_line_on() {
         let key = ["-----BEGIN RSA ", "PRIVATE KEY-----"].concat();
         let mut term = terminal(60, &format!("{key}\r\nMIIEpAIBAAKCAQEA7bq"));
-        assert_eq!(of(&mut term), Screen::Withheld);
+        assert_eq!(hides(of(&mut term), &["MIIE"]), ["***", "***"]);
     }
 
     /// What `term` shows of its screen, with up to 100 rows of history read above it.
@@ -552,19 +640,14 @@ mod tests {
     }
 
     #[test]
-    fn a_private_keys_last_line_shows_nothing() {
+    fn a_private_key_is_hidden_up_to_its_last_line() {
         let end = ["-----END RSA ", "PRIVATE KEY-----"].concat();
         let mut term = terminal(60, &format!("MIIEpAIBAAKCAQEA7bq\r\n{end}\r\n$ "));
-        assert_eq!(of(&mut term), Screen::Withheld);
+        assert_eq!(hides(of(&mut term), &["MIIE"]), ["***", "***", "$"]);
         // Nor where a box wrapped it.
         let (first, rest) = end.split_at(18);
-        assert_eq!(
-            of(&mut terminal(
-                60,
-                &boxed(&["MIIEpAIBAAKCAQEA7bq", first, rest])
-            )),
-            Screen::Withheld
-        );
+        let wrapped = boxed(&["MIIEpAIBAAKCAQEA7bq", first, rest]);
+        hides(of(&mut terminal(60, &wrapped)), &["MIIE", first, rest]);
         // A certificate is no key.
         let mut term = terminal(60, "MIIEpAIBAAKCAQEA7bq\r\n-----END CERTIFICATE-----");
         assert_eq!(rows(of(&mut term)).len(), 2);
@@ -610,58 +693,63 @@ mod tests {
             .collect()
     }
 
-    /// Asserts that `grid` holds no first or last line of a key, and that nothing of it is shown.
-    fn a_keys_body_shows_nothing(grid: &Grid) {
+    /// Asserts that `grid` holds no first or last line of a key, and that no line of its body is
+    /// shown: no word is as long as the shortest part of one.
+    fn a_keys_body_is_hidden(grid: &Grid) {
         let joined = squeezed(&text_of(&grid.rows).0).0;
         assert!(!joined.contains("KEY"), "a line of the key's own is there");
-        assert_eq!(shown_of(grid), Screen::Withheld);
+        let shown = hides(shown_of(grid), &[]);
+        assert!(
+            shown.iter().all(|row| row.len() < 30),
+            "a line of it is shown: {shown:?}"
+        );
     }
 
     #[test]
-    fn a_key_one_page_down_in_a_pager_shows_nothing() {
+    fn a_key_one_page_down_in_a_pager_is_hidden() {
         let page = key_body(22, 64).join("\r\n");
-        a_keys_body_shows_nothing(&grid_of(80, 24, &format!("\x1b[?1049h\x1b[H{page}\r\n:")));
+        a_keys_body_is_hidden(&grid_of(80, 24, &format!("\x1b[?1049h\x1b[H{page}\r\n:")));
         // On a pane narrower than a line, where the pager breaks each line itself.
         let broken: Vec<String> = key_body(11, 64)
             .iter()
             .flat_map(|line| [line[..40].to_owned(), line[40..].to_owned()])
             .collect();
         let page = broken.join("\r\n");
-        a_keys_body_shows_nothing(&grid_of(50, 24, &format!("\x1b[?1049h\x1b[H{page}\r\n:")));
+        a_keys_body_is_hidden(&grid_of(50, 24, &format!("\x1b[?1049h\x1b[H{page}\r\n:")));
     }
 
     #[test]
-    fn a_part_of_a_key_file_shows_nothing() {
+    fn a_part_of_a_key_file_is_hidden() {
         for width in [64, 70, 76] {
             let part = key_body(26, width).join("\r\n");
             let printed = format!("$ sed -n 5,30p it.pem\r\n{part}\r\n$ ");
-            a_keys_body_shows_nothing(&grid_of(80, 40, &printed));
+            a_keys_body_is_hidden(&grid_of(80, 40, &printed));
         }
         // Three lines of it are enough, the last of them shorter.
         let short = [&key_body(2, 64)[..], &key_body(1, 36)[..]].concat();
-        a_keys_body_shows_nothing(&grid_of(80, 24, &short.join("\r\n")));
+        a_keys_body_is_hidden(&grid_of(80, 24, &short.join("\r\n")));
         // And with a number and a border beside each.
         let numbered: Vec<String> = key_body(6, 64)
             .iter()
             .enumerate()
             .map(|(at, line)| format!("\u{2502} {:>3} {line} \u{2502}", at + 5))
             .collect();
-        a_keys_body_shows_nothing(&grid_of(80, 24, &numbered.join("\r\n")));
+        a_keys_body_is_hidden(&grid_of(80, 24, &numbered.join("\r\n")));
     }
 
     #[test]
-    fn a_hunk_of_a_diff_of_a_key_shows_nothing() {
+    fn a_hunk_of_a_diff_of_a_key_is_hidden() {
         let hunk: Vec<String> = key_body(7, 64)
             .iter()
             .zip([" ", " ", "-", "+", "+", " ", " "])
             .map(|(line, marker)| format!("{marker}{line}"))
             .collect();
         let diff = format!("@@ -5,6 +5,6 @@\r\n{}\r\n$ ", hunk.join("\r\n"));
-        a_keys_body_shows_nothing(&grid_of(80, 24, &diff));
+        a_keys_body_is_hidden(&grid_of(80, 24, &diff));
     }
 
     #[test]
-    fn the_first_lines_of_a_long_key_on_a_narrow_pane_show_nothing() {
+    fn the_first_lines_of_a_long_key_on_a_narrow_pane_are_hidden() {
         let begin = ["-----BEGIN RSA ", "PRIVATE KEY-----"].concat();
         let body = key_body(79, 64).join("\r\n");
         let grid = grid_of(
@@ -670,7 +758,7 @@ mod tests {
             &format!("$ head -80 it.pem\r\n{begin}\r\n{body}\r\n$ "),
         );
         assert_eq!(grid.history, 50, "its first line is above what is read");
-        a_keys_body_shows_nothing(&grid);
+        a_keys_body_is_hidden(&grid);
     }
 
     #[test]
@@ -724,7 +812,15 @@ mod tests {
         let mac = ["Private", "-MAC: 00ff"].concat();
         for line in [&ssh2("BEGIN"), &ssh2("END"), &file, &lines, &mac] {
             let mut term = terminal(60, &format!("$ cat it\r\n{line}\r\nAAAAIGmade"));
-            assert_eq!(of(&mut term), Screen::Withheld, "{line}");
+            let ends = line == &ssh2("END") || line == &mac;
+            let shown = hides(of(&mut term), &[line]);
+            // What stands before its last line may be the key, and what stands after its first.
+            let expected: &[&str] = if ends {
+                &["***", "***", "AAAAIGmade"]
+            } else {
+                &["$ cat it", "***", "***"]
+            };
+            assert_eq!(shown, expected, "{line}");
         }
         // And goes on from where it scrolled off to its last line.
         let body = "AAAAIGmade\r\n".repeat(8);
@@ -750,11 +846,11 @@ mod tests {
             let (begin, end) = (line("BEGIN", first, rest), line("END", first, rest));
             for edge in [&begin, &end] {
                 let mut term = terminal(60, &format!("$ cat it\r\n{edge}\r\nAAAAIGmade"));
-                assert_eq!(of(&mut term), Screen::Withheld, "{edge}");
+                hides(of(&mut term), &[edge]);
                 // Nor where a box wrapped it at a blank.
                 let (above, below) = edge.split_at(edge.find(rest).expect("it holds its rest"));
                 let mut term = terminal(60, &boxed(&["AAAAIGmade", above, below]));
-                assert_eq!(of(&mut term), Screen::Withheld, "{edge}");
+                hides(of(&mut term), &[above.trim(), below.trim()]);
             }
             let mut term = terminal(60, &format!("{begin}\r\n{body}"));
             assert!(goes_on(&mut term), "{begin}");
@@ -775,11 +871,11 @@ mod tests {
     }
 
     #[test]
-    fn a_token_wrapped_in_a_cell_with_no_room_beside_it_shows_nothing() {
+    fn a_token_wrapped_in_a_cell_with_no_room_beside_it_is_hidden() {
         let (first, rest) = a_token_in_two();
         let table =
             format!("\u{2502}name\u{2502}{first}\u{2502}\r\n\u{2502}    \u{2502}{rest}\u{2502}");
-        assert_eq!(shown_of(&grid_of(60, 6, &table)), Screen::Withheld);
+        hides(shown_of(&grid_of(60, 6, &table)), &[&first, &rest]);
         let words = table.replace(&first, "Nothing to hide here");
         assert!(matches!(
             shown_of(&grid_of(60, 6, &words)),
@@ -788,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn a_token_wrapped_beside_another_column_shows_nothing() {
+    fn a_token_wrapped_beside_another_column_is_hidden() {
         let (first, rest) = a_token_in_two();
         for (first, rest) in [
             // Between borders, on either side, with room and with none.
@@ -803,8 +899,8 @@ mod tests {
             // Beside each other with no border.
             (format!("{first}   Sam"), format!("{rest}   Alex")),
         ] {
-            let grid = grid_of(60, 6, &format!("{first}\r\n{rest}"));
-            assert_eq!(shown_of(&grid), Screen::Withheld, "{first}");
+            let grid = grid_of(60, 6, &format!("{first}\r\n{rest}\r\nwords"));
+            assert_eq!(rows(shown_of(&grid)), ["***", "***", "words"], "{first}");
         }
         // Two columns of words are shown.
         let words = "| hf_transfer | 0.1.9 |\r\n| huggingface_hub | 0.34 |\r\n| numpy | 2.1 |";
@@ -812,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn a_token_wrapped_in_a_banner_shows_nothing() {
+    fn a_token_wrapped_in_a_banner_is_hidden() {
         let (first, rest) = a_token_in_two();
         for edge in ['*', '#', ':'] {
             let row = |words: &str| format!("{edge} {words:<20} {edge}");
@@ -823,12 +919,13 @@ mod tests {
                 row("Copy it now"),
             ];
             let grid = grid_of(60, 6, &banner.join("\r\n"));
-            assert_eq!(shown_of(&grid), Screen::Withheld, "{edge}");
+            let shown = hides(shown_of(&grid), &[&first, &rest]);
+            assert!(shown[0].contains("Your token"), "{shown:?}");
         }
     }
 
     #[test]
-    fn a_token_wrapped_over_more_rows_than_most_shows_nothing() {
+    fn a_token_wrapped_over_more_rows_than_most_is_hidden() {
         let token = ["pul-", &"a1".repeat(20)].concat();
         let mut rows: Vec<&str> = (0..token.len())
             .step_by(2)
@@ -837,11 +934,16 @@ mod tests {
         assert!(rows.len() > SHAPE_ROWS);
         rows.push("Copy it now");
         let grid = grid_of(60, 30, &boxed(&rows));
-        assert_eq!(shown_of(&grid), Screen::Withheld);
+        let shown = hides(shown_of(&grid), &["a1"]);
+        assert!(
+            shown
+                .last()
+                .is_some_and(|last| last.contains("Copy it now"))
+        );
     }
 
     #[test]
-    fn a_web_token_is_masked_on_its_line_and_shows_nothing_where_it_was_wrapped() {
+    fn a_web_token_is_masked_on_its_line_and_hidden_where_it_was_wrapped() {
         let part = |bytes: usize| key_body(1, bytes)[0].replace(['+', '/'], "_");
         let token = [
             "ey",
@@ -861,14 +963,14 @@ mod tests {
             .collect();
         assert!(parts.len() > SHAPE_ROWS);
         let grid = grid_of(60, 30, &boxed(&parts));
-        assert_eq!(shown_of(&grid), Screen::Withheld);
+        hides(shown_of(&grid), &parts);
         // With another box beside it.
         let beside: Vec<String> = parts
             .iter()
             .map(|part| format!("| {part:<24} | words |"))
             .collect();
         let grid = grid_of(60, 30, &beside.join("\r\n"));
-        assert_eq!(shown_of(&grid), Screen::Withheld);
+        hides(shown_of(&grid), &parts);
     }
 
     /// The masks a phone's text is read with, not a test's: a value read from a vault, what a text
@@ -887,17 +989,16 @@ mod tests {
             ["a1 *** z", "a2 *** z", "a3 *** z", "a4 *** z"]
         );
 
-        // A key's own lines are masked in a text, and nothing of the screen they are on is shown.
+        // A key's own lines are hidden, and the rows around them are shown.
         let begin = ["-----BEGIN ", "PRIVATE KEY-----"].concat();
         let key = format!(
             "a1\r\n{begin}\r\nTWFkZSB1cA==\r\n{}",
             begin.replace("BEGIN", "END")
         );
-        assert_eq!(masked(&grid_of(100, 6, &key)), Screen::Withheld);
-        assert_eq!(
-            masked(&grid_of(100, 6, &key_body(4, 64).join("\r\n"))),
-            Screen::Withheld
-        );
+        assert_eq!(hides(masked(&grid_of(100, 6, &key)), &["TWFk"])[0], "a1");
+        let body = key_body(4, 64);
+        let shown = hides(masked(&grid_of(100, 6, &body.join("\r\n"))), &[]);
+        assert_eq!(shown, ["***"; 4]);
     }
 
     #[test]
