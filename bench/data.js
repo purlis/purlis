@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798107570301,
+  "lastUpdate": 1798107936451,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85512,6 +85512,48 @@ window.BENCHMARK_DATA = {
             "value": 101.58609249999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.294, 101.440, 101.586, 102.239, 103.287 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "829fb8b3dc2d64c3d6688c873324ddfbabea0177",
+          "message": "A remade runner names the profiles to sign in again (#10174) (#10243)\n\n* Red: a runner remade on update names no profile to sign in again (#10174)\n\nThe runner row can hold sign_in_again, and follow_with takes the read of\nwhere each profile stands, but nothing uses either yet, so the tests fail.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A remade runner names the profiles to sign in again (#10174)\n\nAn update past the runner contract remade a pool's runner with only a log\nline, and the presses warned without naming a profile. Before a runner takes\nanother's place purlis now asks where each profile stands, keeps the names of\nthose signed in with the new runner's row, and a Notice says them until each\nis signed in or a drain has carried the sign-ins. No sign-in moves sooner.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix: name a profile a replaced runner cannot tell of, and clear a name once the new one answers (#10174)\n\nFrom review: a profile the old runner cannot tell of is named; a runner made\nagain with nothing carried names its pool's profiles; a carry takes off only\nthe names it could have brought; an answer from the new runner clears a name.\nAlso puts the tests' standing answer on follow_with, which did not compile.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test: see the tests of #10174 fail, with the names not noted (temporary)\n\nThe next commit takes this out. No compiler on the runner this was written on,\nso CI is where the red is seen.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix: note the profiles to sign in again (#10174): the temporary stub is out\n\nAlso the two findings of CI: rustfmt's layout of one assertion, and the one\nlistener the new Notice holds for its one event, in the window's baseline.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Baselines from the PR's own stories run (#10243)\n\n* story pictures for #10174\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHGMWZPDWK84ZMGWF1ZZYNB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T09:41:17Z",
+          "tree_id": "188316f3f8533739426676d8fdd5d7af924e351f",
+          "url": "https://github.com/purlis/purlis/commit/829fb8b3dc2d64c3d6688c873324ddfbabea0177"
+        },
+        "date": 1798107912459,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.371431,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.353, 0.358, 0.371, 0.377, 0.384 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.265568000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.130, 16.255, 16.266, 16.327, 16.670 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.33244250000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.874, 101.288, 101.332, 101.485, 103.034 ms"
           }
         ]
       }
