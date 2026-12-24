@@ -603,6 +603,7 @@ fn claude_code_started_with(root: &std::path::Path, env: &[(String, String)]) ->
         git_hooks: None,
         skill_sets: None,
         chat_settings: None,
+        read_here: None,
     };
     let (args, _) = armed(&Arming {
         root,

@@ -2678,7 +2678,12 @@ impl Hooks {
             let dir = purlis_core::hookwire::spool::dir_for(&socket);
             let root = plane.root().to_path_buf();
             let events = Arc::clone(&events);
+            let socket = socket.clone();
             watching_spools(move |chat| {
+                // And the chats' read-here lines, kept while no app listened (#9961): this
+                // app's log, not the event log, so read whoever holds that.
+                #[cfg(unix)]
+                crate::vaults::read_here_kept(&root, &socket);
                 let held = events
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -3648,6 +3653,10 @@ impl Hooks {
     /// socket and writes the log, so this does nothing.
     pub fn drain_spool(&self) {
         let Some(socket) = &self.socket else { return };
+        // The chats' read-here lines, kept while no app listened (#9961), go to this app's log
+        // wherever the event log is written, so they are read here either way.
+        #[cfg(unix)]
+        crate::vaults::read_here_kept(self.plane.root(), socket);
         let events = self
             .events
             .lock()
@@ -3657,6 +3666,9 @@ impl Hooks {
             Some(None) => {}
             held => drain_at_open(socket, self.plane.root(), held.flatten().map(Arc::as_ref)),
         }
+        // Once the ended chats' keys went, so none of what goes could still be checked.
+        #[cfg(unix)]
+        crate::vaults::read_here_left_behind(self.plane.root(), socket);
     }
 
     /// Chat `chat` has ended, by its close or by another start taking its place: what its hooks
@@ -3675,6 +3687,9 @@ impl Hooks {
         // What its sandbox refused again within the minute is told as it ends.
         tell_repeats(&self.throttle, &self.repeated, |t| t.repeats_of(chat));
         let Some(socket) = &self.socket else { return };
+        // Its read-here lines (#9961) before its spool keys go, which they are checked under.
+        #[cfg(unix)]
+        crate::vaults::read_here_kept(self.plane.root(), socket);
         let events = self
             .events
             .lock()
@@ -3690,6 +3705,32 @@ impl Hooks {
                 chat,
             ),
         }
+    }
+
+    /// The read-here folders of the chat whose id is `id`, just before it closes (#9961): what
+    /// [`Self::read_here_goes`] takes. One a later start of the same chat makes is not among them.
+    pub fn read_here_folders(&self, id: &str) -> Vec<String> {
+        #[cfg(unix)]
+        if self.socket.is_some() {
+            return crate::vaults::read_here_folders(self.plane.root(), id);
+        }
+        let _ = id;
+        Vec::new()
+    }
+
+    /// **No session of the chat these read-here folders are of was open as they were read**
+    /// ([`Self::read_here_folders`]), after [`Self::chat_ended`]: they go (#9961), and not before,
+    /// since a chat started again in its own place keeps its id and ends its old run while the new
+    /// one goes on.
+    pub fn read_here_goes(&self, folders: &[String]) {
+        #[cfg(unix)]
+        if let Some(socket) = &self.socket
+            && !folders.is_empty()
+        {
+            crate::vaults::read_here_ended(self.plane.root(), socket, folders);
+        }
+        #[cfg(not(unix))]
+        let _ = folders;
     }
 
     /// Stops listening and releases the socket. The plane on disk is untouched.

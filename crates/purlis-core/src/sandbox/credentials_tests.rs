@@ -127,7 +127,9 @@ fn written_in(applied: &Applied, cwd: &Path) -> String {
         Form::Codex(wrap) if floor => codex::floor_profile(&wrap, &[4040], Some(hook)),
         Form::Opencode(wrap) => opencode::profile(&wrap, cwd, tmp, &[4040], Some(hook)),
         Form::Codex(wrap) => codex::profile(&wrap, cwd, tmp, &[4040], Some(hook)),
-        Form::ClaudeWrapped(wrap) => claude_wrap::profile(&wrap, cwd, tmp, &[4040], Some(hook)),
+        Form::ClaudeWrapped(wrap) => {
+            claude_wrap::profile(&wrap, cwd, tmp, &[4040], Some(hook), None)
+        }
         other => panic!("not a wrap: {other:?}"),
     }
     .expect("a profile")

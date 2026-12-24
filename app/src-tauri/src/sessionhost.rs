@@ -156,6 +156,7 @@ impl Composes {
             git_hooks: shipped.git_hooks,
             skill_sets: None,
             chat_settings: Some(settings.path().join("chat-settings")),
+            read_here: None,
         })
     }
 }

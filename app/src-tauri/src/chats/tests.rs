@@ -2149,6 +2149,69 @@ fn a_sandboxed_chat_starts_on_a_record_of_its_folder_and_what_appears_after_is_t
     assert!(told.ends_with(".mcp.json"), "{told}");
 }
 
+/// #9961: a sandboxed chat the window starts is given its own read-here folder, as one the session
+/// host composes is: the folder is there, its line names it, and its sandbox lets it write that
+/// folder. It is the app's to read as the chat ends, and goes then.
+#[cfg(unix)]
+#[test]
+fn a_sandboxed_chat_the_window_starts_is_given_its_own_read_here_folder_and_the_grant_for_it() {
+    let plane = a_sandboxed_plane();
+    let (chats, host) = armed_for_opencode(plane.path());
+    let ready = ready_under(
+        Harness::Opencode,
+        a_sandbox_for(Harness::Opencode, plane.path()),
+    );
+    let chat = Chat {
+        cwd: Some(plane.path().to_path_buf()),
+        persona: Some("steward".to_owned()),
+        ..chat("/bin/sh", "c", None)
+    };
+    let session = chats.start_ready(&chat, &ready, SIZE).expect("starts");
+    let id = chats.id_of(session).expect("an id");
+
+    let opening = host.openings().pop().expect("opened");
+    let named: Vec<&String> = opening
+        .env
+        .iter()
+        .filter(|(key, _)| key == purlis_core::hookwire::READ_HERE_ENV)
+        .map(|(_, value)| value)
+        .collect();
+    let [folder] = named.as_slice() else {
+        panic!("{named:?}");
+    };
+    let folder = std::path::PathBuf::from(folder);
+    let spool = crate::vaults::read_here_spool().expect("a spool");
+    assert!(folder.is_dir() && folder.starts_with(&spool), "{folder:?}");
+    let name = folder.file_name().expect("a name").to_string_lossy();
+    let number = u128::from(ulid::Ulid::from_string(&id).expect("an id"));
+    assert!(
+        name.starts_with(&format!("{number:039}.")),
+        "{name} is not chat {id}'s"
+    );
+    assert!(
+        opening.args.iter().any(|word| word.lines().any(|rule| {
+            rule.starts_with("(allow file-read* file-write-data (subpath ") && rule.contains(&*name)
+        })),
+        "its profile opens that folder"
+    );
+
+    let socket = plane.path().join(".charter/app/hooks.sock");
+    assert_eq!(
+        purlis_core::secrets::readherespool::started_as(
+            &purlis_core::hookwire::spool::dir_for(&socket),
+            &name
+        ),
+        purlis_core::secrets::readherespool::StartedAs::As(Some("steward".to_owned())),
+        "its persona is kept beside its key"
+    );
+    crate::vaults::read_here_kept(&no_project(), &socket);
+    assert!(folder.is_dir(), "it lives as long as its chat");
+    let folders = crate::vaults::read_here_folders(&no_project(), &id);
+    assert_eq!(folders, [name.to_string()]);
+    crate::vaults::read_here_ended(&no_project(), &socket, &folders);
+    assert!(!folder.exists());
+}
+
 #[test]
 fn a_sandboxed_chat_pointed_at_a_cluster_starts_with_kubeconfig_naming_its_own_copy() {
     let plane = a_sandboxed_plane();

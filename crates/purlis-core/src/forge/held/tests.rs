@@ -2085,6 +2085,9 @@ fn only_a_line_final_404_is_not_there() {
     assert!(!not_there(&cli(
         "glab: 404 Not Found (HTTP 404)\nglab: HTTP 502\n"
     )));
+    // Said bare, it names no message of the forge's: a proxy's page, never "not there" (#10346).
+    assert!(!not_there(&cli("glab: HTTP 404\n")));
+    assert!(!not_there(&cli("gh: HTTP 404\n")));
     assert!(not_there(&cli("glab: 404 Not Found (HTTP 404)\n")));
     let native = Reply {
         status: Some(404),

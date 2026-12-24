@@ -60,6 +60,7 @@ fn line_in(
         &At {
             cwd: Some(cwd),
             hook_socket: socket,
+            read_here: None,
             confinement: Some(confinement),
             no_opt_out: false,
             purlis: None,
@@ -121,6 +122,7 @@ fn on_linux_an_opencode_chat_runs_inside_purlis_s_own_wrap() {
             &At {
                 cwd: Some(plane.path()),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: Some(purlis),
@@ -242,6 +244,7 @@ fn the_wrapped_line_runs_the_whole_harness_under_sandbox_exec() {
             &At {
                 cwd: Some(plane.path()),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,
@@ -791,6 +794,7 @@ fn a_wrapped_chat_with_no_directory_or_no_confinement_is_refused() {
             &At {
                 cwd: None,
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,
@@ -804,6 +808,7 @@ fn a_wrapped_chat_with_no_directory_or_no_confinement_is_refused() {
             &At {
                 cwd: Some(plane.path()),
                 hook_socket: None,
+                read_here: None,
                 confinement: None,
                 no_opt_out: false,
                 purlis: None,
@@ -1527,6 +1532,7 @@ fn stated(harness: Harness, plane: &Path, cwd: &Path, machine: &Machine) -> Stat
             &At {
                 cwd: Some(cwd),
                 hook_socket: None,
+                read_here: None,
                 confinement: confinement.as_ref(),
                 no_opt_out: false,
                 purlis: None,

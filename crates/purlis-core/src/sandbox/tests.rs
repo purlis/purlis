@@ -4325,6 +4325,7 @@ fn a_manifest_of_the_chats_folders_linked_to_its_ground_refuses_the_chat() {
             &At {
                 cwd: Some(&sub),
                 hook_socket: None,
+                read_here: None,
                 confinement: None,
                 no_opt_out: false,
                 purlis: None,
@@ -10275,6 +10276,7 @@ fn a_wrapper_that_is_not_the_resolved_sccache_is_refused() {
     let at = At {
         cwd: Some(project.path()),
         hook_socket: None,
+        read_here: None,
         confinement: None,
         no_opt_out: false,
         purlis: None,
@@ -10472,6 +10474,7 @@ fn no_chat_purlis_cannot_grant_the_socket_gets_a_wrapper() {
     let at = |confinement: Option<&'static Confinement>| At {
         cwd: Some(project),
         hook_socket: None,
+        read_here: None,
         confinement,
         no_opt_out: false,
         purlis: None,
@@ -11086,6 +11089,7 @@ fn the_compile_cache_reaches_the_chats_commands_and_never_its_harness() {
     let at = At {
         cwd: Some(&cwd),
         hook_socket: None,
+        read_here: None,
         confinement: Some(&confinement),
         no_opt_out: false,
         purlis: None,
@@ -11197,6 +11201,7 @@ fn the_compile_cache_reaches_a_chat_with_no_ssh_route() {
         let at = At {
             cwd: Some(&cwd),
             hook_socket: None,
+            read_here: None,
             confinement: Some(confinement),
             no_opt_out: false,
             purlis: None,
@@ -11272,6 +11277,7 @@ fn the_wrapper_is_judged_against_every_folder_the_compiled_sandbox_writes() {
     let at = At {
         cwd: Some(&cwd),
         hook_socket: None,
+        read_here: None,
         confinement: None,
         no_opt_out: false,
         purlis: None,

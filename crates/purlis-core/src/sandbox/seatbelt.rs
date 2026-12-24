@@ -709,6 +709,25 @@ pub fn served(own: &mut Own, folder: &Path, ports: &[u16]) -> Result<(), &'stati
     Ok(())
 }
 
+/// **Gives a chat back its own read-here folder `folder`** (#9961,
+/// [`crate::secrets::readherespool`]), after every denial, the whole read-here spool's among them
+/// (`sandbox::kept_by_purlis`): to read what is in it, make a plain file in it and write that
+/// file, under each name the kernel may give it. Never a folder, a link or a pipe in it, and never
+/// to remove, rename or change the mode of what is there, so a line once written stays for the
+/// app to read; Seatbelt cannot tell an append from a write, so a chat may still rewrite a line of
+/// its own, which only ever spoils its own claim. The one path this gives, and nothing else.
+pub fn spooling_reads_here(own: &mut Own, folder: &Path) -> Result<(), &'static str> {
+    for name in kernel_strings(folder)? {
+        own.after.push(format!(
+            "(allow file-read* file-write-data (subpath {name}))"
+        ));
+        own.after.push(format!(
+            "(allow file-write-create (require-all (vnode-type REGULAR-FILE) (subpath {name})))"
+        ));
+    }
+    Ok(())
+}
+
 /// Lets a wrapped chat write each of `folders`, a person's grants (#1342): each in the
 /// `file-write*` allow, and each a root the later-code names are denied at any depth in. Every
 /// denial class follows them in the profile, so a class still wins inside one.
