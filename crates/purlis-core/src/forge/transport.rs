@@ -336,6 +336,18 @@ impl Reply {
         })
     }
 
+    /// **The status the forge itself refused with** (#10346), for a reader that takes a refusal
+    /// as an answer ("not there", "not queued") rather than a failure: [`Self::refused_with`],
+    /// less the bare `glab: HTTP 404`. The CLI says that of an answer that names no message, a
+    /// proxy's page, so it is a failure ([`super::cli::status_said_after_words`]).
+    pub(super) fn refused_in_words(&self) -> Option<u16> {
+        self.status.or_else(|| {
+            (!self.ok())
+                .then(|| super::cli::status_said_after_words(&self.err))
+                .flatten()
+        })
+    }
+
     /// Whether the forge answered the request, rather than refusing it.
     pub fn ok(&self) -> bool {
         self.code == 0

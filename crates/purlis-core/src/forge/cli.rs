@@ -499,6 +499,38 @@ mod tests {
         assert_eq!(status_said(""), None);
     }
 
+    /// **A status counts as the forge's own only after its message** (#10346): `status_said`'s
+    /// reading, less the bare line a CLI says of an answer that names no message.
+    #[test]
+    fn a_status_said_after_words_is_never_the_bare_one() {
+        for (err, status) in [
+            ("gh: Not Found (HTTP 404)\n", Some(404)),
+            ("glab: 404 Group Not Found (HTTP 404)", Some(404)),
+            (
+                "gh: Validation Failed (HTTP 422)\nPull request already exists\n",
+                Some(422),
+            ),
+            ("  gh: Server Error (HTTP 502)\n", Some(502)),
+            ("gh: said (HTTP 200) here (HTTP 401)", Some(401)),
+            // Said bare: none, whatever an earlier line quotes.
+            ("gh: HTTP 502\n", None),
+            ("glab: HTTP 404", None),
+            ("glab: said (HTTP 404)\nglab: HTTP 404\n", None),
+            // The last line that says a status decides, so an earlier bare one does not.
+            ("glab: HTTP 502\nglab: Not Found (HTTP 404)\n", Some(404)),
+            // Not last on its line, or no status HTTP has.
+            ("gh: said (HTTP 200) here", None),
+            ("gh: HTTP 502 and more", None),
+            ("gh: odd (HTTP 42)", None),
+            ("gh: odd (HTTP 4040)", None),
+            ("gh: odd (HTTP 999)", None),
+            ("error connecting to api.github.com", None),
+            ("", None),
+        ] {
+            assert_eq!(status_said_after_words(err), status, "{err:?}");
+        }
+    }
+
     #[test]
     fn only_a_failed_call_is_listed_with_a_status() {
         let failed = Reply::of(1, String::new(), "gh: Not Found (HTTP 404)".to_owned());
