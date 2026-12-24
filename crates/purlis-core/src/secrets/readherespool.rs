@@ -7,7 +7,8 @@
 //! A sandboxed chat whose `secret exec` no app took reads the vault in its own process, and
 //! tells the app first (`Ask::VaultReadHere`, #9897). Where no app hears that, the line is kept
 //! here instead, and the app writes it in its log on its next read of this spool ([`drain`]): as
-//! the project opens, each time it hears from a chat, and as a chat ends.
+//! the project opens and as a chat ends, and, of one chat's folders alone, each time it hears from
+//! that chat ([`heard_from`]).
 //!
 //! # Where, and who may write it
 //!
@@ -485,7 +486,8 @@ struct Project {
     others: Vec<CString>,
 }
 
-fn project_held(held: &OwnedFd) -> io::Result<Project> {
+/// [`Project`], its chats' folders only those of the chat whose id is `of` where one is given.
+fn project_held(held: &OwnedFd, of: Option<&str>) -> io::Result<Project> {
     let mut found = Project::default();
     for name in names_in(held, NAMES_LOOKED_AT)? {
         let chats = name
@@ -493,7 +495,7 @@ fn project_held(held: &OwnedFd) -> io::Result<Project> {
             .ok()
             .and_then(|text| Some((text.to_owned(), chat_of(text)?.to_string())));
         if let Some(one) = chats {
-            if found.chats.len() < FOLDERS_LOOKED_AT {
+            if of.is_none_or(|of| one.1 == of) && found.chats.len() < FOLDERS_LOOKED_AT {
                 found.chats.push(one);
             }
         } else if found.others.len() < NO_CHATS_TAKEN_OUT_AT_ONCE {
@@ -711,11 +713,21 @@ fn held(project: &Path) -> io::Result<Option<OwnedFd>> {
 /// goes as the chat ends ([`ended`]). What is no chat's folder is, after the chats' lines are read,
 /// [`NO_CHATS_TAKEN_OUT_AT_ONCE`] names of it in one read.
 pub fn drain(project: &Path, keys: &Path, each: &mut dyn FnMut(Heard)) -> io::Result<Drained> {
+    drain_of(project, keys, None, each)
+}
+
+/// [`drain`], of the folders of the chat whose id is `of` alone where one is given.
+fn drain_of(
+    project: &Path,
+    keys: &Path,
+    of: Option<&str>,
+    each: &mut dyn FnMut(Heard),
+) -> io::Result<Drained> {
     let mut drained = Drained::default();
     let Some(held) = held(project)? else {
         return Ok(drained);
     };
-    let Project { chats, others } = project_held(&held)?;
+    let Project { chats, others } = project_held(&held, of)?;
     for (name, chat) in chats {
         let mut found = Found::default();
         let start = start_kept(keys, &name);
@@ -768,8 +780,7 @@ pub fn heard_from(
     chat: &str,
     each: &mut dyn FnMut(Heard),
 ) -> io::Result<Drained> {
-    let _ = chat;
-    drain(project, keys, each)
+    drain_of(project, keys, Some(chat), each)
 }
 
 /// The names of chat `chat`'s folders in `project` now, one for each of its starts: what a close
@@ -778,10 +789,8 @@ pub fn folders_of(project: &Path, chat: &str) -> io::Result<Vec<String>> {
     let Some(opened) = opened(project)? else {
         return Ok(Vec::new());
     };
-    let chats = project_held(&opened)?.chats.into_iter();
-    Ok(chats
-        .filter_map(|(name, of)| (of == chat).then_some(name))
-        .collect())
+    let chats = project_held(&opened, Some(chat))?.chats;
+    Ok(chats.into_iter().map(|(name, _)| name).collect())
 }
 
 /// **The folders named `folders` ([`folders_of`]), of a chat that has ended, go**, each with the
@@ -823,7 +832,7 @@ pub fn left_behind(project: &Path, keys: &Path, known: &dyn Fn(&str) -> bool) ->
     };
     let now = std::time::SystemTime::now();
     let mut most = TAKEN_OUT_AT_AN_END;
-    for (name, chat) in project_held(&held)?.chats {
+    for (name, chat) in project_held(&held, None)?.chats {
         if known(&chat) {
             continue;
         }
