@@ -1284,7 +1284,7 @@ fn a_pool_whose_host_kernel_is_short_is_not_offered_and_says_why() {
             "builds".to_owned(),
             InThePicker::NotOffered(
                 "old-kernel-box's kernel doesn't have Landlock turned on, so no chat on this \
-                 pool will start. Pool setup says how to turn it on."
+                 pool will start. `purlis pool doctor` says how to turn it on."
                     .into()
             )
         )]
