@@ -7294,6 +7294,38 @@ fn left_running_in(plane: &std::path::Path, chat: Chat) -> Record {
     }
 }
 
+/// #10376: a chat put back whose record holds no number is never reattached, whatever its host
+/// still runs: it is dealt a new number, which no program left running has, and opens as a run of
+/// its own. So a run already committed to one session is never committed to another
+/// (`RouteGuard::commit`'s assertion).
+#[test]
+fn a_chat_put_back_with_no_number_opens_under_a_new_one_as_a_new_run() {
+    let plane = a_sandboxed_plane();
+    let host = Pretend::default();
+    host.leaves_running(3, None);
+    let chats = restartable_chats_of(plane.path(), host.clone());
+    let mut record = left_running_in(plane.path(), a_resumable_chat_in(plane.path()));
+    record.chats[0].number = None;
+    assert!(!chats.reattaches(&record.chats[0], Why::Relaunch));
+
+    let open = chats.put_back(&record, SIZE);
+
+    assert!(host.reattached().is_empty(), "nothing is reattached");
+    let refused: Vec<String> = lock(&chats.would_not_start)
+        .iter()
+        .map(|one| one.why.clone())
+        .collect();
+    assert_eq!(open.len(), 1, "{refused:?}");
+    assert_eq!(host.openings().len(), 1, "it is started");
+    let run = lock(&chats.open)[&open[0].session]
+        .chat
+        .identity
+        .run
+        .clone();
+    assert!(run.is_some());
+    assert_ne!(run.as_deref(), Some(OLD_RUN), "a run of its own");
+}
+
 /// D-2006-7: a chat put back that the session host still runs is reattached, and nothing a
 /// start begins happens: no program starts (so no first message is typed and nothing is
 /// handed to it), no run begins and the run it was is kept, no trust event or opt-out count
