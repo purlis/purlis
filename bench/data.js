@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798120969780,
+  "lastUpdate": 1798121100213,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85638,6 +85638,48 @@ window.BENCHMARK_DATA = {
             "value": 101.850626,
             "unit": "ms",
             "extra": "median of 5 runs: 100.751, 101.811, 101.851, 102.040, 102.286 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "916353c15353730110c8ea6f8512302592a5eb2b",
+          "message": "Phone: the bars at iOS's heights, at every text size (#10128) (#10372)\n\n* Stories hold the phone's bars to iOS's heights, failing first (#10128)\n\nThe navigation bar 44 px, a chat's tabs 44, the tab bar 49, the line over the composer 32 and the\nmessage box at one line 38, and a tab's icon drawn 25 px across. They fail against the bars as\nthey are, and each failure names every height drawn.\n\nRefs #10128\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKHYBTEPRV256ABKMFDHG20\nPurlis-Persona: steward\n\n* The phone's bars are drawn at iOS's heights, and pressed over 44 px (#10128)\n\nThe navigation bar and a chat's tabs are 44 px at every text size, where they grew to 80 and 60.\nThe line over the composer is 32 px, from 44, with Stop's 44 reaching past it, and the message box\nis one line of about 38, from 46, with Send as tall; both take a press over 44 px. The composer\nstands right on the safe area. The tab bar stays 49 px and its icons are drawn 25 px across, from\n21.7.\n\nRefs #10128\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKHYBTEPRV256ABKMFDHG20\nPurlis-Persona: steward\n\n* The message box's limit is 39 px, which Purlis's line height draws (#10128)\n\n38 was worked out with Purlis Classic's line height of 1.4. Purlis's is 1.55, so its one line is\n26.4 px and the box 38.8.\n\nRefs #10128\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKHYBTEPRV256ABKMFDHG20\nPurlis-Persona: steward\n\n* What a phone's bars hold stays inside them at every text size (#10128)\n\nThe bars hand their buttons and tabs a height and a word size of their own (--touch-size,\n--touch-words) instead of giving a core geometry token a second value, the tab bar's count and\nthe chat mark's badge stop growing where the bar does, and Stop's ring is whole over the box.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKSRD00EN4X5NW0R3ANXADJ\nPurlis-Persona: steward\n\n* Baselines from the stories run: the phone's conversation, Chromium (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKSRD00EN4X5NW0R3ANXADJ\nPurlis-Persona: steward\n\n* Baselines from the stories run: the phone's screens, Purlis Classic, Chromium (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKSRD00EN4X5NW0R3ANXADJ\nPurlis-Persona: steward\n\n* Baselines from the stories run: the phone's conversation, WebKit (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKSRD00EN4X5NW0R3ANXADJ\nPurlis-Persona: steward\n\n* Baselines from the stories run: the phone's screens, Purlis, Chromium (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKSRD00EN4X5NW0R3ANXADJ\nPurlis-Persona: steward\n\n* Baselines from the stories run: the phone's screens, Purlis Classic, WebKit (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKSRD00EN4X5NW0R3ANXADJ\nPurlis-Persona: steward\n\n* Baselines from the stories run: the phone's screens, Purlis, WebKit (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKSRD00EN4X5NW0R3ANXADJ\nPurlis-Persona: steward\n\n* Baselines from the stories run: the tab bar and the message box, both browsers (#10128)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKSRD00EN4X5NW0R3ANXADJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T13:14:26Z",
+          "tree_id": "ffbf34eb0ab2407af7bbb079542fda973dbebc5f",
+          "url": "https://github.com/purlis/purlis/commit/916353c15353730110c8ea6f8512302592a5eb2b"
+        },
+        "date": 1798121080131,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.455743,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.449, 0.453, 0.456, 0.463, 0.469 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.745745499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.620, 16.650, 16.746, 16.845, 16.859 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.17229900000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.859, 101.997, 102.172, 102.218, 102.426 ms"
           }
         ]
       }
