@@ -59,6 +59,8 @@ mod github;
 mod gitlab;
 pub mod gitlabaccess;
 pub mod held;
+#[cfg(unix)]
+pub mod hostroute;
 pub mod http;
 mod itemlist;
 pub mod lock;

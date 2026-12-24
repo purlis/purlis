@@ -1,0 +1,12 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A native SSH host's own way to the forge** (#10267; ADR 0128 D9 and ADR 0078 as amended
+//! 2026-12-24). A chat on a native host reaches the forge from the host itself, with the desktop's
+//! link down too, where the person gave that host a credential for the chat's project. With none,
+//! its forge route is the desktop's, carried over the link ([`super::forwarding`]).
+//!
+//! - [`credential`]: the credential the person pasted in the window for one project on one forge
+//!   host, kept on the native host, and served for the repos it was given for alone.
+
+pub mod credential;
