@@ -1807,7 +1807,7 @@ const poolsList = (plane: string | undefined, workspace: string | undefined): Li
       wasOnSetup.current = onSetup;
       if (!closed || (document.activeElement ?? document.body) !== document.body) return;
       (
-        whole.current?.querySelector<HTMLElement>('[aria-current="true"]') ??
+        whole.current?.querySelector<HTMLElement>(".pools-list [aria-current]") ??
         whole.current?.querySelector<HTMLElement>(".pools-add button")
       )?.focus();
     }, [onSetup]);

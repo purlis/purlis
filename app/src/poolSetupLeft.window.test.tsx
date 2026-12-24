@@ -8,7 +8,7 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "./App";
-import type { PoolSetupShown, PoolSetupStep } from "./bindings";
+import type { PoolRow, PoolSetupShown, PoolSetupStep } from "./bindings";
 import { askOpenPoolSetup, POOL_SETUP_STARTED } from "./poolSetupAsked";
 import { forgetPools, forgetPoolSetupStarts } from "./pools";
 
@@ -63,8 +63,8 @@ afterEach(() => {
   forgetPools();
 });
 
-/** A window on one project, with no pool made and Pool setup at its first step. */
-async function aWindow() {
+/** A window on one project, with the Docker pools `pools` made and Pool setup at its first step. */
+async function aWindow(pools: readonly PoolRow[] = []) {
   mockIPC(
     (cmd) => {
       if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
@@ -73,6 +73,7 @@ async function aWindow() {
       if (["running_sessions", "opened_chats", "chat_states"].includes(cmd)) return [];
       if (cmd === "chats_that_would_not_start") return [];
       if (cmd === "pool_setup") return NEW;
+      if (cmd === "docker_pools" && pools.length > 0) return { pools, clusters: [], native: [] };
       return null;
     },
     { shouldMockEvents: true },
@@ -107,6 +108,25 @@ it("sets a pool up in Settings › Pools, never in a tab, and Close setup leaves
   await waitFor(() =>
     expect(within(pools).getByRole("button", { name: "Add a pool…" })).toHaveFocus(),
   );
+});
+
+/** #10265: closed beside a pool, the setup hands the keyboard to the pool shown in its place. */
+it("moves the keyboard to the pool shown as a setup is closed", async () => {
+  await aWindow([
+    {
+      name: "builds",
+      image: `ghcr.io/purlis/purlis-runner@sha256:${"4f".repeat(32)}`,
+      limits: { cpus: "2", memory_mib: 4096, processes: 1024, tmp_mib: 1024 },
+      suspend_after: "24h",
+    },
+  ]);
+  act(() => askOpenPoolSetup(PLANE));
+  const pools = await screen.findByRole("region", { name: "Pools" });
+  await within(pools).findByRole("heading", FIRST_STEP);
+
+  await userEvent.click(within(pools).getByRole("button", { name: "Close setup" }));
+  const list = within(pools).getByRole("navigation", { name: "Your pools" });
+  await waitFor(() => expect(within(list).getByRole("button", { name: "builds" })).toHaveFocus());
 });
 
 /** #9952: another window's Add replaces the setup on screen here. */

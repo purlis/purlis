@@ -73,7 +73,8 @@ describe("Pool setup on Docker", () => {
     // #10265: the pool made is in the list, where nothing offers to set it up again, and New pool
     // comes back to this setup where it was.
     await pickInTheList(POOL);
-    await $(`aria/About pool ${POOL}`).waitForDisplayed({ timeout: 30_000 });
+    // Its tabs, on whichever a pool was last left in.
+    await $(`aria/Pool ${POOL}`).waitForDisplayed({ timeout: 30_000 });
     for (const offer of [`Finish setup of pool ${POOL}`, `Open setup of pool ${POOL}`])
       expect(await $(`aria/${offer}`).isExisting()).toBe(false);
     await pickInTheList("New pool");

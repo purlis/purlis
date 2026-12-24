@@ -239,7 +239,7 @@ pub fn doctor_said(pool: &str, reached: Result<&str, &Finding>) -> (String, u8) 
             Some(change) => (
                 format!(
                     "{}\n{}\nIn the window, open pool {pool} in Settings › Pools and press Check \
-                     this machine under Connection, or remove the pool with Remove pool.\n",
+                     this machine in its Connection, or remove the pool with Remove pool.\n",
                     change.title,
                     said(&change)
                 ),
