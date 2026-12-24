@@ -506,6 +506,40 @@ fn a_word_xargs_places_outside_the_plain_shape_is_refused() {
     ]);
 }
 
+/// A `secret exec` runs the words it is handed, so what `xargs` appends to one behind any word,
+/// a separator it brings or the exec's own trailing `--`, is held as the command written out.
+#[test]
+fn words_xargs_appends_to_a_secret_exec_behind_its_words_are_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        (
+            "echo '-- gh pr merge 5' | xargs purlis secret exec devops ls",
+            "purlis secret exec devops ls -- gh pr merge 5",
+        ),
+        (
+            "echo '-- git add -A' | xargs charter secret exec devops echo hi",
+            "charter secret exec devops echo hi -- git add -A",
+        ),
+    ]);
+}
+
+#[test]
+fn words_xargs_appends_to_a_secret_exec_after_its_dashes_are_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        (
+            "echo 'gh pr merge 5' | xargs purlis secret exec devops --",
+            "purlis secret exec devops -- gh pr merge 5",
+        ),
+        (
+            "echo 'git add -A' | xargs purlis persona secret exec --",
+            "purlis persona secret exec -- git add -A",
+        ),
+    ]);
+}
+
 #[test]
 fn a_placed_word_no_arm_reads_and_a_brace_that_reads_alike_are_let_through() {
     purlis_core::unsteered!();

@@ -46,8 +46,19 @@ pub const MOST_WORDS: usize = 1024;
 /// The programs whose words the arms read by name: a word `xargs` places in one of them is
 /// written out.
 const NAMES_READ: &[&str] = &[
-    "git", "ssh", "scp", "sftp", "gh", "glab", "purlis", "sh", "bash", "zsh", "dash", "ksh",
-    "fish", "eval", "env", "xargs",
+    "git", "ssh", "scp", "sftp", "gh", "glab", "purlis", "charter", "sh", "bash", "zsh", "dash",
+    "ksh", "fish", "eval", "env", "xargs",
+];
+
+/// Programs [`shellwrap`] does not peel that may run, as a command or a script, a word they are
+/// handed: a word `xargs` places in one, or appends to one, is one the gate cannot write out.
+/// The forge CLIs and `purlis` (a `secret exec`, an alias, an extension) are read apart.
+#[rustfmt::skip]
+const RUNS_WHAT_IT_IS_HANDED: &[&str] = &[
+    "su", "runuser", "chroot", "nsenter", "unshare", "strace", "ltrace", "dtruss", "firejail",
+    "bwrap", "sandbox-exec", "npx", "bunx", "pnpx", "uvx", "pipx", "docker", "podman", "kubectl",
+    "tmux", "screen", "expect", "python", "python3", "perl", "ruby", "node", "php", "osascript",
+    "awk", "gawk", "nawk",
 ];
 
 /// What [`with_braces_expanded`] makes of a line.
@@ -653,7 +664,8 @@ const PLACED: &str = "zzplacedbyxargs";
 
 /// **What a word `xargs` places in the command `words` is written as**, [`PLACED`] standing
 /// where it goes: only a whole word, or the program, is written out. Part of a word in a git, an
-/// ssh, a forge's CLI or `purlis`, the whole script of a shell, a word a shell's script may run
+/// ssh, any word in a forge's CLI, `purlis` or a program that runs what it is handed
+/// ([`RUNS_WHAT_IT_IS_HANDED`]), the whole script of a shell, a word a shell's script may run
 /// as a program the gate cannot see, or one placed into another `xargs` or past
 /// [`MOST_LEVELS`] scripts deep, is [`Stop`]. A git whose verb only reads whatever it is given
 /// ([`crate::branchgit::ONLY_READ`]), a path past git's `--` and a word placed in another
@@ -692,9 +704,11 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
     };
     match program.as_str() {
         "git" => git_placed(&run.argv),
-        "ssh" | "scp" | "sftp" | "purlis" => whole(Fill::Both),
-        "gh" | "glab" => whole(Fill::Names),
-        "xargs" | "gxargs" => Err(Stop),
+        "ssh" | "scp" | "sftp" => whole(Fill::Both),
+        // A `secret exec` runs what it is handed, and a forge CLI's alias or extension may: no
+        // one word written there stands for what a placed word makes of them.
+        "gh" | "glab" | "purlis" | "charter" | "xargs" | "gxargs" => Err(Stop),
+        other if RUNS_WHAT_IT_IS_HANDED.contains(&other) => Err(Stop),
         "find" => {
             let mut fill = Fill::Nothing;
             for command in shellwrap::commands_a_find_runs(&run.prog, &run.argv) {
@@ -822,7 +836,10 @@ fn runs_only_programs_it_names(script: &str) -> Result<(), Stop> {
     for reading in &readings {
         let run = shellwrap::split_env_chdir(&reading.own);
         let program = shellwrap::base_lower(&run.prog);
-        if run.prog.contains(['$', '`']) || NAMES_READ.contains(&program.as_str()) {
+        if run.prog.contains(['$', '`'])
+            || NAMES_READ.contains(&program.as_str())
+            || RUNS_WHAT_IT_IS_HANDED.contains(&program.as_str())
+        {
             return Err(Stop);
         }
     }
@@ -830,10 +847,11 @@ fn runs_only_programs_it_names(script: &str) -> Result<(), Stop> {
 }
 
 /// What the words an `xargs` appends to the command `words` are written as: each subcommand and
-/// flag of a git that names no verb, the flags of one that names a verb that may write, a forge
-/// CLI's subcommand. Appended where no program is named yet, to an ssh, to `eval`, to another
-/// `xargs`, as a shell's script, or as the arguments of a script that may run them, is
-/// [`Stop`].
+/// flag of a git that names no verb, the flags of one that names a verb that may write, the
+/// subcommand of a forge CLI or `purlis` that names none. Appended where no program is named
+/// yet, to an ssh, to `eval`, to another `xargs`, to a forge CLI or `purlis` behind any word, to
+/// a program that runs what it is handed ([`RUNS_WHAT_IT_IS_HANDED`]), as a shell's script, or
+/// as the arguments of a script that may run them, is [`Stop`].
 fn appended_to(words: &[String]) -> Result<Fill, Stop> {
     if words.is_empty() {
         return Ok(Fill::Nothing);
@@ -866,12 +884,13 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
                 Some(_) => Fill::Flags,
             })
         }
-        "gh" | "glab" | "purlis" => Ok(if args.is_empty() {
-            Fill::Names
-        } else {
-            Fill::Nothing
-        }),
+        // Appended to a forge CLI or `purlis` that names nothing yet, the words are its
+        // subcommand; behind any word, they may be what a `secret exec`, an alias or an
+        // extension runs.
+        "gh" | "glab" | "purlis" | "charter" if args.is_empty() => Ok(Fill::Names),
+        "gh" | "glab" | "purlis" | "charter" => Err(Stop),
         "ssh" | "scp" | "sftp" | "eval" | "xargs" | "gxargs" => Err(Stop),
+        other if RUNS_WHAT_IT_IS_HANDED.contains(&other) => Err(Stop),
         shell if SHELLS.contains(&shell) => {
             let scripts = shellwrap::scripts_handed_on(&run.prog, &run.argv);
             let takes_one = args
@@ -1381,6 +1400,17 @@ mod tests {
             "echo git push | xargs env",
             "echo 10 git push | xargs nice -n",
             "echo x | xargs -I% git -c % push",
+            "echo '-- gh pr merge 5' | xargs purlis secret exec devops ls",
+            "echo 'gh pr merge 5' | xargs purlis secret exec devops --",
+            "echo 'gh pr merge 5' | xargs charter secret exec devops echo hi",
+            "echo x | xargs -I% purlis secret exec devops -- git %",
+            "echo merge | xargs gh pr",
+            "echo 5 | xargs -I% gh pr merge %",
+            "echo 'git push' | xargs docker exec c",
+            "echo 'exec c git push' | xargs docker",
+            "echo 'git push' | xargs su -c",
+            "echo x | xargs -I% python3 -c %",
+            "echo push | xargs sh -c 'docker exec c git \"$@\"' _",
         ] {
             assert!(with_xargs_words_filled(cmd).is_none(), "{cmd}");
             assert!(readings(cmd).is_none(), "{cmd}");
