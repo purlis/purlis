@@ -549,6 +549,16 @@ fn ready_given_on(
                 .as_deref(),
                 &start.grants,
             )
+            // Nor does this machine's want of a sandbox refuse a phone's chat its runner
+            // sandboxes (#9914).
+            .or_else(|refused| match refused {
+                crate::sandbox::NotStarted::FromAPhone(why)
+                    if composed == Composed::OnARunner && why.is_empty() =>
+                {
+                    Ok(Some(crate::sandbox::Decided::Floorless(why)))
+                }
+                refused => Err(refused),
+            })
         })
         // Under a policy that forbids the opt-out, no refusal sends the person to it (#1423).
         .map_err(|refused| refused.said_on(&crate::sandbox::policy::Locks::of(root), on_a_runner))?
@@ -590,8 +600,8 @@ fn ready_given_on(
             if plane.unreadable() {
                 return Err(crate::sandbox::NotStarted::PlaneUnreadable.to_string());
             }
-            // A chat a phone started runs in a sandbox or not at all (#9914).
-            if start.made == crate::sandbox::Made::Phone && start.without_sandbox.is_none() {
+            // A chat that came from a phone runs in a sandbox or not at all (#9914).
+            if start.made.came_from_a_phone() && start.without_sandbox.is_none() {
                 return Err(crate::sandbox::NotStarted::FromAPhone(format!(
                     "purlis cannot sandbox a {} chat yet.",
                     crate::shown::short(&profile.kind)
@@ -664,8 +674,9 @@ fn ready_given_on(
     // let a profile whose command switches the prompts off through (Q308b), those words are
     // dropped, so the chat still starts at its task's level, capped at auto (#3787), and its
     // tab says so. A declared harness's own words, added after the profile's, are read too
-    // (the re-review of #7104).
-    if matches!(start.made, crate::sandbox::Made::Asked { .. }) {
+    // (the re-review of #7104). **Nor does one the person started from their phone** (#9914).
+    let phones = false;
+    if phones || matches!(start.made, crate::sandbox::Made::Asked { .. }) {
         let mut found = crate::dispatchunattended::bypass_all(&argv);
         found.extend(crate::dispatchunattended::bypass_all(&added));
         if !found.is_empty() {
@@ -681,11 +692,26 @@ fn ready_given_on(
                     )
                 })
                 .collect();
-            notices.push(format!(
-                "Profile '{}' starts its harness with {}, and a chat another chat asked for \
-                 never runs that way, so it started without it.",
+            let (profile, named) = (
                 crate::shown::short(&profile.name),
-                named.join("; and with ")
+                named.join("; and with "),
+            );
+            let whose = if phones {
+                "a chat started from your phone"
+            } else {
+                "a chat another chat asked for"
+            };
+            // A runner composes the chat from the profile as it is, words and all.
+            if composed == Composed::OnARunner && start.made.came_from_a_phone() {
+                return Err(format!(
+                    "Profile '{profile}' starts its harness with {named}, and {whose} never runs \
+                     that way. Its runner would. Nothing was started. Start it on a profile that \
+                     asks."
+                ));
+            }
+            notices.push(format!(
+                "Profile '{profile}' starts its harness with {named}, and {whose} never runs that \
+                 way, so it started without it."
             ));
         }
     }

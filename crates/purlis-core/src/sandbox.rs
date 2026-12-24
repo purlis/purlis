@@ -7652,8 +7652,8 @@ pub enum NotStarted {
     /// this system (D-1423-1): the chat is not started, and never started unconfined.
     /// [`Self::said`] names the policy and who set it.
     RequiredWithoutBackend(Os),
-    /// A chat started from a paired phone would run without the sandbox, which it never does
-    /// ([`Made::Phone`]): why the sandbox was not applied.
+    /// A chat that came from a paired phone would run without the sandbox, which it never does
+    /// ([`Made::came_from_a_phone`]): why the sandbox was not applied.
     FromAPhone(String),
 }
 
@@ -7899,8 +7899,8 @@ impl NotStarted {
                     .strip_prefix("This chat runs with no sandbox: ")
                     .unwrap_or(why);
                 format!(
-                    "A chat started from your phone runs only in the sandbox: {} Nothing was \
-                     started.",
+                    "A chat started from your phone, or by one that was, runs only in the \
+                     sandbox: {} Nothing was started.",
                     why.trim_end()
                 )
             }
@@ -8960,6 +8960,10 @@ pub enum Made {
         /// never from a request. `None`, or an empty chain, where the record cannot say, and
         /// then a person's `off` is not honoured.
         above: Option<Vec<Option<String>>>,
+        /// Whether the chat that asked came from a paired phone (#9914), itself or through the
+        /// chats above it, as its record says. This one is then held to the sandbox as that one
+        /// is ([`Made::came_from_a_phone`]).
+        from_a_phone: bool,
     },
 }
 
@@ -9007,6 +9011,17 @@ impl Via {
 }
 
 impl Made {
+    /// **Whether the chat came from a paired phone** (#9914): the person started it there, or a
+    /// chat that came from there asked for it. It runs in the sandbox or does not start, never
+    /// below the project's own level, and without the words of a profile that switch its
+    /// harness's prompts off.
+    pub fn came_from_a_phone(&self) -> bool {
+        matches!(
+            self,
+            Self::Phone
+        )
+    }
+
     /// How the audit names it; `None` for [`Self::Unnamed`], which never lifts anything.
     fn via(&self) -> Option<Via> {
         match self {
@@ -9077,7 +9092,7 @@ pub fn your_level_read_as(
     // A start that does not say how it was made, or whose chain purlis cannot read whole, is
     // never read as a shorter chain: never `off`, and never below the project's own level.
     let unread = || not_off(own).map(|level| level.min(personal::base_read_as(root, plane, locks)));
-    match made {
+    let level = match made {
         Made::Unnamed | Made::Asked { above: None, .. } => unread(),
         Made::Asked {
             above: Some(above), ..
@@ -9103,15 +9118,19 @@ pub fn your_level_read_as(
                 .unwrap_or(personal::Choice::On);
             Some(own.unwrap_or(unset).min(theirs))
         }
-        // Never `off`, and never below the project's own level: with neither read as "no
-        // level", so nothing after this falls back to a project that has no sandbox.
-        Made::Phone => Some(
-            own.unwrap_or(unset)
-                .min(personal::base_read_as(root, plane, locks))
-                .min(personal::Choice::Floor),
-        ),
-        Made::Window | Made::Resume | Made::Relaunch => own,
+        Made::Phone | Made::Window | Made::Resume | Made::Relaunch => own,
+    };
+    if !made.came_from_a_phone() {
+        return level;
     }
+    // Never `off`, and never below the project's own level: with neither read as "no level", so
+    // nothing after this falls back to a project that has no sandbox.
+    Some(
+        level
+            .unwrap_or(unset)
+            .min(personal::base_read_as(root, plane, locks))
+            .min(personal::Choice::Floor),
+    )
 }
 
 /// **`level`, within `bound`**, the one place a start reads a person's level through (#2071,
@@ -9147,8 +9166,9 @@ fn yours_lifted(yours: Option<(personal::Choice, Via)>) -> Option<Lifted> {
 
 /// [`decide`], for a chat a person let do `chat` besides (#1342).
 ///
-/// **A chat a phone started is sandboxed or refused** ([`Made::Phone`], #9914), whatever the
-/// answer would have been: nobody is at the computer to read that it started without one.
+/// **A chat that came from a phone is sandboxed or refused** ([`Made::came_from_a_phone`],
+/// #9914), whatever the answer would have been: nobody is at the computer to read that it started
+/// without one.
 pub fn decide_granted(
     harness: Harness,
     root: &Path,
@@ -9159,7 +9179,7 @@ pub fn decide_granted(
     chat: &grant::Grants,
 ) -> Result<Option<Decided>, NotStarted> {
     let decided = decide_as_made(harness, root, machine, has, person, persona, chat)?;
-    if *person.made != Made::Phone || person.opt_out.is_some() {
+    if !person.made.came_from_a_phone() || person.opt_out.is_some() {
         return Ok(decided);
     }
     match decided {
@@ -9171,7 +9191,7 @@ pub fn decide_granted(
     }
 }
 
-/// [`decide_granted`], before a chat a phone started is held to the sandbox.
+/// [`decide_granted`], before a chat that came from a phone is held to the sandbox.
 fn decide_as_made(
     harness: Harness,
     root: &Path,

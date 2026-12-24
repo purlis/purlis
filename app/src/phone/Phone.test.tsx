@@ -1037,7 +1037,7 @@ describe("a new chat", () => {
   });
 
   it("says why the computer did not start it, and keeps the words", async () => {
-    const why = "approve the profile first";
+    const why = "the profile isn't approved. Approve it there";
     const { user } = phone({
       shown: STARTS,
       home: {
@@ -1046,7 +1046,9 @@ describe("a new chat", () => {
     });
     await compose(user);
     await user.click(button("Start chat"));
-    await screen.findByText(`Your computer didn't start it: ${why}.`);
+    await screen.findByText(
+      "Your computer didn't start it. The profile isn't approved. Approve it there.",
+    );
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
   });
 

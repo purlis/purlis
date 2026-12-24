@@ -884,6 +884,7 @@ fn a_chat_another_chat_asked_for_drops_a_declared_harness_s_own_prompts_off_word
     let asked = Start {
         made: purlis_core::sandbox::Made::Asked {
             how: purlis_core::sandbox::Asking::Dispatch,
+            from_a_phone: false,
             above: Some(vec![None]),
         },
         ..project.start("shelly")

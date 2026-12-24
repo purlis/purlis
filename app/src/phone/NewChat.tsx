@@ -39,6 +39,12 @@ const NOT_LISTED = "It started, but your computer hasn't listed it yet. Look for
 export const startable = ({ snapshot }: Shown): Project[] =>
   (snapshot.projects ?? []).filter((one) => one.starts === true);
 
+/** `why`, a reason of the computer's, as a sentence of its own: purlis keeps its small p. */
+function asASentence(why: string): string {
+  const said = oneLine(why);
+  return /^purlis\b/.test(said) ? said : said.charAt(0).toUpperCase() + said.slice(1);
+}
+
 /** What came of a start. */
 export function startedSaid(outcome: Outcome): string {
   if ("done" in outcome) return "Started. It opens here once your computer lists it.";
@@ -48,7 +54,7 @@ export function startedSaid(outcome: Outcome): string {
     return "This project no longer takes a chat from your phone, so nothing was started.";
   if ("refused" in outcome)
     // The computer's reason says what to do about it.
-    return `Your computer didn't start it: ${oneLine(outcome.refused.why)}.`;
+    return `Your computer didn't start it. ${asASentence(outcome.refused.why)}.`;
   return START_NOT_KNOWN;
 }
 

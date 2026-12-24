@@ -431,6 +431,7 @@ fn made_of(chat: &Chat, why: Why) -> purlis_core::sandbox::Made {
             // The whole chain above it, nearest first, as the record keeps it; a record that
             // cannot say keeps none.
             above: from.above.clone(),
+            from_a_phone: chat.from_a_phone,
         };
     }
     if chat.from_a_phone {

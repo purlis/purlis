@@ -135,13 +135,14 @@ impl Record for Log {
                 device,
                 act,
                 on,
+                unnamed,
                 choice,
                 outcome,
                 ..
             } => format!(
                 "{device} {act} {} {} {:?}",
                 choice.map_or("-", crate::Choice::word),
-                on.unwrap_or("-"),
+                on.unwrap_or(if *unnamed { "unnamed" } else { "-" }),
                 outcome.class()
             ),
             PhoneEvent::Refused {
@@ -2391,6 +2392,118 @@ async fn a_chat_that_starts_after_its_phone_was_told_its_end_is_not_known_is_rec
     let said = home.log.said();
     assert!(said.contains(&started), "{said:?}");
     assert!(!said.iter().any(|line| line.contains("footer")), "{said:?}");
+}
+
+/// A home whose window shows its project to phones, and which waits a moment alone for a start.
+async fn a_home_that_soon_stops_waiting() -> Home {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default())
+        .waiting_for_a_phones_start(Duration::from_millis(50));
+    let home = Home::of(folder, host, Vec::new()).await;
+    home.window
+        .phone_summary(PROJECT, the_chats_tab())
+        .await
+        .unwrap();
+    home
+}
+
+/// Why the start the phone asks for on `on` was refused.
+async fn is_not_started(on: &mut OnThePhone, snapshot: &Snapshot) -> String {
+    let sent = phone().unlocked(act(snapshot, a_chat_started_on("One more.")));
+    match on.does(sent).await {
+        Outcome::Refused { why } => why,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_phones_sixth_start_in_a_minute_is_refused_and_handed_to_no_window() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    for _ in 0..5 {
+        let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+        let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+        let start = home.is_handed_a_start().await;
+        home.window
+            .phone_started(start.question, AskOutcome::Gone {}, None)
+            .await
+            .unwrap();
+        assert_eq!(on.outcome(id).await, Outcome::Gone {});
+    }
+
+    let why = is_not_started(&mut on, &snapshot).await;
+
+    assert!(why.contains("in the last minute"), "{why}");
+    assert!(!home.was_handed_a_start().await);
+}
+
+#[tokio::test]
+async fn a_phones_third_start_waits_for_one_of_two_under_way_also_once_neither_is_waited_for() {
+    let mut home = a_home_that_soon_stops_waiting().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let mut starts = Vec::new();
+    for _ in 0..2 {
+        let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+        assert_eq!(on.does(sent).await, Outcome::NotKnown {});
+        starts.push(home.is_handed_a_start().await);
+    }
+
+    let why = is_not_started(&mut on, &snapshot).await;
+    assert!(why.contains("still starting"), "{why}");
+    assert!(!home.was_handed_a_start().await);
+
+    // The window says the end of one: there is room for another.
+    home.starts_the_chat_of(&starts[0]).await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+    assert_eq!(on.does(sent).await, Outcome::NotKnown {});
+    home.is_handed_a_start().await;
+}
+
+#[tokio::test]
+async fn a_start_refused_after_its_phone_was_told_its_end_is_not_known_is_recorded_without_why() {
+    let mut home = a_home_that_soon_stops_waiting().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Fix the footer.")));
+    assert_eq!(on.does(sent).await, Outcome::NotKnown {});
+    let start = home.is_handed_a_start().await;
+
+    let why = "its profile is not approved".to_owned();
+    home.window
+        .phone_started(start.question, AskOutcome::Refused { why }, None)
+        .await
+        .unwrap();
+
+    let said = home.log.said();
+    let refused = format!("{PHONE} start_chat - - NothingDone");
+    assert!(said.contains(&refused), "{said:?}");
+    let told = |word: &str| said.iter().any(|line| line.contains(word));
+    assert!(!told("footer") && !told("approved"), "{said:?}");
+}
+
+#[tokio::test]
+async fn a_chat_this_host_cannot_name_is_recorded_as_started_and_unnamed() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    // A chat on a pool's runner is none of this host's programs; nor may it have a number.
+    for number in [Some(STARTED), None] {
+        let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+        let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+        let start = home.is_handed_a_start().await;
+        home.window
+            .phone_started(start.question, AskOutcome::Done {}, number)
+            .await
+            .unwrap();
+        assert_eq!(on.outcome(id).await, Outcome::Done {});
+    }
+
+    let said = home.log.said();
+    let unnamed = format!("{PHONE} start_chat - unnamed Done");
+    let times = said.iter().filter(|line| **line == unnamed).count();
+    assert_eq!(times, 2, "{said:?}");
 }
 
 #[tokio::test]

@@ -2236,6 +2236,9 @@ fn start_on(
         runs_on: opening.runs_on.clone(),
         // Its row says "new" until the person has looked at it (#4759).
         unseen: announced,
+        // Kept down the chain (#9914), so each later start of it, and of what it asks for, is
+        // held to the sandbox as this one is.
+        from_a_phone: start.made.came_from_a_phone(),
         ..Default::default()
     };
     // **A dispatch decided and reserved before a stop was recorded does not start**
@@ -3706,6 +3709,7 @@ fn dispatch_telling(
                         purlis_core::sandbox::Asking::Dispatch
                     },
                     above: chain_above,
+                    from_a_phone: asking.from_a_phone,
                 }
             };
             let start = start::Start {

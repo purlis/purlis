@@ -20,8 +20,18 @@ for #9914. Client protocol 1.7 and session protocol 1.126.
   record says it came from a phone (`from_a_phone`), so a relaunch, a restart, a wake and its Reopen
   read the sandbox as the first start did. The person may still restart it without the sandbox in
   the window, as any chat. Resuming its session record there starts a chat of the window's own.
-- **A phone's starts are bounded**: two waited for at once and five in a minute. One past that is
-  refused with the reason.
+- **What it asks for is held as it is.** A task or a handoff of such a chat, and of theirs in turn,
+  carries `from_a_phone` on its own record: it runs in the sandbox, never below the project's own
+  level, or is refused, at its first start and at every later one. A chat the person asks for from
+  its tab in the window is the person's.
+- **It never runs with its harness's prompts switched off.** Words of its profile's command that do
+  so are left out at every start, as for a chat another chat asked for, and its tab says so. On a
+  pool's runner, which runs the profile as it is, the start is refused.
+- **A runner's sandbox counts.** Where a pool's runner composes the chat, this machine's want of a
+  sandbox refuses nothing: the runner sandboxes every chat it starts, or refuses it.
+- **A phone's starts are bounded**: two under way at once, five in a minute and twenty in an hour.
+  One past that is refused with the reason. A start is under way until its window says its end or
+  the window's link goes, also once the phone was told its end is not known.
 - **The message is quoted as data** under purlis's own line, as a message from a phone is, so no
   word of it is read as an option or a command of the harness's.
 - **The chat carries the action's id** (§2), so the phone opens the chat it started, also where
@@ -30,5 +40,6 @@ for #9914. Client protocol 1.7 and session protocol 1.126.
   home or a window before these versions is never asked.
 - **Once, as every action is.** A start whose end nobody knows is told as not known and is never
   tried again by the home. It is written in the event log with the phone, the action and the chat it
-  started, and never with the message. A chat that starts after its phone was told its end is not
-  known is written there too, when its window says so, with the same phone and action.
+  started, and never with the message. A start whose end the window says after its phone was told it
+  is not known is written there too, started or not, with the same phone and action and never why. A
+  chat the host cannot name, as one on a pool's runner, is written as started and `unnamed`.

@@ -30,6 +30,15 @@ const STARTING: Size = Size {
     rows: 24,
 };
 
+/// How the core's refusals say that no chat started: as a sentence of its own, or as the end of
+/// one.
+const NOTHING_STARTED: [&str; 4] = [
+    " Nothing was started.",
+    ", so nothing was started",
+    ", and nothing was started",
+    "; nothing was started",
+];
+
 /// What the phone is told where the reason could not be masked.
 const REASON_WITHHELD: &str = "the reason is on your computer";
 
@@ -52,11 +61,20 @@ pub(crate) fn start(held: &Held, asked: &StartForAPhone) -> (AskOutcome, Option<
     }
 }
 
-/// `why` as a phone is told it: masked, and with no full stop, which the phone's sentence has.
+/// `why` as a phone is told it: masked, without the core's own word that nothing was started,
+/// which the phone says first, and with no full stop, which the phone's sentence has.
 fn said_to_a_phone(why: &str) -> String {
     purlis_core::secrets::forphone::masked_for_a_phone(why).map_or_else(
         || REASON_WITHHELD.to_owned(),
-        |why| why.trim_end().trim_end_matches('.').to_owned(),
+        |why| {
+            NOTHING_STARTED
+                .iter()
+                .take(0)
+                .fold(why, |why, said: &&str| why.replace(said, ""))
+                .trim()
+                .trim_end_matches('.')
+                .to_owned()
+        },
     )
 }
 
@@ -228,6 +246,32 @@ mod tests {
         assert!(held.chats().open_now().is_empty());
         assert_eq!(held.chats().sessions().dealt(), 0, "and no number is used");
         assert!(arrived.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn why_a_chat_did_not_start_never_says_again_that_it_did_not() {
+        let refused = purlis_core::sandbox::NotStarted::FromAPhone(
+            "This chat runs with no sandbox: purlis could not apply the basic sandbox here, \
+             because this machine has none."
+                .to_owned(),
+        )
+        .to_string();
+        assert!(refused.contains(NOTHING_STARTED[0]), "{refused}");
+
+        assert_eq!(
+            said_to_a_phone(&refused),
+            "A chat started from your phone, or by one that was, runs only in the sandbox: purlis \
+             could not apply the basic sandbox here, because this machine has none"
+        );
+        // Also where the way on comes after it.
+        assert_eq!(
+            said_to_a_phone("It isn't declared. Nothing was started. Declare it there."),
+            "It isn't declared. Declare it there"
+        );
+        assert_eq!(
+            said_to_a_phone("It isn't declared here, so nothing was started. Declare it there."),
+            "It isn't declared here. Declare it there"
+        );
     }
 
     #[test]

@@ -800,6 +800,7 @@ impl Hosting {
             action: &act.action,
             act: act.doing.kind(),
             on: started.as_deref().or(on),
+            unnamed: false,
             choice,
             outcome,
             unwritten,

@@ -3,7 +3,7 @@
 
 //! A chat the person starts from their paired phone (#9914), by the path the window takes for one
 //! ([`crate::phonestart::start`]): what it starts on, and that it is in the sandbox at that start
-//! and at every later one. On Linux on a sandbox-only profile, as a sandboxed chat runs there.
+//! and at every later one, as is a task it asks for. On Linux on a sandbox-only profile, as a sandboxed chat runs there.
 //!
 //! On a pretend session host, so what is asked is the app's: what it compiled and recorded.
 
@@ -129,4 +129,54 @@ fn a_phones_chat_stays_in_the_sandbox_when_the_app_starts_it_again() {
         held.chats().record().chats[0].from_a_phone,
         "and still says so"
     );
+}
+
+#[test]
+fn a_task_a_phones_chat_asks_for_is_in_the_sandbox_and_stays_there_when_started_again() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_project_with_no_sandbox();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let (outcome, chat) = crate::phonestart::start(&held, &asked("Fix the footer."));
+    assert_eq!(outcome, AskOutcome::Done {});
+    let chat = chat.expect("its number");
+
+    // Its task, and that task's own: the second is two dispatches from the phone's chat.
+    let mut asking = chat;
+    let mut tasks = Vec::new();
+    for name in ["check the links", "check one link"] {
+        let (said, told) = dispatch(&held, &id, &Tickets::default(), asking, None, name);
+        let task = told
+            .unwrap_or_else(|| panic!("it starts: {said:?}"))
+            .session;
+        assert!(
+            level_of(&held, task).is_some(),
+            "{name} runs in the sandbox"
+        );
+        tasks.push(task);
+        asking = task;
+    }
+    let at_quit = held.chats().record();
+    assert_eq!(at_quit.chats.len(), 3);
+    assert!(at_quit.chats.iter().all(|one| one.from_a_phone));
+    purlis_core::reopen::write(held.root(), &at_quit).expect("the record is written");
+    let read = purlis_core::reopen::read_or_refusal(held.root());
+    bounded("the app that quit, closing its project", move || {
+        drop((host, planes, held));
+    });
+
+    let relaunched = Pretend::default();
+    let planes = planes_on(&relaunched);
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
+    held.reopen(A_SIZE, read, Choice::ReopenAll);
+
+    let opened = held.chats().open_now();
+    assert_eq!(opened.len(), 3, "they came back: {opened:?}");
+    for one in &opened {
+        assert!(one.sandbox.is_some(), "in the sandbox again: {one:?}");
+    }
 }

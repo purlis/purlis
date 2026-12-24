@@ -5501,7 +5501,7 @@ impl session::Host for Hosting {
                 if let Some(late) = late {
                     let hosting = self.clone();
                     let _ = tokio::task::spawn_blocking(move || {
-                        hosting.records_a_late_start(&late);
+                        hosting.records_a_late_end(&late);
                     })
                     .await;
                 }

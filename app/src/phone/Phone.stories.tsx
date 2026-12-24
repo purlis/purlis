@@ -11,7 +11,7 @@
  * and compared with its baseline in Chromium and WebKit (`docs/component-stories.md`).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, screen, waitFor, within } from "storybook/test";
+import { expect, fn, screen, spyOn, waitFor, within } from "storybook/test";
 import { Button } from "../ui/button/Button";
 import {
   atAPhonesTextSize,
@@ -22,6 +22,7 @@ import {
   untilFocused,
 } from "../stories.testkit";
 import type { Home, KeptAnswer, Shown, Unlock } from "./home";
+import { LISTED_WITHIN } from "./NewChat";
 import { Phone } from "./Phone";
 import {
   GROUPED,
@@ -851,6 +852,34 @@ export const ANewChatNotStarted: Story = {
     await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(
       "Fix the broken links in the footer",
     );
+  },
+};
+
+/**
+ * A chat the computer started and has not listed yet, once it was waited for: what the screen
+ * says, and Go to Chats. Its wait is let pass at once, so its picture is of this alone.
+ */
+export const ANewChatNotListedYet: Story = {
+  args: { shown: STARTS },
+  play: async ({ userEvent }) => {
+    const page = await writeANewChat(userEvent);
+    const later = window.setTimeout.bind(window);
+    const waits = spyOn(window, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => later(run, ms === LISTED_WITHIN ? 0 : ms, ...rest)) as typeof window.setTimeout);
+    try {
+      await userEvent.keyboard("{Enter}");
+      await page.findByText(/hasn't listed it yet/);
+    } finally {
+      waits.mockRestore();
+    }
+    const go = page.getByRole("button", { name: "Go to Chats" });
+    go.focus();
+    await untilFocused(() => go, "Go to Chats takes the keyboard");
+    expectFocusInSight();
+    await expectFingersTargets();
   },
 };
 

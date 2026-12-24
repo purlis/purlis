@@ -202,9 +202,11 @@ pub struct Chat {
     /// chat, and every record written before this field — not a format change, for
     /// [`Self::pinned`]'s reason.
     pub held_from_clusters: bool,
-    /// **Whether the person started this chat from their paired phone** (#9914). Every start of
-    /// it, the first and each one after (a relaunch, a restart, a wake, its Reopen), is made as
-    /// [`crate::sandbox::Made::Phone`], so a later one reads the sandbox as the first did.
+    /// **Whether this chat came from the person's paired phone** (#9914): they started it there,
+    /// or a chat that came from there asked for it. Every start of it, the first and each one
+    /// after (a relaunch, a restart, a wake, its Reopen), says so
+    /// ([`crate::sandbox::Made::came_from_a_phone`]), so a later one reads the sandbox as the
+    /// first did.
     /// `false` is every other chat, and every record written before this field — not a format
     /// change, for [`Self::pinned`]'s reason.
     pub from_a_phone: bool,
@@ -1991,7 +1993,7 @@ struct ChatOnDisk {
     /// a project that never asked Pool setup for help writes the record it always wrote.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     held_from_clusters: bool,
-    /// [`Chat::from_a_phone`]: a chat started from a paired phone. Absent for every other chat.
+    /// [`Chat::from_a_phone`]: a chat that came from a paired phone. Absent for every other chat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     from_a_phone: bool,
     /// [`Chat::unattended`]: the chat's attendance fact says nobody is at it. Absent for every

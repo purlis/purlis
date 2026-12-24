@@ -1361,6 +1361,7 @@ fn a_start_is_made_as_the_record_says_and_a_dispatched_chat_names_its_asker() {
         ),
         Made::Asked {
             how: Asking::Dispatch,
+            from_a_phone: false,
             above: Some(vec![Some("steward".to_owned())]),
         }
     );
@@ -1371,6 +1372,7 @@ fn a_start_is_made_as_the_record_says_and_a_dispatched_chat_names_its_asker() {
         ),
         Made::Asked {
             how: Asking::Handoff,
+            from_a_phone: false,
             above: Some(vec![Some("steward".to_owned())]),
         }
     );
@@ -1379,6 +1381,7 @@ fn a_start_is_made_as_the_record_says_and_a_dispatched_chat_names_its_asker() {
         made_of(&chat(Some(from(Moved::Task, None, false))), Why::New),
         Made::Asked {
             how: Asking::Dispatch,
+            from_a_phone: false,
             above: None,
         }
     );
@@ -1396,6 +1399,14 @@ fn a_start_is_made_as_the_record_says_and_a_dispatched_chat_names_its_asker() {
     };
     for why in [Why::New, Why::Relaunch, Why::Upgrade, Why::Again, Why::Wake] {
         assert_eq!(made_of(&phones, why), Made::Phone, "{why:?}");
+    }
+    // Asked for by one that came from there, at every start too.
+    let phones_task = Chat {
+        from_a_phone: true,
+        ..chat(Some(from(Moved::Task, Some(vec![None]), false)))
+    };
+    for why in [Why::New, Why::Relaunch, Why::Again, Why::Wake] {
+        assert!(made_of(&phones_task, why).came_from_a_phone(), "{why:?}");
     }
 }
 
