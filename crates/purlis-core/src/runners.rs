@@ -1298,6 +1298,12 @@ pub fn profiles_of(config_root: &Path, name: &str) -> Result<Option<Vec<String>>
                 .find(|pool| pool.name() == name)
                 .map(|pool| pool.profiles().map(<[String]>::to_vec))
         })
+        .or_else(|| {
+            held.hosts
+                .iter()
+                .find(|pool| pool.name() == name)
+                .map(|pool| pool.profiles().map(<[String]>::to_vec))
+        })
         .ok_or_else(|| no_pool_keeps_profiles(name))
 }
 

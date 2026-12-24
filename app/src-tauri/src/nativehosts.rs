@@ -70,10 +70,17 @@ pub fn add_on(config: &Path, adding: &NativeHostAdding) -> Result<NativeHostRow,
 }
 
 /// A link's way to the host of the pool `name`, as it is kept now.
-fn to(config: &Path, name: &str) -> Result<ToARunner, String> {
+pub(crate) fn to(config: &Path, name: &str) -> Result<ToARunner, String> {
     let (driver, place) = driver::reach(&here_in(config), name)?;
     let keyring = purlis_core::linkkey::this_builds_keyring(config);
     ToARunner::at(&*driver, &place, Asleep::Leave, config, &*keyring)
+}
+
+/// Signs the profile `profile` out on the machine of the pool `name`, by the purlis there.
+pub(crate) fn sign_out(config: &Path, name: &str, profile: &str) -> Result<(), String> {
+    driver::OnSshHost::of(here_in(config), name)
+        .sign_out(profile)
+        .map_err(|why| why.to_string())
 }
 
 /// **Whether the machine's host answers with the key pinned for it**: one link, made and let go of.

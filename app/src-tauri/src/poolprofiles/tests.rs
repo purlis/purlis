@@ -1590,9 +1590,10 @@ fn the_code_groups_control_sets_and_resets_a_code_setting() {
     assert_eq!(in_force().from, purlis_core::poolcode::Source::Default);
 }
 
-/// **A native SSH host is sent no sign-in** until #10267 settles what may go to one.
+/// **A native SSH host is sent sign-ins as a person's own Docker pool is** (#10267): once it is
+/// paired, and not after a chat ran there without the sandbox, nor through a runner paired since.
 #[test]
-fn a_native_ssh_host_is_sent_no_sign_in() {
+fn a_native_ssh_host_is_sent_sign_ins_until_a_chat_runs_there_without_the_sandbox() {
     use purlis_core::runners::{HostKept, HostPool, sshhost};
     use purlis_session_protocol::hostlink::{LinkKey, Pinned};
     let config = tempfile::tempdir().unwrap();
@@ -1626,8 +1627,14 @@ fn a_native_ssh_host_is_sent_no_sign_in() {
     )
     .unwrap();
     drop(locked);
-    let Err(why) = yours(config.path(), "box") else {
-        panic!("a native SSH host was shown to be one a sign-in may go to");
-    };
-    assert!(why.contains("sends no sign-in"), "{why}");
+    let judged = yours(config.path(), "box").unwrap();
+    assert_eq!(judged, Yours::Native(Box::new(kept.clone())));
+    let mut another = kept.clone();
+    another.pinned = pinned("01JB0RUNNER0000000000000001");
+    assert!(still_that_host(config.path(), "box", &another).is_err());
+
+    purlis_core::runnertaint::mark_pool(config.path(), "box").unwrap();
+
+    assert!(yours(config.path(), "box").is_err());
+    assert!(still_that_host(config.path(), "box", &kept).is_err());
 }

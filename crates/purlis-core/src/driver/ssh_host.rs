@@ -128,6 +128,26 @@ impl OnSshHost {
 }
 
 impl OnSshHost {
+    /// **Runs the machine's own sign-out of the profile `name`** (#10267), as a Docker runner's.
+    pub fn sign_out(&self, name: &str) -> Result<(), Refused> {
+        // It is a word of a shell's line there.
+        if !crate::profiles::name_ok(name) {
+            return Err(Refused::Other(format!(
+                "'{}' is not a profile's name",
+                crate::shown::short(name)
+            )));
+        }
+        let (pool, kept) = self.kept()?;
+        let reach = self.reach(&pool).map_err(Refused::Other)?;
+        there(
+            &reach,
+            &kept.binary,
+            &format!("profile sign-out {name}"),
+            None,
+        )
+        .map(drop)
+    }
+
     /// **Asks the machine's purlis what `ask` asks of its forge credentials** (#10267), over the
     /// same pinned ssh as everything else, and answers what it holds after: never a token.
     pub fn forge_credential(
