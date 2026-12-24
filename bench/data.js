@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798079021807,
+  "lastUpdate": 1798080171762,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85260,6 +85260,48 @@ window.BENCHMARK_DATA = {
             "value": 101.69625500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.754, 101.222, 101.696, 101.973, 102.153 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "477d6d5f8a9e2836e2e7424fcc72bd86626f38e4",
+          "message": "Phone masks read more spellings and key formats, in less work, with a third round of correctness fixes (#10334)\n\n* Phone masks: tests for encoded values and whole private keys, both rules switched off\n\nThe tests for each rule are expected to fail on this commit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAGS44JDAJT1FVFVM5TVHBR7\nPurlis-Persona: steward\n\n* Phone masks cover encoded values and whole private keys\n\nA value or token spelled in percent-encoding or HTML character references is masked where it stands, and a private key is masked from its BEGIN line to its END line, or to the text's edge where one is missing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAGS44JDAJT1FVFVM5TVHBR7\nPurlis-Persona: steward\n\n* Phone masks: tests for more spellings, key formats and bounds, the new rules switched off\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAH30H9BG9CB4BY0BVH7S5R4\nPurlis-Persona: steward\n\n* Phone masks read more spellings and key formats, in less work\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAH30H9BG9CB4BY0BVH7S5R4\nPurlis-Persona: steward\n\n* A phone's screen knows PGP's and OpenVPN's key lines, and a last message is read with all that reaches it\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAH30H9BG9CB4BY0BVH7S5R4\nPurlis-Persona: steward\n\n* Tests of the phone masks' correctness and robustness, with the changes they hold switched off\n\nThe next commit switches them on, so this one's checks show the tests failing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAJMAF62343XYV8WNEWFXKNE\nPurlis-Persona: steward\n\n* The phone masks' correctness and robustness changes are switched on, but for one\n\nThe last one's test had not been seen to fail on its own, so this commit's checks show it. The next switches it on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAJMAF62343XYV8WNEWFXKNE\nPurlis-Persona: steward\n\n* The last of the phone masks' correctness and robustness changes is switched on\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAJMAF62343XYV8WNEWFXKNE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T01:54:34Z",
+          "tree_id": "65a9452b5119dcfe22a42b499e08913c1d96146b",
+          "url": "https://github.com/purlis/purlis/commit/477d6d5f8a9e2836e2e7424fcc72bd86626f38e4"
+        },
+        "date": 1798080152149,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5740149999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.570, 0.574, 0.579, 0.603 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3356945,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.249, 16.311, 16.336, 16.369, 16.388 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.91592650000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.483, 101.376, 101.916, 102.462, 102.677 ms"
           }
         ]
       }
