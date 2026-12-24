@@ -18,9 +18,11 @@ const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
     rows: 24,
 };
 
-/// A project on `ops` whose chats the person has set to run with no sandbox on this machine.
+/// A project on `ops`, whose chats the person has set to run with no sandbox on this machine. The
+/// persona's own profile is `work`: on Linux this machine's sandbox-only one, which a sandboxed
+/// Claude Code chat there runs on.
 fn a_project_with_no_sandbox() -> Plane {
-    let plane = Plane::new().a_persona("ops", "");
+    let plane = Plane::new().a_persona("ops", "profile: work\n");
     std::fs::write(
         plane.root.join(purlis_core::plane::MANIFEST),
         "[persona]\ndefault = \"ops\"\n",
