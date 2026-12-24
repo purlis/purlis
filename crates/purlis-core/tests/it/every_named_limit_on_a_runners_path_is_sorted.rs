@@ -416,6 +416,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how long the check before a link to a Docker runner is waited for",
     ),
     (
+        "crates/purlis-core/src/driver/ssh_host.rs",
+        "SERVES_WITHIN",
+        Internal,
+        "how long a machine's service manager may take to start the host, or to stop it with its chats (#10266)",
+    ),
+    (
         "app/src-tauri/src/runnerlinks.rs",
         "FIRST_LINK_WITHIN",
         Internal,

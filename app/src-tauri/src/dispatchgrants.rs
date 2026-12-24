@@ -3997,23 +3997,13 @@ fn chat_pool_grants(held: &crate::planes::Held) -> Vec<ChatPoolGrant> {
     let_use
 }
 
-/// The names of the pools kept under `config`, of either kind; none where they do not read.
+/// The names of the pools kept under `config`, of every kind; none where they do not read.
 fn pools_on(config: &Path) -> Option<Vec<String>> {
-    let docker = purlis_core::runners::pools(config);
-    let clusters = purlis_core::runners::cluster_pools(config);
-    match (docker, clusters) {
-        (Ok(docker), Ok(clusters)) => Some(
-            docker
-                .iter()
-                .map(|pool| pool.name().to_owned())
-                .chain(clusters.iter().map(|pool| pool.name().to_owned()))
-                .collect(),
-        ),
-        (Err(why), _) | (_, Err(why)) => {
+    purlis_core::runners::pool_names(config)
+        .inspect_err(|why| {
             tracing::warn!("purlis: this machine's pools could not be read: {why}");
-            None
-        }
-    }
+        })
+        .ok()
 }
 
 /// Why a grant for `pool` covers nothing while that pool is not on this machine.

@@ -838,6 +838,14 @@ fn pool_docker(config: &Path, pool: &str) -> Result<purlis_core::dockerpool::Doc
 /// chat run there without the sandbox, and its operator vouching for its claim now, read again
 /// after. Its cluster is asked only for a marked pool.
 pub fn yours(config: &Path, pool: &str) -> Result<Yours, String> {
+    // What may go to a machine that runs chats without Docker is not settled yet (#10267), so
+    // nothing does: its chats run on the sign-ins that machine has.
+    if crate::nativehosts::is_one(config, pool)? {
+        return Err(format!(
+            "pool {pool} runs chats without Docker, and purlis sends no sign-in to such a \
+             machine yet. Sign in on the machine itself."
+        ));
+    }
     let Some((cluster, kept)) =
         purlis_core::runners::cluster_runner_for(config, pool).map_err(|why| why.to_string())?
     else {

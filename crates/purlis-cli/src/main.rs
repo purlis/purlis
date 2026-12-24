@@ -189,6 +189,15 @@ enum Command {
         /// started, at FILE, rather than make one (#2056).
         #[arg(long, requires = "pair", value_name = "FILE", hide = true)]
         key_made_at_start: Option<std::path::PathBuf>,
+        /// With --pair, on a machine reached over SSH that runs chats without Docker: its own
+        /// desktop may pair it again (#10266).
+        #[arg(
+            long,
+            requires = "pair",
+            conflicts_with = "key_made_at_start",
+            hide = true
+        )]
+        or_again: bool,
         /// On a cluster runner's pod, as it starts and before anything else runs there: make
         /// the runner's link key at FILE and write its public half to --publish (#2056).
         #[arg(
@@ -1332,7 +1341,7 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                         &place.credentials,
                         Composes(purlis_core::hoststart::Kit::installed_beside_this_binary()),
                         // On a runner only the browser engine may make namespaces (D-2050-25).
-                        serve_terminals(),
+                        serve_terminals(chat_units(&config, as_a_service)),
                         // Each held project's hooks, heard as the window's own host hears them
                         // (#2447), and what its chats queued for the app carried to it, since
                         // the window does not read this disk (#4804).
@@ -1393,16 +1402,71 @@ fn bridge() -> ExitCode {
 /// and a harness's own sandbox may not. A harness's own sandbox that needs them does not start,
 /// and its chat is refused, never run without it (Claude Code's is compiled so).
 #[cfg(unix)]
-fn serve_terminals() -> impl purlis_host::Run {
+fn serve_terminals(units: Units) -> impl purlis_host::Run {
     #[cfg(target_os = "linux")]
-    return WithoutNamespaces(purlis_host::Terminals);
+    return WithoutNamespaces {
+        terminals: purlis_host::Terminals,
+        units,
+    };
     #[cfg(not(target_os = "linux"))]
-    return purlis_host::Terminals;
+    {
+        let _ = units;
+        purlis_host::Terminals
+    }
 }
 
-/// [`purlis_host::Terminals`], each program started through `purlis _no-namespaces`.
+/// What puts each program in a systemd unit of its own ([`ChatUnits`]): none where no user manager
+/// keeps this host, and why, where one does and its `systemd-run` does not answer.
+///
+/// [`ChatUnits`]: purlis_core::runnerhost::chatunit::ChatUnits
+#[cfg(unix)]
+type Units = Result<Option<purlis_core::runnerhost::chatunit::ChatUnits>, String>;
+
+/// **The units this host's programs run in** (#10266): only a host its machine's service manager
+/// started has a service for a chat to be apart from. On Linux that manager is systemd, so a host
+/// it started that cannot reach it says why, and starts no chat inside its own service.
+#[cfg(unix)]
+fn chat_units(config: &std::path::Path, as_a_service: bool) -> Units {
+    use purlis_core::runnerhost::{Here, Service, chatunit::ChatUnits};
+    if !as_a_service {
+        return Ok(None);
+    }
+    let Some(here) = Here::this(std::path::PathBuf::new(), config) else {
+        return none_reached();
+    };
+    let binary = std::env::current_exe()
+        .map_err(|why| format!("purlis could not name its own program: {why}"))?;
+    let service = Service {
+        version: purlis_core::runnerinstall::version_of_binary(config, &binary),
+        binary,
+        config_home: None,
+    };
+    match ChatUnits::of(&here, &service)? {
+        None => none_reached(),
+        units => Ok(units),
+    }
+}
+
+/// What a host its service manager started has where that is no systemd it can reach.
+#[cfg(unix)]
+fn none_reached() -> Units {
+    if cfg!(target_os = "linux") {
+        return Err(
+            "purlis runs here as a systemd service, but it can't reach your account's systemd to \
+             start each chat apart from itself, so it starts none"
+                .to_owned(),
+        );
+    }
+    Ok(None)
+}
+
+/// [`purlis_host::Terminals`], each program started through `purlis _no-namespaces`, in the unit
+/// [`Units`] gives it.
 #[cfg(target_os = "linux")]
-struct WithoutNamespaces(purlis_host::Terminals);
+struct WithoutNamespaces {
+    terminals: purlis_host::Terminals,
+    units: Units,
+}
 
 #[cfg(target_os = "linux")]
 impl purlis_host::Run for WithoutNamespaces {
@@ -1410,11 +1474,16 @@ impl purlis_host::Run for WithoutNamespaces {
         &self,
         spec: purlis_core::session::Spec,
     ) -> Result<std::sync::Arc<dyn purlis_host::Running>, String> {
-        self.0.run(without_namespaces(spec)?)
+        let spec = without_namespaces(spec)?;
+        let spec = match self.units.as_ref().map_err(Clone::clone)? {
+            Some(units) => units.around(spec),
+            None => spec,
+        };
+        self.terminals.run(spec)
     }
 
     fn end_what_was_left(&self, left: &purlis_host::Started) {
-        self.0.end_what_was_left(left);
+        self.terminals.end_what_was_left(left);
     }
 }
 
@@ -5875,6 +5944,7 @@ fn main() -> ExitCode {
     if let Command::Bridge {
         pair,
         key_made_at_start,
+        or_again,
         make_key,
         publish,
         home,
@@ -5889,6 +5959,7 @@ fn main() -> ExitCode {
             let _ = (
                 pair,
                 key_made_at_start,
+                or_again,
                 make_key,
                 publish,
                 home,
@@ -5913,6 +5984,7 @@ fn main() -> ExitCode {
             },
             _ if *pair => bridge::Asked::Pair {
                 key_made_at_start: key_made_at_start.clone(),
+                or_again: *or_again,
             },
             _ if *prune => bridge::Asked::Prune,
             _ if *mint_port => bridge::Asked::MintPort { again: *again },

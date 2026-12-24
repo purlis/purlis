@@ -18,6 +18,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { AddDockerPoolHost } from "../AddDockerPool";
 import type {
   ClusterPoolRow,
+  NativeHostRow,
   PoolChange,
   PoolLink,
   PoolProfileRow,
@@ -83,6 +84,7 @@ const SIGNED_IN: PoolProfileRow[] = [
 type Kept = {
   pools?: PoolRow[];
   clusters?: ClusterPoolRow[];
+  native?: NativeHostRow[];
   link?: PoolLink;
   version?: PoolVersion;
   profiles?: PoolProfileRow[];
@@ -97,6 +99,7 @@ type Kept = {
 function theCore({
   pools = [],
   clusters = [],
+  native = [],
   link = { state: "linked" },
   version = LEVEL,
   profiles = SIGNED_IN,
@@ -123,6 +126,7 @@ function theCore({
           frames: 15,
           width: 1280,
           clusters,
+          native,
         } satisfies PoolsShown;
       if (cmd === "docker_pool_link") return of[(args as { name: string }).name]?.link ?? link;
       if (cmd === "docker_pool_version")
@@ -280,6 +284,13 @@ export const PoolProfilesShown: Story = {
     );
     expectFocusInSight();
   },
+};
+
+/** A machine that runs chats without Docker (#10266). */
+const BOX: NativeHostRow = {
+  name: "box",
+  route: "ssh://ada@build-box",
+  fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BgrJXVGDmcKqzc4cYbWw2p5M",
 };
 
 /** A pool claimed in the team's cluster (#3292). */
@@ -462,6 +473,18 @@ export const AClusterPool: Story = {
     const { group, detail } = await thePool(canvas, "team");
     await within(group).findByText("Cluster pool in kind-team, namespace agents");
     await expect(within(detail).getByText("Set by the cluster")).toBeVisible();
+    const overview = within(detail).getByRole("tab", { name: "Overview" });
+    await tabInto(() => overview);
+    expectFocusInSight();
+  },
+};
+
+/** **A machine that runs chats without Docker** (#10266): where it is, and the key kept for it. */
+export const AMachineWithoutDocker: Story = {
+  parameters: { kept: { native: [BOX] } satisfies Kept },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "box");
+    await expect(within(detail).getByText("ssh://ada@build-box")).toBeVisible();
     const overview = within(detail).getByRole("tab", { name: "Overview" });
     await tabInto(() => overview);
     expectFocusInSight();
