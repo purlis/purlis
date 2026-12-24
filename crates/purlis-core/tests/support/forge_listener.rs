@@ -310,7 +310,7 @@ impl World {
     }
 
     /// [`Self::new`]'s repos, the proxy asking `objects` which repo a GraphQL node id is in, as
-    /// the app asks the forge (`forgeroute/objects.rs`): a `node(id:)` is carried only for an id
+    /// the app asks the forge (`forge/runobjects.rs`): a `node(id:)` is carried only for an id
     /// placed in one of the chat's repos.
     #[allow(dead_code)]
     pub fn with_objects(objects: Box<dyn ObjectRepo>) -> Self {

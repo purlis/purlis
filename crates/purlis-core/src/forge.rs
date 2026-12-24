@@ -81,6 +81,8 @@ pub mod registered;
 pub mod registration;
 pub mod revoke;
 pub mod route;
+pub mod runobjects;
+pub mod runprotection;
 pub mod signin;
 pub mod signingkeys;
 pub mod transport;
