@@ -686,6 +686,16 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
             Err(Stop)
         };
     }
+    // A wrapper on the way that reads its words again: a placed `--`, vault or option there
+    // changes what runs (see [`appended_to`]).
+    if shellwrap::more_words(&run) != shellwrap::MoreWords::ChangeNothing
+        || (0..run.layers.len()).any(|k| {
+            run.layer_program(k)
+                .is_some_and(|p| crate::cliname::is_installed(&shellwrap::base_lower(p)))
+        })
+    {
+        return Err(Stop);
+    }
     let program = shellwrap::base_lower(&run.prog);
     if NAMES_READ.contains(&program.as_str()) && run.env.iter().any(holds) {
         return Err(Stop);
@@ -863,6 +873,12 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
     // and every word it is given: no one word written there stands for them.
     let (run, open) = shellwrap::split_env_chdir_open(words);
     if run.prog.is_empty() || open.is_some() {
+        return Err(Stop);
+    }
+    // A wrapper on the way that reads the words after it again (a `secret exec` whose command
+    // was placed without a `--`, one that names no command yet, `watch`, `parallel`) runs what
+    // the appended words make of it, not the program read here.
+    if shellwrap::more_words(&run) != shellwrap::MoreWords::ChangeNothing {
         return Err(Stop);
     }
     let program = shellwrap::base_lower(&run.prog);
