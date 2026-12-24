@@ -204,7 +204,10 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
         .and_then(forphone::masked_for_a_phone);
     let shown = as_the_board_has_it(held, one.session, held.shown_for_phones().of(one.session));
     let read = is_read(chats, one.session);
-    let cwd = chats.chat_at(one.session).and_then(|at| at.cwd);
+    let cwd = read
+        .then(|| chats.chat_at(one.session))
+        .flatten()
+        .and_then(|at| at.cwd);
     // The ledger is let go of before what it held is masked.
     let said = read
         .then(|| {
@@ -467,7 +470,10 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
 /// The first line of `said`, masked, at most [`MOST_SAYS_BYTES`]: a mask alone where that line is in
 /// doubt, or all of `said` is. None where it says nothing.
 fn first_line_masked(said: &str) -> Option<String> {
-    let masked = forphone::masked_for_a_phone(said)?;
+    let first = said.lines().any(|line| !line.trim().is_empty());
+    let Some(masked) = forphone::masked_by_line_for_a_phone(said, None) else {
+        return first.then(|| forphone::MASK.to_owned());
+    };
     let line = masked.lines().find(|line| !line.trim().is_empty())?.trim();
     let mut end = line.len().min(MOST_SAYS_BYTES);
     while !line.is_char_boundary(end) {
@@ -485,6 +491,11 @@ pub(crate) fn read(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     if !held.is_the_chat_a_phone_saw(read.chat, &read.program) {
         return PhoneRead::Gone {};
     }
+    read_of_the_chat(held, read)
+}
+
+/// [`read`], once the chat is known to be the one the phone saw.
+fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     if let Some(not_read) = not_read(held.chats(), read.chat, &read.run) {
         return not_read;
     }
@@ -1152,16 +1163,16 @@ mod tests {
         assert_eq!((&lead.chat_state, lead.last), (&None, None));
     }
 
-    /// What a phone reads of chat `chat`, as it saw it.
+    /// What a phone reads of chat `chat` in the run it is in. These chats run under no session host,
+    /// so they have no id a phone would name them by.
     fn reads(held: &Held, chat: u32, what: PhoneReads) -> PhoneRead {
-        let sessions = held.chats().sessions();
-        read(
+        read_of_the_chat(
             held,
             &ReadForAPhone {
                 question: 1,
                 project: "01J9PRJCT00000000000000000".into(),
                 chat,
-                program: sessions.program_of(chat).expect("a program"),
+                program: String::new(),
                 run: held.chats().run_of(chat).expect("a run"),
                 by: "phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A".into(),
                 what,

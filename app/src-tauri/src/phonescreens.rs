@@ -450,7 +450,7 @@ fn follow_masked_by(
                 let began = Instant::now();
                 let screen = settled(|| mask(grid.clone(), learned))
                     .unwrap_or(PhoneScreen::OpenOnYourComputer {});
-                not_before = Some(Instant::now() + began.elapsed() / RESTS_FOR);
+                not_before = Some(Instant::now() + began.elapsed() * RESTS_FOR);
                 screen
             }
             Woke::Nothing if !following.is_whole() && open.opened.elapsed() > WHOLE_WITHIN => {
@@ -487,9 +487,6 @@ fn masked(mut grid: Grid, learned: u64) -> PhoneScreen {
     grid.rows.drain(..grid.history - above);
     grid.history = above;
     match screen::masked(&grid) {
-        Screen::Shown(shown) if shown.rows.iter().any(|row| row == "***") => {
-            PhoneScreen::OpenOnYourComputer {}
-        }
         Screen::Shown(shown) => PhoneScreen::Shown {
             rows: shown.rows,
             columns: shown.columns,

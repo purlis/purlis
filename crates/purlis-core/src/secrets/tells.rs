@@ -26,7 +26,7 @@ const A_VALUE_IS_TOLD_WITHIN: std::time::Duration = std::time::Duration::from_se
 #[cfg(unix)]
 pub(super) fn the_app(ctx: &Ctx, value: &str) -> bool {
     use crate::hookwire::{Answer, Ask, Asking, ChatToken, VaultValueReadAsk};
-    if ctx.for_a_chat || super::keyhold::is_the_app() || may_be_told(value) {
+    if ctx.for_a_chat || super::keyhold::is_the_app() || !may_be_told(value) {
         return false;
     }
     let env = |name: &str| ctx.env.get(name);

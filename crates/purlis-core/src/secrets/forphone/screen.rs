@@ -232,7 +232,7 @@ fn holds_a_control(row: &Row) -> bool {
     row.cells
         .iter()
         .flat_map(|cell| std::iter::once(cell.c).chain(cell.marks.iter().copied()))
-        .any(|one| one == '\0')
+        .any(|one| one.is_control() && one != '\t')
 }
 
 /// **The rows beside `row`, one in doubt, that may be more of what stands on it**: the row before
@@ -247,7 +247,6 @@ fn more_of_it(rows: &[Row], row: usize) -> Vec<usize> {
     before
         .into_iter()
         .chain((row + 1..rows.len()).take_while(may_be))
-        .filter(|at| *at == row)
         .collect()
 }
 

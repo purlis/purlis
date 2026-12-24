@@ -327,10 +327,16 @@ fn to_mask_by_line(
 ) -> Option<Vec<Range<usize>>> {
     let read = Readings::of(text, until);
     let found = masks.found_in(&read);
+    if read.late() {
+        return None;
+    }
     let lines = lines_of(text);
     // The lines are in order, so those a stretch touches are found and not looked for. None once
     // the time has passed: the whole answer is then `None` below.
     let whole = |span: &Range<usize>| -> Vec<Range<usize>> {
+        if read.late() {
+            return Vec::new();
+        }
         let first = lines.partition_point(|line| line.end <= span.start);
         lines[first..]
             .iter()
@@ -353,6 +359,9 @@ fn to_mask_by_line(
             _ => whole(span),
         })
         .collect();
+    if read.late() {
+        return None;
+    }
     if leaves_some(&hidden) {
         hidden = found.iter().flat_map(whole).collect();
         if leaves_some(&hidden) {
@@ -605,12 +614,12 @@ mod tests {
     }
 
     #[test]
-    fn a_stretch_over_several_lines_hides_the_empty_ones_among_them_and_no_other() {
+    fn a_stretch_over_several_lines_hides_each_that_holds_any_of_it_and_no_other() {
         let value = "first-of-it\n\nlast-of-it";
         let text = format!("one\n\nkey {value}\n\ntwo");
         assert_eq!(
             by_line(&text, &[value]).as_deref(),
-            Some("one\n\n***\n***\n***\n\ntwo")
+            Some("one\n\n***\n\n***\n\ntwo")
         );
     }
 
