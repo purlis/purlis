@@ -40,6 +40,7 @@ import {
 import {
   expectFocusInSight,
   pictureNow,
+  picturedWhole,
   tabInto,
   untilFocused,
   untilFocusInSight,
@@ -206,6 +207,7 @@ function Pools({ plane }: { plane?: string }) {
 
 const meta = {
   component: Pools,
+  afterEach: picturedWhole,
   // The pools the faked core keeps: a story's `parameters.kept`, none by default.
   beforeEach: async ({ parameters }) => {
     const kept = (parameters.kept as Kept | undefined) ?? {};

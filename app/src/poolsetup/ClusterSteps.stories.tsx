@@ -11,7 +11,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupAction, PoolSetupShown, PoolSetupStep } from "../bindings";
 import { PoolSetup } from "../PoolSetup";
-import { expectFocusInSight, tabInto } from "../stories.testkit";
+import { expectFocusInSight, picturedWhole, tabInto } from "../stories.testkit";
 
 const step = (id: string, name: string, state: string, more: Partial<PoolSetupStep> = {}) =>
   ({
@@ -103,6 +103,7 @@ function faked(answer: PoolSetupShown) {
 
 const meta = {
   component: PoolSetup,
+  afterEach: picturedWhole,
   args: { plane: "p" },
   decorators: [
     (Story) => (
@@ -702,9 +703,10 @@ export const ATeammatePastesTheirAdminsKey: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Check the key" }));
     await canvas.findByText(ADMINS_KEY);
     const pin = await canvas.findByRole("button", { name: "Pin the key and add the pool" });
-    pin.focus();
-    await expect(pin).toHaveFocus();
-    await expectFocusInSight();
+    // It is the button pressed, still focused, with the key now over it: walked to anew.
+    pin.blur();
+    await tabInto(() => pin);
+    expectFocusInSight();
   },
 };
 

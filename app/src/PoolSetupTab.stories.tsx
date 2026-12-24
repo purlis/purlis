@@ -12,7 +12,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupShown, PoolSetupStep } from "./bindings";
 import { PoolSetup } from "./PoolSetup";
 import { forgetPoolSetupStarts, startANewPoolSetup } from "./pools";
-import { expectFocusInSight, pinnedNow } from "./stories.testkit";
+import { expectFocusInSight, picturedWhole, pinnedNow } from "./stories.testkit";
 
 const step = (id: string, name: string, state: string, more: Partial<PoolSetupStep> = {}) =>
   ({
@@ -128,6 +128,7 @@ function faked(shown: PoolSetupShown, image: unknown = { state: "ours", image: "
 
 const meta = {
   component: PoolSetup,
+  afterEach: picturedWhole,
   args: { plane: "p" },
   decorators: [
     (Story) => (
