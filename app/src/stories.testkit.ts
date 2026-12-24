@@ -141,8 +141,14 @@ export async function inAWindow(width: number, height: number): Promise<boolean>
  * runs after the story's `play` and before its picture. The browser draws only what its window
  * holds, so the rest of a taller frame came out blank and its baseline checked nothing there. The
  * window grows to the frame only here, so `play` checks the focus in the window a person has.
+ *
+ * **And with no pointer on it.** `userEvent.click` leaves a pointer that is not there on what it
+ * pressed, drawn hovered until the engine's own pointer moves, which WebKit does when it will
+ * (#7853): the same story was pictured with the shade on one run and without it on the next.
  */
 export async function picturedWhole(): Promise<void> {
+  for (const hovered of document.querySelectorAll("[data-hovered]"))
+    await userEvent.unhover(hovered, { pointerEventsCheck: 0 });
   const frames = document.querySelectorAll("[data-story-frame]");
   const frame = frames[frames.length - 1];
   if (frame === undefined) return;

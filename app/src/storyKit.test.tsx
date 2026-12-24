@@ -7,9 +7,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement, createRef, type ReactElement } from "react";
+import { userEvent } from "storybook/test";
 import { clockNow, useNow, useNowDate } from "./rowClock";
 import { freshness } from "./artifacts";
 import { HostsTable } from "./settings/HostsTable";
+import { Button } from "./ui/button/Button";
 import {
   WINDOW_GLOBAL,
   advance,
@@ -80,6 +82,16 @@ describe("a story's picture", () => {
     const taller = window.innerHeight + 650.4;
     expect(await resizedFor(taller)).toEqual([[window.innerWidth, Math.ceil(taller)]]);
     expect(await resizedFor(window.innerHeight)).toEqual([]);
+  });
+
+  it("has no pointer left on what its play clicked", async () => {
+    render(<Button>Options</Button>);
+    const button = screen.getByRole("button", { name: "Options" });
+    await userEvent.click(button);
+    expect(button).toHaveAttribute("data-hovered");
+    await picturedWhole();
+    expect(button).not.toHaveAttribute("data-hovered");
+    expect(button).toHaveFocus();
   });
 });
 

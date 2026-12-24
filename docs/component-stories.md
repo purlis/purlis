@@ -29,7 +29,8 @@ focused control draws its ring, is put back before each story (#5040), the engin
 to the window's far corner before each story, so a story hovers only what it points at (#5063), both
 in `app/.storybook/at-rest.setup.ts`, and the window's size is put back after a story that resized
 it (`inAWindow`, `cell.setup.ts`). A story taller than the window is pictured whole where its
-component has `afterEach: picturedWhole`; without it, what is past the window comes out blank.
+component has `afterEach: picturedWhole`; without it, what is past the window comes out blank. It
+also takes away the hover a `userEvent.click` leaves, which WebKit draws on some runs only.
 
 ## The theme matrix
 
