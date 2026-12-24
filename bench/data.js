@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798098500197,
+  "lastUpdate": 1798107570301,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85470,6 +85470,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8757745,
             "unit": "ms",
             "extra": "median of 5 runs: 101.500, 101.633, 101.876, 102.276, 102.318 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3bd2b85b6fff90f590c4846a797f4526fcc465f9",
+          "message": "GitLab status readers judge only the line-final status, and a grant entry names one grantee (#10261) (#10345)\n\n- refusal: the bare-404 exclusion judges only the line the status came from.\n- actors_of: an entry with more than one grant key filled is an error.\n- held not_there and the merge-train refusal list read the line-final status.\n\nEach reader stays on the safe side or gets stricter.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAKAKYWABY858AAKSS6PMDB7\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T09:32:48Z",
+          "tree_id": "ca8fa7cf492453072e5733dff631d3053b1de96b",
+          "url": "https://github.com/purlis/purlis/commit/3bd2b85b6fff90f590c4846a797f4526fcc465f9"
+        },
+        "date": 1798107549639,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.713881,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.691, 0.701, 0.714, 0.728, 0.734 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6796985,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.319, 16.589, 16.680, 16.687, 16.771 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.58609249999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.294, 101.440, 101.586, 102.239, 103.287 ms"
           }
         ]
       }
