@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798121100213,
+  "lastUpdate": 1798121255475,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85680,6 +85680,48 @@ window.BENCHMARK_DATA = {
             "value": 102.17229900000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.859, 101.997, 102.172, 102.218, 102.426 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fdff815b7197f34c68f7c9df86d13ef3ec77127d",
+          "message": "forge-live: recently_closed asserts a request its own run merged (#10374)\n\nThe live arm asserted the fixture's long-merged charter/landed request (#1)\nin the closed list, which is one page of the 100 requests updated last. Each\nnightly run closes several per-run requests, so #1 fell off GitHub's page\n(run 51323144086). The case now has a per-run scene: it merges its own\nrequest as merge_at does, checks it landed, then asserts that request is\nlisted as the repo's own. GitLab's list (state=all, per_page=100) had the\nsame cliff coming and takes the same fix.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAKQSJT5CG0VYXEY69SWD8WM\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T13:22:26Z",
+          "tree_id": "e855df46914ef583ac016f2acff05bb10286ea5a",
+          "url": "https://github.com/purlis/purlis/commit/fdff815b7197f34c68f7c9df86d13ef3ec77127d"
+        },
+        "date": 1798121236439,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7349175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.707, 0.717, 0.735, 0.741, 0.745 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4423775,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.394, 16.427, 16.442, 16.446, 16.734 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7419605,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.708, 101.450, 101.742, 101.918, 103.615 ms"
           }
         ]
       }
