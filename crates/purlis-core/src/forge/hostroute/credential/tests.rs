@@ -246,3 +246,43 @@ fn nothing_said_of_a_credential_holds_its_token() {
     let why = status(config.path()).unwrap_err();
     assert!(!why.contains("github_pat_"), "{why}");
 }
+
+fn ask(config: &std::path::Path, ask: &Ask) -> Result<Vec<Status>, String> {
+    let line = serde_json::to_string(ask).unwrap();
+    asked(config, &line).map(|said| serde_json::from_str(&said).unwrap())
+}
+
+#[test]
+fn the_desktop_gives_reads_and_revokes_a_credential_by_one_line_and_is_never_told_the_token() {
+    let config = tempfile::tempdir().unwrap();
+    let project = || PROJECT.to_owned();
+    let given = given(&fine_grained('a'));
+    let line = serde_json::to_string(&Ask::Set { given }).unwrap();
+    let said = asked(config.path(), &line).unwrap();
+    assert!(said.contains("acme/site"), "{said}");
+    assert!(!said.contains("github_pat_"), "{said}");
+    let held = ask(config.path(), &Ask::Status { project: project() }).unwrap();
+    assert_eq!(held.len(), 1);
+    let revoke = Ask::Revoke {
+        project: project(),
+        host: Some("github.com".to_owned()),
+    };
+    assert_eq!(ask(config.path(), &revoke).unwrap(), []);
+}
+
+#[test]
+fn a_line_that_does_not_read_is_refused_in_words_that_quote_none_of_it() {
+    let config = tempfile::tempdir().unwrap();
+    let line = format!("{{\"ask\":\"set\",\"given\":\"{}\"}}", fine_grained('a'));
+    let why = asked(config.path(), &line).unwrap_err();
+    assert!(!why.contains("github_pat_"), "{why}");
+}
+
+#[test]
+fn a_desktop_that_lets_the_host_go_leaves_no_credential_there() {
+    let config = tempfile::tempdir().unwrap();
+    set(config.path(), given(&fine_grained('a'))).unwrap();
+    ask(config.path(), &Ask::RevokeAll).unwrap();
+    assert!(!path(config.path()).exists());
+    ask(config.path(), &Ask::RevokeAll).unwrap();
+}

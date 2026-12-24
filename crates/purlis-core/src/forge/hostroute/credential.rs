@@ -328,6 +328,74 @@ pub fn revoke(config_root: &Path, project: &str, host: Option<&str>) -> Result<b
     Ok(true)
 }
 
+/// **Forgets every credential this host holds**, as the desktop that gave them lets the host go.
+pub fn revoke_all(config_root: &Path) -> Result<(), String> {
+    let _locked = locked(config_root)?;
+    sweep(config_root)?;
+    match folder(config_root).and_then(|dir| dir.remove_file(FILE)) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => Err(format!(
+            "this host's forge {FILE} could not be removed: {why}"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The longest line [`asked_on`] reads: what a file kept may hold, and the ask around it.
+const MOST_LINE: u64 = purlis_same_user::A_PRIVATE_FILE_IS_AT_MOST + 1024;
+
+/// **What the desktop asks of the host's credentials**, one line of JSON on the standard input of
+/// `purlis bridge --forge-credential`, never an argument: other programs of the machine read those.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Ask {
+    Set {
+        given: Given,
+    },
+    Revoke {
+        project: String,
+        host: Option<String>,
+    },
+    RevokeAll,
+    Status {
+        project: String,
+    },
+}
+
+/// [`asked`], for the one line `input` holds. It may hold a token, so it is wiped as it is dropped.
+pub fn asked_on(config_root: &Path, input: &mut dyn io::BufRead) -> Result<String, String> {
+    use io::{BufRead as _, Read as _};
+    let mut line = Zeroizing::new(String::new());
+    input
+        .take(MOST_LINE)
+        .read_line(&mut line)
+        .map_err(|why| format!("what the desktop asked could not be read: {why}"))?;
+    asked(config_root, &line)
+}
+
+/// **Does what `line` asks**, and answers what the host holds for the project after it, as JSON.
+pub fn asked(config_root: &Path, line: &str) -> Result<String, String> {
+    // The parser's own words may quote the line, so they are not passed on.
+    let ask: Ask = serde_json::from_str(line.trim())
+        .map_err(|_| "what the desktop asked of this host's credentials was not read".to_owned())?;
+    let held = match ask {
+        Ask::Set { given } => {
+            let project = given.project.clone();
+            set(config_root, given)?;
+            status_of(config_root, &project)?
+        }
+        Ask::Revoke { project, host } => {
+            revoke(config_root, &project, host.as_deref())?;
+            status_of(config_root, &project)?
+        }
+        Ask::RevokeAll => {
+            revoke_all(config_root)?;
+            Vec::new()
+        }
+        Ask::Status { project } => status_of(config_root, &project)?,
+    };
+    serde_json::to_string(&held).map_err(|why| why.to_string())
+}
+
 /// **What this host holds**, for the window: never a token.
 pub fn status(config_root: &Path) -> Result<Vec<Status>, String> {
     Ok(read(config_root)?
