@@ -81,7 +81,11 @@ async function expectFingersTargets() {
   for (const one of document.querySelectorAll<HTMLElement>(pressed)) {
     const box = one.getBoundingClientRect();
     if (box.width === 0) continue;
-    await expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(44);
+    // A control drawn smaller than a finger takes a press over the room its `::after` covers.
+    const past = getComputedStyle(one, "::after");
+    const height = Math.max(box.height, parseFloat(past.blockSize) || 0);
+    const width = Math.max(box.width, parseFloat(past.inlineSize) || 0);
+    await expect(Math.min(height, width)).toBeGreaterThanOrEqual(44);
   }
 }
 
