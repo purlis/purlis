@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798112013326,
+  "lastUpdate": 1798120969780,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85596,6 +85596,48 @@ window.BENCHMARK_DATA = {
             "value": 101.36202349999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.931, 101.112, 101.362, 101.531, 101.948 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "336564d9ae7abe64cfc82e04d00e8ff6b22df8ec",
+          "message": "Add a plan for making the phone feel instant (#10367)\n\nAn audit of a phone's read, send and connection, what masking costs, budgets with how to measure\nthem, and the tickets in order.\n\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKMG3TBQGR2696NVGQY9T3Q\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T12:57:01Z",
+          "tree_id": "94261df43a50d079aa190d66bfc4fe6a504ca975",
+          "url": "https://github.com/purlis/purlis/commit/336564d9ae7abe64cfc82e04d00e8ff6b22df8ec"
+        },
+        "date": 1798120950148,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.691183,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.682, 0.690, 0.691, 0.699, 0.716 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5025035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.203, 16.285, 16.503, 16.599, 16.681 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.850626,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.751, 101.811, 101.851, 102.040, 102.286 ms"
           }
         ]
       }
