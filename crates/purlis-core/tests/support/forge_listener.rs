@@ -325,6 +325,31 @@ impl World {
         )
     }
 
+    /// A native SSH host's own route (#10267): what is held is the desktop's to ask, and the forge
+    /// lists a branch `task` that is not the chat's. The test gives its wiring the desk.
+    #[allow(dead_code)]
+    pub fn on_a_native_host() -> Self {
+        use purlis_core::forge::hostroute::desk::AsksOnTheDesktop;
+        let world = Self::build_with(
+            ForgeProxy::new(Box::new(Creds), Box::new(NoObjects))
+                .with_held(Box::new(AsksOnTheDesktop))
+                .with_branch_ask(Box::new(AsksOnTheDesktop)),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            None,
+            None,
+            None,
+            None,
+        );
+        world.proxy.note_advertised(
+            &world.chat,
+            "github.com",
+            "acme/app",
+            vec!["main".to_owned(), "task".to_owned()],
+        );
+        world
+    }
+
     /// [`Self::with_objects`], the acts that are held handed to `held`, which asks the person, as
     /// the app wires its proxy, and `guards.merge` read from `stance`.
     #[allow(dead_code)]
@@ -529,6 +554,7 @@ impl World {
             observe: None,
             handoff: purlis_core::sandbox::egress::handoff::Secret::random().unwrap(),
             push: Arc::new(purlis_core::forge::proxy::listener::ForwardAll),
+            desk: None,
         };
         Self {
             proxy,

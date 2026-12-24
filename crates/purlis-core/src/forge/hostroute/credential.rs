@@ -190,9 +190,12 @@ fn proxy_kind(kind: Kind) -> proxy::Kind {
 
 /// Where [`FILE`] is under the config home `config_root`.
 pub fn path(config_root: &Path) -> PathBuf {
-    crate::machine::dir(config_root)
-        .join(FORGE_HOST_DIR)
-        .join(FILE)
+    folder_path(config_root).join(FILE)
+}
+
+/// Where the folder of it is, which chats are held out of.
+pub(super) fn folder_path(config_root: &Path) -> PathBuf {
+    crate::machine::dir(config_root).join(FORGE_HOST_DIR)
 }
 
 /// The folder [`FILE`] is in, made where it is not there.
@@ -250,7 +253,8 @@ fn sweep(config_root: &Path) -> Result<(), String> {
     };
     let folder = folder(config_root).map_err(left)?;
     for name in folder.names().map_err(left)? {
-        if name != FILE {
+        // The name [`PrivateDirectory::replace_file`] writes under, and nothing else that is here.
+        if name.starts_with(&format!(".{FILE}.")) {
             folder.remove_file(&name).map_err(left)?;
         }
     }
@@ -368,6 +372,34 @@ fn is_for(held: &Given, request: &CredentialRequest) -> bool {
             .any(|repo| repo.repo_id == id && repo.path == request.repo),
         None => request.repo.is_empty(),
     }
+}
+
+/// **What git is answered on a native host** (#10267), started by the host's own git as
+/// [`crate::forge::gitcredential::HOST_HELPER_ARG`]: the user name and token held for `project` on
+/// the forge `asked` for over HTTPS, or nothing. Which repo is asked for is the caller's own URL:
+/// only the host's gate starts this git, for a repo of the credential.
+pub(in crate::forge) fn for_git(
+    config_root: &Path,
+    project: &str,
+    protocol: &str,
+    asked: &str,
+) -> Option<Zeroizing<String>> {
+    if protocol != "https" {
+        return None;
+    }
+    let held = read(config_root)
+        .ok()?
+        .credentials
+        .into_iter()
+        .find(|held| held.project == project && held.host == asked)?;
+    let user = match Kind::parse(&held.kind)? {
+        Kind::GitHub => "x-access-token",
+        Kind::GitLab => "oauth2",
+    };
+    Some(Zeroizing::new(format!(
+        "username={user}\npassword={}\n",
+        held.token.0.as_str()
+    )))
 }
 
 impl CredentialSource for HostCredentials {

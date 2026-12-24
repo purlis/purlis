@@ -232,6 +232,8 @@ mod a_missing_real_infra_fixture_fails_in_ci;
 mod a_mode_purlis_did_not_set_is_a_standing_fault;
 mod a_move_either_shell_makes_is_followed_wherever_it_lands;
 mod a_native_crash_becomes_a_crash_report_in_the_report_intake;
+#[cfg(unix)]
+mod a_native_hosts_own_forge_route_asks_the_person_on_their_desktop;
 mod a_new_chat_opens_within_its_budget;
 mod a_no_ruleset_acknowledgement_is_void_once_the_observed_state_changes;
 mod a_no_seed_mark_is_made_only_in_the_window;

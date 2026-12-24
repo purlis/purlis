@@ -447,6 +447,7 @@ impl GhRoute {
             observe: Some(sent.clone()),
             handoff: purlis_core::sandbox::egress::handoff::Secret::random().unwrap(),
             push: Arc::new(RefuseEveryPush),
+            desk: None,
         };
         let listener = ForgeListener::serve_socket(wiring, &dir.path().join("sock"))
             .expect("the listener serves a unix socket: J1 needs one in /tmp");
