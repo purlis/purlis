@@ -19,18 +19,9 @@ import type {
   PoolsShown,
   RunnerImageOffered,
 } from "../bindings";
-import { doneWithTheAddedPool, stopAddingAPool, usePools } from "../pools";
+import { doneWithTheAddedPool, forgetPools, stopAddingAPool } from "../pools";
 import { forgetThisLaunch } from "../regions";
-import { SettingGroup, SettingRow } from "./components";
-import type { LiveSetting } from "./groups";
-import {
-  endedUnseen,
-  memorySaid,
-  olderRunners,
-  owedSaid,
-  poolsGroup as thePoolsGroup,
-  stateOf,
-} from "./pools";
+import { endedUnseen, memorySaid, olderRunners, owedSaid, stateOf } from "./pools";
 import { GLOBAL } from "../windowprefs";
 import { findGrid } from "../ui/table/table.testkit";
 
@@ -181,6 +172,17 @@ beforeEach(() => {
       if (cmd === "this_machine") return { projects: [], dropped: [], forgetful: null };
       if (cmd === "plugin:opener|open_url") opened.push(String(a.url));
       if (cmd === "update_channel") return "stable";
+      if (cmd === "pool_connection")
+        return {
+          route: "ssh://me@lab",
+          identity: null,
+          ca: null,
+          cert: null,
+          key: null,
+          key_vault: null,
+          key_name: null,
+          context: null,
+        };
       if (cmd === "docker_pools")
         return {
           pools: structuredClone(pools),
@@ -220,9 +222,21 @@ beforeEach(() => {
         );
         return null;
       }
+      if (cmd === "set_docker_pool_own_image") {
+        pools = pools.map((one) =>
+          one.name === a.name ? { ...one, image: a.image as string, image_kind: null } : one,
+        );
+        return null;
+      }
       if (cmd === "set_pool_warms_on_open") {
         pools = pools.map((one) =>
           one.name === a.name ? { ...one, warms_on_open: a.on as boolean } : one,
+        );
+        return null;
+      }
+      if (cmd === "set_cluster_pool_context") {
+        clusters = clusters.map((one) =>
+          one.name === a.name ? { ...one, context: a.context as string } : one,
         );
         return null;
       }
@@ -306,6 +320,8 @@ afterEach(() => {
   // window.
   stopAddingAPool();
   doneWithTheAddedPool();
+  // So is the pool the page shows, and its tab.
+  forgetPools();
   clearMocks();
   Reflect.deleteProperty(globalThis, GLOBAL);
 });
@@ -361,50 +377,59 @@ describe("You › This machine › Pools", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add a pool" })).toBeNull());
   });
 
-  it("offers Finish setup on a pool whose setup is unfinished, beside Add a pool… (#9925)", async () => {
+  it("offers no setup on a pool that is there, finished or not (#10265)", async () => {
     pools = [{ ...a_pool("builds"), unfinished: true }, a_pool("tests")];
-    /** The group as Settings draws it in project `p`, and which pool's setup it asked to open. */
-    function InAProject() {
-      const group = thePoolsGroup("p");
-      const setting = group.settings[0] as LiveSetting;
-      const { control, grouped, error } = setting.useControl();
-      const asked = usePools().setupOf ?? "none";
-      return (
-        <SettingGroup label={group.label} help={group.help}>
-          <SettingRow
-            setting={setting.id}
-            label={setting.label}
-            help={setting.help}
-            grouped={grouped}
-            error={error}
-            control={control}
-          />
-          <p>Asked: {asked}</p>
-        </SettingGroup>
-      );
+    const group = await poolsPage();
+    expect(
+      await within(group).findByText(/No chat has started on builds yet\./),
+    ).toBeInTheDocument();
+    for (const name of ["builds", "tests"]) {
+      await userEvent.click(inTheList(group, name));
+      for (const tab of ["Overview", "Settings", "Profiles"]) {
+        await userEvent.click(within(group).getByRole("tab", { name: tab }));
+        expect(within(group).queryByRole("button", { name: /setup/i })).toBeNull();
+      }
     }
-    render(<InAProject />);
-    const group = await screen.findByRole("region", { name: "Pools" });
-    expect(
-      await within(group).findByText(
-        "Its setup isn't finished: no chat has started on builds yet.",
-      ),
-    ).toBeInTheDocument();
-    expect(within(group).queryByRole("button", { name: "Open setup of pool builds" })).toBeNull();
-    expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeInTheDocument();
+  });
 
-    await userEvent.click(inTheList(group, "tests"));
+  it("offers a pool whose runner is gone only to make it again, and says nothing of updating it (#10265)", async () => {
+    pools = [a_pool("builds")];
+    link = { state: "removed", home_kept: true };
+    version = { ...version, newer: true };
+    const group = await poolsPage();
     expect(
-      within(group).getByRole("button", { name: "Open setup of pool tests" }),
+      await within(group).findByRole("button", { name: "Make the runner again" }),
     ).toBeInTheDocument();
-    expect(within(group).queryByRole("button", { name: "Finish setup of pool builds" })).toBeNull();
-    await userEvent.click(inTheList(group, "builds"));
+    expect(within(group).queryByRole("button", { name: /Update runner/ })).toBeNull();
+    expect(within(group).queryByText(/still works/)).toBeNull();
+  });
 
-    await userEvent.click(
-      within(group).getByRole("button", { name: "Finish setup of pool builds" }),
+  it("changes a pool's price and its browsers' frames in place, and says why one is refused (#10265)", async () => {
+    pools = [{ ...a_pool("builds"), frames: 15, width: 1280 }];
+    const group = await poolsPage();
+    await openTab(group, "Settings");
+    const price = within(group).getByRole("textbox", { name: "Price per hour" });
+    await userEvent.type(price, "cheap{Enter}");
+    expect(await within(group).findByText(/Write an amount, then a currency's code/)).toBeVisible();
+    await userEvent.clear(price);
+    await userEvent.type(price, "0.40 eur{Enter}");
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.cmd === "set_pool_price").map((call) => call.args),
+      ).toEqual([{ name: "builds", price: { amount: "0.40", currency: "EUR" } }]),
     );
 
-    expect(await screen.findByText("Asked: builds")).toBeInTheDocument();
+    await userEvent.type(
+      within(group).getByRole("textbox", { name: "Frames a second, at most" }),
+      "30{Enter}",
+    );
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "set_pool_link_frames")?.args).toEqual({
+        name: "builds",
+        frames: 30,
+        width: null,
+      }),
+    );
   });
 
   it("lists its pools with Add a pool… beside them", async () => {
@@ -540,10 +565,16 @@ describe("You › This machine › Pools", () => {
     await waitFor(() =>
       expect(inTheList(group, "builds")).toHaveAccessibleDescription("Holds work"),
     );
+    // It names the work before anything is pressed (#10265).
+    expect(within(group).getByText(/holds work that is only there/)).toHaveTextContent(
+      "An older runner of pool builds holds work that is only there: in project alpha: refs/stash of the web. And 1 more.",
+    );
     await userEvent.click(within(group).getByRole("button", { name: "Show older runners" }));
     await waitFor(() =>
       expect(within(group).getByRole("tab", { name: "Older runners" })).toHaveFocus(),
     );
+    // Devices is a project's view, and no project is open here.
+    expect(within(group).queryByRole("button", { name: "Open Devices" })).toBeNull();
     expect(
       await within(group).findByText(/purlis can't bring 2 items back on its own/),
     ).toHaveTextContent(/Let it go in Devices removes only that runner, and deletes the work/);
@@ -1431,7 +1462,7 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
       await within(group).findByText(
-        /Build your image from purlis 0\.4\.2, then add the pool again\./,
+        /Build your image from purlis 0\.4\.2, then give the pool its digest in its settings\./,
       ),
     ).toBeInTheDocument();
   });
@@ -1797,6 +1828,66 @@ describe("A cluster pool (#3292)", () => {
     );
   });
 
+  const TEAM = `registry.example.com/team/runner@sha256:${"1".repeat(64)}`;
+
+  it("moves a pool to a team's own image by its digest, and back (#10265)", async () => {
+    pools = [a_pool("build-box")];
+    const group = await poolsGroup();
+    await openTab(group, "Settings");
+    const own = await within(group).findByRole("radio", { name: "My team's own image" });
+    expect(within(group).queryByRole("textbox", { name: "Image, by digest" })).toBeNull();
+    await userEvent.click(own);
+    const change = within(group).getByRole("button", { name: "Change runner" });
+    // Without an image there is nothing to change to.
+    expect(change).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(change);
+    expect(calls.some((call) => call.cmd === "set_docker_pool_own_image")).toBe(false);
+    await userEvent.type(within(group).getByRole("textbox", { name: "Image, by digest" }), TEAM);
+    await userEvent.click(change);
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "set_docker_pool_own_image",
+        args: { name: "build-box", image: TEAM },
+      }),
+    );
+    await waitFor(() =>
+      expect(within(group).queryByRole("button", { name: "Change runner" })).toBeNull(),
+    );
+    expect(within(group).getByRole("textbox", { name: "Image, by digest" })).toHaveValue(TEAM);
+
+    await userEvent.click(within(group).getByRole("radio", { name: "Runs chats" }));
+    await userEvent.click(within(group).getByRole("button", { name: "Change runner" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "set_docker_pool_image_kind",
+        args: { name: "build-box", kind: "runner" },
+      }),
+    );
+  });
+
+  it("tries the team's own image again where the change to it failed (#10265)", async () => {
+    pools = [
+      {
+        ...a_pool("build-box"),
+        changing: {
+          id: 7,
+          kind: "runner",
+          image: TEAM,
+          at: { state: "failed", why: "the image is missing what a runner needs. It has no git." },
+        },
+      },
+    ];
+    const group = await poolsGroup();
+    expect(await within(group).findByText(/It has no git\./)).toBeInTheDocument();
+    await userEvent.click(within(group).getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "set_docker_pool_own_image",
+        args: { name: "build-box", image: TEAM },
+      }),
+    );
+  });
+
   /** The pool `build-box`, its runner being changed to build code, as far as `at` says. */
   const changingTo = (at: PoolChangeAt, id = 1): PoolRow => ({
     ...a_pool("build-box"),
@@ -2119,6 +2210,24 @@ describe("A cluster pool (#3292)", () => {
         "Pool team's runner keeps nothing once it ends, so a sign-in there lasts only as long as the runner.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("takes a changed kubeconfig or context without being added again (#10265)", async () => {
+    clusters = [a_cluster_pool("team")];
+    const group = await poolsGroup();
+    await openTab(group, "Settings");
+    const context = await within(group).findByRole("textbox", { name: "Context" });
+    expect(context).toHaveValue("team");
+    await userEvent.type(within(group).getByRole("textbox", { name: "Kubeconfig" }), "~/new.yaml");
+    await userEvent.clear(context);
+    await userEvent.type(context, "team-renamed");
+    await userEvent.click(within(group).getByRole("button", { name: "Check and save" }));
+    await waitFor(() => expect(context).toHaveValue("team-renamed"));
+    expect(calls).toContainEqual({
+      cmd: "set_cluster_pool_context",
+      args: { name: "team", kubeconfig: "~/new.yaml", context: "team-renamed" },
+    });
+    expect(await within(group).findByText(/It reaches the same cluster\./)).toBeInTheDocument();
   });
 
   it("whose cluster names another operator key has the key-changed Notice with Remove", async () => {

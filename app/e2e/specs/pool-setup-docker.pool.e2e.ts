@@ -69,14 +69,13 @@ describe("Pool setup on Docker", () => {
     await pressTheOneOf(["Sign in 1 profile", "Save and continue", "Continue"], MAKING);
     await on("Forge sign-in", MAKING);
 
-    // #9925: Add a pool, with this pool's setup unfinished, starts a new pool at its first step,
-    // never this one's, and offers no Start over. This pool's row in Settings › Pools offers
-    // Finish setup, which comes back to this setup at its first step not done.
-    await runFromThePalette("Add a pool", "pool.add");
-    await on("Where chats run");
-    expect(await $("aria/Start over").isExisting()).toBe(false);
-    await runFromThePalette("Your settings: Pools", "settings.group:you.machine.pools");
-    await press(`Finish setup of pool ${POOL}`);
+    // #10265: the pool made is in the list, where nothing offers to set it up again, and New pool
+    // comes back to this setup where it was.
+    await press(POOL);
+    await $(`aria/About pool ${POOL}`).waitForDisplayed({ timeout: 30_000 });
+    for (const offer of [`Finish setup of pool ${POOL}`, `Open setup of pool ${POOL}`])
+      expect(await $(`aria/${offer}`).isExisting()).toBe(false);
+    await press("New pool");
 
     // Forge sign-in: skipped (above).
     await on("Forge sign-in", MAKING);
@@ -93,18 +92,14 @@ describe("Pool setup on Docker", () => {
       });
     await expect($("aria/" + `Open a chat on ${POOL}`)).toBeClickable();
 
-    // A real chat started on the pool, so its setup is finished: its row offers Open setup, and
-    // no Finish setup (#9925).
-    await runFromThePalette("Your settings: Pools", "settings.group:you.machine.pools");
-    await $(`aria/Open setup of pool ${POOL}`).waitForDisplayed({ timeout: 30_000 });
-    expect(await $(`aria/Finish setup of pool ${POOL}`).isExisting()).toBe(false);
+    // Closed, the setup leaves the page on the pool it made (#10265).
+    await press("Close setup");
+    await $(`aria/About pool ${POOL}`).waitForDisplayed({ timeout: 30_000 });
 
-    // No step opened a shell, or any tab but its own and Try it's chat. Settings, shown to reach
-    // the pool's row, is no tab (#10011): left first, so the strip is read.
+    // No step opened a shell, or any tab but Try it's chat: Settings is no tab (#10011), and a pool
+    // is set up in it (#10265). Left first, so the strip is read.
     await leaveSettings();
-    // The watch saw the walk: Pool setup's own tab is among what it saw added.
     const added = await tabsAdded();
-    expect(added).toContain("Pool setup");
-    expect(added.filter((tab) => tab !== "Pool setup" && !tab.startsWith("Try it on"))).toEqual([]);
+    expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
   });
 });

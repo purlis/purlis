@@ -10,7 +10,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupShown, PoolSetupStep } from "./bindings";
-import { PoolSetupTab } from "./PoolSetupTab";
+import { PoolSetup } from "./PoolSetup";
 import { forgetPoolSetupStarts, startANewPoolSetup } from "./pools";
 import { expectFocusInSight, pinnedNow } from "./stories.testkit";
 
@@ -127,16 +127,16 @@ function faked(shown: PoolSetupShown, image: unknown = { state: "ours", image: "
 }
 
 const meta = {
-  component: PoolSetupTab,
+  component: PoolSetup,
   args: { plane: "p" },
   decorators: [
     (Story) => (
-      <div style={{ height: 720, display: "flex" }}>
+      <div className="pools-room">
         <Story />
       </div>
     ),
   ],
-} satisfies Meta<typeof PoolSetupTab>;
+} satisfies Meta<typeof PoolSetup>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

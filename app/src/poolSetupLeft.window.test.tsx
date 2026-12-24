@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { StrictMode } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -93,24 +93,34 @@ const addedElsewhere = () =>
     }),
   );
 
-const poolSetupTab = () => screen.findByRole("tab", { name: /Pool setup/ });
-
-/** #9952: a tab behind another is not drawn, and its setup was replaced all the same. */
-it("says another window's Add in a Pool setup tab that was open behind another", async () => {
+/** #10265: Settings is where a pool is set up, so no tab of it is opened. */
+it("sets a pool up in Settings › Pools, never in a tab, and Close setup leaves the page", async () => {
   await aWindow();
   act(() => askOpenPoolSetup(PLANE));
-  const tab = await poolSetupTab();
+
+  const pools = await screen.findByRole("region", { name: "Pools" });
+  expect(await within(pools).findByRole("heading", FIRST_STEP)).toBeVisible();
+  expect(screen.queryByRole("tab", { name: /Pool setup/ })).toBeNull();
+
+  await userEvent.click(within(pools).getByRole("button", { name: "Close setup" }));
+  expect(within(pools).queryByRole("heading", FIRST_STEP)).toBeNull();
+  await waitFor(() =>
+    expect(within(pools).getByRole("button", { name: "Add a pool…" })).toHaveFocus(),
+  );
+});
+
+/** #9952: another window's Add replaces the setup on screen here. */
+it("says another window's Add in a setup that was open", async () => {
+  await aWindow();
+  act(() => askOpenPoolSetup(PLANE));
   await screen.findByRole("heading", FIRST_STEP);
-  await userEvent.click(screen.getByRole("button", { name: "New tab" }));
-  await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "false"));
 
   await addedElsewhere();
-  await userEvent.click(await poolSetupTab());
 
   expect(await screen.findByText(TITLE)).toBeVisible();
 });
 
-it("says nothing in a Pool setup tab opened after another window's Add", async () => {
+it("says nothing in a setup opened after another window's Add", async () => {
   await aWindow();
   await addedElsewhere();
 

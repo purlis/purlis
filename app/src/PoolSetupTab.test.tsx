@@ -14,10 +14,8 @@ import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PoolSetupShown, PoolSetupStep } from "./bindings";
-import { PoolSetupTab } from "./PoolSetupTab";
-import { forgetPools, markPoolOwned } from "./pools";
-import { settingsPlace, useShownGroup } from "./settings/links";
-import { POOLS } from "./settings/pools";
+import { PoolSetup } from "./PoolSetup";
+import { forgetPools, markPoolOwned, usePools } from "./pools";
 
 const step = (id: string, name: string, state: string, more: Partial<PoolSetupStep> = {}) =>
   ({
@@ -137,14 +135,14 @@ afterEach(() => {
   forgetPools();
 });
 
-describe("PoolSetupTab", () => {
+describe("PoolSetup", () => {
   it("a refused add keeps the pool: the bar names it and says why, and Check pool runs doctor", async () => {
     const refused = {
       ...CHOSEN,
       pool_state: { pool: "lab", state: "refused", reason: "the disk on lab is full" },
     };
     const calls = core(() => refused, { pool_setup_check_again: () => refused });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     expect(await screen.findByText("Not added: pool lab")).toBeInTheDocument();
     expect(screen.getByText(/the disk on lab is full/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Check pool" }));
@@ -159,7 +157,7 @@ describe("PoolSetupTab", () => {
       pool_state: { pool: "lab", state: "refused", reason: "no room" },
     };
     const calls = core(() => refused, { pool_setup_forget_refused: () => null });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Forget pool…" }));
     expect(calls.some((call) => call.cmd === "pool_setup_forget_refused")).toBe(false);
     const asked = await screen.findByRole("alertdialog", { name: "Forget pool lab?" });
@@ -188,20 +186,20 @@ describe("PoolSetupTab", () => {
       pool_state: { pool: "a", state: "refused", reason: "no room" },
     };
     const calls = core(() => both, { pool_setup_forget_refused: () => null });
-    const onOpenPools = vi.fn();
-    render(<PoolSetupTab plane="p" onOpenPools={onOpenPools} />);
+    render(<PoolSetup plane="p" />);
+    const page = renderHook(() => usePools().page);
     await userEvent.click(await screen.findByRole("button", { name: "Forget pool…" }));
     await userEvent.click(await screen.findByRole("button", { name: "Forget it here" }));
     await waitFor(() =>
       expect(calls.some((call) => call.cmd === "pool_setup_forget_refused")).toBe(true),
     );
-    expect(onOpenPools).not.toHaveBeenCalled();
+    expect(page.result.current.pool).toBeUndefined();
   });
 
   it("forgets a made pool in the tab where its state is not a refusal", async () => {
     const down = { ...MADE, pool_state: { pool: "dev-box", state: "unreachable", reason: null } };
     const calls = core(() => down, { forget_docker_pool: () => null });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Forget pool…" }));
     await userEvent.click(await screen.findByRole("button", { name: "Forget it here" }));
     await waitFor(() => expect(calls.some((call) => call.cmd === "forget_docker_pool")).toBe(true));
@@ -214,7 +212,7 @@ describe("PoolSetupTab", () => {
       pool_state: { pool: "dev-box", state: "runner-gone", reason: null },
     };
     core(() => answers);
-    const { unmount } = render(<PoolSetupTab plane="p" />);
+    const { unmount } = render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Forget pool…" }));
     expect(await screen.findByRole("button", { name: "Remove" })).toBeInTheDocument();
     unmount();
@@ -222,7 +220,7 @@ describe("PoolSetupTab", () => {
     forgetPools();
     const silent = { ...MADE, pool_state: { pool: "dev-box", state: "unreachable", reason: null } };
     core(() => silent);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Forget pool…" }));
     await screen.findByRole("alertdialog");
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
@@ -240,7 +238,7 @@ describe("PoolSetupTab", () => {
         last_found: null,
       }),
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
 
     expect(await screen.findByText("Unreachable: pool dev-box")).toBeTruthy();
     expect(screen.getByText("Try 2")).toBeTruthy();
@@ -253,14 +251,14 @@ describe("PoolSetupTab", () => {
       pool_state: { pool: "dev-box", state: "unreachable", reason: null },
     };
     const calls = core(() => down, { pool_setup_try_now: () => down });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Try now" }));
     await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_try_now")).toBe(true));
   });
 
   it("shows each step's state as the core read it", async () => {
     core(() => READY);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     expect(
       await screen.findByRole("heading", { name: "Where should your chats run?" }),
     ).toBeTruthy();
@@ -270,7 +268,7 @@ describe("PoolSetupTab", () => {
 
   it("says what the button does before it is pressed", async () => {
     core(() => READY);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     expect(await screen.findByText("Continue with Docker: what it does.")).toBeTruthy();
   });
 
@@ -282,7 +280,7 @@ describe("PoolSetupTab", () => {
         return null;
       },
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Continue with Docker" }));
     expect(await screen.findByRole("heading", { name: "Name your pool" })).toBeTruthy();
     expect(calls.some((call) => call.cmd === "pool_setup_choose_docker")).toBe(true);
@@ -296,7 +294,7 @@ describe("PoolSetupTab", () => {
         return { breaks: [] };
       },
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Create the pool" })).toHaveProperty(
@@ -323,7 +321,7 @@ describe("PoolSetupTab", () => {
         return named?.start === asked ? { name: "image_pull", sent: null } : null;
       },
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Create the pool" })).toHaveProperty(
@@ -348,7 +346,7 @@ describe("PoolSetupTab", () => {
         throw "a pool named dev-box is on this machine";
       },
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     const box = await screen.findByRole("textbox", { name: /Name/ });
     await userEvent.type(box, "dev-box");
     await waitFor(() =>
@@ -371,20 +369,20 @@ describe("PoolSetupTab", () => {
         version: "9.9",
       }),
     });
-    const { unmount } = render(<PoolSetupTab plane="p" />);
+    const { unmount } = render(<PoolSetup plane="p" />);
     expect(await screen.findByText(/from purlis 9\.9\. An update to it is waiting/)).toBeTruthy();
     unmount();
     core(() => CHOSEN, {
       runner_image_of_this_version: () => ({ state: "none_named" }),
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     expect(await screen.findByRole("textbox", { name: /Image, by digest/ })).toBeTruthy();
   });
 
   it("makes nothing where Docker changed since the step was read", async () => {
     let now = CHOSEN;
     const calls = core(() => now);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Create the pool" })).toHaveProperty(
@@ -400,14 +398,14 @@ describe("PoolSetupTab", () => {
 
   it("keeps the name as it is typed, without waiting to leave the box", async () => {
     const calls = core(() => CHOSEN);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev");
     await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_name")).toBe(true));
   });
 
   it("keeps a name typed just before the tab closes, at once, and leaves no wait behind (#4823)", async () => {
     const calls = core(() => CHOSEN);
-    const { unmount } = render(<PoolSetupTab plane="p" />);
+    const { unmount } = render(<PoolSetup plane="p" />);
     const box = await screen.findByRole("textbox", { name: /Name/ });
     // Only the name's wait, a setTimeout, is counted. Setting the box's value can start jsdom's
     // own focus-fixup setInterval, depending on whether the last one had gone idle yet, and
@@ -429,7 +427,7 @@ describe("PoolSetupTab", () => {
         return { breaks: [] };
       },
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Create the pool" })).toHaveProperty(
@@ -450,7 +448,7 @@ describe("PoolSetupTab", () => {
         return { breaks: [] };
       },
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Create the pool" })).toHaveProperty(
@@ -468,7 +466,7 @@ describe("PoolSetupTab", () => {
 
   it("keeps the name typed when the person goes back a step and returns", async () => {
     core(() => CHOSEN);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev");
     await userEvent.click(screen.getByRole("button", { name: /^Where chats run/ }));
     await screen.findByRole("heading", { name: "Where should your chats run?" });
@@ -478,7 +476,7 @@ describe("PoolSetupTab", () => {
 
   it("resumes with the name given", async () => {
     core(() => ({ ...CHOSEN, name: "kept-name" }));
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     expect(await screen.findByRole("textbox", { name: /Name/ })).toHaveProperty(
       "value",
       "kept-name",
@@ -489,7 +487,7 @@ describe("PoolSetupTab", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let now = MISSING;
     core(() => now);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     const open = await screen.findByRole("button", { name: "Open Docker's install page" });
     await userEvent.click(open);
     expect(mock.openUrl).toHaveBeenCalledWith("https://docs.docker.com/");
@@ -500,7 +498,7 @@ describe("PoolSetupTab", () => {
 
   it("goes back to a step reached", async () => {
     core(() => CHOSEN);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await screen.findByRole("heading", { name: "Name your pool" });
     await userEvent.click(screen.getByRole("button", { name: /^Where chats run/ }));
     expect(
@@ -515,7 +513,7 @@ describe("PoolSetupTab", () => {
       if (fails) throw "the choices can't be read";
       return READY;
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     expect(await screen.findByText("the choices can't be read")).toBeTruthy();
     fails = false;
     await userEvent.click(screen.getByRole("button", { name: "Check again" }));
@@ -536,7 +534,7 @@ describe("Options and See what this does (#4481)", () => {
 
   it("offers purlis's image as recommended and a team's own under Options", async () => {
     core(() => CHOSEN);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Options" }));
     const ours = screen.getByRole("radio", { name: RUNS_CHATS });
     expect((ours as HTMLInputElement).checked).toBe(true);
@@ -552,7 +550,7 @@ describe("Options and See what this does (#4481)", () => {
           : { state: "ours", image: "img@sha256:a" },
       pool_setup_command: () => "shown",
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await typeName();
     await userEvent.click(screen.getByRole("button", { name: "Options" }));
     const chats = screen.getByRole("radio", { name: RUNS_CHATS });
@@ -575,7 +573,7 @@ describe("Options and See what this does (#4481)", () => {
           ? { state: "none_named" }
           : { state: "ours", image: "img@sha256:a" },
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "Options" }));
     const builds = screen.getByRole("radio", { name: "Runs chats and builds code" });
     expect((builds as HTMLInputElement).disabled).toBe(true);
@@ -586,7 +584,7 @@ describe("Options and See what this does (#4481)", () => {
     const calls = core(() => CHOSEN, {
       pool_setup_command: () => "purlis pool add dev-box --image img@sha256:a",
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await typeName();
     await userEvent.click(screen.getByRole("button", { name: "See what this does" }));
     expect(await screen.findByText("purlis pool add dev-box --image img@sha256:a")).toBeTruthy();
@@ -603,7 +601,7 @@ describe("Options and See what this does (#4481)", () => {
         return { breaks: [] };
       },
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await typeName();
     await userEvent.click(screen.getByRole("button", { name: "Options" }));
     await userEvent.type(screen.getByRole("textbox", { name: /^Memory/ }), "8192");
@@ -621,7 +619,7 @@ describe("Options and See what this does (#4481)", () => {
 
   it("refuses a limit that isn't a number before anything is sent", async () => {
     const calls = core(() => CHOSEN);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await typeName();
     await userEvent.click(screen.getByRole("button", { name: "Options" }));
     await userEvent.type(screen.getByRole("textbox", { name: /^Memory/ }), "lots");
@@ -634,7 +632,7 @@ describe("Options and See what this does (#4481)", () => {
     const calls = core(() => CHOSEN, {
       pool_setup_create: () => ({ breaks: ["It runs as root.", "It has no HOME."] }),
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await typeName();
     await userEvent.click(screen.getByRole("button", { name: "Options" }));
     await userEvent.click(screen.getByRole("radio", { name: /My team's own image/ }));
@@ -658,7 +656,7 @@ describe("Options and See what this does (#4481)", () => {
 
   it("goes back to purlis's image from a team's that breaks the contract", async () => {
     core(() => CHOSEN, { pool_setup_create: () => ({ breaks: ["It runs as root."] }) });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await typeName();
     await userEvent.click(screen.getByRole("button", { name: "Options" }));
     await userEvent.click(screen.getByRole("radio", { name: /My team's own image/ }));
@@ -691,7 +689,7 @@ describe("Options and See what this does (#4481)", () => {
         return null;
       },
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: /^Pool/ }));
     expect(await screen.findByRole("heading", { name: "Your pool is ready" })).toBeTruthy();
     expect(screen.getByText("Found pool dev-box")).toBeTruthy();
@@ -705,7 +703,7 @@ describe("Options and See what this does (#4481)", () => {
 
   it("says a name is taken, and a pool already there is picked only by a press", async () => {
     const calls = core(() => ({ ...CHOSEN, others: ["dev-box"] }));
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.type(await screen.findByRole("textbox", { name: /^Name/ }), "dev-box");
     expect(await screen.findByText("You already have a pool called dev-box.")).toBeTruthy();
     expect(calls.some((call) => call.cmd === "pool_setup_pool")).toBe(false);
@@ -725,7 +723,7 @@ describe("Options and See what this does (#4481)", () => {
       }),
     ]);
     core(() => withCommands);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: "See what this does" }));
     expect(screen.getByText("It only reads.")).toBeTruthy();
     expect(screen.getByText("docker version")).toBeTruthy();
@@ -735,7 +733,7 @@ describe("Options and See what this does (#4481)", () => {
 describe("work done elsewhere (#4481)", () => {
   it("reads again as the person comes back to the window", async () => {
     const calls = core(() => CHOSEN);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await screen.findByRole("heading", { name: "Name your pool" });
     const before = calls.filter((call) => call.cmd === "pool_setup").length;
     window.dispatchEvent(new Event("focus"));
@@ -748,7 +746,7 @@ describe("work done elsewhere (#4481)", () => {
     core(() => CHOSEN, {
       pool_setup_command: () => "purlis pool add dev-box --image img@sha256:a",
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.type(await screen.findByRole("textbox", { name: /^Name/ }), "dev-box");
     expect(await screen.findByRole("button", { name: "See what this does" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Options" }));
@@ -793,7 +791,7 @@ describe("Where, on a cluster (#4492)", () => {
 
   it("keeps the recommended context's name when the person continues", async () => {
     const sent = asking();
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(
       await screen.findByRole("button", { name: "Continue with this cluster" }),
     );
@@ -807,7 +805,7 @@ describe("Where, on a cluster (#4492)", () => {
 
   it("keeps the context picked from the file's contexts instead", async () => {
     const sent = asking();
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("button", { name: /Context/ }));
     await userEvent.click(await screen.findByRole("option", { name: "prod-eu" }));
     await userEvent.click(screen.getByRole("button", { name: "Continue with this cluster" }));
@@ -821,7 +819,7 @@ describe("Where, on a cluster (#4492)", () => {
 
   it("offers This machine as the place purlis didn't recommend, as a card", async () => {
     const sent = asking();
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("radio", { name: /This machine/ }));
     await userEvent.click(
       screen.getByRole("button", { name: "Use Docker on this machine instead" }),
@@ -872,7 +870,7 @@ describe("Where, on a cluster (#4492)", () => {
         return { kubeconfig: "/work/team.yaml", contexts: ["team-a", "team-b"], current: "team-b" };
       return cmd === "pool_setup" ? onACluster() : null;
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     const file = await screen.findByRole("textbox", { name: "Kubeconfig file" });
     await userEvent.clear(file);
     await userEvent.type(file, "/work/team.yaml");
@@ -909,7 +907,7 @@ describe("Where offers three places, always (#7191)", () => {
 
   it("shows the cluster card where Docker here is ready and no kubeconfig context is found", async () => {
     core(() => dockerReady());
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(await screen.findByRole("radio", { name: /A Kubernetes cluster/ }));
     expect(await screen.findByRole("textbox", { name: "Kubeconfig file" })).toBeInTheDocument();
     expect(screen.getByText(/Name the kubeconfig file/)).toBeInTheDocument();
@@ -918,7 +916,7 @@ describe("Where offers three places, always (#7191)", () => {
 
   it("shows the cluster card where Docker is missing, so a cluster is not out of reach", async () => {
     core(() => MISSING);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     expect(await screen.findByRole("radio", { name: /A Kubernetes cluster/ })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /This machine/ })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Another machine with Docker/ })).toBeInTheDocument();
@@ -949,7 +947,7 @@ describe("Sign-ins on a cluster pool not marked as the person's own (#4071, #449
     kind: "cluster",
   });
 
-  it("reads again once the pool is marked in Settings › Pools, in another tab of the window", async () => {
+  it("shows the pool Settings to mark it, and reads again once it is marked", async () => {
     let owned = false;
     const calls = core(() => signIns(owned), {
       docker_pools: () => ({
@@ -970,12 +968,11 @@ describe("Sign-ins on a cluster pool not marked as the person's own (#4071, #449
         return null;
       },
     });
-    const onOpenPools = vi.fn();
-    render(<PoolSetupTab plane="p" onOpenPools={onOpenPools} />);
+    render(<PoolSetup plane="p" />);
+    const page = renderHook(() => usePools().page);
     await userEvent.click(await screen.findByRole("button", { name: "Open Settings › Pools" }));
-    expect(onOpenPools).toHaveBeenCalled();
-    // Your settings opens on Pools, where This is my own is, not on its first group.
-    expect(renderHook(() => useShownGroup(settingsPlace("you"))).result.current?.group).toBe(POOLS);
+    // The pool itself, on its Settings, where This is my own is.
+    expect(page.result.current).toMatchObject({ onSetup: false, pool: "team", tab: "settings" });
     const before = calls.filter((call) => call.cmd === "pool_setup").length;
 
     // Settings › Pools' switch, as its row sends it: no focus or visibility change of the window.
@@ -1004,7 +1001,7 @@ describe("Docker here pointing at another machine (#6268)", () => {
 
   it("offers Set up Docker on another machine, opening Connect with DOCKER_HOST's address", async () => {
     const calls = core(() => elsewhere({ route: "ssh://me@build-box", context: null }));
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(
       await screen.findByRole("radio", { name: /Another machine with Docker/ }),
     );
@@ -1019,7 +1016,7 @@ describe("Docker here pointing at another machine (#6268)", () => {
 
   it("opens Connect with the current context, read again by its name", async () => {
     const calls = core(() => elsewhere({ route: "ssh://me@build-box", context: "build-box" }));
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(
       await screen.findByRole("radio", { name: /Another machine with Docker/ }),
     );
@@ -1034,7 +1031,7 @@ describe("Docker here pointing at another machine (#6268)", () => {
 
   it("with nothing to fill in, opens Docker on another machine as it is", async () => {
     const calls = core(() => elsewhere(null));
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(
       await screen.findByRole("radio", { name: /Another machine with Docker/ }),
     );
@@ -1054,14 +1051,14 @@ describe("The pool's status bar (#7191)", () => {
           pool_state: { state: "refused", reason: "the disk is full" },
         }) as PoolSetupShown,
     );
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     expect(await screen.findByRole("region", { name: "Pool dev-box" })).toBeInTheDocument();
     expect(screen.getByText(/the pool was not added: the disk is full/)).toBeInTheDocument();
   });
 
   it("shows no bar where the core says nothing of the pool's state", async () => {
     core(() => MADE);
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await screen.findByText("Sign-ins", { selector: "[data-part='name']" });
     expect(screen.queryByRole("region", { name: "Pool dev-box" })).not.toBeInTheDocument();
   });

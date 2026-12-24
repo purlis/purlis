@@ -78,6 +78,24 @@ pub struct PoolRow {
     /// where there was none since the app started.
     #[specta(optional)]
     pub changing: Option<crate::poolchange::PoolChange>,
+    /// **What an hour of its runner costs, as the person declared it** (#3491, #10265): left out
+    /// where they declared none.
+    #[specta(optional)]
+    pub price: Option<PoolPrice>,
+    /// The most frames a second its runner's browsers are watched at over the link (#3297).
+    #[specta(optional)]
+    pub frames: Option<u32>,
+    /// The widest frame its runner's browsers are watched at over the link, in pixels (#3297).
+    #[specta(optional)]
+    pub width: Option<u32>,
+}
+
+/// **What an hour of a pool's runner costs** (#3491): a decimal as it was typed, and an ISO 4217
+/// currency code.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct PoolPrice {
+    pub amount: String,
+    pub currency: String,
 }
 
 /// **Which of purlis's two images a pool uses** (#9610), as the window says it.
@@ -558,6 +576,12 @@ fn row(pool: &Pool, unfinished: &std::collections::BTreeSet<String>) -> PoolRow 
         image_kind: (pool.image_kind() == purlis_core::runnerimage::Kind::DevLane)
             .then_some(PoolImageKind::DevLane),
         changing: None,
+        price: pool.price().map(|price| PoolPrice {
+            amount: price.amount().to_owned(),
+            currency: price.currency().to_owned(),
+        }),
+        frames: Some(pool.link_frames().frames),
+        width: Some(u32::from(pool.link_frames().width)),
     }
 }
 
@@ -616,6 +640,57 @@ pub async fn set_pool_warms_on_open(name: String, on: bool) -> Result<(), String
     #[cfg(not(unix))]
     {
         let _ = (name, on);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// **The person declares what an hour of pool `name`'s runner costs, or that they declare none**
+/// (#10265, #3491). The window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_pool_price(name: String, price: Option<PoolPrice>) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        crate::answer("set_pool_price", "keeping your pool's price", move || {
+            let price = price
+                .map(|price| purlis_core::runners::Price::new(&price.amount, &price.currency))
+                .transpose()
+                .map_err(|why| why.to_string())?;
+            purlis_core::runners::set_pool_price(&config_root()?, &name, price)
+                .map_err(|why| why.to_string())
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (name, price);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// **The person sets how pool `name`'s browsers are watched over the link** (#10265, #3297): the
+/// most frames a second and the widest frame, each back to its default where it is left out. The
+/// window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_pool_link_frames(
+    name: String,
+    frames: Option<u32>,
+    width: Option<u32>,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        crate::answer("set_pool_link_frames", "keeping your setting", move || {
+            // One too wide for the store is out of bounds there too, and is refused in its words.
+            let width = width.map(|width| u16::try_from(width).unwrap_or(u16::MAX));
+            purlis_core::runners::set_pool_link_frames(&config_root()?, &name, frames, width)
+                .map_err(|why| why.to_string())
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (name, frames, width);
         Err(NOT_HERE.to_owned())
     }
 }
@@ -1594,6 +1669,83 @@ pub async fn set_docker_pool_image_kind(
         let _ = (app, name, kind);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// **The person changes pool `name` to a team's own image, `image`, named by its digest**
+/// (#10265): made as [`set_docker_pool_image_kind`] makes one, and answered as it answers. The image
+/// is held to what a runner needs first, as Pool setup holds one, and where it breaks that the pool
+/// stays as it is and its row says what is missing. The window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_docker_pool_own_image(name: String, image: String) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use crate::poolchange::{Changing, Told};
+        let (pool, wanted) = (name.clone(), image.trim().to_owned());
+        let (config, changing, image) = crate::answer(
+            "set_docker_pool_own_image",
+            "beginning the change of the pool's image",
+            move || {
+                let image = purlis_core::dockerpool::Image::pinned(&wanted).map_err(|why| why.0)?;
+                let config = config_root()?;
+                let changing = Changing::begin(&config, &pool, PoolImageKind::Runner, Told::Row)?;
+                changing.to_own_image(image.as_str());
+                Ok((config, changing, image))
+            },
+        )
+        .await?;
+        tauri::async_runtime::spawn(async move {
+            let changing = std::sync::Arc::new(changing);
+            let (on, pool) = (changing.clone(), name.clone());
+            let done = crate::off_the_window_background(
+                "pool_image_changed",
+                "changing the pool's image",
+                move || own_image_on(&Machine::here(&config)?, &pool, &image, &on),
+            )
+            .await;
+            if let Err(why) = &done {
+                tracing::warn!("purlis: pool {name} was not moved to a team's image: {why}");
+            }
+            changing.ended(done);
+        });
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (name, image);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// [`set_docker_pool_own_image`]'s work on `machine`: `image` is held to the runner contract, then
+/// the pool is moved to it.
+#[cfg(unix)]
+fn own_image_on(
+    machine: &Machine,
+    name: &str,
+    image: &purlis_core::dockerpool::Image,
+    changing: &crate::poolchange::Changing,
+) -> Result<(), String> {
+    if !image.is_purlis_own() {
+        let problems = machine
+            .for_pool(name)?
+            .docker
+            .contract_problems(image)
+            .map_err(|why| refused_said(&why.0))?;
+        if !problems.is_empty() {
+            return Err(format!(
+                "the image is missing what a runner needs. {}",
+                problems.join(" ")
+            ));
+        }
+    }
+    change_kind_on(
+        machine,
+        name,
+        PoolImageKind::Runner,
+        image.as_str(),
+        changing,
+    )
 }
 
 /// **The change [`set_docker_pool_image_kind`] began, carried out**: no command answers with it,

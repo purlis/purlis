@@ -243,6 +243,7 @@ mod pinproposals;
 mod planes;
 mod planewatch;
 mod poolchange;
+mod poolconnection;
 mod poolfollow;
 mod poolprofiles;
 mod poolsetuptab;

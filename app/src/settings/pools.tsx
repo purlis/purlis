@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CircleCheck, Circle, Loader2 } from "lucide-react";
 import { useNow } from "../stateClock";
 import type {
@@ -28,20 +28,27 @@ import {
   moveRunnerToThisVersion,
   removedSaid,
   removePool,
+  rereadPools,
   profilesHeld,
   putAwayChange,
   runnerWorkOf,
   setPoolImageKind,
+  setPoolOwnImage,
+  teamImage,
   setPoolWarmsOnOpen,
   forgetPool,
   kindOfPool,
   dismissUnreachable,
-  openSetupOf,
+  pickPool,
+  pickPoolSetup,
+  pickPoolTab,
+  POOLS,
   startAddingAPool,
   KEPT,
   useHeldRunners,
   useKept,
   useNamedBy,
+  usePoolSetupOpen,
   usePools,
   useRunnerChange,
   underWay,
@@ -57,9 +64,11 @@ import { AlertDialog } from "../ui/dialog/Dialog";
 import { Badge } from "../ui/badge/Badge";
 import { Disclosure } from "../ui/disclosure/Disclosure";
 import { Fact, Facts } from "../ui/card/Facts";
+import { Form, TextField } from "../ui/field/Field";
 import type { PageTab } from "../ui/tabs/PageTabs";
 import { Radio, RadioGroup } from "../ui/choice/Radio";
 import { Switch } from "../ui/choice/Switch";
+import { PoolBrowsers, PoolCluster, PoolConnection, PoolPrice } from "./PoolKept";
 import { PoolLimits, ReplaceRunner } from "./PoolLimits";
 import { WhoCanSignIn } from "../poolsetup/WhoCanSignIn";
 import { PoolProfiles } from "./PoolProfiles";
@@ -72,9 +81,11 @@ import {
   type PoolState,
   type PoolTabId,
 } from "./PoolCard";
-import { settingsPlace, useShownGroup } from "./links";
+import { askSettingsAction, settingsPlace, useShownGroup } from "./links";
+import { DEVICES_ID } from "../actions";
 import { useSignInsHeld } from "./SignInsHeld";
 import { notCheckedPoolSaid } from "../notChecked";
+import { PoolSetup } from "../PoolSetup";
 
 /**
  * **You › This machine › Pools** (#2679, the person's rulings of 2026-10-20), as a list and a
@@ -82,7 +93,11 @@ import { notCheckedPoolSaid } from "../notChecked";
  * start, each with what it needs in a line ({@link stateOf}), and one of them beside the list, in
  * tabs: **Overview**, its facts and what to do now; **Settings**, what can be changed, with Remove
  * at the end; **Profiles**; and **Older runners**, while there are some. Under them,
- * Add a pool… (Pool setup for a Docker pool, #4484) and Add a cluster pool….
+ * Add a pool… and Add a cluster pool….
+ *
+ * **A new pool is set up here** (#10265, {@link PoolSetup}): New pool stands in the list while its
+ * setup runs, and its steps are where the pool shown is. An existing pool has no setup to go
+ * through again: everything it keeps is changed in its own tabs.
  * **Always listed** (the person's ruling of 2026-10-30, amending #2679's "nothing about pools
  * shows before the first is added" for Settings): with no pool kept, it says in plain words what a
  * pool is, and its Add a pool… goes where the palette's does.
@@ -123,18 +138,17 @@ import { notCheckedPoolSaid } from "../notChecked";
  * again, saying whether its home, with its sign-ins and kept work, is still there. A runner only
  * stopped or suspended is not removed: it resumes as before.
  */
-export function poolsGroup(plane?: string): SettingsGroup {
+export function poolsGroup(plane?: string, workspace?: string): SettingsGroup {
   return {
     id: POOLS,
     label: "Pools",
     help: "The pools on this machine. Each runs a runner paired with this machine: a container of its image on your Docker, held to its limits, or a runner claimed in your team's cluster.",
     sub: true,
-    settings: [poolsList(plane)],
+    settings: [poolsList(plane, workspace)],
   };
 }
 
-/** The group's address. */
-export const POOLS = "you.machine.pools";
+export { POOLS };
 
 /** What Remove deletes, said beside it at the end of a pool's Settings. */
 export const removeSays = (machine: string | undefined): string =>
@@ -207,6 +221,16 @@ function signedOut(profiles: ProfilesAsked | undefined): string[] {
 const holdsWork = (version: PoolVersion | undefined): boolean =>
   version !== undefined && (version.left.length > 0 || version.held > 0);
 
+/** What work an older runner of pool `name` holds (#10265): the first thing it named, and how many
+ *  more, or the conversations its chats left. */
+export function heldWorkSaid(name: string, version: PoolVersion | undefined): string {
+  const [first, ...rest] = version?.left ?? [];
+  if (first === undefined)
+    return `An older runner of pool ${name} holds conversations its chats left, which are only there.`;
+  const more = rest.length === 0 ? "" : ` And ${rest.length} more.`;
+  return `An older runner of pool ${name} holds work that is only there: ${first.replace(/\.$/, "")}.${more}`;
+}
+
 /**
  * **What a pool needs, in its line of the list** (#10265): the first of these that is so. A
  * change of its runner, then a link that isn't there, then a sign-in, work an older runner holds,
@@ -267,7 +291,7 @@ export function runnerSaid(version: PoolVersion | undefined, builds = false): st
   }
   if (version.runner === version.desktop) return undefined;
   return !version.follows
-    ? `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. Build your image from purlis ${version.desktop}, then add the pool again.`
+    ? `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. Build your image from purlis ${version.desktop}, then give the pool its digest in its settings.`
     : version.named === false
       ? // The release came out without its image of the pool's kind (#2880, #9610): it stays.
         `Its runner runs purlis ${version.runner}, and this machine runs ${version.desktop}. The release of ${version.desktop} has no ${builds ? "image that builds code" : "runner image"}, so the pool does not move to ${version.desktop} and stays on its runner.`
@@ -633,43 +657,71 @@ export function WarmsOnOpen({
   );
 }
 
+/** What a pool is moved to: one of purlis's two images, or a team's own by its digest (#10265). */
+type RunsTo = { kind: PoolImageKind; image?: string | null | undefined };
+
+/** What a pool runs, as its choice names it. */
+type Runs = PoolImageKind | "team";
+
+const RUNS_SAID: Record<Runs, string> = {
+  runner: "runs chats",
+  dev_lane: "runs chats and builds code",
+  team: "runs your team's own image",
+};
+
+const runsOf = ({ kind, image }: RunsTo): Runs => (image ? "team" : kind);
+
 /**
- * **Which of purlis's two images a pool runs** (#9610): one that runs chats, or one that builds
- * code too. A change is made on a press: a runner of the other image is made beside the old one,
+ * **Which image a pool runs** (#9610, #10265): purlis's that runs chats, purlis's that builds
+ * code too, or a team's own by its digest. A change is made on a press: a runner of the other image is made beside the old one,
  * which keeps its chats until they end, then goes, as after an update.
  */
 export function PoolImageChoice({
   name,
   builds,
+  team,
   change,
   asking,
   onChange,
 }: {
   name: string;
   builds: boolean;
+  /** The team's own image it runs, or nothing where it runs one of purlis's. */
+  team?: string | undefined;
   /** The change of its runner that runs, or how the last one ended (#10241). */
   change?: PoolChange | undefined;
   /** A change was asked for, and has not begun yet. */
   asking: boolean;
-  onChange: (kind: PoolImageKind) => void;
+  onChange: (to: RunsTo) => void;
 }) {
-  const now: PoolImageKind = builds ? "dev_lane" : "runner";
+  const now: Runs = team !== undefined ? "team" : builds ? "dev_lane" : "runner";
   const runs = underWay(change);
   // The kind picked and not changed to yet: kept as the person looks at another tab or pool.
-  const [picked, pick] = useKept<PoolImageKind | undefined>(name, "image.picked", undefined);
-  const wanted = picked ?? (runs ? change?.kind : undefined) ?? now;
+  const [picked, pick] = useKept<Runs | undefined>(name, "image.picked", undefined);
+  const [typed, type] = useKept<string | undefined>(name, "image.typed", undefined);
+  const wanted = picked ?? (runs && change !== undefined ? runsOf(change) : now);
+  const image = typed ?? (runs ? change?.image : undefined) ?? team ?? "";
   // What the pool runs changed, here or in another window: the choice is what it runs now.
   useEffect(() => {
     if (picked === now) pick(undefined);
   }, [picked, now, pick]);
+  useEffect(() => {
+    if (typed !== undefined && typed.trim() === team) type(undefined);
+  }, [typed, team, type]);
   const changing = asking || runs;
+  const other = wanted !== now || (wanted === "team" && image.trim() !== team);
+  const ready = !changing && (wanted !== "team" || image.trim() !== "");
+  const go = () => {
+    if (!ready || !other) return;
+    onChange(wanted === "team" ? { kind: "runner", image: image.trim() } : { kind: wanted });
+  };
   return (
     <>
       <RadioGroup
         aria-label={`What pool ${name} runs`}
         value={wanted}
         isDisabled={changing}
-        onChange={(to) => pick(to === "dev_lane" ? "dev_lane" : "runner")}
+        onChange={(to) => pick(to === "dev_lane" || to === "team" ? to : "runner")}
       >
         <Radio value="runner" description="purlis's image, with git, gh and glab. About 0.5 GB.">
           Runs chats
@@ -677,19 +729,33 @@ export function PoolImageChoice({
         <Radio value="dev_lane" description="With Rust, Node and a C compiler too. About 2 GB.">
           Runs chats and builds code
         </Radio>
+        <Radio
+          value="team"
+          description="An image your team built that keeps the runner image contract."
+        >
+          My team&apos;s own image
+        </Radio>
       </RadioGroup>
-      {wanted !== now && (
+      {wanted === "team" && (
+        <Form className="pool-kept-form" onSubmit={go}>
+          <TextField
+            label="Image, by digest"
+            value={image}
+            onChange={type}
+            isDisabled={changing}
+            placeholder="registry.example.com/team/runner@sha256:…"
+            help="purlis checks it keeps the contract before it changes anything. It never updates a team's image itself."
+          />
+        </Form>
+      )}
+      {other && (
         <>
           <p className="ui-setting-help ui-text-secondary">
             New chats start on a new runner, where they ask you to sign in. Chats running now finish
             on the old one.
           </p>
           <ButtonRow size="sm">
-            <Button
-              variant="primary"
-              aria-disabled={changing}
-              onPress={changing ? undefined : () => onChange(wanted)}
-            >
+            <Button variant="primary" aria-disabled={!ready} onPress={go}>
               {changing ? "Changing…" : "Change runner"}
             </Button>
           </ButtonRow>
@@ -728,9 +794,10 @@ export function endedUnseen(
 }
 
 /** What a pool says of the change of its runner that runs (#10241). */
-export function changeRunsSaid(name: string, { kind, at }: PoolChange): string {
-  const image =
-    kind === "dev_lane"
+export function changeRunsSaid(name: string, { kind, image: own, at }: PoolChange): string {
+  const image = own
+    ? "your team's image, and checking it"
+    : kind === "dev_lane"
       ? "the image that builds code, about 2 GB"
       : "the image that runs chats, about 0.5 GB";
   const step =
@@ -769,7 +836,7 @@ function RunnerChangeSaid({
     <NotChangedNotice name={name} why={change.at.why} onTryAgain={onTryAgain} onDismiss={putAway} />
   ) : (
     <Notice cause={`pool-image-changed:${name}`} tone="news" onDismiss={putAway}>
-      {`Pool ${name} now ${change.kind === "dev_lane" ? "runs chats and builds code" : "runs chats"}. New chats start on its new runner, where they ask you to sign in.`}
+      {`Pool ${name} now ${RUNS_SAID[runsOf(change)]}. New chats start on its new runner, where they ask you to sign in.`}
     </Notice>
   );
 }
@@ -801,7 +868,9 @@ function NotChangedNotice({
 /** **The steps of a runner's change** (#10240): the ones done, the one under way, the ones left. */
 function ChangeSteps({ change }: { change: PoolChange }) {
   const steps = [
-    `Get the image, ${change.kind === "dev_lane" ? "about 2 GB" : "about 0.5 GB"}`,
+    change.image
+      ? "Get the image and check it"
+      : `Get the image, ${change.kind === "dev_lane" ? "about 2 GB" : "about 0.5 GB"}`,
     "Make the new runner",
     "Start new chats on it",
   ];
@@ -920,7 +989,7 @@ function SignedOutNotice({
 }
 
 /** A change of a pool's image that purlis refused to begin: to which, and why. */
-type ImageRefused = { kind: PoolImageKind; why: string };
+type ImageRefused = { to: RunsTo; why: string };
 
 function PoolEntry({
   pool,
@@ -938,6 +1007,7 @@ function PoolEntry({
   notHeld,
   profiles,
   plane,
+  linkFrames,
   unreachable,
   onForget,
   onDismissUnreachable,
@@ -965,6 +1035,8 @@ function PoolEntry({
   /** This machine's profiles on its runner (#2049). */
   profiles: ReactNode;
   plane: string | undefined;
+  /** How a pool's browsers are watched where nothing is set (#3297). */
+  linkFrames: { frames: number | undefined; width: number | undefined };
   /** Why its machine didn't answer its last Remove, and which machine that is. */
   unreachable: Unreachable | undefined;
   /** Forgets it on this machine without contacting its machine. */
@@ -985,12 +1057,15 @@ function PoolEntry({
     KEPT.imageRefused,
     undefined,
   );
-  const changeImage = (kind: PoolImageKind) => {
+  const changeImage = (to: RunsTo) => {
     setAskingImage(true);
     setImageRefused(undefined);
-    void setPoolImageKind(pool.name, kind).then((why) => {
+    const begun = to.image
+      ? setPoolOwnImage(pool.name, to.image)
+      : setPoolImageKind(pool.name, to.kind);
+    void begun.then((why) => {
       setAskingImage(false);
-      setImageRefused(why === undefined ? undefined : { kind, why });
+      setImageRefused(why === undefined ? undefined : { to, why });
     });
   };
   const signInDraft = useKept<boolean | undefined>(pool.name, "who.draft", undefined);
@@ -1001,24 +1076,30 @@ function PoolEntry({
   // doesn't say only the person signs in there, and Check and trust again asks anew.
   const pinChanged = typeof link === "object" && link.state === "pin_changed";
   const builds = pool.image_kind === "dev_lane";
+  const team = teamImage(pool);
   const machine = typeof pool.machine === "string" ? pool.machine : undefined;
   const older = olderRunners(version);
   const olderLines = olderSaid(version);
-  const said = runnerSaid(version, builds);
-  const out = signedOut(asked);
+  // A runner that is gone is made again, on this version's image: nothing about an update of it, or
+  // that it still works, is so.
+  const gone = typeof link === "object" && link.state === "removed";
+  const said = gone ? undefined : runnerSaid(version, builds);
+  const out = gone ? [] : signedOut(asked);
   const overview = () => (
     <>
       {pool.unfinished === true && (
         <p className="ui-setting-help ui-text-secondary">
-          {`Its setup isn't finished: no chat has started on ${pool.name} yet.`}
+          {`No chat has started on ${pool.name} yet. Sign a profile in under Profiles, then choose ${pool.name} as you start a chat.`}
         </p>
       )}
-      <NewerRunnerNotice
-        name={pool.name}
-        version={version}
-        plane={plane}
-        changing={underWay(change)}
-      />
+      {!gone && (
+        <NewerRunnerNotice
+          name={pool.name}
+          version={version}
+          plane={plane}
+          changing={underWay(change)}
+        />
+      )}
       <SignedOutNotice pool={pool.name} names={out} onShow={() => show("profiles")} />
       {holdsWork(version) && (
         <Notice
@@ -1026,25 +1107,37 @@ function PoolEntry({
           tone="attention"
           fixes={[{ label: "Show older runners", onPress: () => show("older") }]}
         >
-          {`An older runner of pool ${pool.name} holds work that is only there.`}
+          {heldWorkSaid(pool.name, version)}
         </Notice>
       )}
       <Facts aria-label={`About pool ${pool.name}`}>
         <Fact label="Link">{linkSaid(link)}</Fact>
         <Fact label="Runner">
-          {version === undefined ? "Asking its runner…" : (version.runner ?? "Not read")}
-          {version !== undefined && version.runner === version.desktop && (
+          {gone
+            ? "Removed"
+            : version === undefined
+              ? "Asking its runner…"
+              : (version.runner ?? "Not read")}
+          {!gone && version !== undefined && version.runner === version.desktop && (
             <Badge variant="ok">Up to date</Badge>
           )}
         </Fact>
         <Fact label="Runs">
-          {version?.follows === false
-            ? "Your own image"
+          {team !== undefined
+            ? "Your team's own image"
             : builds
               ? "Chats and code builds"
               : "Chats"}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Change what pool ${pool.name} runs`}
+            onPress={() => show("settings")}
+          >
+            Change
+          </Button>
         </Fact>
-        {version?.follows === false && (
+        {team !== undefined && (
           <Fact label="Image">
             <code>{pool.image}</code>
           </Fact>
@@ -1057,18 +1150,17 @@ function PoolEntry({
   );
   const settings = () => (
     <>
-      {/* Which of purlis's two images it runs (#9610): a team's own is never moved. */}
-      {version?.follows === true && (
-        <PoolGroup title="What it runs">
-          <PoolImageChoice
-            name={pool.name}
-            builds={builds}
-            change={change}
-            asking={askingImage}
-            onChange={changeImage}
-          />
-        </PoolGroup>
-      )}
+      {/* Which image it runs (#9610, #10265): purlis moves a team's own only on this press. */}
+      <PoolGroup title="What it runs">
+        <PoolImageChoice
+          name={pool.name}
+          builds={builds}
+          team={team}
+          change={change}
+          asking={askingImage}
+          onChange={changeImage}
+        />
+      </PoolGroup>
       {/* A pool on another machine is the person's only by their answer (#6271). */}
       {machine !== undefined && !pinChanged && (
         <WhoCanSignIn
@@ -1081,15 +1173,18 @@ function PoolEntry({
           draft={signInDraft}
         />
       )}
-      {/* A pool over SSH opens its connection as a project that uses it opens (#7866). */}
-      {typeof pool.warms_on_open === "boolean" && machine !== undefined && (
-        <PoolGroup title="Connection">
-          <WarmsOnOpen
-            host={machine}
-            on={pool.warms_on_open}
-            onSet={(on) => setPoolWarmsOnOpen(pool.name, on).then(setRefused)}
-          />
-        </PoolGroup>
+      {/* Where it is reached, and what it is trusted by (#6270, #10265). A pool over SSH opens its
+          connection as a project that uses it opens (#7866). */}
+      {machine !== undefined && (
+        <PoolConnection pool={pool.name} host={machine} plane={plane}>
+          {typeof pool.warms_on_open === "boolean" && (
+            <WarmsOnOpen
+              host={machine}
+              on={pool.warms_on_open}
+              onSet={(on) => setPoolWarmsOnOpen(pool.name, on).then(setRefused)}
+            />
+          )}
+        </PoolConnection>
       )}
       {refused !== undefined && (
         <Notice
@@ -1100,6 +1195,8 @@ function PoolEntry({
           {`purlis couldn't keep your answer for ${machine ?? pool.name}: ${refused}`}
         </Notice>
       )}
+      <PoolPrice pool={pool} />
+      <PoolBrowsers pool={pool} defaults={linkFrames} />
       <PoolLimits pool={pool.name} plane={plane} />
       <PoolRemoveRow says={removeSays(machine)}>
         <RemoveButton name={pool.name} removing={removing} onAsk={onAsk} />
@@ -1120,6 +1217,11 @@ function PoolEntry({
         </p>
       ))}
       <HeldWork left={version?.left ?? []} />
+      {holdsWork(version) && plane !== undefined && (
+        <ButtonRow size="sm">
+          <Button onPress={() => askSettingsAction(plane, DEVICES_ID)}>Open Devices</Button>
+        </ButtonRow>
+      )}
     </>
   );
   return (
@@ -1131,29 +1233,6 @@ function PoolEntry({
       onTab={onTab}
       landing={landing}
       onLanded={() => land(undefined)}
-      actions={
-        // A pool's own setup, each step as it stands (#4491): never reached from Add (#6256). One
-        // no chat has started on yet is offered to finish, beside Add pool (#9925).
-        plane !== undefined &&
-        (pool.unfinished === true ? (
-          <Button
-            size="sm"
-            variant="primary"
-            aria-label={`Finish setup of pool ${pool.name}`}
-            onPress={() => openSetupOf(pool.name)}
-          >
-            Finish setup
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            aria-label={`Open setup of pool ${pool.name}`}
-            onPress={() => openSetupOf(pool.name)}
-          >
-            Open setup
-          </Button>
-        ))
-      }
       standing={
         <>
           <KeyChangedNotice name={pool.name} link={link} removing={removing} onRemove={onAsk} />
@@ -1184,7 +1263,7 @@ function PoolEntry({
             <NotChangedNotice
               name={pool.name}
               why={imageRefused.why}
-              onTryAgain={() => changeImage(imageRefused.kind)}
+              onTryAgain={() => changeImage(imageRefused.to)}
               onDismiss={() => setImageRefused(undefined)}
             />
           ) : (
@@ -1192,7 +1271,7 @@ function PoolEntry({
               <RunnerChangeSaid
                 name={pool.name}
                 change={change}
-                onTryAgain={() => changeImage(change.kind)}
+                onTryAgain={() => changeImage(change)}
               />
             )
           )}
@@ -1500,6 +1579,7 @@ function ClusterPoolEntry({
           </p>
         )}
       </PoolGroup>
+      <PoolCluster pool={pool} />
       <PoolLimits pool={pool.name} />
       <PoolRemoveRow says={CLUSTER_REMOVE_SAYS}>
         <RemoveButton name={pool.name} removing={removing} onAsk={onAsk} />
@@ -1637,7 +1717,7 @@ export function NotHeldNotice({
   );
 }
 
-const poolsList = (plane: string | undefined): LiveSetting => ({
+const poolsList = (plane: string | undefined, workspace: string | undefined): LiveSetting => ({
   id: `${POOLS}.list`,
   label: "Pools on this machine",
   // With no pool, the group says what one is instead (the person's ruling of 2026-10-30).
@@ -1660,18 +1740,44 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
     // The pool shown, the first until one is picked, and its tab. A sign-in that runs is come back
     // to (#10005): the page opens on the pool it is on, at Profiles, where its strip is.
     const signingIn = useSignInsHeld()?.signIns.keys().next().value;
-    const [picked, pick] = useState<string | undefined>(signingIn);
-    const [tab, setTab] = useState<PoolTabId>(signingIn === undefined ? "overview" : "profiles");
-    const shownPool = picked !== undefined && pools.includes(picked) ? picked : pools[0];
+    const opened = useRef(false);
+    useEffect(() => {
+      if (opened.current) return;
+      opened.current = true;
+      if (signingIn !== undefined) pickPool(signingIn, "profiles");
+    }, [signingIn]);
+    const { settingUp, pool: picked, tab } = now.page;
+    // A setup needs a project, whose personas and workspaces it reads.
+    const onSetup = now.page.onSetup && plane !== undefined;
+    usePoolSetupOpen(settingUp);
+    const shownPool = onSetup
+      ? undefined
+      : picked !== undefined && pools.includes(picked)
+        ? picked
+        : pools[0];
+    // Closed, the setup takes the keyboard with it: it goes to the pool shown now, else to Add.
+    const whole = useRef<HTMLDivElement>(null);
+    const wasOnSetup = useRef(onSetup);
+    useEffect(() => {
+      const closed = wasOnSetup.current && !onSetup;
+      wasOnSetup.current = onSetup;
+      if (!closed || (document.activeElement ?? document.body) !== document.body) return;
+      (
+        whole.current?.querySelector<HTMLElement>('[aria-current="true"]') ??
+        whole.current?.querySelector<HTMLElement>(".pools-add button")
+      )?.focus();
+    }, [onSetup]);
     // **A link that names a pool's control** (Go to Remove on the pool, R-357) shows that pool,
     // on the tab where Remove stands, for the keyboard to land on it.
     const link = useShownGroup(settingsPlace("you"));
-    const [followed, setFollowed] = useState<number>();
-    if (link?.group === POOLS && link.control !== undefined && link.linked !== followed) {
-      setFollowed(link.linked);
-      pick(link.control.about);
-      setTab("settings");
-    }
+    const followed = useRef<number>(undefined);
+    const about = link?.group === POOLS ? link.control?.about : undefined;
+    const linked = link?.linked;
+    useEffect(() => {
+      if (about === undefined || followed.current === linked) return;
+      followed.current = linked;
+      pickPool(about, "settings");
+    }, [about, linked]);
     // Drawn once, on the first pool it runs on that is listed here.
     const rowOf = (one: ProjectNotHeld) => one.pools.find((pool) => pools.includes(pool));
     const marks = (of: readonly ProjectNotHeld[]) =>
@@ -1710,36 +1816,41 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
         if (profilesHeld(name) === undefined) void askProfiles(name, plane);
       }
     }, [profilesAsked]);
-    const docker =
-      now.read.state === "read"
-        ? now.read.shown.pools.find((one) => one.name === shownPool)
-        : undefined;
+    const read = now.read.state === "read" ? now.read.shown : undefined;
+    const dockers = read?.pools ?? [];
+    const docker = dockers.find((one) => one.name === shownPool);
     const cluster = clusters.find((one) => one.name === shownPool);
     const native = natives.find((one) => one.name === shownPool);
     return {
       grouped: true,
+      wide: true,
       error:
         now.said === undefined && remakeSaid === undefined
           ? undefined
           : [now.said, remakeSaid].filter((said) => said !== undefined),
       control: (ids) => (
-        <div role="group" aria-labelledby={ids.labelledBy}>
+        <div role="group" aria-labelledby={ids.labelledBy} ref={whole}>
           {now.read.state === "reading" && (
             <p className="ui-setting-help ui-text-secondary">Reading…</p>
           )}
           {now.read.state === "trouble" && (
-            <p className="ui-setting-help ui-text-secondary" role="alert">
-              {now.read.trouble}
-            </p>
+            <Notice
+              cause="pools.read"
+              tone="trouble"
+              fixes={[{ label: "Read again", onPress: () => void rereadPools() }]}
+            >
+              {`purlis couldn't read this machine's pools: ${now.read.trouble}`}
+            </Notice>
           )}
-          {now.read.state === "read" &&
-            (pools.length === 0 ? (
+          {/* A setup that runs stays, whatever the read of the pools comes to. */}
+          {(now.read.state === "read" || (settingUp && plane !== undefined)) &&
+            (pools.length === 0 && !(settingUp && plane !== undefined) ? (
               <p className="ui-setting-help ui-text-secondary">{NO_POOL_YET}</p>
             ) : (
               <PoolsBeside
                 list={
                   <>
-                    {now.read.shown.pools.map((pool) => (
+                    {dockers.map((pool) => (
                       <DockerPoolInList
                         key={pool.name}
                         pool={pool}
@@ -1755,7 +1866,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                           })
                         }
                         current={pool.name === shownPool}
-                        onPick={() => pick(pool.name)}
+                        onPick={() => pickPool(pool.name)}
                       />
                     ))}
                     {clusters.map((pool) => (
@@ -1769,7 +1880,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                           removing: now.removing === pool.name,
                         })}
                         current={pool.name === shownPool}
-                        onPick={() => pick(pool.name)}
+                        onPick={() => pickPool(pool.name)}
                       />
                     ))}
                     {natives.map((pool) => (
@@ -1782,13 +1893,23 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                           removing: now.removing === pool.name,
                         })}
                         current={pool.name === shownPool}
-                        onPick={() => pick(pool.name)}
+                        onPick={() => pickPool(pool.name)}
                       />
                     ))}
+                    {settingUp && plane !== undefined && (
+                      <PoolInList
+                        name="New pool"
+                        state={{ tone: "wait", says: "Being set up" }}
+                        current={onSetup}
+                        onPick={pickPoolSetup}
+                      />
+                    )}
                   </>
                 }
               >
-                {docker !== undefined ? (
+                {onSetup ? (
+                  <PoolSetup plane={plane} workspace={workspace} />
+                ) : docker !== undefined ? (
                   <PoolEntry
                     key={docker.name}
                     pool={docker}
@@ -1800,12 +1921,16 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                     remaking={now.remaking === docker.name}
                     remade={now.remade[docker.name]}
                     tab={tab}
-                    onTab={setTab}
+                    onTab={pickPoolTab}
                     onAsk={() => setAsking(docker.name)}
                     onMakeAgain={() => void makeRunnerAgain(docker.name, plane).then(setRemakeSaid)}
                     notHeld={marks(shown.filter((one) => rowOf(one) === docker.name))}
                     profiles={<PoolProfiles pool={docker.name} plane={plane} />}
                     plane={plane}
+                    linkFrames={{
+                      frames: read?.frames ?? undefined,
+                      width: read?.width ?? undefined,
+                    }}
                     unreachable={now.unreachable[docker.name]}
                     onForget={() => void forgetPool(docker.name)}
                     onDismissUnreachable={() => dismissUnreachable(docker.name)}
@@ -1817,7 +1942,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                     link={now.links[native.name]}
                     removing={now.removing === native.name}
                     tab={tab}
-                    onTab={setTab}
+                    onTab={pickPoolTab}
                     onAsk={() => setAsking(native.name)}
                     notHeld={marks(shown.filter((one) => rowOf(one) === native.name))}
                   />
@@ -1830,7 +1955,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                       asked={now.answered[cluster.name]}
                       removing={now.removing === cluster.name}
                       tab={tab}
-                      onTab={setTab}
+                      onTab={pickPoolTab}
                       onAsk={() => setAsking(cluster.name)}
                       notHeld={marks(shown.filter((one) => rowOf(one) === cluster.name))}
                       profiles={<PoolProfiles pool={cluster.name} plane={plane} />}
@@ -1868,10 +1993,15 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
           )}
           {/* A project whose pool this machine cannot name is marked under the list. */}
           {marks(shown.filter((one) => rowOf(one) === undefined))}
-          <ButtonRow>
-            <Button onPress={() => startAddingAPool()}>Add a pool…</Button>
-            <Button onPress={() => startAddingAPool("cluster")}>Add a cluster pool…</Button>
-          </ButtonRow>
+          {/* Not beside a setup that runs: a press there would start it over. */}
+          {!onSetup && (
+            <div className="pools-add">
+              <ButtonRow>
+                <Button onPress={() => startAddingAPool()}>Add a pool…</Button>
+                <Button onPress={() => startAddingAPool("cluster")}>Add a cluster pool…</Button>
+              </ButtonRow>
+            </div>
+          )}
         </div>
       ),
     };

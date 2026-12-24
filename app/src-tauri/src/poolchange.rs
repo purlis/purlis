@@ -31,6 +31,9 @@ pub struct PoolChange {
     pub id: u32,
     /// Which of purlis's two images the new runner is of.
     pub kind: PoolImageKind,
+    /// The team's own image it is of instead, by its digest (#10265).
+    #[specta(optional)]
+    pub image: Option<String>,
     pub at: PoolChangeAt,
 }
 
@@ -129,8 +132,21 @@ impl Changing {
         }
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let at = PoolChangeAt::Pulling;
-        changes.insert(of.clone(), PoolChange { id, kind, at });
+        let change = PoolChange {
+            id,
+            kind,
+            image: None,
+            at,
+        };
+        changes.insert(of.clone(), change);
         Ok(Changing { of, id, told })
+    }
+
+    /// The new runner is of `image`, a team's own (#10265).
+    pub fn to_own_image(&self, image: &str) {
+        if let Some(one) = changes().get_mut(&self.of).filter(|one| one.id == self.id) {
+            one.image = Some(image.to_owned());
+        }
     }
 
     /// The engine holds the image, and the new runner is being made.
@@ -226,6 +242,18 @@ mod tests {
         drop(again);
         assert_eq!(at(), Some(PoolChangeAt::Failed { why }));
         assert_ne!(of(config.path(), "builds").unwrap().id, first);
+    }
+
+    #[test]
+    fn a_change_to_a_teams_own_image_names_it() {
+        let config = tempfile::tempdir().unwrap();
+        let changing = begin(config.path(), Told::Row).unwrap();
+        assert_eq!(of(config.path(), "builds").unwrap().image, None);
+        changing.to_own_image("registry.example/team/runner@sha256:00");
+        assert_eq!(
+            of(config.path(), "builds").unwrap().image.as_deref(),
+            Some("registry.example/team/runner@sha256:00")
+        );
     }
 
     #[test]

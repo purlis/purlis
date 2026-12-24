@@ -234,8 +234,8 @@ export function TryStep({
         </ButtonRow>
         <p className="pool-setup-does">
           {except
-            ? `Finish the rest any time: Open setup on ${pool}, in Settings under Pools, comes back to it.`
-            : `Change anything later from Open setup on ${pool}, in Settings under Pools.`}
+            ? `Finish the rest any time on ${pool}'s own page, in Settings under Pools.`
+            : `Change anything later on ${pool}'s own page, in Settings under Pools.`}
         </p>
       </>
     );

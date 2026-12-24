@@ -267,9 +267,9 @@ function Asked({
   const id = useId();
   return (
     <section className="pool-setup-action">
-      <h2 id={id} className="pool-setup-h2">
+      <h5 id={id} className="pool-setup-h2">
         {label}
-      </h2>
+      </h5>
       <RadioGroup aria-labelledby={id} value={value} onChange={onChange}>
         {children}
       </RadioGroup>
@@ -696,7 +696,7 @@ function ConfirmCa({
   const host = machine.host ?? "the machine";
   return (
     <>
-      <h2 className="pool-setup-h2">Check it&apos;s the right machine&apos;s authority</h2>
+      <h5 className="pool-setup-h2">Check it&apos;s the right machine&apos;s authority</h5>
       {step.findings.map((finding) => (
         <p key={finding} className="pool-setup-does">
           {finding}
@@ -764,7 +764,7 @@ function Confirm({
   const host = machine.host ?? "the machine";
   return (
     <>
-      <h2 className="pool-setup-h2">Check it&apos;s the right machine</h2>
+      <h5 className="pool-setup-h2">Check it&apos;s the right machine</h5>
       {step.findings.map((finding) => (
         <p key={finding} className="pool-setup-does">
           {finding}
@@ -814,7 +814,7 @@ function Checked({ step, done }: { step: PoolSetupStep; done: boolean }) {
   const verdicts = verdictsOf(step.cause, done, over, engineCheckedOf(step.machine));
   return (
     <>
-      <h2 className="pool-setup-h2">{`Docker on ${host}`}</h2>
+      <h5 className="pool-setup-h2">{`Docker on ${host}`}</h5>
       <CheckList aria-label={`What purlis checked on ${host}`}>
         {checksOf(over).map((check, at) => {
           // A line's time is the core's, by the cause it would fail with (#7191).

@@ -1217,6 +1217,7 @@ pub const WINDOW_ONLY: &[&str] = &[
     "add_cluster_pool",
     // The person's mark that a cluster pool is their own (#4071): half of what lets its runner
     // receive vault values and tokens, so only their own press in their window sets it.
+    "set_cluster_pool_context",
     "set_cluster_pool_owned",
     // The person's mark that a pool on another machine is their own, as pinned (#6271): what lets
     // its runner receive vault values, so only their own press in their window sets it, on its
@@ -1225,9 +1226,19 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Whether a pool over SSH connects as a project that uses it opens (#7866): the person's
     // setting for their machine, so only their own press in their window turns it.
     "set_pool_warms_on_open",
+    // What a pool's hour costs and how its browsers are watched (#10265): the person's settings
+    // for their machine, so only their own press in their window changes them.
+    "set_pool_price",
+    "set_pool_link_frames",
+    // Where a pool on another machine is reached, and the key it is trusted by (#10265): only what
+    // the person confirms in their window is pinned.
+    "pool_connection",
+    "pool_connection_meet",
+    "pool_connection_trust",
     // Which of purlis's two images a pool uses (#9610): a change makes a runner beside its own and
     // drains the old one, so only the person's own press in their window makes it.
     "set_docker_pool_image_kind",
+    "set_docker_pool_own_image",
     "pool_setup_choose_owned",
     // The Notice that a cluster pool began minting without asking (#4442): the person's to read
     // and to put away, so no chat can hide it from them.

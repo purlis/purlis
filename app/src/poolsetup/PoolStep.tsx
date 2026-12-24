@@ -190,7 +190,7 @@ function NewPoolOptions({
           help="purlis checks it keeps the contract before it makes anything."
         />
       )}
-      <h2 className="pool-setup-h2">Limits of its runner</h2>
+      <h5 className="pool-setup-h2">Limits of its runner</h5>
       <p className="pool-setup-does">
         Each is set to what purlis recommends. The limits on what's sent to a runner are under
         Options once the pool exists.

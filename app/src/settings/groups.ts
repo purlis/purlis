@@ -279,6 +279,8 @@ export type LiveSetting = Named & {
     reset?: Reset;
     /** The control is a group of controls (a radio group): see `SettingRow`'s `grouped`. */
     grouped?: boolean;
+    /** Its control takes the page's whole width: see `SettingRow`'s `wide`. */
+    wide?: boolean;
     /** Why the last thing done here was refused, in the core's words: said beside it. */
     error?: readonly string[];
     /** Puts back what the last thing done here changed, while that is the one Undo on offer. */

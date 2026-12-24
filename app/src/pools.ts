@@ -17,11 +17,13 @@ import {
   type RunsOnPick,
   type PoolAdding,
   type PoolChange,
+  type PoolConnection,
   type PoolImageKind,
   type PoolLink,
   type PoolLimitRow,
   type PoolLimitsPage,
   type PoolNamedBy,
+  type PoolPrice,
   type PoolProfiles as PoolProfilesAnswered,
   type PoolRemoval,
   type PoolRemoved,
@@ -35,6 +37,7 @@ import {
 } from "./bindings";
 import { listen, thisWindow, untilStopped } from "./here";
 import { POOL_SETUP_STARTED, POOL_TRIED } from "./poolSetupAsked";
+import { showSettingsLink } from "./settings/show";
 
 /**
  * **This machine's Docker pools, as the window holds them** (#2679): one read, shared by the
@@ -79,8 +82,8 @@ export type Held = {
   adding: boolean;
   /** Which kind of pool it adds, as last chosen there (#3292). */
   kind: PoolKind;
-  /** The pool whose own setup Open setup asked for, rather than a new pool's (#6256). */
-  setupOf: string | undefined;
+  /** What Settings › Pools shows (#10265). */
+  page: PoolsPage;
   /** What each pool's runner answered, or that it is being asked, by the pool's name. */
   links: Readonly<Record<string, PoolLink | "asking">>;
   /** Which version each pool's runner runs, by the pool's name, once it said (#2749). */
@@ -114,6 +117,24 @@ export type Held = {
   kept: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 };
 
+/** A pool's tabs. Older runners is there only while it has some to say of. */
+export type PoolTabId = "overview" | "settings" | "profiles" | "older";
+
+/**
+ * **What Settings › Pools shows** (#10265): a pool in one of its tabs, or a new pool's guided
+ * setup, which runs there and nowhere else. Held here, so any part of the window opens the page
+ * on what it is about, and the person comes back to what they left.
+ */
+export type PoolsPage = {
+  /** A new pool is being set up: New pool stands in the list until its setup is closed. */
+  settingUp: boolean;
+  /** The setup is shown, rather than a pool. */
+  onSetup: boolean;
+  /** The pool shown; the first one listed until one is picked. */
+  pool: string | undefined;
+  tab: PoolTabId;
+};
+
 /** A pool's machine that doesn't answer, as its Remove found: `host`, and why in Pool setup's words. */
 export type Unreachable = Omit<Extract<PoolRemoval, { state: "unreachable" }>, "state"> & {
   /** The machine answered, and refused (#7187, Refused): its removal says so as its own state. */
@@ -127,7 +148,7 @@ const START: Held = {
   read: { state: "reading" },
   adding: false,
   kind: "docker",
-  setupOf: undefined,
+  page: { settingUp: false, onSetup: false, pool: undefined, tab: "overview" },
   links: {},
   versions: {},
   profiles: {},
@@ -202,7 +223,7 @@ function subscribe(listener: () => void) {
       adding: held.adding,
       added: held.added,
       kind: held.kind,
-      setupOf: held.setupOf,
+      page: held.page,
       putAway: held.putAway,
     };
     void rereadPools();
@@ -300,22 +321,53 @@ export function anyPoolKept(): boolean {
 
 /** Opens the add pool dialog, on a Docker pool unless `kind` says otherwise. */
 export function startAddingAPool(kind: PoolKind = "docker") {
-  set((was) => ({ ...was, adding: true, kind, setupOf: undefined }));
+  set((was) => ({ ...was, adding: true, kind }));
 }
 
-/** Opens Docker pool `pool`'s own setup, from its Open setup (#4491, #6256): the one way to a
- *  finished pool's setup. */
-export function openSetupOf(pool: string) {
-  set((was) => ({ ...was, adding: true, kind: "docker", setupOf: pool }));
+/** The Pools group's address in Settings. */
+export const POOLS = "you.machine.pools";
+
+const page = (to: Partial<PoolsPage>) => set((was) => ({ ...was, page: { ...was.page, ...to } }));
+
+/** Shows pool `pool` on the Pools page, in the tab it was left in or in `tab`. A setup that runs
+ *  goes on, in its line of the list. */
+export function pickPool(pool: string, tab?: PoolTabId) {
+  page({ onSetup: false, pool, ...(tab === undefined ? {} : { tab }) });
 }
 
-/** **Check pool `pool`** (#7134): its own setup, where a Docker pool's runner is checked step by
- *  step, once this machine's pools are read. A cluster pool has no such setup: Pools shows it in
- *  its row. */
-export async function checkPool(pool: string) {
-  if (held.read.state !== "read") await rereadPools();
-  if (held.read.state === "read" && held.read.shown.pools.some((one) => one.name === pool))
-    openSetupOf(pool);
+/** Shows the tab `tab` of the pool shown. */
+export function pickPoolTab(tab: PoolTabId) {
+  page({ tab });
+}
+
+/** Shows the new pool's setup that runs. */
+export function pickPoolSetup() {
+  page({ settingUp: true, onSetup: true });
+}
+
+/** **Opens Settings › Pools on pool `pool`**, in project `plane`'s window or the one in front. */
+export function showPool(pool: string, tab: PoolTabId = "overview", plane?: string) {
+  pickPool(pool, tab);
+  showSettingsLink({ group: POOLS }, plane);
+}
+
+/**
+ * **Closes a new pool's setup** (#10265). Nothing chosen is lost: what it made stands in the list,
+ * and is shown now; an add not made yet is dropped as the next Add a pool… starts.
+ */
+export function closePoolSetup(made: string | undefined) {
+  page({
+    settingUp: false,
+    onSetup: false,
+    ...(made === undefined ? {} : { pool: made, tab: "overview" as const }),
+  });
+}
+
+/** **Check pool `pool`** (#7134): Settings › Pools on its Overview, its runner asked again whether
+ *  it answers, and which version it runs. An existing pool has no setup to go through (#10265). */
+export async function checkPool(pool: string, plane?: string) {
+  showPool(pool, "overview", plane);
+  await Promise.all([askLink(pool), askVersion(pool)]);
 }
 
 /** Chooses which kind of pool the dialog adds (#3292). */
@@ -325,13 +377,13 @@ export function choosePoolKind(kind: PoolKind) {
 
 /** Closes it. */
 export function stopAddingAPool() {
-  set((was) => ({ ...was, adding: false, setupOf: undefined }));
+  set((was) => ({ ...was, adding: false }));
 }
 
 /**
- * **Which setup the Pool setup tab draws** (#6256): a count that moves each time Add a pool…,
- * Add another pool or a pool's Open setup starts it again, so a tab already open starts from its
- * first read. `left` is the setup that start replaced, where the tab has it to say (#9952).
+ * **Which setup the guide draws** (#6256): a count that moves each time Add a pool… or Add
+ * another pool starts it again, so a guide already open starts from its first read. `left` is the
+ * setup that start replaced, where the guide has it to say (#9952).
  */
 export type SetupStart = { count: number; left?: SetupLeft };
 
@@ -350,13 +402,13 @@ function startedSetup(left?: SetupLeft) {
   setStart({ count: setupStart.count + 1, left });
 }
 
-/** How many hold a Pool setup tab open in this window ({@link usePoolSetupOpen}). */
+/** How many hold a pool's setup open in this window ({@link usePoolSetupOpen}). */
 let setupsOpen = 0;
 
 /**
- * **Holds that a Pool setup tab is `open` in this window** (#9952), by the project whose tab it
- * is, since a tab behind another is not drawn, and by the tab itself. Once none is, what was to
- * be said of the setup replaced goes with it: a tab opened later was never on that setup.
+ * **Holds that a pool's setup is `open` in this window** (#9952), by the Pools page, whose list
+ * holds it while a pool is shown, and by the guide itself. Once none is, what was to be said of the
+ * setup replaced goes with it: a guide opened later was never on that setup.
  */
 export function usePoolSetupOpen(open: boolean) {
   useEffect(() => {
@@ -400,8 +452,8 @@ export function usePoolSetupStart(): SetupStart {
 }
 
 /** **Add a pool**, in Pool setup: a new pool's setup, at its first step (#9925). A setup left
- *  unfinished is never resumed here: its pool's row in Pools offers Finish setup, and the tab
- *  says one that had made no pool was dropped (#9952). */
+ *  unfinished is never resumed here: its pool stands in the list, and the guide says one that had
+ *  made no pool was dropped (#9952). */
 export async function startANewPoolSetup(): Promise<void> {
   startedSetup(dropped(await caught(commands.poolSetupAdd(null))));
 }
@@ -431,10 +483,29 @@ export async function startPoolSetupOn(prefill: PoolSetupPrefill): Promise<strin
   return added.data?.unpicked ?? undefined;
 }
 
-/** **Pool `pool`'s own setup**, from its Open setup: each step as it stands, nothing redone. */
-export async function goOnWithPoolSetupOf(pool: string): Promise<void> {
-  await caught(commands.poolSetupPool(pool));
-  startedSetup();
+/** **Sets up a new pool** of `kind` in Settings › Pools (#10265), in project `plane`'s window, from
+ *  its first step. A cluster's kind is kept once the new setup has started, so it opens on it. */
+export async function setUpANewPool(plane: string, kind: PoolKind = "docker"): Promise<void> {
+  await startANewPoolSetup();
+  if (kind === "cluster") await caught(commands.poolSetupChooseCluster(null, null));
+  pickPoolSetup();
+  showSettingsLink({ group: POOLS }, plane);
+}
+
+/**
+ * **Goes on with the setup of a new pool** (#10265), in project `plane`'s window: the one that runs
+ * here, or the one kept, which waited for a cluster or an earlier launch left. One whose pool is
+ * made already is over: that pool is in the list, and a new pool's setup starts instead.
+ */
+export async function goOnSettingUpAPool(plane: string): Promise<void> {
+  // The page first: what is kept is read through Docker, which can take its time.
+  showSettingsLink({ group: POOLS }, plane);
+  if (!held.page.settingUp) {
+    const kept = await caught(commands.poolSetup(plane));
+    if (kept.status === "ok" && kept.data?.pool != null) return setUpANewPool(plane);
+    startedSetup();
+  }
+  pickPoolSetup();
 }
 
 /** The runner image a new pool is offered, as purlis said it, or why it could not say. */
@@ -588,6 +659,60 @@ export async function setPoolWarmsOnOpen(name: string, on: boolean): Promise<str
   return said.status === "error" ? said.error : undefined;
 }
 
+/** Declares what an hour of pool `name`'s runner costs, or that nothing is declared (#10265).
+ *  `undefined` once it is kept, else why not. The window's alone, as the two under it. */
+export async function setPoolPrice(
+  name: string,
+  price: PoolPrice | null,
+): Promise<string | undefined> {
+  const said = await caught(commands.setPoolPrice(name, price));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
+/** Sets how pool `name`'s browsers are watched over its link (#10265), each its default at null. */
+export async function setPoolLinkFrames(
+  name: string,
+  frames: number | null,
+  width: number | null,
+): Promise<string | undefined> {
+  const said = await caught(commands.setPoolLinkFrames(name, frames, width));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
+/** How pool `name`'s other machine is reached now, or why that could not be read (#10265). */
+export async function readPoolConnection(
+  name: string,
+): Promise<{ is: PoolConnection } | { trouble: string }> {
+  const said = await caught(commands.poolConnection(name));
+  if (said.status === "error") return { trouble: said.error };
+  // A core that answered nothing (an older one, or none) is said as trouble, never drawn.
+  const is = said.data as PoolConnection | null;
+  return is === null ? { trouble: "purlis did not say how the pool is reached." } : { is };
+}
+
+/** Meets the machine at `to` for pool `name`: what it shows, with nothing kept (#10265). */
+export const meetPoolMachine = (plane: PlaneId, name: string, to: PoolConnection) =>
+  caught(commands.poolConnectionMeet(plane, name, to));
+
+/** Reaches pool `name` at `to` from now on, trusted as `fingerprint` (#10265): `undefined` once it
+ *  is kept, else why not, with nothing changed. Then its runner is asked again whether it answers. */
+export async function trustPoolMachine(
+  plane: PlaneId,
+  name: string,
+  to: PoolConnection,
+  fingerprint: string,
+): Promise<string | undefined> {
+  const said = await caught(commands.poolConnectionTrust(plane, name, to, fingerprint));
+  const why = said.status === "error" ? said.error : (said.data ?? undefined);
+  if (why !== undefined) return why;
+  await rereadPools();
+  void askLink(name);
+  void askVersion(name);
+  return undefined;
+}
+
 /** Starts moving pool `name` to purlis's image of `kind` (#9610): a runner of it is made beside the
  *  old one, which keeps its chats until they end, then drains. `undefined` once it has begun, else
  *  why not: the pool's row says where it has got to and how it ends ({@link useRunnerChange},
@@ -600,6 +725,36 @@ export async function setPoolImageKind(
   await rereadPools();
   return said.status === "error" ? said.error : undefined;
 }
+
+/** Gives cluster pool `name` a changed kubeconfig, or another context of it (#10265): kept only
+ *  where it reaches the same cluster under the same operator key. The window's alone. */
+export async function setClusterPoolContext(
+  name: string,
+  kubeconfig: string,
+  context: string,
+): Promise<string | undefined> {
+  const file = kubeconfig === "" ? null : kubeconfig;
+  const said = await caught(commands.setClusterPoolContext(name, file, context));
+  if (said.status === "error") return said.error;
+  await rereadPools();
+  void askLink(name);
+  return undefined;
+}
+
+/** Starts moving pool `name` to a team's own image, by its digest (#10265), as
+ *  {@link setPoolImageKind} moves it to one of purlis's. The window's alone. */
+export async function setPoolOwnImage(name: string, image: string): Promise<string | undefined> {
+  const said = await caught(commands.setDockerPoolOwnImage(name, image));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
+/** purlis's own runner image, without its digest. */
+const PURLIS_IMAGE = "ghcr.io/purlis/purlis-runner";
+
+/** The team's own image `pool` runs, by its digest, or nothing where it runs one of purlis's. */
+export const teamImage = ({ image }: PoolRow): string | undefined =>
+  image.startsWith(`${PURLIS_IMAGE}@`) || image.startsWith(`${PURLIS_IMAGE}:`) ? undefined : image;
 
 /** Whether `change`, of a pool's runner, still runs. */
 export const underWay = (change: PoolChange | undefined): boolean =>

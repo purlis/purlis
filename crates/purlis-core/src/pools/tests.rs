@@ -723,6 +723,39 @@ fn a_pool_of_a_teams_own_image_is_never_moved() {
     assert!(runners::draining(config.path()).unwrap().is_empty());
 }
 
+/// **The person moves a pool to a team's own image, and back to purlis's** (#10265): each makes a
+/// runner beside the old one, which drains. An update in between still leaves the team's alone.
+#[test]
+fn the_person_moves_a_pool_to_a_teams_own_image_and_back() {
+    const TEAM: &str = "registry.example/team/runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    a_pool_added(config.path(), &fake, &ours);
+    let moved = |to: &str| {
+        let image = crate::dockerpool::Image::pinned(to).unwrap();
+        let successor = crate::dockerpool::successor_name("first", &image);
+        makes(&fake, &successor, to, &successor_answers());
+        let kind = crate::runnerimage::Kind::Runner;
+        let kept = change_kind(config.path(), &fake.docker(), "first", kind, &image, &ours)
+            .unwrap()
+            .expect("a runner of the image the person chose");
+        assert_eq!(kept.name(), successor);
+        assert_eq!(runners::pools(config.path()).unwrap()[0].image(), &image);
+    };
+
+    moved(TEAM);
+    assert_eq!(runners::draining(config.path()).unwrap().len(), 1);
+    let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+    let refused = follow(config.path(), &fake.docker(), "first", &new_image, &ours).unwrap_err();
+    assert!(
+        refused.to_string().contains("not purlis's own"),
+        "{refused}"
+    );
+
+    moved(NEW);
+}
+
 #[test]
 fn a_new_runner_that_does_not_pair_is_taken_back_and_the_pool_stays_as_it_was() {
     let config = tempfile::tempdir().unwrap();
@@ -1829,6 +1862,46 @@ mod cluster {
         };
         cluster.write("paired.txt", &crate::runnerlink::to_line(&second));
         second
+    }
+
+    /// **A cluster pool signs in with another context of the same cluster** (#10265), its runner
+    /// and pin as they were; one that shows another operator key changes nothing.
+    #[test]
+    fn a_cluster_pool_is_reached_by_another_context_only_under_the_key_it_pins() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added_and_a_second_runner(config.path(), &cluster);
+        let by = |cluster: &FakeCluster, context: &str| {
+            let kubeconfig = Path::new("/home/ada/new.yaml");
+            reach_cluster_by(
+                config.path(),
+                &cluster.kubectl(),
+                "team",
+                kubeconfig,
+                context,
+            )
+        };
+        let was = runners::cluster_runner_for(config.path(), "team")
+            .unwrap()
+            .unwrap();
+
+        by(&cluster, "team-renamed").unwrap();
+
+        let (pool, kept) = runners::cluster_runner_for(config.path(), "team")
+            .unwrap()
+            .unwrap();
+        assert_eq!(pool.context(), "team-renamed");
+        assert_eq!(
+            pool.kubeconfig(),
+            runners::kubeconfig_kept_at(config.path(), "team"),
+            "its own copy, never the person's file"
+        );
+        assert_eq!(kept, was.1, "its runner stays");
+        assert_eq!(pool.pin().unwrap(), was.0.pin().unwrap());
+
+        // Another cluster's operator, under another key.
+        let row = file(config.path());
+        assert!(by(&FakeCluster::new(), "elsewhere").is_err());
+        assert_eq!(file(config.path()), row);
     }
 
     /// **A chat's fresh runner is its own** (#3709): nothing that asks for the pool's runner

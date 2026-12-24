@@ -16,13 +16,7 @@ import {
   theStepSays,
   watchTheTabs,
 } from "../poolsetup.js";
-import {
-  TABS,
-  bringForward,
-  closeTheViewTabsOpenedSince,
-  runFromThePalette,
-  tabNames,
-} from "../reach.js";
+import { TABS, closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
 import { LOGS } from "../processes.js";
 import { ask } from "../switching.js";
 import { leaveSettings } from "../settings.js";
@@ -273,9 +267,8 @@ describe("Pool setup on a kind cluster", () => {
     await on("Sign-ins", MAKING);
     await press("Open Settings › Pools");
     await markAsMyOwn();
-    // Settings covers the strip (#10011): left with Done, then Pool setup's tab is pressed.
-    await leaveSettings();
-    await bringForward("Pool setup");
+    // Its setup goes on where it was, from its line in the same list (#10265).
+    await press("New pool");
     // Then the project's profile, kept on the runner, which says it is signed in.
     // The guide goes on from Sign-ins by itself once the profile is kept there and signed in.
     await goOnFrom("Sign-ins", "Forge sign-in", MAKING, [
@@ -300,9 +293,9 @@ describe("Pool setup on a kind cluster", () => {
 
     walked = true;
 
-    // No step opened a shell, or any tab but its own and Try it's chat.
+    // No step opened a shell, or any tab but Try it's chat (#10265).
+    await leaveSettings();
     const added = await tabsAdded();
-    expect(added).toContain("Pool setup");
-    expect(added.filter((tab) => tab !== "Pool setup" && !tab.startsWith("Try it on"))).toEqual([]);
+    expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
   });
 });
