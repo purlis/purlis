@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798096923826,
+  "lastUpdate": 1798098500197,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85428,6 +85428,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4252285,
             "unit": "ms",
             "extra": "median of 5 runs: 100.982, 101.203, 101.425, 102.076, 102.530 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5ad7ee8fcc456628a04a823f107a5a3f1bf31f5f",
+          "message": "Let a runner chat work on an existing pull request's branch (#10317)\n\n* Test that a runner's shallow branch folder fetches and merges the remote's main (#10313)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHGMWZMB21KBGKW1SAHSY0F\nPurlis-Persona: steward\n\n* Tell a runner a branch's base, and fetch and name the remote's main in a clone cut to its tips (#10313)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHGMWZMB21KBGKW1SAHSY0F\nPurlis-Persona: steward\n\n* A dispatch can stand its task on a branch the remote already has, on a pool too (#10313)\n\n`--in worktree@<branch>` fetches the branch, makes or moves forward the clone's own, and gives the task a folder on it. A branch that is the default, is checked out elsewhere or holds commits its remote lacks is refused. A Docker pool test merges the forge's new main on such a branch and pushes it over nothing.\n\nThe base sent with a branch folder is protocol 1.125: 1.124 is held for the phone's work.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAHGMWZMB21KBGKW1SAHSY0F\nPurlis-Persona: steward\n\n* Test that a task on an existing branch ends as any other and never takes the branch with it (#10313)\n\nThe record says the branch was there before the task. Nothing reads it yet: these tests fail until it is.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHGMWZMB21KBGKW1SAHSY0F\nPurlis-Persona: steward\n\n* A task on an existing branch ends as any other, and purlis never merges or deletes that branch (#10313)\n\nIts folder is tidied and discarded, and the branch stays. A start taken back leaves no copy of the branch behind. A runner whose earlier task is still on the branch says so, and a branch the remote lacks is no longer called a network failure.\n\nThe test that a failed start keeps a branch the clone had is corrected and still fails; its fix is next.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHGMWZMB21KBGKW1SAHSY0F\nPurlis-Persona: steward\n\n* A cut taken back leaves a branch the clone already had (#10313)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAHGMWZMB21KBGKW1SAHSY0F\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T06:59:38Z",
+          "tree_id": "e97b503366169dce80ab4024ea826f04593e4462",
+          "url": "https://github.com/purlis/purlis/commit/5ad7ee8fcc456628a04a823f107a5a3f1bf31f5f"
+        },
+        "date": 1798098475514,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.675187,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.667, 0.668, 0.675, 0.698, 0.711 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5674865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.435, 16.561, 16.567, 16.576, 16.645 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8757745,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.500, 101.633, 101.876, 102.276, 102.318 ms"
           }
         ]
       }
