@@ -313,6 +313,10 @@ impl Pasted {
     pub(super) fn is_empty(&self) -> bool {
         self.0.expose_secret().is_empty()
     }
+
+    pub(super) fn secret(&self) -> &SecretString {
+        &self.0
+    }
 }
 
 impl std::fmt::Debug for Pasted {

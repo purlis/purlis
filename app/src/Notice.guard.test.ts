@@ -906,6 +906,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "what the phones' route does now (#9759), or why it listens on nothing, a polite line " +
       "under the switch and beside the network and port that change it",
   },
+  "settings/HostForge.tsx": {
+    count: 2,
+    why:
+      "a machine's forge tokens (#10267): why the machine could not be asked, beside Check tokens " +
+      "again; and why a pasted token was not taken, inside its dialog",
+  },
   "settings/PoolChooseProfiles.tsx": {
     count: 1,
     why:

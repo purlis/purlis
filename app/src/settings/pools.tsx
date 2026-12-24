@@ -65,6 +65,7 @@ import { Switch } from "../ui/choice/Switch";
 import { PoolLimits, ReplaceRunner } from "./PoolLimits";
 import { WhoCanSignIn } from "../poolsetup/WhoCanSignIn";
 import { PoolProfiles } from "./PoolProfiles";
+import { HostForge } from "./HostForge";
 import {
   PoolDetail,
   PoolGroup,
@@ -150,10 +151,6 @@ const CLUSTER_REMOVE_SAYS =
 /** What Remove does to a machine that runs chats without Docker (#10266). */
 const NATIVE_REMOVE_SAYS =
   "Removing the pool stops purlis on the machine, and every chat running there. Files chats left there stay. There is no undo.";
-
-/** Why such a pool has no profiles to sign in: nothing of this machine's is sent there. */
-const NATIVE_PROFILES_SAID =
-  "Chats here use the sign-ins the machine already has. purlis sends none of yours there.";
 
 /** What the group says while this machine keeps no pool: what a pool is. */
 const NO_POOL_YET =
@@ -1545,11 +1542,14 @@ function ClusterPoolEntry({
   );
 }
 
-/** **A machine that runs chats without Docker** (#10266): where it is, whether it answers, and
- *  Remove. Nothing of this machine's is signed in there, and Profiles says so. */
+/** **A machine that runs chats without Docker** (#10266): where it is, whether it answers, the forge
+ *  tokens it holds (#10267), its profiles, signed in there as a Docker pool's are, and Remove. */
 function NativeHostEntry({
   pool,
+  plane,
   link,
+  asked,
+  profiles,
   removing,
   tab,
   onTab,
@@ -1557,7 +1557,12 @@ function NativeHostEntry({
   notHeld,
 }: {
   pool: NativeHostRow;
+  plane: string | undefined;
   link: PoolLink | "asking" | undefined;
+  /** Its profiles as it last answered. */
+  asked: ProfilesAsked | undefined;
+  /** Its profiles (#10267), as a Docker pool's are drawn. */
+  profiles: ReactNode;
   removing: boolean;
   tab: PoolTabId;
   onTab: (tab: PoolTabId) => void;
@@ -1566,13 +1571,17 @@ function NativeHostEntry({
   /** The marks of projects whose chats run on it. */
   notHeld: ReactNode;
 }) {
+  const out = signedOut(asked);
+  const [landing, land] = useState<PoolTabId>();
   return (
     <PoolDetail
       name={pool.name}
       where={`Linux machine without Docker, ${pool.route}`}
-      tabs={tabsOf(0)}
+      tabs={tabsOf(out.length)}
       tab={tab}
       onTab={onTab}
+      landing={landing}
+      onLanded={() => land(undefined)}
       standing={
         <>
           <KeyChangedNotice name={pool.name} link={link} removing={removing} onRemove={onAsk} />
@@ -1583,19 +1592,32 @@ function NativeHostEntry({
     >
       {(id) =>
         id === "settings" ? (
-          <PoolRemoveRow says={NATIVE_REMOVE_SAYS}>
-            <RemoveButton name={pool.name} removing={removing} onAsk={onAsk} />
-          </PoolRemoveRow>
+          <>
+            <HostForge key={plane} pool={pool.name} plane={plane} />
+            <PoolRemoveRow says={NATIVE_REMOVE_SAYS}>
+              <RemoveButton name={pool.name} removing={removing} onAsk={onAsk} />
+            </PoolRemoveRow>
+          </>
         ) : id === "profiles" ? (
-          <p className="ui-setting-help ui-text-secondary">{NATIVE_PROFILES_SAID}</p>
+          profiles
         ) : (
-          <Facts aria-label={`About pool ${pool.name}`}>
-            <Fact label="Link">{linkSaid(link)}</Fact>
-            <Fact label="Machine">{pool.route}</Fact>
-            <Fact label="Its key">
-              <code>{pool.fingerprint}</code>
-            </Fact>
-          </Facts>
+          <>
+            <SignedOutNotice
+              pool={pool.name}
+              names={out}
+              onShow={() => {
+                land("profiles");
+                onTab("profiles");
+              }}
+            />
+            <Facts aria-label={`About pool ${pool.name}`}>
+              <Fact label="Link">{linkSaid(link)}</Fact>
+              <Fact label="Machine">{pool.route}</Fact>
+              <Fact label="Its key">
+                <code>{pool.fingerprint}</code>
+              </Fact>
+            </Facts>
+          </>
         )
       }
     </PoolDetail>
@@ -1708,7 +1730,11 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
     }, [linksAsked]);
     // Each pool's profiles too, whichever tab is shown: its line says a sign-in is needed. A
     // cluster pool's are asked only once it is marked as the person's own (#3819).
-    const profilesOf = [...names, ...clusters.filter((one) => one.owned).map((one) => one.name)];
+    const profilesOf = [
+      ...names,
+      ...clusters.filter((one) => one.owned).map((one) => one.name),
+      ...natives.map((one) => one.name),
+    ];
     const profilesAsked = profilesOf.join("\u0000");
     useEffect(() => {
       for (const name of profilesAsked === "" ? [] : profilesAsked.split("\u0000")) {
@@ -1783,6 +1809,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                         name={pool.name}
                         state={stateOf({
                           link: now.links[pool.name],
+                          profiles: now.answered[pool.name],
                           work: runnerWorkOf(now, pool.name),
                           removing: now.removing === pool.name,
                         })}
@@ -1819,7 +1846,10 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                   <NativeHostEntry
                     key={native.name}
                     pool={native}
+                    plane={plane}
                     link={now.links[native.name]}
+                    asked={now.answered[native.name]}
+                    profiles={<PoolProfiles pool={native.name} plane={plane} />}
                     removing={now.removing === native.name}
                     tab={tab}
                     onTab={setTab}

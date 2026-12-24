@@ -22,7 +22,8 @@
 //! the bridge's only acts that are not a pipe.
 //!
 //! `purlis bridge --pair --or-again` pairs a native SSH host (#10266): a machine the person keeps,
-//! so its own desktop may pair it again.
+//! so its own desktop may pair it again. `purlis bridge --forge-credential` keeps, says or forgets
+//! the forge credential the person gave that machine for a project (#10267).
 
 use std::io::{BufRead, Read, Write};
 use std::time::{Duration, Instant};
@@ -53,6 +54,9 @@ pub enum Asked {
     MintCheck { app: String },
     /// Remove the drained versions installed beside this one (#6688).
     Prune,
+    /// Keep, say or forget this host's own forge credentials, as the desktop asks on standard
+    /// input (#10267). Prints no token.
+    ForgeCredential,
 }
 
 pub fn run(asked: Asked) -> Result<u8, String> {
@@ -134,6 +138,17 @@ pub fn run(asked: Asked) -> Result<u8, String> {
         } else {
             purlis_core::forge::mintport::tell(&config, told)?;
         }
+        return Ok(0);
+    }
+    if let Asked::ForgeCredential = &asked {
+        let said = purlis_core::forge::hostroute::credential::asked_on(
+            &config,
+            &mut std::io::stdin().lock(),
+        )?;
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "{said}")
+            .and_then(|()| out.flush())
+            .map_err(|why| format!("what this host holds could not be written: {why}"))?;
         return Ok(0);
     }
     if let Asked::MintCheck { app } = &asked {

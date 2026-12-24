@@ -112,7 +112,7 @@ impl std::fmt::Debug for ForgeToken {
 
 impl ForgeToken {
     /// The token, as the core holds it: the `String` it came in is wiped there.
-    fn pasted(mut self) -> Pasted {
+    pub(crate) fn pasted(mut self) -> Pasted {
         Pasted::new(std::mem::take(&mut self.0))
     }
 }

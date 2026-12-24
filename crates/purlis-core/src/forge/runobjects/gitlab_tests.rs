@@ -8,12 +8,12 @@
 //! an object of another project.
 
 use super::*;
-use purlis_core::enforcement::Mode;
-use purlis_core::forge::mergestance::PolicyMergeStance;
-use purlis_core::forge::proxy::{
+use crate::enforcement::Mode;
+use crate::forge::mergestance::PolicyMergeStance;
+use crate::forge::proxy::{
     ForgeProxy, ForgeRepoId, Inbound, Kind, Outcome, Refusal, RequestHead, RetryRef, TokenKind,
 };
-use purlis_core::secrets::keyring::Secret;
+use crate::secrets::keyring::Secret;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The chat's one recorded project.
@@ -673,11 +673,7 @@ fn a_gitlab_milestone_is_placed_only_where_its_project_id_is_the_recorded_projec
 struct MilestoneOfMine(Mutex<Vec<String>>);
 
 impl Transport for MilestoneOfMine {
-    fn send(
-        &self,
-        _: &Forge,
-        call: &Call,
-    ) -> Result<Reply, purlis_core::forge::transport::NoAnswer> {
+    fn send(&self, _: &Forge, call: &Call) -> Result<Reply, crate::forge::transport::NoAnswer> {
         self.0.lock().unwrap().push(call.path().to_owned());
         Ok(Reply::of(
             0,
@@ -1178,11 +1174,7 @@ fn a_gitlab_jobs_or_pipelines_commit_is_read_with_its_ref_and_is_none_where_unsa
 struct Answering(&'static str, Mutex<Vec<String>>);
 
 impl Transport for Answering {
-    fn send(
-        &self,
-        _: &Forge,
-        call: &Call,
-    ) -> Result<Reply, purlis_core::forge::transport::NoAnswer> {
+    fn send(&self, _: &Forge, call: &Call) -> Result<Reply, crate::forge::transport::NoAnswer> {
         self.1.lock().unwrap().push(call.path().to_owned());
         Ok(Reply::of(0, self.0.to_owned(), String::new()))
     }

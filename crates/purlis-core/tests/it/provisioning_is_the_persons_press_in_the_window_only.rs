@@ -171,6 +171,9 @@ const ALLOWED_IN_CORE: &[&str] = &[
     "src/forge/accounts/workflow.rs",
     "src/forge/confirmed.rs",
     "src/forge/device.rs",
+    // A native SSH host's own route (#10267): it enrols a run with the credential the person gave
+    // the host by a press in their window, and with the repo ids their desktop read then.
+    "src/forge/hostroute/route.rs",
     "src/forge/gitcredential/vouch.rs",
     "src/forge/provision.rs",
     // Re-exports `pin_with_owner` from its own module.
@@ -204,6 +207,8 @@ const ALLOWED_IN_APP: &[&str] = &[
     // Held acts: the app reads and writes the forge as the person only for their press of an ask,
     // and a CI-file push's base is fetched for the ask the chat's push raised.
     "forgewiring.rs",
+    // The person's press on Settings › Pools that gives a native SSH host a token (#10267).
+    "hostforge.rs",
     // Lists the window's commands, `vouch_clone` among them, for the handler.
     "ipc_commands.rs",
     "onelogin.rs",

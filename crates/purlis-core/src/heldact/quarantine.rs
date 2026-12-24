@@ -686,6 +686,21 @@ impl Quarantine {
         (tips, cut)
     }
 
+    /// The tips the forge advertises now, as `from` lists them: what a push does not publish. None
+    /// where it did not answer, so what is read of the push is then more, never less.
+    pub(super) fn advertised_by(&self, from: &dyn BaseObjects) -> Vec<String> {
+        self.advertised_tips(from)
+            .0
+            .iter()
+            .map(|tip| tip.as_str().to_owned())
+            .collect()
+    }
+
+    /// The repository's folder.
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// The pushed tip is no object of the pack: it is taken only if it is in this repo's own
     /// advertised history.
     fn take_in_from_refs(

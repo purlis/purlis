@@ -310,7 +310,7 @@ impl World {
     }
 
     /// [`Self::new`]'s repos, the proxy asking `objects` which repo a GraphQL node id is in, as
-    /// the app asks the forge (`forgeroute/objects.rs`): a `node(id:)` is carried only for an id
+    /// the app asks the forge (`forge/runobjects.rs`): a `node(id:)` is carried only for an id
     /// placed in one of the chat's repos.
     #[allow(dead_code)]
     pub fn with_objects(objects: Box<dyn ObjectRepo>) -> Self {
@@ -323,6 +323,43 @@ impl World {
             None,
             None,
         )
+    }
+
+    /// A native SSH host's own route (#10267): what is held is the desktop's to ask, and the forge
+    /// lists `branches`, none of them the chat's. The test gives its wiring the desk.
+    #[allow(dead_code)]
+    pub fn on_a_native_host(branches: &[&str]) -> Self {
+        use purlis_core::forge::hostroute::desk::AsksOnTheDesktop;
+        let world = Self::build_with(
+            ForgeProxy::new(Box::new(Creds), Box::new(NoObjects))
+                .with_held(Box::new(AsksOnTheDesktop))
+                .with_branch_ask(Box::new(AsksOnTheDesktop))
+                .with_tips(Arc::new(|_, _, _| None)),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            None,
+            None,
+            None,
+            None,
+        );
+        world.proxy.note_advertised(
+            &world.chat,
+            "github.com",
+            "acme/app",
+            branches.iter().map(|branch| (*branch).to_owned()).collect(),
+        );
+        world
+    }
+
+    /// [`Self::asking_in`], where the forge's branches were not read over this route yet: a
+    /// desktop's, for a chat whose git reads them from its own host (#10267).
+    #[allow(dead_code)]
+    pub fn asking_unread(config: std::path::PathBuf, project: std::path::PathBuf) -> Self {
+        let world = Self::asking_in(config, project);
+        world
+            .proxy
+            .note_advertised(&world.chat, "github.com", "acme/app", vec![]);
+        world
     }
 
     /// [`Self::with_objects`], the acts that are held handed to `held`, which asks the person, as
@@ -529,6 +566,7 @@ impl World {
             observe: None,
             handoff: purlis_core::sandbox::egress::handoff::Secret::random().unwrap(),
             push: Arc::new(purlis_core::forge::proxy::listener::ForwardAll),
+            desk: None,
         };
         Self {
             proxy,

@@ -459,6 +459,10 @@ pub const PHONES_FILE: &str = "phones.json";
 /// 0136 §8).
 pub const ROUTE_FILE: &str = "route.json";
 
+/// The folder a native SSH host keeps the forge credentials the person gave it in, inside [`dir`]
+/// (`crate::forge::hostroute::credential`, #10267).
+pub const FORGE_HOST_DIR: &str = "forge-host";
+
 /// The runners this desktop pinned, inside [`dir`] (`crate::runners`, ADR 0078 §8), and the
 /// lock its one read-modify-write takes.
 pub const RUNNERS_FILE: &str = "runners.json";

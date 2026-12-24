@@ -2063,6 +2063,21 @@ fn a_chat_cannot_read_or_write_the_phone_records_or_the_route_setting() {
     }
 }
 
+/// A native SSH host's forge credentials (#10267) are the host's alone to use: a chat neither
+/// reads, writes nor replaces the folder that holds them, under every name the config home has.
+#[test]
+fn a_chat_cannot_read_or_write_the_forge_credentials_of_its_native_host() {
+    for os in [Os::Linux, Os::MacOs] {
+        let (_plane, denied) = denied_with(None, os);
+        let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
+        for config in ["purlis", "charter"] {
+            let folder = std::path::PathBuf::from(format!("/nonexistent-home/op/.config/{config}"))
+                .join(crate::machine::FORGE_HOST_DIR);
+            assert!(held.contains(&folder), "{os:?}: {}", folder.display());
+        }
+    }
+}
+
 /// A pool's code settings (D3, R-015) are the person's alone to set: a chat neither reads,
 /// writes nor replaces `pool-code.json`, under every name the config home has. The file is denied
 /// reading and writing, and the folder that holds it is denied writing, so no rename over it
@@ -2107,6 +2122,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             // The phones paired with this machine (#9758).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/phones.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/route.json"),
+            // The forge credentials a native SSH host holds (#10267).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-host"),
             // The runners this desktop pinned (#2525).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners.json"),
             // The kept answers about pools (#3409), and their lock.
@@ -2133,6 +2150,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/peers.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/phones.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/route.json"),
+            // The forge credentials a native SSH host holds (#10267).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-host"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners.json"),
             // The kept answers about pools (#3409), and their lock.
             std::path::PathBuf::from(

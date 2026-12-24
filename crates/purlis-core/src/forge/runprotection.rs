@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **Whether the forge's own rules protect a branch**, for one run's proxy (the core's
-//! [`ForgeRules`](purlis_core::forge::proxy::ForgeRules) seam, #9296).
+//! [`ForgeRules`](crate::forge::proxy::ForgeRules) seam, #9296).
 //!
 //! purlis's own list (`AllowedRepo::protects`: the default branch, the built-in names and the
 //! project's `[risk] protected_branches`) does not hold the rules the person set on the forge. A
@@ -10,7 +10,7 @@
 //! so before a push makes or moves a branch the route asks the forge:
 //!
 //! - **With this run's own credential**, for a recorded repo of the run, through
-//!   [`Requests::forge_protects_branch`](purlis_core::forge::backend::Requests::forge_protects_branch):
+//!   [`Requests::forge_protects_branch`](crate::forge::backend::Requests::forge_protects_branch):
 //!   GitHub's rules for the branch and its classic protection, GitLab's protected branch rules.
 //! - **Fail closed.** A repo the run has no record of, a forge that could not be asked and an
 //!   answer that cannot be read are an `Err`, and the core refuses the push.
@@ -30,8 +30,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use purlis_core::forge::backend::BranchRules;
-use purlis_core::forge::proxy::{AllowedRepo, ChatId, CredentialRequest};
+use crate::forge::backend::BranchRules;
+use crate::forge::proxy::{AllowedRepo, ChatId, CredentialRequest};
 
 /// How long an answer of the forge is kept.
 pub const KEPT_FOR: Duration = Duration::from_secs(60);
@@ -140,7 +140,7 @@ impl RunProtection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use purlis_core::forge::proxy::Kind;
+    use crate::forge::proxy::Kind;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Answers {

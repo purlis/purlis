@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use purlis_core::forge::proxy::Kind;
+use crate::forge::proxy::Kind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Answers {
@@ -73,7 +73,7 @@ impl NodeRepos for Answers {
 fn run(lookup: Arc<dyn NodeRepos>) -> RunObjects {
     let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/Widgets", "main")
         .unwrap()
-        .with_forge_id(purlis_core::forge::proxy::ForgeRepoId::for_a_test(7));
+        .with_forge_id(crate::forge::proxy::ForgeRepoId::for_a_test(7));
     RunObjects::new(ChatId::new("run-1"), vec![repo], lookup)
 }
 
@@ -262,10 +262,10 @@ fn the_forges_answer_is_read_as_the_node_it_names_and_nothing_else_names_one() {
 
 // ---- through the proxy: what `gh pr merge` sends, with this resolver where the forge is ----
 
-use purlis_core::enforcement::Mode;
-use purlis_core::forge::mergestance::PolicyMergeStance;
-use purlis_core::forge::proxy::{ForgeProxy, Inbound, Outcome, Refusal, RequestHead, TokenKind};
-use purlis_core::secrets::keyring::Secret;
+use crate::enforcement::Mode;
+use crate::forge::mergestance::PolicyMergeStance;
+use crate::forge::proxy::{ForgeProxy, Inbound, Outcome, Refusal, RequestHead, TokenKind};
+use crate::secrets::keyring::Secret;
 
 struct Person;
 impl CredentialSource for Person {
@@ -673,7 +673,7 @@ fn a_lookup_that_cannot_read_a_head_makes_the_head_unknown() {
 /// test double for either.
 mod through_the_policy {
     use super::*;
-    use purlis_core::forge::proxy::{ChatPolicy, Decision, Refusal, RequestHead};
+    use crate::forge::proxy::{ChatPolicy, Decision, Refusal, RequestHead};
 
     const TIP: &str = "1111111111111111111111111111111111111111";
 
@@ -726,19 +726,18 @@ mod through_the_policy {
     ) -> Decision {
         let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/Widgets", "main")
             .unwrap()
-            .with_forge_id(purlis_core::forge::proxy::ForgeRepoId::for_a_test(7));
+            .with_forge_id(crate::forge::proxy::ForgeRepoId::for_a_test(7));
         let objects = RunObjects::new(
             ChatId::new("run-1"),
             vec![repo.clone()],
             Arc::new(Heads(heads)),
         );
-        let tips: purlis_core::forge::proxy::TipSource =
-            Arc::new(move |_host, _repo_id, branch| {
-                (branch == "fix").then(|| purlis_core::forge::createdbranches::OwnedTip {
-                    tip: TIP.to_owned(),
-                    fast_forward_only: by_allow,
-                })
-            });
+        let tips: crate::forge::proxy::TipSource = Arc::new(move |_host, _repo_id, branch| {
+            (branch == "fix").then(|| crate::forge::createdbranches::OwnedTip {
+                tip: TIP.to_owned(),
+                fast_forward_only: by_allow,
+            })
+        });
         let policy = ChatPolicy::new(vec![repo]).with_tips(tips);
         let head = RequestHead::new(
             "PUT",
@@ -1021,8 +1020,7 @@ fn a_shared_credential_source_hears_of_a_refused_credential_as_the_one_it_shares
 /// hand, and this holds the copy to the source. A query changed here and not there fails.
 #[test]
 fn j1s_fake_objects_sends_the_queries_this_lookup_sends() {
-    let route = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates/purlis-core/tests/support/gh_route.rs");
+    let route = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/gh_route.rs");
     let source = std::fs::read_to_string(&route).expect("gh_route.rs is read");
     // As the compiler reads its literals: a `\` at a line's end drops the line break and the
     // next line's indent, and a `format!` writes `{{` as `{`. Whitespace is then one space.

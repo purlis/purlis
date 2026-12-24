@@ -78,16 +78,16 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use purlis_core::forge::accounts::over_https;
-use purlis_core::forge::http::TokenSource;
-use purlis_core::forge::proxy::{
+use crate::forge::accounts::over_https;
+use crate::forge::http::TokenSource;
+use crate::forge::proxy::{
     AllowedRepo, ChatId, CiObject, CiRef, Credential, CredentialError, CredentialRefused,
     CredentialRequest, CredentialSource, Node, ObjectRepo, PullHead, PullRef, Unanswered,
 };
-use purlis_core::forge::transport::{Call, Field, Reply, Transport};
-use purlis_core::forge::{Failure, Forge, ForgeError, Kind as ForgeKind};
-use purlis_core::forgewire::SecretString;
+use crate::forge::transport::{Call, Field, Reply, Transport};
+use crate::forge::{Failure, Forge, ForgeError, Kind as ForgeKind};
+use crate::forgewire::SecretString;
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 
 /// The most ids one run remembers. A run names a handful; the bound is for one that names
 /// thousands.
@@ -295,8 +295,8 @@ impl ForgeLookup {
     fn send(&self, request: &CredentialRequest, call: &Call) -> Result<(Reply, ForgeKind), String> {
         let forge = Forge {
             kind: match request.kind {
-                purlis_core::forge::proxy::Kind::GitHub => ForgeKind::GitHub,
-                purlis_core::forge::proxy::Kind::GitLab => ForgeKind::GitLab,
+                crate::forge::proxy::Kind::GitHub => ForgeKind::GitHub,
+                crate::forge::proxy::Kind::GitLab => ForgeKind::GitLab,
             },
             host: api_host(&request.host, request.port),
         };
@@ -369,16 +369,16 @@ impl ForgeLookup {
 
 /// **Whether the forge's rules protect a branch** (#9296), read with the run's credential through
 /// the forge seam's own read, so the route and the contract suite ask the same calls.
-impl super::protection::ProtectionReads for ForgeLookup {
+impl super::runprotection::ProtectionReads for ForgeLookup {
     fn protects(
         &self,
         request: &CredentialRequest,
         branch: &str,
-    ) -> Result<purlis_core::forge::backend::BranchRules, String> {
+    ) -> Result<crate::forge::backend::BranchRules, String> {
         let forge = Forge {
             kind: match request.kind {
-                purlis_core::forge::proxy::Kind::GitHub => ForgeKind::GitHub,
-                purlis_core::forge::proxy::Kind::GitLab => ForgeKind::GitLab,
+                crate::forge::proxy::Kind::GitHub => ForgeKind::GitHub,
+                crate::forge::proxy::Kind::GitLab => ForgeKind::GitLab,
             },
             host: api_host(&request.host, request.port),
         };
@@ -390,7 +390,7 @@ impl super::protection::ProtectionReads for ForgeLookup {
         forge
             .backend_over(transport)
             .forge_protects_branch(
-                &purlis_core::forge::Caller::chat(request.chat.as_str()),
+                &crate::forge::Caller::chat(request.chat.as_str()),
                 &request.repo,
                 branch,
             )
@@ -408,7 +408,7 @@ fn number_in(answer: &str) -> Result<Option<u64>, String> {
 
 impl NodeRepos for ForgeLookup {
     fn repo_of_node(&self, request: &CredentialRequest, id: &str) -> Result<Option<Node>, String> {
-        if request.kind == purlis_core::forge::proxy::Kind::GitLab {
+        if request.kind == crate::forge::proxy::Kind::GitLab {
             return self.gitlab_node(request, id);
         }
         node_in(&self.ask(request, QUERY, vec![Field::text("id", id)])?)
@@ -427,7 +427,7 @@ impl NodeRepos for ForgeLookup {
         request: &CredentialRequest,
         pull: PullRef<'_>,
     ) -> Result<Option<PullHead>, String> {
-        if request.kind == purlis_core::forge::proxy::Kind::GitLab {
+        if request.kind == crate::forge::proxy::Kind::GitLab {
             let PullRef::Number { repo, number } = pull else {
                 return Ok(None);
             };
@@ -472,7 +472,7 @@ impl NodeRepos for ForgeLookup {
         repo: &str,
         branch: &str,
     ) -> Result<Option<String>, String> {
-        if request.kind == purlis_core::forge::proxy::Kind::GitLab {
+        if request.kind == crate::forge::proxy::Kind::GitLab {
             let path = format!(
                 "projects/{}/repository/branches/{}",
                 quote(repo),
@@ -503,7 +503,7 @@ impl NodeRepos for ForgeLookup {
         request: &CredentialRequest,
         object: CiObject,
     ) -> Result<Option<CiRef>, String> {
-        if request.kind != purlis_core::forge::proxy::Kind::GitLab {
+        if request.kind != crate::forge::proxy::Kind::GitLab {
             return Ok(None);
         }
         let project = gitlab_path_in(&request.repo)?;
@@ -834,15 +834,15 @@ impl RunObjects {
     /// the chat to ask again (#8685).
     fn repo_answer(
         &self,
-        kind: purlis_core::forge::proxy::Kind,
+        kind: crate::forge::proxy::Kind,
         host: &str,
         port: u16,
         node_id: &str,
     ) -> Result<Option<Node>, Unanswered> {
         let gitlab = gitlab_object(node_id);
         let placed = match kind {
-            purlis_core::forge::proxy::Kind::GitHub => is_node_id(node_id),
-            purlis_core::forge::proxy::Kind::GitLab => gitlab.is_some(),
+            crate::forge::proxy::Kind::GitHub => is_node_id(node_id),
+            crate::forge::proxy::Kind::GitLab => gitlab.is_some(),
         };
         if !placed {
             return Ok(None);
@@ -884,7 +884,7 @@ impl RunObjects {
     /// said yes, is [`Unanswered`].
     fn milestone_answer(
         &self,
-        kind: purlis_core::forge::proxy::Kind,
+        kind: crate::forge::proxy::Kind,
         host: &str,
         port: u16,
         node_id: &str,
@@ -907,7 +907,7 @@ impl RunObjects {
     /// The credential's terms for a recorded repo of this run on `host:port`, if it has one.
     fn request_on(
         &self,
-        kind: purlis_core::forge::proxy::Kind,
+        kind: crate::forge::proxy::Kind,
         host: &str,
         port: u16,
     ) -> Option<CredentialRequest> {
@@ -930,14 +930,14 @@ impl RunObjects {
 
 /// Whether `repo` is a recorded repo of `kind` on `host:port`: the host case-folded, the port
 /// exact, as the core reads a request's forge.
-fn on(repo: &AllowedRepo, kind: purlis_core::forge::proxy::Kind, host: &str, port: u16) -> bool {
+fn on(repo: &AllowedRepo, kind: crate::forge::proxy::Kind, host: &str, port: u16) -> bool {
     repo.kind() == kind && repo.host().eq_ignore_ascii_case(host) && repo.port() == port
 }
 
 impl ObjectRepo for RunObjects {
     fn pull_of(
         &self,
-        kind: purlis_core::forge::proxy::Kind,
+        kind: crate::forge::proxy::Kind,
         host: &str,
         port: u16,
         node_id: &str,
@@ -961,7 +961,7 @@ impl ObjectRepo for RunObjects {
 
     fn repo_of(
         &self,
-        kind: purlis_core::forge::proxy::Kind,
+        kind: crate::forge::proxy::Kind,
         host: &str,
         port: u16,
         node_id: &str,
@@ -971,7 +971,7 @@ impl ObjectRepo for RunObjects {
 
     fn pull_head(
         &self,
-        kind: purlis_core::forge::proxy::Kind,
+        kind: crate::forge::proxy::Kind,
         host: &str,
         port: u16,
         pull: PullRef<'_>,
@@ -985,7 +985,7 @@ impl ObjectRepo for RunObjects {
 
     fn branch_tip(
         &self,
-        kind: purlis_core::forge::proxy::Kind,
+        kind: crate::forge::proxy::Kind,
         host: &str,
         port: u16,
         repo: &str,
@@ -1000,7 +1000,7 @@ impl ObjectRepo for RunObjects {
 
     fn ci_ref(
         &self,
-        kind: purlis_core::forge::proxy::Kind,
+        kind: crate::forge::proxy::Kind,
         host: &str,
         port: u16,
         repo: &str,
