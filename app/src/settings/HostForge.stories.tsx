@@ -149,7 +149,9 @@ export const TokenRefused: Story = {
 
 const askedToRevoke: NonNullable<Story["play"]> = async ({ canvas, userEvent }) => {
   await userEvent.click(await canvas.findByRole("button", { name: "Revoke token: github.com" }));
-  const asked = await screen.findByRole("alertdialog", { name: "Revoke the token for github.com?" });
+  const asked = await screen.findByRole("alertdialog", {
+    name: "Revoke the token for github.com?",
+  });
   await waitFor(() =>
     expect(within(asked).getByRole("button", { name: "Revoke token" })).toBeEnabled(),
   );

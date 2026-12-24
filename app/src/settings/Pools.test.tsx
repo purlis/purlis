@@ -1606,7 +1606,9 @@ describe("A machine that runs chats without Docker (#10266)", () => {
     profileAnswers = [[a_profile("work", "signed-out")]];
     const group = await poolsPage();
     const detail = await within(group).findByRole("region", { name: "box" });
-    await userEvent.click(await within(detail).findByRole("tab", { name: /^Profiles.*1/ }));
+    const tab = within(detail).getByRole("tab", { name: "Profiles" });
+    await waitFor(() => expect(tab).toHaveAccessibleDescription("1 signed out"));
+    await userEvent.click(tab);
     const profiles = await within(detail).findByRole("grid", { name: "Profiles on pool box" });
     expect(
       within(profiles).getByRole("button", { name: "Sign in: work on pool box" }),

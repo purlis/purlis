@@ -68,17 +68,22 @@ export function HostForge({ pool, plane }: { pool: string; plane: string | undef
   // Only the last ask's answer is drawn.
   const turn = useRef(0);
 
-  const ask = useCallback(async () => {
+  // The state is set in the read's callback, which `react-hooks/set-state-in-effect` asks of an
+  // effect (`Extensions.tsx` says the same). The first ask is drawn as asking already: the group is
+  // keyed by its project.
+  const ask = useCallback(() => {
     if (plane === undefined) return;
     turn.current += 1;
     const mine = turn.current;
-    setHeld("asking");
-    const said = await readHostForge(pool, plane);
-    if (mine === turn.current) setHeld(said);
+    void readHostForge(pool, plane).then((said) => {
+      if (mine === turn.current) setHeld(said);
+    });
   }, [pool, plane]);
-  useEffect(() => {
-    void ask();
-  }, [ask]);
+  useEffect(() => ask(), [ask]);
+  const askAgain = () => {
+    setHeld("asking");
+    ask();
+  };
 
   const revoke = async (row: HostForgeRow) => {
     if (plane === undefined) return;
@@ -121,7 +126,7 @@ export function HostForge({ pool, plane }: { pool: string; plane: string | undef
           <p className="ui-setting-help ui-text-secondary" role="alert">
             {held.trouble}
           </p>
-          <Button size="sm" onPress={() => void ask()}>
+          <Button size="sm" onPress={askAgain}>
             Check tokens again
           </Button>
         </>

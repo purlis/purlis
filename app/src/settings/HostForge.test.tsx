@@ -4,7 +4,7 @@
 /** **The forge tokens a machine without Docker holds** (#10267), the core faked at its command
  *  boundary. */
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import type { HostForgeRow } from "../bindings";
@@ -35,11 +35,11 @@ function core(answers: Record<string, () => unknown>) {
 }
 
 const refuses = (why: string) => () => {
-  // eslint-disable-next-line @typescript-eslint/only-throw-error -- as the core's refusal arrives
   throw why;
 };
 
 afterEach(() => {
+  cleanup();
   clearMocks();
   forgetPools();
 });
@@ -47,7 +47,9 @@ afterEach(() => {
 /** Presses Revoke… on github.com's line, and agrees. */
 async function revoke() {
   await userEvent.click(await screen.findByRole("button", { name: "Revoke token: github.com" }));
-  const asked = await screen.findByRole("alertdialog", { name: "Revoke the token for github.com?" });
+  const asked = await screen.findByRole("alertdialog", {
+    name: "Revoke the token for github.com?",
+  });
   const yes = within(asked).getByRole("button", { name: "Revoke token" });
   await waitFor(() => expect(yes).toBeEnabled());
   return { asked, agree: () => userEvent.click(yes) };
