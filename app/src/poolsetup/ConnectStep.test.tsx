@@ -1,13 +1,14 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PoolSetupShown, PoolSetupStep } from "../bindings";
 import { ConnectStep, overOf, routeOf, tcpRouteOf, verdictsOf } from "./ConnectStep";
 import { NOTHING_CHOSEN } from "./PoolStep";
+import { selectNamed } from "../ui/select/select.testkit";
 
 const FINGERPRINT = "SHA256:dmeCC9oOb+c7VYVBSUAdgQchZHZQyXKWgKnGQxfh2rA";
 const CA =
@@ -944,7 +945,10 @@ describe("ConnectStep", () => {
   });
 
   it("keeps the TLS files once all are named, the key from a vault by its names alone", async () => {
-    const calls = core({ pool_setup_tls_files: () => shown(step({})) });
+    const calls = core({
+      pool_setup_tls_files: () => shown(step({})),
+      vault_entries: () => [{ vault: "docker-box", keys: ["TLS_KEY"] }],
+    });
     draw(step({ machine: tlsMachine(), cause: "plain-tcp", state: "attention" }));
     // A tcp:// machine without its files is plain TCP, refused, until TLS is chosen.
     await userEvent.click(await screen.findByRole("button", { name: "Use TLS instead" }));
@@ -954,8 +958,17 @@ describe("ConnectStep", () => {
     );
     await userEvent.type(screen.getByRole("textbox", { name: "Certificate" }), "/home/me/cert.pem");
     await userEvent.click(screen.getByRole("radio", { name: /In a vault entry/ }));
-    await userEvent.type(screen.getByRole("textbox", { name: "Vault" }), "docker-box");
-    await userEvent.type(screen.getByRole("textbox", { name: "Key in the vault" }), "TLS_KEY");
+    // A pasted key is refused, pointing to the vault, and nothing of it is kept (#3186).
+    fireEvent.paste(selectNamed("Vault entry"), {
+      clipboardData: { getData: () => "stand-in-literal-3186" },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /names a vault entry and never holds a secret itself/,
+    );
+    expect(await screen.findByRole("button", { name: "Open vault…" })).toBeVisible();
+    await userEvent.click(selectNamed("Vault entry"));
+    await userEvent.click(await screen.findByRole("option", { name: "TLS_KEY" }));
+    expect(JSON.stringify(calls)).not.toContain("stand-in-literal-3186");
     await waitFor(() =>
       expect(calls).toContainEqual({
         cmd: "pool_setup_tls_files",

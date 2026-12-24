@@ -221,20 +221,27 @@ impl Files {
         }
         match &key {
             KeyFrom::File(path) if !path.is_absolute() => {
-                return Err(format!(
-                    "the client key is named as {}, which isn't an absolute path",
-                    path.display()
-                ));
+                return Err(
+                    crate::secrets::pasted(&[&path.to_string_lossy()]).unwrap_or_else(|| {
+                        format!(
+                            "the client key is named as {}, which isn't an absolute path",
+                            path.display()
+                        )
+                    }),
+                );
             }
             KeyFrom::Vault { plane, vault, key } => {
                 if !plane.is_absolute() {
                     return Err("the vault's project isn't named by an absolute path".to_owned());
                 }
                 if !a_name(vault) || !a_name(key) {
-                    return Err(format!(
-                        "{} isn't a vault entry purlis can read the client key from",
-                        crate::shown::short(&format!("{vault}/{key}"))
-                    ));
+                    // A key pasted here is never said back.
+                    return Err(crate::secrets::pasted(&[vault, key]).unwrap_or_else(|| {
+                        format!(
+                            "{} isn't a vault entry purlis can read the client key from",
+                            crate::shown::short(&format!("{vault}/{key}"))
+                        )
+                    }));
                 }
             }
             KeyFrom::File(_) => {}

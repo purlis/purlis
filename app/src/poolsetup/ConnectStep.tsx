@@ -31,6 +31,8 @@ import {
   Took,
   WaitingOn,
 } from "./parts";
+import { SecretField } from "../SecretField";
+import { SettingRow } from "../settings/components";
 import { WhoCanSignIn } from "./WhoCanSignIn";
 import { MergedFields, type Merged } from "./MergedFields";
 import { poolStateOf, type WithPoolState } from "./poolState";
@@ -473,6 +475,7 @@ type TlsTyped = {
  * CA, the client certificate and the key, a file or a vault entry. Each is kept as it is typed,
  * as the SSH machine is, and nothing is contacted until Connect to. */
 function TlsPick({
+  plane,
   step,
   contexts,
   busy,
@@ -481,6 +484,7 @@ function TlsPick({
   onFiles,
   onConnect,
 }: {
+  plane: PlaneId;
   step: PoolSetupStep;
   /** The contexts reached over TLS (#6268), each with its own files. */
   contexts: readonly PoolSetupDockerContext[];
@@ -633,14 +637,23 @@ function TlsPick({
               placeholder="~/.docker/key.pem"
             />
           ) : (
-            <div className="pool-setup-grid">
-              <TextField label="Vault" value={files.vault} onChange={(vault) => set({ vault })} />
-              <TextField
-                label="Key in the vault"
-                value={files.name}
-                onChange={(name) => set({ name })}
-              />
-            </div>
+            <SettingRow
+              label="Vault entry"
+              grouped
+              control={(ids) => (
+                <SecretField
+                  ids={ids}
+                  plane={plane}
+                  required
+                  picked={
+                    files.vault === "" || files.name === ""
+                      ? undefined
+                      : { vault: files.vault, key: files.name }
+                  }
+                  onPick={(to) => set({ vault: to?.vault ?? "", name: to?.key ?? "" })}
+                />
+              )}
+            />
           )}
         </Options>
       )}
@@ -1130,6 +1143,7 @@ export function ConnectStep({
       )}
       {!done && !finding && !meeting && !refused && over === "tls" && (
         <TlsPick
+          plane={plane}
           step={step}
           contexts={contexts.filter((one) => one.over === "tls")}
           busy={pressing !== undefined}

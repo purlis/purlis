@@ -876,6 +876,7 @@ macro_rules! app_commands {
                 extensions::extension_icon_themes,
                 extensions::extension_panels,
                 vaults::vault_list,
+                vaults::vault_entries,
                 vaults::vault_open,
                 vaults::vault_refresh,
                 vaults::vault_create,

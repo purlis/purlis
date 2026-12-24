@@ -47,7 +47,7 @@ use purlis_session_protocol::phones::{
     PhonePage, PhoneRead, PhoneReads, PhoneSummary, PhoneTaskEnded, QuietUntil, ReadForAPhone,
 };
 
-use crate::piecefiles::{ChangeMark, FileDiff, GitHunk};
+use crate::piecefiles::{ChangeMark, FileChange, FileDiff, GitHunk};
 use crate::planes::{Held, PlaneId, Planes};
 
 /// The most files of a branch's changes a phone is sent: a branch that changed more is too large.
@@ -631,14 +631,30 @@ fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
         Some(base) => forphone::masked_for_a_phone(&base)?,
         None => String::new(),
     };
+    changes_for_a_phone(base, status.changes, until, |path| {
+        let changed = crate::piecefiles::what_changed_of(held.root(), branch(), path).ok()?;
+        Some(changed.diff)
+    })
+}
+
+/// `changes` against `base`, already masked, each with what `diff_of` says changed in the file at
+/// its path, made by `until`: none where anything of them cannot be read or masked. The time is
+/// looked at inside each file too, as masking a long one takes a while.
+fn changes_for_a_phone(
+    base: String,
+    changes: Vec<FileChange>,
+    until: Instant,
+    diff_of: impl Fn(&str) -> Option<FileDiff>,
+) -> Option<PhoneRead> {
     let mut files = Vec::new();
     let mut left = MOST_READ_BYTES;
-    for change in status.changes {
+    for change in changes {
         if Instant::now() > until {
             return Some(PhoneRead::TooLarge {});
         }
-        let changed =
-            crate::piecefiles::what_changed_of(held.root(), branch(), &change.path).ok()?;
+        let Some(diff) = diff_for_a_phone(diff_of(&change.path)?, until) else {
+            return (Instant::now() >= until).then_some(PhoneRead::TooLarge {});
+        };
         let mut file = PhoneFileChanged {
             path: forphone::masked_for_a_phone(&change.path)?,
             mark: mark_word(change.mark).to_owned(),
@@ -646,7 +662,7 @@ fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
                 Some(from) => Some(forphone::masked_for_a_phone(&from)?),
                 None => None,
             },
-            diff: diff_for_a_phone(changed.diff)?,
+            diff,
         };
         let mut bytes = json_bytes(&file);
         if bytes > left
@@ -672,8 +688,8 @@ fn json_bytes(file: &PhoneFileChanged) -> usize {
 }
 
 /// One file's change, its hunks masked with a few lines around each: none where a side cannot be
-/// masked.
-fn diff_for_a_phone(diff: FileDiff) -> Option<PhoneDiff> {
+/// masked, or not by `until`.
+fn diff_for_a_phone(diff: FileDiff, until: Instant) -> Option<PhoneDiff> {
     Some(match diff {
         FileDiff::Text { base, head, hunks } => {
             let bytes = base.len() + head.len();
@@ -685,8 +701,8 @@ fn diff_for_a_phone(diff: FileDiff) -> Option<PhoneDiff> {
             // Each side masked whole, so a stretch the masks find over several lines withholds
             // it, though the lines sent hold only a part of it. A mask never takes a line's end,
             // so each line stands where it stood.
-            let base = forphone::masked_for_a_phone(&base)?;
-            let head = forphone::masked_for_a_phone(&head)?;
+            let base = forphone::masked_for_a_phone_by(&base, until)?;
+            let head = forphone::masked_for_a_phone_by(&head, until)?;
             let base: Vec<&str> = base.lines().collect();
             let head: Vec<&str> = head.lines().collect();
             PhoneDiff::Text {
@@ -1350,6 +1366,54 @@ mod tests {
             "a name is masked as a read is: {}",
             names[5].1
         );
+    }
+
+    #[test]
+    fn a_file_whose_sides_are_not_masked_by_the_time_there_is_has_no_diff() {
+        let diff = || FileDiff::Text {
+            base: "one\n".into(),
+            head: "two\n".into(),
+            hunks: vec![hunk(1, 1, 1, 1)],
+        };
+        assert!(diff_for_a_phone(diff(), Instant::now()).is_none());
+        let in_time = diff_for_a_phone(diff(), Instant::now() + Duration::from_secs(600));
+        let Some(PhoneDiff::Text { hunks, .. }) = in_time else {
+            panic!("the file has a diff");
+        };
+        assert_eq!(hunks[0].lines, ["-one", "+two"]);
+    }
+
+    #[test]
+    fn changes_whose_time_passes_inside_a_file_are_too_large() {
+        let read = |head: &str, until: Instant, wait: Duration| {
+            let change = FileChange {
+                path: "a.txt".into(),
+                mark: ChangeMark::Changed,
+                from: None,
+                uncommitted: false,
+            };
+            changes_for_a_phone("main".into(), vec![change], until, |_| {
+                assert!(Instant::now() <= until, "the time passed before the file");
+                std::thread::sleep(wait);
+                Some(FileDiff::Text {
+                    base: "one\n".into(),
+                    head: head.into(),
+                    hunks: vec![hunk(1, 1, 1, 1)],
+                })
+            })
+        };
+        let soon = Duration::from_secs(2);
+        assert_eq!(
+            read("two\n", Instant::now() + soon, soon),
+            Some(PhoneRead::TooLarge {})
+        );
+        // In time, the file is sent, and one that cannot be masked is not said to be too large.
+        let later = Instant::now() + Duration::from_secs(600);
+        let Some(PhoneRead::Changes { files, .. }) = read("two\n", later, Duration::ZERO) else {
+            panic!("the changes are sent");
+        };
+        assert_eq!(files.len(), 1);
+        assert_eq!(read("t\u{1b}wo\n", later, Duration::ZERO), None);
     }
 
     #[test]

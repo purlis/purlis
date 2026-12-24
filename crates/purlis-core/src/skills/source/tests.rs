@@ -815,6 +815,45 @@ fn sources_are_a_setting_shared_or_local() {
     assert_eq!(sources(root).unwrap()[0].which, Which::Local);
 }
 
+/// **A pasted token is never kept as the name of a vault entry** (#3186): refused by its kind,
+/// with a pointer to the vault, never said back, and nothing is written in either file.
+#[test]
+fn a_private_source_names_a_vault_entry_and_never_a_pasted_token() {
+    let token = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+    let tmp = plane();
+    let root = tmp.path();
+    let named = |vault: &str, key: &str, user: Option<&str>| {
+        let mut source = https_source("https://forge.example.com/acme/skills");
+        source.sign_in = Some(VaultEntry {
+            vault: vault.into(),
+            key: key.into(),
+            user: user.map(Into::into),
+        });
+        source
+    };
+    for source in [
+        named("team", &token, None),
+        named(&token, "TOKEN", None),
+        named("team", "TOKEN", Some(&token)),
+    ] {
+        for which in [Which::Shared, Which::Local] {
+            let why = on(root, |cx| add(cx, &source, which)).0.unwrap_err();
+            assert!(why.contains("looks like a secret"), "{why}");
+            assert!(why.contains("vault"), "points at the vault: {why}");
+            assert!(!why.contains(&token), "never said back: {why}");
+        }
+        // Nor by a fetch, which an install asks for before anything is added.
+        let why = handing(root, &source).err().unwrap();
+        assert!(why.contains("looks like a secret"), "{why}");
+        assert!(!why.contains(&token), "never said back: {why}");
+    }
+    assert!(sources(root).unwrap().is_empty());
+    assert!(!root.join("charter.local.toml").exists());
+    // An entry by its name is what the field is for.
+    let source = named("team", "TOKEN", None);
+    assert!(on(root, |cx| add(cx, &source, Which::Local)).0.unwrap());
+}
+
 /// An `https://` source no test ever fetches.
 fn https_source(url: &str) -> Source {
     Source {

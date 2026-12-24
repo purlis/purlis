@@ -228,7 +228,7 @@ pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
         return Screen::Withheld;
     }
     let (text, drawn) = text_of(&grid.rows);
-    let Some(found) = to_mask(&text, masks) else {
+    let Some(found) = to_mask(&text, masks, None) else {
         return Screen::Withheld;
     };
     let (joined, from, lines) = squeezed(&text);
@@ -734,6 +734,37 @@ mod tests {
             term.advance(format!("{end}\r\n{}", "done\r\n".repeat(8)).as_bytes());
             assert!(!goes_on(&mut term), "{end}");
         }
+    }
+
+    #[test]
+    fn a_key_of_pgps_older_form_or_openvpns_is_known_by_its_lines() {
+        let line = |which: &str, first: &str, rest: &str| {
+            ["-----", which, " ", first, rest, "-----"].concat()
+        };
+        let body = "AAAAIGmade\r\n".repeat(8);
+        for (first, rest) in [
+            ("PGP SECRET", " KEY BLOCK"),
+            ("OpenVPN Static", " key V1"),
+            ("OpenVPN tls-crypt-v2", " client key"),
+        ] {
+            let (begin, end) = (line("BEGIN", first, rest), line("END", first, rest));
+            for edge in [&begin, &end] {
+                let mut term = terminal(60, &format!("$ cat it\r\n{edge}\r\nAAAAIGmade"));
+                assert_eq!(of(&mut term), Screen::Withheld, "{edge}");
+                // Nor where a box wrapped it at a blank.
+                let (above, below) = edge.split_at(edge.find(rest).expect("it holds its rest"));
+                let mut term = terminal(60, &boxed(&["AAAAIGmade", above, below]));
+                assert_eq!(of(&mut term), Screen::Withheld, "{edge}");
+            }
+            let mut term = terminal(60, &format!("{begin}\r\n{body}"));
+            assert!(goes_on(&mut term), "{begin}");
+            term.advance(format!("{end}\r\n{}", "done\r\n".repeat(8)).as_bytes());
+            assert!(!goes_on(&mut term), "{end}");
+        }
+        // A public key is shown.
+        let public = line("BEGIN", "PGP PUBLIC", " KEY BLOCK");
+        let mut term = terminal(60, &format!("{public}\r\nAAAAIGmade"));
+        assert_eq!(rows(of(&mut term)).len(), 2);
     }
 
     /// A token in two parts of twenty characters, as a cell that wide wraps it.
