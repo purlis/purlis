@@ -8,13 +8,15 @@
 //! references is masked too (`spelled`), and a private key's whole block, a line at a time
 //! (`keys`).
 //!
-//! **Only of a chat whose every secret this process saw** ([`may_read`]): one it started itself
-//! since it began, without bringing back a conversation an earlier run held, in a sandbox it
-//! composed that holds the chat's whole program and keeps every vault from it, so whatever
-//! secret the chat holds came to it through this process.
+//! **Of every chat, in the run the phone saw** ([`may_read`]; ADR 0138 as amended 2026-12-24): how
+//! a chat runs hides none of it. The masks know the values this process read and the shapes of
+//! credentials. A value a chat came by in another way, with no such shape, is not known to them.
 //!
-//! **Nothing is sent where purlis cannot be sure the masks hold.** Each of these makes a text
-//! one no phone is shown, and the phone says to open it on the computer:
+//! **A long text is masked a line at a time** ([`masked_by_line_for_a_phone`]) and a screen a row
+//! at a time ([`screen`]), so what is in doubt hides itself and not what stands around it.
+//!
+//! **A short text is sent whole or not at all** ([`masked_for_a_phone`]). Each of these makes it
+//! one no phone is shown:
 //!
 //! - this process could not remember a value it read, so it cannot say where one stands;
 //! - the text holds a control character other than a line's end or a tab, which can hide what it
@@ -42,38 +44,10 @@ pub mod screen;
 /// The text that stands in for a stretch masked.
 pub const MASK: &str = "***";
 
-/// **What the window knows of how a chat runs**, which says whether a phone may read it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HowItRuns {
-    /// This process started it, since this process began: not a chat it took back from the
-    /// session host, whose secrets an earlier process may have handed it.
-    pub started_by_this_process: bool,
-    /// Its start brought back a conversation an earlier run held (a Restart, or a relaunch
-    /// after the app restarted or was updated): what it says may repeat what that run held.
-    pub resumes_an_earlier_conversation: bool,
-    /// Its host composed it, as a runner composes its chats: this process holds no record of
-    /// its sandbox.
-    pub composed_by_its_host: bool,
-    /// It runs in the sandbox this process composed for it.
-    pub sandboxed: bool,
-    /// Its sandbox holds its whole program, not only the commands the program runs.
-    pub whole: bool,
-    /// Its sandbox keeps every vault's storage from it, so nothing in it reads one.
-    pub vaults_kept_out: bool,
-    /// The run it is in, where it has one.
-    pub run: Option<String>,
-}
-
-/// **Whether a phone may read the chat that runs as `how`, in the run `run` it saw**: only where
-/// every secret the chat could hold came to it through this process, and only in that run.
-pub fn may_read(how: &HowItRuns, run: &str) -> bool {
-    how.started_by_this_process
-        && !how.resumes_an_earlier_conversation
-        && !how.composed_by_its_host
-        && how.sandboxed
-        && how.whole
-        && how.vaults_kept_out
-        && how.run.as_deref() == Some(run)
+/// **Whether a phone that saw a chat in the run `seen` may read it, now that it is in `now`**: only
+/// in that same run, since all the phone shows beside it is that run's.
+pub fn may_read(now: Option<&str>, seen: &str) -> bool {
+    now == Some(seen)
 }
 
 /// **`text` with every value and credential-shaped stretch masked**, or `None` where it cannot be
@@ -503,20 +477,6 @@ mod tests {
         ["ghp_", &"Ab1".repeat(12)].concat()
     }
 
-    /// A chat this process started in a sandbox of its own, whole and with every vault kept out,
-    /// in the run `R1`.
-    fn readable() -> HowItRuns {
-        HowItRuns {
-            started_by_this_process: true,
-            resumes_an_earlier_conversation: false,
-            composed_by_its_host: false,
-            sandboxed: true,
-            whole: true,
-            vaults_kept_out: true,
-            run: Some("R1".into()),
-        }
-    }
-
     #[test]
     fn a_vault_value_is_shown_masked() {
         let text = "$ deploy\nusing password plain-vault-words-77";
@@ -670,64 +630,9 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_this_process_started_whole_in_its_own_sandbox_may_be_read_in_its_run() {
-        assert!(may_read(&readable(), "R1"));
-    }
-
-    #[test]
-    fn a_chat_may_not_be_read_in_another_run_than_its_own() {
-        assert!(!may_read(&readable(), "R0"));
-        let none = HowItRuns {
-            run: None,
-            ..readable()
-        };
-        assert!(!may_read(&none, "R1"));
-    }
-
-    #[test]
-    fn a_chat_taken_back_from_the_session_host_may_not_be_read() {
-        let taken_back = HowItRuns {
-            started_by_this_process: false,
-            ..readable()
-        };
-        assert!(!may_read(&taken_back, "R1"));
-    }
-
-    #[test]
-    fn a_chat_that_resumed_an_earlier_conversation_may_not_be_read() {
-        let resumed = HowItRuns {
-            resumes_an_earlier_conversation: true,
-            ..readable()
-        };
-        assert!(!may_read(&resumed, "R1"));
-    }
-
-    #[test]
-    fn a_chat_its_host_composed_may_not_be_read() {
-        let a_runners = HowItRuns {
-            composed_by_its_host: true,
-            ..readable()
-        };
-        assert!(!may_read(&a_runners, "R1"));
-    }
-
-    #[test]
-    fn a_chat_outside_a_sandbox_or_held_only_in_part_may_not_be_read() {
-        for how in [
-            HowItRuns {
-                sandboxed: false,
-                ..readable()
-            },
-            HowItRuns {
-                whole: false,
-                ..readable()
-            },
-            HowItRuns {
-                vaults_kept_out: false,
-                ..readable()
-            },
-        ] {
-            assert!(!may_read(&how, "R1"), "{how:?}");
-        }
+    fn a_chat_may_be_read_in_the_run_the_phone_saw_and_in_no_other() {
+        assert!(may_read(Some("R1"), "R1"));
+        assert!(!may_read(Some("R2"), "R1"));
+        assert!(!may_read(None, "R1"));
     }
 }

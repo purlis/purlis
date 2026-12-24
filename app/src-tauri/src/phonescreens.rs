@@ -22,7 +22,7 @@
 //! that nobody watches any more can be lost where a link is behind. The host takes a window that
 //! says nothing for longer as gone, so a watch that ends on this side says so ([`shows`]).
 //!
-//! Which chats: those whose last message a phone may read (`forphone::may_read`), in the run the
+//! Which chats: every one a phone may read (`forphone::may_read`), never a shell tab, in the run the
 //! phone saw, asked again at each look. A resize ends the view and opens another, as a view is told
 //! of none: a screen drawn for one width is never read at another.
 //!
@@ -103,8 +103,7 @@ impl Terminal for OfAChat<'_> {
         if !held.is_the_chat_a_phone_saw(self.chat, self.program) {
             return Some(PhoneScreen::Gone {});
         }
-        let how = held.chats().how_it_runs_for_a_phone(self.chat);
-        crate::phonereads::not_read(how.as_ref(), self.run).map(|read| match read {
+        crate::phonereads::not_read(held.chats(), self.chat, self.run).map(|read| match read {
             PhoneRead::Gone {} => PhoneScreen::Gone {},
             _ => PhoneScreen::OpenOnYourComputer {},
         })

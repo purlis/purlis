@@ -445,65 +445,6 @@ fn one_entry_of_a_long_chat_that_cannot_be_masked_is_withheld_alone() {
     assert_eq!(withheld, [25], "every other entry is read");
 }
 
-/// Chat `chat` runs as one a phone may read: in a sandbox that holds its whole program and keeps
-/// the vaults out.
-fn a_phone_may_read(held: &Held, chat: u32) {
-    use purlis_core::sandbox::{Access, Class, Confines, Denial, Reach};
-    let vaults = Denial {
-        class: Class::Vaults,
-        path: held.root().join("vaults"),
-        access: Access::ReadWrite,
-        named: None,
-        reach: Reach::AndBelow,
-        any_case: false,
-    };
-    held.chats().runs_as_recorded(
-        chat,
-        Some(Confines {
-            whole: true,
-            denied: vec![vaults],
-            ..Confines::default()
-        }),
-        Some(purlis_session_protocol::session::RunSandbox::By(
-            "seatbelt".to_owned(),
-        )),
-    );
-    assert!(may_read(held, chat), "a phone may read it");
-}
-
-/// Whether a phone may read chat `chat` in the run it is in.
-fn may_read(held: &Held, chat: u32) -> bool {
-    crate::phonereads::may_show(held.chats().how_it_runs_for_a_phone(chat).as_ref())
-}
-
-#[test]
-fn a_task_a_phone_may_not_read_is_kept_without_its_first_line_though_its_asker_may_be_read() {
-    let plane = a_plane_with_personas();
-    let host = Pretend::default();
-    let (planes, id, steward) = a_steward_chat(&host, &plane);
-    let held = planes.held(&id).expect("held");
-    let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, steward);
-    assert!(!may_read(&held, task), "the task itself is not read");
-
-    reports(&held, &id, task);
-    let ended = TaskEnded {
-        outcome: "done".to_owned(),
-        says: None,
-    };
-    let kept = kept(&held, steward);
-    assert!(
-        matches!(&kept[..], [Kind::Task { ended: Some(one), .. }] if *one == ended),
-        "its outcome alone: {:?}",
-        kept.iter()
-            .map(|kind| match kind {
-                Kind::Task { ended, .. } => ended.as_ref().map(|one| one.says.is_some()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    );
-}
-
 #[test]
 fn a_task_is_kept_as_started_and_with_the_first_line_of_its_report() {
     let plane = a_plane_with_personas();
@@ -518,7 +459,6 @@ fn a_task_is_kept_as_started_and_with_the_first_line_of_its_report() {
     let (chat, name, ended) = the_task(&held);
     assert_eq!((chat, ended), (task, None));
     assert!(name.contains("check prod"), "{name}");
-    a_phone_may_read(&held, task);
 
     reports(&held, &id, task);
     let (_, _, ended) = the_task(&held);
@@ -543,7 +483,6 @@ fn a_value_remembered_between_a_long_last_message_and_its_report_shows_no_part_o
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     // Built from parts so no line of this file holds the value whole. It stands across where the
     // report's middle is cut out, a quarter of the way in.
     let head = "Yp remembered later";
@@ -576,7 +515,6 @@ fn a_report_made_from_what_an_earlier_run_said_last_is_kept_without_its_first_li
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     let said = "Checked: 3 errors.";
     // As a chat started again keeps what its earlier run said: with nothing of when it was heard.
     held.tasks()
@@ -600,7 +538,6 @@ fn a_report_made_from_what_the_task_s_own_run_said_last_is_kept_with_its_first_l
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     let said = "Checked: 3 errors.";
     puts_out(&held, task, Output::last_message(said).expect("a message"));
 
@@ -615,7 +552,6 @@ fn a_report_made_from_other_words_than_its_run_said_last_is_kept_without_its_fir
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     // Its own run said something, and the report is made from something else.
     let last = Output::last_message("Checked again: none.").expect("a message");
     puts_out(&held, task, last);

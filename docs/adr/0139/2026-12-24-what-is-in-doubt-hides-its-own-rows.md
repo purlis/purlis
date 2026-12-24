@@ -2,8 +2,8 @@
 
 Amends
 [ADR 0139](../0139-a-conversation-is-one-channel-any-client-draws-and-a-phone-sees-a-chats-terminal-as-masked-text.md)
-§2 and [its step one as built](2026-12-23-step-one-as-built.md), for #9917. Which chats a phone may
-read is unchanged.
+§2 and [its step one as built](2026-12-23-step-one-as-built.md), for #9917. Which chats a phone reads
+is [ADR 0138's, as amended the same day](../0138/2026-12-24-a-phone-shows-chats-by-default.md).
 
 One row in doubt made a whole screen, a whole report or the whole list of changes one no phone is
 shown. In a long chat something is nearly always in doubt, so the phone showed nothing of it.
@@ -24,7 +24,9 @@ shown. In a long chat something is nearly always in doubt, so the phone showed n
 - **A line in doubt is hidden whole, and every line stands where it stood.** A line is in doubt
   where a stretch to mask runs over its end, or where it is coloured. The masks look at the text
   without its colours, which is the text as it is drawn.
-- **Nothing is shown** where the text holds any other control character, where the masks still find
-  something in what is left, or where the time there is passes.
+- **The whole text is in doubt** where it holds any other control character, or where the masks still
+  find something in what is left. A report is then not shown. A file's change shows each of its lines
+  as a mask, and the other files are shown.
+- **The changes are too large** where the time there is passes.
 
 An entry of a conversation is still withheld alone, as ADR 0138 has it.

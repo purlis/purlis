@@ -15013,11 +15013,10 @@ fn closing_the_last_chat_in_a_branch_folder_ends_its_branchs_run() {
     assert_eq!(marks(), "refs/purlis/ran-at-runner/builds/task");
 }
 
-/// #9913: **a chat whose start brought back an earlier conversation is not one a phone reads**,
-/// though this process started it: a Restart, or a relaunch after the app restarted or was
-/// updated, resumes what an earlier run held.
+/// #9917: **a chat whose start brought back an earlier conversation did not begin it here**, though
+/// this process started it: a phone is told that its earlier messages are on the computer.
 #[test]
-fn a_chat_started_here_that_resumed_an_earlier_conversation_is_said_to_have_resumed_it() {
+fn a_chat_that_resumed_an_earlier_conversation_or_was_taken_back_did_not_begin_it_here() {
     let plane = tempfile::tempdir().expect("a plane");
     let chats = Chats::new();
     for (session, how) in [
@@ -15053,12 +15052,10 @@ fn a_chat_started_here_that_resumed_an_earlier_conversation_is_said_to_have_resu
         );
         lock(&chats.started_here).insert(session, std::time::Instant::now());
     }
-    let resumed = |session| {
-        let how = chats.how_it_runs_for_a_phone(session).expect("open");
-        assert!(how.started_by_this_process, "{session}");
-        how.resumes_an_earlier_conversation
-    };
-    assert!(resumed(1), "a resume");
-    assert!(resumed(2), "a session its own arguments name");
-    assert!(!resumed(3), "a new conversation");
+    let began = |session| chats.began_its_conversation_here(session);
+    assert!(!began(1), "a resume");
+    assert!(!began(2), "a session its own arguments name");
+    assert!(began(3), "a new conversation");
+    lock(&chats.started_here).remove(&3);
+    assert!(!began(3), "one taken back from the session host");
 }
