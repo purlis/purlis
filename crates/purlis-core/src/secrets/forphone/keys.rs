@@ -40,9 +40,8 @@ fn with_blanks(pattern: &str) -> String {
 /// dashes: the file's first line, or the one that says how many lines of the key follow, and the
 /// one with the key's own digest, which is its last.
 static EDGE: LazyLock<Regex> = LazyLock::new(|| {
-    // Held off until the next commit.
-    let dashed = DASHED.replacen("-{4,}_", "-{4,}_?", 1).replace('_', BLANK);
-    let closed = r"(?:_BLOCK|_V[0-9]+)?_?-{4,5}".replace('_', BLANK);
+    let dashed = with_blanks(DASHED);
+    let closed = with_blanks(r"(?:_BLOCK|_V[0-9]+)?_-{4,5}");
     let putty = concat!(
         r"(?<putty>PuTTY-User-Key-File-[0-9]+:|Private-Lines:_*[0-9])",
         r"|Private-(?:MAC|Hash):_*[0-9a-fA-F]{40,}",

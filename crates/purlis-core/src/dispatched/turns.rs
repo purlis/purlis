@@ -209,7 +209,9 @@ fn keep_end(text: &mut String, most: usize) {
 /// counted.
 fn keep_what_reaches(before: &mut String, longest: Option<usize>) -> bool {
     let needed = reach(longest);
-    // Held off until the next commit.
+    if needed > GATHER_MOST {
+        return false;
+    }
     // What was gathered of it is cut on a character's edge, so it may be a little under the most.
     let is_whole = before.len() + char::MAX.len_utf8() <= GATHER_MOST;
     let mut most = needed;
@@ -219,12 +221,13 @@ fn keep_what_reaches(before: &mut String, longest: Option<usize>) -> bool {
             from -= 1;
         }
         match crate::secrets::forphone::fewest_bytes_from(before, from) {
+            // Held off until the next commit.
             None => return true,
             Some(held) if held >= needed => {
                 before.drain(..from);
                 return true;
             }
-            Some(_) if from == 0 => return is_whole || needed <= GATHER_MOST,
+            Some(_) if from == 0 => return is_whole,
             Some(_) => most = most.saturating_mul(2),
         }
     }

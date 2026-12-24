@@ -250,11 +250,7 @@ impl<'a> Readings<'a> {
 
     /// Each stretch of the text that is, or spells, a remembered value.
     pub(super) fn values(&self) -> Vec<Range<usize>> {
-        // Held off until the next commit.
-        let mut found = match &self.each {
-            Some(each) if !each.is_empty() => Vec::new(),
-            _ => seen::found_in(self.text),
-        };
+        let mut found = seen::found_in(self.text);
         let Some(longest) = seen::longest() else {
             return found;
         };
@@ -431,7 +427,9 @@ fn readings(text: &str, most: usize, until: Option<Instant>) -> Option<Vec<Readi
 /// text as written: `None` where the text could not be read whole, or it or a reading of it holds a
 /// backslash, through which a stretch of any length may read as nothing.
 pub(super) fn fewest_from(text: &str, from: usize) -> Option<usize> {
-    // Held off until the next commit.
+    if text.contains('\\') {
+        return None;
+    }
     let mut fewest = text.len().saturating_sub(from);
     for read in readings(text, MOST_READ_BYTES, None)? {
         if read.text.contains('\\') {

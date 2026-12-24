@@ -653,8 +653,7 @@ fn changes_for_a_phone(
             return Some(PhoneRead::TooLarge {});
         }
         let Some(diff) = diff_for_a_phone(diff_of(&change.path)?, until) else {
-            // Held off until the next commit.
-            return None;
+            return (Instant::now() >= until).then_some(PhoneRead::TooLarge {});
         };
         let mut file = PhoneFileChanged {
             path: forphone::masked_for_a_phone(&change.path)?,
