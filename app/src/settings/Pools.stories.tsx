@@ -1039,7 +1039,6 @@ export const ConnectsWhenAProjectOpens: Story = {
     await userEvent.keyboard(" ");
     await waitFor(() => expect(warm).not.toBeChecked());
     await expect(warm).toHaveAccessibleDescription(/only when a chat needs it/);
-    await pictureNow();
   },
 };
 
