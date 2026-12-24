@@ -64,7 +64,17 @@ pub enum Expanded {
 
 /// The other texts the git and credential arms read `cmd` as (the module's doc), each differing
 /// from it; `None` where `cmd` is one they cannot be asked of whole ([`Expanded::Unreadable`]).
+///
+/// What the lexer meets while this looks for words to write out (a script read with a placed
+/// word in it, say) is not told to the caller's [`shellseg::unread_within`]: it says nothing of
+/// the line, which the arms read and tell of themselves, as they do of each text given here.
+/// Where this cannot read what it must, it answers `None`.
 pub fn readings(cmd: &str) -> Option<Vec<String>> {
+    shellseg::unread_within(|| readings_of(cmd)).0
+}
+
+/// [`readings`], its lexer's unread parts told to the caller.
+fn readings_of(cmd: &str) -> Option<Vec<String>> {
     let expanded = match with_braces_expanded(cmd) {
         Expanded::Same => None,
         Expanded::To(text) => Some(text),
@@ -571,23 +581,25 @@ fn handed_scripts(cmd: &str, level: usize) -> Option<Vec<String>> {
 const FLAGS_READ: &str =
     "--no-verify --force --force-with-lease --mirror --delete --prune --hard --all --tags -f -D";
 
-/// What a word `xargs` places is written as ([`with_xargs_words_filled`]): every subcommand git
-/// runs as its own, an alias's name, the programs and forge hosts the arms read by name, and
-/// [`FLAGS_READ`].
-fn words_filled() -> impl Iterator<Item = &'static str> {
-    crate::branchgit::GITS_OWN
-        .iter()
-        .copied()
-        .chain([
-            "zz-alias",
-            "git",
-            "ssh",
-            "gh",
-            "glab",
-            "github.com",
-            "gitlab.com",
-        ])
-        .chain([FLAGS_READ])
+/// What a word `xargs` places is written as ([`with_xargs_words_filled`]), in two groups each
+/// written into texts of its own: every subcommand git runs as its own, an alias's name and the
+/// programs and forge hosts the arms read by name; then [`FLAGS_READ`]. Apart, so that no text
+/// spells a verb from one filled command and a flag from another as one command's.
+fn words_filled() -> [Vec<&'static str>; 2] {
+    [names_filled().collect(), vec![FLAGS_READ]]
+}
+
+/// The first group of [`words_filled`].
+fn names_filled() -> impl Iterator<Item = &'static str> {
+    crate::branchgit::GITS_OWN.iter().copied().chain([
+        "zz-alias",
+        "git",
+        "ssh",
+        "gh",
+        "glab",
+        "github.com",
+        "gitlab.com",
+    ])
 }
 
 /// **`cmd` with each command `xargs` fills in from its input written out as the words the arms
@@ -621,7 +633,7 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
             continue;
         };
         let sources = &reading.own_source[from..];
-        let calls: Vec<String> = match placed {
+        let groups: Vec<Vec<String>> = match placed {
             Placed::Into(mark) => {
                 if !sources.iter().any(|source| source.contains(mark.as_str())) {
                     continue;
@@ -645,6 +657,17 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
                 {
                     continue;
                 }
+                // A git whose verb, not placed, is one that only reads whatever it is given
+                // reads whatever is placed.
+                if shellwrap::base_lower(&run.prog) == "git" {
+                    let (_, post) = shellwrap::git_globals(&run.argv);
+                    if post.first().is_some_and(|sub| {
+                        !sub.contains(mark.as_str())
+                            && crate::branchgit::ONLY_READ.contains(&sub.as_str())
+                    }) {
+                        continue;
+                    }
+                }
                 // Past git's `--` a placed word is a path, not a verb or a flag.
                 if shellwrap::base_lower(&run.prog) == "git" {
                     let ends = sources.iter().position(|source| source == "--");
@@ -656,13 +679,26 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
                         continue;
                     }
                 }
+                // git's flags change nothing a forge's own CLI does.
+                let groups = if matches!(shellwrap::base_lower(&run.prog).as_str(), "gh" | "glab") {
+                    1
+                } else {
+                    2
+                };
                 words_filled()
-                    .map(|filled| {
-                        let words: Vec<String> = sources
+                    .iter()
+                    .take(groups)
+                    .map(|group| {
+                        group
                             .iter()
-                            .map(|source| source.replace(mark.as_str(), filled))
-                            .collect();
-                        words.join(" ")
+                            .map(|filled| {
+                                let words: Vec<String> = sources
+                                    .iter()
+                                    .map(|source| source.replace(mark.as_str(), filled))
+                                    .collect();
+                                words.join(" ")
+                            })
+                            .collect()
                     })
                     .collect()
             }
@@ -675,12 +711,20 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
                 let head = sources.join(" ");
                 if post.is_empty() {
                     words_filled()
-                        .map(|filled| format!("{head} {filled}"))
+                        .iter()
+                        .map(|group| {
+                            group
+                                .iter()
+                                .map(|filled| format!("{head} {filled}"))
+                                .collect()
+                        })
                         .collect()
-                } else if post.iter().any(|word| word == "--") {
+                } else if post.iter().any(|word| word == "--")
+                    || crate::branchgit::ONLY_READ.contains(&post[0].as_str())
+                {
                     continue;
                 } else {
-                    vec![format!("{head} {FLAGS_READ}")]
+                    vec![vec![format!("{head} {FLAGS_READ}")]]
                 }
             }
         };
@@ -690,22 +734,24 @@ pub fn with_xargs_words_filled(cmd: &str) -> Option<Vec<String>> {
             .map(|c| c.len_utf8())
             .sum();
         let room = guardcaps::MAX_COMMAND_BYTES.saturating_sub(rest);
-        let mut run: Vec<String> = Vec::new();
-        let mut run_len = 0;
-        for call in calls {
-            if call.len() + 3 > room {
-                return None;
+        for calls in groups {
+            let mut run: Vec<String> = Vec::new();
+            let mut run_len = 0;
+            for call in calls {
+                if call.len() + 3 > room {
+                    return None;
+                }
+                if run_len + call.len() + 3 > room {
+                    out.push(with_edits(&chars, vec![(*start, *end, run.join(" ; "))]));
+                    run.clear();
+                    run_len = 0;
+                }
+                run_len += call.len() + 3;
+                run.push(call);
             }
-            if run_len + call.len() + 3 > room {
+            if !run.is_empty() {
                 out.push(with_edits(&chars, vec![(*start, *end, run.join(" ; "))]));
-                run.clear();
-                run_len = 0;
             }
-            run_len += call.len() + 3;
-            run.push(call);
-        }
-        if !run.is_empty() {
-            out.push(with_edits(&chars, vec![(*start, *end, run.join(" ; "))]));
         }
     }
     Some(out)
@@ -984,6 +1030,15 @@ mod tests {
             let all = with_xargs_words_filled(cmd).expect("read").join("\n");
             assert!(all.contains(&want), "{cmd}: {all}");
         }
+        // A verb from one filled command and a flag from another are never in one text.
+        let texts = with_xargs_words_filled("echo x | xargs git").expect("read");
+        assert!(texts.iter().any(|text| text.contains(&flag)), "{texts:?}");
+        for text in &texts {
+            assert!(
+                !(text.contains("git commit ;") && text.contains(&flag)),
+                "{text}"
+            );
+        }
         let scripted = readings("sh -c 'echo push | xargs git'").expect("read");
         assert!(
             scripted
@@ -1001,6 +1056,8 @@ mod tests {
             "seq 1 3 | xargs -I{} echo {}",
             "ls | xargs -I% grep -n x %",
             "git ls-files | xargs -I{} git log -1 -- {}",
+            "git rev-list HEAD | xargs -I{} git show {} --stat",
+            "git rev-list HEAD | xargs git log -1",
             "ls | xargs -I{} sh -c 'echo \"== {}\"; cat {}'",
             "grep xargs -A3 f",
             "echo xargs",
