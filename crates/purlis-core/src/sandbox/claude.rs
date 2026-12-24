@@ -836,6 +836,12 @@ impl Settings {
     /// and the rules' size counts (#8532). So its Edit tool may write the chat's own folder, as its
     /// commands may. Reads need no such thing (`allowRead` wins over `denyRead`), so the spool stays
     /// in `denyRead`, and its Read rules stay, over the chat's own folder with the rest.
+    ///
+    /// **At the floor, the spool and the project's folder are not written themselves** (#10395), nor is
+    /// a folder above them: no command changes their mode, flags or access list, as at the full sandbox.
+    /// A deny can't hold them: a glob holds what is below it, and the chat's own folder is. So the
+    /// floor's one `allowWrite` entry, `/`, becomes a glob for every name beside the way to the spool
+    /// ([`every_path_beside`]), and what is on it is named by none.
     pub fn spooling_reads_here(&self, folder: Option<&Path>) -> Settings {
         let mut out = self.clone();
         let Some((folder, project, spool)) = folder.and_then(|folder| {
@@ -894,6 +900,12 @@ impl Settings {
                 !one.as_str()
                     .is_some_and(|one| whole.iter().any(|it| it == one))
             });
+        }
+        if let Some(written) = files["allowWrite"].as_array_mut()
+            && let Some(every) = written.iter().position(|one| one.as_str() == Some("/"))
+            && let Some(beside) = every_path_beside(&names_for(spool))
+        {
+            written.splice(every..=every, beside.into_iter().map(Value::from));
         }
         for (key, names) in [
             ("denyWrite", others),
@@ -1057,17 +1069,80 @@ fn every_name_but(dir: &str, name: &str) -> Vec<String> {
         if !head.is_empty() {
             out.push(format!("{dir}/{head}"));
         }
-        out.push(format!("{dir}/{head}{}*", any_but(c)));
+        out.push(format!("{dir}/{head}{}*", any_but(&[c])));
         head.push_str(&either_case(c.encode_utf8(&mut [0; 4])));
     }
-    out.push(format!("{dir}/{head}{}*", any_but('/')));
-    // macOS reads a class by bytes: this one is DEL and the bytes of any character past ASCII, and no
-    // byte of a name purlis made.
-    out.push(format!("{dir}/*[\u{7f}\u{80}-\u{ffff}]*"));
+    out.push(format!("{dir}/{head}{}*", any_but(&[])));
+    out.push(past_ascii_in(dir));
     out
 }
 
-/// A glob's class of the characters from a space to `~`, but `not`, a character in lower case, and `/`.
+/// A glob for the names in the folder `dir` that hold a character past `~`. macOS reads a class by
+/// bytes: this one is DEL and the bytes of any character past ASCII, and no byte of a name without one.
+fn past_ascii_in(dir: &str) -> String {
+    format!("{dir}/*[\u{7f}\u{80}-\u{ffff}]*")
+}
+
+/// **Globs that together match every path but `folders` and what is below them, and the folders above
+/// them** (#10395): for each folder on the way to one, the names in it that lead to none. A glob holds
+/// what is below it, so a folder on the way can be in none of them.
+///
+/// Each is a glob and never a plain path, which Claude Code would resolve: a link put at a name beside
+/// the way would give back what it leads to. `None` where a name on the way holds a character no class
+/// leaves out ([`any_but`]): there is no such list then.
+fn every_path_beside(folders: &[PathBuf]) -> Option<Vec<String>> {
+    let left_out = |c: char| (' '..='~').contains(&c) && !"[]*?{}\\\"^!".contains(c);
+    let mut ways: std::collections::BTreeMap<String, Vec<&str>> = std::collections::BTreeMap::new();
+    for folder in folders {
+        let mut dir = String::new();
+        for name in folder.to_str()?.split('/').filter(|name| !name.is_empty()) {
+            if !name.chars().all(left_out) {
+                return None;
+            }
+            ways.entry(dir.clone()).or_default().push(name);
+            dir = format!("{dir}/{name}");
+        }
+    }
+    let beside = ways
+        .iter()
+        .flat_map(|(dir, names)| every_name_beside(dir, names));
+    Some(beside.collect())
+}
+
+/// Globs for the names in the folder `dir` that are none of `names`, in any case: for each way one of
+/// them starts, the name that stops there, unless it is one, and the names that go on as none does. A
+/// name that first differs in a control character is in none, nor is one that does in a character
+/// [`any_but`] leaves out beside the one it is asked to.
+fn every_name_beside(dir: &str, names: &[&str]) -> Vec<String> {
+    let mut starts: std::collections::BTreeMap<String, (&str, Vec<char>)> =
+        std::collections::BTreeMap::new();
+    for name in names {
+        for at in 0..=name.len() {
+            let start = &name[..at];
+            let (_, next) = starts
+                .entry(start.to_ascii_lowercase())
+                .or_insert((start, Vec::new()));
+            next.extend(name[at..].chars().next().map(|c| c.to_ascii_lowercase()));
+        }
+    }
+    let mut out = Vec::with_capacity(2 * starts.len() + 1);
+    for (start, next) in starts.values() {
+        let whole = names.iter().any(|name| name.eq_ignore_ascii_case(start));
+        if let Some((at, last)) = start.char_indices().next_back().filter(|_| !whole) {
+            let last = if last.is_ascii_alphabetic() {
+                either_case(&last.to_string())
+            } else {
+                format!("[{last}]")
+            };
+            out.push(format!("{dir}/{}{last}", &start[..at]));
+        }
+        out.push(format!("{dir}/{start}{}*", any_but(next)));
+    }
+    out.push(past_ascii_in(dir));
+    out
+}
+
+/// A glob's class of the characters from a space to `~`, but those in `not`, in lower case, and `/`.
 ///
 /// **No range ends on a capital.** macOS's profile compiler lowercases a regex, the ends of a range too,
 /// and turns one that comes out backwards round: `C-a` is `a-c`, which holds the `b` it was to leave out,
@@ -1076,9 +1151,9 @@ fn every_name_but(dir: &str, name: &str) -> Vec<String> {
 /// writes a backslash before each of `.^$+{}()|\` in a glob, in a class too, so none of those, and
 /// no bracket, wildcard or hyphen, ever ends a range: a range that would end on one stops short of
 /// it. `.` and `-` stand on their own.
-fn any_but(not: char) -> String {
-    let ends = |c: char| !".^$+{}()|\\[]*?-!\"".contains(c);
-    let left_out = |c: char| c == '/' || c == not;
+fn any_but(not: &[char]) -> String {
+    let ends = |c: char| !c.is_ascii_uppercase() && !".^$+{}()|\\[]*?-!\"".contains(c);
+    let left_out = |c: char| c == '/' || not.contains(&c);
     let all: Vec<char> = (' '..='~').collect();
     let mut class = String::from("[");
     if !left_out('.') {
