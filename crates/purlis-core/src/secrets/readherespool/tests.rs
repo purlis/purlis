@@ -391,6 +391,47 @@ fn a_folder_that_does_not_open_holds_up_no_other_chats_lines() {
     );
 }
 
+/// #10234: another chat's folder is left shut, so one that does not open is not even said.
+#[test]
+fn a_line_heard_from_one_chat_opens_no_other_chats_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = project();
+    let again = ready(&project.spool, &project.root, SEVEN, &salt("9c")).unwrap();
+    keep_started_as(&project.keys, &again, None).unwrap();
+    append(&project.sevens, &project.seven, &read(7, &["OLD"])).unwrap();
+    append(&again, &project.seven, &read(7, &["NEW"])).unwrap();
+    append(&project.eights, &project.eight, &read(8, &["TOKEN"])).unwrap();
+    let mode = |mode| {
+        std::fs::set_permissions(&project.eights, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    // Shut to its owner, and open to others, which refuses it for a root user too: a read that
+    // tried it would say so.
+    mode(0o007);
+    let mut heard = Vec::new();
+    let counted = heard_from(&project.project, &project.keys, SEVEN, &mut |item| {
+        heard.push(item);
+    });
+    mode(0o700);
+
+    assert_eq!(
+        counted.unwrap(),
+        Drained {
+            claims: 2,
+            rejected: 0
+        },
+        "{heard:?}"
+    );
+    for key in ["OLD", "NEW"] {
+        let claim = Heard::Claim(read(7, &[key]), StartedAs::As(None));
+        assert!(heard.contains(&claim), "each start's line: {heard:?}");
+    }
+    // The other chat's line waits for the read of every folder.
+    assert_eq!(
+        drained(&project).0,
+        [Heard::Claim(read(8, &["TOKEN"]), StartedAs::As(None))]
+    );
+}
+
 #[test]
 fn reads_at_the_same_time_hand_each_line_on_once() {
     const LINES: usize = 20;

@@ -602,8 +602,8 @@ pub(crate) fn read_here_spool() -> Option<std::path::PathBuf> {
 
 /// **The app's log lines for the read-here lines sandboxed chats kept while no app listened**
 /// (#9961, `purlis_core::secrets::readherespool`), as this app reads the spool of the project at
-/// `root`, each line checked under the keys beside `socket`: as the project opens, and as it
-/// hears from a chat. Each is the chat's claim, checked as one it hears live ([`kept_line`]) and
+/// `root`, each line checked under the keys beside `socket`: as the project opens, and as a
+/// chat ends. Each is the chat's claim, checked as one it hears live ([`kept_line`]) and
 /// worded as what the chat reported, never as something this app saw.
 ///
 /// **Bounded for whatever a chat put in its folder**: one line for each chat and vault of a read,
@@ -612,7 +612,14 @@ pub(crate) fn read_here_spool() -> Option<std::path::PathBuf> {
 /// counted.
 #[cfg(unix)]
 pub(crate) fn read_here_kept(root: &std::path::Path, socket: &std::path::Path) {
-    read_here_drained(root, socket, None);
+    read_here_drained(root, socket, &ReadHere::Every);
+}
+
+/// **[`read_here_kept`] as the app hears from the chat whose id is `chat`**: of that chat's folders
+/// alone (#10234).
+#[cfg(unix)]
+pub(crate) fn read_here_heard(root: &std::path::Path, socket: &std::path::Path, chat: &str) {
+    read_here_drained(root, socket, &ReadHere::Of(chat));
 }
 
 /// The names of the read-here folders of the chat whose id is `chat`
@@ -636,7 +643,7 @@ pub(crate) fn read_here_ended(
     socket: &std::path::Path,
     folders: &[String],
 ) {
-    read_here_drained(root, socket, Some(folders));
+    read_here_drained(root, socket, &ReadHere::Ended(folders));
 }
 
 /// **As the project opens, the read-here folders of chats that ended while no app was there go**
@@ -678,8 +685,19 @@ pub(crate) fn read_here_left_behind(root: &std::path::Path, socket: &std::path::
     }
 }
 
+/// Which read-here folders of a project one read is of.
 #[cfg(unix)]
-fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Option<&[String]>) {
+enum ReadHere<'a> {
+    /// Every chat's.
+    Every,
+    /// Those of the chat with this id.
+    Of(&'a str),
+    /// Every chat's, and then these, of a chat that ended, go.
+    Ended(&'a [String]),
+}
+
+#[cfg(unix)]
+fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, of: &ReadHere<'_>) {
     use purlis_core::secrets::readherespool::{self, Heard};
     let Some(spool) = read_here_spool() else {
         return;
@@ -712,9 +730,10 @@ fn read_here_drained(root: &std::path::Path, socket: &std::path::Path, ended: Op
             }
         }
     };
-    let read = match ended {
-        Some(folders) => readherespool::ended(&project, &keys, folders, &mut hear),
-        None => readherespool::drain(&project, &keys, &mut hear),
+    let read = match of {
+        ReadHere::Every => readherespool::drain(&project, &keys, &mut hear),
+        ReadHere::Of(chat) => readherespool::heard_from(&project, &keys, chat, &mut hear),
+        ReadHere::Ended(folders) => readherespool::ended(&project, &keys, folders, &mut hear),
     };
     if let Err(why) = read
         && let Some(also) = NOT_READ.say(root.to_owned(), std::time::Instant::now())
