@@ -894,6 +894,18 @@ describe("a running chat", () => {
     await screen.findByText(/moved on since you read it, so nothing was sent/);
   });
 
+  it("says why the computer sent nothing in its words alone, and keeps yours", async () => {
+    const why = "this chat is at work, so nothing was sent. Send it once the chat waits for you";
+    const refused = () =>
+      Promise.resolve<Acted>({ class: "nothing_done", outcome: { refused: { why } } });
+    const { user } = phone({ shown: running(), home: { act: refused } });
+    await openOrderPage(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
+    await user.click(button("Send"));
+    await screen.findByText(`Your computer didn't send it: ${why}.`);
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Add the tests too");
+  });
+
   it("stops the chat in the run it showed, once asked twice, with no unlock", async () => {
     const unlock = vi.fn(sampleUnlock);
     const { act: acts, user } = phone({ shown: running(), unlock });

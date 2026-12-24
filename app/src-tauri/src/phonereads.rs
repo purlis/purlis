@@ -217,7 +217,7 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
         .as_deref()
         .and_then(forphone::masked_for_a_phone);
     let readable = may_show(chats.how_it_runs_for_a_phone(one.session).as_ref());
-    let shown = held.shown_for_phones().of(one.session);
+    let shown = as_the_board_has_it(held, one.session, held.shown_for_phones().of(one.session));
     // Read before the ledger is taken, so no lock of the chats is taken under it.
     let since = chats.started_here_at(one.session);
     let cwd = chats.chat_at(one.session).and_then(|at| at.cwd);
@@ -266,6 +266,29 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
         // Not known without reading the branch's whole change, which no summary does, and the
         // window keeps no count of it (#10130).
         changed: None,
+    }
+}
+
+/// **`shown`, what the window's page last told of chat `chat`, unless the board has moved on
+/// since**: a page that is hidden or asleep tells its states late, and a phone's message is judged
+/// by the board ([`crate::dispatched::from_a_phone`]). A chat told as one at rest whose turn runs
+/// now, and that does not wait for the person through it, is working, from a time nobody told.
+/// Which state a chat at work wears besides stays the page's to say.
+fn as_the_board_has_it(
+    held: &Held,
+    chat: u32,
+    shown: Option<(&'static str, Option<u64>)>,
+) -> Option<(&'static str, Option<u64>)> {
+    let (state, _) = shown?;
+    if !matches!(state, "needs" | "idle" | "ended") {
+        return shown;
+    }
+    let board = held.hooks().board();
+    let runs = board.state(chat) == purlis_core::state::State::Running;
+    if runs && !board.needs_you().contains(&chat) {
+        Some(("working", None))
+    } else {
+        shown
     }
 }
 
