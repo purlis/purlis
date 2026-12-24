@@ -39,6 +39,8 @@ mod read;
 #[cfg(test)]
 mod read_tests;
 mod readiness;
+#[cfg(test)]
+mod status_tests;
 #[allow(dead_code)]
 pub(crate) mod work;
 

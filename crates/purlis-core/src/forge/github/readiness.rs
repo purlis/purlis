@@ -337,6 +337,29 @@ mod tests {
         ));
     }
 
+    /// **Only the status the refusal ends with is a 403** (#10393): a 502 that quotes one, and
+    /// `gh`'s bare `HTTP 403`, say nothing about the organization.
+    #[test]
+    fn a_failure_that_quotes_a_403_says_nothing_about_the_organization() {
+        let mut wrong = Vec::new();
+        for said in [
+            "OAuth App access restrictions",
+            "organization SAML enforcement",
+            "Forbidden",
+        ] {
+            for err in [
+                format!("gh: upstream said {said} (HTTP 403) (HTTP 502)"),
+                format!("gh: {said} (HTTP 403)\ngh: HTTP 502\n"),
+                format!("{said}\ngh: HTTP 403\n"),
+            ] {
+                if !matches!(refusal(&refused(None, &[], &err)), Refusal::Other) {
+                    wrong.push(err);
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn githubs_restriction_sentence_is_recognised_in_either_stream() {
         let said = "Although you appear to have the correct authorization credentials, the `acme` \
