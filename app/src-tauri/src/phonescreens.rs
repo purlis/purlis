@@ -186,7 +186,7 @@ impl Drawn {
         }
         // What a value learned may hide is not waited for to stop moving.
         if self.learned {
-            return Some(now);
+            return Some(not_before.map_or(now, |not_before| now.max(not_before)));
         }
         let (first, last) = self.moved?;
         let due = (last + QUIET_FOR).min(first + AT_THE_LATEST);
@@ -511,9 +511,7 @@ pub(crate) fn history(
     page: Option<PhonePage>,
     until: Instant,
 ) -> Option<PhoneRead> {
-    history_masked_by(terminal, page, &mut |grid| {
-        screen::masked_by(grid, until + MASKED_WITHIN)
-    })
+    history_masked_by(terminal, page, &mut |grid| screen::masked_by(grid, until))
 }
 
 /// [`history`], masked by `mask`: again where this process learned a value meanwhile, which the

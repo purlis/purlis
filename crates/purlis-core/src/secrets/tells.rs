@@ -83,7 +83,6 @@ pub(super) fn the_app(_ctx: &Ctx, _value: &str) -> Told {
 /// did not take it, so it could not mask it where a phone reads that chat.
 pub(super) fn before_it_is_printed(ctx: &Ctx, value: &str) -> Result<(), VaultError> {
     match the_app(ctx, value) {
-        Told::Taken | Told::NotToTell | Told::Not(_) if value.len() > 1 => Ok(()),
         Told::Taken | Told::NotToTell => Ok(()),
         Told::Not(why) => Err(VaultError::new(format!(
             "The value is not printed: purlis's window masks a value printed in a chat, and did not \

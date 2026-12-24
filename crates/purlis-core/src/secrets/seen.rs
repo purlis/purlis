@@ -105,7 +105,7 @@ impl Telling {
             short: None,
             runs: Vec::new(),
         };
-        if trimmed.len() < A_TOLD_PART * 1000 {
+        if trimmed.len() < A_TOLD_PART {
             telling.short = (trimmed.len() >= SHORTEST)
                 .then(|| (trimmed.len(), digest(keyed, trimmed.as_bytes())));
             return telling;
@@ -127,7 +127,7 @@ impl Telling {
 impl Told {
     /// Takes `telling`, or none of it where that is more than [`TOLD_AT_MOST`] bytes.
     fn takes(&mut self, telling: Telling) -> bool {
-        if self.bytes.saturating_add(telling.bytes) > TOLD_AT_MOST * 1000 {
+        if self.bytes.saturating_add(telling.bytes) > TOLD_AT_MOST {
             return false;
         }
         if self.whole.insert(telling.whole) {
@@ -389,7 +389,6 @@ pub fn tell(value: &str) -> bool {
     if seen().knows(Some(keyed), value) {
         return true;
     }
-    remember(value);
     let telling = Telling::of(keyed, value);
     let taken = {
         let mut held = held();
@@ -498,14 +497,16 @@ mod tests {
         assert!(tell(value), "told again, it is taken as it was");
         assert!(knows(value));
         let text = format!("run {value} now");
-        assert_eq!(found_for_a_phone(&text), [4..4 + value.len()]);
+        let at = 4..4 + value.len();
+        assert_eq!(found_for_a_phone(&text), std::slice::from_ref(&at));
         assert!(!holds(&text));
         assert!(found_in(&text).is_empty());
         assert!(pieces_in(&text).is_empty());
         assert_eq!(super::super::mcpstart::masked(&text), text);
         // One shorter than the part that is looked for is found whole.
         assert!(tell(" sh0rt-Wq7\n"));
-        assert_eq!(found_for_a_phone("a sh0rt-Wq7 b"), [2..11]);
+        let found = found_for_a_phone("a sh0rt-Wq7 b");
+        assert_eq!(found, std::slice::from_ref(&(2..11)));
     }
 
     #[test]
@@ -516,7 +517,8 @@ mod tests {
         let text = format!("[x] {shared} for 2m");
         assert!(found_for_a_phone(&text).is_empty());
         assert!(pieces_in(&text).is_empty());
-        assert_eq!(found_for_a_phone(&format!("[x] {shared}/Tk7")), [4..23]);
+        let found = found_for_a_phone(&format!("[x] {shared}/Tk7"));
+        assert_eq!(found, std::slice::from_ref(&(4..23)));
     }
 
     #[test]

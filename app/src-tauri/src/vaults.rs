@@ -479,7 +479,7 @@ pub(crate) fn value_read_in_chat(
     if seen::knows(&read.value) {
         return said();
     }
-    if held.values_told().takes(read.chat, read.value.len()) {
+    if held.values_told().takes(read.chat, read.value.len()) && seen::tell(&read.value) {
         return said();
     }
     tracing::warn!(
@@ -510,8 +510,8 @@ impl ValuesTold {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let (values, together) = chats.entry(chat).or_default();
-        let takes = *values < VALUES_A_CHAT_TELLS * 1000
-            && together.saturating_add(bytes) <= BYTES_A_CHAT_TELLS * 1000;
+        let takes =
+            *values < VALUES_A_CHAT_TELLS && together.saturating_add(bytes) <= BYTES_A_CHAT_TELLS;
         if takes {
             *values += 1;
             *together += bytes;

@@ -360,7 +360,7 @@ fn masked_with_by(grid: &Grid, masks: &dyn Masks, until: Option<Instant>) -> Scr
     let mut whole = vec![false; left.len()];
     let mut looks = 0;
     let (drawn, hidden) = loop {
-        let Some(looked) = look(&left, masks, until.and(None)) else {
+        let Some(looked) = look(&left, masks, until) else {
             return Screen::Withheld;
         };
         if looked.in_doubt.is_empty() {

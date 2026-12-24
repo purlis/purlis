@@ -490,8 +490,7 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
 /// doubt, or all of `said` is, or `until` passes first. None where it says nothing.
 fn first_line_masked(said: &str, until: Instant) -> Option<String> {
     let first = said.lines().any(|line| !line.trim().is_empty());
-    let Some(masked) = forphone::masked_by_line_for_a_phone(said, Some(until + MOST_READ_TIME))
-    else {
+    let Some(masked) = forphone::masked_by_line_for_a_phone(said, Some(until)) else {
         return first.then(|| forphone::MASK.to_owned());
     };
     let line = masked.lines().find(|line| !line.trim().is_empty())?.trim();
@@ -554,9 +553,7 @@ pub(crate) fn not_read(chats: &crate::chats::Chats, chat: u32, run: &str) -> Opt
     if !forphone::may_read(chats.run_of(chat).as_deref(), run) {
         return Some(PhoneRead::Gone {});
     }
-    let held_whole = chats.confines_of(chat).is_none_or(|one| one.whole);
-    let read = is_read(chats, chat) && held_whole && chats.began_its_conversation_here(chat);
-    (!read).then_some(PhoneRead::OpenOnYourComputer {})
+    (!is_read(chats, chat)).then_some(PhoneRead::OpenOnYourComputer {})
 }
 
 /// **The page `page` of what this process heard of chat `chat` in its run `run`**, and whether that
@@ -639,10 +636,7 @@ fn report(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
     let said = held.tasks().ledger().last_said(chat).map(str::to_owned);
     Some(PhoneRead::Report {
         text: match said {
-            Some(said) => Some(forphone::masked_by_line_for_a_phone(
-                &said,
-                Some(until + MOST_READ_TIME),
-            )?),
+            Some(said) => Some(forphone::masked_by_line_for_a_phone(&said, Some(until))?),
             None => None,
         },
     })
@@ -714,7 +708,7 @@ fn changes_for_a_phone(
 /// `name`, a branch's or a file's, masked: a mask alone where it is in doubt, or not masked by
 /// `until`.
 fn name_masked(name: &str, until: Instant) -> String {
-    forphone::masked_by_line_for_a_phone(name, Some(until + MOST_READ_TIME))
+    forphone::masked_by_line_for_a_phone(name, Some(until))
         .unwrap_or_else(|| forphone::MASK.to_owned())
 }
 
